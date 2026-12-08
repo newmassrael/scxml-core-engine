@@ -2894,6 +2894,38 @@ fn forge_codec_variant_tag_except_by_enc_rust() {
     );
 }
 
+// ADR 0100 §3: a fixed flag and a fixed VLE field, which no form of the
+// value holds a member of.
+#[test]
+fn forge_codec_fixed_rust() {
+    assert_standalone_forge_rust("codec_fixed", "codec_fixed.rs");
+}
+
+// ADR 0100 §3: a fixed flag and a fixed field of sixteen bits, in a layout
+// whose fields lie at their declared bytes.
+#[test]
+fn forge_codec_fixed_other_rust() {
+    assert_standalone_forge_rust("codec_fixed_other", "codec_fixed_other.rs");
+}
+
+// ADR 0100 §3: the peek-byte parent whose arms' bodies fix the flag it reads.
+#[test]
+fn forge_codec_fixed_parent_rust() {
+    assert_standalone_forge_rust("codec_fixed_parent", "codec_fixed_parent.rs");
+}
+
+// ADR 0100 §3: a codec whose every element is fixed, one a field of an enum.
+#[test]
+fn forge_codec_fixed_sync_rust() {
+    assert_standalone_forge_rust("codec_fixed_sync", "codec_fixed_sync.rs");
+}
+
+// ADR 0100 §3: a fixed field ahead of a variant, read before the tag.
+#[test]
+fn forge_codec_fixed_tagged_rust() {
+    assert_standalone_forge_rust("codec_fixed_tagged", "codec_fixed_tagged.rs");
+}
+
 // ADR 0100 §1.1 and §1.2 on Python: a variant whose tag leaves flags out, an
 // import's dispatch at an arm and at the default arm, and the bodies they hold.
 

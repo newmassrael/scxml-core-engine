@@ -1,0 +1,120 @@
+# Mutation cases for "a Rust codec holds a frame to the values its document
+# fixes" (docs/adr/0100 §3).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_rust_codec_holds_a_frame_to_its_fixed_values.cases`.
+#
+# A codec states the one value every frame holds in a flag (`fixed`) or in a
+# whole field (`sce:fixed`). The Rust decode refuses a frame that holds another
+# with `CodecError::FixedValueMismatch`, where it reads the element, and the
+# encode writes the value whatever its source presents. The numerical
+# conformance harness holds the generated codecs of the `codec_fixed*`
+# fixtures to the bytes and the reject vectors the byte model wrote
+# (`tests/forge/conformance/numerical_reference.json`): a reject vector is a
+# frame one bit off a fixed value, and a source's bytes hold each fixed value
+# its literal does not state. A source presents a carrier as a decode of its
+# bytes does, the fixed bits as the document fixes them, so the carrier that
+# holds other bits there is `fixed_values` of `forge_source_round_trip.rs`.
+# Each case takes the check off one shape of the decode (fields at their
+# declared bytes: `codec_fixed_other`, `codec_fixed_sync`; a streamed layout:
+# `codec_fixed`; the fields ahead of a variant: `codec_fixed_tagged`), or the
+# value out of the encode.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-forge-conformance --features alloc --test numerical_conformance --test forge_source_round_trip
+mutation_targets tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2
+mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/generator/rust_source.rs
+mutation_oracles tests/forge/conformance/numerical_reference.json
+
+mutation_case "a decode of fields at their bytes holds none to its fixed value" <<'PY'
+edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
+     r'''{%- if field.fixed_check is defined %}
+
+        {{ field.fixed_check }}
+{%- endif %}
+{%- if field.bounded_rebind is defined %}''',
+     r'''{%- if field.bounded_rebind is defined %}''')
+PY
+
+mutation_case "a streaming decode holds no field to its fixed value" <<'PY'
+edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
+     r'''        {{ field.present_if_decode_stmt }}
+{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
+{% if field.bounded_rebind is defined %}
+        {{ field.bounded_rebind }}
+{% endif %}
+{% if field.store_rebind is defined and not view_decode %}
+        {{ field.store_rebind }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if view_decode %}
+{# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}''',
+     r'''        {{ field.present_if_decode_stmt }}
+{% if field.bounded_rebind is defined %}
+        {{ field.bounded_rebind }}
+{% endif %}
+{% if field.store_rebind is defined and not view_decode %}
+        {{ field.store_rebind }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if view_decode %}
+{# A view builds the chain of a membership over its bytes (docs/adr/0065 §6 R6a). #}''')
+PY
+
+mutation_case "a streaming decode before a variant holds no field to its fixed value" <<'PY'
+edit("tools/codegen/templates/_macros/forge_rust_codec_decode_body.jinja2",
+     r'''        {{ field.present_if_decode_stmt }}
+{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
+{% if field.bounded_rebind is defined %}
+        {{ field.bounded_rebind }}
+{% endif %}
+{% if field.store_rebind is defined and not view_decode %}
+        {{ field.store_rebind }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if variant.has_peek_byte %}''',
+     r'''        {{ field.present_if_decode_stmt }}
+{% if field.bounded_rebind is defined %}
+        {{ field.bounded_rebind }}
+{% endif %}
+{% if field.store_rebind is defined and not view_decode %}
+        {{ field.store_rebind }}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if variant.has_peek_byte %}''')
+PY
+
+mutation_case "a carrier is held to one of its fixed flags alone" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''                format!("({local} & 0x{:X}) != 0x{:X}", bits.mask, bits.value)''',
+     r'''                format!("({local} & 0x1) != 0x{:X}", bits.value & 0x1)''')
+PY
+
+mutation_case "a field fixed whole is held to its value less its lowest bit" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     r'''        Some(value) => format!("{local} != 0x{value:X}"),''',
+     r'''        Some(value) => format!("({local} | 0x1) != 0x{:X}", value | 0x1),''')
+PY
+
+mutation_case "the encode writes what the source presents in a carrier's fixed bits" <<'PY'
+edit("sce-build/src/forge/generator/rust_source.rs",
+     r'''                    format!("({kept} & !0x{:X}) | 0x{:X}", bits.mask, bits.value)''',
+     r'''                    format!("({kept} & !0x{:X}) | ({kept} & 0x{:X})", bits.mask, bits.mask)''')
+PY
+
+mutation_case "the encode writes zero for a field fixed whole" <<'PY'
+edit("sce-build/src/forge/generator/rust_source.rs",
+     r'''                    "let {local}: {} = 0x{value:X};",''',
+     r'''                    "let {local}: {} = 0x{value:X} & 0;",''')
+PY

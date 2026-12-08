@@ -1279,12 +1279,14 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {{ layout_table.layout(struct_name ~ "View", view_table_layout, document_digest) }}
 {% endif %}
 {# docs/adr/0130 §1: a codec that is one variant dispatching on a peeked byte,
-    with no field of its own and no argument to any read, is the head of a frame
+    with no field of its own on the wire (a field the document fixes is one,
+    though no form holds it: docs/adr/0100 §3) and no argument to any read, is
+    the head of a frame
     a sequence holds one after another (a batch's network messages), and is read
     one record at a time. A sequence needs one arm every build holds, which its
     record enum always names. -#}
 {% set records_ns = namespace(made=false, held=false) %}
-{% if has_variant and variant.has_peek_byte and not fields and not params_after_first_arg and not dispatch_tag_param_decl %}
+{% if has_variant and variant.has_peek_byte and not wire_fields and not params_after_first_arg and not dispatch_tag_param_decl %}
 {% set records_ns.made = true %}
 {% for arm in variant.arms %}
 {% if arm.body_decode_args_after_cursor %}{% set records_ns.made = false %}{% endif %}

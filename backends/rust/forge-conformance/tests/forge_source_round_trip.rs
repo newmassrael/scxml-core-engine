@@ -999,6 +999,77 @@ mod encoded_lengths {
     }
 }
 
+// What a document fixes is no member of a value (docs/adr/0100 §3). A carrier
+// is held whole, so a builder can hold other bits where a flag of it is fixed:
+// the encode writes the fixed value there whatever the builder holds, and the
+// frame it writes is one the decode accepts. A codec whose every element is
+// fixed writes its frame from the document alone. The frames a decode refuses
+// for a fixed value are the catalog's reject vectors.
+mod fixed_values {
+    use super::codecs::codec_fixed::CodecFixed;
+    use super::codecs::codec_fixed_other::CodecFixedOther;
+    use super::codecs::codec_fixed_sync::CodecFixedSync;
+    use super::codecs::codec_fixed_tagged::CodecFixedTagged;
+    use sce_forge_runtime::codec::{CodecError, SceCursor};
+
+    #[test]
+    fn a_fixed_flag_is_written_whatever_its_carrier_holds() {
+        // kind (bit 0) is fixed to 0 and magic (bits 1 to 4) to 0xA; ack
+        // (bit 5) is the value's own.
+        for held in [0x00u8, 0x01, 0x0B, 0x1F, 0x20, 0x3F] {
+            let value = CodecFixed {
+                header: held,
+                ..Default::default()
+            };
+            let header = (held & 0x20) | 0x14;
+            let frame = value.encode_to_vec();
+            assert_eq!(frame, [header, 0xAC, 0x02, 0x00], "a header of {held:#04x}");
+            let decoded = CodecFixed::decode(&mut SceCursor::new(&frame)).expect("a frame");
+            assert_eq!(decoded.header, header, "a header of {held:#04x}");
+        }
+        // kind (bit 0) is fixed to 1; urgent (bit 1) is the value's own.
+        for held in [0x00u8, 0x01, 0x02, 0x03] {
+            let value = CodecFixedOther {
+                header: held,
+                ..Default::default()
+            };
+            let header = (held & 0x02) | 0x01;
+            let frame = value.encode_to_vec();
+            assert_eq!(frame, [header, 0xCA, 0xFE, 0x00], "a header of {held:#04x}");
+            let decoded = CodecFixedOther::decode(&mut SceCursor::new(&frame)).expect("a frame");
+            assert_eq!(decoded.header, header, "a header of {held:#04x}");
+        }
+    }
+
+    #[test]
+    fn a_codec_of_fixed_elements_alone_writes_the_frame_its_document_states() {
+        let frame = CodecFixedSync::default().encode_to_vec();
+        assert_eq!(frame, [0xA5, 0x5A, 0x02]);
+        assert!(CodecFixedSync::decode(&mut SceCursor::new(&frame)).is_ok());
+        // Another variant of the enum, and a number no variant declares: each
+        // is another value than the fixed one.
+        for mode in [0x03u8, 0x10] {
+            assert_eq!(
+                CodecFixedSync::decode(&mut SceCursor::new(&[0xA5, 0x5A, mode])).err(),
+                Some(CodecError::FixedValueMismatch),
+                "a mode of {mode:#04x}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fixed_field_ahead_of_a_variant_is_written_before_the_arms_tag() {
+        // The default value holds the close arm, whose reason is 0.
+        let frame = CodecFixedTagged::default().encode_to_vec();
+        assert_eq!(frame, [0xAC, 0x02, 0x02, 0x00]);
+        assert!(CodecFixedTagged::decode(&mut SceCursor::new(&frame)).is_ok());
+        assert_eq!(
+            CodecFixedTagged::decode(&mut SceCursor::new(&[0xAD, 0x02, 0x02, 0x00])).err(),
+            Some(CodecError::FixedValueMismatch)
+        );
+    }
+}
+
 mod unknown_tags {
     use super::codecs::codec_init_syn_envelope::CodecInitSynEnvelopeUnknownTag;
     use super::codecs::codec_origin_choice::CodecOriginChoiceUnknownTag;

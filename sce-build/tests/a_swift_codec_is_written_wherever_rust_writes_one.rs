@@ -39,7 +39,9 @@ const CODEC_ROOTS: &[&str] = &[
 /// record entry Swift does not print yet either; a chain that states which entries it admits,
 /// accepted on Rust alone and refused by name on every other backend (docs/adr/0173,
 /// docs/SCE_ACCEPTED_SUBSET.md section 2.24); a field aligned to a DMA burst, which only an
-/// MCU-class backend writes (`codegen/mcu-class-kind-on-non-mcu-language`); and a variant whose
+/// MCU-class backend writes (`codegen/mcu-class-kind-on-non-mcu-language`); the codecs that fix
+/// a value and the parent that imports two of them, which Swift refuses by name until its step
+/// of the landing order (docs/adr/0100 §3, "Landing order" step 11); and a variant whose
 /// tag leaves flags out, the dispatch at an arm that imports one and the chain that imports one,
 /// which the other codec backends print and Swift refuses by name until its step of the landing
 /// order (docs/adr/0100, "Landing order" step 11); and the text codecs a grammar reads, which only
@@ -69,6 +71,26 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "../tests/forge/resources/codec_dma_aligned_basic.scxml",
         "CodegenMcuClassKindOnNonMcuLanguage",
+    ),
+    (
+        "../tests/forge/resources/codec_fixed.scxml",
+        "the flag 'header.kind' holds a fixed value (fixed), which has no Swift lowering yet",
+    ),
+    (
+        "../tests/forge/resources/codec_fixed_other.scxml",
+        "the flag 'header.kind' holds a fixed value (fixed), which has no Swift lowering yet",
+    ),
+    (
+        "../tests/forge/resources/codec_fixed_parent.scxml",
+        "the codec `codec_fixed` it imports is one the Swift backend refuses",
+    ),
+    (
+        "../tests/forge/resources/codec_fixed_sync.scxml",
+        "the field 'sync' holds a fixed value (sce:fixed), which has no Swift lowering yet",
+    ),
+    (
+        "../tests/forge/resources/codec_fixed_tagged.scxml",
+        "the field 'epoch' holds a fixed value (sce:fixed), which has no Swift lowering yet",
     ),
     (
         "../tests/forge/resources/codec_variant_dispatch_at_arm.scxml",

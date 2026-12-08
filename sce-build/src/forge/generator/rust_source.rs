@@ -25,7 +25,7 @@
 //! refuses a value refuses it with the sink untouched.
 
 use super::*;
-use crate::forge::codec_constraints::{DispatchBits, UseSite};
+use crate::forge::codec_constraints::{fixed_flag_bits, DispatchBits, UseSite};
 use crate::forge::codec_roles::{
     BindSite, CodecRoles, ElementId, GateGroup, GateVar, GroupArm, InputCheck, InputSource,
     InputValue,
@@ -6609,6 +6609,12 @@ impl<'a> Plan<'a> {
     fn write_body(&self) -> String {
         let mut lines: Vec<String> = Vec::new();
         self.write_wire(&self.encode.program, &mut lines);
+        // A codec whose every element the document fixes (docs/adr/0100 §3)
+        // writes its frame from the document alone, and still takes the source
+        // every encode is handed.
+        if !mentions(&lines.join("\n"), "src") {
+            lines.insert(0, "let _ = src;".to_string());
+        }
         indent(&lines, 8)
     }
 
@@ -7451,14 +7457,59 @@ impl<'a> Plan<'a> {
                 // The end flag of a chain is the entries' to set, as each is
                 // written (`streamed`), and no value of this codec's own.
                 Derive::ChainContinuation => {}
-                Derive::Fixed { .. } => unreachable!(
-                    "`{id}`: a codec that fixes a value is refused by name before it is \
-                     printed (`prints_fixed_value`)"
-                ),
+                Derive::Fixed { value } => self.derive_fixed(id, *value, lines, &mut derived),
             }
         }
         derived.close(self, lines);
         derived
+    }
+
+    /// The one value the document fixes the element `id` to (docs/adr/0100
+    /// §3), which the encode writes whatever a source would present. A field
+    /// fixed whole is a local of the integer its bytes spell, which each write
+    /// of the field reads in place of an accessor no form has
+    /// ([`Self::carrier`]). A fixed flag marks its carrier as one folded:
+    /// [`Derived::close`] then sets the bits of all the carrier's fixed flags
+    /// at once.
+    fn derive_fixed(
+        &self,
+        id: &ElementId,
+        value: u64,
+        lines: &mut Vec<String>,
+        derived: &mut Derived,
+    ) {
+        match id {
+            ElementId::Field(name) => {
+                let field = self
+                    .m()
+                    .fields
+                    .iter()
+                    .find(|f| &f.id == name)
+                    .expect("a fixed field is a field of the codec");
+                let local = self.local("_d_", id);
+                lines.push(format!(
+                    "let {local}: {} = 0x{value:X};",
+                    self.wire_integer(field)
+                ));
+                derived.fields.insert(name.clone(), local);
+            }
+            ElementId::Flag { field, .. } => {
+                derived.flags.entry(field.clone()).or_default();
+            }
+            ElementId::Variant => unreachable!("the document fixes a field or a flag"),
+        }
+    }
+
+    /// The integer the bytes of `field`, a field of a number, spell: its own
+    /// type, or the carrier of the enum it is typed by.
+    fn wire_integer(&self, field: &CodecField) -> String {
+        match &field.sce_type {
+            SceType::Enum(r) => self
+                .l()
+                .enum_carrier_type(&r.alias)
+                .expect("an enum that types a codec's field declares its carrier"),
+            other => self.l().type_name(other).into_owned(),
+        }
     }
 
     /// The expression for the number of bytes `field` holds, 0 when it is
@@ -8022,8 +8073,12 @@ impl<'a> Plan<'a> {
     }
 
     /// `expr` as the carrier the wire holds: an enum goes out as its
-    /// underlying value.
+    /// underlying value. A field the document fixes is read as that number
+    /// already ([`Self::derive_fixed`]).
     fn carrier(&self, field: &CodecField, expr: &str) -> String {
+        if field.fixed.is_some() {
+            return expr.to_string();
+        }
         self.l().codec_carrier_expr(&field.sce_type, expr)
     }
 
@@ -8538,15 +8593,45 @@ impl Derived {
                 .find(|f| &f.id == carrier_id)
                 .expect("a derived flag belongs to a carrier of the codec");
             let ty = plan.l().type_name(&carrier.sce_type);
+            // The bits the document fixes hold its values, whatever the source
+            // presents in them (docs/adr/0100 §3): all the carrier's fixed
+            // flags at once, which no other derivation reaches
+            // (`CodecRoles::fixed_and_derived`).
+            let fixed = fixed_flag_bits(carrier);
+            let every_bit = match carrier.sce_type.int_bit_width() {
+                Some(width) if width < 64 => (1u64 << width) - 1,
+                _ => u64::MAX,
+            };
+            // A carrier whose every bit the document fixes is that number
+            // alone, and nothing of it is read off the source.
+            let fixed_whole = fixed.filter(|bits| bits.mask == every_bit);
             // The carrier as the source presents it, each derived bit-range
             // replaced in turn. `compound` is whether `value` needs parentheses
             // to be the left operand of the next `&`.
-            let mut value = plan.source_read(carrier);
+            let mut value = match fixed_whole {
+                Some(bits) => format!("0x{:X}", bits.value),
+                None => plan.source_read(carrier),
+            };
             let mut compound = false;
             // The tag sets no bit outside those it covers, so it is or-ed in
             // whole where they are cleared.
             if let Some((tag, mask)) = self.tags.get(carrier_id) {
                 value = format!("({value} & !0x{mask:X}) | {tag}");
+                compound = true;
+            }
+            // Bits fixed to zero are cleared with nothing or-ed in (clippy's
+            // `identity_op`).
+            if let Some(bits) = fixed.filter(|_| fixed_whole.is_none()) {
+                let kept = if compound {
+                    format!("({value})")
+                } else {
+                    value
+                };
+                value = if bits.value == 0 {
+                    format!("{kept} & !0x{:X}", bits.mask)
+                } else {
+                    format!("({kept} & !0x{:X}) | 0x{:X}", bits.mask, bits.value)
+                };
                 compound = true;
             }
             // Flags that are a number only while there is content to measure.

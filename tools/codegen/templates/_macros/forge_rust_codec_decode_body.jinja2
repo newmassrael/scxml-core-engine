@@ -38,7 +38,13 @@
     rebind it the same way.
 
     A view holds the frame's own bytes. A stored value then takes what its
-    profile holds them in (`store_rebind`, docs/adr/0077 §7). #}
+    profile holds them in (`store_rebind`, docs/adr/0077 §7).
+
+    A field the document fixes, and a carrier it fixes a flag of, is then held
+    to what the document states (`fixed_check`, docs/adr/0100 §3): the reader
+    records a frame that holds another value as `FixedValueMismatch`. The
+    streaming reads below hold it the same way. A field fixed whole is read
+    off the wire (`wire_fields`) and is a member of no form (`fields`). #}
 {% macro decode_field(field, view_decode) %}
 {% if field.bound_guard is defined %}
         {{ field.bound_guard }}
@@ -51,6 +57,10 @@
         );
 {%- else %}
         let {{ field.id }} = {{ field.decode_expr }};
+{%- endif %}
+{%- if field.fixed_check is defined %}
+
+        {{ field.fixed_check }}
 {%- endif %}
 {%- if field.bounded_rebind is defined %}
 
@@ -174,6 +184,9 @@
         {{ field.view_embed_decode_stmt if view_decode else field.embed_decode_stmt }}
 {% else %}
         {{ field.present_if_decode_stmt }}
+{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
 {% if field.bounded_rebind is defined %}
         {{ field.bounded_rebind }}
 {% endif %}
@@ -186,11 +199,11 @@
         {{ variant.peek_byte_decode_stmt }}
 {% endif %}
 {% else %}
-{% if fields %}
+{% if wire_fields %}
         // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
         // sit before the variant suffix on the wire).
         let raw = {{ head_take }};
-{% for field in fields %}
+{% for field in wire_fields %}
 {{ decode_field(field, view_decode) }}
 {% endfor %}
 {% endif %}
@@ -336,6 +349,9 @@
         {{ field.view_embed_decode_stmt if view_decode else field.embed_decode_stmt }}
 {% else %}
         {{ field.present_if_decode_stmt }}
+{% if field.fixed_check is defined %}
+        {{ field.fixed_check }}
+{% endif %}
 {% if field.bounded_rebind is defined %}
         {{ field.bounded_rebind }}
 {% endif %}
@@ -363,7 +379,7 @@
         // its reads by constant offsets below it hold on either.
         let raw = cursor.peek_at_least::<{{ min_bytes }}>();
         let _frame_len = raw.len();
-{% for field in fields %}
+{% for field in wire_fields %}
 {{ decode_field(field, view_decode) }}
 {% endfor %}
         let value = Self {
@@ -403,7 +419,7 @@
    (`head_take`): one byte of a cold body by the runtime's read out of line,
    an array of one (docs/adr/0173 decision 3). #}
         let raw = {{ head_take }};
-{% for field in fields %}
+{% for field in wire_fields %}
 {{ decode_field(field, view_decode) }}
 {% endfor %}
         Self {
