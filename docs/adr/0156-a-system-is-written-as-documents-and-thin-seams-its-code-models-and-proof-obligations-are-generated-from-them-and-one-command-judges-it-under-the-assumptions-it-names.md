@@ -58,6 +58,9 @@
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
   loop and a host call depends on it.
+- Amended by: ADR 0165 (2026-11-29), D9: `docs/formal/Compare.tla` is one of D2's modules of the semantics, built by
+  that record's step 2. `docs/formal/Fixpoint.tla` and `docs/formal/Graph.tla` join them with its step 7, which comes
+  after order step 2c and waits for the form of a map, a set and a list in D17's translation.
 - Amended by: ADR 0178 (2026-12-02, the owner): D15 is built by that record, the record D15 named ("the seam-contract
   record of D7, which takes the simulation host as its second half"), since ADR 0170 took the seam's form, harness and
   judge and not the host; order step 10a reads it.

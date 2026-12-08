@@ -4751,6 +4751,11 @@ refuses none.
   turn opens and replay the lease's scenario, so every lane lowers an input and
   `_x.now_ms` and no lane refuses either ("An input the host provides" and "The
   turn's instant", below).
+- Amended by: ADR 0165 (D1 to D3, D6 and D7, steps 5 and 6 of its order of work):
+  `<sce:graph>` declares a graph over two of a statechart's tables, and
+  `<sce:reach>`, `<sce:breadth-first>`, `<sce:shortest-paths>`,
+  `<sce:topological-order>` and `<sce:prune>` read it and write named variables
+  whole, on the Rust lane ("A graph over a machine's tables", below).
 
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose
@@ -7860,6 +7865,115 @@ view `{entries, first, len}`: the array of its slots, the position of its first
 entry (0 for none) and how many it holds, the entry at position `p` being
 `entries[p - 1]` and its `links.next` the position of the entry after it, each
 key and value of the type the map holds it in.
+
+**A graph over a machine's tables: `<sce:graph>`** (docs/adr/0165, D1 to D3, D6
+and D7). A graph is a name for the relation the build reads off two tables a
+statechart already holds. It is no kind and no value: it has no storage, no
+saved form and no place in the snapshot, and no expression reads it. Five
+statements read it and write variables the document names:
+
+```xml
+<sce:graph id="net" nodes="routers" edges="links" tail="row.a" head="row.b"
+           weight="row.weight"/>
+...
+<transition event="topology.changed">
+  <sce:prune graph="net" roots="origin" removed="dropped"/>
+  <sce:shortest-paths graph="net" roots="origin" distance="cost" parent="up"
+                      first="hop" via="through"/>
+</transition>
+```
+
+`<sce:graph>` is a child of `<scxml>`, and its `id` is one word (a letter or
+`_`, then letters, digits or `_`) no other graph of the document has
+(`graph/duplicate-graph`). `nodes` names a map or a set variable, whose keys
+are the vertices, of the key type `K`; `edges` names a map or a set variable,
+each of whose entries is one arc (`graph/table-not-map` for anything else).
+`tail` and `head` are expressions over an entry of `edges`, of the type `K`,
+which read its key as `key` and a map's value as `row`
+(`graph/endpoint-type-mismatch`); a vertex that is a record is taken by its
+name, as a map takes a record key ("Reading a map", above). `weight`, which
+may be left out, is an expression over the entry of an unsigned integer type
+(`graph/weight-not-unsigned-integer`). Each of the three is proven total where
+the document is read (`graph/expression-may-fail`), since a statement that
+failed halfway would leave a result half written. `symmetric="true"` reads each
+entry as two arcs, one each way, of the same key and weight, and a loop as one.
+`nodes` and `edges` may name one map: each entry is then a vertex and the arc
+its `tail` and `head` give, as a map of parent pointers is. The graph is the
+vertices and the arcs whose tail and head are both vertices: an entry with an
+end that is no key of `nodes` is no arc. Two entries may give arcs of one tail
+and head, told apart by their keys.
+
+| Statement | Writes |
+|---|---|
+| `<sce:reach graph roots reached/>` | `reached`, a `set<K>`: the vertices a walk from the roots reaches |
+| `<sce:breadth-first graph roots hops? parent? first? via?/>` | `hops`, a `map<K, uint32>`, the fewest arcs to each vertex reached; `parent` and `first`, each a `map<K, K>`; `via`, a `map<K, K_E>` |
+| `<sce:shortest-paths graph roots distance? parent? first? via?/>` | `distance`, a `map<K, uint64>`, the least weight of a path to each vertex reached; `parent`, `first` and `via` as above |
+| `<sce:topological-order graph roots? rank? cycle? outcome?/>` | `rank`, a `map<K, uint32>`, each vertex taken and its place in the order; `cycle`, a `list<K>`; `outcome`, a value of `sce:std/graph/order_outcome.scxml` (`acyclic`, `cyclic`) |
+| `<sce:prune graph roots removed?/>` | the graph's two tables, in place; `removed`, a `uint32`, the count of the vertices it removed |
+
+`K_E` is the type of an entry's key of `edges`. `roots` is an expression whose
+value is a vertex, or the name of a `set<K>` variable
+(`graph/roots-type-mismatch`); a root that is no key of `nodes` is no root, and
+only `<sce:topological-order>` may leave `roots` out, to order every vertex.
+The answer is a function of the tables' contents alone, whatever order their
+entries were put in:
+
+- A path's label is the sum of its arcs' weights and then the count of its
+  arcs, so of two paths of one weight the one of fewer arcs is the lesser;
+  `<sce:breadth-first>` reads every weight as zero. A vertex's arc in the tree
+  is, among the arcs that give it its least label, the arc of the least tail
+  and then of the least key of its entry: its `parent` is that arc's tail, its
+  `via` that arc's key, and its `first` the vertex after the root on the walk
+  of parents to it. A root has a label of zero and no parent, first or via.
+  Keys are compared by the one comparison of docs/adr/0151, D2.
+- A topological order takes, each time, the least vertex that has no arc from
+  a vertex not yet taken. Where a cycle leaves some vertices without a place,
+  `cycle` is a cycle among them, written from its least vertex in the
+  direction of its arcs, and `outcome` is `cyclic`; otherwise `cycle` is empty.
+- `<sce:prune>` leaves in `nodes` the vertices its roots reach and in `edges`
+  the entries whose tail and head both remain, in the order they were put.
+  Where one table is both, an entry is kept exactly when its key is reached.
+  With no root among the vertices it empties both tables.
+
+Each result is written whole when the statement ends: the variable is emptied
+and every entry put into it in the ascending order of its keys, so its walk and
+its saved form are functions of the graph too. A statement cannot fail, raises
+no `error.execution` and holds no error path (docs/adr/0133, D1), because the
+build proves what it needs where the document is read, each by a code of its
+own: a statement names a graph of the document (`graph/unknown-graph`) and at
+least one result (`graph/no-result`); a result is a variable of the document
+named whole, no place inside one and no name a `<foreach>` binds
+(`graph/result-target`), of the type the table above says
+(`graph/result-type-mismatch`), whose bound is at least that of `nodes`
+(`graph/result-bound-below-nodes`), and is none of the graph's tables, no
+variable its roots or the graph's expressions read, and named once
+(`graph/result-aliases-input`); `<sce:shortest-paths>`
+reads a graph that declares a `weight` (`graph/unweighted`); and a `distance`
+stays within a `uint64`, the bound of `nodes` less one times the largest
+weight the build proves (`graph/label-may-overflow`). A statement stands
+wherever executable content does, a `<foreach>` included: a tree for each root
+is a `<sce:shortest-paths>` inside a `<foreach>` over the roots. It is a writer
+of every result it names, and `<sce:prune>` of its graph's two tables, so a
+`<foreach>` over a map a statement in its body writes walks a copy
+(docs/adr/0108, D6), and a view the machine holds over a result
+(docs/adr/0151, D9) is built again from the result once the statement has
+written it. The declaration and the statements are refused under any other
+data model (`scxml/static-datamodel-rule`).
+
+**Rust runs a graph; every other backend and the Interpreter refuse it by
+name** (docs/adr/0165, D7): `check` judges a document that declares one on
+every lane, Rust's `generate` lowers each statement to the library of the forge
+runtime (`sce_forge_runtime::graph`), natively, on `wasm32-unknown-unknown`
+and in a `no_std` build with no allocator, and every other backend's
+`generate` and the Interpreter's lowering refuse it as
+`generate/unsupported-feature`, naming the element. A machine keeps one working
+storage for its graphs, made for the widest of them from the bounds of their
+tables and never saved: a restored machine answers as the machine that was
+never saved does. `sce-build/tests/fixtures/graph_machine/router_table.scxml`
+writes every statement above, `router_nearest.scxml` beside it holds a view
+over a result, `sce-build/tests/a_graph_is_declared_over_a_machines_tables.rs`
+holds what is accepted and each refusal, and
+`backends/rust/scenarios/tests/graph.rs` holds what the machines answer.
 
 **An algorithm's map slot.** An algorithm takes a `map<K, T>` or `set<K>` slot,
 a parameter that is a view of its argument and states no bound
