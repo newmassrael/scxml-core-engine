@@ -4129,6 +4129,14 @@ pub struct LinkKind {
     /// part of the IR.
     #[serde(skip)]
     pub lent_rows: Vec<String>,
+    /// The name the document of the buffer pool the link's instances gather
+    /// their frames in gives itself, where the link is pumped over one
+    /// (`crate::forge::link_rows::gathers_in`, docs/adr/0111, amendment of
+    /// 2026-12-08): the pool a host registers with a machine whose posted
+    /// events hold their frame's slot. None for a link that receives into no
+    /// pool. Read where the imports resolve, so not part of the IR.
+    #[serde(skip)]
+    pub frames_pool: Option<String>,
     /// The name the document of the link's framer gives itself, whose value
     /// the link's pump hands on beside each event a row raises; empty for a
     /// link that declares no rows. Read where the imports resolve, so not part

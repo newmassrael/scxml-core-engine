@@ -4914,6 +4914,65 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0111, D2 and D4, amendments of 2026-12-08: a machine whose posted
+    # event holds the slot of the receive pool its frame is in. The link
+    # link_events_gathered receives into link_events_rx_pool, and its pump over
+    # a pool of that pool's lending type hands each event on with the index of
+    # its frame's slot; the machine's post (`_post_<link>`) takes a hold of the
+    # slot in the pool the host registered (`_register_link_frames_<link>`) and
+    # the machine releases it. The inbox is four inputs (SCE_MAX_INBOX), so a
+    # post it has no room for is reached with the pool's four slots, on the
+    # host's atomics, which the shared pool's book moves through too. The link,
+    # its codecs and its pool are generated as one set into a directory of
+    # their own, as the links whose rows a machine receives are.
+    sce_generate_static_integration_c_test(link_events_holder "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${_ROW_LINKS_FIXTURES}/link_events_holder.scxml"
+        STAGE_ALSO link_events_gathered.scxml link_events_rx_pool.scxml stream_header_frame.scxml
+                   stream_header_message.scxml
+    )
+    set(_HELD_LINKS_DIR "${CMAKE_CURRENT_BINARY_DIR}/integration_generated_held_links")
+    file(MAKE_DIRECTORY "${_HELD_LINKS_DIR}")
+    set(_HELD_LINKS_DOCUMENTS "")
+    foreach(_document stream_header_frame stream_header_message link_events_rx_pool link_events_gathered)
+        list(APPEND _HELD_LINKS_DOCUMENTS "${_ROW_LINKS_FIXTURES}/${_document}.scxml")
+    endforeach()
+    sce_codegen_generation(_HELD_LINKS
+        DOCUMENTS ${_HELD_LINKS_DOCUMENTS}
+        OUTPUT_DIR "${_HELD_LINKS_DIR}"
+        LANGUAGE c11
+        COMMENT "Generating the C11 link that receives into its pool, with its codecs and the pool")
+    add_executable(sce_c_integration_a_posted_row_holds_the_slot_of_its_frame
+        integration/test_a_posted_row_holds_the_slot_of_its_frame.c
+        ${INTEGRATION_C_TEST_link_events_holder_SOURCES}
+        ${_HELD_LINKS_SOURCES}
+        ${_HELD_LINKS_HEADERS}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # No script engine: the link excludes `lua` and `dom`, so the configure
+    # refuses the target the day the generator states either.
+    sce_c_link_runtime(sce_c_integration_a_posted_row_holds_the_slot_of_its_frame EXCLUDES lua dom)
+    target_include_directories(sce_c_integration_a_posted_row_holds_the_slot_of_its_frame PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${_HELD_LINKS_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_integration_a_posted_row_holds_the_slot_of_its_frame PRIVATE
+        SCE_MAX_INBOX=4
+        SCE_INBOX_ATOMIC_RMW_WIDTH=64
+    )
+    set_target_properties(sce_c_integration_a_posted_row_holds_the_slot_of_its_frame PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_posted_row_holds_the_slot_of_its_frame
+        COMMAND sce_c_integration_a_posted_row_holds_the_slot_of_its_frame
+    )
+    set_tests_properties(c11_integration_a_posted_row_holds_the_slot_of_its_frame PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # docs/adr/0111, D2, as amended 2026-12-08: a machine that is told what the
     # link it imports refused, under the drive (`_refused_<link>`) and off it
     # (`_post_refused_<link>`), so the deployment declares an inbox

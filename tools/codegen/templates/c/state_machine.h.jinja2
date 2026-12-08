@@ -195,6 +195,15 @@
 {% for k in link_coupling.kinds %}
 {{ k.include }}
 {% endfor %}
+{% for k in link_coupling.kinds if k.frames %}
+{% if loop.first %}
+
+/* docs/adr/0111, D4: the lending form of the pool the instances of each such
+   link receive into, a slot of which an event a post of the link raised holds
+   from its post until its macrostep is complete. */
+{% endif %}
+{{ k.frames.include }}
+{% endfor %}
 {% endif %}
 {% set coupled_includes = (link_coupling.kinds | map(attribute='include') | list) if link_coupling else [] %}
 {% for s in link_sends if s.include not in coupled_includes %}
@@ -208,6 +217,7 @@
 {% endfor %}
 {% set latched_links = (link_coupling.kinds | selectattr('refusal') | list) if link_coupling else [] %}
 {% set tallied_links = (link_coupling.kinds | selectattr('signal') | list) if link_coupling else [] %}
+{% set framed_links = (link_coupling.kinds | selectattr('frames') | list) if link_coupling else [] %}
 {% if latched_links or tallied_links %}
 
 /* docs/adr/0111, D2: the latch of each instance of a link whose refusals this
@@ -637,6 +647,12 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
    build whose deployment declares an inbox (SCE_MAX_INBOX), with the bytes
    themselves in the entry's slot, end to end, and a NUL after them: the
    record's views are aimed at them where the machine takes the event.
+{% if link_coupling and link_coupling.framed %}
+   A row whose byte string is a view of its frame in the slot of the pool its
+   link receives into is kept with nothing in the entry's slot: the entry
+   keeps the record, the index of the frame's slot and its hold of it, and the
+   bytes stay where the link received them (docs/adr/0111, D4).
+{% endif %}
    The coupling is the event's one producer: data another hands the machine
    under the event's name carries no record of its link, and the machine
    refuses it whole where it takes it (section 4.2).
@@ -783,6 +799,17 @@ typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
        script-visible: `_event` has no field for it. */
     bool has_host_invoke_token;
     uint64_t host_invoke_token;
+{% endif %}
+{% if link_coupling and link_coupling.framed %}
+    /* docs/adr/0111, D4: whether the event holds the slot of the receive pool
+       its frame is in, and that slot's index. Set by the post of a row of a
+       link whose record views its frame, and by nothing else: a host leaves
+       `framed` false, as an event made zeroed has it. The one hold moves with
+       the event, from the inbox to the queue and to the machine's current
+       event, and is released where the event ends. `frame` is read of no
+       event that holds nothing. */
+    bool framed;
+    sce_slot_index_t frame;
 {% endif %}
 {% endmacro %}
 /* An event as it is handed to the machine (`_raise`, `_raise_external`): every
@@ -1875,6 +1902,18 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        run left counted is let go where the next instance is opened in its
        entry. */
     {{ csym_prefix }}{{ model.name }}_link_tallies_t link_tallies;
+{% endif %}
+{% if framed_links %}
+    /* docs/adr/0111, D4: the pool the instances of each link receive into,
+       which the host registered (`_register_link_frames_<link>`), NULL until
+       it has. A post reads it from any context, and an input a run left in the
+       inbox is released by the run that follows it, so it stands in the part a
+       restart keeps. */
+    struct {
+{% for k in framed_links %}
+        {{ k.frames.pool }}_over_t *{{ k.name }};
+{% endfor %}
+    } link_frames;
 {% endif %}
 {% if host_door %}
     /* docs/adr/0111, D3: the door of the host handles, which a host reaches from
@@ -3264,13 +3303,33 @@ void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.n
    event's record is made of what the pump handed on in the slot the inbox
    keeps it in, so nothing of the pump's is read once the post returns, and
    the machine takes the event at its next boundary, in the order the inbox
-   took it. A row whose record holds a byte string as a view is kept in the
+   took it.{% if link_coupling.wire %} A row whose record holds a byte string as a view is kept in the
    slot as the record's JSON instead, which holds the bytes themselves: the
    one copy a post makes of them, which the drive makes none of. The machine
    reads the byte string out of that text into its own buffer of the field
    where it takes the event, and the record's view is of that buffer until
-   the next event of the row is taken. An event of an instance the link's
+   the next event of the row is taken.{% else %} A row whose record holds a byte string as a view{% if k.frames %} of
+   bytes the link's delivery copied{% endif %} is kept with the bytes themselves in the
+   entry's slot, beside the record: the one copy a post makes of them, which
+   the drive makes none of. The record's view is aimed at them where the
+   machine takes the event, until it takes the next
+   (docs/adr/0086, section 8, item 8).{% endif %} An event of an instance the link's
    table no longer holds when the machine takes it is discarded.
+{% if k.frames %}
+
+   docs/adr/0111, D4: the instances of this link receive into the pool the
+   host registered (`_register_link_frames_{{ k.name }}`), and `frame` is the
+   index of the slot the event's frame is in, as the link's pump over that
+   pool hands it (`{{ k.frames.inject }}`). A row whose byte string is a view of
+   the frame ({% for row in k.rows if row.framed %}{% if not loop.first %}, {% endif %}`{{ row.name }}`{% endfor %}) is posted with no byte copied: the entry
+   keeps the record, its view aimed at the slot, and the slot's index, and
+   holds the slot from this post until the macrostep of the event is
+   complete, or until the entry ends without one (an event discarded where it
+   is taken or never seen by the run, the machine's destruction). The machine
+   releases it then, on the context that drives it, and the slot returns to
+   the pool at the release that leaves no hold. Any other row of the link
+   does not read `frame`.
+{% endif %}
 
    `SCE_LINK_POST_TAKEN` when the inbox took it, after which the waker
    `_inbox_wake_with` installed is called on this context.
@@ -3297,11 +3356,34 @@ void {{ csym_prefix }}{{ model.name }}_build_inboxes({{ csym_prefix }}{{ model.n
    `SCE_LINK_POST_UNFIT`, with nothing posted or counted, for a NULL argument
    and for a value that does not fit the record its event carries: a text past
    its bound or holding a NUL, a byte string past its bound, a list past its
-   bound. The value is held to those bounds before a slot is taken, since the
+   bound.{% if k.frames %} And for a row that holds its frame's slot, where no pool is
+   registered, where `frame` names no slot that pool has lent, as the index
+   no slot has does (`sce_slot_index_none`, what a host hands on from the
+   pump that is handed no pool), or where a byte string of the value does not
+   lie in that slot: the entry would keep a view of bytes it does not hold.{% endif %} The value is held to those bounds before a slot is taken, since the
    inbox's writer cannot give a slot back. Safe from any context, once the
    machine is initialised. */
+{% if k.frames %}
+sce_link_post_t {{ csym_prefix }}{{ model.name }}_post_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t instance,
+        sce_slot_index_t frame, const {{ k.received }} *received, const {{ k.framer }} *header);
+
+/* docs/adr/0111, D4: register `frames`, the pool the instances of the link
+   `{{ k.alias }}` receive into (`{{ k.frames.pool }}_over_t`, the pool the
+   link is pumped over), once, before the first post of the link: each event
+   `_post_{{ k.name }}` posts of a row that holds its frame's slot takes a hold
+   of that slot in it, and the machine releases the hold in it. The pool
+   stands until the machine is destroyed (`_destroy`), which releases what the
+   machine still holds; a start or a restore constructs the machine and reads
+   nothing of the storage it is made in, so a host that makes a machine where
+   one stood destroys that one first, and registers the pool again after. A
+   pool the context that pumps and the one that drives the machine both move
+   is `shared` (`<sce:sharing>`). */
+void {{ csym_prefix }}{{ model.name }}_register_link_frames_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
+        {{ k.frames.pool }}_over_t *frames);
+{% else %}
 sce_link_post_t {{ csym_prefix }}{{ model.name }}_post_{{ k.name }}({{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t instance,
         const {{ k.received }} *received, const {{ k.framer }} *header);
+{% endif %}
 {% if k.refusal %}
 
 /* docs/adr/0111, D2: post a frame, or a value of one, an instance of the link

@@ -9396,7 +9396,10 @@ pub enum C11DataWritten {
     /// build writes its text there.
     Posted,
     /// No build: any other event a link's coupling raises, which an entry
-    /// holds as its record alone.
+    /// holds as its record alone. A row whose entry holds the slot of the
+    /// receive pool its frame is in
+    /// ([`crate::forge::link_coupling::c11_frame_held`]) is one: the bytes its
+    /// record lends stay in that slot, and the entry keeps the slot's index.
     Never,
 }
 
@@ -9640,9 +9643,14 @@ pub fn c11_data_slot(
         let lent = crate::forge::link_coupling::c11_lent_bytes(model, &schema.event_name);
         // An event a link's coupling raises has that one producer, so it is
         // the coupling's input before it is a transition's: what writes its
-        // text is the coupling, in the builds that read it.
+        // text is the coupling, in the builds that read it. A row whose entry
+        // holds its frame's slot keeps no byte of its own (docs/adr/0111, D4).
         let (arrival, written) = if model.is_link_row(&schema.event_name) {
-            (C11DataArrival::LinkRow, coupled(!lent.is_empty()))
+            let held = crate::forge::link_coupling::c11_frame_held(model, &schema.event_name);
+            (
+                C11DataArrival::LinkRow,
+                coupled(!lent.is_empty() && held.is_none()),
+            )
         } else if model.link_refused_by(&schema.event_name).is_some() {
             (C11DataArrival::LinkRefusal, coupled(false))
         } else if model.link_signalled_by(&schema.event_name).is_some() {

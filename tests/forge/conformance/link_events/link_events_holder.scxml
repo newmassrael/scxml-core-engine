@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine that imports a link that receives into its receive pool
+  (docs/adr/0111, D2 and D4, amendment of 2026-12-08):
+  link_events_gathered.scxml, as `gathered`. The message of a frame is an
+  address and the body after it, as stream_header_message.scxml decodes them,
+  and the body reaches the machine as a view of the frame in the slot of
+  link_events_rx_pool.scxml the link read it into. An event posted to the
+  machine holds that slot until the machine has taken it and its macrostep is
+  complete, and no byte of the body is copied on the way. The content of the
+  transition on gathered.message keeps the address and a copy of the body in
+  variables of their own, which stand when the slot is the pool's again; a
+  keepalive, which carries the framer's own value and views nothing of the
+  slot, is counted.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_holder" initial="holding">
+  <sce:import kind="link" src="link_events_gathered.scxml" as="gathered"/>
+  <datamodel>
+    <data id="messages" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="keepalives" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="address" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="body" sce:type="bytes[4096]" expr="''" sce:direction="out"/>
+  </datamodel>
+  <state id="holding">
+    <transition event="gathered.message">
+      <assign location="messages" expr="messages + 1"/>
+      <assign location="address" expr="_event.data.address"/>
+      <assign location="body" expr="_event.data.body"/>
+    </transition>
+    <transition event="gathered.keepalive">
+      <assign location="keepalives" expr="keepalives + 1"/>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>

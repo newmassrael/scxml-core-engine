@@ -7165,3 +7165,39 @@ it was. Of the committed links, the four whose message `stream_header_message.sc
   frame itself. A post made through `{machine}_post_{link}` keeps the bytes in the slot of the inbox, as it keeps any
   byte string a record lends. The record, the functions a host calls and what a statechart reads of `_event.data`
   are unchanged.
+
+## A C11 machine's posted event holds its frame's slot in the receive pool (ADR 0111, D2 and D4)
+
+Landing: the commit that adds this section. It changes a generated C11 machine that imports a link pumped over its
+`<sce:rx-pool>` (the section "A link with an rx-pool is pumped over the pool") one of whose rows decodes by a codec
+that lends (`{codec}_decode_borrowed`), where the machine's own readers read typed data: no script engine and no
+autoforwarded child. No committed machine imported such a link, so no generated tree moves; every other machine,
+and every Rust machine, is written as it was.
+
+- **`{machine}_post_{link}` takes the frame's index**: `(sm, instance, frame, received, header)`, `frame` a
+  `sce_slot_index_t` after the instance's handle, for every row of that link. A host's `{link}_inject_over_fn`
+  hands on the `frame` it was handed. `{machine}_receive_{link}` is unchanged.
+- **`{machine}_register_link_frames_{link}(sm, pool)`** registers the `{pool}_over_t` the link is pumped over,
+  once, after `_init` or `_restore` and before the first post. The machine's header includes `{pool}_over.h`. A pool
+  the pumping context and the driving context both move is `<sce:sharing>shared</sce:sharing>`.
+- **A row whose byte string is a view of its frame is posted with no byte copied.** The post takes a hold of the
+  frame's slot (`{pool}_over_hold`), and the entry of the inbox keeps the record, its view aimed at the slot, and the
+  slot's index. The machine releases the hold (`{pool}_over_release`), on the context that drives it, when the
+  macrostep of the event is complete, or where the entry ends without one: an event of an instance its link's table
+  no longer holds, an event the run never saw, a queue with no room. The slot returns to the pool at the release
+  that leaves no hold. A deployment sizes the pool for the frames its machine has posted and not yet processed.
+- **The slot of `_event.data` holds nothing of such a row** (`{MACHINE}_DATA_LEN`): an entry of the queues and of the
+  inbox no longer holds the bound of the row's byte string. A row that views nothing of the slot, one that carries
+  the framer's own value or decodes by a codec that lends nothing, is posted as before, the bytes its record lends
+  kept in the entry's slot.
+- **`SCE_LINK_POST_UNFIT` has three more causes, for a row that holds**: no pool is registered; `frame` names no
+  slot the pool has lent, as `sce_slot_index_none()` does, which a host hands on from `{link}_link_pump`, the pump
+  that is handed no pool; or a byte string of the value does not lie in that slot. Nothing is posted, held or
+  counted as the inbox's refusal. A post the inbox has no room for answers as before and holds nothing.
+- **`_destroy` releases what the machine still holds**, in the external queue, as its current event and in its
+  inbox, so the pool outlives the machine. `_init` and `_restore` construct a machine and read nothing of the
+  storage they are handed: a host that makes a machine where one stood calls `_destroy` on that one first, and
+  registers the pool again after.
+- **`{machine}_event_with_meta_t` gains `framed` and `frame`** in such a machine. A host that fills one to raise an
+  event zeroes it, as before, which leaves `framed` false; an event that says it holds a slot and is not the post's
+  is refused where a queue would keep it.
