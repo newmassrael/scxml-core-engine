@@ -36,6 +36,10 @@ use crate::forge::value_type::{SizeError, TypeScope, ValueType};
 /// document names it with ([`crate::forge::stdlib::identity`]).
 pub const REFUSAL_DOCUMENT: &str = "sce:std/lift/refusal.scxml";
 
+/// The field of the refusal record that holds the class of the refusal, a
+/// value of the enum `sce:std/lift/refusal_code.scxml` declares.
+pub const REFUSAL_CODE_FIELD: &str = "code";
+
 /// The field of the refusal record that holds the place refused.
 pub const REFUSAL_PATH_FIELD: &str = "path";
 

@@ -2547,7 +2547,10 @@ impl<'a> RefusalPlace<'a> {
     /// holds it by, and the enum document.
     pub fn code(&self) -> Option<(&'a str, &'a EnumModel)> {
         let schema: &'a EntrySchema = self.schema;
-        let field = schema.fields.iter().find(|f| f.id == "code")?;
+        let field = schema
+            .fields
+            .iter()
+            .find(|f| f.id == crate::forge::lift::REFUSAL_CODE_FIELD)?;
         let SceType::Enum(reference) = field.sce_type.present_type() else {
             return None;
         };
@@ -2586,7 +2589,7 @@ impl<'a> RefusalPlace<'a> {
             .iter()
             .map(|field| {
                 let value = match (field.id.as_str(), offset) {
-                    ("code", _) => code.to_string(),
+                    (crate::forge::lift::REFUSAL_CODE_FIELD, _) => code.to_string(),
                     ("path", _) => path.to_string(),
                     ("bound", _) => bound.to_string(),
                     (crate::forge::lift::REFUSAL_OFFSET_FIELD, Some(offset)) => offset.to_string(),
