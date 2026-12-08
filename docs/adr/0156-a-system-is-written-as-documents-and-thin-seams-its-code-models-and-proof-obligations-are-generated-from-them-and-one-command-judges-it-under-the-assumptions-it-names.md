@@ -62,6 +62,10 @@
   textbook in its foundations, cost ignored), at a consumer's report: an algorithm's constants, a write to a record's
   text field, a record schema imported under two aliases and a record `<data>` with no value are each modelled as every
   lane holds them ("Amended: an algorithm's constants, a record's text writes, identity and start (2026-12-09)").
+- Amended 2026-12-09 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), at a consumer's report: a text joined to a text or an integer, two texts
+  ordered, and a text tested against a regular expression are computed by the model ("Amended: D17's texts joined,
+  ordered and tested (2026-12-09)").
 - Date: 2026-11-28
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
@@ -1790,6 +1794,48 @@ rule the lanes already read, so the model cannot hold a value no lane holds.
    `a_returned_list_fits_by_the_document_its_element_names`, and `formal::properties`'s
    `an_enum_and_a_union_sent_under_other_aliases_of_their_documents_have_their_model`, over the fixture
    `aliased_kinds.scxml`, which the gate also judges under TLC.
+
+## Amended: D17's texts joined, ordered and tested (2026-12-09)
+
+A consumer's machines were refused at fifty joins of texts (a claim's key built of a word and the ids it names, a
+refusal's name built of a word and the state an answer reports), and its algorithms at the two text functions they
+read: `matches` of an id's shape and of a code's, and `<` between two texts (an order of versions, and a prefix test
+written as two comparisons). Each has one meaning on every lane that builds it, and D17's form of a text, its code
+points, holds that meaning exactly, so the model computes each.
+
+- **A join** `a + b` of a text with a text or an integer is the text of the first followed by that of the second
+  (`\o`), an integer read as its decimal digits after a minus sign below zero (Values.tla's `IntegerText`), as every
+  lane spells it. The operands a join takes are the lanes' own (`forge::expr`'s `concat_operand`): every other
+  operand, a boolean, a real, an optional value, a byte string, a list, a record or a buffer, is refused by the same
+  name. A chain `a + b + c` is one join of its operands in order, and a join of literals alone is the literal it
+  spells. A join never fails where it is computed; where it is stored it is held to the place's bound and fails
+  `capacity-exceeded` past it (`StoreText`), as every lane fails it.
+- **The texts a run reaches are finitely many.** The model computes each text exactly, in the state it is computed
+  in, and abstracts no operand: a text a place keeps is held within the place's bound, and every text a run starts
+  from is one of finitely many, a literal, a value an exploration names (ADR 0172), a text a lift reads (ADR 0163
+  D15) or the text of an integer of a width. The product of the values the operands may take is what the checker's
+  search enumerates, restricted to what a run reaches, so no domain is written beside it.
+- **The order of two texts** (`<`, `<=`, `>`, `>=`) is ADR 0151 D2's: by code point, the first that differs deciding
+  and a text before every text it begins (Values.tla's `TextOrder`), which is the order of their UTF-8 bytes every
+  lane compares by (`Compare.tla`'s `CmpText`). An optional text is ordered by no lane and stays refused, and so is a
+  text ordered against a value that is no text.
+- **`matches(t, r)` and `search(t, r)`** are read by the automaton the build compiles `r` into (ADR 0149 D2):
+  `sce-rust-regexp`'s Thompson automaton over code points with each class expanded from the pinned Unicode data into
+  ranges of code points (`Compiled::expanded`), the construction every lane's walk is built from. The model prints its
+  states, the ranges each reads, the state each goes on to and the states each reaches reading nothing, and
+  Values.tla's `RegexpTest` simulates it over the text's code points (ADR 0149 D3), so the language the model tests is
+  the lanes' by construction. A regular expression the build refuses is refused where it is written, as every lane
+  refuses it.
+- **A generated id stays apart from every text a document computes.** Item 4 of the amendment for delayed sends spells
+  an id by a prefix no literal begins with. A join builds texts no literal is, so a document that joins a text that is
+  no literal has the prefix hold a code point no literal holds: the prefix as before where one of its own code points
+  is in no literal, and that prefix with the least such printable code point after it otherwise, never a digit or a
+  minus sign. No text joined of literals, integers' texts and texts so joined holds that code point, so none is an
+  id. A document that joins no such text keeps the prefix it had.
+- **What stays refused.** The order of byte strings, the normal forms of a text and their tests (`nfc`, `nfkc`,
+  `is_nfc`, `is_nfkc`, `is_stabilized`), and a member of a text. An id is data independent only where it is copied
+  and compared for equality (item 4); a document that joins, orders, tests or measures a text an id was copied into
+  leaves that condition, which the model does not yet check, as it did not for `len` before.
 
 ## Sources
 
