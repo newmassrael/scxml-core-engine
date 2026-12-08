@@ -30,7 +30,8 @@
 //! header states, so nothing it is given passes a frame's end; and it says what
 //! the bytes it was given ended ([`Deframe::stored`]). [`Deframe::feed`] is that
 //! over the pieces a stream hands it, each copied into the slot; a world that
-//! writes where it is told is asked for the same bytes and copies none.
+//! writes where it is told is asked for the same bytes and copies none
+//! ([`crate::gather`]).
 //!
 //! What can lose the boundary is a fact of the document, so the reader comes
 //! in one form for each set of losses a link's framing has, and a form hands

@@ -7054,3 +7054,26 @@ written over.
   it wants next, writes no more than that into the slot where the reader says, and tells it how many bytes it wrote:
   the rest of a header, then the rest of the frame the header states, so nothing it reads passes a frame's end.
 - **A program that calls `feed` or `step` changes nothing.**
+
+## Each link runtime gathers frames in the slots of a receive pool (ADR 0111, D2 and D4, amendment of 2026-12-08)
+
+Landing: the commit that adds this section. No generated code changes: no generated link calls what is added here
+yet, and a link is pumped as it was. What is added is each lane's runtime half of a link that receives over its
+`<sce:rx-pool>`, which the generated `pump_over` and `<link>_pump_over` are written over.
+
+- **The world writes where it is told.** `sce_link_runtime::gather::LinkFill` (`fill(room) -> Option<usize>`) and
+  `sce_forge_link_fill_fn` of `sce/forge/link.h` (`bool fill(self, room, room_len, &len)`) stand beside `Link` and
+  `sce_forge_link_ops_t`, which are as they were: a world that implements neither new one is used as before. Of a
+  stream a fill answers its next bytes, at least one and no more than the room; of datagrams the next one whole, one
+  longer than the room answered by its own length with its front in the room. Neither waits.
+- **The pool is reached through five operations** a generated link supplies over its rx-pool's lending form:
+  `sce_link_runtime::gather::RxLend` (`arm`, `room`, `lend`, `give_back`, `release`) and `sce_link_rx_pool_ops_t`
+  of the new header `sce/forge/link_gather.h`.
+- **`Gather` and `sce_link_gather_t` are what one instance keeps between two pumps**: the slot a frame of its stream
+  is partly read into, and whether its last pump found no free slot (`is_starved`, `sce_link_gather_is_starved`).
+  `Gather::stream` and `Gather::datagrams`, `sce_link_gather_stream` and `sce_link_gather_datagrams` hand each
+  whole frame on in the slot it was read into, with the slot's index, the delivery holding the slot once until the
+  call returns; `close` and `sce_link_gather_close` return what the instance holds.
+- **The C11 reader alone keeps a frame whose delivery stopped** (`<sce:backpressure>block</sce:backpressure>`): the
+  callback answers false, the delivery keeps its hold, `sce_link_gather_is_blocked` answers true, and the next pump,
+  or `sce_link_gather_resume`, hands the frame on again first with the count `*done` its deliveries kept.

@@ -137,6 +137,12 @@ pub mod batch;
 // stream by its framer's header gathers each frame into its slot with.
 pub mod stream;
 
+// Frames gathered in the slots of a link's receive pool (docs/adr/0111, D2 and
+// D4, amendment of 2026-12-08): the world that writes where it is told, the
+// pool's operations a generated link supplies, and what an instance keeps
+// between two pumps.
+pub mod gather;
+
 // The observer of a host's contract, which a link instance the host holds
 // reports its drop without a close to (docs/adr/0111, D3). It is the crate
 // the door's host handles report to as well, so a deployment gives one
