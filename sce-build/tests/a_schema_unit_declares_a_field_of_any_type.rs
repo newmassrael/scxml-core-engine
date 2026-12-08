@@ -48,7 +48,9 @@ const BATCH: [&str; 4] = [
 /// the run's directory, beside the batch fixtures, as `name`. The digest is the
 /// head of the document's source hash (docs/adr/0174, D2), so two spellings of
 /// one meaning carry two, as they carry two hashes; each run's own digest is the
-/// one taken out, so a unit that wrote another number still differs.
+/// one taken out, so a unit that wrote another number still differs. A unit
+/// writes it as its literal, and a Kotlin or a Swift unit a second time as the
+/// sixteen digits the name of its marker ends with; both are taken out.
 fn run(
     args: &[&str],
     name: &str,
@@ -75,10 +77,13 @@ fn run(
             .arg(out.path());
     }
     let digest = generates.then(|| {
-        sce_build::forge::document_digest::literal(
-            sce_build::forge::document_digest::of(&dir.path().join(name), &[])
-                .expect("the document's digest"),
-        )
+        let digest = sce_build::forge::document_digest::of(&dir.path().join(name), &[])
+            .expect("the document's digest");
+        // The literal first: the digits alone are its tail.
+        [
+            sce_build::forge::document_digest::literal(digest),
+            format!("{digest:016x}"),
+        ]
     });
     let output = command.output().expect("invoke sce-codegen");
     let places = [
@@ -98,8 +103,8 @@ fn run(
             for place in &places {
                 text = text.replace(place.as_str(), "<dir>");
             }
-            if let Some(digest) = &digest {
-                text = text.replace(digest.as_str(), "<digest>");
+            for spelling in digest.iter().flatten() {
+                text = text.replace(spelling.as_str(), "<digest>");
             }
             let relative = path
                 .strip_prefix(out.path())
