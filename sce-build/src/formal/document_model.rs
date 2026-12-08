@@ -55,6 +55,7 @@ use crate::model::{Action, BlockRole, Invoke, SCXMLModel, Variable};
 
 use super::algorithm_terms::{self, Callees};
 use super::document_flat;
+use super::lift_text;
 use super::static_terms::{
     self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Reading, Unheld,
     Untranslated, INSTANT_DATA,
@@ -1644,6 +1645,15 @@ pub(super) const LIFT_DATA_PREFIX: &str = "_x_lift_";
 /// so (`super::behaviour::scenario`).
 pub(super) const LIFT_TAKEN_FIELD: &str = "taken";
 
+/// The field of a lift's choice that says whether the text is read, and so
+/// which of the two after it the lift writes: the value it reads as, or the
+/// refusal of it ([`LIFT_REFUSAL_FIELD`]).
+pub(super) const LIFT_READ_FIELD: &str = "read";
+
+/// The field of a lift's choice that holds the refusal of a text that is
+/// not read.
+pub(super) const LIFT_REFUSAL_FIELD: &str = "refusal";
+
 /// Why a `<data>` whose id begins as [`LIFT_DATA_PREFIX`] is refused: the
 /// model holds what a variable's lifts read under such a field of the
 /// datamodel.
@@ -1847,6 +1857,24 @@ pub struct ModelTables {
     /// chooses from it, so a verdict that holds holds within it
     /// (docs/adr/0115, D15, "A bound is not an assumption").
     pub bounds: Vec<String>,
+    /// What the build knows of the texts the lifts into each variable read
+    /// (docs/adr/0163, D15, "A violation through a lift"), by the field the
+    /// variable's choice is held under: what a run that takes the choice is
+    /// told when it is not judged.
+    pub lifts: BTreeMap<String, LiftReadings>,
+}
+
+/// What the build knows of the texts the lifts into one variable read
+/// (docs/adr/0163, D15, "A violation through a lift").
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LiftReadings {
+    /// Each text a lift by schema into the variable is read exactly on: the
+    /// text printed of a value the exploration names, or one written to be
+    /// refused as a refusal the lifts choose among.
+    pub known: Vec<String>,
+    /// What the build writes no text of, each by its name and why: a lift
+    /// that reads one of them takes the model's choice, whatever its text.
+    pub unprinted: Vec<String>,
 }
 
 /// When the environment gives a `<data>` its value (docs/adr/0115, D15).
@@ -2136,7 +2164,7 @@ fn every_value(held: &Held, range: Option<(i128, i128)>) -> Option<(String, usiz
 
 /// The integer a value an exploration names is, as the saved form writes
 /// one: a JSON number, or the text of its digits for a 64-bit integer.
-fn explored_integer_value(value: &serde_json::Value) -> Option<i128> {
+pub(super) fn explored_integer_value(value: &serde_json::Value) -> Option<i128> {
     match value {
         serde_json::Value::Number(number) => number
             .as_i64()
@@ -2157,7 +2185,7 @@ fn explored_integer(written: &str) -> Option<i128> {
 
 /// The bytes `hex` writes, two hexadecimal digits a byte; none where it
 /// holds an odd count of digits or a character that is no digit.
-fn hex_bytes(hex: &str) -> Option<Vec<u8>> {
+pub(super) fn hex_bytes(hex: &str) -> Option<Vec<u8>> {
     let digit = |c: u8| {
         char::from(c)
             .to_digit(16)
@@ -2656,6 +2684,139 @@ struct Lifted {
     /// Whether the variable holds an optional value, which the value a text
     /// reads as is written to present.
     optional: bool,
+    /// Each text a lift by schema into the variable is read exactly on, with
+    /// what it reads as, in the order a lift tests them: the text printed of
+    /// each value the exploration names, then each text written to be
+    /// refused ([`Writer::lifted`]). None where no lift into the variable
+    /// reads by a schema.
+    known: Vec<KnownText>,
+}
+
+/// A text whose reading by a lift the build knows with no reader of its own
+/// (docs/adr/0163, D15, "A violation through a lift"), with what it reads
+/// as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KnownText {
+    text: String,
+    reads: KnownReading,
+}
+
+/// What a [`KnownText`] reads as, as TLA+.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KnownReading {
+    /// The value the text reads as.
+    Value(String),
+    /// The refusal of the text.
+    Refusal(String),
+}
+
+/// The lifts of a document into one variable, as [`Writer::lifted`] gathers
+/// them: the variables they write their refusals to, whether one reads by a
+/// schema, and the text codecs the others read through.
+struct LiftSite<'m> {
+    location: &'m str,
+    refusals: BTreeSet<&'m str>,
+    by_schema: bool,
+    codecs: BTreeSet<&'m str>,
+}
+
+/// The refusals the lifts into a variable choose among
+/// ([`Writer::lift_refusals`]).
+#[derive(Debug, Clone)]
+struct LiftRefusals {
+    /// The refusals, as a TLA+ set.
+    set: String,
+    /// Each refusal that names its code and nothing more, no place, no bound
+    /// and no offset: its code and the refusal as TLA+.
+    bare: Vec<(String, String)>,
+    /// How many refusals of the set name more than their code.
+    placed: usize,
+}
+
+/// The code of the refusal `written`, a record of the refusal document in
+/// the saved form, where it names nothing more: its place the empty pointer
+/// and every other field absent.
+fn bare_refusal(written: &serde_json::Value) -> Option<String> {
+    let code = crate::forge::lift::REFUSAL_CODE_FIELD;
+    let object = written.as_object()?;
+    let named = object.get(code)?.as_str()?;
+    object
+        .iter()
+        .filter(|(field, _)| field.as_str() != code)
+        .all(|(_, value)| value.is_null() || value.as_str() == Some(""))
+        .then(|| named.to_string())
+}
+
+/// What the build knows of the texts the lifts into one variable read
+/// (docs/adr/0163, D15, "A violation through a lift"), as a lift tests them
+/// and as a verdict says them. Where a lift into the variable reads by a
+/// schema (`by_schema`): the text printed of each value of `named`, the
+/// values of the kind `value` the exploration names, each with the JSON it
+/// is written as, and each text written to be refused, as the refusal of
+/// `refusals` that names its code alone. What no text is written of is said
+/// by its name and why: a value with no text, a refusal of a code no text is
+/// written for, a refusal that names more than its code, and whatever a
+/// lift through one of `codecs` reads.
+fn known_readings(
+    value: &Held,
+    named: &[(String, serde_json::Value)],
+    refusals: &LiftRefusals,
+    by_schema: bool,
+    codecs: &BTreeSet<&str>,
+) -> (Vec<KnownText>, LiftReadings) {
+    let mut known: Vec<KnownText> = Vec::new();
+    let mut unprinted = Vec::new();
+    if by_schema {
+        for (term, written) in named {
+            match lift_text::printed(value, written) {
+                Ok(text) if known.iter().any(|of| of.text == text) => {}
+                Ok(text) => known.push(KnownText {
+                    text,
+                    reads: KnownReading::Value(term.clone()),
+                }),
+                Err(why) => unprinted.push(format!("the value {written}: {why}")),
+            }
+        }
+        let refused = lift_text::refused_texts();
+        let mut unwritten: Vec<String> = Vec::new();
+        for (code, term) in &refusals.bare {
+            match refused.iter().find(|(of, _)| *of == code.as_str()) {
+                Some((_, text)) if known.iter().any(|of| of.text == *text) => {}
+                Some((_, text)) => known.push(KnownText {
+                    text: (*text).to_string(),
+                    reads: KnownReading::Refusal(term.clone()),
+                }),
+                None => unwritten.push(format!("`{code}`")),
+            }
+        }
+        if !unwritten.is_empty() {
+            unprinted.push(format!(
+                "the refusals of {} that name no place and no bound: the build writes no text \
+                 that is refused so",
+                unwritten.join(", ")
+            ));
+        }
+        if refusals.placed > 0 {
+            unprinted.push(format!(
+                "{} of the refusals the exploration names, with a place, a bound or an offset: \
+                 the build writes no text for one",
+                refusals.placed
+            ));
+        }
+    }
+    if !codecs.is_empty() {
+        let through: Vec<String> = codecs.iter().map(|codec| format!("`{codec}`")).collect();
+        unprinted.push(format!(
+            "whatever a lift through the text codec {} reads: no printer of a text codec is \
+             built, so the build writes no text of a value of it (docs/adr/0163, D6)",
+            through.join(", ")
+        ));
+    }
+    let readings = LiftReadings {
+        known: known.iter().map(|of| of.text.clone()).collect(),
+        unprinted,
+    };
+    (known, readings)
 }
 
 /// Collects the operators of the module and every refusal met on the way.
@@ -4523,14 +4684,23 @@ impl<'m> Writer<'m> {
     /// observer's lifts are refused, as no environment gives it a text, and
     /// so are the lifts into a variable that write their refusals to two.
     ///
+    /// A lift by schema is read exactly, with no choice taken, on each text
+    /// the build knows the reading of ([`known_readings`]; docs/adr/0163,
+    /// D15, "A violation through a lift"): the text printed of a value the
+    /// exploration names, and a text written to be refused as a refusal that
+    /// names its code alone. What it knows and what it writes no text of is
+    /// recorded for the verdict of a run that takes the choice
+    /// ([`ModelTables::lifts`]).
+    ///
     /// Each field the model holds so, with its kind, in the order the
     /// document first lifts into its variable; its choice is recorded
     /// ([`Self::choices`], [`Self::lifts`]).
     fn lifted(&mut self, held_data: &[(&Variable, Held)]) -> Vec<(String, Held)> {
         let model = self.model;
         // Each variable a lift writes a value to, in document order, with
-        // the variables its lifts write their refusals to.
-        let mut sites: Vec<(&'m str, BTreeSet<&'m str>)> = Vec::new();
+        // the variables its lifts write their refusals to and what they
+        // read by.
+        let mut sites: Vec<LiftSite<'m>> = Vec::new();
         for block in model.content_blocks_in_document_order() {
             for action in block.actions() {
                 action.walk(&mut |action: &'m Action| {
@@ -4538,11 +4708,24 @@ impl<'m> Writer<'m> {
                         return;
                     }
                     let (location, refusal) = (action.location.trim(), action.lift_refusal.trim());
-                    match sites.iter_mut().find(|(known, _)| *known == location) {
-                        Some((_, refusals)) => {
-                            refusals.insert(refusal);
+                    let at = match sites.iter().position(|site| site.location == location) {
+                        Some(at) => at,
+                        None => {
+                            sites.push(LiftSite {
+                                location,
+                                refusals: BTreeSet::new(),
+                                by_schema: false,
+                                codecs: BTreeSet::new(),
+                            });
+                            sites.len() - 1
                         }
-                        None => sites.push((location, BTreeSet::from([refusal]))),
+                    };
+                    let site = &mut sites[at];
+                    site.refusals.insert(refusal);
+                    if crate::forge::text_lift::is_text_lift(action) {
+                        site.codecs.insert(action.lift_codec.trim());
+                    } else {
+                        site.by_schema = true;
                     }
                 });
             }
@@ -4556,9 +4739,15 @@ impl<'m> Writer<'m> {
         let sampled = self.given.sampled;
         // The refusals each variable holds, read once however many
         // variables' lifts write theirs to it.
-        let mut refusal_sets: BTreeMap<&'m str, Option<String>> = BTreeMap::new();
+        let mut refusal_sets: BTreeMap<&'m str, Option<LiftRefusals>> = BTreeMap::new();
         let mut fields = Vec::with_capacity(sites.len());
-        for (location, refusals) in sites {
+        for site in sites {
+            let LiftSite {
+                location,
+                refusals,
+                by_schema,
+                codecs,
+            } = site;
             self.lift_places.insert(location.to_string());
             self.lift_places
                 .extend(refusals.iter().map(|refusal| (*refusal).to_string()));
@@ -4597,11 +4786,14 @@ impl<'m> Writer<'m> {
             let Some(refusal_set) = refusal_set else {
                 continue;
             };
-            let values = self.explored_terms(
+            let named = self.explored_pairs(
                 &value,
                 given,
                 &format!("the values a lift reads into `{location}`"),
             );
+            let mut values: Vec<String> = named.iter().map(|(term, _)| term.clone()).collect();
+            values.sort();
+            values.dedup();
             self.values.bounds.push(format!(
                 "the values a lift reads into `{location}` the exploration names ({})",
                 values.len()
@@ -4611,18 +4803,22 @@ impl<'m> Writer<'m> {
                  into it through one turn reads alike"
             ));
             let field = format!("{LIFT_DATA_PREFIX}{location}");
+            let (known, readings) =
+                known_readings(&value, &named, &refusal_set, by_schema, &codecs);
+            self.values.lifts.insert(field.clone(), readings);
             let (read_as, refused_as) = (self.fresh_name("Lifted"), self.fresh_name("Refused"));
             let choice = |read: &str, value: &str, refusal: &str| {
                 format!(
-                    "[{LIFT_TAKEN_FIELD} |-> FALSE, read |-> {read}, value |-> {value}, \
-                     refusal |-> {refusal}]"
+                    "[{LIFT_TAKEN_FIELD} |-> FALSE, {LIFT_READ_FIELD} |-> {read}, value |-> \
+                     {value}, {LIFT_REFUSAL_FIELD} |-> {refusal}]"
                 )
             };
             let set = format!(
-                "({{{} : {read_as} \\in {{{}}}}} \\cup {{{} : {refused_as} \\in {refusal_set}}})",
+                "({{{} : {read_as} \\in {{{}}}}} \\cup {{{} : {refused_as} \\in {}}})",
                 choice("TRUE", &read_as, &refused.start()),
                 values.join(", "),
                 choice("FALSE", &value.start(), &refused_as),
+                refusal_set.set,
             );
             self.choices.push((field.clone(), Chosen::Lifted, set));
             self.values.chosen.push((field.clone(), Chosen::Lifted));
@@ -4632,15 +4828,16 @@ impl<'m> Writer<'m> {
                     field: field.clone(),
                     refusal: refusal.to_string(),
                     optional,
+                    known,
                 }),
             );
             let kind = Held::Record {
                 alias: field.clone(),
                 fields: vec![
                     (LIFT_TAKEN_FIELD.to_string(), Held::Boolean),
-                    ("read".to_string(), Held::Boolean),
+                    (LIFT_READ_FIELD.to_string(), Held::Boolean),
                     ("value".to_string(), value),
-                    ("refusal".to_string(), *refused),
+                    (LIFT_REFUSAL_FIELD.to_string(), *refused),
                 ],
             };
             fields.push((field, kind));
@@ -4649,25 +4846,42 @@ impl<'m> Writer<'m> {
     }
 
     /// The refusals a lift writes to the variable `refusal`, a record of
-    /// `kind`, as a TLA+ set (docs/adr/0163, D15): those the exploration
-    /// names for the variable (`<sce:sampled data>`), or, where it names
-    /// none, one of each code the record's `code` declares, every other
-    /// field as it starts, so naming no place and no bound. Either is a
-    /// bound every verdict names. None for a record that declares no code,
-    /// which the refusal record (docs/adr/0087, section 2.4) does.
-    fn lift_refusals(&mut self, refusal: &str, kind: &Held) -> Option<String> {
+    /// `kind` (docs/adr/0163, D15): those the exploration names for the
+    /// variable (`<sce:sampled data>`), or, where it names none, one of each
+    /// code the record's `code` declares, every other field as it starts, so
+    /// naming no place and no bound. Either is a bound every verdict names.
+    /// With the set, each refusal that names its code alone, which a text
+    /// written to be refused may be refused as ([`known_readings`]). None
+    /// for a record that declares no code, which the refusal record
+    /// (docs/adr/0087, section 2.4) does.
+    fn lift_refusals(&mut self, refusal: &str, kind: &Held) -> Option<LiftRefusals> {
         let sampled = self.given.sampled;
         if let Some(given) = sampled.iter().find(|given| given.name == refusal) {
-            let terms = self.explored_terms(
+            let named = self.explored_pairs(
                 kind,
                 given,
                 &format!("the refusals a lift writes to `{refusal}`"),
             );
+            let mut terms: Vec<String> = named.iter().map(|(term, _)| term.clone()).collect();
+            terms.sort();
+            terms.dedup();
             self.values.bounds.push(format!(
                 "the refusals a lift writes to `{refusal}` the exploration names ({})",
                 terms.len()
             ));
-            return Some(format!("{{{}}}", terms.join(", ")));
+            let mut bare: Vec<(String, String)> = named
+                .iter()
+                .filter_map(|(term, written)| {
+                    bare_refusal(written).map(|code| (code, term.clone()))
+                })
+                .collect();
+            bare.sort();
+            bare.dedup();
+            return Some(LiftRefusals {
+                set: format!("{{{}}}", terms.join(", ")),
+                placed: terms.len().saturating_sub(bare.len()),
+                bare,
+            });
         }
         let Held::Record { fields, .. } = kind else {
             return None;
@@ -4677,7 +4891,7 @@ impl<'m> Writer<'m> {
             Held::Enum { variants, .. } if name == code => Some(variants),
             _ => None,
         })?;
-        let terms: Vec<String> = codes
+        let bare: Vec<(String, String)> = codes
             .iter()
             .map(|(variant, _)| {
                 let written: Vec<String> = fields
@@ -4690,33 +4904,59 @@ impl<'m> Writer<'m> {
                         }
                     })
                     .collect();
-                format!("[{}]", written.join(", "))
+                (variant.clone(), format!("[{}]", written.join(", ")))
             })
             .collect();
         self.values.bounds.push(format!(
             "the refusals a lift writes to `{refusal}`, one of each code, each naming no place \
              and no bound ({})",
-            terms.len()
+            bare.len()
         ));
-        Some(format!("{{{}}}", terms.join(", ")))
+        let terms: Vec<&str> = bare.iter().map(|(_, term)| term.as_str()).collect();
+        Some(LiftRefusals {
+            set: format!("{{{}}}", terms.join(", ")),
+            bare,
+            placed: 0,
+        })
     }
 
     /// The values `given` names, each as the TLA+ value of the kind `held`
     /// ([`Self::explored_value`]), sorted, each once. One that is no value of
     /// the kind is a problem of the exploration, which names it as `what`.
     fn explored_terms(&mut self, held: &Held, given: &ExploredValues, what: &str) -> Vec<String> {
-        let mut terms: Vec<String> = Vec::with_capacity(given.values.len());
+        let mut terms: Vec<String> = self
+            .explored_pairs(held, given, what)
+            .into_iter()
+            .map(|(term, _)| term)
+            .collect();
+        terms.sort();
+        terms.dedup();
+        terms
+    }
+
+    /// The values `given` names, in the order it names them, each as the
+    /// TLA+ value of the kind `held` with the JSON it is written as. One
+    /// that is no value of the kind is a problem of the exploration, which
+    /// names it as `what`, and is left out.
+    fn explored_pairs(
+        &mut self,
+        held: &Held,
+        given: &ExploredValues,
+        what: &str,
+    ) -> Vec<(String, serde_json::Value)> {
+        let mut pairs = Vec::with_capacity(given.values.len());
         for written in &given.values {
-            match self.explored_value(held, written) {
-                Ok(term) => terms.push(term),
+            let read = serde_json::from_str::<serde_json::Value>(written)
+                .map_err(|error| format!("`{written}` is no JSON value: {error}"))
+                .and_then(|value| self.explored_term(held, &value).map(|term| (term, value)));
+            match read {
+                Ok(pair) => pairs.push(pair),
                 Err(why) => self
                     .problems
                     .push(format!("{what}{}: {why}", given_at(given))),
             }
         }
-        terms.sort();
-        terms.dedup();
-        terms
+        pairs
     }
 
     /// A value the exploration names, `written` as JSON in the saved form,
@@ -5320,6 +5560,24 @@ impl<'m> Writer<'m> {
         trigger: Option<&str>,
         expected: Option<InferredType>,
     ) -> Option<Computed> {
+        match self.computation_of(text, trigger, expected)? {
+            Ok(computed) => Some(computed),
+            Err(construct) => {
+                self.refuse(place, construct);
+                None
+            }
+        }
+    }
+
+    /// [`Self::computed`] of `text` with nothing refused: what it computes,
+    /// or the construct it is refused as where it has no computation, which
+    /// the caller records or answers otherwise.
+    fn computation_of(
+        &mut self,
+        text: &str,
+        trigger: Option<&str>,
+        expected: Option<InferredType>,
+    ) -> Option<Result<Computed, Construct>> {
         let model = self.model;
         let typed = self.typed_here(trigger, |_, ctx| match expected {
             Some(ty) => {
@@ -5365,35 +5623,31 @@ impl<'m> Writer<'m> {
                     })
                 })
         };
-        match outcome {
+        Some(match outcome {
             Ok(computed) => {
                 computed.value.literals_past_tlc(&mut self.values.past_tlc);
                 computed.value.text_literals(&mut self.texts);
-                Some(computed)
+                Ok(computed)
             }
-            Err(untranslated) => {
-                let construct = match untranslated {
-                    Untranslated::Real => Construct::Real,
-                    Untranslated::Input(id) => {
-                        expression_refusal(text, format!("`{id}` is an input, {INPUT}"))
-                    }
-                    Untranslated::Instant => {
-                        let why = if self.role == Role::Observer {
-                            OBSERVER_GIVEN
-                        } else {
-                            INSTANT
-                        };
-                        expression_refusal(
-                            text,
-                            format!("`{}` is {why}", crate::forge::expr::TURN_INSTANT),
-                        )
-                    }
-                    Untranslated::Why(why) => expression_refusal(text, why),
-                };
-                self.refuse(place, construct);
-                None
-            }
-        }
+            Err(untranslated) => Err(match untranslated {
+                Untranslated::Real => Construct::Real,
+                Untranslated::Input(id) => {
+                    expression_refusal(text, format!("`{id}` is an input, {INPUT}"))
+                }
+                Untranslated::Instant => {
+                    let why = if self.role == Role::Observer {
+                        OBSERVER_GIVEN
+                    } else {
+                        INSTANT
+                    };
+                    expression_refusal(
+                        text,
+                        format!("`{}` is {why}", crate::forge::expr::TURN_INSTANT),
+                    )
+                }
+                Untranslated::Why(why) => expression_refusal(text, why),
+            }),
+        })
     }
 
     /// `computation` written over the datamodel `d` and the configuration
@@ -5731,7 +5985,7 @@ impl<'m> Writer<'m> {
                 self.refuse(place, Construct::TextCodec);
                 None
             }
-            "sce_lift" => self.static_lift(place, action, d),
+            "sce_lift" => self.static_lift(place, action, trigger, d),
             "sce_append" => self.static_append(place, action, trigger, d),
             "sce_clear" => self.static_clear(place, action, d),
             "sce_put" => self.static_put(place, action, trigger, d),
@@ -5745,17 +5999,25 @@ impl<'m> Writer<'m> {
     }
 
     /// A `<sce:lift>` (docs/adr/0087, section 2.1; docs/adr/0163, D15) as
-    /// its effect over the datamodel `d`: what the choice of the turn held
-    /// for the variable says ([`Self::lifted`]). A text that is read writes
-    /// the value it reads as to the variable, present where the variable is
-    /// optional, and leaves the refusal absent; a text that is refused
-    /// writes the refusal present and leaves the variable as it was. Either
-    /// way the choice is marked taken and nothing is raised: the statement
-    /// fails in no way a document's error.execution answers. Refused by the
-    /// name of its variable where the model holds no choice for it, and
-    /// where its variable or its refusal's is refused as declared, there
-    /// alone.
-    fn static_lift(&mut self, place: &str, action: &Action, d: &str) -> Option<String> {
+    /// its effect over the datamodel `d`. A lift by schema whose text is
+    /// one the build knows the reading of ([`Lifted::known`]) writes that
+    /// reading and takes no choice; any other lift writes what the choice of
+    /// the turn held for the variable says ([`Self::lifted`]) and marks the
+    /// choice taken. A text that is read writes the value it reads as to the
+    /// variable, present where the variable is optional, and leaves the
+    /// refusal absent; a text that is refused writes the refusal present and
+    /// leaves the variable as it was. Nothing is raised either way: the
+    /// statement fails in no way a document's error.execution answers.
+    /// Refused by the name of its variable where the model holds no choice
+    /// for it, and where its variable or its refusal's is refused as
+    /// declared, there alone.
+    fn static_lift(
+        &mut self,
+        place: &str,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
         let location = action.location.trim();
         let refused_where_declared = self.statics.as_ref().is_some_and(|statics| {
             statics.unheld.contains(location) || statics.unheld.contains(action.lift_refusal.trim())
@@ -5767,17 +6029,45 @@ impl<'m> Writer<'m> {
             Some(Ok(lifted)) => {
                 let (field, refusal) = (&lifted.field, &lifted.refusal);
                 let choice = format!("{d}.{field}");
-                let value = if lifted.optional {
-                    format!("Present({choice}.value)")
-                } else {
-                    format!("{choice}.value")
+                let present = |value: &str| {
+                    if lifted.optional {
+                        format!("Present({value})")
+                    } else {
+                        value.to_string()
+                    }
                 };
+                let value = present(&format!("{choice}.value"));
                 let taken = format!("!.{field} = [{choice} EXCEPT !.{LIFT_TAKEN_FIELD} = TRUE]");
-                Some(format!(
-                    "(IF {choice}.read\n THEN Unchanged([{d} EXCEPT !.{location} = {value}, \
-                     !.{refusal} = Absent, {taken}])\n ELSE Unchanged([{d} EXCEPT !.{refusal} = \
-                     Present({choice}.refusal), {taken}]))"
-                ))
+                let chosen = format!(
+                    "(IF {choice}.{LIFT_READ_FIELD}\n THEN Unchanged([{d} EXCEPT !.{location} = \
+                     {value}, !.{refusal} = Absent, {taken}])\n ELSE Unchanged([{d} EXCEPT \
+                     !.{refusal} = Present({choice}.{LIFT_REFUSAL_FIELD}), {taken}]))"
+                );
+                // docs/adr/0163, D15, "A violation through a lift": a text
+                // the build knows the reading of is read so, each tested in
+                // its order, and the choice is what every other text reads
+                // as. A lift through a text codec has no such text.
+                if lifted.known.is_empty() || crate::forge::text_lift::is_text_lift(action) {
+                    return Some(chosen);
+                }
+                let Some(text) = self.lift_text_read(action, trigger, d) else {
+                    return Some(chosen);
+                };
+                Some(lifted.known.iter().rev().fold(chosen, |otherwise, known| {
+                    let read = match &known.reads {
+                        KnownReading::Value(value) => format!(
+                            "Unchanged([{d} EXCEPT !.{location} = {}, !.{refusal} = Absent])",
+                            present(value)
+                        ),
+                        KnownReading::Refusal(refused) => {
+                            format!("Unchanged([{d} EXCEPT !.{refusal} = Present({refused})])")
+                        }
+                    };
+                    format!(
+                        "(IF {text} = {}\n THEN {read}\n ELSE {otherwise})",
+                        static_terms::code_points(&known.text)
+                    )
+                }))
             }
             Some(Err(why)) => {
                 self.refuse(
@@ -5794,6 +6084,28 @@ impl<'m> Writer<'m> {
                 None
             }
         }
+    }
+
+    /// The text a `<sce:lift>` reads, written over the datamodel `d`, where
+    /// the model writes its computation and the computation cannot fail;
+    /// none otherwise, and the lift then reads as the model chooses,
+    /// whatever its text. Nothing is refused: a text the model computes no
+    /// value of is no fault of the statement, which does not read it in the
+    /// model.
+    fn lift_text_read(
+        &mut self,
+        action: &Action,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> Option<String> {
+        let read = self
+            .computation_of(action.lift_text.trim(), trigger, None)?
+            .ok()?;
+        if read.ty != static_terms::TEXT_TYPE {
+            return None;
+        }
+        let printed = self.print(&read.value, d);
+        (!printed.answer).then_some(printed.text)
     }
 
     /// The `<data>` a statement that writes a list, a map or a set names as
@@ -11852,7 +12164,7 @@ mod tests {
         assert!(
             matches!(
                 writer.lifts.get("answer"),
-                Some(Ok(Lifted { field: held, refusal, optional: true }))
+                Some(Ok(Lifted { field: held, refusal, optional: true, .. }))
                     if *held == field && refusal == "why"
             ),
             "{:?}",
@@ -11936,21 +12248,199 @@ mod tests {
         assert_eq!(lifts.len(), 2);
         let refused_before = writer.refusals.len();
         let taken = format!("!.{field} = [d.{field} EXCEPT !.taken = TRUE]");
-        for lift in &lifts {
-            assert_eq!(
-                writer.static_lift("the block", lift, "d"),
-                Some(format!(
-                    "(IF d.{field}.read\n THEN Unchanged([d EXCEPT !.answer = \
-                     Present(d.{field}.value), !.why = Absent, {taken}])\n ELSE Unchanged([d \
-                     EXCEPT !.why = Present(d.{field}.refusal), {taken}]))"
-                ))
-            );
-        }
+        let chosen = format!(
+            "(IF d.{field}.read\n THEN Unchanged([d EXCEPT !.answer = Present(d.{field}.value), \
+             !.why = Absent, {taken}])\n ELSE Unchanged([d EXCEPT !.why = \
+             Present(d.{field}.refusal), {taken}]))"
+        );
+        // The first lift reads the text of its event, which no event is
+        // given here to hold: the model computes no text, and the lift is
+        // the choice alone. The second reads a variable, and is the choice
+        // wherever its text is none the build knows the reading of
+        // (`a_violation_through_a_lift_is_made_concrete_or_reported_spurious`).
+        assert_eq!(
+            writer.static_lift("the block", lifts[0], None, "d"),
+            Some(chosen.clone())
+        );
+        let kept = writer
+            .static_lift("the block", lifts[1], Some("text.kept"), "d")
+            .expect("a lift of a variable");
+        assert!(
+            kept.starts_with("(IF d.said = <<") && kept.contains(&format!("\n ELSE {chosen})")),
+            "{kept}"
+        );
         assert_eq!(
             writer.refusals.len(),
             refused_before,
             "{:#?}",
             writer.refusals
+        );
+    }
+
+    /// docs/adr/0163, D15, "A violation through a lift", over the fixture
+    /// every lane runs: a lift by schema is read exactly, with no choice
+    /// taken, on each text the build knows the reading of, so a run through
+    /// it is one every lane replays and its violation is judged; on any
+    /// other text it is the choice of the turn, and what the build writes no
+    /// text of is said by name and why, for the verdict of a run that took
+    /// the choice. The texts known are the one printed of each value the
+    /// exploration names and each text written to be refused, as the
+    /// refusal of its code that names nothing more. Turns red if a lift of
+    /// a known text takes the choice or marks it taken, if a known text is
+    /// read as another value or refused by another code, if a refused text
+    /// writes the variable, if a text is known for a value that has none or
+    /// for a refusal that names a place, or if what has no text is left
+    /// unsaid.
+    #[test]
+    fn a_violation_through_a_lift_is_made_concrete_or_reported_spurious() {
+        let document = static_file("static_lift.scxml");
+        let tables = DocumentTables::of(&document).expect("the tables");
+        let sampled = [named("answer", &[ANSWER], None)];
+        let (mut writer, _) = lifting(&document, &tables, &sampled);
+        assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
+        let field = format!("{LIFT_DATA_PREFIX}answer");
+        let typed = writer.values.typed.clone().expect("the data's kinds");
+        let Some((_, Held::Optional(answer))) = typed.iter().find(|(id, _)| id == "answer") else {
+            panic!("`answer` is held optional: {typed:#?}");
+        };
+        let printed = lift_text::printed(answer, &serde_json::from_str(ANSWER).expect("JSON"))
+            .expect("the text printed of the answer");
+        let Some(Ok(Lifted { known, .. })) = writer.lifts.get("answer").cloned() else {
+            panic!("`answer` is lifted: {:?}", writer.lifts);
+        };
+        let (_, _, set) = writer.choices.last().cloned().expect("a choice");
+        let refusal_of = |code: &str| {
+            let term = known
+                .iter()
+                .find_map(|of| match &of.reads {
+                    KnownReading::Refusal(term)
+                        if term.starts_with(&format!("[code |-> \"{code}\", path |-> <<>>, ")) =>
+                    {
+                        Some(term.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| {
+                    panic!("no text is known to be refused as `{code}`: {known:#?}")
+                });
+            assert!(set.contains(&term), "{term} is no refusal of\n{set}");
+            term
+        };
+        let (not_json, not_object) = (refusal_of("notJson"), refusal_of("notObject"));
+        assert_eq!(
+            known,
+            [
+                KnownText {
+                    text: printed.clone(),
+                    reads: KnownReading::Value(ANSWER_TERM.to_string()),
+                },
+                KnownText {
+                    text: String::new(),
+                    reads: KnownReading::Refusal(not_json.clone()),
+                },
+                KnownText {
+                    text: "[1]".to_string(),
+                    reads: KnownReading::Refusal(not_object.clone()),
+                },
+            ]
+        );
+        // What the verdict of a run that took the choice is told: the texts
+        // known, and the codes no text is written to be refused with.
+        let readings = writer.values.lifts.get(&field).cloned().expect("readings");
+        assert_eq!(readings.known, [printed.as_str(), "", "[1]"]);
+        assert_eq!(readings.unprinted.len(), 1, "{:#?}", readings.unprinted);
+        let unwritten = &readings.unprinted[0];
+        assert!(
+            unwritten.starts_with("the refusals of `")
+                && unwritten.contains("`missing`")
+                && unwritten.contains("`tooLong`")
+                && !unwritten.contains("`notJson`")
+                && !unwritten.contains("`notObject`")
+                && unwritten.ends_with(
+                    " that name no place and no bound: the build writes no text that is refused so"
+                ),
+            "{unwritten}"
+        );
+        // The lift of the variable `said`: each known text tested in its
+        // order, read with no choice taken, and the choice for every other.
+        let lifts = lifts_of(&document);
+        let taken = format!("!.{field} = [d.{field} EXCEPT !.taken = TRUE]");
+        let chosen = format!(
+            "(IF d.{field}.read\n THEN Unchanged([d EXCEPT !.answer = Present(d.{field}.value), \
+             !.why = Absent, {taken}])\n ELSE Unchanged([d EXCEPT !.why = \
+             Present(d.{field}.refusal), {taken}]))"
+        );
+        let reading = |text: &str| {
+            format!(
+                "(IF {text} = {}\n THEN Unchanged([d EXCEPT !.answer = Present({ANSWER_TERM}), \
+                 !.why = Absent])\n ELSE (IF {text} = <<>>\n THEN Unchanged([d EXCEPT !.why = \
+                 Present({not_json})])\n ELSE (IF {text} = <<91, 49, 93>>\n THEN Unchanged([d \
+                 EXCEPT !.why = Present({not_object})])\n ELSE {chosen})))",
+                static_terms::code_points(&printed)
+            )
+        };
+        let refused_before = writer.refusals.len();
+        assert_eq!(
+            writer.static_lift("the block", lifts[1], Some("text.kept"), "d"),
+            Some(reading("d.said"))
+        );
+        // The lift of the text its event carries is read by the same texts.
+        let carried = writer
+            .lift_text_read(lifts[0], Some("text.given"), "d")
+            .expect("the text of the event's data is computed");
+        assert!(carried.ends_with(".text"), "{carried}");
+        assert_eq!(
+            writer.static_lift("the block", lifts[0], Some("text.given"), "d"),
+            Some(reading(&carried))
+        );
+        assert_eq!(
+            writer.refusals.len(),
+            refused_before,
+            "{:#?}",
+            writer.refusals
+        );
+        // A value no text is printed of and a refusal that names a place
+        // have no text: each is said, and neither is tested by a lift.
+        let fields = refusal_fields(&writer, "why");
+        let refusal = |code: &str, path: &str| {
+            let members: Vec<String> = fields
+                .iter()
+                .map(|(name, _)| match name.as_str() {
+                    "code" => format!("\"code\": \"{code}\""),
+                    "path" => format!("\"path\": \"{path}\""),
+                    other => format!("\"{other}\": null"),
+                })
+                .collect();
+            format!("{{{}}}", members.join(", "))
+        };
+        let (placed, bare) = (refusal("tooLong", "/title"), refusal("notObject", ""));
+        let nul = ANSWER.replace(r#""title": "ab""#, r#""title": "a\u0000""#);
+        let sampled = [
+            named("why", &[placed.as_str(), bare.as_str()], None),
+            named("answer", &[nul.as_str(), ANSWER], None),
+        ];
+        let (writer, _) = lifting(&document, &tables, &sampled);
+        assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
+        let Some(Ok(Lifted { known, .. })) = writer.lifts.get("answer").cloned() else {
+            panic!("`answer` is lifted: {:?}", writer.lifts);
+        };
+        let texts: Vec<&str> = known.iter().map(|of| of.text.as_str()).collect();
+        assert_eq!(texts, [printed.as_str(), "[1]"]);
+        let readings = writer.values.lifts.get(&field).cloned().expect("readings");
+        assert_eq!(readings.known, texts);
+        assert_eq!(readings.unprinted.len(), 2, "{:#?}", readings.unprinted);
+        assert!(
+            readings.unprinted[0].starts_with("the value {")
+                && readings.unprinted[0].ends_with(
+                    ", with U+0000, which no reader of a text reads (docs/adr/0087, section 2.3)"
+                ),
+            "{}",
+            readings.unprinted[0]
+        );
+        assert_eq!(
+            readings.unprinted[1],
+            "1 of the refusals the exploration names, with a place, a bound or an offset: the \
+             build writes no text for one"
         );
     }
 
@@ -11976,10 +12466,11 @@ mod tests {
                 field: field.clone(),
                 refusal: "why".to_string(),
                 optional: false,
+                known: Vec::new(),
             }),
         );
         let whole = writer
-            .static_lift("the block", lift, "d")
+            .static_lift("the block", lift, None, "d")
             .expect("a lift into a whole record");
         assert!(
             whole.contains(&format!("!.answer = d.{field}.value, !.why = Absent")),
@@ -11989,9 +12480,9 @@ mod tests {
         writer
             .lifts
             .insert("answer".to_string(), Err(LIFT_REFUSALS));
-        assert_eq!(writer.static_lift("the block", lift, "d"), None);
+        assert_eq!(writer.static_lift("the block", lift, None, "d"), None);
         writer.lifts.clear();
-        assert_eq!(writer.static_lift("the block", lift, "d"), None);
+        assert_eq!(writer.static_lift("the block", lift, None, "d"), None);
         assert_eq!(
             writer.refusals[refused_before..],
             [
@@ -12017,7 +12508,11 @@ mod tests {
                 .expect("a sce-static document")
                 .unheld
                 .insert(unheld.to_string());
-            assert_eq!(writer.static_lift("the block", lift, "d"), None, "{unheld}");
+            assert_eq!(
+                writer.static_lift("the block", lift, None, "d"),
+                None,
+                "{unheld}"
+            );
             assert_eq!(writer.refusals.len(), refused_before, "{unheld}");
         }
     }
@@ -12217,9 +12712,12 @@ mod tests {
     /// through a text codec: it is a choice as a lift by schema is, of a
     /// value the exploration names for its variable or of a refusal of any
     /// code, the code of a text no grammar reads among them, and with no
-    /// exploration it is refused by its variable. Turns red if a lift
-    /// through a codec is refused where a lift by schema is modelled, or
-    /// reads no refusal of its own code.
+    /// exploration it is refused by its variable. The build knows the
+    /// reading of no text through a codec, whose printer no lane holds, so
+    /// the lift is the choice alone and the model says by the codec's name
+    /// what it writes no text of. Turns red if a lift through a codec is
+    /// refused where a lift by schema is modelled, reads no refusal of its
+    /// own code, or is read on a text as a lift by schema is.
     #[test]
     fn a_lift_through_a_text_codec_is_a_choice_of_any_value_or_code() {
         let document = static_file("static_lift_version.scxml");
@@ -12262,13 +12760,31 @@ mod tests {
         );
         let lift = lifts_of(&document)[0];
         let written = writer
-            .static_lift("the block", lift, "d")
+            .static_lift("the block", lift, Some("version.given"), "d")
             .expect("a lift through a codec");
         assert!(
-            written.contains(&format!(
-                "!.version = Present(d.{field}.value), !.why = Absent"
-            )),
+            written.starts_with(&format!("(IF d.{field}.read\n THEN "))
+                && written.contains(&format!(
+                    "!.version = Present(d.{field}.value), !.why = Absent"
+                )),
             "{written}"
+        );
+        assert!(
+            matches!(writer.lifts.get("version"), Some(Ok(Lifted { known, .. })) if known.is_empty()),
+            "{:?}",
+            writer.lifts
+        );
+        assert_eq!(
+            writer.values.lifts.get(&field),
+            Some(&LiftReadings {
+                known: Vec::new(),
+                unprinted: vec![
+                    "whatever a lift through the text codec `VersionText` reads: no printer of \
+                     a text codec is built, so the build writes no text of a value of it \
+                     (docs/adr/0163, D6)"
+                        .to_string()
+                ],
+            })
         );
     }
 

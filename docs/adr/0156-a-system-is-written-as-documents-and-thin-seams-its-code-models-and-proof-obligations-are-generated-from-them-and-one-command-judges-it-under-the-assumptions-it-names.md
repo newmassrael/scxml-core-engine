@@ -1573,9 +1573,13 @@ the lift alone refused each of them whole. Two devices of this record could carr
 - **The failure branch is the refusal variable.** A lift raises nothing (ADR 0087, section 2.1), so a refused text
   reaches no transition on `error.execution`; the model writes the refusal present and leaves the variable.
 - **A run that takes a lift's choice is not judged** where TLC finds one that breaks a property: it is no scenario a
-  lane replays until a text is shown that reads as the model chose (ADR 0163 D15's replay, not built). The
-  validation of a lane's recorded run compares the datamodel whole, and a lane's holds no field of the choice, so a
-  recorded run of a document that lifts waits for the same step.
+  lane replays, since no text is shown to read as the model chose. A lift by schema takes none on a text the build
+  knows the reading of, the text printed of a value the exploration names or one written to be refused, so a run
+  through such a text is a scenario and its violation is judged; the verdict of any other names what was taken, the
+  texts known and what the build writes no text of (ADR 0163 D15, "A violation through a lift"). A lift through a
+  text codec has no such text until a printer of a grammar is built. The validation of a lane's recorded run
+  compares the datamodel whole, and a lane's holds no field of the choice, so a recorded run of a document that
+  lifts waits for its own step.
 - **A document is read as its build reads it.** `model` and each judge take the build's `--limit`, and one function
   judges an argument against the bound of its parameter for the generator and for the model
   (`forge::expr::judge_bounded_argument`); a refusal that rests on a bound a name carries says the name and the

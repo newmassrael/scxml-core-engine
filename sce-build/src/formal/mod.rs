@@ -126,6 +126,7 @@ pub mod houdini;
 pub mod inductive;
 pub mod isolation;
 pub mod kani;
+mod lift_text;
 pub mod models;
 pub mod obligations;
 pub mod observed;

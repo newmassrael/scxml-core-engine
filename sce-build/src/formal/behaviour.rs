@@ -37,8 +37,8 @@ use serde_json::{Map, Value as Json};
 
 use super::document_flat::ACTIVE;
 use super::document_model::{
-    call_of_tag, case_of_tag, event_of_tag, state_of_field, Chosen, Held, ModelTables,
-    LIFT_DATA_PREFIX, LIFT_TAKEN_FIELD,
+    call_of_tag, case_of_tag, event_of_tag, state_of_field, Chosen, Held, LiftReadings,
+    ModelTables, LIFT_DATA_PREFIX, LIFT_READ_FIELD, LIFT_REFUSAL_FIELD, LIFT_TAKEN_FIELD,
 };
 use super::tla_value::UNIT;
 use crate::run_trace::{
@@ -404,9 +404,13 @@ impl Reading<'_> {
     /// That no lift has taken, by this state, what the model chose for it to
     /// read (docs/adr/0163, D15): each choice the datamodel holds for a
     /// variable's lifts (`Chosen::Lifted`) says whether a lift of the turn
-    /// took it. A run that took one reads a text as the model chose, a value
-    /// or a refusal no text is shown to read as, and is refused by the
-    /// variable; so is a datamodel that holds no such choice.
+    /// took it. A lift of a text the build knows the reading of takes none
+    /// ("A violation through a lift"), so a run that took one read a text as
+    /// the model chose, a value or a refusal no text is shown to read as,
+    /// and is refused by the variable, with what was taken, the texts the
+    /// build knows the reading of for it and what it writes no text of
+    /// ([`ModelTables::lifts`]); so is a datamodel that holds no such
+    /// choice.
     fn lifts_untaken(&self, tables: &ModelTables) -> Result<(), String> {
         let lifted = || {
             tables
@@ -420,16 +424,18 @@ impl Reading<'_> {
         }
         let datamodel = self.value("datamodel")?;
         for id in lifted() {
-            let taken =
-                field_of(&datamodel, id).and_then(|choice| field_of(choice, LIFT_TAKEN_FIELD));
+            let choice = field_of(&datamodel, id);
+            let taken = choice.and_then(|choice| field_of(choice, LIFT_TAKEN_FIELD));
             match taken {
                 Some(Value::Bool(false)) => {}
                 Some(Value::Bool(true)) => {
                     return Err(format!(
                         "state {}: the run takes what a lift reads into `{}` as the model chose \
-                         it, and no text is shown to read so (docs/adr/0163, D15)",
+                         it, {}, and no text is shown to read so (docs/adr/0163, D15): {}",
                         self.place,
-                        id.strip_prefix(LIFT_DATA_PREFIX).unwrap_or(id.as_str())
+                        id.strip_prefix(LIFT_DATA_PREFIX).unwrap_or(id.as_str()),
+                        choice.map_or_else(|| "a value or a refusal".to_string(), lift_taken),
+                        readings_known(tables.lifts.get(id))
                     ))
                 }
                 _ => {
@@ -731,6 +737,51 @@ impl Reading<'_> {
             name,
             arguments: Some(arguments),
         })
+    }
+}
+
+/// What a lift took of `choice`, the choice of a turn as the datamodel
+/// holds it (docs/adr/0163, D15): a value, or the refusal of the code it
+/// names.
+fn lift_taken(choice: &Value) -> String {
+    let code = field_of(choice, LIFT_REFUSAL_FIELD)
+        .and_then(|refusal| field_of(refusal, crate::forge::lift::REFUSAL_CODE_FIELD));
+    match (field_of(choice, LIFT_READ_FIELD), code) {
+        (Some(Value::Bool(true)), _) => "a value".to_string(),
+        (Some(Value::Bool(false)), Some(Value::Str(code))) => format!("the refusal `{code}`"),
+        _ => "a refusal".to_string(),
+    }
+}
+
+/// What the build knows of the texts the lifts into a variable read, as a
+/// verdict that is not judged says it (docs/adr/0163, D15, "A violation
+/// through a lift"): the texts it knows the reading of, each as JSON writes
+/// a text, which the lift of the run read none of, and what it writes no
+/// text of, each by its name and why.
+fn readings_known(readings: Option<&LiftReadings>) -> String {
+    let nothing = LiftReadings::default();
+    let readings = readings.unwrap_or(&nothing);
+    let known = if readings.known.is_empty() {
+        "the build knows the reading of no text for it".to_string()
+    } else {
+        let texts: Vec<String> = readings
+            .known
+            .iter()
+            .map(|text| Json::String(text.clone()).to_string())
+            .collect();
+        format!(
+            "the lift read a text other than the {} the build knows the reading of ({})",
+            texts.len(),
+            texts.join(", ")
+        )
+    };
+    if readings.unprinted.is_empty() {
+        known
+    } else {
+        format!(
+            "{known}; it writes no text of {}",
+            readings.unprinted.join("; nor of ")
+        )
     }
 }
 
@@ -1754,11 +1805,14 @@ mod tests {
     /// held under a field of its own that says whether a lift took it. A run
     /// in which none did is a scenario, which says the choice neither as an
     /// input nor as data a step writes; a run in which one did reads a text
-    /// as no text is shown to read, and is no scenario, by the variable; and
-    /// a datamodel that holds no such choice is refused. Turns red if a run
-    /// through a lift is written as a scenario a lane would replay, if a run
-    /// through none is refused, or if the choice is said as an input or as
-    /// data.
+    /// as no text is shown to read, and is no scenario, by the variable,
+    /// with what it took and what the build knows of the variable's texts;
+    /// and a datamodel that holds no such choice is refused. Turns red if a
+    /// run through a lift is written as a scenario a lane would replay, if a
+    /// run through none is refused, if the choice is said as an input or as
+    /// data, or if the refusal of a run that took one does not say what it
+    /// took, the texts the build knows the reading of and what it writes no
+    /// text of.
     #[test]
     fn a_run_that_takes_a_lifts_choice_is_no_scenario() {
         let field = format!("{LIFT_DATA_PREFIX}answer");
@@ -1808,8 +1862,39 @@ mod tests {
             .expect_err("a run through a lift is no scenario");
         assert_eq!(
             why,
-            "state 3: the run takes what a lift reads into `answer` as the model chose it, and \
-             no text is shown to read so (docs/adr/0163, D15)"
+            "state 3: the run takes what a lift reads into `answer` as the model chose it, a \
+             value, and no text is shown to read so (docs/adr/0163, D15): the build knows the \
+             reading of no text for it"
+        );
+        // What the build knows of the variable's texts is said, each text as
+        // JSON writes one, and the refusal taken by its code.
+        tables.lifts.insert(
+            field.clone(),
+            LiftReadings {
+                known: vec!["{\"id\":7}".to_string(), String::new()],
+                unprinted: vec![
+                    "the refusals of `tooDeep` that name no place and no bound: the build \
+                     writes no text that is refused so"
+                        .to_string(),
+                    "whatever a lift through the text codec `VersionText` reads: no printer"
+                        .to_string(),
+                ],
+            },
+        );
+        let refused = taken.replace(
+            "read |-> TRUE, value |-> 7, refusal |-> 0]",
+            "read |-> FALSE, value |-> 7, refusal |-> [code |-> \"tooDeep\"]]",
+        );
+        let why = scenario(&read(&refused).expect("a behaviour"), &rows(), &tables)
+            .expect_err("a run through a lift is no scenario");
+        assert_eq!(
+            why,
+            "state 3: the run takes what a lift reads into `answer` as the model chose it, the \
+             refusal `tooDeep`, and no text is shown to read so (docs/adr/0163, D15): the lift \
+             read a text other than the 2 the build knows the reading of (\"{\\\"id\\\":7}\", \
+             \"\"); it writes no text of the refusals of `tooDeep` that name no place and no \
+             bound: the build writes no text that is refused so; nor of whatever a lift through \
+             the text codec `VersionText` reads: no printer"
         );
         let unheld = scenario(
             &read(&typed_report(logged)).expect("a behaviour"),

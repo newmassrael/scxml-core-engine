@@ -242,8 +242,19 @@ text, and chooses as each turn opens whether the text is read and as what. `<sce
 named is refused by name; `<sce:sampled data="W">` of the variable `W` its refusal is kept in names the refusals,
 and with none named a lift is refused once by each code, with no path, no bound and no offset. Every lift into `V`
 through one turn reads the one choice. Each choice multiplies the states a turn opens to by the values and the
-refusals it ranges over, so an exploration of a machine with several such variables names few of each. A run that
-breaks a property through a lift is *not judged* until a text is shown that reads as the model chose.
+refusals it ranges over, so an exploration of a machine with several such variables names few of each.
+
+A lift by `schema` takes no choice on a text the build knows the reading of (docs/adr/0163, D15, "A violation
+through a lift"): the text printed of each value named for `V` (one compact JSON object, its members ascending by
+name, a 64-bit integer the quoted text of its digits, a byte string its quoted Latin-1 text), which reads as that
+value, and the two texts written to be refused, the empty text (`notJson`) and `[1]` (`notObject`), each where the
+refusals hold one of that code with no path, no bound and no offset. A run that breaks a property through such a
+text is a scenario every lane replays, and it is judged as any other violation is. So an exploration that wants a
+violation through a lift judged names, as the text the event carries, the text printed of a value it names for the
+lift. A run in which a lift read any other text took the model's choice and is *not judged*: its verdict names the
+variable, what was taken (a value, or the refusal of which code), the texts the build knows the reading of, and what
+it writes no text of and why (a value that holds a text with U+0000, a refusal of a code no text is written for, a
+refusal that names a place, and whatever a lift through a text codec reads, since no printer of a grammar is built).
 
 An algorithm a condition or a block calls is written into the machine's flat module as the operator its body is
 (docs/adr/0156, "Amended: D17's byte strings, values given and algorithms as built"). The fixture's `cantp.scxml`, a

@@ -1001,8 +1001,8 @@ the first refusal it finds instead of the least.
     false, and a recorded run is validated with it withheld.
   - **A violation.** A run TLC finds that takes a lift's choice is not read as a scenario every lane replays
     (`behaviour::scenario`), since no text is shown to read as the model chose: its verdict is *not judged*, never
-    *violated*. The replay that prints the value by the codec or writes a witness of the code, and reports as
-    spurious what it cannot make concrete, is not built; the second test item 15 of the order names waits for it.
+    *violated*. A lift by schema of a text the build knows the reading of takes no choice, so a run through it is
+    judged ("A violation through a lift" below, and what is built of it there).
   - **Refused by name**: an observer's lift, since no environment gives an observer a text (ADR 0115 D15); the lifts
     into one variable that write their refusals to more than one; and a `<data>` whose id begins `_x_lift_`.
   - **Tests**, in `sce-build/src/formal/document_model.rs`:
@@ -1010,8 +1010,9 @@ the first refusal it finds instead of the least.
     `a_lift_with_no_choice_is_refused_by_its_variable`,
     `what_a_lift_reads_is_what_the_exploration_names_for_its_variables`,
     `a_document_that_lifts_has_a_model_where_its_lifts_are_named_values`,
-    `a_lift_through_a_text_codec_is_a_choice_of_any_value_or_code` and `a_lift_of_an_observer_is_refused`; and in
-    `behaviour.rs`, `a_run_that_takes_a_lifts_choice_is_no_scenario`.
+    `a_lift_through_a_text_codec_is_a_choice_of_any_value_or_code`, `a_lift_of_an_observer_is_refused` and
+    `a_violation_through_a_lift_is_made_concrete_or_reported_spurious`; and in `behaviour.rs`,
+    `a_run_that_takes_a_lifts_choice_is_no_scenario`.
 - **A violation through a lift, decided 2026-12-08.** "Made concrete before it is reported" is decided as a refinement
   of the model, made before the search, and not as a rewriting of the run TLC found:
   - **What makes a run through a lift concrete.** The choice over-approximates one function, the reading of a text. A
@@ -1028,7 +1029,8 @@ the first refusal it finds instead of the least.
     text of its digits, a byte string its quoted Latin-1 text); and of each refusal the lifts choose among, a text the
     build writes that the Rust runtime's reader (`sce_rust_runtime::event_payload::PayloadFields::lift`), run by the
     build as the model is written, refuses with exactly that record. The build writes two such texts, the empty text
-    (`notJson`) and `1` (`notObject`), each refused at no place and with no bound. For a lift through a text codec:
+    (`notJson`) and `[1]` (`notObject`), each refused at no place and with no bound, and each a text
+    `scenarios/static_lift.json` holds every lane to refuse so. For a lift through a text codec:
     none. No lane holds the printer of a grammar (step 9 of the order), so the build has no text of a value to give,
     and a refusal through a codec names an offset no text is written for.
   - **What a verdict says.** A run in which no lift took the turn's choice is a scenario as any other: every text in
@@ -1057,6 +1059,23 @@ the first refusal it finds instead of the least.
     match: the run TLC found is then checked lift by lift, a reading the model chose otherwise is added to what it
     knows, and the search is made again (the loop of Clarke et al. 2000). It serves a text codec before its printer
     lands, and is the next step of this decision.
+  - **As built, 2026-12-08.** `sce-build/src/formal/lift_text.rs` writes the texts: `printed`, the text of a value
+    by the writers the Rust runtime's inject seam writes a typed payload by, kept where the runtime's reader takes it,
+    and `refused_texts`, each text written to be refused with the code the runtime's reader answers of it.
+    `Writer::lifted` keeps them for each variable a lift by schema writes, in the order a lift tests them, and
+    `Writer::static_lift` writes a lift whose text the model computes with no failure as one test of the text
+    against each, the choice of the turn its last branch; a text the model computes no value of, and every lift
+    through a codec, is the choice alone. `ModelTables::lifts` carries what is known and what has no text to
+    `behaviour::scenario`, whose refusal of a run that took a choice is the verdict's reason. A value that
+    holds a list is printed with the array of its elements; a map or a set is read by no lift by schema (ADR 0108
+    D7) and has no text. The two halves are tested apart, the model's statement and
+    the reader of a run; no test runs TLC over a document that lifts and breaks a property, which waits for a
+    properties fixture of such a document. Tests: in `lift_text.rs`,
+    `the_text_printed_of_a_value_is_the_one_a_lift_reads_back`, `a_list_and_a_union_are_printed_as_a_lift_reads_them`,
+    `a_value_with_no_text_is_named_with_why` and
+    `a_text_written_to_be_refused_is_paired_with_the_code_the_reader_gives`; in `document_model.rs`,
+    `a_violation_through_a_lift_is_made_concrete_or_reported_spurious`; in `behaviour.rs`,
+    `a_run_that_takes_a_lifts_choice_is_no_scenario`.
 - A plan has no TLA+ module of its own: a grammar is a function, not a protocol, and a function is judged by a theorem
   over every input (D14), where a model explores the states of a machine.
 
@@ -1382,8 +1401,8 @@ Each step lands with a test that fails without it.
 15. **The model** (D15): in the tests of `sce-build/src/formal/document_model.rs`,
     `refuses_c_names_every_place_a_text_codec_refuses` (the media type's places as disjuncts, `Printable`
     uninterpreted), once ADR 0156 D3 writes `Refuses_C`; `a_lift_through_a_text_codec_is_a_choice_of_any_value_or_code`
-    (written, D15 "As built, 2026-12-08") and `a_violation_through_a_lift_is_made_concrete_or_reported_spurious`, once
-    the replay that makes a run through a lift concrete is built; and
+    and `a_violation_through_a_lift_is_made_concrete_or_reported_spurious` (both written, D15 "As built, 2026-12-08"
+    and "A violation through a lift"); and
     `a_print_is_refused_by_name_by_the_model_generator` (`Construct::TextCodec`). Red without it: the media type has no
     disjunct.
 16. **The other lanes** (D16): `a_text_codec_is_refused_by_name_on_a_lane_that_does_not_serve_it`, one assertion per
