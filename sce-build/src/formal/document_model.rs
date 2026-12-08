@@ -1884,12 +1884,12 @@ const ONE_VALUE_ELSEWHERE: &str =
 const ONE_VALUE_COMPUTED_NAME: &str = "one value of an event an eventexpr computes";
 
 /// Why a `sce-static` document's `<send>` of one value is refused whose
-/// value may be absent or is of a kind a lane carries in another form than
-/// the saved form a run says it in (docs/adr/0214, D2): a byte string, an
-/// integer wider than 32 bits, or a kind that is no scalar, enumeration or
-/// text.
-const ONE_VALUE_KIND: &str =
-    "one value of a kind a lane carries in another form than the saved form a run says";
+/// value may be absent or is of a kind that is no integer, boolean,
+/// enumeration, text or byte string (docs/adr/0214, D2): every lane's wire
+/// spells a value of those kinds in its saved form, which a run says, and no
+/// other kind is carried as one value.
+const ONE_VALUE_KIND: &str = "one value that may be absent, or of a kind that is no integer, \
+     boolean, enumeration, text or byte string";
 
 /// Why a `sce-static` document's `<send>` is refused whose `<content>` body
 /// is an XML document (docs/adr/0214, D2), whose DOM no model holds.
@@ -8041,7 +8041,7 @@ impl<'m> Writer<'m> {
     /// carries a value of the kind the first one does
     /// ([`ModelTables::one_values`]). Refused where the event's schema
     /// declares fields, its name is computed, or the value may be absent or
-    /// is of a kind a lane carries in another form than the saved form.
+    /// is of a kind no lane carries as one value ([`ONE_VALUE_KIND`]).
     fn one_value_record(
         &mut self,
         place: &str,
@@ -8095,9 +8095,18 @@ impl<'m> Writer<'m> {
                     other => Width::of_inferred(other).map(Held::Integer),
                 },
             };
+            // Every lane's wire spells a value of these kinds in its saved
+            // form, a 64-bit integer as the text of its digits and a byte
+            // string as the Latin-1 text of its bytes (docs/adr/0086, section
+            // 3), so a run says it as its delivery carried it.
             let carried = match kind {
-                Some(Held::Integer(width)) if width.bits <= 32 => Held::Integer(width),
-                Some(kind @ (Held::Boolean | Held::Enum { .. } | Held::Text { .. })) => kind,
+                Some(
+                    kind @ (Held::Integer(_)
+                    | Held::Boolean
+                    | Held::Enum { .. }
+                    | Held::Text { .. }
+                    | Held::Bytes { .. }),
+                ) => kind,
                 _ => {
                     self.refuse(place, Construct::Send(ONE_VALUE_KIND));
                     return None;
@@ -12657,8 +12666,8 @@ topology:
     /// which no other form of the event shares. Turns red if an event a send
     /// carries one value of is also raised or sent with none, carried as a
     /// value of another kind, given by the environment, or named as the
-    /// platform's, and the model is written all the same; or a value of a
-    /// kind a lane carries in another form than the saved form is.
+    /// platform's, and the model is written all the same; or a value that
+    /// may be absent is.
     #[test]
     fn one_value_an_event_carries_is_its_only_form() {
         fn at(state: &str, alter: &dyn Fn(&mut Action), model: &mut SCXMLModel) {
@@ -12715,28 +12724,79 @@ topology:
             refused(&platform, Options::default()),
             [format!("the event error.seat: {elsewhere}")]
         );
-        let mut wide = fixture_text(
+        let mut absent = fixture_text(
             "formal_properties",
             &DESK.replace(
                 r#"<data id="seat" sce:type="uint8" expr="0"/>"#,
-                r#"<data id="seat" sce:type="uint8" expr="0"/><data id="big" sce:type="uint64" expr="0"/>"#,
+                r#"<data id="seat" sce:type="uint8" expr="0"/><data id="due" sce:type="optional&lt;uint8&gt;" expr="null"/>"#,
             ),
         );
         at(
             "idle",
             &|send: &mut Action| {
                 held(send);
-                send.contentexpr = "big".to_string();
+                send.contentexpr = "due".to_string();
             },
-            &mut wide,
+            &mut absent,
         );
         assert_eq!(
-            refused(&wide, Options::default()),
+            refused(&absent, Options::default()),
             [format!(
                 "transition 0 of state `idle`: {}",
                 Construct::Send(ONE_VALUE_KIND)
             )]
         );
+    }
+
+    /// docs/adr/0214, D2: a byte string and an integer wider than 32 bits are
+    /// one value an event carries as any other kind is: every lane's wire
+    /// spells them in their saved form, the Latin-1 text of the bytes and the
+    /// text of the digits, which a run says as its delivery carried it. Turns
+    /// red if either kind is refused again (`one_value_record`'s `carried`)
+    /// or held as another kind.
+    #[test]
+    fn a_byte_string_and_a_wide_integer_are_carried_as_one_value() {
+        let seat = r#"<data id="seat" sce:type="uint8" expr="0"/>"#;
+        for (declared, read, kind) in [
+            (
+                r#"<data id="big" sce:type="uint64" expr="0"/>"#,
+                "big",
+                Held::Integer(Width {
+                    signed: false,
+                    bits: 64,
+                }),
+            ),
+            (
+                r#"<data id="frame" sce:type="bytes[4]" expr="'ab'"/>"#,
+                "frame",
+                Held::Bytes { bound: 4 },
+            ),
+        ] {
+            let mut model = fixture_text(
+                "formal_properties",
+                &DESK.replace(seat, &format!("{seat}{declared}")),
+            );
+            {
+                let send = &mut model
+                    .states
+                    .get_mut("idle")
+                    .expect("the state idle")
+                    .transitions[0]
+                    .actions[0];
+                send.event = "seat.held".to_string();
+                send.params.clear();
+                send.contentexpr = read.to_string();
+            }
+            let written = write(&model, "doc.scxml", Options::default()).expect("a model");
+            assert_eq!(
+                written.tables.one_values.get("seat.held"),
+                Some(&kind),
+                "{read}"
+            );
+            let text = format!("{}{}", written.text, written.flat);
+            let expected = format!("Ev_seat_2eheld({})", kind.snowcat());
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
     }
 
     /// docs/adr/0214, D2: a `targetexpr` takes the send to the value of its

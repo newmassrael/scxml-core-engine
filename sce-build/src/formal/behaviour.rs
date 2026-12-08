@@ -1625,11 +1625,24 @@ mod tests {
     }
 
     /// docs/adr/0214, D2: an event a send carries one value of is read with
-    /// that value in the saved form of its kind. Turns red if the value is
-    /// dropped, read as the fields of a record, written in another form than
-    /// its kind's, or a value of another kind is read as one.
+    /// that value in the saved form of its kind, a byte string as the Latin-1
+    /// text of its bytes and an integer of 64 bits as the text of its digits
+    /// among them. Turns red if the value is dropped, read as the fields of a
+    /// record, written in another form than its kind's, or a value of another
+    /// kind is read as one.
     #[test]
     fn the_one_value_an_event_carries_is_read_in_the_saved_form() {
+        let mut tables = typed_tables();
+        tables
+            .one_values
+            .insert("frame".to_string(), Held::Bytes { bound: 4 });
+        tables.one_values.insert(
+            "stamp".to_string(),
+            Held::Integer(Width {
+                signed: false,
+                bits: 64,
+            }),
+        );
         let last = |event: &str| {
             let text = format!(
                 "Error: Invariant G is violated.\nError: The behavior up to this point is:\n\
@@ -1641,11 +1654,19 @@ mod tests {
                 state: &behaviour.states[0],
                 place: 1,
             };
-            reading.last_queued(EXTERNAL_QUEUE, &typed_tables())
+            reading.last_queued(EXTERNAL_QUEUE, &tables)
         };
         assert_eq!(
             last("[Ev_seat |-> <<65, 49>>]"),
             Ok(("seat".to_string(), Some(serde_json::json!("A1"))))
+        );
+        assert_eq!(
+            last("[Ev_frame |-> <<2, 62, 128>>]"),
+            Ok(("frame".to_string(), Some(serde_json::json!("\u{2}>\u{80}"))))
+        );
+        assert_eq!(
+            last("[Ev_stamp |-> 7]"),
+            Ok(("stamp".to_string(), Some(serde_json::json!("7"))))
         );
         assert_eq!(
             last("[Ev_level |-> -3]"),
