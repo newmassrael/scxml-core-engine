@@ -1,0 +1,25 @@
+{
+  "machine": "static_deployed_table",
+  "about": "The machine of `static_deployed_table` built from a deployment whose table holds no row (docs/adr/0109, D12): a list within its bound, so the reader takes it and the machine starts with `row_count` at 0. Every read by an index then reads nothing and raises error.execution, the index computed from the length among them, and a walk of the table runs its body no times. Expected values are derived from the document and the configuration, not observed from a backend.",
+  "deployment": { "rows": [] },
+  "steps": [
+    { "note": "started on a table of no rows",
+      "expect": { "state": "writing", "variables": { "row_count": 0, "cursor": 0, "written": 0, "row": { "chip": 0, "reg": 0, "bits": 0, "wait_ms": 0 }, "errors": 0 } } },
+
+    { "note": "an empty table has no row under the cursor: nothing is read and the cursor does not move",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 0, "reg": 0, "bits": 0, "written": 0, "cursor": 0, "errors": 1 } } },
+
+    { "note": "nor a last one: len(rows) - 1 is an unsigned underflow, and the record stays as its <sce:set>s built it",
+      "event": "row.last",
+      "expect": { "state": "writing", "variables": { "row": { "chip": 0, "reg": 0, "bits": 0, "wait_ms": 0 }, "errors": 2 } } },
+
+    { "note": "the guard reads no row, so it is false and says so, and the unguarded transition answers",
+      "event": "wait.asked",
+      "expect": { "state": "writing", "variables": { "waits": 0, "no_waits": 1, "errors": 3 } } },
+
+    { "note": "a walk of no rows runs its body no times and fails nothing",
+      "event": "rows.total",
+      "expect": { "state": "writing", "variables": { "total_wait_ms": 0, "checksum": 0, "errors": 3 } } }
+  ]
+}

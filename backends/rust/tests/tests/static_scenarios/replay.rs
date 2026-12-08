@@ -28,6 +28,9 @@ use tree::static_composed_content_sm::{StaticComposedContentPersist, StaticCompo
 use tree::static_composed_payload_sm::{StaticComposedPayloadPersist, StaticComposedPayloadPolicy};
 use tree::static_composed_relay_sm::{StaticComposedRelayPersist, StaticComposedRelayPolicy};
 use tree::static_counter_sm::{StaticCounterPersist, StaticCounterPolicy};
+use tree::static_deployed_table_sm::{
+    StaticDeployedTableDeployment, StaticDeployedTablePersist, StaticDeployedTablePolicy,
+};
 use tree::static_deployment_sm::{
     StaticDeploymentDeployment, StaticDeploymentPersist, StaticDeploymentPolicy,
 };
@@ -1061,6 +1064,58 @@ fn static_deployment_is_built_from_the_values_its_deployment_supplies() {
             }),
             text,
         );
+    });
+}
+
+// A machine built from a table its deployment supplies (docs/adr/0109, D12), a list
+// of records under a named bound, replayed from `text`: the scenario's `deployment`,
+// read by the reader the machine's build wrote, builds the machine and the one a
+// restore builds, since the saved state holds no row of the table.
+fn replay_static_deployed_table(text: &str) {
+    let deployment = sce_rust_scenarios::deployment_of(text, StaticDeployedTableDeployment::read);
+    replay_with_hosts(
+        Box::new(Engine::new(StaticDeployedTablePolicy::new(
+            deployment.clone(),
+        ))),
+        |engine| engine.save().expect("saves"),
+        Hosts::none().restorer(|saved| {
+            Box::new(
+                Engine::<StaticDeployedTablePolicy>::restore_with(
+                    StaticDeployedTablePolicy::new(deployment.clone()),
+                    saved,
+                    SceClock::default(),
+                    0,
+                )
+                .expect("the saved machine restores"),
+            )
+        }),
+        text,
+    );
+}
+
+// The table is read a row at a time by an index: a field of the row under a cursor in
+// an assignment, an operand and a guard, the row whole into a record of its schema,
+// and every row as the item of a loop and by the loop's index. An index that is not
+// below the table's length reads nothing, leaves what the statement would have
+// written as it was and raises `error.execution`.
+#[test]
+fn static_deployed_table_reads_its_rows_by_an_index() {
+    on_a_stack_the_machine_fits(|| {
+        replay_static_deployed_table(include_str!(
+            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_deployed_table.json"
+        ));
+    });
+}
+
+// A table of no rows is a list within its bound: the machine starts, every read by
+// an index fails, the index computed from the length among them, and a walk of the
+// table runs its body no times.
+#[test]
+fn static_deployed_table_reads_no_row_of_an_empty_table() {
+    on_a_stack_the_machine_fits(|| {
+        replay_static_deployed_table(include_str!(
+            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_deployed_table_empty.json"
+        ));
     });
 }
 

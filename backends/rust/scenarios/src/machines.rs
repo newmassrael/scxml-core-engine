@@ -314,6 +314,8 @@ scenarios! {
     "static_counter" => static_counter_sm::{StaticCounterPolicy, StaticCounterPersist};
     "static_counter_bound" => static_counter_sm::{StaticCounterPolicy, StaticCounterPersist};
     "static_deployed_frames" => static_deployed_frames_sm::{StaticDeployedFramesPolicy, StaticDeployedFramesPersist} @ Manual ~ RecordingStaticDeployedFramesActions => static_deployed_frames ^ StaticDeployedFramesDeployment;
+    "static_deployed_table" => static_deployed_table_sm::{StaticDeployedTablePolicy, StaticDeployedTablePersist} ^ StaticDeployedTableDeployment;
+    "static_deployed_table_empty" => static_deployed_table_sm::{StaticDeployedTablePolicy, StaticDeployedTablePersist} ^ StaticDeployedTableDeployment;
     "static_deployment" => static_deployment_sm::{StaticDeploymentPolicy, StaticDeploymentPersist} ^ StaticDeploymentDeployment;
     "static_donedata" => static_donedata_sm::{StaticDonedataPolicy, StaticDonedataPersist};
     "static_donedata_content" => static_donedata_content_sm::{StaticDonedataContentPolicy, StaticDonedataContentPersist};

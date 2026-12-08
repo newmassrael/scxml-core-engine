@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A value the deployment
+  supplies"; docs/adr/0109, D12): a machine built from a table its deployment supplies,
+  a list of records, which it reads a row at a time by an index and never writes.
+
+  `rows` is a list of at most `i2c_rows` records of `schema_i2c_row.scxml`, 32 as
+  written and the number a build gives the limit `i2c_rows` where it gives one: the
+  register writes that bring up the chips on an I2C bus, each with the time to wait
+  after it. The machine starts with `row_count` at the table's length and a `cursor`
+  at its first row.
+
+  `row.next` reads the row under the cursor a field at a time (`rows[cursor].reg`),
+  adds its wait to `waited_ms` and moves the cursor on; `row.take` takes the row under
+  the cursor whole into the record `row`, and `row.last` the last one, by an index
+  computed from the length; `wait.asked` is guarded by a field of the row under the
+  cursor; `rows.total` walks the table with a `<foreach>`, reading each row as the
+  loop's item and by the loop's index; `row.skip` and `rewind` move the cursor
+  alone. An index that is not below the length reads nothing: the statement it stands
+  in is skipped and its block ends, a guard it stands in is false, and error.execution
+  says so, which `errors` counts.
+
+  The table reaches the machine as one JSON object, the configuration of its
+  deployment: `deployment/table.yaml` writes it under the machine, which
+  `sce-codegen generate`, given the deployment, checks against the bound and writes as
+  `deployment/static_deployed_table.config.json`; `deployment/too_many_rows.json` holds
+  one row more than the bound, which the machine's reader refuses. Rust, C++ and C11
+  build the machine from them
+  (backends/rust/tests/tests/a_machine_reads_its_deployments_values.rs,
+  tests/integration/AMachineReadsItsDeploymentsValuesTest.cpp,
+  backends/c/tests/integration/test_static_scalars.c); every other backend refuses the
+  `<data>` by name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="writing" datamodel="sce-static" name="static_deployed_table">
+  <sce:import kind="event-schema" src="schema_i2c_row.scxml" as="Row"/>
+  <datamodel>
+    <data id="rows" sce:type="list&lt;record:Row&gt;[i2c_rows=32]" sce:from="deployment"/>
+    <data id="row_count" sce:type="uint32" expr="len(rows)" sce:direction="out"/>
+    <data id="cursor" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="chip" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="reg" sce:type="uint16" expr="0" sce:direction="out"/>
+    <data id="bits" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="waited_ms" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="written" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="row" sce:type="record:Row" sce:direction="out">
+      <sce:set name="chip" expr="0"/>
+      <sce:set name="reg" expr="0"/>
+      <sce:set name="bits" expr="0"/>
+      <sce:set name="wait_ms" expr="0"/>
+    </data>
+    <data id="total_wait_ms" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="checksum" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="waits" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="no_waits" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="errors" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="writing">
+    <!-- The row under the cursor, a field at a time. Past the last row the first
+         read fails: nothing is written and the cursor stays where it was. -->
+    <transition event="row.next" type="internal">
+      <assign location="chip" expr="rows[cursor].chip"/>
+      <assign location="reg" expr="rows[cursor].reg"/>
+      <assign location="bits" expr="rows[cursor].bits"/>
+      <assign location="waited_ms" expr="waited_ms + rows[cursor].wait_ms"/>
+      <assign location="written" expr="written + 1"/>
+      <assign location="cursor" expr="cursor + 1"/>
+    </transition>
+    <!-- The row under the cursor, whole, and the last row, whole. -->
+    <transition event="row.take" type="internal">
+      <assign location="row" expr="rows[cursor]"/>
+    </transition>
+    <transition event="row.last" type="internal">
+      <assign location="row" expr="rows[len(rows) - 1]"/>
+    </transition>
+    <!-- A guard over a field of the row under the cursor. -->
+    <transition event="wait.asked" cond="rows[cursor].wait_ms &gt; 0" type="internal">
+      <assign location="waits" expr="waits + 1"/>
+    </transition>
+    <transition event="wait.asked" type="internal">
+      <assign location="no_waits" expr="no_waits + 1"/>
+    </transition>
+    <!-- Every row, as the loop's item and by the loop's index. -->
+    <transition event="rows.total" type="internal">
+      <assign location="total_wait_ms" expr="0"/>
+      <assign location="checksum" expr="0"/>
+      <foreach array="rows" item="each" index="i">
+        <assign location="total_wait_ms" expr="total_wait_ms + each.wait_ms"/>
+        <assign location="checksum" expr="checksum + rows[i].bits"/>
+      </foreach>
+    </transition>
+    <transition event="row.skip" type="internal">
+      <assign location="cursor" expr="cursor + 8"/>
+    </transition>
+    <transition event="rewind" type="internal">
+      <assign location="cursor" expr="0"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="errors + 1"/>
+    </transition>
+  </state>
+</scxml>

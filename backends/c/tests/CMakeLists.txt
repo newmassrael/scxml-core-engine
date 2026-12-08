@@ -3344,6 +3344,14 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_deployment.scxml"
         STAGE_ALSO schema_server_limits.scxml
     )
+    # A machine built from a table its deployment supplies (docs/adr/0109, D12): a list of records
+    # under a named bound, read a row at a time by an index, so the staging carries the schema of a
+    # row. Generated at the bound the document writes, which the driver's refusal test names.
+    sce_generate_static_integration_c_test(static_deployed_table
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_deployed_table.scxml"
+        STAGE_ALSO schema_i2c_row.scxml
+    )
     # A map and a set variable (docs/adr/0108): put, read, asked, removed, walked and full, keyed
     # by a number, a record of two 64-bit halves and a text, each value a number or a record, so
     # the staging carries the schema of each event's payload and of each record beside the machine.
@@ -3753,6 +3761,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_union_SOURCES}
         ${INTEGRATION_C_TEST_static_deployment_SOURCES}
         ${INTEGRATION_C_TEST_static_deployed_frames_SOURCES}
+        ${INTEGRATION_C_TEST_static_deployed_table_SOURCES}
         ${_HOTP_TRUNCATE_HEADERS}
         ${INTEGRATION_C_TEST_static_map_SOURCES}
         ${INTEGRATION_C_TEST_static_map_full_SOURCES}

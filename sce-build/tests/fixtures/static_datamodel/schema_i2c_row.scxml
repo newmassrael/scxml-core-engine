@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  One row of the table `static_deployed_table.scxml`'s deployment supplies
+  (docs/adr/0109, D12): a register write to a chip on an I2C bus and the time
+  to wait after it. Four numbers and nothing else, so the record is plain data
+  wherever it is held. An event schema used as a record type: no machine sends
+  `i2c.row`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="schema_i2c_row"
+       sce:event-name="i2c.row">
+  <datamodel>
+    <data id="chip" sce:type="uint8" sce:direction="in"/>
+    <data id="reg" sce:type="uint16" sce:direction="in"/>
+    <data id="bits" sce:type="uint8" sce:direction="in"/>
+    <data id="wait_ms" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>

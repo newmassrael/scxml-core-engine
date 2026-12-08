@@ -1,0 +1,123 @@
+{
+  "machine": "static_deployed_table",
+  "about": "A machine built from a table its deployment supplies (docs/adr/0109, D12): `rows`, a list of at most 32 records of four numbers, given in `deployment` as the configuration a host reads from a file, which the machine's own reader reads. Twenty-four register writes for three chips on an I2C bus, each with the time to wait after it. `row.next` reads the row under the cursor a field at a time and moves the cursor on, `row.take` and `row.last` take a row whole into the record `row`, `wait.asked` is guarded by a field of the row under the cursor, and `rows.total` walks every row. An index that is not below the table's length reads nothing, leaves what the statement would have written as it was, and raises error.execution, which `errors` counts. A saved state holds no row of the table, and a restore builds the machine from it again. Expected values are derived from the document and the configuration, not observed from a backend.",
+  "deployment": { "rows": [
+    { "chip": 72, "reg": 16, "bits": 241, "wait_ms": 0 },
+    { "chip": 72, "reg": 787, "bits": 0, "wait_ms": 10 },
+    { "chip": 72, "reg": 1, "bits": 2, "wait_ms": 0 },
+    { "chip": 72, "reg": 12288, "bits": 1, "wait_ms": 5 },
+    { "chip": 72, "reg": 12289, "bits": 128, "wait_ms": 0 },
+    { "chip": 72, "reg": 65535, "bits": 255, "wait_ms": 0 },
+    { "chip": 72, "reg": 774, "bits": 64, "wait_ms": 0 },
+    { "chip": 72, "reg": 775, "bits": 3, "wait_ms": 100 },
+    { "chip": 64, "reg": 2, "bits": 51, "wait_ms": 0 },
+    { "chip": 64, "reg": 3, "bits": 16, "wait_ms": 0 },
+    { "chip": 64, "reg": 1024, "bits": 7, "wait_ms": 0 },
+    { "chip": 64, "reg": 1025, "bits": 200, "wait_ms": 0 },
+    { "chip": 64, "reg": 1026, "bits": 9, "wait_ms": 20 },
+    { "chip": 64, "reg": 4096, "bits": 85, "wait_ms": 0 },
+    { "chip": 64, "reg": 4097, "bits": 170, "wait_ms": 0 },
+    { "chip": 64, "reg": 4098, "bits": 33, "wait_ms": 250 },
+    { "chip": 26, "reg": 256, "bits": 1, "wait_ms": 0 },
+    { "chip": 26, "reg": 257, "bits": 0, "wait_ms": 0 },
+    { "chip": 26, "reg": 258, "bits": 127, "wait_ms": 0 },
+    { "chip": 26, "reg": 513, "bits": 4, "wait_ms": 0 },
+    { "chip": 26, "reg": 514, "bits": 8, "wait_ms": 0 },
+    { "chip": 26, "reg": 515, "bits": 12, "wait_ms": 1 },
+    { "chip": 26, "reg": 768, "bits": 99, "wait_ms": 0 },
+    { "chip": 26, "reg": 12290, "bits": 254, "wait_ms": 65535 }
+  ] },
+  "steps": [
+    { "note": "started on the table the deployment supplies: its length, and a cursor at its first row",
+      "expect": { "state": "writing", "variables": { "row_count": 24, "cursor": 0, "chip": 0, "reg": 0, "bits": 0, "waited_ms": 0, "written": 0, "row": { "chip": 0, "reg": 0, "bits": 0, "wait_ms": 0 }, "total_wait_ms": 0, "checksum": 0, "waits": 0, "no_waits": 0, "errors": 0 } } },
+
+    { "note": "the first row, a field at a time: the chip, the register and the bits written to it, and no wait to add",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 72, "reg": 16, "bits": 241, "waited_ms": 0, "written": 1, "cursor": 1, "errors": 0 } } },
+
+    { "note": "the second row, whose wait is added",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 72, "reg": 787, "bits": 0, "waited_ms": 10, "written": 2, "cursor": 2 } } },
+
+    { "note": "the row under the cursor, whole: every field of the third row, and the cursor where it was",
+      "event": "row.take",
+      "expect": { "state": "writing", "variables": { "row": { "chip": 72, "reg": 1, "bits": 2, "wait_ms": 0 }, "cursor": 2, "written": 2, "errors": 0 } } },
+
+    { "note": "the guard reads the wait of the row under the cursor, which is none, so the unguarded transition answers",
+      "event": "wait.asked",
+      "expect": { "state": "writing", "variables": { "waits": 0, "no_waits": 1, "errors": 0 } } },
+
+    { "note": "the third row, a field at a time",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 72, "reg": 1, "bits": 2, "waited_ms": 10, "written": 3, "cursor": 3 } } },
+
+    { "note": "the fourth row waits, so the guard holds",
+      "event": "wait.asked",
+      "expect": { "state": "writing", "variables": { "waits": 1, "no_waits": 1, "errors": 0 } } },
+
+    { "note": "every row walked once: the waits read as the loop's item, the bits by the loop's index",
+      "event": "rows.total",
+      "expect": { "state": "writing", "variables": { "total_wait_ms": 65921, "checksum": 1770, "cursor": 3, "errors": 0 } } },
+
+    { "note": "restored into a machine built from the same table, which the saved state does not hold: the cursor stands where it was saved, and the fourth row is read",
+      "restore": true,
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 72, "reg": 12288, "bits": 1, "waited_ms": 15, "written": 4, "cursor": 4, "row_count": 24, "row": { "chip": 72, "reg": 1, "bits": 2, "wait_ms": 0 }, "total_wait_ms": 65921, "checksum": 1770, "errors": 0 } } },
+
+    { "note": "the cursor moves on eight rows",
+      "event": "row.skip",
+      "expect": { "state": "writing", "variables": { "cursor": 12, "written": 4 } } },
+
+    { "note": "the thirteenth row",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 64, "reg": 1026, "bits": 9, "waited_ms": 35, "written": 5, "cursor": 13 } } },
+
+    { "note": "and eight more",
+      "event": "row.skip",
+      "expect": { "state": "writing", "variables": { "cursor": 21 } } },
+
+    { "note": "the twenty-second row",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 26, "reg": 515, "bits": 12, "waited_ms": 36, "written": 6, "cursor": 22 } } },
+
+    { "note": "the twenty-third",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 26, "reg": 768, "bits": 99, "waited_ms": 36, "written": 7, "cursor": 23 } } },
+
+    { "note": "the last row, whose register, bits and wait are the largest the table holds",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 26, "reg": 12290, "bits": 254, "waited_ms": 65571, "written": 8, "cursor": 24, "errors": 0 } } },
+
+    { "note": "the last row, whole, by an index computed from the length",
+      "event": "row.last",
+      "expect": { "state": "writing", "variables": { "row": { "chip": 26, "reg": 12290, "bits": 254, "wait_ms": 65535 }, "errors": 0 } } },
+
+    { "note": "index 24 is not below the length 24: nothing is read, the cursor and the count stay where they were, and error.execution is raised",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 26, "reg": 12290, "bits": 254, "waited_ms": 65571, "written": 8, "cursor": 24, "errors": 1 } } },
+
+    { "note": "nor is a row taken whole from there: the record keeps the row it held, all four fields of it",
+      "event": "row.take",
+      "expect": { "state": "writing", "variables": { "row": { "chip": 26, "reg": 12290, "bits": 254, "wait_ms": 65535 }, "errors": 2 } } },
+
+    { "note": "a guard that reads past the table is false and says so, and the unguarded transition answers",
+      "event": "wait.asked",
+      "expect": { "state": "writing", "variables": { "waits": 1, "no_waits": 2, "errors": 3 } } },
+
+    { "note": "the cursor moves to the bound itself",
+      "event": "row.skip",
+      "expect": { "state": "writing", "variables": { "cursor": 32, "errors": 3 } } },
+
+    { "note": "index 32 is past every row the type could hold: nothing is read",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 26, "reg": 12290, "bits": 254, "written": 8, "cursor": 32, "errors": 4 } } },
+
+    { "note": "back to the first row",
+      "event": "rewind",
+      "expect": { "state": "writing", "variables": { "cursor": 0, "errors": 4 } } },
+
+    { "note": "which reads as it did the first time",
+      "event": "row.next",
+      "expect": { "state": "writing", "variables": { "chip": 72, "reg": 16, "bits": 241, "waited_ms": 65571, "written": 9, "cursor": 1, "errors": 4 } } }
+  ]
+}
