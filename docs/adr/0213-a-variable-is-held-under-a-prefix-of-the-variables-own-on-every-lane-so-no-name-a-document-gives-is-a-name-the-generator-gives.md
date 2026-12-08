@@ -637,13 +637,35 @@ is taken, in the shape (i) gives the library; (b) would refuse names the languag
 
 D8 holds for the text the Interpreter's engine composes as it does for the lowering's.
 
-**Left open: the Lua engine.** Under `LuaEngine` the composed text reads the Lua runtime's `JSON` and `_isArray`,
-and a variable is a Lua global of its id; a Lua name holds no `$`, so the engine answers no holder and a
-variable named `JSON` is read in place of the table. The generated lanes whose script engine is that runtime
-(the Kotlin, Swift and C11 helpers) compose `JSON.stringify` the same way. No lowered `sce-static` document runs
-there: the frontend's Lua emitter has no spelling for `$`, so lowered text runs under QuickJS alone. Closing
-it is a holder the Lua runtime reads by a name no variable can take, a change to the runtime every Lua-backed
-lane loads, and it is not made here.
+**The Lua runtime's names (step 5c).** Under `LuaEngine`, and on every generated lane whose script engine is the
+Lua runtime (Rust, Go, Python, Kotlin, Swift, C11), a variable is a Lua global of its id, in the table the runtime
+reads Lua's own library and `JSON` from. A Lua name holds no `$`, but no variable's id begins with `_` (5b
+(iii)), so the same guarantee is a name that begins with one. Counted before this step, the text that read a
+global by a name an id may take while a document runs:
+
+| Where | Lanes | Names read | A variable of that name |
+|---|---|---|---|
+| `ecma_semantics.lua` (113 reads) and `json_builtins.lua` (107) | All seven | `string`, `math`, `type`, `table`, `tostring`, `tonumber`, `pairs`, `ipairs`, `next`, `select`, `rawequal`, `rawset`, `setmetatable`, `error`; `JSON` inside the JSON file | Each operator and method the library implements fails; `rawset` was read by the write of every new global, so every later new variable failed |
+| The emitter (`sce-build/src/ecmascript/lua.rs`, `filters.rs`) | All seven | `math` (`%`, `Math.*`), `table` (`push`, `join`), `pairs` (`for in`), `JSON`, `Object`, `error` (a refused expression) | The lowered expression fails |
+| A lane's own text | C++ (`__add`, `ScriptDialect::stringify`), Rust and Python (`__add`, `read_json`, the `<data>` reader), Go (`ReadDatamodelJSON`, the `<data>` reader), Kotlin (`__add`, the payload, the plain copy, the DOM chunk, the helper), Swift (the DOM, the binder, the helper), C11 (39 reads in three templates, `lua_getglobal("JSON")`) | `tostring`, `JSON`, `pairs`, `rawget`, `rawset`, `setmetatable`, `table`, `error`, `ipairs`, `pcall`, `utf8`, `type`, `math` | The value is not handed out, or the step fails |
+
+- **The runtime takes the names when a session is created.** `ecma_semantics.lua`, which every Lua engine loads
+  first, holds Lua's library as the members of `_sce_engine` before any text of a document runs, and
+  `json_builtins.lua` adds `JSON`, `ecma_semantics.lua` `Object`. Both files read every one of them there, the
+  write of a new global included.
+- **The emitter names the holder.** `ENGINE_OBJECTS` (`sce-build/src/ecmascript/lua.rs`) is `_sce_engine`, and
+  the emitter writes `_sce_engine.math.fmod(a, b)`, `_sce_engine.JSON.stringify(x)`,
+  `_sce_engine.table.insert` and `_sce_engine.error(...)`. The functions a document's own text calls
+  (`String`, `Number`, `parseInt`) stay globals under their names: a document that declares one shadows it, as
+  ECMAScript lets it.
+- **A lane's own text reads the holder.** Text composed in Lua names `_sce_engine`, as it names `_isArray`;
+  `read_json` on Rust, Go and Python asks the engine where it holds `JSON` (`held_language_objects`,
+  `LanguageObjectHolder`), as C++ does, and the Lua engine answers `_sce_engine`. The C++ `LuaEngine` answers
+  no holder: ECMAScript composed for it is lowered, and the lowering reads `_sce_engine.JSON`.
+
+A document's variable named `JSON`, `Math` or `Object` is not read by a lowered `JSON.x`: the frontend takes
+the three namespaces by name, as it did before this step. That is no change, and it is not the language's answer;
+5b (i) is the decision about it.
 
 ## Considered and rejected
 
@@ -778,6 +800,13 @@ lane loads, and it is not made here.
   string where its composed text reads them by their names; a caller of the two questions hands the engine. A
   consumer that matched the text QuickJS was asked (`JSON.stringify(x)`) matches `$SceEngine.JSON.stringify(x)`.
   A session of QuickJS holds `$SceEngine`, which no `<data id>` can name.
+- **A Lua session holds `_sce_engine`, and the Lua the frontend emits reads Lua's library and `JSON` there**
+  (`_sce_engine.math.fmod(a, b)`, `_sce_engine.JSON.stringify(x)`). A consumer that matched the text of a
+  lowered expression, or of the Lua a lane composes, matches the new spelling; a host's script that calls
+  `string.format` or `JSON.parse` by name still can, where no variable takes the name. Every generated machine
+  whose text reads the library changes text, and a committed tree that holds one is generated again. Rust's
+  `IScriptEngine` has `held_language_objects`, Python's `held_language_objects`, and Go's engine may implement
+  `LanguageObjectHolder`; an engine of a host's own that does not answers no holder, as before.
 
 ## Order of work
 
@@ -790,7 +819,7 @@ lane loads, and it is not made here.
 | 4b | An enum's variants under the same rule, in place of the refusal each lane gave a union's cases | Landed |
 | 5 | The Interpreter: the variables apart from the names the lowering, the library and the engine put in the script's scope, which hold a `$`; the installing `<data>` under an id the document does not write; the two refusals by name removed (D11) | Landed |
 | 5b | The Interpreter: the variables apart from the names ECMAScript and the SCXML processor put in the same scope ("The Interpreter"): (i) the objects of the language and `In` read only as the library was handed them, by a first `<data>`; (ii) ECMAScript the eighth language `validation/reserved-code-identifier` asks; (iii) an id that begins with `_` no variable's | Landed |
-| 5c | The Interpreter: the objects of the language the engine's own script reads while a document runs (`JSON`, `Array`, `Proxy`), taken by QuickJS when a session is created and held under `$SceEngine`; the engine's setups are functions of the objects they read, called with the held ones; `IScriptEngine::heldLanguageObjects` says where an engine holds them, and the dialect's `stringify` and `isArray` read them there ("The Interpreter", "The names the engine reads"). The Lua engine's names are left open | Landed |
+| 5c | The Interpreter: the objects of the language the engine's own script reads while a document runs (`JSON`, `Array`, `Proxy`), taken by QuickJS when a session is created and held under `$SceEngine`; the engine's setups are functions of the objects they read, called with the held ones; `IScriptEngine::heldLanguageObjects` says where an engine holds them, and the dialect's `stringify` and `isArray` read them there ("The Interpreter", "The names the engine reads"); the Lua runtime holds Lua's library, `JSON` and `Object` under `_sce_engine` when a session is created, and the runtime, the emitter and each lane's composed Lua read them there ("The Lua runtime's names") | Landed |
 | 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
 | 6b | A forge Procedure on C++, Go, Kotlin and C11 holds its data and helpers under the variables' prefix, as Rust does; Python's shift off a list and Swift's refusal by name are replaced by the same member; a procedure's data and helpers are one kind of D9 ("A forge Procedure") | Landed |
 | 6c | The unit of a stateful import a procedure or a validator holds is a member under the variables' prefix on all seven lanes, read through its holder; a host that named it by the alias (Rust, Python, a Go validator) reads it by a reader of that name (D1 form 3); an alias is a member of a procedure for D9; Swift's refusal by name is removed ("A forge Procedure", "A held import") | Landed |
@@ -939,6 +968,17 @@ The tests, each of which reads the generator's names from the generator:
   (`tests/integration/AStaticDatamodelRunsLoweredUnderTheInterpreterTest.cpp`): step 5c run. Variables named
   `JSON`, `Array`, `Proxy` and `console` are lowered and run; after an event `_event` reads, a list is read by
   `readJson` and written as a `<log>` writes it, and the probe of a `<foreach>` answers.
+- The cases of the group `library-names` (`tests/ecmascript/ecma262_semantics.json`, and their rows in
+  `ecma262_emitted_lua.json`): step 5c on the Lua runtime, on every reader of the table. With variables named
+  `string`, `table`, `math`, `type`, `tostring`, `tonumber`, `pairs`, `ipairs`, `select`, `error`,
+  `setmetatable`, `getmetatable`, `rawequal`, `rawget`, `next`, `pcall` and `rawset`, `%`, `Math`, `join`,
+  `push`, `JSON`, `+` on a string, `==`, `typeof`, `Object.keys`, `concat`, ToBoolean and `parseInt` answer
+  as ECMA-262 says.
+- `TheLuaEngineReadsTheLibraryTheRuntimeHolds` (`tests/engine/ScriptLanguageSeamTest.cpp`) and
+  `a_variable_named_like_the_library` (`backends/rust/lua/tests/`, `backends/go/lua/`,
+  `backends/python/tests/ecmascript/`): step 5c on the Lua engines. With `JSON`, `tostring` and `rawset`
+  globals of the session, `JSON.stringify` composed by the lane and `read_json` answer, a new global is written,
+  and the bare `JSON.stringify` fails.
 
 ## Amendment, 2026-12-09: the parameters of a host operation (D13)
 
