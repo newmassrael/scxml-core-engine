@@ -1165,3 +1165,138 @@ fn a_record_an_operation_answers_is_its_schema_s_payload_in_both_languages() {
         assert!(c11.contains(line), "missing `{line}` in:\n{c11}");
     }
 }
+
+/// The unit `language` generates from the fixture `inquiry`, a seam of a
+/// value that may be absent and of a list of a count at every place a seam
+/// writes one.
+fn inquiry(language: Language) -> String {
+    let content =
+        std::fs::read_to_string(fixture_dir().join("inquiry.scxml")).expect("read the seam");
+    generate(&content, "inquiry", language, &fixture_dir())
+        .unwrap_or_else(|why| panic!("inquiry ({language:?}) is refused: {why}"))
+        .1
+}
+
+/// A value that may be absent and a list of a count (docs/adr/0170, the
+/// amendment for a value that may be absent, item 4). Rust holds the first as
+/// an `Option` and the second as the runtime's bounded list held in place,
+/// taken by reference as a byte string is, and starts each at its literal; the
+/// checked caller reads `null`, `.value`, `??`, `len` and an element as the
+/// contract writes them, with no parentheses its unit would be warned of. C11
+/// holds the first in the struct `sce/forge/optional.h` gives every such value
+/// and the second in a struct of its elements and their count, named by its
+/// element and its bound and taken by a pointer to the caller's.
+///
+/// Turns red if `RustNames::value` or `CNames::value` in `seam_interface`
+/// spells either otherwise, if `by_reference` passes a list of a count by
+/// value, if `bounds_of` declares no text for the element of a list, if
+/// `RustNames::literal` or `CNames::literal` starts one otherwise, if the C11
+/// header leaves out `sce/forge/optional.h` or the declaration of an optional
+/// enumeration (`render_seam_c11`), or if the translation of `x.value`,
+/// `x ?? d` and `xs[i]` in `seam_contract` (`present_value`, `otherwise`,
+/// the `Index` arm) writes another term.
+#[test]
+fn a_value_that_may_be_absent_and_a_list_of_a_count_are_held_in_both_languages() {
+    const WANTED: &str = "::sce_forge_runtime::portable::BoundedList<InquiryText8, 2, \
+                          ::sce_forge_runtime::portable::Inline>";
+    const CODES: &str =
+        "::sce_forge_runtime::portable::BoundedList<u16, 4, ::sce_forge_runtime::portable::Inline>";
+    const READ: &str = "the value of a value that may be absent is read where it is present";
+    let unit = inquiry(Language::Rust);
+    for expected in [
+        "pub type InquiryText8 = ::sce_forge_runtime::portable::SceString<8, \
+         ::sce_forge_runtime::portable::Inline>;"
+            .to_string(),
+        "/// - `asked`, `optional<uint32>`, initially absent.".to_string(),
+        "/// - `classes`, `list<string[8]>[2]`, initially empty.".to_string(),
+        "/// - `limit`, `optional<uint8>`, initially `3`.".to_string(),
+        "/// - `marks`, `list<uint16>[4]`, initially `1, 2`.".to_string(),
+        format!("fn ask(&mut self, age: Option<u32>, wanted: &{WANTED}) -> Option<u16>;"),
+        format!(
+            "fn begin(&mut self, world: &mut W, age: Option<u32>, wanted: &{WANTED}, \
+             codes: &{CODES}) -> Option<u16>;"
+        ),
+        format!(
+            "fn begin(&mut self, age: Option<u32>, wanted: &{WANTED}, codes: &{CODES}) -> \
+             Result<Option<u16>, InquiryFault>;"
+        ),
+        "pub last: Option<tx_result::TxResult>,".to_string(),
+        "pub limit: Option<u8>,".to_string(),
+        format!("pub marks: {CODES},"),
+        "last: None,".to_string(),
+        "limit: Some(3),".to_string(),
+        format!("marks: <{CODES}>::proven(&[1, 2]),"),
+        format!(
+            "if !(age.is_none() || ((match age {{ Some(sce_v) => sce_v as i128, \
+             None => unreachable!(\"{READ}\") }}) > 0i128)) {{"
+        ),
+        "clause: \"requires age === null || age.value > 0\",".to_string(),
+        "if !(age.map_or(60i128, |sce_v| sce_v as i128) >= 1i128) {".to_string(),
+        "if !(((codes.as_slice().len() as i128) > 0i128) && \
+         ((codes.as_slice()[(0i128) as usize] as i128) > 0i128)) {"
+            .to_string(),
+        "let result = self.body.begin(&mut self.world, age, wanted, codes);".to_string(),
+        format!(
+            "if !(if result.is_some() {{ ((match result {{ Some(sce_v) => sce_v as i128, \
+             None => unreachable!(\"{READ}\") }}) == \
+             (codes.as_slice()[(0i128) as usize] as i128)) }} else {{ true }}) {{"
+        ),
+    ] {
+        assert!(
+            unit.contains(expected.as_str()),
+            "the unit lacks `{expected}`:\n{unit}"
+        );
+    }
+    assert!(
+        !unit.contains("clause: \"ensures marks"),
+        "a clause over the abstract state is checked at the call:\n{unit}"
+    );
+
+    let header = inquiry(Language::C11);
+    for expected in [
+        "#include \"sce/forge/optional.h\"",
+        "} sce_static_string_8_t;",
+        "typedef TxResult_t tx_result_enum_t;",
+        "SCE_OPTIONAL_DECLARE(enum_tx_result, tx_result_enum_t, SCE_OPTIONAL_SAME_VALUE)",
+        "/* A `list<string[8]>[2]`: at most 2 elements and the count of those it holds, `len`, in a",
+        "typedef struct {\n    sce_static_string_8_t items[2];\n    size_t len;\n} \
+         inquiry_string_8_list_2_t;",
+        "typedef struct {\n    uint16_t items[4];\n    size_t len;\n} inquiry_uint16_list_4_t;",
+        "sce_optional_uint16_t inquiry_world_ask(inquiry_world_t *world, \
+         sce_optional_uint32_t age, const inquiry_string_8_list_2_t *wanted);",
+        "sce_optional_uint16_t inquiry_begin(inquiry_t *self, inquiry_world_t *world, \
+         sce_optional_uint32_t age, const inquiry_string_8_list_2_t *wanted, \
+         const inquiry_uint16_list_4_t *codes);",
+        "sce_optional_enum_tx_result_t last;",
+        "sce_optional_uint8_t limit;",
+        "inquiry_uint16_list_4_t marks;",
+        ".last = { .present = false }, .limit = { .present = true, .value = 3 }, \
+         .marks = { .items = { 1, 2 }, .len = 2 }",
+    ] {
+        assert!(
+            header.contains(expected),
+            "the header lacks `{expected}`:\n{header}"
+        );
+    }
+    // Each list type is declared once, whatever number of places writes it.
+    assert_eq!(
+        header.matches("} inquiry_string_8_list_2_t;").count(),
+        1,
+        "{header}"
+    );
+}
+
+/// A seam of no value that may be absent and no list of a count writes none
+/// of what holds one: the header of `every_form` includes no
+/// `sce/forge/optional.h`, so every header written before the amendment for a
+/// value that may be absent is written as it was. Turns red if
+/// `render_seam_c11` sets `holds_optional` for a seam that holds none.
+#[test]
+fn a_seam_of_no_value_that_may_be_absent_includes_no_header_of_one() {
+    let content =
+        std::fs::read_to_string(fixture_dir().join("every_form.scxml")).expect("read the seam");
+    let (_, header) = generate(&content, "every_form", Language::C11, &fixture_dir())
+        .unwrap_or_else(|why| panic!("every_form is refused: {why}"));
+    assert!(!header.contains("sce/forge/optional.h"), "{header}");
+    assert!(!header.contains("_list_"), "{header}");
+}

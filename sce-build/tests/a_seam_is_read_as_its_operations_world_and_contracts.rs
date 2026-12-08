@@ -42,6 +42,13 @@
 //!   record anywhere else, one no import names, a field that is no scalar of a
 //!   seam, a field of an enumeration the seam does not import by the record's
 //!   alias, and a field the record does not declare are each refused.
+//! - A value that may be absent and a list of a count (docs/adr/0170, the
+//!   amendment for a value that may be absent) are read at every place a seam
+//!   writes a type but a function of the world, each with the literal it
+//!   starts at, and a contract reads them by the words a statechart does; a
+//!   list of a least count, a value that may be absent of what is no scalar,
+//!   an initial value that is none of the type, and the value of one read
+//!   where the clause has not proven it present are each refused.
 //!
 //! Every document is run through the binary an author's goes through, with
 //! no backend named: the rules are judged before a backend is chosen, and a
@@ -138,13 +145,107 @@ const CASES: &[Case] = &[
         code: "validation/seam-type-unbounded",
         exit: 3,
     },
+    // A value that may be absent and a list of a count (the amendment for a
+    // value that may be absent, items 1 and 3).
     Case {
-        name: "list_of_open_length",
+        name: "list_of_a_least_count",
         body: r#"  <sce:operation name="tx">
-    <sce:param name="frames" type="list&lt;uint8&gt;[4]"/>
+    <sce:param name="frames" type="list&lt;uint8&gt;[2..8]"/>
   </sce:operation>"#,
         code: "validation/seam-type-unbounded",
         exit: 3,
+    },
+    Case {
+        name: "list_of_lists",
+        body: r#"  <sce:operation name="tx">
+    <sce:param name="rows" type="list&lt;list&lt;uint8&gt;[2]&gt;[2]"/>
+  </sce:operation>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "optional_float",
+        body: r#"  <sce:operation name="tx">
+    <sce:param name="ratio" type="optional&lt;float64&gt;"/>
+  </sce:operation>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "optional_in_a_function",
+        body: r#"  <sce:world>
+    <sce:function name="known" result="bool">
+      <sce:param name="age" type="optional&lt;uint8&gt;"/>
+    </sce:function>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "list_in_a_function",
+        body: r#"  <sce:world>
+    <sce:function name="sum" result="uint8">
+      <sce:param name="codes" type="list&lt;uint8&gt;[4]"/>
+    </sce:function>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+        code: "validation/seam-type-unbounded",
+        exit: 3,
+    },
+    Case {
+        name: "initial_of_a_value_that_may_be_absent",
+        body: r#"  <sce:state>
+    <sce:field name="limit" type="optional&lt;uint8&gt;" initial="none"/>
+  </sce:state>
+  <sce:operation name="tx"/>"#,
+        code: "validation/attribute-rule-violated",
+        exit: 3,
+    },
+    Case {
+        name: "initial_variant_undeclared_of_a_value_that_may_be_absent",
+        body: r#"  <sce:state>
+    <sce:field name="last" type="optional&lt;enum:tx_result&gt;" initial="lost"/>
+  </sce:state>
+  <sce:operation name="tx"/>"#,
+        code: "validation/invalid-attribute",
+        exit: 3,
+    },
+    Case {
+        name: "initial_list_past_its_count",
+        body: r#"  <sce:state>
+    <sce:field name="marks" type="list&lt;uint8&gt;[2]" initial="1,2,3"/>
+  </sce:state>
+  <sce:operation name="tx"/>"#,
+        code: "validation/attribute-rule-violated",
+        exit: 3,
+    },
+    Case {
+        name: "initial_list_of_texts",
+        body: r#"  <sce:state>
+    <sce:field name="classes" type="list&lt;string[8]&gt;[2]" initial="a"/>
+  </sce:state>
+  <sce:operation name="tx"/>"#,
+        code: "validation/attribute-rule-violated",
+        exit: 3,
+    },
+    Case {
+        name: "value_read_unproven",
+        body: r#"  <sce:operation name="tx">
+    <sce:param name="age" type="optional&lt;uint32&gt;"/>
+    <sce:require cond="age.value &gt; 0"/>
+  </sce:operation>"#,
+        code: "expression/optional-read-unproven",
+        exit: 4,
+    },
+    Case {
+        name: "null_beside_a_value_never_absent",
+        body: r#"  <sce:operation name="tx">
+    <sce:param name="age" type="uint32"/>
+    <sce:require cond="age !== null"/>
+  </sce:operation>"#,
+        code: "expression/type-mismatch",
+        exit: 4,
     },
     Case {
         name: "float_result",
@@ -1007,6 +1108,104 @@ fn a_seam_is_read_into_its_model() {
     }
 }
 
+/// The fixture of a value that may be absent and a list of a count at every
+/// place a seam writes one.
+fn inquiry() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/inquiry.scxml")
+}
+
+/// A value that may be absent and a list of a count are types of a seam
+/// (docs/adr/0170, the amendment for a value that may be absent, items 1 to
+/// 3): the fixture `inquiry`, which writes each as a field of the world state
+/// and of the abstract state and as a parameter and a result of a world call
+/// and of an operation, is accepted with every contract that reads them
+/// (`null` beside `===` and `!==`, an optional value compared with another and
+/// with a present one, `??`, `.value` under each narrowing, `len`, an element
+/// by its index, an element that is a text measured, two lists compared
+/// whole), and each is read into the model as its type and the literal it
+/// starts at: `null` as no value, a literal of the value a present one holds,
+/// the empty string as the list of none, and the literals of a list's first
+/// values. Turns red if `forge::seam::admits` refuses `optional<T>` or
+/// `list<T>[N]`, if `literal` in `forge::parser::seam` reads `null` or the
+/// empty list otherwise, or if `judge_clauses` in `forge::seam` types no
+/// element of a list a path names (`world.classes[0]`).
+#[test]
+fn a_value_that_may_be_absent_and_a_list_of_a_count_are_read_into_the_model() {
+    use sce_build::forge::model::SeamLiteral;
+    let output = check(
+        &repo_root(),
+        "sce-build/tests/fixtures/seam/inquiry.scxml",
+        &[],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = std::fs::read_to_string(inquiry()).expect("read the fixture");
+    let label = DocumentLabel {
+        identifier: "inquiry",
+        diagnostic_label: "inquiry.scxml",
+    };
+    let parsed = parse_forge_with_imports(&text, label)
+        .expect("the document parses")
+        .expect("the forge entry point claims a seam");
+    let ForgeDocument::Seam(m) = &parsed.document else {
+        panic!("read as {:?}", parsed.document.kind());
+    };
+    let typed = |fields: &[sce_build::forge::model::SeamField]| -> Vec<(String, String)> {
+        fields
+            .iter()
+            .map(|f| (f.name.clone(), f.sce_type.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        typed(&m.world.state),
+        [
+            ("asked".to_string(), "optional<uint32>".to_string()),
+            ("classes".to_string(), "list<string[8]>[2]".to_string()),
+        ]
+    );
+    assert_eq!(m.world.state[0].initial, SeamLiteral::Null);
+    assert_eq!(m.world.state[1].initial, SeamLiteral::Array(Vec::new()));
+    assert_eq!(
+        typed(&m.state),
+        [
+            ("last".to_string(), "optional<enum:tx_result>".to_string()),
+            ("limit".to_string(), "optional<uint8>".to_string()),
+            ("marks".to_string(), "list<uint16>[4]".to_string()),
+        ]
+    );
+    assert_eq!(m.state[0].initial, SeamLiteral::Null);
+    assert_eq!(m.state[1].initial, SeamLiteral::Int(3));
+    assert_eq!(
+        m.state[2].initial,
+        SeamLiteral::Array(vec![SeamLiteral::Int(1), SeamLiteral::Int(2)])
+    );
+    let written = |params: &[sce_build::forge::model::SeamParam]| -> Vec<String> {
+        params.iter().map(|p| p.sce_type.to_string()).collect()
+    };
+    let ask = &m.world.calls[0];
+    assert_eq!(
+        written(&ask.params),
+        ["optional<uint32>", "list<string[8]>[2]"]
+    );
+    assert_eq!(
+        ask.result.as_ref().map(ToString::to_string),
+        Some("optional<uint16>".to_string())
+    );
+    let begin = &m.operations[0];
+    assert_eq!(
+        written(&begin.params),
+        ["optional<uint32>", "list<string[8]>[2]", "list<uint16>[4]"]
+    );
+    assert_eq!(
+        begin.result.as_ref().map(ToString::to_string),
+        Some("optional<uint16>".to_string())
+    );
+    assert_eq!(m.enum_aliases(), ["tx_result"]);
+}
+
 /// A backend that does not generate a seam, named on the command line,
 /// refuses the document by name (`generate/unsupported-feature`, exit 7):
 /// the document is read and checked first, and only generating it is
@@ -1404,6 +1603,60 @@ fn a_record_holds_a_byte_string_and_a_text_of_a_bound() {
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A record an operation answers holds a scalar that may be absent
+/// (docs/adr/0170, the amendment for a value that may be absent, item 1),
+/// which its postcondition tests against `null` and reads with `??`; a list is
+/// no field of one. Turns red if `admits_in_record` in `forge::seam` refuses a
+/// value that may be absent or takes a list, or if the contract's scope types
+/// no such field of the record.
+#[test]
+fn a_record_holds_a_scalar_that_may_be_absent_and_no_list() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let anchor = r#"    <sce:ensure cond="result.count === count"/>"#;
+    assert!(ANSWERS_A_RECORD.contains(anchor), "the anchor moved");
+    let body = ANSWERS_A_RECORD.replace(
+        anchor,
+        r#"    <sce:ensure cond="result.count === count"/>
+    <sce:ensure cond="result.seen === null || (result.seen ?? 0) &lt;= count"/>"#,
+    );
+    with_answer(
+        dir.path(),
+        "tally",
+        &body,
+        &answer(
+            "tx_result",
+            r#"    <data id="seen" sce:type="optional&lt;uint32&gt;" sce:direction="in"/>"#,
+        ),
+    );
+    let output = check(dir.path(), "tally.scxml", &[]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    with_answer(
+        dir.path(),
+        "tally",
+        ANSWERS_A_RECORD,
+        &answer(
+            "tx_result",
+            r#"    <data id="codes" sce:type="list&lt;uint8&gt;[4]" sce:direction="in"/>"#,
+        ),
+    );
+    let (exit, record) = refusal(dir.path(), "tally.scxml").expect("refused");
+    assert_eq!(exit, 3, "{record}");
+    assert_eq!(
+        record["code"], "validation/attribute-rule-violated",
+        "{record}"
+    );
+    assert!(
+        record.to_string().contains("the field `codes` is"),
+        "{record}"
     );
 }
 

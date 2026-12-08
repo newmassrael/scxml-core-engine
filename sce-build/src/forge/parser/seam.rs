@@ -18,8 +18,8 @@ use crate::forge::model::{
     SeamOperation, SeamParam, SeamType, SeamWorld, SCE_NAMESPACE,
 };
 use crate::forge::seam::{
-    admits, admits_in_function, CONTRACT_OPERATIONS, FUNCTION_TYPES, HANDLE_TYPES, RECORD_RESULT,
-    RESERVED, VALUE_TYPES, WORLD,
+    admits, admits_in_function, fixed, CONTRACT_OPERATIONS, FUNCTION_TYPES, HANDLE_TYPES,
+    RECORD_RESULT, RESERVED, VALUE_TYPES, WORLD,
 };
 use crate::forge::value_type::{is_parameter_name, TypeOf, ValueType};
 use crate::DocumentLabel;
@@ -30,6 +30,10 @@ use super::{
 };
 
 type Refused = Located<ForgeError>;
+
+/// The literal of no value, as an `initial` of a value that may be absent
+/// writes it and as the expression language does (docs/adr/0055).
+const NULL: &str = "null";
 
 /// Where a type is written in a seam, which decides what it may be
 /// (docs/adr/0170, the amendment of order step 2, item 2).
@@ -418,9 +422,44 @@ fn read_field(node: &roxmltree::Node, doc: &str) -> Result<SeamField, Refused> {
 /// `text` as a literal of `ty` (docs/adr/0170, the amendment of order step
 /// 2, item 3), or the rule a literal of it keeps. A variant's name is held to
 /// its enumeration where the imports are read.
+///
+/// A value that may be absent is `null`, or a literal of the value it holds;
+/// a list of a count is the empty string, the list of no value, or at most as
+/// many literals as its count where its elements are scalars (the amendment
+/// for a value that may be absent, item 3).
 fn literal(text: &str, ty: &ValueType) -> Result<SeamLiteral, String> {
     let trimmed = text.trim();
     match ty {
+        TypeOf::Optional { elem } => {
+            if trimmed == NULL {
+                Ok(SeamLiteral::Null)
+            } else {
+                literal(text, elem).map_err(|rule| format!("`{NULL}`, or {rule}"))
+            }
+        }
+        TypeOf::List { elem, max } if !fixed(max) => {
+            if trimmed.is_empty() {
+                return Ok(SeamLiteral::Array(Vec::new()));
+            }
+            if matches!(elem.as_ref(), TypeOf::Bytes { .. } | TypeOf::Text { .. }) {
+                return Err(format!(
+                    "the empty list alone: a contract names no byte string and no text, so \
+                     a list of `{elem}` starts with none"
+                ));
+            }
+            let parts: Vec<&str> = trimmed.split(',').collect();
+            if parts.len() > max.max as usize {
+                return Err(format!(
+                    "at most {} literals of `{elem}`, separated by commas",
+                    max.max
+                ));
+            }
+            parts
+                .iter()
+                .map(|part| literal(part, elem))
+                .collect::<Result<Vec<_>, _>>()
+                .map(SeamLiteral::Array)
+        }
         TypeOf::Scalar(SceType::Bool) => match trimmed {
             "true" => Ok(SeamLiteral::Bool(true)),
             "false" => Ok(SeamLiteral::Bool(false)),

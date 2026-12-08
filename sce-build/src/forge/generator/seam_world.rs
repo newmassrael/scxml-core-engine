@@ -29,7 +29,7 @@ use super::seam_interface::{refused, snake, variant, RustNames, Scope};
 use super::*;
 use crate::forge::contract::{OLD, RESULT};
 use crate::forge::seam::Enumeration;
-use crate::forge::value_type::ValueType;
+use crate::forge::value_type::{TypeOf, ValueType};
 use crate::generator::Language;
 
 /// A string as a Rust string literal.
@@ -88,6 +88,16 @@ pub(super) struct Units {
     /// with its variants (`variants`) and the names the document gives them
     /// (`names`), in declaration order.
     pub(super) enum_any: Vec<serde_json::Value>,
+    /// The types of the elements of the lists of a count whose values the
+    /// world chooses (docs/adr/0170, the amendment for a value that may be
+    /// absent, item 5), each once: a world writes what it chooses a list of
+    /// by its element's type, since Rust takes one `impl` of a trait for the
+    /// lists of every element and another for the byte strings, the lists of
+    /// `u8`, as two that overlap.
+    list_any: Vec<ListElement>,
+    /// Whether a type of a seam read here is of a value that may be absent,
+    /// which a world then chooses too.
+    pub(super) optional_any: bool,
 }
 
 impl Units {
@@ -159,8 +169,69 @@ impl Units {
                     .collect::<Vec<_>>(),
             }));
         }
+        self.composed(m, l);
         Ok(())
     }
+
+    /// Read the lists of a count and the values that may be absent `m`
+    /// names: the element of each list into [`Self::list_any`], but a byte,
+    /// whose lists are the byte strings a world chooses already.
+    fn composed(&mut self, m: &SeamModel, l: &LangCtx) {
+        for ty in m.value_types() {
+            match ty {
+                TypeOf::Optional { .. } => self.optional_any = true,
+                TypeOf::List { elem, max } if !crate::forge::seam::fixed(max) => {
+                    let element = match elem.as_ref() {
+                        TypeOf::Scalar(SceType::Uint8) => continue,
+                        TypeOf::Scalar(SceType::Enum(reference)) => {
+                            ListElement::Named(l.enum_type(&reference.alias).to_string())
+                        }
+                        TypeOf::Scalar(scalar) => {
+                            ListElement::Named(l.type_name(scalar).into_owned())
+                        }
+                        TypeOf::Bytes { max } => ListElement::Bytes(u64::from(max.max)),
+                        TypeOf::Text { max } => ListElement::Text(u64::from(max.max)),
+                        other => {
+                            unreachable!("a seam's list holds no `{other}` (forge::seam::admits)")
+                        }
+                    };
+                    if !self.list_any.contains(&element) {
+                        self.list_any.push(element);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The types of [`Self::list_any`] as a unit names them that reaches the
+    /// runtime's bounded types at `portable`, the path of the one runtime it
+    /// names: a byte string and a text by their types there, held in place,
+    /// whatever alias a seam's unit gives them.
+    pub(super) fn list_elements(&self, portable: &str) -> Vec<String> {
+        self.list_any
+            .iter()
+            .map(|element| match element {
+                ListElement::Named(name) => name.clone(),
+                ListElement::Bytes(bound) => {
+                    format!("{portable}::SceBytes<{bound}, {portable}::Inline>")
+                }
+                ListElement::Text(bound) => {
+                    format!("{portable}::SceString<{bound}, {portable}::Inline>")
+                }
+            })
+            .collect()
+    }
+}
+
+/// The type of the elements of a list of a count a world chooses: one a
+/// language or an enumeration's unit names, a byte string of a bound, or a
+/// text of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ListElement {
+    Named(String),
+    Bytes(u64),
+    Text(u64),
 }
 
 /// The world state's fields as a generated world holds them: each field's
@@ -314,8 +385,11 @@ pub(super) fn world_calls<'m>(
 /// postcondition equates the value to, that is not one of those. An integer
 /// term is reckoned in the integers and kept where it fits the type, not
 /// wrapped, and a byte string where the type's bound holds it. A boolean and
-/// an enumeration are tried at every value of theirs already, and a fixed
-/// array at the arrays of one value and the parameters and fields of its type.
+/// an enumeration are tried at every value of theirs already, a fixed array
+/// at the arrays of one value and the parameters and fields of its type, a
+/// list of a count at its own domain and those parameters and fields, and a
+/// value that may be absent at those and at each integer term it is equated
+/// to, which it holds where the term fits the type of the value it holds.
 fn witnesses(
     m: &SeamModel,
     l: &LangCtx,
@@ -350,6 +424,21 @@ fn witnesses(
                 .any(|f| &f.name == name && &f.sce_type == ty),
             None => false,
         };
+        // A value that may be absent equated to an integer holds it, where
+        // it fits the type of the value it holds.
+        if let (Shape::Optional(element), TypeOf::Optional { elem }) = (&shape, ty) {
+            if term.shape == Shape::Int && **element == Shape::Int {
+                once(
+                    &mut out,
+                    format!(
+                        "<{}>::try_from({}).ok().map(Some)",
+                        names.value(l, elem),
+                        term.code
+                    ),
+                );
+            }
+            continue;
+        }
         if named || term.shape != shape {
             continue;
         }
@@ -369,7 +458,13 @@ fn witnesses(
                     term.code
                 ),
             ),
-            Shape::Bool | Shape::Enum | Shape::List(_) | Shape::Handle | Shape::Record(_) => {}
+            Shape::Bool
+            | Shape::Enum
+            | Shape::List(_)
+            | Shape::Sequence(_)
+            | Shape::Optional(_)
+            | Shape::Handle
+            | Shape::Record(_) => {}
         }
     }
     out

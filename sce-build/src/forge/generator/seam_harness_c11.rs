@@ -174,8 +174,8 @@ fn include_line(m: &SeamModel, path: &Path, what: &str) -> Result<String, ForgeE
 /// The lengths of the buffers a value of `ty` holds in C11, each a loop of
 /// that length in what copies, clears or compares it whole: a byte string's
 /// bound, a text's bound and the byte of its terminator (`char data[N + 1]`,
-/// `static_lowering::c_string_storage_def`), and a fixed array's length with
-/// those of its elements.
+/// `static_lowering::c_string_storage_def`), and a fixed array's length, or
+/// a list's bound, with those of its elements.
 fn buffers(ty: &ValueType) -> Vec<u64> {
     match ty {
         TypeOf::Bytes { max } => vec![u64::from(max.max)],
@@ -233,8 +233,11 @@ fn function_scope(m: &SeamModel) -> Scope<'_> {
 
 /// The conditions that a value is one of its type, which a local CBMC chooses
 /// is assumed to be, and a result a body answers is asserted to be: a byte
-/// string no longer than its bound, an enumeration one of its variants, and a
-/// fixed array each of its elements so.
+/// string no longer than its bound, an enumeration one of its variants, a
+/// fixed array each of its elements so, a list of a count no longer than its
+/// bound and each element within its count so, and a value that may be absent
+/// the value it holds so, where it holds one (docs/adr/0170, the amendment for
+/// a value that may be absent, item 5).
 struct WellFormed<'a> {
     m: &'a SeamModel,
     l: &'a LangCtx,
@@ -271,6 +274,27 @@ impl WellFormed<'_> {
                     "false".to_string()
                 } else {
                     format!("({})", each.join(" || "))
+                }))
+            }
+            TypeOf::Optional { elem } => {
+                let value = format!("({place}).value");
+                Ok(self
+                    .value(elem, &value, depth)?
+                    .map(|inner| format!("(!({place}).present || {inner})")))
+            }
+            TypeOf::List { elem, max } if !crate::forge::seam::fixed(max) => {
+                let index = format!("sce_seam_proof_k{depth}");
+                let all = format!("sce_seam_proof_all{depth}");
+                let element = format!("({place}).items[{index}]");
+                let count = format!("(({place}).len <= {}u)", max.max);
+                Ok(Some(match self.value(elem, &element, depth + 1)? {
+                    Some(inner) => format!(
+                        "({count} && ({{ bool {all} = true; for (size_t {index} = 0; {index} < \
+                         ({place}).len && {index} < {}u; ++{index}) {{ {all} = {all} && {inner}; \
+                         }} {all}; }}))",
+                        max.max
+                    ),
+                    None => count,
                 }))
             }
             TypeOf::List { elem, max } => {

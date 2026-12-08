@@ -35,7 +35,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::seam_contract::{apply_method, param_shapes, quoted, Named, Reading, Shape, Translator};
-use super::seam_interface::{byte_bounds, refused, snake, text_bounds, variant, RustNames, Scope};
+use super::seam_interface::{
+    by_reference, byte_bounds, refused, snake, text_bounds, variant, RustNames, Scope,
+};
 use super::seam_world::{
     literal_text, message, shapes, unit_of, world_calls, world_state_fields, Units,
 };
@@ -123,14 +125,18 @@ fn function_scope(m: &SeamModel) -> Scope<'_> {
     scope
 }
 
-/// The arguments of a call after its world: a byte string and a text by
-/// reference, every other value as it is.
+/// The arguments of a call after its world: a byte string, a text and a list
+/// of a count by reference, as the seam's unit takes them
+/// (`seam_interface::by_reference`), every other value as it is.
 fn arguments(params: &[SeamParam]) -> String {
     params
         .iter()
-        .map(|p| match p.sce_type.value() {
-            Some(TypeOf::Bytes { .. } | TypeOf::Text { .. }) => format!(", &{}", snake(&p.name)),
-            _ => format!(", {}", snake(&p.name)),
+        .map(|p| {
+            if by_reference(&p.sce_type) {
+                format!(", &{}", snake(&p.name))
+            } else {
+                format!(", {}", snake(&p.name))
+            }
         })
         .collect()
 }
@@ -980,6 +986,10 @@ pub(super) fn render_seam_harness_rust(
     ctx.insert("interface".into(), target.interface.clone().into());
     ctx.insert("enum_uses".into(), serde_json::json!(units.lines));
     ctx.insert("enum_any".into(), serde_json::json!(units.enum_any));
+    ctx.insert(
+        "list_any".into(),
+        serde_json::json!(units.list_elements("::sce_forge_runtime::portable")),
+    );
     ctx.insert("stubs".into(), serde_json::json!(parts.stubs));
     ctx.insert("callers".into(), serde_json::json!(parts.callers));
     ctx.insert("handles".into(), serde_json::json!(handles));
@@ -1144,7 +1154,10 @@ fn enum_alias_of(ty: &ValueType) -> Option<&str> {
 /// fixed-width integers, `bool` and fixed arrays of them, `BytewiseEq`) is
 /// compared whole by `raw_eq`, which Kani unrolls as a loop over its bytes,
 /// so its length counts its bytes (the amendment in order step 5); one of
-/// other elements is compared element by element, a loop of its length.
+/// other elements is compared element by element, a loop of its length. A
+/// list of a count is counted at its bound as the fixed array of that length
+/// is, since the slice of the values it holds is compared as an array is; a
+/// value that may be absent holds no loop.
 fn lengths(ty: &ValueType) -> Vec<u32> {
     match ty {
         TypeOf::Bytes { max } | TypeOf::Text { max } => vec![max.max],

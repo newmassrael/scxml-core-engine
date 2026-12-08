@@ -28,9 +28,18 @@
 //! binds each constant to its definition by name: a configuration of TLC names
 //! constants and values of its own grammar, which holds no negative integer.
 //!
+//! A value that may be absent is explored as a sequence of no element or of
+//! the one value it holds, `<<>>` or `<<v>>`, and a list of a count as a
+//! sequence of its elements of lengths up to its bound and `MaxListLength`,
+//! the bound of the configuration that the module defines as
+//! `ExploredMaxListLength` (docs/adr/0170, the amendment for a value that may
+//! be absent, item 5): `null` is `<<>>`, `x.value` the first element, `x ?? d`
+//! that element or `d`, and a value that is never absent compared with one
+//! that may be is the sequence of it.
+//!
 //! Each construct of a contract is translated by one rule of [`Writer::term`];
-//! one that has none (a bitwise operator, `??`) refuses the module by name,
-//! never a module of part of the contract.
+//! one that has none (a bitwise operator) refuses the module by name, never a
+//! module of part of the contract.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -39,14 +48,16 @@ use super::document_model::{is_tla_identifier, tla_string, TAKEN_MODULE_NAMES};
 use crate::filters::to_pascal_case;
 use crate::forge::contract::{fields_in, path_named, OLD, RESULT};
 use crate::forge::error::{ForgeError, GenerateError};
-use crate::forge::expr::{dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp};
+use crate::forge::expr::{
+    dotted_path, parse_to_ast, BinOp, ExprKind, TypedExpr, UnaryOp, OPTIONAL_VALUE,
+};
 use crate::forge::model::{
     parse_int_literal, ContractClause, ForgeDocument, ParsedForge, SceType, SeamCall, SeamField,
     SeamFrame, SeamInit, SeamLiteral, SeamModel, SeamParam, SeamType,
 };
 use crate::forge::seam::{
-    enumerations, realiased, result_records, successes, Below, Enumeration, ResultRecord, SLICE,
-    WORLD,
+    below_world, enumerations, fixed, realiased, result_records, successes, Below, Enumeration,
+    ResultRecord, SLICE, WORLD,
 };
 use crate::forge::value_type::{TypeOf, ValueType};
 
@@ -59,6 +70,9 @@ pub const MAX_BYTES_LENGTH: &str = "MaxBytesLength";
 /// The constant of the integers explored.
 pub const INT_VALUES: &str = "IntValues";
 
+/// The constant of the longest list of a count explored.
+pub const MAX_LIST_LENGTH: &str = "MaxListLength";
+
 /// The definition of the module the configuration binds [`BYTE_VALUES`] to.
 const EXPLORED_BYTE_VALUES: &str = "ExploredByteValues";
 
@@ -69,6 +83,10 @@ const EXPLORED_MAX_BYTES_LENGTH: &str = "ExploredMaxBytesLength";
 /// The definition of the module the configuration binds [`INT_VALUES`] to.
 const EXPLORED_INT_VALUES: &str = "ExploredIntValues";
 
+/// The definition of the module the configuration binds
+/// [`MAX_LIST_LENGTH`] to.
+const EXPLORED_MAX_LIST_LENGTH: &str = "ExploredMaxListLength";
+
 /// The value of [`EXPLORED_BYTE_VALUES`]: two values of a byte, the
 /// domain D4 explores a byte string over, since a contract only copies, slices
 /// and compares one.
@@ -76,6 +94,12 @@ pub const DEFAULT_BYTE_VALUES: [u8; 2] = [0, 1];
 
 /// The value of [`EXPLORED_MAX_BYTES_LENGTH`].
 pub const DEFAULT_MAX_BYTES_LENGTH: u32 = 2;
+
+/// The value of [`EXPLORED_MAX_LIST_LENGTH`]: a list of a count is explored
+/// at none, one and two of its elements, the lengths at which a contract that
+/// counts, indexes and compares one tells two lists apart (Jackson, "Software
+/// Abstractions", 2006, the small scope hypothesis).
+pub const DEFAULT_MAX_LIST_LENGTH: u32 = 2;
 
 /// The integers around zero [`EXPLORED_INT_VALUES`] holds, beside
 /// every integer an initial value writes.
@@ -105,7 +129,7 @@ const STANDARD_NAMES: [&str; 9] = [
 ];
 
 /// The names the module defines whatever the seam declares.
-const MODULE_NAMES: [&str; 11] = [
+const MODULE_NAMES: [&str; 12] = [
     "state",
     "world",
     "vars",
@@ -115,6 +139,7 @@ const MODULE_NAMES: [&str; 11] = [
     "StateInitial",
     "WorldInitial",
     "BytesUpTo",
+    "ListsUpTo",
     "Quot",
     "Rem",
 ];
@@ -264,6 +289,12 @@ struct Reading<'r> {
     world_after: &'r str,
     /// What `result` is written as.
     result: &'r str,
+    /// The names it reads a value that may be absent by
+    /// ([`Writer::optional_names`]): a parameter and a field of the abstract
+    /// state by its name, a field of the world by its path (`world.<field>`),
+    /// `result`, and a field of a record the operation answers
+    /// (`result.<field>`).
+    optional: BTreeSet<String>,
 }
 
 /// The writer of one seam's module: the domains, constants and operators its
@@ -287,8 +318,11 @@ struct Writer<'m> {
     scalars: BTreeMap<String, String>,
     /// The domains of byte strings, by bound.
     byte_strings: BTreeSet<u32>,
-    /// The domains of fixed arrays, by name, each over a scalar domain.
+    /// The domains of fixed arrays, of lists of a count and of values that
+    /// may be absent, by name, each over the domain of its element.
     arrays: BTreeMap<String, String>,
+    /// A list of a count was explored.
+    lists: bool,
     /// An integer type was explored.
     ints: bool,
     /// The integers the initial values write.
@@ -353,6 +387,7 @@ impl<'m> Writer<'m> {
             scalars: BTreeMap::new(),
             byte_strings: BTreeSet::new(),
             arrays: BTreeMap::new(),
+            lists: false,
             ints: false,
             initial_ints: BTreeSet::new(),
             quotient: false,
@@ -380,9 +415,11 @@ impl<'m> Writer<'m> {
     }
 
     /// The name of a scalar type in the names of its domains: `Bool`, `Uint8`,
-    /// or the enumeration's alias (`TxResult`).
+    /// or the enumeration's alias (`TxResult`); and of a byte string or a text,
+    /// an element of a list of a count, the name of its own domain (`Bytes8`).
     fn stem(&self, ty: &ValueType) -> Result<String, ForgeError> {
         match ty {
+            TypeOf::Bytes { max } | TypeOf::Text { max } => Ok(format!("Bytes{}", max.max)),
             TypeOf::Scalar(SceType::Bool) => Ok("Bool".to_string()),
             TypeOf::Scalar(SceType::Enum(reference)) => Ok(to_pascal_case(reference.alias.clone())),
             TypeOf::Scalar(scalar) if scalar.int_value_range().is_some() => {
@@ -442,6 +479,27 @@ impl<'m> Writer<'m> {
             TypeOf::Bytes { max } | TypeOf::Text { max } => {
                 self.byte_strings.insert(max.max);
                 Ok(format!("{}Bytes{}", self.prefix, max.max))
+            }
+            // A list of a count: the sequences of its elements of each length
+            // up to its bound and the bound the run explores lists at.
+            TypeOf::List { elem, max } if !fixed(max) => {
+                let over = self.domain(elem)?;
+                self.lists = true;
+                let name = format!("{}List{}", self.stem(elem)?, max.max);
+                self.arrays
+                    .insert(name.clone(), format!("ListsUpTo({over}, {})", max.max));
+                Ok(name)
+            }
+            // A value that may be absent: the sequence of no element, and the
+            // sequence of each value it may hold.
+            TypeOf::Optional { elem } => {
+                let over = self.domain(elem)?;
+                let name = format!("{}Optional", self.stem(elem)?);
+                self.arrays.insert(
+                    name.clone(),
+                    format!("{{<<>>}} \\cup {{<<v>> : v \\in {over}}}"),
+                );
+                Ok(name)
             }
             TypeOf::List { elem, max } => {
                 let over = self.domain(elem)?;
@@ -514,9 +572,16 @@ impl<'m> Writer<'m> {
         }
     }
 
-    /// An initial value as a TLA+ value; each integer it writes is one the
-    /// configuration explores.
-    fn literal(&mut self, literal: &SeamLiteral) -> Result<String, ForgeError> {
+    /// An initial value of `ty` as a TLA+ value; each integer it writes is
+    /// one the configuration explores. A value that may be absent is the
+    /// sequence of no element, or of the value it starts with.
+    fn literal(&mut self, literal: &SeamLiteral, ty: &ValueType) -> Result<String, ForgeError> {
+        if let TypeOf::Optional { elem } = ty {
+            return Ok(match literal {
+                SeamLiteral::Null => "<<>>".to_string(),
+                present => format!("<<{}>>", self.literal(present, elem)?),
+            });
+        }
         Ok(match literal {
             SeamLiteral::Bool(true) => "TRUE".to_string(),
             SeamLiteral::Bool(false) => "FALSE".to_string(),
@@ -526,11 +591,17 @@ impl<'m> Writer<'m> {
                 written
             }
             SeamLiteral::Variant(variant) => tla_string(variant),
-            SeamLiteral::EmptyBytes | SeamLiteral::EmptyText => "<<>>".to_string(),
+            SeamLiteral::EmptyBytes | SeamLiteral::EmptyText | SeamLiteral::Null => {
+                "<<>>".to_string()
+            }
             SeamLiteral::Array(items) => {
+                let element = match ty {
+                    TypeOf::List { elem, .. } => elem.as_ref(),
+                    other => other,
+                };
                 let mut written = Vec::with_capacity(items.len());
                 for item in items {
-                    written.push(self.literal(item)?);
+                    written.push(self.literal(item, element)?);
                 }
                 format!("<<{}>>", written.join(", "))
             }
@@ -550,7 +621,7 @@ impl<'m> Writer<'m> {
             written.push(format!(
                 "{} |-> {}",
                 field.name,
-                self.literal(&field.initial)?
+                self.literal(&field.initial, &field.sce_type)?
             ));
         }
         Ok(format!("[{}]", written.join(", ")))
@@ -747,7 +818,7 @@ impl<'m> Writer<'m> {
             conditions.push(Formula::Line(format!(
                 "{place}.{} = {}",
                 field.name,
-                self.literal(&field.initial)?
+                self.literal(&field.initial, &field.sce_type)?
             )));
         }
         for one in below.iter().filter(|one| holds_fields(one)) {
@@ -830,7 +901,7 @@ impl<'m> Writer<'m> {
             conditions.push(Formula::Line(format!(
                 "Below.{} = {}",
                 field.name,
-                self.literal(&field.initial)?
+                self.literal(&field.initial, &field.sce_type)?
             )));
         }
         let has_world = world_holds_fields(one);
@@ -872,6 +943,13 @@ impl<'m> Writer<'m> {
             world_before: "WorldBefore",
             world_after: "Below.world",
             result: RESULT,
+            optional: self.optional_names(
+                one.model(),
+                one.below(),
+                &init.params,
+                false,
+                Some(&init.result),
+            ),
         };
         let mut body = Vec::new();
         for clause in &init.requires {
@@ -921,6 +999,69 @@ impl<'m> Writer<'m> {
             vec![format!("WorldBefore \\in {stem}Worlds")],
             Formula::all(start),
         ))
+    }
+
+    /// The names a contract of `model`, over the seams `below` it, reads a
+    /// value that may be absent by ([`Reading::optional`]): each of `params`,
+    /// each field of the abstract state where `state` says the contract reads
+    /// it, each field of the world and of the seams below by its path,
+    /// `result`, and each field of a record the call answers.
+    fn optional_names(
+        &self,
+        model: &SeamModel,
+        below: &[Below],
+        params: &[SeamParam],
+        state: bool,
+        result: Option<&SeamType>,
+    ) -> BTreeSet<String> {
+        let optional = |ty: &ValueType| matches!(ty, TypeOf::Optional { .. });
+        let mut names: BTreeSet<String> = params
+            .iter()
+            .filter(|p| p.sce_type.value().is_some_and(optional))
+            .map(|p| p.name.clone())
+            .collect();
+        if state {
+            names.extend(
+                model
+                    .state
+                    .iter()
+                    .filter(|f| optional(&f.sce_type))
+                    .map(|f| f.name.clone()),
+            );
+        }
+        names.extend(
+            model
+                .world
+                .state
+                .iter()
+                .filter(|f| optional(&f.sce_type))
+                .map(|f| format!("{WORLD}.{}", f.name)),
+        );
+        let mut fields = Vec::new();
+        let mut records = Vec::new();
+        below_world(below, WORLD, &mut fields, &mut records);
+        names.extend(
+            fields
+                .into_iter()
+                .filter(|(_, ty)| optional(ty))
+                .map(|(path, _)| path),
+        );
+        if result.and_then(SeamType::value).is_some_and(optional) {
+            names.insert(RESULT.to_string());
+        }
+        if let Some(record) = result
+            .and_then(SeamType::record_alias)
+            .and_then(|alias| self.records.get(alias))
+        {
+            names.extend(
+                record
+                    .fields
+                    .iter()
+                    .filter(|(_, ty)| optional(ty))
+                    .map(|(field, _)| format!("{RESULT}.{field}")),
+            );
+        }
+        names
     }
 
     /// The bindings of `params`, each over its domain.
@@ -1009,6 +1150,18 @@ impl<'m> Writer<'m> {
                     reading.state_before
                 }
             )),
+            ExprKind::NullLit => Ok("<<>>".to_string()),
+            // The value a value that may be absent holds, `x.value`: the one
+            // element of its sequence, which the contract's typing admits
+            // where the clause has proven it present.
+            ExprKind::Member { object, property }
+                if property == OPTIONAL_VALUE && may_be_absent(object, reading) =>
+            {
+                Ok(format!(
+                    "{}[1]",
+                    self.operand(object, reading, after, cond)?
+                ))
+            }
             ExprKind::Member { object, property } if names_the_result(&object.kind) => {
                 // A field of a record the operation answers, `result.<field>`
                 // (the amendment in order step 5).
@@ -1085,6 +1238,25 @@ impl<'m> Writer<'m> {
                 UnaryOp::Not => Ok(format!("~{}", self.operand(operand, reading, after, cond)?)),
                 UnaryOp::BitNot => Err(untranslated(self, "`~`")),
             },
+            // `x ?? d`: the value `x` holds, and `d` where it holds none.
+            ExprKind::Binary {
+                op: BinOp::Coalesce,
+                left,
+                right,
+            } => {
+                if !may_be_absent(left, reading) {
+                    return Err(untranslated(self, "`??` on a value that is never absent"));
+                }
+                if may_be_absent(right, reading) {
+                    return Err(untranslated(
+                        self,
+                        "`??` whose default may itself be absent",
+                    ));
+                }
+                let value = self.operand(left, reading, after, cond)?;
+                let default = self.operand(right, reading, after, cond)?;
+                Ok(format!("IF {value} = <<>> THEN {default} ELSE {value}[1]"))
+            }
             ExprKind::Binary { op, left, right } => {
                 let symbol = match op {
                     BinOp::Div | BinOp::Mod => {
@@ -1117,22 +1289,46 @@ impl<'m> Writer<'m> {
                         return Err(untranslated(self, &format!("`{}`", other.token())));
                     }
                 };
-                Ok(format!(
-                    "{} {symbol} {}",
-                    self.operand(left, reading, after, cond)?,
-                    self.operand(right, reading, after, cond)?
-                ))
+                let mut written_left = self.operand(left, reading, after, cond)?;
+                let mut written_right = self.operand(right, reading, after, cond)?;
+                // A value that is never absent equals one that may be where
+                // that one holds it: the sequence of it.
+                if matches!(op, BinOp::StrictEq | BinOp::StrictNeq) {
+                    match (may_be_absent(left, reading), may_be_absent(right, reading)) {
+                        (true, false) => {
+                            written_right =
+                                format!("<<{}>>", self.term(right, reading, after, cond)?);
+                        }
+                        (false, true) => {
+                            written_left =
+                                format!("<<{}>>", self.term(left, reading, after, cond)?);
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(format!("{written_left} {symbol} {written_right}"))
             }
             ExprKind::Conditional {
                 condition,
                 consequent,
                 alternate,
-            } => Ok(format!(
-                "IF {} THEN {} ELSE {}",
-                self.operand(condition, reading, after, cond)?,
-                self.operand(consequent, reading, after, cond)?,
-                self.operand(alternate, reading, after, cond)?
-            )),
+            } => {
+                // The two branches are one kind of value: a sequence where
+                // either may be absent, so one that never is has no place
+                // beside one that may be.
+                if may_be_absent(consequent, reading) != may_be_absent(alternate, reading) {
+                    return Err(untranslated(
+                        self,
+                        "a conditional one of whose branches alone may be absent",
+                    ));
+                }
+                Ok(format!(
+                    "IF {} THEN {} ELSE {}",
+                    self.operand(condition, reading, after, cond)?,
+                    self.operand(consequent, reading, after, cond)?,
+                    self.operand(alternate, reading, after, cond)?
+                ))
+            }
             _ => Err(untranslated(self, "a construct")),
         }
     }
@@ -1306,6 +1502,13 @@ impl<'m> Writer<'m> {
             world_before: before,
             world_after: "world",
             result: RESULT,
+            optional: self.optional_names(
+                seam,
+                self.below,
+                &init.params,
+                false,
+                Some(&init.result),
+            ),
         };
         let mut body = Vec::new();
         for clause in &init.requires {
@@ -1369,6 +1572,7 @@ impl<'m> Writer<'m> {
             world_before: "world",
             world_after: "world'",
             result: RESULT,
+            optional: self.optional_names(seam, self.below, &op.params, true, op.result.as_ref()),
         };
         let mut body = Vec::new();
         for clause in &op.requires {
@@ -1424,9 +1628,11 @@ impl<'m> Writer<'m> {
                     BYTE_VALUES,
                     MAX_BYTES_LENGTH,
                     INT_VALUES,
+                    MAX_LIST_LENGTH,
                     EXPLORED_BYTE_VALUES,
                     EXPLORED_MAX_BYTES_LENGTH,
                     EXPLORED_INT_VALUES,
+                    EXPLORED_MAX_LIST_LENGTH,
                 ]
                 .iter(),
             )
@@ -1553,6 +1759,13 @@ impl<'m> Writer<'m> {
                 format!("{{{}}}", ints.join(", ")),
             ));
         }
+        if self.lists {
+            bounds.push((
+                MAX_LIST_LENGTH,
+                EXPLORED_MAX_LIST_LENGTH,
+                DEFAULT_MAX_LIST_LENGTH.to_string(),
+            ));
+        }
         let constants: Vec<&str> = bounds.iter().map(|(constant, _, _)| *constant).collect();
         let variables: Vec<&str> = [(has_state, "state"), (has_world, "world")]
             .into_iter()
@@ -1594,6 +1807,14 @@ impl<'m> Writer<'m> {
                  \\* each byte of {BYTE_VALUES}.\n\
                  BytesUpTo(n) ==\n    \
                  UNION {{[1..k -> {BYTE_VALUES}] : k \\in 0..(IF n < {MAX_BYTES_LENGTH} THEN n ELSE {MAX_BYTES_LENGTH})}}"
+            ));
+        }
+        if self.lists {
+            paragraphs.push(format!(
+                "\\* The lists of at most n elements and of at most {MAX_LIST_LENGTH}, each\n\
+                 \\* element of S.\n\
+                 ListsUpTo(S, n) ==\n    \
+                 UNION {{[1..k -> S] : k \\in 0..(IF n < {MAX_LIST_LENGTH} THEN n ELSE {MAX_LIST_LENGTH})}}"
             ));
         }
         if self.quotient {
@@ -2111,6 +2332,9 @@ impl<'m> CallReader<'m> {
                     world_before: &world_initial,
                     world_after: &world_after,
                     result: &result,
+                    // The model of a call holds the scalars alone, which
+                    // are never absent ([`CallReader::new`]).
+                    optional: BTreeSet::new(),
                 };
                 let named_world = init.frame().world;
                 if !seam.world.state.is_empty() {
@@ -2252,6 +2476,9 @@ impl<'m> CallReader<'m> {
             world_before: &world_before,
             world_after: &world_after,
             result: places.result,
+            // The model of a call holds the scalars alone, which are never
+            // absent ([`CallReader::new`]).
+            optional: BTreeSet::new(),
         };
         self.writer.call_texts = self.texts(&op.params, Some(result));
         self.writer.applications.clear();
@@ -2435,6 +2662,31 @@ fn compound(node: &TypedExpr) -> bool {
             UnaryOp::Neg | UnaryOp::Not | UnaryOp::BitNot => true,
         },
         ExprKind::Call { callee, args, .. } => is_old(callee) && args.first().is_some_and(compound),
+        _ => false,
+    }
+}
+
+/// Whether `node` is read as a value that may be absent, a sequence of no
+/// element or of one: `null`, a name `reading` reads one by, such a name
+/// inside `old`, and a conditional either branch of which is one.
+fn may_be_absent(node: &TypedExpr, reading: &Reading<'_>) -> bool {
+    match &node.kind {
+        ExprKind::NullLit => true,
+        ExprKind::Ident(name) => reading.optional.contains(name.as_str()),
+        ExprKind::Member { .. } => {
+            dotted_path(node).is_some_and(|path| reading.optional.contains(&path))
+        }
+        ExprKind::Call { callee, args, .. } => {
+            is_old(callee)
+                && args
+                    .first()
+                    .is_some_and(|value| may_be_absent(value, reading))
+        }
+        ExprKind::Conditional {
+            consequent,
+            alternate,
+            ..
+        } => may_be_absent(consequent, reading) || may_be_absent(alternate, reading),
         _ => false,
     }
 }

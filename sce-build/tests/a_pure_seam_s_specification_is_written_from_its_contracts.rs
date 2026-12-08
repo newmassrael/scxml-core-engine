@@ -215,8 +215,10 @@ fn a_seam_that_is_not_pure_is_refused() {
     );
 }
 
-/// Turns red if a byte string or an enumeration reaches the specification,
-/// where it has no translation, instead of being refused by name.
+/// Turns red if a byte string, an enumeration, a value that may be absent or a
+/// list of a count (docs/adr/0170, the amendment for a value that may be
+/// absent, item 5) reaches the specification, where it has no translation,
+/// instead of being refused by name (`kind` in `seam_verus`).
 #[test]
 fn a_value_other_than_a_truth_value_or_an_integer_is_refused_by_name() {
     for (body, named) in [
@@ -231,6 +233,18 @@ fn a_value_other_than_a_truth_value_or_an_integer_is_refused_by_name() {
     <sce:param name="count" type="uint8"/>
   </sce:operation>"#,
             "the result of the operation `tx` is an enumeration",
+        ),
+        (
+            r#"  <sce:operation name="tx">
+    <sce:param name="age" type="optional&lt;uint8&gt;"/>
+  </sce:operation>"#,
+            "the parameter `age` of the operation `tx` is a value that may be absent",
+        ),
+        (
+            r#"  <sce:operation name="tx">
+    <sce:param name="codes" type="list&lt;uint8&gt;[4]"/>
+  </sce:operation>"#,
+            "the parameter `codes` of the operation `tx` is a list",
         ),
     ] {
         let (_dir, path) = probe(body);

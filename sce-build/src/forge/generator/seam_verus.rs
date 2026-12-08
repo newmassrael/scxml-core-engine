@@ -98,6 +98,8 @@ fn kind(shape: &Shape) -> &'static str {
         Shape::Bytes => "a byte string",
         Shape::Text => "a text",
         Shape::List(_) => "a fixed array",
+        Shape::Sequence(_) => "a list",
+        Shape::Optional(_) => "a value that may be absent",
         Shape::Handle => "a handle",
         Shape::Record(_) => "a record",
     }

@@ -25,6 +25,11 @@
 //!   the contract module, the call and the texts of the answers.
 //! - A seam with a seam below it, and a parameter that takes a name of the
 //!   world's own, are refused by name.
+//! - A value that may be absent is tried at no value and at each value of the
+//!   domain of the one it holds, and a list of a count at the lists the
+//!   contract module explores, of lengths up to `MaxListLength` and its bound
+//!   over its element's domain (docs/adr/0170, the amendment for a value that
+//!   may be absent).
 
 use std::path::{Path, PathBuf};
 
@@ -316,4 +321,94 @@ fn a_text_is_answered_from_the_byte_strings_the_contract_module_explores() {
             "Text8>(&[Some(name.clone())])",
         ],
     );
+}
+
+/// A value that may be absent and a list of a count in the simulated world
+/// (docs/adr/0170, the amendment for a value that may be absent, item 5): the
+/// first is tried at no value, then at each value of the domain of the one it
+/// holds; the second at the lists of `sim_lists`, of lengths up to
+/// `SIM_MAX_LIST_LENGTH` (the contract module's `MaxListLength`) and its bound
+/// over its element's domain, through an `impl` written for its element; each
+/// beside the arguments and the fields before the call of its type; and the
+/// answers kept are those of the postcondition as the harness reads it.
+///
+/// Red if `Units::composed` in `seam_world` names no element of a list or
+/// leaves `optional_any` unset (the unit then has no `SimDomain` of either
+/// and does not compile), if the template writes no `sim_lists`, or if
+/// `witnesses` tries neither the argument nor the field before the call.
+#[test]
+fn a_value_that_may_be_absent_and_a_list_of_a_count_are_tried_at_their_domains() {
+    const WANTED: &str = "::sce_forge_runtime::portable::BoundedList<InquiryText8, 2, \
+                          ::sce_forge_runtime::portable::Inline>";
+    const OF_TEXTS: &str = "::sce_rust_runtime::portable::BoundedList<\
+                            ::sce_rust_runtime::portable::SceString<8, \
+                            ::sce_rust_runtime::portable::Inline>, N, \
+                            ::sce_rust_runtime::portable::Inline>";
+    let simulated =
+        sim_world(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/inquiry.scxml"))
+            .unwrap_or_else(|why| panic!("{why}"));
+    let expected = [
+        "pub const SIM_MAX_LIST_LENGTH: usize = 2;".to_string(),
+        "fn sim_lists<T: Clone>(values: &[T], bound: usize) -> Vec<Vec<T>> {".to_string(),
+        "impl<T: SimDomain> SimDomain for Option<T> {".to_string(),
+        "            .chain(T::domain().into_iter().map(Some))".to_string(),
+        format!("impl<const N: usize> SimAnswer for {OF_TEXTS} {{"),
+        format!("impl<const N: usize> SimDomain for {OF_TEXTS} {{"),
+        "    pub asked: Option<u32>,".to_string(),
+        format!("    pub classes: {WANTED},"),
+        "            asked: None,".to_string(),
+        format!("            classes: <{WANTED}>::new(),"),
+        format!("    fn ask(&mut self, age: Option<u32>, wanted: &{WANTED}) -> Option<u16> {{"),
+        "        for result in sim_among::<Option<u16>>(&[]) {".to_string(),
+        "        for chosen_asked in sim_among::<Option<u32>>(&[Some(age.clone()), \
+         Some(old.asked.clone())]) {"
+            .to_string(),
+        format!(
+            "        for chosen_classes in sim_among::<{WANTED}>(&[Some(wanted.clone()), \
+             Some(old.classes.clone())]) {{"
+        ),
+        "(self.state.asked.map(|sce_v| sce_v as i128) == age.map(|sce_v| sce_v as i128))"
+            .to_string(),
+        "(self.state.classes.as_slice() == wanted.as_slice())".to_string(),
+    ];
+    for line in &expected {
+        assert!(
+            simulated.contains(line.as_str()),
+            "missing `{line}` in:\n{simulated}"
+        );
+    }
+}
+
+/// A value that may be absent that a postcondition equates to an integer is
+/// tried at that integer, where it fits the type of the value it holds: the
+/// domain of `optional<uint8>` holds the integers the contract module
+/// explores and no `old(count) + 1`. Red if `witnesses` in `seam_world`
+/// tries no term for a value that may be absent, or tries one that is no
+/// `Option` of an `Option` (`.ok()` alone, which is the type of a candidate
+/// of the value it holds and does not compile).
+#[test]
+fn a_value_that_may_be_absent_is_tried_at_the_integer_it_is_equated_to() {
+    let (_dir, path) = probe(
+        r#"  <sce:world>
+    <sce:world-state>
+      <sce:field name="count" type="uint8" initial="0"/>
+    </sce:world-state>
+    <sce:call name="next" result="optional&lt;uint8&gt;">
+      <sce:ensure cond="result === null || result === old(count) + 1"/>
+    </sce:call>
+  </sce:world>
+  <sce:operation name="tx"/>"#,
+    );
+    let simulated = sim_world(&path).unwrap_or_else(|why| panic!("{why}"));
+    holds(
+        &simulated,
+        &[
+            "        for result in sim_among::<Option<u8>>(&[<u8>::try_from(((old.count as \
+             i128) + 1i128)).ok().map(Some)]) {",
+            "(result.is_none() || (result.map(|sce_v| sce_v as i128) == \
+             Some((old.count as i128) + 1i128)))",
+        ],
+    );
+    // No list of a count is written of: the world holds no `sim_lists`.
+    assert!(!simulated.contains("SIM_MAX_LIST_LENGTH"), "{simulated}");
 }

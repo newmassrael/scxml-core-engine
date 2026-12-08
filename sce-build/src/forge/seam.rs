@@ -56,7 +56,9 @@ pub const VALUE_TYPES: &[&str] = &[
     "enum:<alias>",
     "bytes[N]",
     "string[N]",
-    "list<T>[N..N] of one of those but bytes[N] and string[N]",
+    "optional<T> of bool, a fixed-width integer or enum:<alias>",
+    "list<T>[N..N] of bool, a fixed-width integer or enum:<alias>",
+    "list<T>[N] of bool, a fixed-width integer, enum:<alias>, bytes[M] or string[M]",
 ];
 
 /// The handle types a world call's parameter and result also take.
@@ -65,11 +67,13 @@ pub const HANDLE_TYPES: &[&str] = &["handle:<name>", "optional<handle:<name>>"];
 /// The type an operation's result also takes (docs/adr/0170, D1, "a record of
 /// both"; the amendment in order step 5): a record an event-schema document
 /// declares, each of its fields a `bool`, a fixed-width integer, an
-/// enumeration the seam imports, or a byte string or a text of a bound (the
-/// amendment of 2026-12-07), which a postcondition reads field by field as
-/// `result.<field>`.
+/// enumeration the seam imports, a byte string or a text of a bound (the
+/// amendment of 2026-12-07), or one of the first three that may be absent (the
+/// amendment for a value that may be absent), which a postcondition reads
+/// field by field as `result.<field>`.
 pub const RECORD_RESULT: &str = "record:<alias> of bool, fixed-width integer, enum:<alias>, \
-                                 bytes[N] and string[N] fields, as an operation's result";
+                                 bytes[N], string[N] and optional<T> fields, as an operation's \
+                                 result";
 
 /// The types a function of the world takes and answers (docs/adr/0170, the
 /// amendment of 2026-12-07), as a refusal lists them: the values an
@@ -160,6 +164,14 @@ pub fn document_ungenerated(m: &SeamModel) -> GenerateError {
 /// UTF-8 bytes, and every byte string it holds is UTF-8 (the amendment for a
 /// call that carries a byte string and a text).
 ///
+/// It takes two more (the amendment for a value that may be absent):
+/// `optional<T>` of the first three, a value that may be absent, and
+/// `list<T>[N]`, at most `N` values in order, each one of the first three or a
+/// byte string or a text of a written bound. A list is a fixed array where its
+/// two counts are one ([`fixed`]) and a list of a count otherwise, which then
+/// starts at none: a least count between the two (`[2..8]`) is a rule of the
+/// document's own that a contract states.
+///
 /// A byte string's and a text's bound may be named (`bytes[frame_max=64]`),
 /// read at the number the deployment gives the name (the amendment for the
 /// first seam written above another, item 4): `ty` is the type as read, its
@@ -169,17 +181,40 @@ pub fn document_ungenerated(m: &SeamModel) -> GenerateError {
 pub fn admits(ty: &ValueType) -> bool {
     match ty {
         TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
+        TypeOf::Optional { elem } => admits_scalar(elem),
+        TypeOf::List { elem, max } if fixed(max) => {
+            written(max) && max.max > 0 && admits_scalar(elem)
+        }
         TypeOf::List { elem, max } => {
-            written(max) && max.min == max.max && max.max > 0 && admits_scalar(elem)
+            written(max) && max.min == 0 && max.max > 0 && admits_element(elem)
         }
         other => admits_scalar(other),
     }
 }
 
-/// A bound the document writes as a number: no name a build moves it by and
-/// no parameter of a generic document.
+/// A bound the document writes as a number: no name a build moves it by, no
+/// parameter of a generic document and no value a machine reads when it is
+/// opened.
 fn written(bound: &Bound) -> bool {
-    bound.limit.is_none() && bound.expr.is_none()
+    bound.limit.is_none() && bound.expr.is_none() && bound.open.is_none()
+}
+
+/// Whether a list of the count `bound` is a fixed array (`[N..N]`), which
+/// holds exactly `N` values, and not a list of a count, which holds at most
+/// `N` (docs/adr/0170, the amendment for a value that may be absent, item 1).
+/// Every reader of a seam's types tells the two apart here.
+pub(crate) fn fixed(bound: &Bound) -> bool {
+    bound.min == bound.max
+}
+
+/// Whether a list of a count takes an element of `ty`: a scalar of a seam, or
+/// a byte string or a text whose bound is a written number, which the list's
+/// type is named by in C11.
+fn admits_element(ty: &ValueType) -> bool {
+    match ty {
+        TypeOf::Bytes { max } | TypeOf::Text { max } => written(max),
+        other => admits_scalar(other),
+    }
 }
 
 /// Whether a function of the world takes or answers a value of `ty`
@@ -199,10 +234,13 @@ pub fn admits_in_function(ty: &ValueType) -> bool {
 
 /// Whether a record an operation answers takes a field of `ty`
 /// (docs/adr/0170, the amendment in order step 5 and the amendment of
-/// 2026-12-07): a scalar of a seam, or a byte string or a text of a bound.
+/// 2026-12-07): a scalar of a seam, or a byte string or a text of a bound; and
+/// a scalar that may be absent (the amendment for a value that may be absent,
+/// item 1).
 fn admits_in_record(ty: &ValueType) -> bool {
     match ty {
         TypeOf::Bytes { max } | TypeOf::Text { max } => max.expr.is_none(),
+        TypeOf::Optional { elem } => admits_scalar(elem),
         other => admits_scalar(other),
     }
 }
@@ -341,10 +379,11 @@ fn record_import<'i>(imports: &'i [ForgeImport], alias: &str) -> Option<&'i Forg
 /// Each record an operation of `model` answers, read from its import and
 /// held to what a seam's result takes (docs/adr/0170, the amendment in order
 /// step 5): an import of an event schema the alias names, each field a
-/// `bool`, a fixed-width integer, an enumeration, or a byte string or a text
-/// of a bound (the amendment of 2026-12-07), and each enumeration one
-/// the seam imports by the alias the record imports it by. Answered by alias,
-/// as [`result_records`] answers them.
+/// `bool`, a fixed-width integer, an enumeration, a byte string or a text
+/// of a bound (the amendment of 2026-12-07), or one of the first three that
+/// may be absent (the amendment for a value that may be absent), and each
+/// enumeration one the seam imports by the alias the record imports it by.
+/// Answered by alias, as [`result_records`] answers them.
 fn check_records(
     parsed: &ParsedForge,
     model: &SeamModel,
@@ -403,9 +442,10 @@ fn check_records(
             let rule = if !admits_in_record(ty) {
                 Some(format!(
                     "each field of a record an operation answers is a `bool`, a fixed-width \
-                     integer, an enumeration, or a byte string or a text of a bound \
-                     (docs/adr/0170, the amendment in order step 5 and the amendment of \
-                     2026-12-07); the field `{field}` is `{ty}`"
+                     integer, an enumeration, a byte string or a text of a bound, or one of \
+                     the first three that may be absent (docs/adr/0170, the amendment in \
+                     order step 5, the amendment of 2026-12-07 and the amendment for a \
+                     value that may be absent); the field `{field}` is `{ty}`"
                 ))
             } else {
                 ty.enum_aliases().into_iter().find_map(|enum_alias| {
@@ -753,6 +793,9 @@ pub(crate) fn realiased(ty: &ValueType, aliases: &BTreeMap<String, String>) -> V
             elem: Box::new(realiased(elem, aliases)),
             max: max.clone(),
         },
+        TypeOf::Optional { elem } => TypeOf::Optional {
+            elem: Box::new(realiased(elem, aliases)),
+        },
         other => other.clone(),
     }
 }
@@ -911,6 +954,7 @@ fn undeclared<'l, 'e>(
         (SeamLiteral::Array(items), TypeOf::List { elem, .. }) => {
             items.iter().find_map(|item| undeclared(item, elem, enums))
         }
+        (present, TypeOf::Optional { elem }) => undeclared(present, elem, enums),
         _ => None,
     }
 }
@@ -1163,6 +1207,19 @@ fn judge_clauses(
     if clauses.is_empty() {
         return Ok(());
     }
+    // An element of a list is read at the place `<list>[]`, whatever the path
+    // of the list is: a field of the world is a list a path names
+    // (`world.<field>[i]`), which the scope types by that place.
+    let elements: Vec<(String, InferredType)> = names
+        .iter()
+        .filter_map(|(name, ty)| match ty {
+            TypeOf::List { elem, .. } => Some((
+                format!("{name}{}", crate::forge::value_path::ELEMENT),
+                InferredType::of_value(elem),
+            )),
+            _ => None,
+        })
+        .collect();
     let mut ctx = TypeCtx::new();
     ctx.reject_unknown_callees = true;
     ctx.reject_unknown_identifiers = true;
@@ -1171,6 +1228,9 @@ fn judge_clauses(
         if let TypeOf::List { elem, .. } = ty {
             ctx.insert_array_elem(name.as_str(), InferredType::of_value(elem));
         }
+    }
+    for (place, ty) in &elements {
+        ctx.insert_var(place.as_str(), *ty);
     }
     for record in records {
         ctx.insert_record(record.as_str(), RecordShape::Closed);
@@ -1211,7 +1271,22 @@ fn judge_clauses(
             ),
         );
     }
+    // The enumeration a path holds a value of: a name of an enumeration, and
+    // the present value of a name of one that may be absent (`<name>.value`),
+    // where a statechart's scope registers it too.
     let var_alias = |path: &str| {
+        let present = |holder: &str| {
+            names
+                .iter()
+                .find(|(name, _)| name == holder)
+                .and_then(|(_, ty)| match ty {
+                    TypeOf::Optional { elem } => match elem.as_ref() {
+                        TypeOf::Scalar(SceType::Enum(reference)) => Some(reference.alias.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+        };
         names
             .iter()
             .find(|(name, _)| name == path)
@@ -1219,6 +1294,7 @@ fn judge_clauses(
                 TypeOf::Scalar(SceType::Enum(reference)) => Some(reference.alias.clone()),
                 _ => None,
             })
+            .or_else(|| crate::forge::static_enum::present_value_of(path).and_then(present))
     };
     let calls = |_: &str| -> Option<CallEnums> { None };
     let reading = EnumReading {
