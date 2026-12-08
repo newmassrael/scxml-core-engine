@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The text of a release (docs/adr/0163): its major number, a `.` and its
+     minor number, `1.4`. A number is `0` or digits with no leading zero, so
+     `01.4` is no release, and a number past uint8 is `outOfRange`. The
+     grammar prints a text of every release, so the encode refuses none. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="codec"
+       name="lift_release_text"
+       sce:encoding="grammar"
+       sce:type="record:Release">
+  <sce:import kind="event-schema" src="lift_release_version.scxml" as="Release"/>
+  <sce:token name="number" regexp="0|[1-9][0-9]*" value="decimal"/>
+  <sce:rule name="release" type="record:Release">
+    <sce:field name="major" token="number"/>
+    <sce:literal>.</sce:literal>
+    <sce:field name="minor" token="number"/>
+  </sce:rule>
+</scxml>

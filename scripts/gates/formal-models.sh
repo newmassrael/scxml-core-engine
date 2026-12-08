@@ -309,6 +309,16 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "SHAPES-1 (<sce:always>): holds within: the most events from outside (4) reached" \
         "SHAPES-2 (<sce:always>): holds within: the most events from outside (4) reached" \
         "every property holds as judged"
+    # docs/adr/0163, D15, "A violation through a lift": a machine that lifts
+    # the text an event carries and keeps a number of what it read, the gauge
+    # by a schema and the shelf through a text codec. The build knows what
+    # every text of each exploration reads as, so the run that breaks the
+    # property took no choice of the model's and its verdict is violated,
+    # where a run through a choice would be not judged.
+    judge_properties lift_level_properties.scxml lift_level_exploration.scxml 1 \
+        "LEVEL-1 (<sce:always>): violated"
+    judge_properties lift_release_properties.scxml lift_release_exploration.scxml 1 \
+        "RELEASE-1 (<sce:always>): violated"
     judge_properties pulse_properties.scxml pulse_exploration.scxml 0 \
         "every macrostep ends: holds within: the most events from outside (1) reached" \
         "PULSE-1 (<sce:always>): holds within: the most events from outside (1) reached" \

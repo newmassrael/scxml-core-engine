@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0163, D15, "A violation through a lift": the gauge searched
+     with one event from outside, whose text is a reading of height 3, one of
+     height 9, or the empty text, which is no JSON. The lift may read either
+     reading named for `reading`; the text of each, as a lift by schema is held
+     to read it back (one compact object), is the text an event carries, so the
+     build knows what every text of this exploration reads as and no run takes
+     the model's choice. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="lift_level_exploration">
+  <sce:machine src="lift_level.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="level.given">
+      <sce:value>{"text": "{\"height\":3}"}</sce:value>
+      <sce:value>{"text": "{\"height\":9}"}</sce:value>
+      <sce:value>{"text": ""}</sce:value>
+    </sce:event>
+  </sce:outside>
+  <sce:sampled data="reading">
+    <sce:value>{"height": 3}</sce:value>
+    <sce:value>{"height": 9}</sce:value>
+  </sce:sampled>
+</scxml>

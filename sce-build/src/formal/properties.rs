@@ -3437,6 +3437,80 @@ mod tests {
         }
     }
 
+    /// docs/adr/0163, D15, "A violation through a lift": the gauge and the
+    /// shelf the properties judge finds LEVEL-1 and RELEASE-1 broken of, one
+    /// lifting by a schema and one through a text codec, are written with
+    /// every text their explorations name read exactly, so the run that
+    /// breaks each takes no choice of the model's and is judged. The gauge's
+    /// texts are those printed of the readings named for its variable and the
+    /// two written to be refused; the shelf's are the text its grammar prints
+    /// of the release named, those written to be refused, and the two more
+    /// its exploration names, read by the codec's plan. Turns red if either
+    /// model is refused, if a text an event carries is left to the choice, or
+    /// if the text that breaks the property is read as another value.
+    #[test]
+    fn a_lift_is_written_to_read_each_text_its_exploration_names() {
+        let written = |stem: &str| {
+            write(
+                &read(
+                    &fixture(&format!("{stem}_properties.scxml")),
+                    &fixture(&format!("{stem}_exploration.scxml")),
+                    document_model::Reading::default(),
+                )
+                .expect("the documents"),
+            )
+            .expect("a module")
+        };
+        let gauge = written("lift_level");
+        assert_eq!(gauge.most, 1);
+        let readings = gauge
+            .machine
+            .tables
+            .lifts
+            .get("_x_lift_reading")
+            .expect("what the lifts into `reading` read");
+        assert_eq!(
+            readings.known,
+            ["{\"height\":3}", "{\"height\":9}", "", "[1]"]
+        );
+        assert!(readings.through.is_empty(), "{:#?}", readings.through);
+        let model = format!("{}{}", gauge.machine.text, gauge.machine.flat);
+        for expected in [
+            // The text of the reading of height 9, and what it reads as.
+            " = <<123, 34, 104, 101, 105, 103, 104, 116, 34, 58, 57, 125>>",
+            "!.reading = Present([height |-> 9]), !.why = Absent])",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+        let shelf = written("lift_release");
+        assert_eq!(shelf.most, 1);
+        let readings = shelf
+            .machine
+            .tables
+            .lifts
+            .get("_x_lift_version")
+            .expect("what the lifts into `version` read");
+        assert!(readings.known.is_empty(), "{:#?}", readings.known);
+        assert_eq!(
+            readings.through.get("ReleaseText"),
+            Some(&document_model::CodecTexts {
+                written: vec!["1.4".to_string(), String::new(), "256.4".to_string()],
+                named: 2,
+            })
+        );
+        let model = format!("{}{}", shelf.machine.text, shelf.machine.flat);
+        for expected in [
+            // The text `2.0`, which the exploration names and the codec's
+            // plan reads, and what it reads as.
+            " = <<50, 46, 48>>",
+            "!.version = Present([major |-> 2, minor |-> 0]), !.why = Absent])",
+            // The text `2`, refused where it ends, in the release itself.
+            " = <<50>>",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+    }
+
     /// docs/adr/0115, D15 and docs/adr/0156, D17: the connection of ISO
     /// 15765-2 transport the properties judge holds CANTP-1 to CANTP-4 of is
     /// written for TLC: its frames the eight the exploration names, its

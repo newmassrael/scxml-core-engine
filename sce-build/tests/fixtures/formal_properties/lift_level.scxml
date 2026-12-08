@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0163, D15, "A violation through a lift": a gauge that reads the
+     text an event carries as a reading of `lift_level_reading.scxml`, by its
+     schema, and keeps the height of the last reading it read. A text that is
+     no reading leaves the gauge as it was and is kept as a refusal. So
+     `height` is whatever a sender wrote, and the properties that bound it are
+     broken by a text that states a greater one. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="lift_level" initial="measuring">
+  <sce:import kind="event-schema" src="lift_level_given.scxml" as="Given"/>
+  <sce:import kind="event-schema" src="lift_level_reading.scxml" as="Reading"/>
+  <sce:import kind="event-schema" src="sce:std/lift/refusal.scxml" as="LiftRefusal"/>
+  <datamodel>
+    <data id="reading" sce:type="optional&lt;record:Reading&gt;" expr="null"/>
+    <data id="why" sce:type="optional&lt;record:LiftRefusal&gt;" expr="null"/>
+    <data id="height" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="measuring">
+    <transition event="level.given" type="internal">
+      <sce:lift text="_event.data.text" schema="Reading" location="reading" refusal="why"/>
+      <if cond="reading !== null">
+        <assign location="height" expr="reading.value.height"/>
+      </if>
+    </transition>
+  </state>
+</scxml>
