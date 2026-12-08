@@ -3626,6 +3626,17 @@ the field's type (an enumeration's in the statechart's own), in place of
 `_event.data.result`. The standard seams of the host features
 (`sce:std/crypto`, `sce:std/auth`) each answer such a record.
 
+Amended by: ADR 0170 (the amendment for a value that may be absent, item 7):
+a call carries a `bool` or an integer that may be absent (`optional<T>`) as
+a parameter, given by an expression of that type (`null` among them, a
+present value lifted), and a `bool`, an integer or a text that may be absent
+as the result or a field of the record an operation answers. Such a
+parameter is no field of the call's request: the start site hands the
+operation the typed value, and an argument whose evaluation can fail is
+`validation/seam-call`. A text that may be absent given as a parameter, and
+a byte string or an enumeration that may be absent, are refused on the call,
+`validation/seam-call`; so is a list.
+
 Amended by: ADR 0212: a sign-in through an identity provider is the standard
 seam `sce:std/auth/identity.scxml`. A statechart imports it and the two
 enumerations of its outcomes and calls `begin` (`provider`, `redirect`,

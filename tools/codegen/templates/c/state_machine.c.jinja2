@@ -518,6 +518,11 @@
    written as JSON by the writers of a payload's text and byte string, which
    are freestanding (docs/adr/0110, D2). */
 #include <sce/event_payload.h>
+{% for line in seam_result_includes %}
+{# docs/adr/0055: a completion's field that may be absent is held in the struct
+   of its element and written through the wire writer. #}
+{{ line }}
+{% endfor %}
 {% endif %}
 
 {{ section_attribute.define(model) }}

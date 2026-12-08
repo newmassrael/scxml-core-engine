@@ -817,23 +817,47 @@ pub(crate) enum EntryCrossing {
     /// and the bytes it holds, its terminator's among them, where it is
     /// answered.
     Text,
+    /// A `bool` or an integer that may be absent, in the type named: whether
+    /// it is present, then its value, which is one only where it is present.
+    Absent(&'static str),
+    /// A text that may be absent, where it is answered: whether it is
+    /// present, then the buffer and the bytes it holds, as a text's. No entry
+    /// takes one ([`Self::given`]).
+    AbsentText,
 }
 
 impl EntryCrossing {
-    /// How a value of `ty` crosses; `None` for a type no entry carries, a
-    /// fixed array, which no statechart holds a value of.
+    /// Whether a value of `scalar` crosses as it is ([`Self::Plain`]): a
+    /// `bool` or a fixed-width integer, which C and C++ spell alike.
+    pub(crate) fn plain(scalar: &SceType) -> bool {
+        !matches!(scalar, SceType::Enum(_))
+            && (matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some())
+    }
+
+    /// How a value of `ty` crosses; `None` for a type no entry carries: a
+    /// fixed array, which no statechart holds a value of, and a value that
+    /// may be absent of any element but a `bool`, an integer and a text.
     pub(crate) fn of(ty: &ValueType) -> Option<Self> {
         Some(match ty {
             TypeOf::Scalar(SceType::Enum(_)) => Self::Number,
-            TypeOf::Scalar(scalar)
-                if matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some() =>
-            {
-                Self::Plain(c_type(scalar))
-            }
+            TypeOf::Scalar(scalar) if Self::plain(scalar) => Self::Plain(c_type(scalar)),
             TypeOf::Bytes { .. } => Self::Bytes,
             TypeOf::Text { .. } => Self::Text,
+            TypeOf::Optional { elem } => match &**elem {
+                TypeOf::Scalar(scalar) if Self::plain(scalar) => Self::Absent(c_type(scalar)),
+                TypeOf::Text { .. } => Self::AbsentText,
+                _ => return None,
+            },
             _ => return None,
         })
+    }
+
+    /// Whether an entry takes a value that crosses so as a parameter: every
+    /// form but a text that may be absent, which an entry answers and never
+    /// takes, since the struct that holds one is filled inside no expression
+    /// of C11.
+    fn given(self) -> bool {
+        !matches!(self, Self::AbsentText)
     }
 
     /// The parameters an entry takes a value named `ident` by.
@@ -843,18 +867,24 @@ impl EntryCrossing {
             Self::Number => format!("uint64_t {ident}"),
             Self::Bytes => format!("const uint8_t *{ident}, size_t {}", entry_len(ident)),
             Self::Text => format!("const char *{ident}"),
+            Self::Absent(ty) => format!("bool {}, {ty} {ident}", entry_has(ident)),
+            Self::AbsentText => {
+                unreachable!("no entry takes a text that may be absent (EntryShape::of)")
+            }
         }
     }
 
     /// The parameters an entry answers a value through, the places `places`
     /// names ([`entry_places`]).
     fn answered(self, places: &EntryPlaces) -> String {
-        let EntryPlaces { out, cap, len } = places;
+        let EntryPlaces { out, cap, len, has } = places;
         match self {
             Self::Plain(ty) => format!("{ty} *{out}"),
             Self::Number => format!("uint64_t *{out}"),
             Self::Bytes => format!("uint8_t *{out}, size_t {cap}, size_t *{len}"),
             Self::Text => format!("char *{out}, size_t {cap}"),
+            Self::Absent(ty) => format!("bool *{has}, {ty} *{out}"),
+            Self::AbsentText => format!("bool *{has}, char *{out}, size_t {cap}"),
         }
     }
 }
@@ -865,13 +895,21 @@ fn entry_len(ident: &str) -> String {
     format!("sce_seam_len_{ident}")
 }
 
+/// The parameter of an entry that says whether `ident`, a value that may be
+/// absent, is present.
+fn entry_has(ident: &str) -> String {
+    format!("sce_seam_has_{ident}")
+}
+
 /// The parameters of an entry a value is answered through: the place, or the
-/// buffer, of the value; the bytes a buffer holds; and the place of the count
-/// of a byte string's bytes.
+/// buffer, of the value; the bytes a buffer holds; the place of the count of
+/// a byte string's bytes; and the place that says whether a value that may be
+/// absent is present.
 struct EntryPlaces {
     out: String,
     cap: String,
     len: String,
+    has: String,
 }
 
 /// The places an entry answers the field `field` of a record through, or, for
@@ -887,6 +925,7 @@ fn entry_places(field: Option<&str>) -> EntryPlaces {
         out: place("out"),
         cap: place("outcap"),
         len: place("outlen"),
+        has: place("outhas"),
     }
 }
 
@@ -902,14 +941,15 @@ struct EntryShape<'m> {
 impl<'m> EntryShape<'m> {
     /// The shape of the entry of `op`, a record it answers read from
     /// `records`; `None` for an operation that takes or answers a value no
-    /// entry carries ([`EntryCrossing::of`]), which has none.
+    /// entry carries ([`EntryCrossing::of`]), or takes one an entry only
+    /// answers ([`EntryCrossing::given`]), which has none.
     fn of(op: &'m SeamOperation, records: &'m BTreeMap<String, ResultRecord>) -> Option<Self> {
         let params = op
             .params
             .iter()
             .map(|param| {
                 let crossing = EntryCrossing::of(param.sce_type.value()?)?;
-                Some((snake(&param.name), crossing))
+                crossing.given().then(|| (snake(&param.name), crossing))
             })
             .collect::<Option<Vec<_>>>()?;
         let answers = match &op.result {
@@ -925,6 +965,21 @@ impl<'m> EntryShape<'m> {
             },
         };
         Some(Self { params, answers })
+    }
+
+    /// Whether a value that may be absent crosses the entry, as a parameter
+    /// or in what it answers.
+    fn carries_absent(&self) -> bool {
+        self.params
+            .iter()
+            .map(|(_, crossing)| crossing)
+            .chain(self.answers.iter().map(|(_, crossing)| crossing))
+            .any(|crossing| {
+                matches!(
+                    crossing,
+                    EntryCrossing::Absent(_) | EntryCrossing::AbsentText
+                )
+            })
     }
 
     /// The declaration of the entry `function` of a seam whose checked
@@ -2234,6 +2289,15 @@ pub(super) fn render_seam_c11(
     );
     ctx.insert("call_items".into(), serde_json::json!(call_items));
     ctx.insert("entries_macro".into(), names.entries_macro().into());
+    // Whether an entry carries a value that may be absent, which the header
+    // then says the form of.
+    ctx.insert(
+        "entries_carry_absent".into(),
+        entry_items
+            .iter()
+            .any(|entry| entry["absent"].as_bool() == Some(true))
+            .into(),
+    );
     ctx.insert("entry_items".into(), serde_json::json!(entry_items));
     l.render(env, "seam", ctx)
 }
@@ -2430,7 +2494,8 @@ const C_ENTRY_LOCALS: &[(&str, &str)] = &[
 /// seam's C11 header declares and defines it (docs/adr/0170, the amendment for
 /// a C++ machine that calls a seam): the function `<seam>_enter_<operation>`,
 /// taken in `global`; `prototype`, its declaration
-/// ([`EntryShape::prototype`]); and `body`, the lines of its definition. The
+/// ([`EntryShape::prototype`]); `body`, the lines of its definition; and
+/// `absent`, whether a value that may be absent crosses it. The
 /// body holds a byte string and a text in the seam's own type of each, filled
 /// as a C11 machine fills it, makes the operation's checked call, answers the
 /// breach of a call that broke its contract with every place of the answer as
@@ -2456,8 +2521,8 @@ fn c_entry_item(
         scope.hold(local, role.to_string());
     }
     for (field, _) in &shape.answers {
-        let EntryPlaces { out, cap, len } = entry_places(*field);
-        for place in [out, cap, len] {
+        let EntryPlaces { out, cap, len, has } = entry_places(*field);
+        for place in [out, cap, len, has] {
             scope.hold(
                 &place,
                 "a place the call's answer is handed back through".to_string(),
@@ -2470,6 +2535,10 @@ fn c_entry_item(
         scope.hold(
             &entry_len(ident),
             "the count of an argument's bytes".to_string(),
+        );
+        scope.hold(
+            &entry_has(ident),
+            "whether an argument that may be absent is present".to_string(),
         );
     }
     for param in &op.params {
@@ -2510,6 +2579,25 @@ fn c_entry_item(
             (EntryCrossing::Bytes | EntryCrossing::Text, None) => unreachable!(
                 "a byte string and a text have a type of the seam's header (seam_c_sequence)"
             ),
+            // A value that may be absent is held in the struct the operation
+            // takes it in, filled member by member: absent, it is not present
+            // and its value zero, as `sce/forge/optional.h` says one is.
+            (EntryCrossing::Absent(_), _) => {
+                let ty = names.slot(l, &param.sce_type);
+                body.push(format!("{ty} {};", held(ident)));
+                body.push(format!(
+                    "sce_seam_clear(&{held}, sizeof({held}));",
+                    held = held(ident)
+                ));
+                body.push(format!("if ({}) {{", entry_has(ident)));
+                body.push(format!("    {}.present = true;", held(ident)));
+                body.push(format!("    {}.value = {ident};", held(ident)));
+                body.push("}".to_string());
+                arguments.push_str(&format!(", {}", held(ident)));
+            }
+            (EntryCrossing::AbsentText, _) => {
+                unreachable!("no entry takes a text that may be absent (EntryShape::of)")
+            }
         }
     }
     if let Some(result) = &op.result {
@@ -2529,7 +2617,7 @@ fn c_entry_item(
     body.push(format!("    return (int){ENTRY_FAULT}.kind;"));
     body.push("}".to_string());
     for (field, crossing) in &shape.answers {
-        let EntryPlaces { out, cap, len } = entry_places(*field);
+        let EntryPlaces { out, cap, len, has } = entry_places(*field);
         let answered = match field {
             Some(field) => format!(
                 "{ENTRY_ANSWER}.{}",
@@ -2547,6 +2635,15 @@ fn c_entry_item(
             EntryCrossing::Text => format!(
                 "sce_seam_copy_text({out}, {cap}, {answered}.data, sizeof({answered}.data) - 1u);"
             ),
+            // The value of one that is absent is zero, which the body's answer
+            // was cleared to, and is read by no caller.
+            EntryCrossing::Absent(_) => {
+                format!("*{has} = {answered}.present; *{out} = {answered}.value;")
+            }
+            EntryCrossing::AbsentText => format!(
+                "*{has} = {answered}.present; sce_seam_copy_text({out}, {cap}, \
+                 {answered}.value.data, sizeof({answered}.value.data) - 1u);"
+            ),
         });
     }
     body.push("return (int)SCE_SEAM_FAULT_NONE;".to_string());
@@ -2559,5 +2656,6 @@ fn c_entry_item(
         )]]),
         "prototype": shape.prototype(&function, &names.caller_struct()),
         "body": body,
+        "absent": shape.carries_absent(),
     }))
 }

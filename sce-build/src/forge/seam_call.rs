@@ -23,7 +23,8 @@
 //!   does not declare, one with no result, a `<param>` of no parameter, given
 //!   twice or missing, and a type a call does not carry (a handle and a fixed
 //!   array; a byte string and a text it carries, the amendment for a call that
-//!   carries a byte string and a text). Each is
+//!   carries a byte string and a text, and a value that may be absent where
+//!   [`carried`] says, the amendment for a value that may be absent). Each is
 //!   `validation/seam-call`; an import of a seam under any data model but
 //!   `sce-static` is `scxml/static-datamodel-rule` (item 1). An enumeration
 //!   is carried as the enumeration the statechart imports from the document
@@ -231,12 +232,27 @@ pub struct SeamCallInvoke {
     pub result_fields: Vec<(String, ValueType)>,
     /// The operation's `<sce:returns within>`, in microseconds.
     pub within_us: Option<u64>,
-    /// The alias of the request record the build derives; empty for an
-    /// operation of no parameter, whose request is no record, and until resolved.
+    /// The alias of the request record the build derives, one field for each
+    /// parameter the request carries; empty for an operation none of whose
+    /// parameters a request carries ([`handed`]), whose request is no record,
+    /// and until resolved.
     pub request: String,
     /// The alias of the completion record the build derives; empty until
     /// resolved.
     pub result: String,
+}
+
+impl SeamCallInvoke {
+    /// The type of the parameter `name` where the site of the call hands the
+    /// operation its argument in that type ([`handed`]): what the `<param>`
+    /// that gives it is judged and lowered into, a field of no request.
+    /// `None` for a parameter the request carries, and for a name of none.
+    pub(crate) fn handed(&self, name: &str) -> Option<&ValueType> {
+        self.params
+            .iter()
+            .find(|(param, ty)| param == name && handed(ty))
+            .map(|(_, ty)| ty)
+    }
 }
 
 /// How a refusal names the call written on `node`.
@@ -598,27 +614,60 @@ fn seam_enums(
         .collect()
 }
 
-/// The type a call of the seam `imported` carries a value of `ty` in: `bool`
-/// and the fixed-width integers as they are (item 3); an enumeration as the
-/// enumeration the statechart imports from the document the seam imports it
-/// from, by the alias of the statechart's import (the amendment for the first
-/// seam written above another, item 1); and a byte string and a text as they
-/// are, at the seam's bound (the amendment for a call that carries a byte
-/// string and a text). Why a call carries no value of `ty`, as a refusal of one
-/// ends, for every other type.
-pub(crate) fn carried(ty: &SeamType, imported: &ImportedSeam) -> Result<ValueType, String> {
+/// Where a call carries a value: into the operation, as a parameter the
+/// statechart gives, or back from it, as its result or a field of the record
+/// it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Carriage {
+    /// A parameter of the operation.
+    Taken,
+    /// The operation's result, or a field of the record it answers.
+    Answered,
+}
+
+/// Whether `scalar` is a `bool` or a fixed-width integer, which a call carries
+/// as it is and an entry of a seam's C11 header takes as it is
+/// ([`crate::forge::generator::EntryCrossing::plain`]).
+fn plain(scalar: &SceType) -> bool {
+    crate::forge::generator::EntryCrossing::plain(scalar)
+}
+
+/// The type a call of the seam `imported` carries a value of `ty` in, where it
+/// crosses as `carriage` says: `bool` and the fixed-width integers as they are
+/// (item 3); an enumeration as the enumeration the statechart imports from the
+/// document the seam imports it from, by the alias of the statechart's import
+/// (the amendment for the first seam written above another, item 1); a byte
+/// string and a text as they are, at the seam's bound (the amendment for a call
+/// that carries a byte string and a text); and, of the values that may be
+/// absent, a `bool` and an integer either way and a text an operation answers
+/// (the amendment for a value that may be absent). Why a call carries no value
+/// of `ty`, as a refusal of one ends, for every other type.
+pub(crate) fn carried(
+    ty: &SeamType,
+    imported: &ImportedSeam,
+    carriage: Carriage,
+) -> Result<ValueType, String> {
     match ty.value() {
         Some(ValueType::Scalar(SceType::Enum(reference))) => {
             imported.call_enum(&reference.alias).map(ValueType::Scalar)
         }
-        Some(ValueType::Scalar(scalar))
-            if matches!(scalar, SceType::Bool) || scalar.int_value_range().is_some() =>
-        {
-            Ok(ValueType::Scalar(scalar.clone()))
-        }
+        Some(ValueType::Scalar(scalar)) if plain(scalar) => Ok(ValueType::Scalar(scalar.clone())),
         Some(sequence @ (ValueType::Bytes { .. } | ValueType::Text { .. })) => Ok(sequence.clone()),
+        Some(absent @ ValueType::Optional { elem }) => match (&**elem, carriage) {
+            (ValueType::Scalar(scalar), _) if plain(scalar) => Ok(absent.clone()),
+            (ValueType::Text { .. }, Carriage::Answered) => Ok(absent.clone()),
+            _ => Err(ABSENT.to_string()),
+        },
         _ => Err(CARRIED.to_string()),
     }
+}
+
+/// Whether the site of a call hands the operation a parameter of `ty`, a type
+/// a call carries ([`carried`]), in its own type, with no field of the
+/// request the build derives for it: a value that may be absent, which the
+/// text a request crosses as has no spelling for (docs/adr/0055, section 2).
+pub(crate) fn handed(ty: &ValueType) -> bool {
+    matches!(ty, ValueType::Optional { .. })
 }
 
 /// `ty` as a seam document writes it.
@@ -635,9 +684,16 @@ fn written_type(ty: &SeamType) -> String {
 /// Why a call does not carry a value of a type it does not, as each refusal of
 /// one ends.
 const CARRIED: &str = "a call carries bool, the fixed-width integers, an enumeration, a byte \
-                       string and a text, and a record of them an operation answers, field by \
-                       field: a handle is the world's alone, and a fixed array joins with the \
-                       first seam that needs one";
+                       string and a text, a bool or an integer that may be absent, and a record \
+                       of them an operation answers, field by field: a handle is the world's \
+                       alone, and a fixed array joins with the first seam that needs one";
+
+/// Why a call does not carry a value that may be absent of an element it does
+/// not, as each refusal of one ends: a text is lifted into a value that may be
+/// absent inside no expression of C11, so none is given as a parameter.
+const ABSENT: &str = "of the values that may be absent a call carries a bool and an integer, \
+                      and a text where an operation answers one: any other joins with the first \
+                      seam that needs one";
 
 /// An operation of a seam a statechart imports, as a call of it names it
 /// (`<alias>.<operation>`), found: the import, the operation, and its
@@ -826,25 +882,29 @@ fn judge(
                 .fields
                 .iter()
                 .map(|(field, ty)| {
-                    carried(&SeamType::Value(ty.clone()), found.imported)
-                        .map(|held| (field.clone(), held))
-                        .map_err(|why| {
-                            refuse(
-                                at_operation,
-                                &written,
-                                format!(
-                                    "the field '{field}' of the record '{alias}' '{}' answers \
+                    carried(
+                        &SeamType::Value(ty.clone()),
+                        found.imported,
+                        Carriage::Answered,
+                    )
+                    .map(|held| (field.clone(), held))
+                    .map_err(|why| {
+                        refuse(
+                            at_operation,
+                            &written,
+                            format!(
+                                "the field '{field}' of the record '{alias}' '{}' answers \
                                      is `{ty}`, and {why}",
-                                    operation.name
-                                ),
-                            )
-                        })
+                                operation.name
+                            ),
+                        )
+                    })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             (None, fields, answered.marks.clone())
         }
         None => {
-            let held = carried(result, found.imported).map_err(|why| {
+            let held = carried(result, found.imported, Carriage::Answered).map_err(|why| {
                 refuse(
                     at_operation,
                     &written,
@@ -877,7 +937,14 @@ fn judge(
     })?;
     let suffix = crate::filters::to_pascal_case(info.base.field_suffix.clone());
     let snake = crate::filters::to_snake_case(info.base.field_suffix.clone());
-    let request = if params.is_empty() {
+    // A parameter the site hands the operation in its own type is no field of
+    // the request ([`handed`]).
+    let requested: Vec<(String, ValueType)> = params
+        .iter()
+        .filter(|(_, ty)| !handed(ty))
+        .cloned()
+        .collect();
+    let request = if requested.is_empty() {
         String::new()
     } else {
         format!("SeamRequestOf{suffix}")
@@ -903,10 +970,10 @@ fn judge(
             format!("seam_request_{snake}"),
             format!("sce.seam.request.{invoke_id}"),
             format!("sce:seam-request#{invoke_id}"),
-            params.clone(),
+            requested.clone(),
             // A parameter of an operation declares a type and no mark.
             &FieldMarks::new(),
-            record_scope(found.imported, params.iter().map(|(_, ty)| ty)),
+            record_scope(found.imported, requested.iter().map(|(_, ty)| ty)),
         ));
     }
     records.push(record(
@@ -947,7 +1014,7 @@ fn signature(
         .params
         .iter()
         .map(|param| {
-            carried(&param.sce_type, imported)
+            carried(&param.sce_type, imported, Carriage::Taken)
                 .map(|ty| (param.name.clone(), ty))
                 .map_err(|why| (param.name.clone(), written_type(&param.sce_type), why))
         })
@@ -1204,40 +1271,100 @@ pub(crate) fn is_quoted_literal(written: &str) -> bool {
         .is_ok_and(|ast| matches!(ast.kind, crate::forge::expr::ExprKind::StringLit { .. }))
 }
 
+/// The argument the `<param>` of the invocation `info` gives the parameter
+/// `name`, of the type `ty` a call carries it in, lowered for `lang` by the
+/// rule an action's argument is
+/// ([`crate::forge::static_lowering::lower_static_argument_as`]): the typed
+/// value the machine holds, never the text a host-run request carries it as.
+/// A `location` names a variable, and reading one is reading it as an
+/// expression (`crate::forge::static_datamodel::WireParam`). `None` when no
+/// `<param>` gives the parameter, and when the argument has no lowering for
+/// `lang` as that type.
+fn lowered_param(
+    scope: &crate::forge::type_ctx::StaticScope,
+    info: &UnsupportedInvokeInfo,
+    name: &str,
+    ty: &ValueType,
+    lang: Language,
+    proven: &crate::forge::narrowing::Facts,
+    held_enums: &BTreeMap<String, EnumModel>,
+) -> Option<crate::forge::static_lowering::StaticArgument> {
+    let param = info.base.params.iter().find(|param| param.name == name)?;
+    let mut written = param.clone();
+    if written.expr.trim().is_empty() {
+        written.expr = written.location.clone();
+    }
+    crate::forge::static_lowering::lower_static_argument_as(
+        scope, None, &written, lang, proven, held_enums, ty,
+    )
+}
+
 /// What the Rust start site of each call of a seam `model` makes writes
 /// (items 4 to 6), by the invocation's id: `written`, the operation as
 /// `sce:operation` names it; `accessor` and `method`, the accessor of
 /// `<Machine>Seams` and the method of `<Seam>Calls` the call goes through;
-/// `bindings`, a statement for each parameter that is a byte string or a text,
-/// which reads it back from the request into the seam's own type of it;
-/// `args`, each parameter in the operation's order, read back from the request
-/// the start site held to the derived request record, a value of an
-/// enumeration crossed into the seam's type and a byte string or a text lent
-/// from its binding; `result_type`, the completion record, whose `wire` the
-/// result is delivered as, and `result_fields`, its fields as the record is
-/// built of `result`, the answer the start site binds: `result` itself for
-/// an operation that answers a value, and each field of the record it answers
-/// for one that answers a record (the amendment of 2026-12-07), each crossed
-/// back into the machine's type, and a byte string or a text copied into the
-/// record's own; and `breach`, the breach a fault named `fault` raises
+/// `requested`, the names of the parameters the request carries, which the
+/// start site holds to the derived request record; `bindings`, a statement
+/// for each parameter that is a byte string or a text, which reads it back
+/// from the request into the seam's own type of it, and for each parameter
+/// the site hands the operation in its own type ([`handed`]), which holds the
+/// typed value the machine computes for it ([`lowered_param`]);
+/// `args`, each parameter in the operation's order: one the request carries
+/// read back from it, a value of an enumeration crossed into the seam's type
+/// and a byte string or a text lent from its binding, and one handed over
+/// passed from its binding; `result_type`, the completion record, whose
+/// `wire` the result is delivered as, and `result_fields`, its fields as the
+/// record is built of `result`, the answer the start site binds: `result`
+/// itself for an operation that answers a value, and each field of the record
+/// it answers for one that answers a record (the amendment of 2026-12-07),
+/// each crossed back into the machine's type, a byte string or a text copied
+/// into the record's own, and a text that may be absent copied where it is
+/// present; and `breach`, the breach a fault named `fault` raises
 /// ([`rust_breach`]).
 pub(crate) fn rust_call_sites(
     model: &SCXMLModel,
     machine_name: &str,
 ) -> BTreeMap<String, serde_json::Value> {
+    let scope = crate::forge::type_ctx::StaticScope::of(model);
+    let held_enums = model.held_enums();
+    let proven = crate::forge::narrowing::Facts::none();
     crate::forge::standard_host::host_invokes(model)
         .filter_map(|info| {
             let call = info.seam_call.as_deref()?;
             let imported = model.imported_seams.get(&call.alias)?;
+            let mut requested = Vec::new();
             let mut bindings = Vec::new();
             let mut args = Vec::with_capacity(call.params.len());
             for (name, ty) in &call.params {
+                let local = format!("seam_arg_{}", crate::filters::to_snake_case(name.clone()));
+                if handed(ty) {
+                    let lowered = scope
+                        .as_ref()
+                        .and_then(|scope| {
+                            lowered_param(
+                                scope,
+                                info,
+                                name,
+                                ty,
+                                Language::Rust,
+                                &proven,
+                                &held_enums,
+                            )
+                        })
+                        .expect(
+                            "validated: an argument a call hands over is held to its \
+                             parameter's type",
+                        );
+                    bindings.push(format!("let {local} = {};", lowered.text));
+                    args.push(local);
+                    continue;
+                }
+                requested.push(name.clone());
                 if let Some(held) = rust_sequence_type(&imported.seam, ty) {
                     let read = match ty {
                         ValueType::Text { .. } => "request_text_field",
                         _ => "request_bytes_field",
                     };
-                    let local = format!("seam_arg_{}", crate::filters::to_snake_case(name.clone()));
                     bindings.push(format!(
                         "let {local}: {held} = ::sce_rust_runtime::{read}(&request, {name:?});"
                     ));
@@ -1277,6 +1404,16 @@ pub(crate) fn rust_call_sites(
                         ValueType::Text { .. } => {
                             format!("{name}: ::sce_rust_runtime::SceString::from({value}.as_str())")
                         }
+                        // A text that may be absent is the engine's event text
+                        // where it is present.
+                        ValueType::Optional { elem }
+                            if matches!(**elem, ValueType::Text { .. }) =>
+                        {
+                            format!(
+                                "{name}: {value}.as_ref().map(|present| \
+                                 ::sce_rust_runtime::SceString::from(present.as_str()))"
+                            )
+                        }
                         _ => match rust_enum_crossing(machine_name, ty) {
                             Some((_, from_seam)) => format!("{name}: {from_seam}({value})"),
                             None if *name == value => value,
@@ -1292,6 +1429,7 @@ pub(crate) fn rust_call_sites(
                     "written": format!("{}.{}", call.alias, call.operation),
                     "accessor": accessor(&call.alias),
                     "method": crate::filters::to_snake_case(call.operation.clone()),
+                    "requested": requested,
                     "bindings": bindings,
                     "args": args,
                     "result_type": crate::forge::host_invoker_interface::rust_record_type(
@@ -1492,7 +1630,10 @@ pub(crate) enum C11Held {
     /// A `bool`, an integer or a value of an enumeration, passed as it is, in
     /// the C type named: for an enumeration the type its document declares,
     /// which the seam's header names and the machine's own type of the
-    /// enumeration is an alias of, so a value crosses as the value it is.
+    /// enumeration is an alias of, so a value crosses as the value it is. A
+    /// value that may be absent is one too, in the struct
+    /// `sce/forge/optional.h` gives every such value, which the seam's header
+    /// and the machine both name ([`c11_absent_type`]).
     Value(String),
     /// A byte string or a text, held in the seam's own type of it, `ty`,
     /// filled by `of` from the view or the characters the machine reads, and
@@ -1519,6 +1660,7 @@ impl C11Held {
             ValueType::Scalar(scalar) => Some(Self::Value(
                 crate::forge::generator::c_type(scalar).to_string(),
             )),
+            ValueType::Optional { elem } => c11_absent_type(elem).map(Self::Value),
             _ => None,
         }
     }
@@ -1544,6 +1686,23 @@ impl C11Held {
             ),
         }
     }
+}
+
+/// The C11 type a value of `elem` that may be absent is held in, of the
+/// elements a call carries one of ([`carried`]): the struct
+/// `sce/forge/optional.h` declares over the C type of a `bool` or an integer,
+/// and over the buffer of a text's bound, named by the number the bound
+/// resolved to, as a seam's header and a machine's record both name it.
+/// `None` for any other element.
+fn c11_absent_type(elem: &ValueType) -> Option<String> {
+    let present = match elem {
+        ValueType::Scalar(scalar) if plain(scalar) => {
+            crate::forge::generator::c_type(scalar).to_string()
+        }
+        ValueType::Text { max } => crate::forge::static_lowering::c_string_storage_type(max.max),
+        _ => return None,
+    };
+    crate::forge::static_lowering::c11_optional_type(&present)
 }
 
 /// Hold `texts`, the arguments of a call in the order of its parameters, each
@@ -1636,9 +1795,15 @@ fn c11_act_sites(model: &SCXMLModel) -> BTreeMap<String, C11SeamAct> {
 /// written in C may have filled the buffer to its last byte; a byte string is
 /// copied at most to the field's bound and keeps the length the body gave, so
 /// one a body made longer than its type holds is refused whole where the
-/// record is written, never cut.
+/// record is written, never cut. A value that may be absent is the one struct
+/// on both sides and is taken whole, a text's buffer ended at its bound first,
+/// as a text's is.
 fn c11_fill(field: &str, ty: &ValueType, answered: &str) -> String {
     match ty {
+        ValueType::Optional { elem } if matches!(**elem, ValueType::Text { .. }) => format!(
+            "{answered}.value.data[sizeof({answered}.value.data) - 1u] = '\\0'; \
+             sce_record.{field} = {answered};"
+        ),
         ValueType::Text { .. } => format!(
             "{answered}.data[sizeof({answered}.data) - 1u] = '\\0'; \
              sce_record.{field} = {answered}.data;"
@@ -1709,28 +1874,8 @@ pub(crate) fn c11_call_sites(
         let mut texts = Vec::with_capacity(call.params.len());
         let mut can_fail = false;
         for (name, ty) in &call.params {
-            // A `location` names a variable, and reading one is reading it as
-            // an expression (`crate::forge::static_datamodel::WireParam`).
-            let lowered = info
-                .base
-                .params
-                .iter()
-                .find(|param| param.name == *name)
-                .and_then(|param| {
-                    let mut written = param.clone();
-                    if written.expr.trim().is_empty() {
-                        written.expr = written.location.clone();
-                    }
-                    crate::forge::static_lowering::lower_static_argument_as(
-                        &scope,
-                        None,
-                        &written,
-                        Language::C11,
-                        &proven,
-                        &held_enums,
-                        ty,
-                    )
-                });
+            let lowered =
+                lowered_param(&scope, info, name, ty, Language::C11, &proven, &held_enums);
             let (Some(lowered), Some(kind)) = (lowered, C11Held::of(imported, ty)) else {
                 return Err(refused(format!(
                     "<param name=\"{name}\"> has no C11 lowering as the `{ty}` the parameter \
@@ -1957,6 +2102,13 @@ pub(crate) enum CppHeld {
     /// count, and taken back in a buffer of that many with the count the body
     /// gave.
     Bytes { max: u32 },
+    /// A `bool` or an integer that may be absent, in the type named: handed
+    /// as whether it is present and its value, and taken back so.
+    Absent(&'static str),
+    /// A text of at most `max` bytes that may be absent, which an entry
+    /// answers and never takes: taken back as whether it is present and a
+    /// buffer of that many bytes and a terminator's.
+    AbsentText { max: u32 },
 }
 
 impl CppHeld {
@@ -1977,7 +2129,18 @@ impl CppHeld {
             }
             (EntryCrossing::Text, ValueType::Text { max }) => Self::Text { max: max.max },
             (EntryCrossing::Bytes, ValueType::Bytes { max }) => Self::Bytes { max: max.max },
-            (EntryCrossing::Number | EntryCrossing::Text | EntryCrossing::Bytes, _) => return None,
+            (EntryCrossing::Absent(spelled), _) => Self::Absent(spelled),
+            (EntryCrossing::AbsentText, ValueType::Optional { elem }) => match &**elem {
+                ValueType::Text { max } => Self::AbsentText { max: max.max },
+                _ => return None,
+            },
+            (
+                EntryCrossing::Number
+                | EntryCrossing::Text
+                | EntryCrossing::Bytes
+                | EntryCrossing::AbsentText,
+                _,
+            ) => return None,
         })
     }
 
@@ -2006,6 +2169,15 @@ impl CppHeld {
                 format!("const std::vector<uint8_t> {local} = {text};"),
                 format!(", {local}.data(), {local}.size()"),
             ),
+            // The value handed over of one that is absent is zero, which the
+            // entry does not read.
+            Self::Absent(spelled) => (
+                format!("const std::optional<{spelled}> {local} = {text};"),
+                format!(", {local}.has_value(), {local}.value_or({spelled}{{}})"),
+            ),
+            Self::AbsentText { .. } => {
+                unreachable!("a call carries no text that may be absent as a parameter (carried)")
+            }
         }
     }
 
@@ -2069,6 +2241,29 @@ impl CppHeld {
                         ),
                     }),
                     fill: format!("{filled}.assign({out}, {out} + {len});"),
+                }
+            }
+            // The record's field starts absent, and is filled where the entry
+            // answered a value that is present.
+            Self::Absent(spelled) => {
+                let has = format!("sce_outhas_{field}");
+                CppTaken {
+                    place: format!("bool {has} = false; {spelled} {out}{{}};"),
+                    passed: format!(", &{has}, &{out}"),
+                    check: None,
+                    fill: format!("if ({has}) {{ {filled} = {out}; }}"),
+                }
+            }
+            Self::AbsentText { max } => {
+                let has = format!("sce_outhas_{field}");
+                CppTaken {
+                    place: format!(
+                        "bool {has} = false; char {out}[{}] = {{}};",
+                        u64::from(*max) + 1
+                    ),
+                    passed: format!(", &{has}, {out}, sizeof({out})"),
+                    check: None,
+                    fill: format!("if ({has}) {{ {filled} = std::string({out}); }}"),
                 }
             }
         }
@@ -2291,28 +2486,8 @@ pub(crate) fn cpp_call_sites(
         let mut texts = Vec::with_capacity(call.params.len());
         let mut can_fail = false;
         for (name, ty) in &call.params {
-            // A `location` names a variable, and reading one is reading it as
-            // an expression (`crate::forge::static_datamodel::WireParam`).
-            let lowered = info
-                .base
-                .params
-                .iter()
-                .find(|param| param.name == *name)
-                .and_then(|param| {
-                    let mut argument = param.clone();
-                    if argument.expr.trim().is_empty() {
-                        argument.expr = argument.location.clone();
-                    }
-                    crate::forge::static_lowering::lower_static_argument_as(
-                        &scope,
-                        None,
-                        &argument,
-                        Language::Cpp,
-                        &proven,
-                        &held_enums,
-                        ty,
-                    )
-                });
+            let lowered =
+                lowered_param(&scope, info, name, ty, Language::Cpp, &proven, &held_enums);
             let (Some(lowered), Some(kind)) = (lowered, CppHeld::of(machine, imported, ty)) else {
                 return Err(refused(format!(
                     "<param name=\"{name}\"> has no C++ lowering as the `{ty}` the parameter \
@@ -2536,7 +2711,11 @@ mod tests {
     /// answers the seam's alias.
     #[test]
     fn an_enumeration_is_carried_by_the_alias_the_statechart_imports_it_under() {
-        let answered = carried(&tx_result(), &seam_importing(Some("tx"), None, true));
+        let answered = carried(
+            &tx_result(),
+            &seam_importing(Some("tx"), None, true),
+            Carriage::Taken,
+        );
         assert!(
             matches!(
                 &answered,
@@ -2553,6 +2732,7 @@ mod tests {
         let why = carried(
             &tx_result(),
             &seam_importing(None, Some(("tx", "/elsewhere/tx_result.scxml")), true),
+            Carriage::Taken,
         )
         .expect_err("another document of the same name was carried");
         assert!(
@@ -2565,8 +2745,12 @@ mod tests {
     /// document to import. Red if it is carried under the seam's alias.
     #[test]
     fn an_enumeration_the_statechart_does_not_import_is_refused() {
-        let why = carried(&tx_result(), &seam_importing(None, None, true))
-            .expect_err("an enumeration the statechart does not import was carried");
+        let why = carried(
+            &tx_result(),
+            &seam_importing(None, None, true),
+            Carriage::Answered,
+        )
+        .expect_err("an enumeration the statechart does not import was carried");
         assert!(
             why.contains("which this document does not import") && why.contains(SEAM_SOURCE),
             "{why}"
@@ -2577,36 +2761,196 @@ mod tests {
     /// not hold. Red if `call_enum` stops asking `strict_variants`.
     #[test]
     fn an_open_enumeration_is_refused() {
-        let why = carried(&tx_result(), &seam_importing(Some("tx"), None, false))
-            .expect_err("an open enumeration was carried");
+        let why = carried(
+            &tx_result(),
+            &seam_importing(Some("tx"), None, false),
+            Carriage::Taken,
+        )
+        .expect_err("an open enumeration was carried");
         assert!(why.contains("is open"), "{why}");
     }
 
     /// A truth value, a fixed-width integer, a byte string and a text are
-    /// carried as they are, a sequence at its own bound, and a fixed array is
-    /// not. Red if a type joins or leaves the set item 3 and the amendment for a
-    /// call that carries a byte string and a text name.
+    /// carried as they are, a sequence at its own bound, either way, and a
+    /// fixed array is not. Red if a type joins or leaves the set item 3 and the
+    /// amendment for a call that carries a byte string and a text name.
     #[test]
     fn a_truth_value_an_integer_a_byte_string_and_a_text_are_carried_and_an_array_is_not() {
         let seam = seam_importing(None, None, true);
-        for scalar in [SceType::Bool, SceType::Uint16, SceType::Int64] {
-            let ty = ValueType::Scalar(scalar);
-            assert_eq!(carried(&SeamType::Value(ty.clone()), &seam), Ok(ty));
+        for carriage in [Carriage::Taken, Carriage::Answered] {
+            for scalar in [SceType::Bool, SceType::Uint16, SceType::Int64] {
+                let ty = ValueType::Scalar(scalar);
+                assert_eq!(
+                    carried(&SeamType::Value(ty.clone()), &seam, carriage),
+                    Ok(ty)
+                );
+            }
+            for sequence in [
+                ValueType::Bytes { max: Bound::of(8) },
+                ValueType::Text { max: Bound::of(16) },
+            ] {
+                assert_eq!(
+                    carried(&SeamType::Value(sequence.clone()), &seam, carriage),
+                    Ok(sequence)
+                );
+            }
+            let array = SeamType::Value(ValueType::List {
+                elem: Box::new(ValueType::Scalar(SceType::Uint8)),
+                max: Bound::of(2).at_least(2),
+            });
+            assert_eq!(carried(&array, &seam, carriage), Err(CARRIED.to_string()));
         }
-        for sequence in [
-            ValueType::Bytes { max: Bound::of(8) },
-            ValueType::Text { max: Bound::of(16) },
-        ] {
-            assert_eq!(
-                carried(&SeamType::Value(sequence.clone()), &seam),
-                Ok(sequence)
-            );
+    }
+
+    /// The type of a value of `elem` that may be absent.
+    fn absent(elem: ValueType) -> ValueType {
+        ValueType::Optional {
+            elem: Box::new(elem),
         }
-        let array = SeamType::Value(ValueType::List {
-            elem: Box::new(ValueType::Scalar(SceType::Uint8)),
-            max: Bound::of(2).at_least(2),
-        });
-        assert_eq!(carried(&array, &seam), Err(CARRIED.to_string()));
+    }
+
+    /// Of the values that may be absent a call carries a `bool` and an integer
+    /// either way, each handed over in its own type and a field of no request,
+    /// and a text where an operation answers one; a text given as a parameter,
+    /// a byte string and a value of an enumeration are refused in words of
+    /// their own. Red if `carried` admits one a lane holds no value of, takes
+    /// the direction for nothing, or `handed` leaves one in the request.
+    #[test]
+    fn a_value_that_may_be_absent_is_carried_where_every_lane_holds_one() {
+        let seam = seam_importing(Some("tx"), None, true);
+        for scalar in [SceType::Bool, SceType::Uint32, SceType::Int64] {
+            let ty = absent(ValueType::Scalar(scalar));
+            for carriage in [Carriage::Taken, Carriage::Answered] {
+                assert_eq!(
+                    carried(&SeamType::Value(ty.clone()), &seam, carriage),
+                    Ok(ty.clone())
+                );
+            }
+            assert!(handed(&ty), "{ty}");
+        }
+        let text = absent(ValueType::Text { max: Bound::of(16) });
+        assert_eq!(
+            carried(&SeamType::Value(text.clone()), &seam, Carriage::Answered),
+            Ok(text.clone())
+        );
+        assert_eq!(
+            carried(&SeamType::Value(text), &seam, Carriage::Taken),
+            Err(ABSENT.to_string())
+        );
+        let variant = ValueType::Scalar(SceType::Enum(EnumRef {
+            alias: "tx_result".to_string(),
+        }));
+        for elem in [ValueType::Bytes { max: Bound::of(8) }, variant] {
+            for carriage in [Carriage::Taken, Carriage::Answered] {
+                assert_eq!(
+                    carried(&SeamType::Value(absent(elem.clone())), &seam, carriage),
+                    Err(ABSENT.to_string())
+                );
+            }
+        }
+        // A value every call carries present is a field of the request.
+        assert!(!handed(&ValueType::Scalar(SceType::Uint32)));
+        assert!(!handed(&ValueType::Text { max: Bound::of(16) }));
+    }
+
+    /// A C11 machine and a C++ machine each hold every value that may be
+    /// absent a call carries: C11 in the struct `sce/forge/optional.h` names
+    /// for its element, the one type the seam's header and the machine's
+    /// record share, and C++ in the pair an entry carries it as. One a call
+    /// does not carry is held in none. Red if a lane loses a form `carried`
+    /// admits, which would leave a call the judge passed with no site.
+    #[test]
+    fn each_lane_holds_a_value_that_may_be_absent_a_call_carries() {
+        let seam = seam_importing(None, None, true);
+        let count = absent(ValueType::Scalar(SceType::Uint32));
+        let label = absent(ValueType::Text { max: Bound::of(16) });
+        assert_eq!(
+            C11Held::of(&seam, &count),
+            Some(C11Held::Value("sce_optional_uint32_t".to_string()))
+        );
+        assert_eq!(
+            C11Held::of(&seam, &label),
+            Some(C11Held::Value("sce_optional_string_16_t".to_string()))
+        );
+        assert_eq!(
+            CppHeld::of("Shop", &seam, &count),
+            Some(CppHeld::Absent("uint32_t"))
+        );
+        assert_eq!(
+            CppHeld::of("Shop", &seam, &label),
+            Some(CppHeld::AbsentText { max: 16 })
+        );
+        let tag = absent(ValueType::Bytes { max: Bound::of(8) });
+        assert_eq!(C11Held::of(&seam, &tag), None);
+        assert_eq!(CppHeld::of("Shop", &seam, &tag), None);
+    }
+
+    /// A value that may be absent is handed to a C11 seam as the struct it is
+    /// and taken back whole, a text's buffer ended at its bound first; a C++
+    /// machine hands an entry whether it is present and its value, and fills
+    /// the field of its record where the entry answered one that is present.
+    /// Red if `c11_fill` takes a text it did not end, `CppHeld::hold` reads
+    /// the value of one that is absent, or `CppHeld::take` fills a field the
+    /// entry answered absent.
+    #[test]
+    fn a_value_that_may_be_absent_crosses_a_c11_call_whole_and_a_cpp_entry_as_a_pair() {
+        assert_eq!(
+            C11Held::Value("sce_optional_uint32_t".to_string()).hold(0, "sm->limit"),
+            (
+                "const sce_optional_uint32_t sce_arg_0 = sm->limit;".to_string(),
+                "sce_arg_0".to_string()
+            )
+        );
+        assert_eq!(
+            c11_fill(
+                "at",
+                &absent(ValueType::Scalar(SceType::Int64)),
+                "sce_result.at"
+            ),
+            "sce_record.at = sce_result.at;"
+        );
+        assert_eq!(
+            c11_fill(
+                "label",
+                &absent(ValueType::Text { max: Bound::of(16) }),
+                "sce_result.label"
+            ),
+            "sce_result.label.value.data[sizeof(sce_result.label.value.data) - 1u] = '\\0'; \
+             sce_record.label = sce_result.label;"
+        );
+
+        assert_eq!(
+            CppHeld::Absent("uint32_t").hold(0, "limit_"),
+            (
+                "const std::optional<uint32_t> sce_arg_0 = limit_;".to_string(),
+                ", sce_arg_0.has_value(), sce_arg_0.value_or(uint32_t{})".to_string()
+            )
+        );
+        let number = CppHeld::Absent("int64_t").take("at", "clock.read");
+        assert_eq!(
+            number.place,
+            "bool sce_outhas_at = false; int64_t sce_out_at{};"
+        );
+        assert_eq!(number.passed, ", &sce_outhas_at, &sce_out_at");
+        assert!(number.check.is_none());
+        assert_eq!(
+            number.fill,
+            "if (sce_outhas_at) { sce_record.at = sce_out_at; }"
+        );
+        let text = CppHeld::AbsentText { max: 16 }.take("label", "clock.read");
+        assert_eq!(
+            text.place,
+            "bool sce_outhas_label = false; char sce_out_label[17] = {};"
+        );
+        assert_eq!(
+            text.passed,
+            ", &sce_outhas_label, sce_out_label, sizeof(sce_out_label)"
+        );
+        assert!(text.check.is_none());
+        assert_eq!(
+            text.fill,
+            "if (sce_outhas_label) { sce_record.label = std::string(sce_out_label); }"
+        );
     }
 
     /// The statechart's type `enum:tx`, as a call carries the seam's

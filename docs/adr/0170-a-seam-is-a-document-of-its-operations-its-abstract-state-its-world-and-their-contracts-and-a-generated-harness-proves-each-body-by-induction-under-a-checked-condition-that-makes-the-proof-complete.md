@@ -1858,7 +1858,7 @@ grammar already has for them, `optional<T>` (ADR 0055) and `list<T>[N]` (ADR 008
 words and the meanings those records give them. Nothing here is the identity seam's: every seam writes them. Item 1 is
 the types and where they stand; items 2 and 3 are how a contract reads them; item 4 is what each generated unit holds
 them in; item 5 is what each check does with them; item 6 is D5 as its rule reads a body that holds one; item 7 is
-what a call from a statechart still owes; item 8 is the refusals. Code cites this section as "the amendment for a
+what a call from a statechart carries of them; item 8 is the refusals. Code cites this section as "the amendment for a
 value that may be absent".
 
 1. **The types.** Beside the types of item 2 of the amendment in order step 2:
@@ -1993,14 +1993,44 @@ value that may be absent".
    body reads a list by `as_slice`, `len` and `clone`, and passes one on by reference. No body of the tree builds a
    list, so no constructor of one and no `push` is among the calls clause 4 admits, and a body that needs one is
    refused by clause 4 until it is. The C11 rule reads the goto program and is unchanged.
-7. **What a call from a statechart still owes.** A call carries `bool`, the fixed-width integers, an enumeration, a
-   byte string, a text and a record of them (the amendment that makes the host features standard seams, item 6). It
-   carries an optional value, a list and a fixed array once the call's request and completion records hold them, on
-   every lane a call is generated for: an optional parameter from an expression of the optional type (`null` among
-   them), a list from the list variable that holds it, and an optional field of a record an operation answers as an
-   optional field of the completion. Until then a call of an operation that takes or answers one is refused on the
-   call, by the refusal that names what a call carries, and the document model of such a call refuses it by name, as
-   it refuses every value it holds no domain of.
+7. **What a call from a statechart carries of them, and what it still owes.** A call carries `bool`, the fixed-width
+   integers, an enumeration, a byte string, a text and a record of them (the amendment that makes the host features
+   standard seams, item 6). Of the values that may be absent it carries a `bool` and an integer as a parameter, and a
+   `bool`, an integer and a text as the result or as a field of the record an operation answers, on each lane a call
+   is generated for.
+
+   - **A parameter.** The `<param>` or the `<sce:arg>` is an expression of the optional type: a variable of it, `null`,
+     or a present value, which is lifted as an assignment to an optional variable lifts one (ADR 0055, section 2). It
+     is held to the parameter where it is written, and one whose evaluation can fail is `validation/seam-call`, as an
+     action's argument is: a call is made whole or not at all, so the document assigns the value to a variable first.
+     The parameter is no field of the request the build derives for the call, since the text a request crosses as has
+     no spelling for an absent value: the start site hands the operation the typed value the machine computes. The
+     Rust site binds it beside the request, which holds the parameters that are always given and is not built where
+     every parameter is handed over; a C11 and a C++ site hand every argument typed already.
+   - **An answer.** The field of the completion is of the optional type, and `_event.data.<field>` is read by the
+     words of ADR 0055.
+
+   | | A parameter | An answer |
+   |---|---|---|
+   | Rust | `Option<T>` | `Option<T>`, a text copied into the machine's own where it is present |
+   | C11 | `sce_optional_<elem>_t`, as a value | the same struct, taken whole by the completion's field, a text's buffer ended at its bound first |
+   | C++, through the entry | `bool sce_seam_has_<p>, T <p>` | `bool *sce_seam_outhas_<f>, T *sce_seam_out_<f>`; of a text `bool *sce_seam_outhas_<f>, char *sce_seam_out_<f>, size_t sce_seam_outcap_<f>` |
+
+   An entry names no struct of the C11 runtime (the amendment for a C++ machine that calls a seam, item 2), so a value
+   that may be absent crosses it as whether it is present and its value. The entry fills the struct the checked call
+   takes member by member, absent unless the caller said present, and the value handed beside an absent flag is read
+   by nothing. The C++ machine holds the argument as a `std::optional<T>` for the call, and fills a field of the
+   completion only where the entry answered a value that is present.
+
+   What a call still owes is refused on the call. Three values that may be absent are refused in words of their own
+   ("of the values that may be absent a call carries a bool and an integer, and a text where an operation answers
+   one"): a text given as a parameter, since C11 lifts a text into the struct that holds one in no expression and an
+   argument is one; a byte string either way, whose count no writer of a C11 completion holds to its bound; and an
+   enumeration either way, which a machine holds in a type of its own and no lane crosses where it may be absent. A
+   list and a fixed array are refused by the refusal that names what a call carries: a list joins as the parameter a
+   list variable gives. An operation that takes or answers a value no entry carries has a checked call and no entry.
+   The document model of a call that takes or answers a value that may be absent refuses it by name, as it refuses
+   every value it holds no domain of.
 8. **Refusals.** No code is added. A type a seam does not take is `validation/seam-type-unbounded`, which lists the
    types it does, these two among them; an initial value that is no literal of its field's type is
    `validation/attribute-rule-violated`, and a variant no enumeration declares `validation/invalid-attribute`;
@@ -2009,8 +2039,10 @@ value that may be absent".
    `validation/attribute-rule-violated`, as before. The forge AST export gains the literal `null` among a seam field's
    initial values (`apis/forge-ast.v1.schema.json`, `pre-release` in SCE_WIRE_CONTRACTS.md, additive).
 
-**Progress (2026-12-08).** Items 1 to 6 and 8 are in the generator; item 7 is not, and no standard seam's call from a
-statechart carries either type yet. The fixture is `sce-build/tests/fixtures/seam/inquiry.scxml`, which writes each
+**Progress (2026-12-08).** Items 1 to 6 and 8 are in the generator, and of item 7 the values that may be absent it
+names: a call carries no list yet. The calls are held by `sce-build/tests/a_statechart_calls_a_seam.rs` (the seam
+`meter` there) and the entries by `a_seam_generates_its_interface_in_rust_and_c11.rs`. The fixture of items 1 to 6
+is `sce-build/tests/fixtures/seam/inquiry.scxml`, which writes each
 type at every place a seam takes it and a contract of every word that reads them. Each reader's test file under
 `sce-build/tests` holds what it makes of the fixture: `a_seam_is_read_as_its_operations_world_and_contracts.rs`,
 `a_seam_generates_its_interface_in_rust_and_c11.rs`, `a_seam_harness_is_written_from_the_seam_s_contracts.rs`,

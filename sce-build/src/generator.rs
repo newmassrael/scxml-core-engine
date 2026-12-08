@@ -6490,6 +6490,9 @@ fn render_c11(
         // it then writes.
         seam_call_sites => &seam_call_sites,
         seam_results => &host_invoker.seam_results,
+        // docs/adr/0055: what a completion's field that may be absent is held
+        // in and written with.
+        seam_result_includes => &host_invoker.seam_result_includes,
         calls_seams => !model.imported_seams.is_empty(),
         answer_schemas => answer_schemas_context(model, Language::C11),
         static_done_data => static_done_data,

@@ -13464,7 +13464,16 @@ pub fn lower(
                     let request_record = info.request_record().to_string();
                     let requested = (!request_record.is_empty())
                         .then_some(Landing::Requested(request_record.as_str()));
+                    let seam_call = info.seam_call.as_deref();
                     for param in &mut info.base.params {
+                        // docs/adr/0170, the amendment for a value that may be
+                        // absent: a parameter the site of a call of a seam hands
+                        // the operation in its own type is no field of the request,
+                        // and the site lowers its argument itself
+                        // (`crate::forge::seam_call::rust_call_sites`).
+                        if seam_call.is_some_and(|call| call.handed(&param.name).is_some()) {
+                            continue;
+                        }
                         lower_wire_param(param, requested, &plain_ctx, &plain_renames, &rewrites)?;
                         composed_writes_unlowered(
                             &format!("{element} <param name=\"{}\">", param.name),

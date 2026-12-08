@@ -747,13 +747,20 @@
                 // as a typed request's field is, and one that does not fit calls
                 // nothing; the call ends where it starts, and its result, or its
                 // breach, is this start's completion.
-{% if invoke_info.params %}
+{# The request carries the parameters `seam_call.requested` names. A value
+   that may be absent has no spelling in the text a request crosses as
+   (docs/adr/0055, section 2), so the site hands the operation one in its own
+   type, from a binding `seam_call::rust_call_sites` wrote of the typed value
+   the machine computes, and no field of the request holds it. #}
+{% if seam_call.requested %}
                 let mut host_invoke_params = std::collections::HashMap::<String, Vec<String>>::new();
                 #[allow(unused_mut)]
                 let mut request_refused = false;
 {% set request_checks = host_invoke_request_checks[invoke_info.invoke_id] %}
 {% for param in invoke_info.params %}
+{% if param.name in seam_call.requested %}
 {{ collect_typed_param_into(param, request_checks[param.name], model, 'host_invoke_params', machine_name) }}
+{% endif %}
 {% endfor %}
                 if request_refused {
                     continue;
@@ -766,7 +773,7 @@
                 };
 {% endif %}
 {% for binding in seam_call.bindings %}
-                {{ binding }}
+                {{ binding | rust_in_predicate }}
 {% endfor %}
                 let answer = self.actions.{{ seam_call.accessor }}().{{ seam_call.method }}({{ seam_call.args }});
                 match answer {

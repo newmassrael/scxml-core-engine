@@ -59,6 +59,12 @@
 //!   field of the completion of the field's own type, and the Rust machine
 //!   builds the completion from the record the seam answers (the amendment of
 //!   2026-12-07).
+//! - A call carries a `bool` or an integer that may be absent as a parameter,
+//!   handed to the operation in its own type and a field of no request, and,
+//!   with a text that may be absent, as the result or a field of the record an
+//!   operation answers; a text that may be absent given as a parameter and a
+//!   byte string that may be absent are refused in words of their own (the
+//!   amendment for a value that may be absent).
 //!
 //! Each document is written beside the seam it imports, since an import resolves
 //! through sibling files, the path the CLI takes. The accepted case comes first:
@@ -617,8 +623,9 @@ fn what_a_call_cannot_be_is_refused_on_the_call() {
             r#" type="sce:seam" id="reserve" sce:operation="stock.marks""#,
             "",
             "a call carries bool, the fixed-width integers, an enumeration, a byte string \
-             and a text, and a record of them an operation answers, field by field: a \
-             handle is the world's alone, and a fixed array joins",
+             and a text, a bool or an integer that may be absent, and a record of them an \
+             operation answers, field by field: a handle is the world's alone, and a fixed \
+             array joins",
         ),
         (
             RESERVE,
@@ -1984,4 +1991,383 @@ fn the_bytes_the_standard_random_source_draws_are_secret_in_a_log() {
             asked.join("\n")
         );
     }
+}
+
+/// A record two of whose fields may be absent, a number and a text, beside one
+/// that never is.
+const READING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="reading"
+       sce:event-name="meter.read">
+  <datamodel>
+    <data id="at" sce:type="optional&lt;int64&gt;" sce:direction="in"/>
+    <data id="unit" sce:type="optional&lt;string[16]&gt;" sce:direction="in"/>
+    <data id="count" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A seam whose operations carry a value that may be absent: `read` takes an
+/// `optional<uint32>` beside a `uint16` and answers the record [`READING`];
+/// `peek` takes an `optional<uint32>` alone and answers one; `limit_to`, an
+/// effect, takes one; `named` takes a text that may be absent, and `tagged`
+/// answers a byte string that may be, neither of which a call carries.
+const METER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="meter">
+  <sce:import kind="event-schema" src="reading.scxml" as="reading"/>
+  <sce:operation name="read" result="record:reading">
+    <sce:param name="limit" type="optional&lt;uint32&gt;"/>
+    <sce:param name="slot" type="uint16"/>
+  </sce:operation>
+  <sce:operation name="peek" result="optional&lt;uint32&gt;">
+    <sce:param name="limit" type="optional&lt;uint32&gt;"/>
+  </sce:operation>
+  <sce:operation name="limit_to">
+    <sce:param name="limit" type="optional&lt;uint32&gt;"/>
+  </sce:operation>
+  <sce:operation name="named" result="uint8">
+    <sce:param name="name" type="optional&lt;string[8]&gt;"/>
+  </sce:operation>
+  <sce:operation name="tagged" result="optional&lt;bytes[4]&gt;"/>
+</scxml>
+"#;
+
+/// The documents every case of [`meter_caller`] is written beside.
+const BESIDE_METER: &[(&str, &str)] = &[("meter.scxml", METER), ("reading.scxml", READING)];
+
+/// The `<param>`s of a call of `meter.read`: the limit from a variable that
+/// may be absent, and the slot.
+const LIMIT_AND_SLOT: &str = r#"
+      <param name="limit" expr="ceiling"/>
+      <param name="slot" expr="slot"/>"#;
+
+/// The `<param>` of a call of `meter.peek`.
+const LIMIT_ONLY: &str = r#"
+      <param name="limit" expr="ceiling"/>"#;
+
+/// What a transition takes of the completion of `meter.read`: the two fields
+/// that may be absent, each into a variable of its own type.
+const AT_AND_UNIT: &str = r#"
+      <assign location="at" expr="_event.data.at"/>
+      <assign location="unit" expr="_event.data.unit"/>"#;
+
+/// What a transition takes of the completion of `meter.peek`.
+const SEEN: &str = r#"
+      <assign location="seen" expr="_event.data.result"/>"#;
+
+/// An action that calls `meter.limit_to` with the argument `limit`.
+fn limit_to(limit: &str) -> String {
+    format!(
+        r#"<sce:action name="meter.limit_to" effect="notice"><sce:arg name="limit" expr="{limit}"/></sce:action>"#
+    )
+}
+
+/// A `sce-static` statechart that imports [`METER`] as `meter`, of an
+/// `optional<uint32>` `ceiling` and `seen`, a `uint32` `base`, a `uint16`
+/// `slot`, an `optional<int64>` `at` and an `optional<string[16]>` `unit`. In
+/// its state `asking` it runs `action` as it enters, calls
+/// `meter.<operation>` with the `<param>`s `params`, and runs `taken` on the
+/// completion.
+fn meter_caller(operation: &str, params: &str, taken: &str, action: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="meter.scxml" as="meter"/>
+  <datamodel>
+    <data id="ceiling" sce:type="optional&lt;uint32&gt;" expr="null"/>
+    <data id="seen" sce:type="optional&lt;uint32&gt;" expr="null"/>
+    <data id="base" sce:type="uint32" expr="4"/>
+    <data id="slot" sce:type="uint16" expr="2"/>
+    <data id="at" sce:type="optional&lt;int64&gt;" expr="null"/>
+    <data id="unit" sce:type="optional&lt;string[16]&gt;" expr="null"/>
+  </datamodel>
+  <state id="asking">
+    <onentry>
+      {action}
+    </onentry>
+    <invoke type="sce:seam" id="call" sce:operation="meter.{operation}">{params}
+    </invoke>
+    <transition event="done.invoke.call" target="answered">{taken}
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="answered"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#
+    )
+}
+
+/// The amendment for a value that may be absent: a call gives an
+/// `optional<uint32>` parameter a variable of that type, `null`, or a present
+/// number, which is lifted, and takes an `optional<uint32>` result and the
+/// fields of a record that may be absent each into a variable of its type; an
+/// action gives the same. A value of another type is refused where it is
+/// written, and so is an argument whose evaluation can fail, as
+/// `validation/seam-call`. Red if `seam_call::carried` refuses the type, if
+/// the `<param>` is judged as the text of a request, which has no spelling
+/// for an absent value, or if `static_datamodel`'s `handed_param` stops
+/// holding the argument to its parameter.
+#[test]
+fn a_call_carries_a_value_that_may_be_absent_both_ways() {
+    for (operation, params, taken, action) in [
+        ("read", LIMIT_AND_SLOT, AT_AND_UNIT, limit_to("ceiling")),
+        ("peek", LIMIT_ONLY, SEEN, limit_to("null")),
+        (
+            "peek",
+            r#"
+      <param name="limit" expr="null"/>"#,
+            SEEN,
+            limit_to("base"),
+        ),
+        (
+            "peek",
+            r#"
+      <param name="limit" expr="base"/>"#,
+            SEEN,
+            limit_to("7"),
+        ),
+    ] {
+        let (ok, out) = run_beside(
+            BESIDE_METER,
+            &["check", "-l", "rust"],
+            &meter_caller(operation, params, taken, &action),
+        );
+        assert!(
+            ok,
+            "meter.{operation} with{params} and {action} is read:\n{out}"
+        );
+    }
+    let (ok, out) = run_beside(
+        BESIDE_METER,
+        &["check", "-l", "rust"],
+        &meter_caller(
+            "peek",
+            r#"
+      <param name="limit" expr="true"/>"#,
+            SEEN,
+            "",
+        ),
+    );
+    assert!(
+        !ok,
+        "a truth value was taken for a number that may be absent:\n{out}"
+    );
+    let (ok, out) = run_beside(
+        BESIDE_METER,
+        &["check", "-l", "rust"],
+        &meter_caller(
+            "peek",
+            r#"
+      <param name="limit" expr="base + 1"/>"#,
+            SEEN,
+            "",
+        ),
+    );
+    assert!(
+        !ok && out.contains("\"code\":\"validation/seam-call\"")
+            && out.contains("can fail as it is evaluated"),
+        "an argument that can fail was handed to a call:\n{out}"
+    );
+}
+
+/// The amendment for a value that may be absent: of the values that may be
+/// absent a call carries a `bool` and an integer, and a text where an
+/// operation answers one. A text that may be absent given as a parameter and
+/// a byte string that may be absent are each refused on the call, in the
+/// words of that rule and not of a fixed array's. Red if `seam_call::carried`
+/// admits one no lane of C11 holds, or stops telling a parameter from an
+/// answer.
+#[test]
+fn a_value_that_may_be_absent_no_lane_holds_is_refused_on_the_call() {
+    for (operation, params) in [
+        (
+            "named",
+            r#"
+      <param name="name" expr="null"/>"#,
+        ),
+        ("tagged", ""),
+    ] {
+        let (ok, out) = run_beside(
+            BESIDE_METER,
+            &["check", "-l", "rust"],
+            &meter_caller(operation, params, "", ""),
+        );
+        assert!(
+            !ok && out.contains("\"code\":\"validation/seam-call\"")
+                && out.contains(
+                    "of the values that may be absent a call carries a bool and an integer, \
+                     and a text where an operation answers one"
+                ),
+            "meter.{operation} is refused by the rule of a value that may be absent:\n{out}"
+        );
+    }
+}
+
+/// The amendment for a value that may be absent: the Rust start site hands
+/// the operation a parameter that may be absent from a binding of the typed
+/// value the machine computes, and writes no field of the request for it; the
+/// request holds the parameters that are always given, and none is built for
+/// a call every parameter of which is handed over. The completion holds a
+/// number that may be absent as the seam answered it and a text that may be
+/// absent copied where it is present. Red if the start site reads the
+/// parameter back from the request, whose text has no spelling for an absent
+/// value, or builds a request of no field.
+#[test]
+fn the_rust_machine_hands_a_value_that_may_be_absent_over_in_its_own_type() {
+    let read = generated_rust_beside(
+        BESIDE_METER,
+        &[],
+        &meter_caller("read", LIMIT_AND_SLOT, AT_AND_UNIT, &limit_to("ceiling")),
+    )
+    .expect("the Rust machine is written");
+    for needle in [
+        "let seam_arg_limit = ",
+        "self.actions.meter().read(seam_arg_limit, \
+         ::sce_rust_runtime::request_field(&request, \"slot\"))",
+        "pub slot: u16,",
+        "pub at: Option<i64>,",
+        "pub unit: Option<::sce_rust_runtime::SceString>,",
+        "{ at: result.at, unit: result.unit.as_ref().map(|present| \
+         ::sce_rust_runtime::SceString::from(present.as_str())), count: result.count }.wire()",
+        "match self.actions.meter().limit_to(sce_arg_0)",
+    ] {
+        assert!(
+            read.contains(needle),
+            "the machine writes `{needle}`:\n{read}"
+        );
+    }
+    assert!(
+        !read.contains("pub limit:") && !read.contains("request_field(&request, \"limit\")"),
+        "the request holds no field of a parameter handed over in its own type:\n{read}"
+    );
+    let peek = generated_rust_beside(
+        BESIDE_METER,
+        &[],
+        &meter_caller("peek", LIMIT_ONLY, SEEN, ""),
+    )
+    .expect("the Rust machine is written");
+    for needle in [
+        "let seam_arg_limit = ",
+        "self.actions.meter().peek(seam_arg_limit)",
+        "{ result }.wire()",
+        "pub result: Option<u32>,",
+    ] {
+        assert!(
+            peek.contains(needle),
+            "the machine writes `{needle}`:\n{peek}"
+        );
+    }
+    assert!(
+        !peek.contains("let request = sce_rust_runtime::HostInvokeRequest {"),
+        "a call every parameter of which is handed over builds no request:\n{peek}"
+    );
+}
+
+/// The amendment for a value that may be absent: the C11 machine holds a
+/// parameter that may be absent in the struct `sce/forge/optional.h` gives
+/// its element and passes it as it is, an invocation's as an action's; the
+/// answer is taken in the same struct, the completion's field is that struct
+/// too, and a text's buffer is ended at its bound before the completion takes
+/// it. The source includes the wire writer the completion writes such a field
+/// through. Red if the struct is passed by its address, which the seam's
+/// function does not take, if the text a body answered is read with no end,
+/// or if the completion is written with no writer of an absent value.
+#[test]
+fn the_c11_machine_passes_a_value_that_may_be_absent_as_the_struct_it_is() {
+    let read = generated_c11_beside(
+        BESIDE_METER,
+        &meter_caller("read", LIMIT_AND_SLOT, AT_AND_UNIT, &limit_to("ceiling")),
+    )
+    .expect("the C11 machine is written");
+    for needle in [
+        "    const sce_optional_uint32_t sce_arg_0 = ",
+        "    const uint16_t sce_arg_1 = ",
+        "    ReadingPayload_t sce_result;\n",
+        "const bool sce_kept = meter_call_read(sm->actions.meter(sm->actions.user_data), \
+         sce_arg_0, sce_arg_1, &sce_result, &sce_fault);",
+        "    sce_optional_int64_t at;\n",
+        "    sce_optional_string_16_t unit;\n",
+        "sce_record.at = sce_result.at;",
+        "sce_result.unit.value.data[sizeof(sce_result.unit.value.data) - 1u] = '\\0'; \
+         sce_record.unit = sce_result.unit;",
+        "sce_record.count = sce_result.count;",
+        "#include <sce/forge/wire.h>",
+        "{ const sce_optional_uint32_t sce_arg_0 = ",
+        "if (!meter_call_limit_to(sm->actions.meter(sm->actions.user_data), sce_arg_0, \
+         &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
+    ] {
+        assert!(
+            read.contains(needle),
+            "the machine writes `{needle}`:\n{read}"
+        );
+    }
+    let peek = generated_c11_beside(BESIDE_METER, &meter_caller("peek", LIMIT_ONLY, SEEN, ""))
+        .expect("the C11 machine is written");
+    for needle in [
+        "    sce_optional_uint32_t sce_result;\n",
+        "const bool sce_kept = meter_call_peek(sm->actions.meter(sm->actions.user_data), \
+         sce_arg_0, &sce_result, &sce_fault);",
+        "    sce_optional_uint32_t result;\n",
+        "sce_record.result = sce_result;",
+    ] {
+        assert!(
+            peek.contains(needle),
+            "the machine writes `{needle}`:\n{peek}"
+        );
+    }
+}
+
+/// The amendment for a value that may be absent: the C++ machine holds a
+/// parameter that may be absent as a `std::optional` for the call and hands
+/// the entry whether it is present and its value, an invocation's as an
+/// action's; each field of the answer that may be absent is taken through a
+/// flag and a place, and fills the completion only where the flag says the
+/// entry answered one, a text from a buffer of its bound and a terminator's.
+/// The machine declares the entry of each operation that has one. Red if the
+/// machine reads the value of an absent argument, fills a field the entry
+/// answered absent, or declares an entry over a value none carries.
+#[test]
+fn the_cpp_machine_hands_a_value_that_may_be_absent_as_a_flag_and_a_value() {
+    let read = generated_cpp_beside(
+        BESIDE_METER,
+        &meter_caller("read", LIMIT_AND_SLOT, AT_AND_UNIT, &limit_to("ceiling")),
+    )
+    .expect("the C++ machine is written");
+    for needle in [
+        "int meter_enter_read(struct meter_caller *sce_seam_caller, bool sce_seam_has_limit, \
+         uint32_t limit, uint16_t slot, bool *sce_seam_outhas_at, int64_t *sce_seam_out_at, \
+         bool *sce_seam_outhas_unit, char *sce_seam_out_unit, size_t sce_seam_outcap_unit, \
+         uint16_t *sce_seam_out_count, ",
+        "const std::optional<uint32_t> sce_arg_0 = ",
+        "bool sce_outhas_at = false; int64_t sce_out_at{};",
+        "bool sce_outhas_unit = false; char sce_out_unit[17] = {};",
+        "const int sce_kind = ::meter_enter_read(actions_->meter(), sce_arg_0.has_value(), \
+         sce_arg_0.value_or(uint32_t{}), sce_arg_1, &sce_outhas_at, &sce_out_at, \
+         &sce_outhas_unit, sce_out_unit, sizeof(sce_out_unit), &sce_out_count, &sce_clause, \
+         &sce_within_us, &sce_took_us);",
+        "if (sce_outhas_at) { sce_record.at = sce_out_at; }",
+        "if (sce_outhas_unit) { sce_record.unit = std::string(sce_out_unit); }",
+        "sce_record.count = sce_out_count;",
+        "const int sce_kind = ::meter_enter_limit_to(actions_->meter(), sce_arg_0.has_value(), \
+         sce_arg_0.value_or(uint32_t{}), &sce_clause, &sce_within_us, &sce_took_us);",
+    ] {
+        assert!(
+            read.contains(needle),
+            "the machine writes `{needle}`:\n{read}"
+        );
+    }
+    assert_eq!(
+        entry_declarations(&read, "meter").len(),
+        3,
+        "read, peek and limit_to have an entry each:\n{read}"
+    );
+    assert!(
+        !read.contains("meter_enter_named") && !read.contains("meter_enter_tagged"),
+        "an operation over a value no entry carries has none:\n{read}"
+    );
 }

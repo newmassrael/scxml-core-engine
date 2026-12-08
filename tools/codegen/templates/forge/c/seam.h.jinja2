@@ -237,6 +237,12 @@ static inline bool {{ item.function }}({{ caller_type }} *sce_seam_caller{{ item
  * crosses as the number its document declares for it, a byte string as its
  * bytes and their count, a text as its characters and a NUL, and a record
  * field by field.
+{% if entries_carry_absent %}
+ * A `bool` or an integer that may be absent crosses as whether it is present
+ * and its value, and a text an operation answers that may be absent as whether
+ * it is present and its characters; an operation over any other value that may
+ * be absent has no entry.
+{% endif %}
  *
  * An entry answers how its call broke the operation's contract, a value of
  * sce_seam_fault_kind_t as an int: SCE_SEAM_FAULT_NONE with the operation's
