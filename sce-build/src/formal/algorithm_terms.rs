@@ -81,6 +81,8 @@ pub struct Translated {
     pub past_tlc: Vec<i128>,
     /// Each text a body writes as a literal ([`Computation::text_literals`]).
     pub texts: BTreeSet<String>,
+    /// Whether a body joins a text that is no literal ([`Computation::joins`]).
+    pub joins: bool,
 }
 
 /// The bound a byte string or a text a parameter takes is held within when
@@ -332,9 +334,10 @@ impl Translator<'_> {
             fresh: &mut *self.fresh,
             past_tlc: Vec::new(),
             texts: BTreeSet::new(),
+            joins: false,
         };
         let answer = body.block(&m.body, &start_name, &Facts::none())?;
-        let (past_tlc, texts) = (body.past_tlc, body.texts);
+        let (past_tlc, texts, joins) = (body.past_tlc, body.texts, body.joins);
 
         let operator = format!("{}Algorithm_{symbol}", self.prefix);
         let head = if args.is_empty() {
@@ -360,6 +363,7 @@ impl Translator<'_> {
         ));
         self.written.past_tlc.extend(past_tlc);
         self.written.texts.extend(texts);
+        self.written.joins |= joins;
         Ok(Callee { operator, returns })
     }
 
@@ -780,6 +784,7 @@ struct Body<'b, 'c> {
     fresh: &'b mut usize,
     past_tlc: Vec<i128>,
     texts: BTreeSet<String>,
+    joins: bool,
 }
 
 /// The names of a fold's definitions: its operator, its accumulator and its
@@ -1532,6 +1537,7 @@ impl<'b> Body<'b, '_> {
         })?;
         value.literals_past_tlc(&mut self.past_tlc);
         value.text_literals(&mut self.texts);
+        self.joins |= value.joins();
         Ok(value)
     }
 
@@ -1665,6 +1671,7 @@ mod tests {
             fresh: &mut fresh,
             past_tlc: Vec::new(),
             texts: BTreeSet::new(),
+            joins: false,
         };
         let given = AlgorithmStmt::Static(StaticStmt::Give {
             expr: "1".to_string(),

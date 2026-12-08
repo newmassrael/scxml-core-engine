@@ -8938,7 +8938,7 @@ pub(crate) fn is_string_concatenation(op: BinOp, left: InferredType, right: Infe
 /// includes a type the generator could not infer (`Unknown`): passing it on
 /// is how the bug this classification exists for was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ConcatOperand {
+pub(crate) enum ConcatOperand {
     /// Already a string.
     Text,
     /// An integer: its string form is its decimal digits, with a leading `-`
@@ -8948,7 +8948,9 @@ enum ConcatOperand {
     Refused(&'static str),
 }
 
-fn concat_operand(ty: InferredType) -> ConcatOperand {
+/// How an operand of the type `ty` reaches the text a concatenation makes: the one
+/// reading every lane joins by, and the model of a document too (`crate::formal`).
+pub(crate) fn concat_operand(ty: InferredType) -> ConcatOperand {
     match ty {
         InferredType::Str => ConcatOperand::Text,
         InferredType::UntypedInt | InferredType::Int { .. } => ConcatOperand::Decimal,

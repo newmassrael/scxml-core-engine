@@ -35,7 +35,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::forge::expr::{BinOp, CheckedOp, ExprKind, TypedExpr, UnaryOp};
+use sce_rust_regexp::{Expanded, Step, Test};
+
+use crate::forge::expr::{BinOp, CheckedOp, ConcatOperand, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{EnumModel, SceType};
 use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp, TotalOp};
 use crate::forge::type_ctx::{StateArg, StateCallName, StaticSlot};
@@ -493,6 +495,25 @@ pub enum Computation {
     /// A text stored where `string[n]` is declared: it must fit the bound,
     /// which counts its UTF-8 bytes (Checked.tla's `StoreText`).
     StoreText(u32, Box<Computation>),
+    /// Texts joined in order (`a + b + c`), each part a text, at least one
+    /// of them no literal: the code points of each after those of the part
+    /// before it (docs/adr/0156, D17, amended 2026-12-09).
+    Join(Vec<Computation>),
+    /// The text of an integer as every lane joins one to a text: its decimal
+    /// digits after a minus sign below zero (Values.tla's `IntegerText`).
+    IntegerText(Box<Computation>),
+    /// Two texts ordered (docs/adr/0151, D2): by code point, the first that
+    /// differs deciding and a text before every text it begins (Values.tla's
+    /// `TextOrder`).
+    TextOrder(Relation, Box<Computation>, Box<Computation>),
+    /// `matches(t, r)` or `search(t, r)` (docs/adr/0149, D1): whether the
+    /// text, or a part of it, is in the language of the automaton the build
+    /// compiles the regular expression into (Values.tla's `RegexpTest`).
+    TextTest {
+        automaton: Automaton,
+        search: bool,
+        text: Box<Computation>,
+    },
     /// A byte string literal, as the bytes it denotes.
     Bytes(Vec<u8>),
     /// `len(v)`: the bytes of a byte string, the elements of a list, the
@@ -579,6 +600,8 @@ impl Computation {
             | Computation::Tag(inner, _)
             | Computation::StoreText(_, inner)
             | Computation::StoreBytes(_, inner)
+            | Computation::IntegerText(inner)
+            | Computation::TextTest { text: inner, .. }
             | Computation::Length { of: inner, .. } => vec![inner],
             Computation::ByteAt(of, at)
             | Computation::ElementAt(of, at)
@@ -588,6 +611,7 @@ impl Computation {
             Computation::Compare(_, left, right)
             | Computation::And(left, right)
             | Computation::Or(left, right)
+            | Computation::TextOrder(_, left, right)
             | Computation::Lattice(_, left, right) => vec![left, right],
             Computation::Choose(condition, yes, no) => vec![condition, yes, no],
             Computation::Checked(_, _, operands) => operands.iter().collect(),
@@ -597,6 +621,7 @@ impl Computation {
             }
             Computation::Call { args, .. } => args.iter().collect(),
             Computation::Evaluated(parts) => parts.iter().collect(),
+            Computation::Join(parts) => parts.iter().collect(),
         }
     }
 
@@ -689,9 +714,14 @@ impl Computation {
             | Computation::And(..)
             | Computation::Or(..)
             | Computation::Has { .. }
+            | Computation::TextOrder(..)
+            | Computation::TextTest { .. }
             | Computation::IsPresent(_) => "Bool".to_string(),
             Computation::Variant { .. } => "Str".to_string(),
-            Computation::Text(_) | Computation::Origin(_) => TEXT_TYPE.to_string(),
+            Computation::Text(_)
+            | Computation::Origin(_)
+            | Computation::Join(_)
+            | Computation::IntegerText(_) => TEXT_TYPE.to_string(),
             Computation::Bytes(_) => BYTES_TYPE.to_string(),
             // `c ? null : v` is of the type of the side that is no `null`.
             Computation::Choose(_, yes, no) if matches!(**yes, Computation::Absent) => {
@@ -739,6 +769,14 @@ impl Computation {
             part.text_literals(found);
         }
     }
+
+    /// Whether it joins texts one of which is no literal, which spell a text
+    /// no literal of the document is: an id the machine generates is kept
+    /// apart from every such text by a code point no literal holds
+    /// (docs/adr/0156, D17, amended 2026-12-09).
+    pub fn joins(&self) -> bool {
+        matches!(self, Computation::Join(_)) || self.parts().into_iter().any(Computation::joins)
+    }
 }
 
 /// The type of a text, as Snowcat writes it: its code points.
@@ -759,6 +797,166 @@ pub fn byte_sequence(bytes: &[u8]) -> String {
 pub fn code_points(text: &str) -> String {
     let points: Vec<String> = text.chars().map(|c| u32::from(c).to_string()).collect();
     format!("<<{}>>", points.join(", "))
+}
+
+/// The code points `.` reads in a regular expression: every scalar value but
+/// line feed and carriage return (docs/adr/0149, D2; XSD-2, section F.1).
+const DOT: [(u32, u32); 4] = [(0, 0x09), (0x0B, 0x0C), (0x0E, 0xD7FF), (0xE000, 0x10_FFFF)];
+
+/// The Thompson automaton over code points the build compiles a regular
+/// expression into (docs/adr/0149, D2), as Values.tla's `RegexpTest` reads
+/// it: each class expanded from the pinned Unicode data into the ranges of
+/// its code points (`sce_rust_regexp::Compiled::expanded`), the construction
+/// every lane's walk is built from, so the model tests the lanes' language.
+/// Its states are numbered from 0 here and from 1 in TLA+.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Automaton {
+    /// The ranges of the code points each state reads, none for a state that
+    /// reads nothing or goes on to no state.
+    reads: Vec<Vec<(u32, u32)>>,
+    /// The state each state goes on to once it has read, none for one that
+    /// reads nothing.
+    next: Vec<Option<usize>>,
+    /// The states each state reaches reading nothing, itself among them.
+    closure: Vec<BTreeSet<usize>>,
+    start: usize,
+    accept: usize,
+}
+
+impl Automaton {
+    /// The automaton `expanded` is.
+    pub fn of(expanded: &Expanded) -> Automaton {
+        let states = expanded.states();
+        let ranges: Vec<(u32, u32)> = expanded.ranges().collect();
+        let classes: Vec<(u32, u32)> = expanded.classes().collect();
+        // An out-edge to no state of the automaton is none.
+        let to = |state: u32| Some(state as usize).filter(|at| *at < states);
+        let mut reads = Vec::with_capacity(states);
+        let mut next = Vec::with_capacity(states);
+        let mut splits: Vec<Vec<usize>> = Vec::with_capacity(states);
+        for step in expanded.steps() {
+            let (read, after, split) = match step {
+                Step::CodePoint { code_point, next } => {
+                    (vec![(code_point, code_point)], to(next), Vec::new())
+                }
+                Step::Dot { next } => (DOT.to_vec(), to(next), Vec::new()),
+                Step::Class { class, next } => {
+                    let read = classes
+                        .get(class as usize)
+                        .and_then(|&(first, len)| {
+                            ranges.get(first as usize..(first as usize + len as usize))
+                        })
+                        .map(<[(u32, u32)]>::to_vec)
+                        .unwrap_or_default();
+                    (read, to(next), Vec::new())
+                }
+                Step::Split { first, second } => (
+                    Vec::new(),
+                    None,
+                    [first, second].into_iter().filter_map(to).collect(),
+                ),
+                Step::Accept => (Vec::new(), None, Vec::new()),
+            };
+            reads.push(if after.is_some() { read } else { Vec::new() });
+            next.push(after);
+            splits.push(split);
+        }
+        let closure = (0..states).map(|state| reached(state, &splits)).collect();
+        Automaton {
+            reads,
+            next,
+            closure,
+            start: expanded.start() as usize,
+            accept: expanded.accept() as usize,
+        }
+    }
+
+    /// The automaton as the first five arguments of Values.tla's
+    /// `RegexpTest`: what each state reads, where it goes on to (0 for
+    /// none), what it reaches reading nothing, and the start and accepting
+    /// states, each state numbered from 1.
+    pub fn arguments(&self) -> String {
+        let set = |items: Vec<String>| format!("{{{}}}", items.join(", "));
+        let reads: Vec<String> = self
+            .reads
+            .iter()
+            .map(|ranges| {
+                set(ranges
+                    .iter()
+                    .map(|(first, last)| format!("<<{first}, {last}>>"))
+                    .collect())
+            })
+            .collect();
+        let next: Vec<String> = self
+            .next
+            .iter()
+            .map(|to| to.map_or(0, |to| to + 1).to_string())
+            .collect();
+        let closure: Vec<String> = self
+            .closure
+            .iter()
+            .map(|states| set(states.iter().map(|state| (state + 1).to_string()).collect()))
+            .collect();
+        format!(
+            "<<{}>>, <<{}>>, <<{}>>, {}, {}",
+            reads.join(", "),
+            next.join(", "),
+            closure.join(", "),
+            self.start + 1,
+            self.accept + 1
+        )
+    }
+}
+
+#[cfg(test)]
+impl Automaton {
+    /// Whether `text` is in the language (`search` false) or holds a part
+    /// that is (`search` true), read as Values.tla's `RegexpTest` reads the
+    /// automaton: the states reached reading nothing from the start, then
+    /// for each code point the closures of the states a state that reads it
+    /// goes on to, the start's closure added at each code point of a search.
+    fn accepts(&self, search: bool, text: &str) -> bool {
+        let start = &self.closure[self.start];
+        let mut states = start.clone();
+        let mut found = states.contains(&self.accept);
+        for c in text.chars().map(u32::from) {
+            let mut after: BTreeSet<usize> = BTreeSet::new();
+            for &state in &states {
+                let reads = self.reads[state]
+                    .iter()
+                    .any(|&(first, last)| (first..=last).contains(&c));
+                if let (true, Some(to)) = (reads, self.next[state]) {
+                    after.extend(self.closure[to].iter().copied());
+                }
+            }
+            if search {
+                after.extend(start.iter().copied());
+            }
+            found = found || after.contains(&self.accept);
+            states = after;
+        }
+        if search {
+            found
+        } else {
+            states.contains(&self.accept)
+        }
+    }
+}
+
+/// The states `from` reaches through the splits `splits` names of each
+/// state, reading nothing: `from` itself and every state a split it reaches
+/// goes on to.
+fn reached(from: usize, splits: &[Vec<usize>]) -> BTreeSet<usize> {
+    let mut seen = BTreeSet::from([from]);
+    let mut pending = vec![from];
+    while let Some(state) = pending.pop() {
+        for &to in splits.get(state).into_iter().flatten() {
+            if seen.insert(to) {
+                pending.push(to);
+            }
+        }
+    }
+    seen
 }
 
 /// The field of the datamodel the model holds the turn's instant under,
@@ -1437,6 +1635,11 @@ fn call(
             _ => Err(why(LEN_OF_OTHER_THAN_ONE)),
         };
     }
+    // `matches(t, r)` and `search(t, r)` (docs/adr/0149, D1), the
+    // vocabulary's whatever the document imports.
+    if let Some(test) = crate::forge::regexp_literal::test_named(name) {
+        return text_test(test, args, reading);
+    }
     // An imported algorithm: the operator its body is written as, of its
     // arguments, or the reason its body has none.
     match reading.algorithms.get(name) {
@@ -1480,6 +1683,41 @@ fn call(
     Err(why(format!(
         "a call of `{name}`, which no translation of the model writes yet"
     )))
+}
+
+/// `matches(t, r)` or `search(t, r)` (docs/adr/0149, D1): whether the text
+/// `t` is, or holds a part that is, in the language of `r`, read by the
+/// automaton the build compiles `r` into ([`Automaton`]). `r` is a literal
+/// the build judges (docs/adr/0149, D2), and one it refuses is named.
+fn text_test(
+    test: Test,
+    args: &[TypedExpr],
+    reading: &Reading<'_>,
+) -> Result<Computation, Untranslated> {
+    let name = crate::forge::regexp_literal::test_name(test);
+    let [text, regexp] = args else {
+        return Err(why(format!(
+            "`{name}()` of other than a text and a regular expression"
+        )));
+    };
+    if !matches!(text.ty, InferredType::Str | InferredType::TextBuffer) {
+        return Err(why(format!("`{name}()` of a value that is no text")));
+    }
+    let ExprKind::StringLit { value } = &regexp.kind else {
+        return Err(why(format!(
+            "`{name}()` of a regular expression that is no string literal (docs/adr/0149, D2)"
+        )));
+    };
+    let compiled = crate::forge::regexp_literal::compiled(value).map_err(|_| {
+        why(format!(
+            "`{name}()` of a regular expression the build refuses (docs/adr/0149, D2)"
+        ))
+    })?;
+    Ok(Computation::TextTest {
+        automaton: Automaton::of(&compiled.expanded()),
+        search: test == Test::Search,
+        text: boxed(text, reading)?,
+    })
 }
 
 /// Why a function of a text has no computation here.
@@ -1579,7 +1817,15 @@ fn binary(
     let texts = left.ty == InferredType::Str || right.ty == InferredType::Str;
     if let Some(relation) = relation {
         if texts && relation.orders() {
-            return Err(why(TEXTS_UNORDERED));
+            if left.ty != right.ty {
+                return Err(why("orders a text against a value that is no text"));
+            }
+            // docs/adr/0151, D2: by code point (Values.tla's TextOrder). An
+            // optional text is refused as every optional value ordered is.
+            return match compare(relation, l, r, reading)? {
+                Computation::Compare(relation, l, r) => Ok(Computation::TextOrder(relation, l, r)),
+                other => Ok(other),
+            };
         }
         if (is_byte_string(left.ty) || is_byte_string(right.ty)) && relation.orders() {
             return Err(why(BYTES_UNORDERED));
@@ -1587,9 +1833,7 @@ fn binary(
         return compare(relation, l, r, reading);
     }
     if crate::forge::expr::is_string_concatenation(op, left.ty, right.ty) {
-        return Err(why(
-            "a concatenation of texts, whose form (docs/adr/0156, D17) no translation writes yet",
-        ));
+        return joined([(l, left.ty), (r, right.ty)]);
     }
     let operation = match op {
         BinOp::And => return Ok(Computation::And(Box::new(l), Box::new(r))),
@@ -1622,6 +1866,53 @@ fn binary(
         return folded(operation, &l, &r).map(Computation::Integer);
     }
     Ok(Computation::Checked(operation, width_of(node)?, vec![l, r]))
+}
+
+/// `a + b` of a text with a text or an integer (docs/adr/0156, D17, amended
+/// 2026-12-09): the operands' texts in order, each operand taken as every
+/// lane takes it ([`crate::forge::expr::concat_operand`]), an integer as its
+/// decimal text (Values.tla's `IntegerText`). A chain is one join of its
+/// operands, literals side by side are the one literal they spell, and a
+/// join of literals alone is that literal. Every other operand is named.
+fn joined(operands: [(Computation, InferredType); 2]) -> Result<Computation, Untranslated> {
+    let mut parts: Vec<Computation> = Vec::new();
+    for (value, ty) in operands {
+        let text = match crate::forge::expr::concat_operand(ty) {
+            ConcatOperand::Text => value,
+            ConcatOperand::Decimal => match value {
+                Computation::Integer(n) => Computation::Text(n.to_string()),
+                other => Computation::IntegerText(Box::new(other)),
+            },
+            ConcatOperand::Refused(what) => {
+                return Err(why(format!(
+                    "a join of a text with {what}, which no lane joins"
+                )));
+            }
+        };
+        match text {
+            Computation::Join(inner) => {
+                for part in inner {
+                    join_part(&mut parts, part);
+                }
+            }
+            other => join_part(&mut parts, other),
+        }
+    }
+    if parts.len() == 1 {
+        if let Some(only) = parts.pop() {
+            return Ok(only);
+        }
+    }
+    Ok(Computation::Join(parts))
+}
+
+/// `part` after `parts`: a literal after a literal is one literal.
+fn join_part(parts: &mut Vec<Computation>, part: Computation) {
+    if let (Some(Computation::Text(before)), Computation::Text(after)) = (parts.last_mut(), &part) {
+        before.push_str(after);
+        return;
+    }
+    parts.push(part);
 }
 
 /// An operation of two literals no typed place gives a width: the number it
@@ -2031,6 +2322,37 @@ impl<'n> Printer<'n> {
                 let printed = args.iter().map(|arg| self.print(arg, at)).collect();
                 self.sequence(printed, |values| {
                     Printed::answered(format!("{operator}({})", values.join(", ")))
+                })
+            }
+            Computation::Join(parts) => {
+                let printed = parts.iter().map(|part| self.print(part, at)).collect();
+                self.sequence(printed, |values| {
+                    Printed::value(format!("({})", values.join(" \\o ")))
+                })
+            }
+            Computation::IntegerText(inner) => {
+                self.wrapped(inner, at, |value| format!("IntegerText({value})"))
+            }
+            Computation::TextOrder(relation, left, right) => {
+                let printed = vec![self.print(left, at), self.print(right, at)];
+                self.sequence(printed, |values| {
+                    Printed::value(format!(
+                        "(TextOrder({}, {}) {} 0)",
+                        values[0],
+                        values[1],
+                        relation.tla()
+                    ))
+                })
+            }
+            Computation::TextTest {
+                automaton,
+                search,
+                text,
+            } => {
+                let arguments = automaton.arguments();
+                let search = if *search { "TRUE" } else { "FALSE" };
+                self.wrapped(text, at, |value| {
+                    format!("RegexpTest({arguments}, {search}, {value})")
                 })
             }
             Computation::Case { variant, fields } => {
@@ -2447,5 +2769,151 @@ mod tests {
                 bound: 4,
             })
         );
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09: a join is the operands'
+    /// texts in order, an integer as its decimal text, a chain one join and
+    /// literals side by side one literal; an operand no lane joins is named.
+    /// Turns red if a literal integer is joined as its operation rather than
+    /// its digits, a chain is nested, two literals stay apart, or a boolean
+    /// is joined.
+    #[test]
+    fn a_join_is_its_operands_texts_in_order() {
+        let text = |t: &str| Computation::Text(t.to_string());
+        let data = |id: &str| Computation::Data(id.to_string());
+        let int32 = InferredType::Int {
+            signed: true,
+            bits: 32,
+        };
+        assert_eq!(
+            joined([
+                (text("a"), InferredType::Str),
+                (Computation::Integer(5), InferredType::UntypedInt)
+            ]),
+            Ok(text("a5"))
+        );
+        assert_eq!(
+            joined([
+                (text("x"), InferredType::Str),
+                (Computation::Integer(-5), InferredType::UntypedInt)
+            ]),
+            Ok(text("x-5"))
+        );
+        let head = joined([
+            (text("k:"), InferredType::Str),
+            (data("t"), InferredType::Str),
+        ])
+        .expect("a join");
+        assert_eq!(head, Computation::Join(vec![text("k:"), data("t")]));
+        let chain =
+            joined([(head, InferredType::Str), (text(":"), InferredType::Str)]).expect("a join");
+        assert_eq!(
+            chain,
+            Computation::Join(vec![text("k:"), data("t"), text(":")])
+        );
+        assert!(chain.joins());
+        assert!(!text("k:").joins());
+        let chain =
+            joined([(chain, InferredType::Str), (text("!"), InferredType::Str)]).expect("a join");
+        assert_eq!(
+            chain,
+            Computation::Join(vec![text("k:"), data("t"), text(":!")])
+        );
+        assert_eq!(
+            joined([(data("t"), InferredType::Str), (data("n"), int32)]),
+            Ok(Computation::Join(vec![
+                data("t"),
+                Computation::IntegerText(Box::new(data("n")))
+            ]))
+        );
+        assert_eq!(
+            joined([
+                (data("t"), InferredType::Str),
+                (Computation::Boolean(true), InferredType::Bool)
+            ]),
+            Err(why("a join of a text with a boolean, which no lane joins"))
+        );
+        // A join is printed as the operands' sequences joined by `\o`.
+        let mut next = 0;
+        let printed = Printer::new("Doc", &mut next).print(
+            &Computation::Join(vec![
+                text("k"),
+                data("t"),
+                Computation::IntegerText(Box::new(data("n"))),
+            ]),
+            At {
+                data: "d",
+                conf: "c",
+            },
+        );
+        assert_eq!(
+            printed,
+            Printed::value("(<<107>> \\o d.t \\o IntegerText(d.n))".to_string())
+        );
+    }
+
+    /// docs/adr/0151, D2: two texts are ordered by Values.tla's TextOrder,
+    /// compared with 0 by the relation written. Turns red if the order is
+    /// printed as an order of integers or its relation is lost.
+    #[test]
+    fn two_texts_are_ordered_by_their_code_points() {
+        let mut next = 0;
+        let printed = Printer::new("Doc", &mut next).print(
+            &Computation::TextOrder(
+                Relation::GreaterOrEqual,
+                Box::new(Computation::Data("a".to_string())),
+                Box::new(Computation::Text("b".to_string())),
+            ),
+            At {
+                data: "d",
+                conf: "c",
+            },
+        );
+        assert_eq!(
+            printed,
+            Printed::value("(TextOrder(d.a, <<98>>) >= 0)".to_string())
+        );
+    }
+
+    /// docs/adr/0149, D2 and D3: the automaton the model prints accepts
+    /// exactly the texts the build's own automaton accepts, by `matches` and
+    /// by `search`, read as Values.tla's RegexpTest reads it. Turns red if a
+    /// state's ranges, its next state, its closure, its start or its accept
+    /// is printed otherwise, or a search is read as a match.
+    #[test]
+    fn the_printed_automaton_accepts_what_the_build_s_automaton_accepts() {
+        let regexps = [
+            "a|b",
+            "[0-9a-f]{2}-x",
+            "a(b|c)*d",
+            "\\p{Lu}+",
+            ".",
+            "x?",
+            "[^a]b",
+        ];
+        let texts = [
+            "", "a", "b", "ab", "0f-x", "zz0f-xzz", "abcbd", "ad", "AB", "Ab", "\n", "\u{e9}",
+            "xx", "x", "bb", "zab",
+        ];
+        for regexp in regexps {
+            let compiled = crate::forge::regexp_literal::compiled(regexp).expect("an I-Regexp");
+            let automaton = Automaton::of(&compiled.expanded());
+            for text in texts {
+                for (test, search) in [(Test::Matches, false), (Test::Search, true)] {
+                    assert_eq!(
+                        automaton.accepts(search, text),
+                        compiled.test(test, text.as_bytes()),
+                        "{regexp:?} {test:?} {text:?}"
+                    );
+                }
+            }
+        }
+        let printed = Automaton::of(
+            &crate::forge::regexp_literal::compiled("a")
+                .expect("an I-Regexp")
+                .expanded(),
+        )
+        .arguments();
+        assert!(printed.contains("{<<97, 97>>}"), "{printed}");
     }
 }
