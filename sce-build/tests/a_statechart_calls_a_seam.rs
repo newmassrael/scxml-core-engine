@@ -2651,10 +2651,10 @@ fn the_rust_machine_copies_a_list_into_the_seams_type_and_lends_it() {
     for needle in [
         format!(
             "let seam_arg_levels: {home}::BoundedList<u32, 8, {home}::Inline> = \
-             {home}::BoundedList::widened(&self.ranks);"
+             {home}::BoundedList::widened(&self.v_ranks);"
         ),
         format!(
-            "let seam_arg_labels: {names} = {home}::BoundedList::widened_map(&self.known, \
+            "let seam_arg_labels: {names} = {home}::BoundedList::widened_map(&self.v_known, \
              super::roster::RosterText16::widened);"
         ),
         "self.actions.roster().admit(&seam_arg_levels, &seam_arg_labels, \
@@ -2662,7 +2662,7 @@ fn the_rust_machine_copies_a_list_into_the_seams_type_and_lends_it() {
             .to_string(),
         "pub slot: u16,".to_string(),
         format!(
-            "let sce_arg_0: {names} = {home}::BoundedList::widened_map(&self.known, \
+            "let sce_arg_0: {names} = {home}::BoundedList::widened_map(&self.v_known, \
              super::roster::RosterText16::widened);"
         ),
         "match self.actions.roster().post(&sce_arg_0)".to_string(),
