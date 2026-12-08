@@ -202,8 +202,8 @@ fn the_kotlin_of_a_union_and_the_payload_that_holds_it_compiles_under_werror() {
 }
 
 /// The refusal Kotlin gives the union `union` written beside `documents`, each
-/// `(file, text)`, and the record of `shape_radius_minimal.scxml`; its detail.
-fn refused(union: &str, documents: &[(&str, &str)]) -> String {
+/// `(file, text)`, and the record of `shape_radius_minimal.scxml`.
+fn refusal(union: &str, documents: &[(&str, &str)]) -> Located<ForgeError> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::copy(
         fixtures().join("shape_radius_minimal.scxml"),
@@ -215,10 +215,15 @@ fn refused(union: &str, documents: &[(&str, &str)]) -> String {
     }
     let path = dir.path().join("probe_union.scxml");
     std::fs::write(&path, union).expect("write the union");
-    let err = match kotlin(&path) {
+    match kotlin(&path) {
         Ok(_) => panic!("Kotlin generated the union"),
         Err(refusal) => refusal,
-    };
+    }
+}
+
+/// The detail of the refusal [`refusal`] gives, which generation raised.
+fn refused(union: &str, documents: &[(&str, &str)]) -> String {
+    let err = refusal(union, documents);
     assert!(
         matches!(
             err.error.to_diagnostics()[0].code,
@@ -253,10 +258,13 @@ fn union_document(enum_file: &str, imports: &str, cases: &str) -> String {
     )
 }
 
-/// Two variants an enum tells apart, `dot` and `Dot`, are one Kotlin class
-/// name, which two cases cannot both be.
+/// Two variants a fold spells alike, `dot` and `Dot`, would be one Kotlin class
+/// name, which two cases cannot both be. The enum that declares them is
+/// refused where it is read, whatever is generated (docs/adr/0213, D9), so the
+/// union's unit is not asked to hold them. Turns red where an enum's variants
+/// are not held to the rule, which leaves the two classes to the compiler.
 #[test]
-fn two_cases_of_one_kotlin_class_name_are_refused_by_name() {
+fn two_variants_of_one_kotlin_class_name_are_refused_where_the_enum_is_read() {
     let pair = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="enum" name="pair_kind" sce:underlying-type="uint8">
   <datamodel>
@@ -267,7 +275,7 @@ fn two_cases_of_one_kotlin_class_name_are_refused_by_name() {
   </datamodel>
 </scxml>
 "#;
-    let detail = refused(
+    let err = refusal(
         &union_document(
             "pair_kind.scxml",
             "",
@@ -276,9 +284,19 @@ fn two_cases_of_one_kotlin_class_name_are_refused_by_name() {
         &[("pair_kind.scxml", pair)],
     );
     assert!(
-        detail.contains("the cases `dot` and `Dot` are both the Kotlin class `Dot`"),
-        "{detail}"
+        matches!(
+            err.error.to_diagnostics()[0].code,
+            DiagnosticCode::ValidationFoldedCodeIdentifier
+        ),
+        "{err:?}"
     );
+    let message = err.error.to_string();
+    assert!(
+        message.contains("enum variant 'Dot' and enum variant 'dot'"),
+        "{message}"
+    );
+    // The later variant's own row in the enum's document, not the union's.
+    assert_eq!(err.location.line, Some(6), "{err:?}");
 }
 
 /// A record of no field has no payload class (`carries_payload`), so a case

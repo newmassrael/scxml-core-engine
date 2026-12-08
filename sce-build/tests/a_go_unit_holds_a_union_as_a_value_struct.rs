@@ -310,8 +310,8 @@ fn the_go_of_a_union_and_the_payload_that_holds_it_builds_and_reads_its_cases() 
 
 /// The refusal Go gives the union `union`, written as `<name>.scxml` beside
 /// `documents`, each `(file, text)`, and the record of
-/// `shape_radius_minimal.scxml`; its detail.
-fn refused_as(name: &str, union: &str, documents: &[(&str, &str)]) -> String {
+/// `shape_radius_minimal.scxml`.
+fn refusal_as(name: &str, union: &str, documents: &[(&str, &str)]) -> Located<ForgeError> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::copy(
         fixtures().join("shape_radius_minimal.scxml"),
@@ -323,10 +323,15 @@ fn refused_as(name: &str, union: &str, documents: &[(&str, &str)]) -> String {
     }
     let path = dir.path().join(format!("{name}.scxml"));
     std::fs::write(&path, union).expect("write the union");
-    let err = match go(&path) {
+    match go(&path) {
         Ok(_) => panic!("Go generated the union"),
         Err(refusal) => refusal,
-    };
+    }
+}
+
+/// The detail of the refusal [`refusal_as`] gives, which generation raised.
+fn refused_as(name: &str, union: &str, documents: &[(&str, &str)]) -> String {
+    let err = refusal_as(name, union, documents);
     assert!(
         matches!(
             err.error.to_diagnostics()[0].code,
@@ -382,12 +387,16 @@ fn pair_enum(first: &str, second: &str) -> String {
     )
 }
 
-/// Two variants an enum tells apart, `dot` and `Dot`, are one Go constructor,
-/// which two cases cannot both be.
+/// Two variants a fold spells alike, `dot` and `Dot`, would be one Go
+/// constructor, which two cases cannot both be. The enum that declares them is
+/// refused where it is read, whatever is generated (docs/adr/0213, D9), so the
+/// union's unit is not asked to hold them. Turns red where an enum's variants
+/// are not held to the rule, which leaves the two functions to the compiler.
 #[test]
-fn two_cases_of_one_go_constructor_are_refused_by_name() {
+fn two_variants_of_one_go_constructor_are_refused_where_the_enum_is_read() {
     let pair = pair_enum("dot", "Dot");
-    let detail = refused(
+    let err = refusal_as(
+        "probe_union",
         &union_document(
             "pair_kind.scxml",
             "      <sce:case variant=\"dot\"/>\n      <sce:case variant=\"Dot\" record=\"Radius\"/>\n",
@@ -395,11 +404,19 @@ fn two_cases_of_one_go_constructor_are_refused_by_name() {
         &[("pair_kind.scxml", pair.as_str())],
     );
     assert!(
-        detail.contains(
-            "the cases `dot` and `Dot` are both built by the Go function `ProbeUnionDot`"
+        matches!(
+            err.error.to_diagnostics()[0].code,
+            DiagnosticCode::ValidationFoldedCodeIdentifier
         ),
-        "{detail}"
+        "{err:?}"
     );
+    let message = err.error.to_string();
+    assert!(
+        message.contains("enum variant 'Dot' and enum variant 'dot'"),
+        "{message}"
+    );
+    // The later variant's own row in the enum's document, not the union's.
+    assert_eq!(err.location.line, Some(6), "{err:?}");
 }
 
 /// The case `iD` of the union `probe_union` is built by `ProbeUnionID`, which

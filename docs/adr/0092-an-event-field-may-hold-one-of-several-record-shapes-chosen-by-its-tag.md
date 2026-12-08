@@ -8,7 +8,10 @@
   ("Amendment (2026-11-11)"); what landing step 5 decided is in "Decided while landing step 5 (2026-11-11)" and
   "Decided while landing step 5 on Kotlin, with the crossing (2026-11-11)", and what landing step 6 decided in
   "Decided while landing step 6 (2026-11-12)"; amended 2026-11-12: an algorithm hands a union it holds to another
-  algorithm's parameter ("Decided while handing a union from one algorithm to another (2026-11-12)"). Landed on
+  algorithm's parameter ("Decided while handing a union from one algorithm to another (2026-11-12)"); amended
+  2026-12-08 by ADR 0213 (D9): two variants a fold spells alike are refused where the tag's enum is read, for
+  every lane, so the refusals this record's lanes gave a union for "two variants of one spelling" are removed
+  and the rest of what a union refuses by name stands. Landed on
   `main` ("Landing order" numbers the steps):
   - step 1, the type and its document: f3786292f6 (the kind), 40d50d4506 (the type and its size), a1fcd00872 (the
     revision rule);

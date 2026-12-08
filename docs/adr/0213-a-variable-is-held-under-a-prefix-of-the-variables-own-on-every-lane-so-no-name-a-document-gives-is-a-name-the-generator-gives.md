@@ -195,7 +195,7 @@ What a document names, and the rule that keeps two of each apart:
 | A host action: `<sce:action name>` where no seam is imported | the methods of one host interface. `doIt` beside `do_it` was one method declared twice on a snake_case lane, and an overload nobody wrote on C++, Kotlin and Swift where the arguments differed: the table of signatures is keyed by the name as written | **D9**, scope the owning `<scxml>`; a name at several calls is one action |
 | An argument: `<sce:arg name>` | the parameters of one method | **D9**, scope the `<sce:action>` |
 | An import's alias: `<sce:import as>` | the types a machine names from it (`<Machine><Alias>Enum`, `<Machine><Alias>Record`, C11's `<machine>_record_<alias>_t`). The aliases of a document are one namespace whatever each imports, as the refusal of one alias written twice has it | **D9**, scope the document |
-| An enum's variant: `<sce:variant name>` | the enumerators of one type. An exact duplicate is `validation/enum-variant-duplicate-name`; a pair a fold joins is refused lane by lane, and only where a union holds the enum | Step 4b |
+| An enum's variant: `<sce:variant name>` of an enum document | the enumerators of one type (PascalCase on Rust, C++ and Go, `UPPER_SNAKE` on Kotlin, Python and C11, camelCase on Swift) and the cases of every union over the enum. An exact duplicate stays `validation/enum-variant-duplicate-name`. A pair a fold joins passed `check`; the enum's own unit declared one enumerator twice, and each lane's union refused the pair in its own words where a union held the enum | **D9**, scope the enum, whichever `<data>` holds the variant. The refusals of a union's cases are removed |
 | A state, a history state, an event | the members of the state and event types | `scxml/generated-name-collision` (section 2.14.1), by each lane's own spelling |
 | An invoke's id | the fields a parent builds from it | `model::invoke_identifier`: injective, so nothing is refused. Against the members a lane fixes: step 8 |
 | An input beside a host action | the methods of one interface | ADR 0172, D4 (`reject_input_named_as_an_act`) |
@@ -206,7 +206,20 @@ What a document names, and the rule that keeps two of each apart:
 | A `<data id>` under a script data model | the script engine's globals, as written | the engine tells every spelling apart |
 
 Measured before the rule existed, over the 2,344 tracked `.scxml` documents: asked of 1,556 variables, 192 host
-actions, 26 arguments and 1,653 import aliases, it refuses none.
+actions, 26 arguments, 1,653 import aliases and the 383 variants of 91 enums, it refuses none.
+
+**What the rule replaced.** Eight places asked, lane by lane, whether two cases of a union were one name: the
+unit of a union on each of the seven lanes (`render_union_*` of `forge/generator.rs`: "the cases `dot` and `Dot`
+are both the Kotlin class `Dot`", and its like for a Rust variant, a Swift case, a Go constructor, a C++ struct,
+a Python class and its proven read, a C11 member) and a machine's own union (`composed_lowering::union_definition`).
+Each compared a fold of the variants at generation (a unit's as `generate/unsupported-feature`) and was reached
+only by a document that held the enum in a union; the enum's own unit was asked nothing. With the enum held to the
+rule where it is read, none of the eight can fire, and they are removed.
+`no_backend_spells_two_variants_the_folds_keep_apart_as_one_case` and
+`no_backend_spells_two_variants_the_folds_keep_apart_as_one_enumerator` hold each spelling they compared to the
+folds in their place. What a union still refuses by name is what is not two variants of one spelling: a case
+spelled as a word the language reserves, as a member or a constant the unit has, as the union's own struct, or
+read by the name the tag is read by.
 
 ## Considered and rejected
 
@@ -259,6 +272,11 @@ actions, 26 arguments and 1,653 import aliases, it refuses none.
   Python, one attribute held both variables. Two host actions whose arguments differ were written as two
   methods of one name on C++, Kotlin and Swift, which those languages read as an overload; whether any host
   compiled against one was not measured. Rename one; the refusal names both and the spelling they share.
+- **An enum with two variants a fold spells alike is refused where the enum is read**, for every lane. Before, it
+  generated a unit that declared one enumerator twice on the lanes whose convention joined the two (`dot` and
+  `Dot`: every lane but Swift), and a union over it was refused at generation with
+  `generate/unsupported-feature`. A consumer that matched that refusal's text sees
+  `validation/folded-code-identifier`, placed on the variant in the enum's document.
 
 ## Order of work
 
@@ -268,7 +286,7 @@ actions, 26 arguments and 1,653 import aliases, it refuses none.
 | 2 | Rust: the member under `v_` (D2), the host's names from the id (D3), `rust_policy_methods` and `rust_policy_fields` (D4), the reader withheld (D6); the tests of D5 over every lane; the claim's document as the fixture `static_session_named` | Lands here |
 | 3 | Kotlin, Swift, Python and C++: a reader spelled as a variable's member is withheld (D7); the Rust policy's fixed field `child_session_id` is removed | Lands here |
 | 4 | Two ids one fold makes equal, and an id a fold empties: refused where the document is read, for every lane, by a rule of the document language (D9): variables, host actions, arguments and import aliases, `validation/folded-code-identifier` | Landed |
-| 4b | An enum's variants under the same rule, in place of the refusal each lane gives a union's cases | Left open |
+| 4b | An enum's variants under the same rule, in place of the refusal each lane gave a union's cases | Landed |
 | 5 | The Interpreter: the variables apart from the names the lowering and the language put in the script scope | Left open |
 | 6 | A forge Procedure on Rust reaches its data as `self.<snake_case id>`; its names are judged by `forge/declared_names.rs`, by a list, and are a different document kind from this record's | Left open |
 | 7 | The Rust `<assign>` and `<send idlocation>` arms for a machine with no script engine and no lowered statement write `self.<snake_case location>` (`actions/assign.rs.jinja2`, `actions/send.rs.jinja2`). A `sce-static` document does not reach them: each of its statements is lowered or refused. Whether any document does is not established | Left open |
@@ -298,3 +316,8 @@ The tests, each of which reads the generator's names from the generator:
   `no_backend_spells_two_acts_or_two_arguments_the_folds_keep_apart_as_one` (`native_action.rs`): D9 the other
   way round, each lane's spelling held to the folds. The rule's own cases are the tests of
   `sce-build/src/name_folds.rs`.
+- `no_backend_spells_two_variants_the_folds_keep_apart_as_one_enumerator` (`forge/enum_naming.rs`) and
+  `no_backend_spells_two_variants_the_folds_keep_apart_as_one_case` (`forge/composed_lowering.rs`): the same
+  for an enum's variants. `two_variants_of_one_<lane>_..._are_refused_where_the_enum_is_read` in the union
+  tests of Kotlin, Rust, Swift and Go: a union over an enum of such a pair is refused at the enum, under the one
+  code.

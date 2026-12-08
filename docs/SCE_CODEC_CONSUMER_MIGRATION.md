@@ -6604,7 +6604,8 @@ changes: over the 2,344 tracked `.scxml` documents the rule refuses none.
 - **`validation/folded-code-identifier` is a new diagnostic code**, the catalogue's 690th. A consumer that matches
   on `code` exhaustively adds an arm. Its stage is `validation`, its spec anchor `SCE Accepted Subset §2.14.2`, its
   `actual` the later declaration as the document spells it, and its `fix` a `rename_duplicate` whose `what` is the
-  kind of name (`variable`, `host action`, `argument`, `import alias`) and whose `id` is that declaration.
+  kind of name (`variable`, `host action`, `argument`, `import alias`, `enum variant`) and whose `id` is that
+  declaration.
 - **A statechart under `datamodel="sce-static"` that declares two variables a fold spells alike is refused where
   it is read**, by `check`, `check --lint` and every `--language` alike: `countMax` beside `count_max`
   (`count_max` in snake_case), `count__max` beside `count_max` (`countMax` in camelCase), `_count` beside `count`
@@ -6616,5 +6617,11 @@ changes: over the 2,344 tracked `.scxml` documents the rule refuses none.
   `<sce:action>`, and for the aliases of one document's imports** (a statechart's or a forge document's).
   `doIt` beside `do_it` was one method of the host interface declared twice on Rust, Python and C11, and two
   methods of one name on C++, Kotlin and Swift. One action named at several calls is one name, as before.
+- **So are two variants of one enum**, whichever `<data>` holds each: `dot` beside `Dot`, `two_part` beside
+  `twoPart`. Before, `check` passed the enum, its unit declared one enumerator twice on every backend whose
+  convention joined the two, and a union over it was refused at generation, backend by backend
+  (`generate/unsupported-feature`, "the cases `dot` and `Dot` are both the Kotlin class `Dot`" and its like).
+  Those texts are no longer written: the refusal is this code, placed on the later variant in the enum's
+  document, for every backend. An exact duplicate stays `validation/enum-variant-duplicate-name`.
 - **Two names of two kinds are not compared**, and a `<data id>` under `ecmascript` or `null` is not asked:
   it is the script engine's name.

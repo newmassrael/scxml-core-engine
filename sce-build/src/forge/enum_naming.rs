@@ -284,4 +284,20 @@ mod tests {
             assert_eq!(c11_function_prefix(enum_name), expected, "{enum_name}");
         }
     }
+
+    /// docs/adr/0213, D9: an enum declares no two variants that snake_case,
+    /// camelCase or PascalCase spells alike, and every backend's enumerator is
+    /// one of those spellings of the variant (`UPPER_SNAKE` is snake_case
+    /// raised), so no backend declares one enumerator for two variants the
+    /// rule takes together. Turns red where a backend spells an enumerator
+    /// another way.
+    #[test]
+    fn no_backend_spells_two_variants_the_folds_keep_apart_as_one_enumerator() {
+        for &lang in Language::ALL {
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{lang:?}: the enumerator of a variant"),
+                |variant| Some(variant_ident(lang, "pair_kind", variant)),
+            );
+        }
+    }
 }

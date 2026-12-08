@@ -1899,7 +1899,6 @@ pub fn union_definition(
     methods.insert(tag_method.clone());
     let mut cases = Vec::with_capacity(union.cases.len());
     let mut case_records: BTreeMap<String, &str> = BTreeMap::new();
-    let mut idents: BTreeMap<String, &str> = BTreeMap::new();
     for case in &union.cases {
         let variant = case.variant.name.as_str();
         let (_, tag_ident) = tag
@@ -1915,15 +1914,10 @@ pub fn union_definition(
         if let Some(why) = spelling.union_case_refused(variant) {
             return Err(format!("`union:{}`: {why}", union.name));
         }
-        // Two variants whose spellings meet would be one case of the type.
+        // Two variants are two cases of the type: the enum that declares them
+        // declares no two a backend's spelling of a case joins
+        // (docs/adr/0213, D9).
         let ident = spelling.union_case_ident(variant);
-        if let Some(other) = idents.insert(ident.clone(), variant) {
-            return Err(format!(
-                "`union:{}`: the cases `{other}` and `{variant}` are both spelled `{ident}`; rename \
-                 one of the variants",
-                union.name
-            ));
-        }
         let record = match &case.record {
             None => None,
             Some(record) => {
@@ -2786,5 +2780,95 @@ mod tests {
         let unnamed = keyed_members("Hat", &members(&[("id", "Id")]), &hats)
             .expect_err("a map field the machine's record has no member for");
         assert!(unnamed.contains("`subs`"), "{unnamed}");
+    }
+
+    /// docs/adr/0213, D9: a union's cases are the variants of its tag's enum,
+    /// and an enum declares no two variants that snake_case, camelCase or
+    /// PascalCase spells alike. Every backend names a case, and the read of
+    /// its record, by one of those spellings of the variant, so no union is
+    /// asked whether two of its cases are one name: the refusals that asked
+    /// are gone, and this holds each spelling to the rule in their place.
+    /// Turns red where a backend names a case or its read another way.
+    #[test]
+    fn no_backend_spells_two_variants_the_folds_keep_apart_as_one_case() {
+        let machines: [(&str, &dyn ComposedSpelling); 6] = [
+            (
+                "Kotlin",
+                &KotlinComposed {
+                    machine: "M",
+                    carrier: KotlinCarrier::Json,
+                },
+            ),
+            (
+                "Rust",
+                &RustComposed {
+                    machine: "M",
+                    carrier: RustCarrier::Json,
+                },
+            ),
+            (
+                "C++",
+                &CppComposed {
+                    machine: "M",
+                    carrier: CppCarrier::Json,
+                },
+            ),
+            (
+                "Go",
+                &GoComposed {
+                    machine: "M",
+                    carrier: GoCarrier::Json,
+                },
+            ),
+            (
+                "Python",
+                &PythonComposed {
+                    machine: "M",
+                    carrier: PythonCarrier::Json,
+                },
+            ),
+            (
+                "Swift",
+                &SwiftComposed {
+                    machine: "M",
+                    carrier: SwiftCarrier::Json,
+                },
+            ),
+        ];
+        for (backend, spelling) in machines {
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{backend}: the case of a machine's union"),
+                |variant| Some(spelling.union_case_ident(variant)),
+            );
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                &format!("{backend}: the proven read of a machine's union"),
+                |variant| Some(spelling.union_case_read(variant)),
+            );
+        }
+        // What a unit's union is written with, and a C11 union's member, which
+        // a machine's and a unit's share.
+        type Spelled = fn(&str) -> String;
+        let units: [(&str, Spelled); 9] = [
+            (
+                "Kotlin: the class of a unit's case",
+                crate::forge::generator::kotlin_case_ident,
+            ),
+            ("Rust: the view of a unit's case", rust_case_view),
+            ("C++: the proven read of a unit's case", cpp_case_read),
+            ("Go: the proven read of a unit's case", go_case_read),
+            ("Python: the class of a unit's case", python_case_ident),
+            ("Python: the proven read of a unit's case", python_case_read),
+            ("Swift: the case of a unit's union", |variant| {
+                swift_case_ident("pair_kind", variant)
+            }),
+            ("Swift: the proven read of a unit's case", swift_case_read),
+            ("C11: the member of a case", c11_case_ident),
+        ];
+        for (what, spell) in units {
+            crate::name_folds::assert_no_spelling_joins_what_the_folds_keep_apart(
+                what,
+                |variant| Some(spell(variant)),
+            );
+        }
     }
 }

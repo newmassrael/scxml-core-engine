@@ -241,8 +241,8 @@ fn the_swift_of_a_union_and_the_payload_that_holds_it_type_checks() {
 }
 
 /// The refusal Swift gives the union `union` written beside `documents`, each
-/// `(file, text)`, and the record of `shape_radius_minimal.scxml`; its detail.
-fn refused(union: &str, documents: &[(&str, &str)]) -> String {
+/// `(file, text)`, and the record of `shape_radius_minimal.scxml`.
+fn refusal(union: &str, documents: &[(&str, &str)]) -> Located<ForgeError> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::copy(
         fixtures().join("shape_radius_minimal.scxml"),
@@ -254,10 +254,15 @@ fn refused(union: &str, documents: &[(&str, &str)]) -> String {
     }
     let path = dir.path().join("probe_union.scxml");
     std::fs::write(&path, union).expect("write the union");
-    let err = match swift(&path) {
+    match swift(&path) {
         Ok(_) => panic!("Swift generated the union"),
         Err(refusal) => refusal,
-    };
+    }
+}
+
+/// The detail of the refusal [`refusal`] gives, which generation raised.
+fn refused(union: &str, documents: &[(&str, &str)]) -> String {
+    let err = refusal(union, documents);
     assert!(
         matches!(
             err.error.to_diagnostics()[0].code,
@@ -292,12 +297,14 @@ fn union_document(enum_file: &str, imports: &str, cases: &str) -> String {
     )
 }
 
-/// Two variants an enum tells apart, `two_part` and `twoPart`, are one Swift
-/// case in lower camel case, which two cases cannot both be. (`dot` and `Dot`
-/// are two: Swift tells a case's letters apart, and spells a variant as the
-/// tag's own enum does.)
+/// Two variants a fold spells alike, `two_part` and `twoPart`, would be one
+/// Swift case in lower camel case, which two cases cannot both be. The enum
+/// that declares them is refused where it is read, whatever is generated
+/// (docs/adr/0213, D9), so the union's unit is not asked to hold them. Turns
+/// red where an enum's variants are not held to the rule, which leaves the two
+/// cases to the compiler.
 #[test]
-fn two_cases_of_one_swift_name_are_refused_by_name() {
+fn two_variants_of_one_swift_case_name_are_refused_where_the_enum_is_read() {
     let pair = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="enum" name="pair_kind" sce:underlying-type="uint8">
   <datamodel>
@@ -308,7 +315,7 @@ fn two_cases_of_one_swift_name_are_refused_by_name() {
   </datamodel>
 </scxml>
 "#;
-    let detail = refused(
+    let err = refusal(
         &union_document(
             "pair_kind.scxml",
             "",
@@ -317,9 +324,19 @@ fn two_cases_of_one_swift_name_are_refused_by_name() {
         &[("pair_kind.scxml", pair)],
     );
     assert!(
-        detail.contains("the cases `two_part` and `twoPart` are both the Swift case `twoPart`"),
-        "{detail}"
+        matches!(
+            err.error.to_diagnostics()[0].code,
+            DiagnosticCode::ValidationFoldedCodeIdentifier
+        ),
+        "{err:?}"
     );
+    let message = err.error.to_string();
+    assert!(
+        message.contains("enum variant 'twoPart' and enum variant 'two_part'"),
+        "{message}"
+    );
+    // The later variant's own row in the enum's document, not the union's.
+    assert_eq!(err.location.line, Some(6), "{err:?}");
 }
 
 /// A record of no field has no payload struct (`carries_payload`), so a case

@@ -4644,6 +4644,7 @@ The kinds of name the rule holds, and where two of a kind meet:
 | host action | `<sce:action name>` of a statechart that imports no seam | one machine; a name written at several calls is one action |
 | argument | `<sce:arg name>` | the one `<sce:action>` it is given to |
 | import alias | `<sce:import as>`, in a statechart and in a forge document | one document |
+| enum variant | `<sce:variant name>` of an enum document | one enum, whichever `<data>` holds the variant |
 
 Two names of two kinds are not compared: a variable and a host action of
 one spelling are a member and a method of two types. What stands beside
@@ -4662,6 +4663,16 @@ this rule, each for names it does not hold:
   calls what the seam declares, and the seam's names are a forge
   document's.
 
+An enum's variant is an enumerator in each backend's convention
+(PascalCase in Rust, C++ and Go, `UPPER_SNAKE`, which is snake_case
+raised, in Kotlin, Python and C11, camelCase in Swift) and a case of
+every union whose tag the enum is: a class, a constructor, a member, a
+proven read. So the rule is held where the enum is read, and a union's
+unit does not ask whether two of its cases are one name. Before it, an
+enum of `dot` and `Dot` passed `check`, its own unit declared one
+enumerator twice on six backends, and each backend's union refused the
+pair in words of its own, where a union held the enum at all.
+
 It is refused and not escaped because no escape keeps the names a host
 reads. A backend's convention is not its choice (Rust warns on a member
 that is not snake_case; Go exports only a name that begins with a
@@ -4672,7 +4683,8 @@ pair. ADR 0213, D9 has the mappings weighed.
 
 Measured 2026-12-08, before the rule existed: over the 2,344 tracked
 `.scxml` documents it is asked of 1,556 variables, 192 host actions, 26
-arguments and 1,653 import aliases, and refuses none.
+arguments, 1,653 import aliases and the 383 variants of 91 enums, and
+refuses none.
 
 ### §2.15 Static data model — `datamodel="sce-static"`
 

@@ -5844,19 +5844,12 @@ fn render_union_kotlin(
             checks.push(import.extern_check.clone());
         }
     }
-    // Two variants whose Pascal spellings are one would be two classes of one
-    // name: refused by name rather than left to the compiler.
-    let mut spelled: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
+    // Two variants are two classes: the enum that declares them declares no
+    // two that PascalCase spells alike (docs/adr/0213, D9).
     let mut cases = Vec::with_capacity(unit.cases.len());
     for (variant, record) in &unit.cases {
         let variant = variant.as_str();
         let ident = kotlin_case_ident(variant);
-        if let Some(first) = spelled.insert(ident.clone(), variant) {
-            return Err(union_refused(
-                m,
-                format!("the cases `{first}` and `{variant}` are both the Kotlin class `{ident}`"),
-            ));
-        }
         let record = record.map(|import| {
             kotlin_qualified(
                 &import.document_name,
@@ -5914,8 +5907,9 @@ const SWIFT_UNION_MEMBERS: &[&str] = &[
 /// ([`crate::forge::enum_naming::variant_ident`]), so the case of `circle` is
 /// `.circle` as the tag's value is `ShapeKind.circle`. The tag's enum and the
 /// cases' records are files of the same module and are named bare. A name Swift
-/// reserves, two variants that become one case and a variant spelled as a
-/// member the enum has are refused by name rather than left to the compiler.
+/// reserves and a variant spelled as a member the enum has are refused by name
+/// rather than left to the compiler. Two variants are two cases: the tag's enum
+/// declares no two that camelCase spells alike (docs/adr/0213, D9).
 fn render_union_swift(
     env: &minijinja::Environment,
     m: &UnionModel,
@@ -5926,7 +5920,6 @@ fn render_union_swift(
     let unit = UnionUnit::read(m, imports)?;
     let tag = unit.tag;
     let kind_type = enum_qualified_type(&tag.document_name, Language::Swift);
-    let mut spelled: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
     let mut cases = Vec::with_capacity(unit.cases.len());
     for (variant, record) in &unit.cases {
         let variant = variant.as_str();
@@ -5944,12 +5937,6 @@ fn render_union_swift(
             return Err(union_refused(
                 m,
                 format!("the case `{variant}` is named for a member of the enum, `{ident}`"),
-            ));
-        }
-        if let Some(first) = spelled.insert(ident.clone(), variant) {
-            return Err(union_refused(
-                m,
-                format!("the cases `{first}` and `{variant}` are both the Swift case `{ident}`"),
             ));
         }
         let record =
@@ -6018,9 +6005,10 @@ fn render_union_rust(
                 ),
             )
         })?;
-    // Two cases of one Rust variant, or two methods of one name, would not
-    // compile: each is refused by name rather than left to the compiler.
-    let mut variants: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
+    // Two methods of one name would not compile: a case viewed by the name
+    // the tag is read by is refused by name rather than left to the compiler.
+    // Two cases are two variants, and two views: the tag's enum declares no
+    // two that PascalCase or snake_case spells alike (docs/adr/0213, D9).
     let mut methods: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     methods.insert(tag_method.clone(), format!("the tag `{}`", m.tag));
     let mut cases = Vec::with_capacity(unit.cases.len());
@@ -6028,12 +6016,6 @@ fn render_union_rust(
     for (variant, record) in &unit.cases {
         let variant = variant.as_str();
         let ident = crate::forge::composed_lowering::rust_case_ident(variant);
-        if let Some(first) = variants.insert(ident.clone(), variant) {
-            return Err(union_refused(
-                m,
-                format!("the cases `{first}` and `{variant}` are both the Rust variant `{ident}`"),
-            ));
-        }
         let view = crate::forge::composed_lowering::rust_case_view(variant);
         if let Some(import) = record {
             let read = format!("the case `{variant}`");
@@ -6107,9 +6089,10 @@ const GO_UNION_CONSTANTS: &[&str] = &["Revision", "DataMaxLen", "SchemaID", "JSO
 /// enum and the cases' records are named through the packages the unit's
 /// imports bring in, the lines every Go unit names a sibling package by, and
 /// only the documents the type names are imported, since Go refuses a package
-/// a file never names. Two variants of one Pascal spelling, and a
-/// constructor spelled as one of the unit's constants, are refused by name
-/// rather than left to the compiler.
+/// a file never names. A constructor spelled as one of the unit's constants
+/// is refused by name rather than left to the compiler. Two variants are two
+/// constructors: the tag's enum declares no two that PascalCase spells alike
+/// (docs/adr/0213, D9).
 fn render_union_go(
     env: &minijinja::Environment,
     m: &UnionModel,
@@ -6124,8 +6107,6 @@ fn render_union_go(
     let tag = unit.tag;
     let union_type = filters::to_pascal_case(m.name.clone());
     let kind_type = enum_qualified_type(&tag.document_name, Language::Go);
-    let mut constructors: std::collections::BTreeMap<String, &str> =
-        std::collections::BTreeMap::new();
     let mut cases = Vec::with_capacity(unit.cases.len());
     let mut uses: Vec<String> = vec![tag.include_stmt.trim().to_string()];
     // docs/adr/0174, D2: the check of each import a line above names whose
@@ -6144,15 +6125,6 @@ fn render_union_go(
                 format!(
                     "the case `{variant}` is built by `{constructor}`, the name of a constant \
                      the unit declares"
-                ),
-            ));
-        }
-        if let Some(first) = constructors.insert(constructor.clone(), variant) {
-            return Err(union_refused(
-                m,
-                format!(
-                    "the cases `{first}` and `{variant}` are both built by the Go function \
-                     `{constructor}`"
                 ),
             ));
         }
@@ -6210,10 +6182,11 @@ fn render_union_go(
 /// spellings: the alternative of a case, its record's member, the tag's method
 /// and a case's proven read. The tag's enum and the cases' records are named
 /// from the global namespace, through the headers of their documents, which
-/// the unit includes, and only the documents the type names. Two variants of
-/// one alternative's name, and an alternative named as the union's own struct,
-/// which C++ refuses as a member, are refused by name rather than left to the
-/// compiler.
+/// the unit includes, and only the documents the type names. An alternative
+/// named as the union's own struct, which C++ refuses as a member, is refused
+/// by name rather than left to the compiler. Two variants are two
+/// alternatives: the tag's enum declares no two that PascalCase spells alike
+/// (docs/adr/0213, D9).
 fn render_union_cpp(
     env: &minijinja::Environment,
     m: &UnionModel,
@@ -6232,8 +6205,6 @@ fn render_union_cpp(
         "::{}",
         enum_qualified_type(&tag.document_name, Language::Cpp)
     );
-    let mut alternatives: std::collections::BTreeMap<String, &str> =
-        std::collections::BTreeMap::new();
     let mut cases = Vec::with_capacity(unit.cases.len());
     let mut includes: Vec<String> = vec![tag.include_stmt.trim().to_string()];
     for (variant, record) in &unit.cases {
@@ -6246,12 +6217,6 @@ fn render_union_cpp(
                     "the case `{variant}` is the C++ struct `{ident}`, the name of the union's \
                      own struct, which C++ refuses as a member of it"
                 ),
-            ));
-        }
-        if let Some(first) = alternatives.insert(ident.clone(), variant) {
-            return Err(union_refused(
-                m,
-                format!("the cases `{first}` and `{variant}` are both the C++ struct `{ident}`"),
             ));
         }
         if let Some(import) = record {
@@ -6317,8 +6282,9 @@ fn render_union_cpp(
 /// a case's proven read. The tag's enum and the cases' records are named
 /// through the modules the unit's imports bind, under the alias every Python
 /// unit names a sibling module by, and only the documents the type names are
-/// imported. Two variants of one class's name are refused by name rather than
-/// left to the second class to replace the first.
+/// imported. Two variants are two classes and two proven reads: the tag's enum
+/// declares no two that PascalCase or snake_case spells alike (docs/adr/0213,
+/// D9), so no class replaces another.
 fn render_union_python(
     env: &minijinja::Environment,
     m: &UnionModel,
@@ -6333,30 +6299,13 @@ fn render_union_python(
     let tag = unit.tag;
     let union_type = filters::to_pascal_case(m.name.clone());
     let kind_type = enum_qualified_type(&tag.document_name, Language::Python);
-    let mut classes: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
-    let mut reads: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
     let mut cases = Vec::with_capacity(unit.cases.len());
     let mut uses: Vec<String> = vec![tag.include_stmt.trim().to_string()];
     for (variant, record) in &unit.cases {
         let variant = variant.as_str();
         let class = format!("{union_type}{}", python_case_ident(variant));
-        if let Some(first) = classes.insert(class.clone(), variant) {
-            return Err(union_refused(
-                m,
-                format!("the cases `{first}` and `{variant}` are both the Python class `{class}`"),
-            ));
-        }
         let proven = python_case_read(variant);
         if let Some(import) = record {
-            if let Some(first) = reads.insert(proven.clone(), variant) {
-                return Err(union_refused(
-                    m,
-                    format!(
-                        "the cases `{first}` and `{variant}` are both read by the Python method \
-                         `{proven}`"
-                    ),
-                ));
-            }
             let line = import.include_stmt.trim().to_string();
             if !uses.contains(&line) {
                 uses.push(line);
@@ -6408,8 +6357,9 @@ fn render_union_python(
 /// a union (docs/adr/0092, "Decided while landing step 5" item 3). The tag's
 /// enum and the cases' records are named through the headers of their
 /// documents, which the unit includes, and only the documents the type names.
-/// A case spelled as a word C reserves, and two variants of one snake
-/// spelling, are refused by name rather than left to the compiler.
+/// A case spelled as a word C reserves is refused by name rather than left to
+/// the compiler. Two variants are two members: the tag's enum declares no two
+/// that snake_case spells alike (docs/adr/0213, D9).
 fn render_union_c11(
     env: &minijinja::Environment,
     m: &UnionModel,
@@ -6422,7 +6372,6 @@ fn render_union_c11(
     let tag = unit.tag;
     let union_type = union_unit_type(&m.name, Language::C11);
     let kind_type = enum_qualified_type(&tag.document_name, Language::C11);
-    let mut members: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
     let mut cases = Vec::with_capacity(unit.cases.len());
     let mut includes: Vec<String> = vec![tag.include_stmt.trim().to_string()];
     for (variant, record) in &unit.cases {
@@ -6434,12 +6383,6 @@ fn render_union_c11(
                 format!(
                     "the case `{variant}` is held in the C11 member `{ident}`, a word C reserves"
                 ),
-            ));
-        }
-        if let Some(first) = members.insert(ident.clone(), variant) {
-            return Err(union_refused(
-                m,
-                format!("the cases `{first}` and `{variant}` are both the C11 member `{ident}`"),
             ));
         }
         if let Some(import) = record {

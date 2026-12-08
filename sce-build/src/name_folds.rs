@@ -35,8 +35,8 @@
 //! **A kind and a scope, not a document.** Two names meet only where the
 //! document declares them side by side: the variables of one machine, the
 //! acts of one machine, the arguments of one act, the aliases of one
-//! document's imports ([`KINDS`]). A variable and an act of one spelling are
-//! two kinds, and an input beside an act is held by
+//! document's imports, the variants of one enum ([`KINDS`]). A variable and an
+//! act of one spelling are two kinds, and an input beside an act is held by
 //! [`crate::forge::declared_names::reject_input_named_as_an_act`].
 //!
 //! What the rule does not hold has a rule of its own, and the table of
@@ -132,18 +132,25 @@ pub enum Scope {
 impl Scope {
     fn of(self, node: &roxmltree::Node) -> roxmltree::NodeId {
         match self {
-            Scope::Document => node
-                .ancestors()
-                .find(|a| {
-                    a.tag_name().name() == "scxml"
-                        && a.tag_name().namespace() == Some(crate::model::SCXML_NAMESPACE)
-                })
-                .map_or(node.document().root_element().id(), |scxml| scxml.id()),
+            Scope::Document => {
+                owning_scxml(node).map_or(node.document().root_element().id(), |scxml| scxml.id())
+            }
             Scope::Holder => node
                 .parent_element()
                 .map_or(node.id(), |holder| holder.id()),
         }
     }
+}
+
+/// The `<scxml>` that owns `node`: the nearest, as a data model and a seam
+/// import are judged (`crate::scxml_identifier`).
+fn owning_scxml<'a, 'input>(
+    node: &roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    node.ancestors().find(|a| {
+        a.tag_name().name() == "scxml"
+            && a.tag_name().namespace() == Some(crate::model::SCXML_NAMESPACE)
+    })
 }
 
 /// Which documents declare a name of a kind.
@@ -157,6 +164,10 @@ pub enum Declared {
     /// imports a seam calls the operations the seam declares
     /// (docs/adr/0170), and names none.
     WhereActsAreNamed,
+    /// A forge document of the enum kind, whose `<sce:variant name>` is an
+    /// enumerator. A codec's `<sce:variant>` states its framing and names
+    /// none.
+    InAnEnum,
     /// Every document.
     Anywhere,
 }
@@ -185,6 +196,10 @@ impl Kind {
                 Declared::WhereActsAreNamed => {
                     dialect == Dialect::Statechart && !crate::scxml_identifier::imports_a_seam(node)
                 }
+                Declared::InAnEnum => owning_scxml(node).is_some_and(|scxml| {
+                    scxml.attribute((crate::forge::model::SCE_NAMESPACE, "kind"))
+                        == Some(crate::forge::model::ForgeKind::Enum.as_attr())
+                }),
                 Declared::Anywhere => true,
             }
     }
@@ -195,9 +210,11 @@ impl Kind {
 /// Each is a name some backend spells by a fold: a variable is a member
 /// (`v_<snake>`, `v<Pascal>`) and a reader of the machine, an act is a method
 /// of the host interface and an argument a parameter of it (snake_case in
-/// Rust, Python and C11, PascalCase or camelCase in the rest), and an import's
+/// Rust, Python and C11, PascalCase or camelCase in the rest), an import's
 /// alias is in the name of the type a machine holds an enum or a record in
-/// (`<Machine><Pascal>Enum`).
+/// (`<Machine><Pascal>Enum`), and an enum's variant is an enumerator
+/// (PascalCase in Rust, C++ and Go, `UPPER_SNAKE` in Kotlin, Python and C11,
+/// camelCase in Swift) and a case of every union over the enum.
 pub const KINDS: &[Kind] = &[
     Kind {
         noun: "variable",
@@ -238,6 +255,18 @@ pub const KINDS: &[Kind] = &[
         },
         scope: Scope::Document,
         declared: Declared::Anywhere,
+    },
+    // One enum whichever `<data>` holds the variant: the wrapper is the
+    // author's layout, and the enumerators are one type's.
+    Kind {
+        noun: "enum variant",
+        row: Row {
+            ns: Ns::Sce,
+            element: "variant",
+            attr: "name",
+        },
+        scope: Scope::Document,
+        declared: Declared::InAnEnum,
     },
 ];
 
@@ -621,5 +650,30 @@ mod tests {
             );
             assert_eq!(line, Some(3));
         }
+    }
+
+    /// The variants of one enum are one type's enumerators whichever `<data>`
+    /// holds them, and a `<sce:variant>` of another kind of document names
+    /// none. Turns red where a variant's scope is the `<data>` it is written
+    /// in, or where the kind of the document is not asked.
+    #[test]
+    fn two_variants_of_one_enum_are_refused_across_its_data_elements() {
+        let data = r#"<data id="low"><sce:variant name="dot" value="0"/></data>
+<data id="high"><sce:variant name="Dot" value="1"/></data>"#;
+        let document = |kind: &str| {
+            format!(
+                "<scxml {ROOT} sce:kind=\"{kind}\" name=\"pair_kind\">\n<datamodel>\n{data}\n\
+                 </datamodel>\n</scxml>"
+            )
+        };
+        let (message, line) =
+            swept(&document("enum"), Dialect::Forge).expect_err("one enumerator, two variants");
+        assert!(
+            message.contains("enum variant 'Dot' and enum variant 'dot'")
+                && message.contains("'dot' in snake_case"),
+            "{message}"
+        );
+        assert_eq!(line, Some(4));
+        assert_eq!(swept(&document("codec"), Dialect::Forge), Ok(()));
     }
 }
