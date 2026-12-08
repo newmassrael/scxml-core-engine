@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "scripting/IScriptEngine.h"
 #include "scripting/ScriptSource.h"
 #include <cstdint>
 #include <string>
@@ -45,24 +46,42 @@ namespace SCE::ScriptDialect {
  * ECMAScript-only composition behind is how the next reader concludes the
  * whole file is language-agnostic.
  *
+ * The two that name an object of the language (`JSON`, `Array`) take the
+ * engine they are asked of, and read the object where that engine holds it
+ * (`IScriptEngine::heldLanguageObjects`): a document's variable is a global of
+ * the same scope and may be named `JSON`, and QuickJS holds the objects as
+ * `$SceEngine.JSON` and `$SceEngine.Array`, which no variable's id spells.
+ * An ECMAScript question asked of the Lua engine is lowered, and that engine
+ * holds nothing, so it reads the names bare as before.
+ *
  * ⚠ `elementAt` takes the index the CALLER counts in, which is 0-based in both
  * spellings: `_scxml_index` does the shift to Lua's 1-based storage itself. A
  * caller must not pre-shift, or the element moves twice — the same off-by-one
  * the seam exists to prevent, arriving by a different road.
  */
 
-/// `JSON.stringify(x)` — identical in both languages.
-inline ScriptSource stringify(const ScriptSource &value) {
-    return ScriptSourceBuilder(value.language()).add("JSON.stringify(").add(value).add(")").build();
+/// The object of the language named `object` as `engine` holds it: a member
+/// of the name it answers, or the object's own name where it answers none.
+inline std::string languageObject(const IScriptEngine &engine, const char *object) {
+    const std::string held = engine.heldLanguageObjects();
+    return held.empty() ? std::string(object) : held + "." + object;
 }
 
-/// ECMA-262 13.10.2 `x instanceof Array`.
-inline ScriptSource isArray(const ScriptSource &value) {
+/// `JSON.stringify(x)` — identical in both languages, `JSON` read where
+/// `engine` holds it.
+inline ScriptSource stringify(const IScriptEngine &engine, const ScriptSource &value) {
+    const std::string json = languageObject(engine, "JSON") + ".stringify(";
+    return ScriptSourceBuilder(value.language()).add(json.c_str()).add(value).add(")").build();
+}
+
+/// ECMA-262 13.10.2 `x instanceof Array`, `Array` read where `engine` holds it.
+inline ScriptSource isArray(const IScriptEngine &engine, const ScriptSource &value) {
     ScriptSourceBuilder builder(value.language());
     if (value.language() == ScriptLanguage::Lua) {
         return builder.add("_isArray(").add(value).add(")").build();
     }
-    return builder.add("(").add(value).add(") instanceof Array").build();
+    const std::string array = ") instanceof " + languageObject(engine, "Array");
+    return builder.add("(").add(value).add(array.c_str()).build();
 }
 
 /// ECMA-262 13.5.3 `typeof x`.

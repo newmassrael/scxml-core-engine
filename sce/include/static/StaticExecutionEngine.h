@@ -4824,7 +4824,74 @@ public:
         return endHostInvoke(processorType, invokeId, token, true, errorData, origin);
     }
 
+    /**
+     * @brief A call of a seam the machine made as its `<invoke type="sce:seam"
+     *        id="invokeId">` started answered (docs/adr/0170, the amendment of order
+     *        step 6, item 6): raise `done.invoke.<invokeId>` with `doneData`, the
+     *        JSON of the call's completion record, as `_event.data`
+     *
+     * The call ends where it starts, so its completion is delivered as an immediate
+     * completion of a host-run invocation is: on the external queue, with
+     * `_event.invokeid` the invocation's id. It is stamped as one, so the guard that
+     * refuses a completion of a host-run invocation raised any other way
+     * (`StatePolicy::HOST_INVOKE_IDS`) admits it. Called from the generated start
+     * site, which is why it is public.
+     */
+    void completeSeamCall(const std::string &invokeId, const std::string &doneData) {
+        deliverSeamCallOutcome(Core::InvokeHelper::createDoneInvokeEventName(invokeId), invokeId, doneData);
+    }
+
+    /**
+     * @brief A call of a seam the machine made as its `<invoke type="sce:seam"
+     *        id="invokeId">` started broke the operation's contract (docs/adr/0170,
+     *        the amendment of order step 6, items 5 and 6): raise
+     *        `error.seam.contract` or `error.seam.timeout`, as `breach` says
+     *
+     * On the external queue with `_event.invokeid` the invocation's id, in place of
+     * the completion the call did not make. Called from the generated start site,
+     * which is why it is public.
+     */
+    void failSeamCall(const std::string &invokeId, const ::SCE::SeamBreach &breach) {
+        deliverSeamCallOutcome(breach.eventName(), invokeId, breach.data());
+    }
+
+    /**
+     * @brief A call of a seam an action of the machine made broke the operation's
+     *        contract (docs/adr/0170, the amendment of order step 6, item 8): raise
+     *        `error.seam.contract` or `error.seam.timeout`, as `breach` says, on the
+     *        internal queue, with the breach as its `_event.data`
+     *
+     * The processor's own error, as every `error.*` it raises is; the generated call
+     * site ends the block the action stands in after it. A document that names
+     * neither event of a breach declares no event to raise, and receives none.
+     */
+    void raiseSeamBreach(const ::SCE::SeamBreach &breach) {
+        if (auto event = policy_.getEventFromName(breach.eventName())) {
+            raise(EventWithMetadata(*event, breach.data()));
+        }
+    }
+
 private:
+    /// Queue `eventName`, the outcome of the call of a seam made as `invokeId`
+    /// started, with `data` as its `_event.data`.
+    void deliverSeamCallOutcome(const std::string &eventName, const std::string &invokeId, const std::string &data) {
+        requireOwner("deliverSeamCallOutcome");
+        const auto outcome = resolveEventByName(eventName);
+        if (!outcome) {
+            // A document that wrote no transition on the outcome declares no such
+            // event, and there is nothing to deliver it to.
+            SCE_LOG_DEBUG("AOT seam call outcome: '{}' not in Event enum, ignoring", eventName);
+            return;
+        }
+        // The outcome is an event of the invocation, so `_event.invokeid` is its id.
+        EventWithMetadata raised(*outcome, data, std::nullopt, "", "external", invokeId);
+        raised.name = arrivalNameOf(*outcome, eventName);
+        // A token of its own, as a start's completion carries its start's: the
+        // engine raised it, and no host could.
+        raised.hostInvokeToken = hostInvokes_.issueToken();
+        raiseExternal(raised);
+    }
+
     /// This session's id as the policy states it, or none for a machine that holds no
     /// session id (docs/adr/0045).
     std::string ownSessionId() const {

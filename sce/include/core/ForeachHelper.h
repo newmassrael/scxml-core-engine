@@ -217,7 +217,8 @@ public:
             // two composition sites the GENERATED path actually reaches, so a
             // pre-lowered array expression would otherwise be wrapped in a
             // language it is not written in.
-            auto arrayCheckResult = jsEngine.evaluateExpression(sessionId, ScriptDialect::isArray(arrayExpr)).get();
+            auto arrayCheckResult =
+                jsEngine.evaluateExpression(sessionId, ScriptDialect::isArray(jsEngine, arrayExpr)).get();
             if (!arrayCheckResult.isSuccess() || !std::holds_alternative<bool>(arrayCheckResult.getInternalValue()) ||
                 !std::get<bool>(arrayCheckResult.getInternalValue())) {
                 SCE_LOG_ERROR("Foreach array '{}' is not an iterable collection (W3C SCXML 4.6)", arrayExpr.source());

@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "common/JsonText.h"
 #include "core/EventOrigin.h"
 #include "core/InvokeHelper.h"
 
@@ -500,5 +501,92 @@ inline bool isHostInvokeCompletion(std::string_view eventName, std::string_view 
     }
     return false;
 }
+
+/**
+ * @brief A breach of a seam's contract at a call a machine made (docs/adr/0170,
+ *        the amendment of order step 6, item 5): which event the machine receives
+ *        for it, and what its `_event.data` says
+ *
+ * The generated machine builds it from what the entry of its seam's C11 header
+ * answered (`answered`), naming the seam by its document's name. The C++ port of
+ * `sce_rust_runtime::SeamBreach`: the same two events, and the same JSON object as
+ * each one's data, member for member.
+ */
+struct SeamBreach {
+    /// How the call broke the operation's contract.
+    enum class Kind {
+        /// A clause that reads only the parameters and the result did not hold.
+        Contract,
+        /// The operation returned later than its `<sce:returns within>` allows.
+        Timeout,
+    };
+
+    Kind kind = Kind::Contract;
+    /// The name of the seam's document.
+    std::string seam;
+    /// The operation called.
+    std::string operation;
+    /// The clause that did not hold, after `requires` or `ensures`; empty for a
+    /// late return.
+    std::string clause;
+    /// The microseconds the operation's `<sce:returns within>` allows; zero for a
+    /// broken clause.
+    uint64_t withinUs = 0;
+    /// The microseconds the call took, by the deployment's clock; zero for a
+    /// broken clause.
+    uint64_t tookUs = 0;
+
+    /**
+     * @brief The breach an entry of a seam's C11 header answered, none for a call
+     *        that kept its contract
+     *
+     * `kind` is the entry's answer, a value of the C11 runtime's
+     * `sce_seam_fault_kind_t` as an int (`sce/seam_call.h`): 0 for no breach, 2 for
+     * a late return, whose times are `withinUs` and `tookUs`, and any other number
+     * a broken clause, which is `clause`. A machine compiled as C++ includes no
+     * header of that runtime, so the numbers are written here, and the runtime's
+     * own test holds its enumeration to them.
+     */
+    static std::optional<SeamBreach> answered(int kind, std::string_view seam, std::string_view operation,
+                                              const char *clause, uint64_t withinUs, uint64_t tookUs) {
+        constexpr int kept = 0;
+        constexpr int late = 2;
+        if (kind == kept) {
+            return std::nullopt;
+        }
+        SeamBreach breach;
+        breach.seam = std::string(seam);
+        breach.operation = std::string(operation);
+        if (kind == late) {
+            breach.kind = Kind::Timeout;
+            breach.withinUs = withinUs;
+            breach.tookUs = tookUs;
+        } else {
+            breach.kind = Kind::Contract;
+            breach.clause = clause == nullptr ? std::string() : std::string(clause);
+        }
+        return breach;
+    }
+
+    /// The event the breach raises: `error.seam.contract` or `error.seam.timeout`.
+    std::string eventName() const {
+        return kind == Kind::Contract ? "error.seam.contract" : "error.seam.timeout";
+    }
+
+    /// The breach's `_event.data`, a JSON object: `{"seam", "operation", "clause"}`
+    /// for a broken clause, `{"seam", "operation", "within_us", "took_us"}` for a
+    /// late return.
+    std::string data() const {
+        std::string json =
+            "{\"seam\":" + ::SCE::JsonText::quoted(seam) + ",\"operation\":" + ::SCE::JsonText::quoted(operation);
+        if (kind == Kind::Contract) {
+            json += ",\"clause\":" + ::SCE::JsonText::quoted(clause);
+        } else {
+            json += ",\"within_us\":" + std::to_string(withinUs) + ",\"took_us\":" + std::to_string(tookUs);
+        }
+        json += "}";
+        return json;
+    }
+};
 
 }  // namespace SCE

@@ -435,6 +435,13 @@ public:
         nextToken_ = next;
     }
 
+    /// A token no start has had or will have, for an event the engine raises on its
+    /// own and stamps as a start's completion is stamped: the outcome of a call of a
+    /// seam (docs/adr/0170, the amendment for a C++ machine that calls a seam).
+    uint64_t issueToken() {
+        return nextToken_++;
+    }
+
     /// How many times each host-run `<invoke>` has started in this session, by its id
     /// and ordered by the id's bytes: a save writes it, so a restored machine numbers
     /// its starts on from it (docs/adr/0107, D4).

@@ -85,6 +85,14 @@ public:
 #endif
     }
 
+    /// None: the text composed for this engine reads the Lua runtime's `JSON`
+    /// and `_isArray` by their own names, and a Lua name holds no `$` to keep
+    /// them apart from a variable. A variable named `JSON` is read in its
+    /// place here; docs/adr/0213, "The Interpreter", leaves that open.
+    std::string heldLanguageObjects() const override {
+        return {};
+    }
+
     std::future<ScriptResult> setVariable(const std::string &sessionId, const std::string &name,
                                           const ScriptValue &value) override;
     std::future<ScriptResult> getVariable(const std::string &sessionId, const std::string &name) override;
