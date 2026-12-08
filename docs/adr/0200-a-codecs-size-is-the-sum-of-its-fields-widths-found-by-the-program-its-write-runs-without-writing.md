@@ -56,8 +56,10 @@ entry, which sets no such flag, is found with none set. Because the size and the
 `Measured::write_into` hold each size to the bytes the write wrote.
 
 **D3. A constant-size codec folds to its constant.** Where every write of the program has a width the plan states
-(a byte, a whole fixed field, a fixed field always written) and the encode refuses nothing, `size_of` is
-`#[inline(always)]` and returns that constant, which a parent's sum folds.
+(a byte, a whole fixed field, a fixed field always written) and the encode refuses nothing, `size_of` returns that
+constant, which a parent's sum folds. It carries the attribute every function that writes carries:
+`#[inline(always)]` where the build asks every write inlined (`generate --inline-encode`, ADR 0061), and none
+otherwise, since a build that does not ask marks no function so.
 
 **D4. Every length is measured by it.** A parent's encoded length of a body is `{Body}Wire::size_of(body)`; the
 encode's guard, which finds a refusal from inside a codec the value holds before the first byte, is
