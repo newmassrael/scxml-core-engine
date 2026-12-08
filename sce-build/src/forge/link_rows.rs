@@ -44,7 +44,10 @@ use crate::forge::model::{
     LinkModel, LinkRowInput, SceType,
 };
 use crate::forge::value_type::{Bound, ScopedRecord, TypeScope, ValueType};
-use crate::model::{SCXMLModel, LINK_BACKPRESSURE_SRC, LINK_REFUSAL_SRC, SLOT_INDEX_SRC};
+use crate::model::{
+    LinkSendRow, LinkSendSide, LinkSendValue, SCXMLModel, LINK_BACKPRESSURE_SRC, LINK_REFUSAL_SRC,
+    SLOT_INDEX_SRC,
+};
 
 /// The field of a row's event data that holds the handle of the instance the
 /// event came from.
@@ -583,6 +586,96 @@ impl Views {
         self.made.push(record);
         Ok((alias, scoped))
     }
+}
+
+/// What a machine that imports `link` reads of its transmit side, to send over
+/// it (`<send type="sce:link">`, docs/adr/0111, D3): whether the link batches,
+/// whether it lends from a transmit pool, and each `<sce:outbound>` row with
+/// the value a statechart says of it ([`sent_value`]). `dir` is the directory
+/// the link's imports, `imports`, resolve against.
+///
+/// A row whose value a statechart cannot say is no refusal of the link or of
+/// its import: the link's host sends it. It is kept with why, and a send that
+/// names it is refused in those words.
+pub fn send_side(link: &LinkModel, dir: &Path, imports: &[ForgeImport]) -> LinkSendSide {
+    LinkSendSide {
+        staged: link.tx.stages.is_some(),
+        pooled: link.tx_pool.is_some(),
+        rows: link
+            .outbound
+            .iter()
+            .map(|row| LinkSendRow {
+                event: row.event.clone(),
+                value: sent_value(dir, imports, &row.encode),
+            })
+            .collect(),
+    }
+}
+
+/// The value the codec `alias` names among `imports`, which resolve against
+/// `dir`, encodes, as a statechart says one: the fields of its record view
+/// ([`Views::fields`]), where the value says every field the codec declares
+/// and each is a number or a truth value, which a `<param>` of a send gives.
+/// Why a statechart says none, otherwise: a codec that takes a flag input from
+/// its caller, since a send hands its encode the value alone; one a field of
+/// which the encoding derives; and one that holds a text, a byte string, a
+/// list, a record or a value that may be absent, which no `<param>` gives
+/// yet.
+fn sent_value(dir: &Path, imports: &[ForgeImport], alias: &str) -> Result<LinkSendValue, String> {
+    let codec = read_codec(dir, imports, alias).ok_or_else(|| {
+        format!(
+            "the codec '{alias}' its <sce:outbound encode> names is not an import the link \
+             reads"
+        )
+    })?;
+    let name = &codec.model.name;
+    if let Some(input) = codec.model.flag_inputs.first() {
+        return Err(format!(
+            "the codec '{name}' takes the flag input '{}' from its caller, and a send hands its \
+             encode the value alone",
+            input.name
+        ));
+    }
+    let (fields, _) = Views::default()
+        .fields(&codec)
+        .map_err(|untyped| match untyped {
+            Untyped::Link(why) | Untyped::Unsupported(why) => why,
+            Untyped::Taken { what, id } => format!("'{id}' is taken as the {what}"),
+            Untyped::Twice { event, schema } => {
+                format!("the event {event} is typed by the schema '{schema}' too")
+            }
+        })?;
+    if fields.len() != codec.model.fields.len() {
+        return Err(format!(
+            "the codec '{name}' holds a field its encoding derives, and a send says every field \
+             of the value it hands the codec"
+        ));
+    }
+    let mut said = Vec::with_capacity(fields.len());
+    for (id, ty) in fields {
+        match ty {
+            ValueType::Scalar(scalar)
+                if !matches!(scalar, SceType::String | SceType::Bytes | SceType::Enum(_)) =>
+            {
+                said.push((id, scalar));
+            }
+            _ => {
+                return Err(format!(
+                    "the field '{id}' of the codec '{name}' is no number and no truth value, and \
+                     a <param> of a send gives one or the other"
+                ))
+            }
+        }
+    }
+    if said.is_empty() {
+        return Err(format!(
+            "the codec '{name}' holds no field a value says, and a send says one at least"
+        ));
+    }
+    Ok(LinkSendValue {
+        codec: name.clone(),
+        fields: said,
+    })
 }
 
 /// The value one row of a link carries, as its event's data holds it: the

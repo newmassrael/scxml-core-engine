@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A link a machine sends over (docs/adr/0111, D3, as amended 2026-12-08): no
+  stage and no transmit pool, and two outbound rows, each of which encodes a
+  whole frame of numbers, so a <send type="sce:link"> hands an instance one
+  value of a row. A machine keeps two instances of it, which the host opens,
+  posting spoken.opened, and every frame an instance receives raises
+  spoken.frame, carrying the framer's own value.
+  link_events_speaker.scxml imports it, with link_events_spoken_pooled.scxml.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_spoken" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="2"/>
+  <sce:opened event="spoken.opened"/>
+  <sce:import as="link_events_query" src="link_events_query.scxml" kind="codec"/>
+  <sce:events>
+    <sce:inbound event="spoken.frame"/>
+    <sce:outbound event="spoken.query.send" encode="link_events_query"/>
+    <sce:outbound event="spoken.frame.send" encode="link_events_frame"/>
+  </sce:events>
+</scxml>

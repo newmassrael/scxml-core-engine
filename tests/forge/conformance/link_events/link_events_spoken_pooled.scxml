@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A link a machine sends over through a transmit pool (docs/adr/0111, D3, as
+  amended 2026-12-08): its one outbound row is encoded into a slot of
+  link_events_tx_pool, so a <send type="sce:link"> over an instance of it
+  fails where the pool has no slot to lend. A machine keeps one instance of
+  it, which the host opens, posting pooled.opened.
+  link_events_speaker.scxml imports it, with link_events_spoken.scxml.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="link_events_spoken_pooled" version="1.0">
+  <sce:import as="link_events_frame" src="link_events_frame.scxml" kind="codec"/>
+  <sce:link-class>udp</sce:link-class>
+  <sce:framer ref="link_events_frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:opened event="pooled.opened"/>
+  <sce:import as="link_events_query" src="link_events_query.scxml" kind="codec"/>
+  <sce:import as="link_events_tx_pool" src="link_events_tx_pool.scxml" kind="buffer-pool"/>
+  <sce:tx-pool ref="link_events_tx_pool"/>
+  <sce:events>
+    <sce:inbound event="pooled.frame"/>
+    <sce:outbound event="pooled.query.send" encode="link_events_query"/>
+  </sce:events>
+</scxml>

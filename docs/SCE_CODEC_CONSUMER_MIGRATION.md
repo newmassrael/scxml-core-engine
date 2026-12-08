@@ -6332,3 +6332,19 @@ every runtime tree generated from it is regenerated (`regen-runtime-rust`, `-cpp
   order, and 112 onward are what a `<send type="sce:link">` failed by, so a row added to either takes the next number
   of its own run. The C++ `kReasonCodeTable` holds the Mesh rows alone, as before.
 - **No engine raises one of the four until a machine sends over a link**, which the sections below describe.
+
+## A statechart sends over a link by `<send type="sce:link">` (ADR 0111, D3)
+
+Landing: the commit that adds this section. No generated tree changes: no committed document writes the statement
+but `tests/forge/conformance/link_events/link_events_speaker.scxml`, which no lane generates yet.
+
+- **A `<send>` of the type `sce:link` is read as a statement of its own**, under `datamodel="sce-static"`: the build
+  holds it as the action `sce_link_send`, with `event`, `targetexpr`, `id` and its `<param>`s. Before, it was read as
+  a `<send>` whose type was the text `sce:link`. A tool that walks the forge AST meets one more value of an action's
+  `type`.
+- **Every lane refuses a document that writes it**, as `generate/unsupported-feature`, by the statement's name, until
+  the Rust and C11 lanes lower it.
+- **A Rust crate that builds `sce_build`'s `LinkKind` or `Action` field by field names one more field** each,
+  `transmit` and `link_send`. Neither is serialized, so `apis/forge-ast.v1.schema.json` is unchanged.
+- **The removed attributes of a `<send>`** (`sce:qos`, `sce:pattern`, `sce:reply-event`, `sce:reply-timeout`,
+  `sce:deadline`, `sce:priority`) are refused on this statement as on every other send.

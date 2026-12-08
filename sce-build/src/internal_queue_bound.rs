@@ -686,6 +686,11 @@ impl<'m> Analysis<'m> {
             // The end of a host handle from the machine's side posts nothing
             // and cannot fail (docs/adr/0111, D3).
             "sce_handle_end" => Ok(Cost::NONE),
+            // A send over a link queues no event. One that fails raises one
+            // error, `error.communication` for a frame its link did not take
+            // or `error.execution` for a value it could not compute, and ends
+            // the block (docs/adr/0111, D3).
+            "sce_link_send" => Ok(Cost::ending(self.send_error())),
             // A test component's statements raise nothing: a verdict is the
             // component's own, and a timer's expiry is seen on a snapshot of
             // a later round, not on the internal queue

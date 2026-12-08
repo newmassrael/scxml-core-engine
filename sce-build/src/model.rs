@@ -979,6 +979,13 @@ pub struct Action {
     /// action no document produced. Not part of the IR.
     #[serde(skip)]
     pub spellings: crate::attribute_spelling::AttributeSpellings,
+    /// The link a send over a link hands its value to (docs/adr/0111, D3), by
+    /// its position in [`SCXMLModel::link_kinds`]: the link the handle its
+    /// `targetexpr` names is a handle of, written where the document's imports
+    /// are resolved (`crate::forge::link_send::resolve`). `None` for every
+    /// other action. Not part of the IR.
+    #[serde(skip)]
+    pub link_send: Option<usize>,
     /// The `expr` of a `<send>`'s `<content>` child, as written and where —
     /// the attribute [`Self::contentexpr`] was read from, which is not on
     /// this element and so not in [`Self::spellings`].
@@ -1320,6 +1327,10 @@ impl Action {
             "sce_call" => &["expr", "location"],
             "sce_clear" => &["location"],
             "sce_handle_end" => &["location"],
+            // A send over a link (docs/adr/0111, D3): the row it encodes, the
+            // handle of the instance, the id its failure carries and the
+            // fields of the value, under the type that makes it one.
+            "sce_link_send" => &["event", "targetexpr", "send_type", "id", "params"],
             "sce_put" => &["location", "key", "expr", "outcome"],
             "sce_remove" => &["location", "key", "expr", "outcome"],
             "sce_lift" => &[
@@ -1394,7 +1405,7 @@ impl Action {
         }
     }
 
-    /// The twenty-one tags an `action_type` can hold, in the order the parser
+    /// The twenty-two tags an `action_type` can hold, in the order the parser
     /// and the template branches list them. `sce_append` / `sce_clear` are a
     /// `sce-static` list's statements (`<sce:append>` / `<sce:clear>`), the
     /// second a map's too, `sce_put` / `sce_remove` a map's or a set's
@@ -1409,7 +1420,10 @@ impl Action {
     /// statement that renders a text template into a string variable
     /// (`<sce:render>`, docs/adr/0087), `sce_handle_end` the statement that
     /// ends the host handle a variable names from the machine's side
-    /// (`<sce:handle-end>`, docs/adr/0111, D3), and `sce_setverdict`,
+    /// (`<sce:handle-end>`, docs/adr/0111, D3), `sce_link_send` the statement
+    /// that sends one value over an instance of a link as one frame
+    /// (`<send type="sce:link">`, docs/adr/0111, D3), which is no send of an
+    /// Event I/O Processor and so no `send`, and `sce_setverdict`,
     /// `sce_start_timer` and `sce_stop_timer` a test component's statements
     /// ([`crate::test_component::TestStatement::ACTION_TYPES`]), each prefixed
     /// so no reader mistakes it for an SCXML element's name.
@@ -1426,6 +1440,7 @@ impl Action {
         "sce_clear",
         "sce_handle_end",
         "sce_lift",
+        "sce_link_send",
         "sce_print",
         "sce_put",
         "sce_remove",
@@ -3997,10 +4012,63 @@ pub struct LinkKind {
     /// of the IR.
     #[serde(skip)]
     pub framer: String,
+    /// What a send over the link reads of its transmit side
+    /// (`<send type="sce:link">`, docs/adr/0111, D3): whether it batches,
+    /// whether it lends from a transmit pool, and its `<sce:outbound>` rows
+    /// (`crate::forge::link_rows::send_side`). Read where the imports resolve,
+    /// so not part of the IR.
+    #[serde(skip)]
+    pub transmit: LinkSendSide,
     /// The line of the `<sce:import>` that imports it, where a refusal of the
     /// kind is placed. Not part of the IR.
     #[serde(skip)]
     pub line: Option<u32>,
+}
+
+/// What a machine reads of the transmit side of a link it imports, to send
+/// over it (`<send type="sce:link">`, docs/adr/0111, D3;
+/// `crate::forge::link_send`).
+#[derive(Debug, Clone, Default)]
+pub struct LinkSendSide {
+    /// The link batches (`<sce:stages>`): an instance of it builds each frame
+    /// on a stage, of the messages appended to it, and holds no operation that
+    /// sends one message as one frame.
+    pub staged: bool,
+    /// The link names a transmit pool (`<sce:tx-pool>`), which a send of it
+    /// can find with no free slot.
+    pub pooled: bool,
+    /// The link's `<sce:outbound>` rows, in the order it declares them.
+    pub rows: Vec<LinkSendRow>,
+}
+
+impl LinkSendSide {
+    /// The row that encodes `event`, where the link declares one.
+    pub fn row(&self, event: &str) -> Option<&LinkSendRow> {
+        self.rows.iter().find(|row| row.event == event)
+    }
+}
+
+/// One `<sce:outbound>` row of a link, as a machine that sends over the link
+/// reads it.
+#[derive(Debug, Clone)]
+pub struct LinkSendRow {
+    /// The event the row encodes, which a send names it by.
+    pub event: String,
+    /// The value the row's codec encodes, as a statechart says one, or why it
+    /// says none: the clause a reader places after the row it names.
+    pub value: Result<LinkSendValue, String>,
+}
+
+/// The value a row of a link encodes, as a statechart says it: field by field,
+/// each from a `<param>` of the send.
+#[derive(Debug, Clone)]
+pub struct LinkSendValue {
+    /// The name the document of the row's codec gives itself, which generated
+    /// code names the type of the value by.
+    pub codec: String,
+    /// The fields of the value, in the order the codec declares them, each a
+    /// number or a truth value.
+    pub fields: Vec<(String, crate::forge::model::SceType)>,
 }
 
 impl LinkKind {
