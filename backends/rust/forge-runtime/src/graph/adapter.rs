@@ -444,6 +444,105 @@ impl HeapGraphStore {
     }
 }
 
+/// A graph's working storage as a generated machine keeps it (D6): made where
+/// the machine is built, and lent to each statement over the two tables the
+/// statement reads. One spelling for the storage held in place and the one on
+/// the heap, so a machine's statements read the same whichever it keeps.
+pub trait WorkingStore: Sized {
+    /// The storage, holding nothing.
+    fn new() -> Self;
+
+    /// [`Self::new`] written at `dst` through its own address, so no value of
+    /// the storage is held anywhere else, in a debug build as in an optimized
+    /// one: what a machine writes its working storage with where the machine
+    /// lives (docs/adr/0175, D2). A storage held in place is as large as the
+    /// limits of its type, and one built by value and moved is a copy of them
+    /// on the stack.
+    ///
+    /// # Safety
+    ///
+    /// `dst` is valid for writes of the storage and aligned for it, the
+    /// address of a place being built taken with [`core::ptr::addr_of_mut!`];
+    /// what it held is overwritten without being dropped.
+    unsafe fn write_new(dst: *mut Self);
+
+    /// The storage lent for one statement over `nodes` and `edges`.
+    fn lend<N: GraphTable, T: GraphTable>(
+        &mut self,
+        nodes: &N,
+        edges: &T,
+        symmetric: bool,
+    ) -> GraphScratch<'_>;
+}
+
+impl<const V: usize, const E: usize, const A: usize> WorkingStore for GraphStore<V, E, A> {
+    fn new() -> Self {
+        GraphStore::<V, E, A>::new()
+    }
+
+    unsafe fn write_new(dst: *mut Self) {
+        // SAFETY: the caller's contract. Every place of the storage is an
+        // integer or a `bool`, and all zero bytes are the value [`Self::new`]
+        // holds in each: zero, and `false`.
+        unsafe { dst.write_bytes(0, 1) }
+    }
+
+    fn lend<N: GraphTable, T: GraphTable>(
+        &mut self,
+        _nodes: &N,
+        _edges: &T,
+        _symmetric: bool,
+    ) -> GraphScratch<'_> {
+        self.scratch()
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl WorkingStore for HeapGraphStore {
+    fn new() -> Self {
+        HeapGraphStore::new()
+    }
+
+    unsafe fn write_new(dst: *mut Self) {
+        // SAFETY: the caller's contract.
+        unsafe { dst.write(HeapGraphStore::new()) }
+    }
+
+    fn lend<N: GraphTable, T: GraphTable>(
+        &mut self,
+        nodes: &N,
+        edges: &T,
+        symmetric: bool,
+    ) -> GraphScratch<'_> {
+        self.scratch(nodes, edges, symmetric)
+    }
+}
+
+/// The working storage a machine keeps for its graphs, chosen by the storage
+/// its tables are held in (D6): `Self` is that storage, the one type a
+/// generated machine names its collections' storage by. Tables held in place
+/// keep the limits of the largest graph reserved in the machine
+/// ([`GraphStore`]); tables on the heap keep a storage that grows to what
+/// they hold ([`HeapGraphStore`]).
+pub trait GraphWorking {
+    /// The working storage of graphs of at most `V` vertices, `E` entries of
+    /// `edges` and `A` arcs.
+    type Store<const V: usize, const E: usize, const A: usize>: WorkingStore;
+}
+
+impl GraphWorking for sce_portable_bytes::Inline {
+    type Store<const V: usize, const E: usize, const A: usize> = GraphStore<V, E, A>;
+}
+
+impl GraphWorking for sce_portable_bytes::Linear {
+    type Store<const V: usize, const E: usize, const A: usize> = GraphStore<V, E, A>;
+}
+
+#[cfg(feature = "alloc")]
+impl GraphWorking for sce_portable_bytes::Heap {
+    type Store<const V: usize, const E: usize, const A: usize> = HeapGraphStore;
+}
+
 /// The value type of a `distance` result (D6): a label's sum, which the
 /// build proves fits it.
 pub trait Distance: Copy {
@@ -1060,13 +1159,25 @@ impl<'g, 's, N: GraphTable, E: GraphTable> Ranked<'g, 's, N, E> {
     where
         N::Key: Clone,
     {
+        self.write_cycle_by(out, |key| key.clone());
+    }
+
+    /// [`Self::write_cycle`] into a list of another type than the keys', each
+    /// key crossed by `element`: what a machine writes a cycle with whose list
+    /// holds a record or a value of an enum in its own type while its map holds
+    /// the key in the type the key's unit declares (docs/adr/0108, D6 item 4).
+    pub fn write_cycle_by<T, const R: usize, S: ListStorage>(
+        &self,
+        out: &mut BoundedList<T, R, S>,
+        element: impl Fn(&N::Key) -> T,
+    ) {
         let (_, _, length) = self.order();
         let cycle = self.phase(5);
         out.clear();
         for v in &cycle[..length as usize] {
             // A cycle holds at most `n` vertices, and the build proves the
             // list's bound at least the vertices' (D6).
-            let _ = out.push(self.vertex_key(*v as usize).clone());
+            let _ = out.push(element(self.vertex_key(*v as usize)));
         }
     }
 
