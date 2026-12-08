@@ -13333,11 +13333,21 @@ topology:
     /// a set or of none into a map of values, an `outcome` that names no
     /// variable of the standard enum, a loop over a value that is none of
     /// the three or whose item hides a `<data>`, a send that takes a
-    /// generated id inside a loop, and a key left out. Turns red if one is
-    /// written as the statement it is not, or dropped in silence.
+    /// generated id inside a loop, and a key left out. The data model's
+    /// judge refuses most of them where a document is read, so each is
+    /// written into a document of statements it accepts, read whole. Turns
+    /// red if one is written as the statement it is not, or dropped in
+    /// silence.
     #[test]
     fn a_statement_over_a_collection_with_no_form_is_refused_by_name() {
-        let found = refusals(
+        /// The statement transition `at` of the state `a` holds first.
+        fn statement(model: &mut SCXMLModel, at: usize) -> &mut Action {
+            model.states.get_mut("a").expect("the state a").transitions[at]
+                .actions
+                .first_mut()
+                .expect("the transition's statement")
+        }
+        let mut model = model_of(
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
                     version="1.0" datamodel="sce-static" initial="a">
                 <datamodel>
@@ -13351,57 +13361,75 @@ topology:
                 </datamodel>
                 <state id="a">
                     <transition event="t0" type="internal">
-                        <sce:append target="picked" expr="1" on-full="drop-oldest"/>
+                        <sce:append target="picked" expr="1"/>
                     </transition>
                     <transition event="t1" type="internal">
-                        <sce:append target="groups[7]" expr="1"/>
+                        <sce:append target="picked" expr="1"/>
                     </transition>
                     <transition event="t2" type="internal">
-                        <sce:put target="tags" key="long"/>
+                        <sce:put target="tags" key="'a'"/>
                     </transition>
                     <transition event="t3" type="internal">
-                        <sce:put target="picked" key="1"/>
+                        <sce:put target="tags" key="'a'"/>
                     </transition>
                     <transition event="t4" type="internal">
-                        <sce:append target="amounts" expr="1"/>
+                        <sce:append target="picked" expr="1"/>
                     </transition>
                     <transition event="t5" type="internal">
-                        <sce:put target="tags" key="'a'" expr="1"/>
+                        <sce:put target="tags" key="'a'"/>
                     </transition>
                     <transition event="t6" type="internal">
-                        <sce:put target="amounts" key="1"/>
+                        <sce:put target="amounts" key="1" expr="2"/>
                     </transition>
                     <transition event="t7" type="internal">
-                        <sce:put target="tags" key="'a'" outcome="first"/>
+                        <sce:put target="tags" key="'a'"/>
                     </transition>
                     <transition event="t8" type="internal">
-                        <foreach array="first" item="x">
+                        <foreach array="picked" item="x">
                             <assign location="first" expr="0"/>
                         </foreach>
                     </transition>
                     <transition event="t9" type="internal">
-                        <foreach array="picked" item="first">
+                        <foreach array="picked" item="x">
                             <assign location="first" expr="0"/>
                         </foreach>
                     </transition>
                     <transition event="t10" type="internal">
                         <foreach array="picked" item="v">
-                            <send event="later" delay="1s" idlocation="sid"/>
+                            <send event="later" delay="1s"/>
                         </foreach>
                     </transition>
                     <transition event="t11" type="internal">
-                        <sce:clear target="first"/>
+                        <sce:clear target="picked"/>
                     </transition>
                     <transition event="t12" type="internal">
-                        <sce:remove target="picked" key="1"/>
+                        <sce:remove target="tags" key="'a'"/>
                     </transition>
                     <transition event="t13" type="internal">
-                        <sce:remove target="tags" key=""/>
+                        <sce:remove target="tags" key="'a'"/>
                     </transition>
                 </state>
             </scxml>"#,
-            Options::default(),
         );
+        statement(&mut model, 0).on_full = "evict-oldest".to_string();
+        statement(&mut model, 1).location = "groups[7]".to_string();
+        statement(&mut model, 2).key = "long".to_string();
+        let put = statement(&mut model, 3);
+        put.location = "picked".to_string();
+        put.key = "1".to_string();
+        statement(&mut model, 4).location = "amounts".to_string();
+        statement(&mut model, 5).expr = "1".to_string();
+        statement(&mut model, 6).expr = String::new();
+        statement(&mut model, 7).outcome = "first".to_string();
+        statement(&mut model, 8).array = "first".to_string();
+        statement(&mut model, 9).item = "first".to_string();
+        statement(&mut model, 10).actions[0].idlocation = "sid".to_string();
+        statement(&mut model, 11).location = "first".to_string();
+        let remove = statement(&mut model, 12);
+        remove.location = "picked".to_string();
+        remove.key = "1".to_string();
+        statement(&mut model, 13).key = String::new();
+        let found = refused(&model, Options::default());
         let no_translation = |element: &str| Construct::Action(element.to_string()).to_string();
         for (transition, expected) in [
             no_translation("sce:append with on-full, limit or outcome"),
