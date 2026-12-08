@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module StaticHostCall instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-\* sce-semantics-sha256: bf110b0361190223f79eef02ed94868513fc55ad37467211b14317156ec7eae9
+\* sce-semantics-sha256: 5819df3f66afce772cf8f702a84d76860fa82cbfe4d857a04b4d18daa4ddd224
 EXTENDS DocumentTables, Effects, StaticHostCallAssumptions
 
 (*
@@ -284,7 +284,7 @@ QueueSeq(q) == SubSeq(<<q.s1,
 DelayedEmpty ==
     [len |-> 0,
      over |-> FALSE,
-     s1 |-> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]]
+     s1 |-> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE, out |-> <<>>]]
 
 \* The sends s in the slots of q, with over where q was or where the most
 \* held at once while they were made, peak, are more than the capacity
@@ -293,20 +293,20 @@ DelayedEmpty ==
 DelayedOf(q, s, peak) ==
     [len |-> Len(s),
      over |-> q.over \/ peak > DelayedCapacity,
-     s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]]
+     s1 |-> IF 1 <= Len(s) THEN s[1] ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE, out |-> <<>>]]
 
 \* The event at the place i of q.
 \* @type: ($fdelayed, Int) => $pending;
 DelayedAt(q, i) ==
     CASE i = 1 -> q.s1
-      [] OTHER -> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]
+      [] OTHER -> [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE, out |-> <<>>]
 
 \* The events of q but the one at the place i.
 \* @type: ($fdelayed, Int) => $fdelayed;
 DelayedRemove(q, i) ==
     [len |-> q.len - 1,
      over |-> q.over,
-     s1 |-> IF 1 < i THEN q.s1 ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE]]
+     s1 |-> IF 1 < i THEN q.s1 ELSE [event |-> DocNoEvent, id |-> Absent, mark |-> 0, internal |-> FALSE, out |-> <<>>]]
 
 \* The events q holds, as the sequence AppendixD.tla holds.
 \* @type: $fdelayed => Seq($pending);
@@ -640,19 +640,20 @@ DueReady(i) ==
     /\ DelayedAt(delayed, i).internal => (MacrostepDone(Machine) /\ invoking = {})
 
 \* AppendixD.tla's Due, of a place i the delayed sends hold: its event onto
-\* the internal queue where the send was made to it, else onto the external
-\* queue.
+\* the internal queue where the send was made to it, onto the external queue
+\* where it was made to the session itself, and one made out of the session
+\* told as the output it is.
 \* @type: Int => Bool;
 Due(i) ==
     LET du_send == DelayedAt(delayed, i)
     IN  /\ DueReady(i)
         /\ internalQueue' = IF du_send.internal THEN QueueCat(internalQueue, <<du_send.event>>)
                             ELSE internalQueue
-        /\ externalQueue' = IF du_send.internal THEN externalQueue
+        /\ externalQueue' = IF du_send.internal \/ du_send.out # <<>> THEN externalQueue
                             ELSE QueueCat(externalQueue, <<du_send.event>>)
         /\ delayed' = DelayedRemove(delayed, i)
-        /\ datamodel' \in TurnOpened
-        /\ told' = NoTold
+        /\ datamodel' \in IF du_send.out = <<>> THEN TurnOpened ELSE {datamodel}
+        /\ told' = [NoTold EXCEPT !.called = du_send.out]
         /\ UNCHANGED <<active, recorded, currentEvent, phase, arrived, outcome, invoking,
                        services>>
 
@@ -763,12 +764,14 @@ FlatConfigurations == [s_idle: BOOLEAN]
 FlatHistoryValues == [FlatHistories -> FlatConfigurations]
 
 \* A send pending: an event of the document, the id it was made under or
-\* none, and its mark.
+\* none, its mark, and the output it tells when due, a call of the
+\* document's, or none.
 \* @type: $pending => Bool;
 PendingTyped(p) ==
     /\ DocEventOK(p.event)
     /\ VariantTag(p.id) \in {"Absent", "Present"}
     /\ p.mark \in Nat
+    /\ \A k \in DOMAIN p.out : DocCallOK(p.out[k])
 
 \* A queue of events: the count it holds, whether it was ever given more
 \* than its capacity, and an event of the document in each slot.
