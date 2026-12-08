@@ -719,7 +719,7 @@
       ]
     },
     "data": {
-      "description": "An event's data, one value in the saved form (`schemas/sce-saved-state.v4.schema.json`; docs/adr/0156, D17 and the amendment of 2026-12-09): the object of its schema's fields by name, or the one value its data are, an integer, a boolean, a text or a 64-bit integer as a string, or a byte string as an array; or null for an event that carries none.",
+      "description": "An event's data, one value in the saved form (`schemas/sce-saved-state.v4.schema.json`; docs/adr/0156, D17 and the amendment of 2026-12-09): the object of its schema's fields by name, or the one value its data are, an integer, a boolean, a text or a 64-bit integer as a string, or a byte string as the Latin-1 text of its bytes; or null for an event that carries none.",
       "oneOf": [
         {
           "type": "object",

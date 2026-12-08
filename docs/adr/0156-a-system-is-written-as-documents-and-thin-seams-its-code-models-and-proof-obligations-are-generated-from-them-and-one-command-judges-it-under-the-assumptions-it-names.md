@@ -1680,8 +1680,12 @@ D17 had an event step say the data of the event it took as the object of its sch
 the same. An event whose data is one value (a `<send>` whose `<content>` is no record, docs/adr/0086 section 5.2)
 has no schema of fields, and the model now carries the value (docs/adr/0214, D2 and order step 10). So `data` is one
 value in the saved form: the object of a record's fields as before, or the value the model's type of the event's data
-reads otherwise (an integer, past 32 bits the text of its digits; a boolean; a text; a byte string as an array of
-integers; the name of an enumeration's case). `null` is still none. Every lane's trace port says the data of an event
+reads otherwise (an integer, past 32 bits the text of its digits; a boolean; a text; a byte string as the Latin-1
+text of its bytes, each byte the character of that code point, as every lane's saved state writes it and the wire
+carries it, docs/adr/0005 decision 2; the name of an enumeration's case). `null` is still none. The writer of
+scenarios had written a byte string as the array of its bytes, the form the saved-state schema's description named,
+which no lane writes; it writes the text, and a judge that reads a text of bytes reads its code points, which are the
+bytes. Every lane's trace port says the data of an event
 whose data the model gives a type as the JSON its delivery carried, which is the value as it is, so no writer changes;
 the list of those events (`events_with_data`) names each event a document sends as one value, and so moves the
 generated table of each document that sends one. The format keeps version 3: a run written before reads as it did, and

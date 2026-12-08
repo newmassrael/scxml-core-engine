@@ -878,8 +878,10 @@ fn is_unit(value: &Value) -> bool {
 /// (`schemas/sce-saved-state.v4.schema.json`, docs/adr/0156, D17): an integer
 /// of up to 32 bits as a number and one of 64 as the text of its digits, a
 /// boolean as itself, an enum's value as its variant's name, a text from its
-/// code points, a byte string as the array of its bytes, each a number from 0
-/// to 255, a record as the object of its fields, a union's value as one
+/// code points, a byte string as the Latin-1 text of its bytes, each byte the
+/// character of that code point, as every lane's saved state writes it and
+/// the wire carries it (docs/adr/0005, decision 2), a record as the object of
+/// its fields, a union's value as one
 /// object of its tag beside its case's fields, an optional value as `null`
 /// or the value it holds, a list as the array of its elements, a set as the
 /// array of its keys and a map as the array of its entries, each `[key,
@@ -908,11 +910,11 @@ fn saved(held: &Held, value: &Value) -> Option<Json> {
         (Held::Bytes { .. }, Value::Seq(bytes)) => bytes
             .iter()
             .map(|byte| match byte {
-                Value::Int(byte) => u8::try_from(*byte).ok().map(Json::from),
+                Value::Int(byte) => u8::try_from(*byte).ok().map(char::from),
                 _ => None,
             })
-            .collect::<Option<Vec<Json>>>()
-            .map(Json::Array),
+            .collect::<Option<String>>()
+            .map(Json::String),
         (Held::Record { fields, .. }, _) => saved_fields(fields, value).map(Json::Object),
         (Held::Union { tag, cases, .. }, _) => {
             let (case, carried) = variant_of(value)?;
@@ -2136,11 +2138,11 @@ mod tests {
         );
         assert_eq!(
             saved(&Held::Bytes { bound: 8 }, &printed("<<2, 62, 128>>")),
-            Some(serde_json::json!([2, 62, 128]))
+            Some(serde_json::json!("\u{2}>\u{80}"))
         );
         assert_eq!(
             saved(&Held::Bytes { bound: 8 }, &printed("<<>>")),
-            Some(serde_json::json!([]))
+            Some(serde_json::json!(""))
         );
         assert_eq!(saved(&Held::Bytes { bound: 8 }, &printed("<<256>>")), None);
         let picked = Held::List {
