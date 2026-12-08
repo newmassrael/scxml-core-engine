@@ -785,6 +785,12 @@ fn cmake_bin() -> Option<PathBuf> {
 /// `SCE_CODEGEN` pre-set to a stub exiting `code`. Returns CMake's own
 /// exit status and combined output.
 fn configure_with_stub_generator(dir: &Path, code: i32) -> (bool, String) {
+    configure_including_with_stub_generator(dir, code, "SCEFindCodegen.cmake")
+}
+
+/// [`configure_with_stub_generator`], the project including `module` of
+/// `cmake/` instead.
+fn configure_including_with_stub_generator(dir: &Path, code: i32, module: &str) -> (bool, String) {
     let stub = dir.join("stub-sce-codegen");
     common::executable::install_executable(
         &stub,
@@ -803,7 +809,7 @@ fn configure_with_stub_generator(dir: &Path, code: i32) -> (bool, String) {
             "cmake_minimum_required(VERSION 3.16)\n\
              project(sce_witness_probe NONE)\n\
              set(SCE_CODEGEN \"{}\" CACHE FILEPATH \"\" FORCE)\n\
-             include(\"{}/cmake/SCEFindCodegen.cmake\")\n",
+             include(\"{}/cmake/{module}\")\n",
             stub.display(),
             repo_root().display()
         ),
@@ -839,6 +845,32 @@ fn cmake_stops_when_the_generator_reports_it_is_stale() {
     assert!(
         output.contains("cargo build --bin sce-codegen"),
         "the refusal dropped the repair command on its way through CMake:\n{output}"
+    );
+}
+
+/// The plan module every generation is declared through holds a generator
+/// its includer named to the checkout as well. It used to resolve one only
+/// when none was named, and so asked nothing of a binary a harness passed
+/// in with `-DSCE_CODEGEN=`: a generator of other sources wrote code for the
+/// checkout's runtimes with no word. The stub's own sentence in the output
+/// is what says the question was asked, rather than the configure failing
+/// later for a reason of its own.
+#[test]
+fn the_plan_module_holds_a_generator_its_includer_named_to_the_checkout() {
+    let Some(_) = cmake_bin() else {
+        panic!("cmake is absent, so the CMake half of this witness went unchecked");
+    };
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let (ok, output) =
+        configure_including_with_stub_generator(scratch.path(), 20, "SCECodegenPlan.cmake");
+
+    assert!(
+        !ok,
+        "configure continued past a named generator that reported itself stale:\n{output}"
+    );
+    assert!(
+        output.contains("stub refusal") && output.contains("cargo build --bin sce-codegen"),
+        "the plan module did not ask the named generator whether it is current:\n{output}"
     );
 }
 

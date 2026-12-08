@@ -131,8 +131,8 @@
         # `a_configure_asks_each_plan_once_per_input_state` configures a
         # project through with a real `cmake`.
         "cmake/SCEClangFormat.cmake",
-        # The locator the plan module resolves the generator through when
-        # no includer did.
+        # The locator the plan module resolves the generator through, and
+        # holds one an includer named to the checkout's sources by.
         "cmake/SCEFindCodegen.cmake",
         # The record of upstream sources, the module that fetches what it
         # names and the copy it holds to its release (docs/adr/0176), which

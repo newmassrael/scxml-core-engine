@@ -382,10 +382,11 @@ reads) and a conformance harness (`generate-conformance`, `MANIFEST`); a set's o
 step produces the first file its plan names, as a forge document's does. No CMake file of the
 tree declares a generation by a command of its own, with no exception: the projects configured
 on their own (`backends/<c|cpp>/forge-runtime/tests/<round_trip|conformance>`) include the
-module, which resolves the generator through `cmake/SCEFindCodegen.cmake` when no includer did,
-and the public functions of `cmake/SCECodegen.cmake` declare through it too (see the system
-install above). The module gives every run of the generator, a plan and a generation, the
-templates the build names (`SCE_TEMPLATE_DIR`), and keys a kept answer on them. A file the
+module, which resolves the generator through `cmake/SCEFindCodegen.cmake` and holds there one
+an includer named to the sources of the checkout as it holds one found, and the public
+functions of `cmake/SCECodegen.cmake` declare through it too (see the system install
+above). The module gives every run of the generator, a plan and a generation, the templates
+the build names (`SCE_TEMPLATE_DIR`), and keys a kept answer on them. A file the
 build composes when it is configured (a queue document, a deploy, a runner source) is written
 through `sce_codegen_write_input`, which leaves unchanged content as it is, date included: a
 `file(WRITE)` on every configure made every plan that read the file stale, so a reconfigure that

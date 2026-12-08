@@ -105,19 +105,29 @@ if(EXISTS "${_SCE_WITNESS_ROOT}/sce-build/src" AND EXISTS "${_SCE_WITNESS_ROOT}/
     # Configure time, because configure is already a consumer: the forge
     # conformance harnesses call the generator from `execute_process` here,
     # long before the first build rule runs.
-    execute_process(
-        COMMAND "${SCE_CODEGEN}" verify-generator --root "${_SCE_WITNESS_ROOT}"
-        RESULT_VARIABLE _sce_witness_rc
-        ERROR_VARIABLE _sce_witness_err
-    )
-    if(NOT _sce_witness_rc EQUAL 0)
-        message(FATAL_ERROR "SCE: ${_sce_witness_err}")
+    #
+    # Whatever named the binary: this search, the cache, or an includer that
+    # set SCE_CODEGEN itself. The generator's plan module includes this file
+    # whatever its includer set (`SCECodegenPlan.cmake`), so a binary named
+    # from outside is held to the checkout as one found here is; a configure
+    # that includes the file twice asks once for each binary it names.
+    get_property(_sce_witnessed GLOBAL PROPERTY _SCE_CODEGEN_WITNESSED)
+    if(NOT "${_sce_witnessed}" STREQUAL "${SCE_CODEGEN}")
+        execute_process(
+            COMMAND "${SCE_CODEGEN}" verify-generator --root "${_SCE_WITNESS_ROOT}"
+            RESULT_VARIABLE _sce_witness_rc
+            ERROR_VARIABLE _sce_witness_err
+        )
+        if(NOT _sce_witness_rc EQUAL 0)
+            message(FATAL_ERROR "SCE: ${_sce_witness_err}")
+        endif()
+        # Said out loud on success, unlike the tool itself. A check whose only
+        # observable behaviour is a refusal cannot be distinguished from one
+        # that is not running — which is how a gate ends up believed on a
+        # machine where it silently never fired.
+        message(STATUS "SCE: code generator matches the sources in ${_SCE_WITNESS_ROOT}")
+        set_property(GLOBAL PROPERTY _SCE_CODEGEN_WITNESSED "${SCE_CODEGEN}")
     endif()
-    # Said out loud on success, unlike the tool itself. A check whose only
-    # observable behaviour is a refusal cannot be distinguished from one
-    # that is not running — which is how a gate ends up believed on a
-    # machine where it silently never fired.
-    message(STATUS "SCE: code generator matches the sources in ${_SCE_WITNESS_ROOT}")
 
     # And again at build time, which is not redundant: editing a `.rs` file
     # does not re-run configure, so without this the whole check would be

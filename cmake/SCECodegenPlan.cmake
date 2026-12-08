@@ -184,10 +184,12 @@ cmake_policy(SET CMP0116 NEW)
 # The generator: the one an includer resolved, or the one
 # `SCEFindCodegen.cmake` resolves as every harness does, which refuses with the
 # command that builds it when there is none. A cached path whose file is gone
-# is resolved again there.
-if(NOT SCE_CODEGEN OR NOT EXISTS "${SCE_CODEGEN}")
-    include(${CMAKE_CURRENT_LIST_DIR}/SCEFindCodegen.cmake)
-endif()
+# is resolved again there. Included whatever the includer set, because that
+# file also holds the binary to the sources of the checkout it is in: a
+# generator named from outside (`-DSCE_CODEGEN=`) and built from other sources
+# writes code the checkout's runtimes were not written for, and is refused
+# there with the command that builds the right one.
+include(${CMAKE_CURRENT_LIST_DIR}/SCEFindCodegen.cmake)
 
 # The environment every run of the generator this module makes is given, a
 # plan or a generation alike, and which a kept answer is keyed on
