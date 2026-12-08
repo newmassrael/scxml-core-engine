@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The eight-byte header of a byte stream's frame. The frame is this header and
+  payload_length bytes after it. Decoding refuses no value.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="stream_peer_header">
+  <datamodel>
+    <sce:field id="version" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="inverse_version" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:field id="payload_type" sce:type="uint16" sce:byte="2" sce:bit-size="16"/>
+    <sce:field id="payload_length" sce:type="uint32" sce:byte="4" sce:bit-size="32"/>
+  </datamodel>
+  <sce:test-vector hex="5AA5000100000000">
+    <sce:decoded field="version" value="90"/>
+    <sce:decoded field="inverse_version" value="165"/>
+    <sce:decoded field="payload_type" value="1"/>
+    <sce:decoded field="payload_length" value="0"/>
+  </sce:test-vector>
+</scxml>

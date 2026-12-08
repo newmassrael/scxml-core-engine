@@ -314,7 +314,9 @@ const BESIDE: &[&str] = &["link_events_served.scxml", "link_events_frame.scxml"]
 
 /// A `sce-static` document that imports the committed link as `served`, with
 /// a handle of it and a counter, whose root carries `root` and whose one
-/// state `s0` carries `state`.
+/// state `s0` carries `state`, then a transition that claims each instance
+/// the host opens (`validation/link-opened-untaken` refuses a machine with
+/// none).
 fn document(root: &str, state: &str) -> String {
     format!(
         r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -325,7 +327,7 @@ fn document(root: &str, state: &str) -> String {
     <data id="peer" sce:type="link:served"/>
     <data id="count" sce:type="uint32" expr="0"/>
   </datamodel>
-  <state id="s0">{state}</state>
+  <state id="s0">{state}<transition event="served.opened"/></state>
 </scxml>"#
     )
 }
@@ -680,8 +682,8 @@ fn a_c11_host_names_the_listener_by_the_machine_s_own_enum() {
     );
     assert!(!dialer.contains("came_in_on") && !dialer.contains("sce_link_accepted_json"));
 
-    // The event of the open is an input of the slot though no transition
-    // takes it.
+    // The event of the open is an input of the slot though the transition
+    // that takes it reads none of its data.
     let untaken = read_beside(&document("", ""), &[])
         .unwrap_or_else(|e| panic!("the document parses: {e:?}"));
     let untaken = flat(c11_of(untaken).unwrap_or_else(|e| panic!("the machine is written: {e:?}")));

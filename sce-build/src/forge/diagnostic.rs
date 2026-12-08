@@ -4775,6 +4775,9 @@ pub enum DiagnosticCode {
     /// See [`ValidationError::LinkRowTypedTwice`].
     #[serde(rename = "validation/link-row-typed-twice")]
     ValidationLinkRowTypedTwice,
+    /// See [`ValidationError::LinkOpenedUntaken`].
+    #[serde(rename = "validation/link-opened-untaken")]
+    ValidationLinkOpenedUntaken,
 }
 
 /// Canonical enumeration of every `DiagnosticCode` variant.
@@ -5670,6 +5673,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationLinkDialInvoke,
         // ── docs/adr/0111, D1: the rows of a link a machine imports ──
         ValidationLinkRowTypedTwice,
+        // ── docs/adr/0111, D1: the open of an instance a machine claims ──
+        ValidationLinkOpenedUntaken,
     ]
 };
 
@@ -5965,6 +5970,7 @@ impl DiagnosticCode {
             ValidationHostHandleScope | ValidationHostHandleType => Some("ADR 0111 D3"),
             ValidationLinkDialInvoke
             | ValidationLinkRowTypedTwice
+            | ValidationLinkOpenedUntaken
             | MeshDeployLinkEndpointNotExactlyOne
             | MeshDeployLinkListenerNotBound
             | MeshDeployLinkListenerNotDeclared => Some("ADR 0111 D1"),
@@ -7666,7 +7672,8 @@ impl DiagnosticCode {
             | ValidationHostHandleScope
             | ValidationHostHandleType
             | ValidationLinkDialInvoke
-            | ValidationLinkRowTypedTwice => DerivationClass::ProductOnly,
+            | ValidationLinkRowTypedTwice
+            | ValidationLinkOpenedUntaken => DerivationClass::ProductOnly,
         }
     }
 
@@ -8539,6 +8546,7 @@ impl DiagnosticCode {
             ValidationHostHandleType => "validation/host-handle-type",
             ValidationLinkDialInvoke => "validation/link-dial-invoke",
             ValidationLinkRowTypedTwice => "validation/link-row-typed-twice",
+            ValidationLinkOpenedUntaken => "validation/link-opened-untaken",
         }
     }
 }
@@ -14652,6 +14660,18 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             construct, event, ..
         } => DiagnosticPayload {
             code: DiagnosticCode::ValidationLinkRowTypedTwice,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(event.clone()),
+            fix: None,
+            key_fragments: vec![construct.clone(), event.clone()],
+        },
+        // Which transition takes the open, and in which state, is the author's
+        // to choose, so no candidate stands as a fix.
+        ValidationError::LinkOpenedUntaken {
+            construct, event, ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationLinkOpenedUntaken,
             stage: Stage::Validation,
             expected: None,
             actual: Some(event.clone()),
@@ -23272,6 +23292,16 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:01b41c95618ada24","code":"validation/link-row-typed-twice","stage":"validation","spec":"ADR 0111 D1","message":"<sce:import kind=\"link\" as=\"session\">: the event session.greeting is typed twice: a row of the link 'link_events_session' raises it with the record view of its value, and the imported schema greeting types it too; one event is of one type (docs/adr/0111, D1)","actual":"session.greeting"}"#,
             ),
+            (
+                "validation/link-opened-untaken",
+                ValidationError::LinkOpenedUntaken {
+                    construct: "<sce:import kind=\"link\" as=\"peer\">".into(),
+                    event: "peer.opened".into(),
+                    link: "stream_peer_link".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:63bd08e1a3bd33be","code":"validation/link-opened-untaken","stage":"validation","spec":"ADR 0111 D1","message":"<sce:import kind=\"link\" as=\"peer\">: the link 'stream_peer_link' posts peer.opened for each instance its host opens, and no transition of this machine takes peer.opened, so every instance the host opens is closed as unclaimed the moment it opens; a transition that takes peer.opened claims it (docs/adr/0111, D1)","actual":"peer.opened"}"#,
+            ),
         ]
     }
 
@@ -26412,6 +26442,9 @@ mod tests {
             // docs/adr/0111, D1: which type an event typed twice keeps is the
             // author's to choose.
             | ValidationLinkRowTypedTwice
+            // docs/adr/0111, D1: which transition takes a link's open is the
+            // author's to choose.
+            | ValidationLinkOpenedUntaken
             | AlgorithmUndeclaredIntegerFailure
             | AlgorithmAppendPastCapacity
             | AlgorithmRequireWithoutMayFail
@@ -28246,6 +28279,7 @@ mod tests {
                 | ValidationHostHandleType
                 | ValidationLinkDialInvoke
                 | ValidationLinkRowTypedTwice
+                | ValidationLinkOpenedUntaken
                 | ViewResultKeyNotUnique
                 | ViewBoundWithoutOrder
                 | ViewCycle
@@ -28300,9 +28334,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            709,
+            710,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 709 distinct variants to match the DiagnosticCode \
+             expected 710 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -29654,6 +29688,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // document's imports resolve, as `validation/link-dial-invoke` is
             // on its `<invoke>`; no scenario raises one yet.
             ValidationLinkRowTypedTwice => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0111, D1: raised at the link's `<sce:import>` while the
+            // document's imports resolve, as `validation/link-row-typed-twice`
+            // is; no scenario raises one yet.
+            ValidationLinkOpenedUntaken => Registered(NoAnchor::NotYetMeasured),
 
             // ── Registered(CoordinateNotThreaded, RaisedBeforeAnyResolvingStage) ──
             // Measured, and each here for its OWN reason.

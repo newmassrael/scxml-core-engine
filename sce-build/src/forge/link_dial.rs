@@ -33,9 +33,14 @@
 //!   `_event.data.link` of an event that carries one of its link; and the
 //!   `_event.data.link` of such an event is stored only where a handle of that
 //!   link is held.
+//! - **An open some transition claims** ([`refuse_untaken_opens`]). The
+//!   event a link's host posts for an instance it opens on its own is taken by
+//!   a transition of the machine, or every such instance is closed as
+//!   unclaimed when it opens.
 
 use std::path::Path;
 
+use crate::event_descriptor::attribute_matches;
 use crate::forge::error::{ForgeError, ImportError, Located, SourceLocation, ValidationError};
 use crate::forge::model::{BackpressurePolicy, ForgeDocument, ForgeKind, SCE_NAMESPACE};
 use crate::model::{
@@ -506,6 +511,52 @@ pub fn resolve(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Located<F
         bound.push((event, typed));
     }
     model.imported_event_schemas.extend(bound);
+    Ok(())
+}
+
+/// Refuse each link `model` imports whose `<sce:opened>` event no transition
+/// of the machine takes, by any of its descriptors, a prefix and `*`
+/// included, in any state (`validation/link-opened-untaken`, at the link's
+/// import). The open is the handle event of an instance the host opens on its
+/// own: the table's one copy of the instance's handle comes with it, and a
+/// handle event no transition takes closes its instance as unclaimed
+/// (`docs/formal/LinkChannel.tla`, `Unclaim`). With no transition that could
+/// take it, every instance the host opens is closed the moment it opens.
+///
+/// Which state is active when an open arrives is not decided here: a
+/// transition in a state the machine is not in leaves that open unclaimed,
+/// which is a question of the machine's run, not of its text. A dial's
+/// completion is not judged so: the machine asks for a dial in a state of its
+/// choosing, and one whose completion it lets go untaken is an instance it
+/// chose to have closed.
+pub fn refuse_untaken_opens(
+    model: &SCXMLModel,
+    diag_label: &str,
+) -> Result<(), Located<ForgeError>> {
+    for kind in &model.link_kinds {
+        let Some(opened) = kind.opened.as_deref() else {
+            continue;
+        };
+        let taken = model.states.values().any(|state| {
+            state
+                .transitions
+                .iter()
+                .any(|transition| attribute_matches(&transition.event, opened))
+        });
+        if !taken {
+            return Err(Located::new(
+                ValidationError::LinkOpenedUntaken {
+                    construct: format!("<sce:import kind=\"link\" as=\"{}\">", kind.alias),
+                    event: opened.to_string(),
+                    link: kind.link.clone(),
+                }
+                .into(),
+                diag_label,
+                kind.line,
+                None,
+            ));
+        }
+    }
     Ok(())
 }
 

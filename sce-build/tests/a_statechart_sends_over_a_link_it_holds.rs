@@ -68,7 +68,9 @@ const QUERY: &str = "spoken.query.send";
 
 /// A `sce-static` document that imports the committed links as `spoken` and
 /// `pooled`, with a handle of each, a `uint8` and a `uint32`, whose root
-/// carries `root` and whose one state `s0` carries `state`.
+/// carries `root` and whose one state `s0` carries `state`, then the
+/// transitions that claim each instance the host opens of either
+/// (`validation/link-opened-untaken` refuses a machine without them).
 fn document(root: &str, state: &str) -> String {
     format!(
         r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -82,7 +84,7 @@ fn document(root: &str, state: &str) -> String {
     <data id="window" sce:type="uint8" expr="4"/>
     <data id="wide" sce:type="uint32" expr="0"/>
   </datamodel>
-  <state id="s0">{state}</state>
+  <state id="s0">{state}<transition event="spoken.opened"/><transition event="pooled.opened"/></state>
 </scxml>"#
     )
 }
@@ -1104,7 +1106,7 @@ fn two_sends_a_c11_machine_would_name_alike_are_refused() {
     <data id="near" sce:type="link:a"/>
     <data id="far" sce:type="link:a_spoken"/>
   </datamodel>
-  <state id="s0">{}{}</state>
+  <state id="s0">{}{}<transition event="spoken.opened"/><transition event="tail.opened"/></state>
 </scxml>"#,
         on(
             "ask",
