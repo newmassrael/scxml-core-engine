@@ -1098,8 +1098,10 @@ fn the_interpreter_hands_a_put_the_comparison_its_map_is_walked_in() {
             "a remove names no comparison: no `{remove}` in\n{lowered}"
         );
     }
-    // The ordered set of the probe lowers too, its comparison installed by
-    // the alias its order names it by.
+    // The ordered set of the probe lowers too. It puts no key, so nothing of
+    // it calls the library, and no comparison is installed beside one
+    // (`rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed`
+    // holds a probe that puts one).
     let siblings = [("protocol_before.scxml", protocol_before())];
     let (_dir, path) = written(&ordered(OFFERED), &siblings);
     let probe =
@@ -1279,8 +1281,10 @@ fn the_rust_machine_holds_an_ordered_map_in_a_map_of_its_order() {
 /// a map of its own takes the seed of that map from its caller, and a map
 /// calls its comparison with two keys alone, where it puts an absent key. The
 /// checker accepts such an order and the Interpreter, whose maps take no
-/// seed, lowers it; the Rust machine refuses it by name, naming the alias,
-/// the seed and this record, before anything of it is written.
+/// seed, lowers it: the comparison is installed beside the library the put
+/// calls, and the put is handed it. The Rust machine refuses it by name,
+/// naming the alias, the seed and this record, before anything of it is
+/// written.
 #[test]
 fn rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
     let seen_before = algorithm(
@@ -1292,10 +1296,21 @@ fn rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
         r#"<sce:var name="seen" type="set&lt;uint16&gt;[2]"/>
     <sce:return expr="len(seen) === 0 &amp;&amp; a &lt; b"/>"#,
     );
+    // A put is what calls a comparison, and what calls the library the
+    // Interpreter installs it beside: a statechart that puts no key has
+    // neither.
+    let idle = r#"<state id="s"/>"#;
+    let putting = r#"<state id="s">
+    <transition event="offer" type="internal">
+      <sce:put target="offered" key="7"/>
+    </transition>
+  </state>"#;
     let document = statechart(
         &[("algorithm", "seen_before.scxml", "SeenBefore")],
         "set<uint16, order:SeenBefore>[4]",
     );
+    assert!(document.contains(idle), "the probe holds one idle state");
+    let document = document.replacen(idle, putting, 1);
     let siblings = [("seen_before.scxml", seen_before)];
     let (ok, out) = check(&document, &siblings);
     assert!(ok, "the checker accepts the order:\n{out}");
@@ -1306,6 +1321,10 @@ fn rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
     assert!(
         lowered.contains("SceStatic.algorithms.seen_before = function"),
         "the Interpreter installs the comparison:\n{lowered}"
+    );
+    assert!(
+        lowered.contains("set: true, order: SceStatic.algorithms.seen_before}, 4, 7)"),
+        "the put is handed the comparison:\n{lowered}"
     );
     let (ok, printed, machine) = rust_machine(&path, false);
     assert!(!ok, "Rust generates no such machine:\n{printed}");
