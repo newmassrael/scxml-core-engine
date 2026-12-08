@@ -22,6 +22,7 @@ from .i_script_engine import (
     SetCurrentEventArgs,
     StateQueryCallback,
     VariableNotDeclaredError,
+    language_object,
 )
 from .lua_engine import LuaScriptEngine
 
@@ -40,4 +41,5 @@ __all__ = [
     "SetCurrentEventArgs",
     "StateQueryCallback",
     "VariableNotDeclaredError",
+    "language_object",
 ]

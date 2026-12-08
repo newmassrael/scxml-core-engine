@@ -315,7 +315,7 @@ func InitializeVariableFromContent(se IScriptEngine, sessionID, varID, content s
 
 	// §scxml-B-2 test 446: Try JSON.parse for JSON content
 	if strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") {
-		jsonExpr := varID + " = JSON.parse(" + QuoteLuaString(trimmed) + ")"
+		jsonExpr := varID + " = " + LanguageObject(se, "JSON") + ".parse(" + QuoteLuaString(trimmed) + ")"
 		if err := se.ExecuteScript(sessionID, jsonExpr); err == nil {
 			return
 		}
@@ -524,4 +524,30 @@ type IScriptEngine interface {
 
 	// Global functions
 	RegisterGlobalFunction(name string, fn func(args ...interface{}) (interface{}, error))
+}
+
+// LanguageObjectHolder is what an IScriptEngine also answers when it holds the
+// objects of its language that text composed around an expression reads (the
+// JSON of JSON.stringify(x)) under a name of its own. A document's variable is
+// a global of the session under its id, and an id may be JSON, so
+// JSON.stringify(x) would ask the variable. The shared Lua runtime
+// (sce/include/scripting/ecma_semantics.lua) holds the objects as members of
+// _sce_engine when a session is made, and no variable's id begins with "_";
+// an engine that loads it answers that name. An engine that does not
+// implement this reads the objects by their own names. Matches C++
+// IScriptEngine::heldLanguageObjects and Rust held_language_objects.
+type LanguageObjectHolder interface {
+	HeldLanguageObjects() string
+}
+
+// LanguageObject is the object of the engine's language named object, read
+// where the engine holds it: a member of the name it answers, or the object's
+// own name where it answers none.
+func LanguageObject(engine IScriptEngine, object string) string {
+	if holder, ok := engine.(LanguageObjectHolder); ok {
+		if held := holder.HeldLanguageObjects(); held != "" {
+			return held + "." + object
+		}
+	}
+	return object
 }
