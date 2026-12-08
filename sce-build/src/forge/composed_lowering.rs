@@ -2586,13 +2586,15 @@ mod tests {
         held_records(&ty("set<uint8>[2]"), None, &held, &mut reached).expect("reached");
         assert_eq!(reached.records, vec!["Item".to_string()]);
         assert_eq!(reached.enums.into_iter().collect::<Vec<_>>(), vec!["Level"]);
-        let rust = RustComposed {
+        // Kotlin spells no map of a record's field yet; Rust and C11 do, each
+        // asked beside its own spelling.
+        let kotlin = KotlinComposed {
             machine: "M",
-            carrier: RustCarrier::Json,
+            carrier: KotlinCarrier::Json,
         };
         for refused in ["map<uint8, uint16>[2]", "set<uint8>[2]"] {
             assert_eq!(
-                machine_type(&ty(refused), None, &held, &enums, &rust),
+                machine_type(&ty(refused), None, &held, &enums, &kotlin),
                 Err(crate::forge::value_type::map_unlowered(refused))
             );
         }
