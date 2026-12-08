@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "Child sessions"): the
+  channel of one camera, a document `static_invoke_channels.scxml` starts four
+  times at once by `src`, each start handed its camera's number in `camera`
+  (docs/adr/0098). Nothing but that number tells one running channel from
+  another, and each behaves by it:
+
+    * it tells its parent what it is by the number: `channel.lost` when a fault
+      takes it out of `streaming`, `channel.restored` when it is back, each
+      carrying `camera`;
+    * it gives up at the fault its number names: the channel of camera N takes N
+      faults and ends at the next, so camera 0 ends at its first fault, camera 1
+      at its second, and so on. `faults` counts the ones it took.
+
+  A channel that lost its camera does nothing until it is told to `recover`: it
+  is its parent that decides which channel recovers, one at a time, and `ready`
+  (the camera is back) is taken only by a channel that was told to. It is only
+  ever started by a parent, which every generation of it is told by the send to
+  `#_parent`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="streaming" datamodel="sce-static" name="static_channel">
+  <datamodel>
+    <data id="camera" sce:type="uint8" expr="0"/>
+    <data id="faults" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="streaming">
+    <transition event="fault" cond="faults === camera" target="retired"/>
+    <transition event="fault" target="lost">
+      <assign location="faults" expr="faults + 1"/>
+    </transition>
+  </state>
+  <state id="lost">
+    <onentry>
+      <send event="channel.lost" target="#_parent">
+        <param name="camera" expr="camera"/>
+      </send>
+    </onentry>
+    <transition event="recover" target="recovering"/>
+  </state>
+  <state id="recovering">
+    <transition event="ready" target="streaming">
+      <send event="channel.restored" target="#_parent">
+        <param name="camera" expr="camera"/>
+      </send>
+    </transition>
+  </state>
+  <final id="retired"/>
+</scxml>

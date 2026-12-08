@@ -3503,6 +3503,18 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         )
     endforeach()
 
+    # One document started four times at once: `static_invoke_channels` names
+    # `static_channel.scxml` by `src` under four ids and hands each start its camera's
+    # number. The staging carries the schemas of the three events that carry that number;
+    # the child is not staged here, since the generator finds it under the input root, the
+    # fixture directory, and plans its one generation from there. Used by the scenarios
+    # below, the second of which saves the tree and restores it between steps.
+    sce_generate_static_integration_c_test(static_invoke_channels
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_invoke_channels.scxml"
+        STAGE_ALSO schema_camera_link.scxml schema_channel_lost.scxml schema_channel_restored.scxml
+    )
+
     # A child's variable of `optional<T>` is handed the whole optional value its
     # `<param>` computes (docs/adr/0055, step 10); `static_invoke_optional` and its
     # children are used by the scenarios below.
@@ -3666,6 +3678,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_send_idlocation_SOURCES}
         ${INTEGRATION_C_TEST_static_timers_SOURCES}
         ${INTEGRATION_C_TEST_static_invoke_tree_SOURCES}
+        ${INTEGRATION_C_TEST_static_invoke_channels_SOURCES}
         ${INTEGRATION_C_TEST_static_history_SOURCES}
         ${INTEGRATION_C_TEST_static_host_call_SOURCES}
         ${INTEGRATION_C_TEST_static_host_duty_SOURCES}

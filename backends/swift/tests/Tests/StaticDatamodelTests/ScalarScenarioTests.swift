@@ -395,6 +395,19 @@ private func invokeTree() -> Machine {
     }
 }
 
+private func invokeChannels() -> Machine {
+    driveSaved({ StaticInvokeChannelsPolicy() }) { policy in
+        [
+            "mending": { integer(policy.mending) },
+            "mended": { integer(policy.mended) },
+            "queued": { integer(policy.queued) },
+            "grants": { integer(policy.grants) },
+            "mends": { integer(policy.mends) },
+            "retired": { integer(policy.retired) },
+        ]
+    }
+}
+
 private func sendIdLocation() -> Machine {
     let policy = StaticSendIdlocationPolicy()
     return drive(
@@ -1903,6 +1916,20 @@ private func recordBytes() -> Machine {
 // Swift restores a saved tree.
 @Test func aTreeOfSessionsAnswersAsItsSavedFormWouldWithoutTheRestores() {
     replay("static_invoke_tree", invokeTree())
+}
+
+// One document started four times at once by `src`, each start handed its camera's number: the machine
+// tells the four apart by the id it sends to, the number each sends back and the id each ends under, and
+// lets one recover at a time. A channel handed N ends at its (N+1)th fault, which only a child that holds
+// its own number and its own count does.
+@Test func fourChildrenOfOneDocumentAreToldApart() {
+    replay("static_invoke_channels", invokeChannels())
+}
+
+// The same story with the tree saved and restored between steps (docs/adr/0045): each of the four sessions
+// is resumed under its own invoke id where it stood, with the number it was handed and the faults it took.
+@Test func fourChildrenOfOneDocumentAreEachResumedWhereTheyStood() {
+    replay("static_invoke_channels_restored", invokeChannels())
 }
 
 // A payload that holds a union, read by testing its tag (docs/adr/0092). The step marked `restore` saves

@@ -1207,6 +1207,22 @@ def test_an_invoke_hands_its_child_its_values_once() -> None:
     replay("static_invoke_params")
 
 
+# One document started four times at once by `src`, each start handed its camera's
+# number: the machine tells the four apart by the id it sends to, the number each
+# sends back and the id each ends under, and lets one recover at a time. A channel
+# handed N ends at its (N+1)th fault, which only a child that holds its own number
+# and its own count does.
+def test_four_children_of_one_document_are_told_apart() -> None:
+    replay("static_invoke_channels")
+
+
+# The same story with the tree saved and restored between steps (docs/adr/0045):
+# each of the four sessions is resumed under its own invoke id where it stood, with
+# the number it was handed and the faults it took.
+def test_four_children_of_one_document_are_each_resumed_where_they_stood() -> None:
+    replay("static_invoke_channels_restored")
+
+
 # A string an `<invoke>` hands its child is held to the bound the child declared,
 # in bytes: a value past it is left out and raises `error.execution`, and the
 # child still starts.

@@ -1,0 +1,84 @@
+{
+  "machine": "static_invoke_channels",
+  "about": "The story of `static_invoke_channels`, with the machine saved, discarded and restored from the text before the steps marked `restore` (docs/adr/0045). The saved tree holds up to four sessions of one document, each under its own invoke id with the camera it was handed and the faults it took: restored, each carries on where it stood, so a channel that waited still waits, the one that was told to recover still takes `ready`, and the channel handed 1 still gives up at its second fault. A restore is meant to change nothing a scenario can see, so every expected value is the one `static_invoke_channels` states. Expected values are derived from the two documents, not observed from a backend.",
+  "steps": [
+    { "note": "four channels run and none has lost its camera",
+      "expect": { "state": "steady", "configuration": ["watching", "steady"], "variables": { "mending": 0, "mended": 0, "queued": 0, "grants": 0, "mends": 0, "retired": 0 } } },
+
+    { "note": "camera 2 loses its link: its channel alone is told, says so with its own number, and is told to recover",
+      "event": "camera.link", "data": { "camera": 2, "up": false },
+      "expect": { "state": "repairing", "configuration": ["watching", "repairing"], "variables": { "mending": 2, "mended": 0, "queued": 0, "grants": 1, "mends": 0, "retired": 0 } } },
+
+    { "note": "camera 1 loses its link while camera 2 recovers: it is kept waiting and told nothing",
+      "event": "camera.link", "data": { "camera": 1, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "queued": 1, "grants": 1, "mends": 0 } } },
+
+    { "note": "and camera 3: two wait, one recovers",
+      "event": "camera.link", "data": { "camera": 3, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "queued": 2, "grants": 1, "mends": 0 } } },
+
+    { "note": "restored with one channel recovering and two waiting: the waiting channel still drops news it was not asked for",
+      "restore": true,
+      "event": "camera.link", "data": { "camera": 1, "up": true },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "mended": 0, "queued": 2, "grants": 1, "mends": 0 } } },
+
+    { "note": "restored again: the channel told to recover before the save still takes `ready`, and the machine still knows who waits",
+      "restore": true,
+      "event": "camera.link", "data": { "camera": 2, "up": true },
+      "expect": { "state": "repairing", "variables": { "mending": 1, "mended": 2, "queued": 1, "grants": 2, "mends": 1 } } },
+
+    { "note": "camera 1 is back, now that its channel was told: camera 3 is the next",
+      "event": "camera.link", "data": { "camera": 1, "up": true },
+      "expect": { "state": "repairing", "variables": { "mending": 3, "mended": 1, "queued": 0, "grants": 3, "mends": 2 } } },
+
+    { "note": "camera 3 is back and none waits: no channel recovers",
+      "event": "camera.link", "data": { "camera": 3, "up": true },
+      "expect": { "state": "steady", "configuration": ["watching", "steady"], "variables": { "mending": 3, "mended": 3, "queued": 0, "grants": 3, "mends": 3, "retired": 0 } } },
+
+    { "note": "restored with all four running: the channel handed 0 still holds its number",
+      "restore": true,
+      "event": "camera.link", "data": { "camera": 0, "up": false },
+      "expect": { "state": "steady", "variables": { "grants": 3, "mends": 3, "retired": 1 } } },
+
+    { "note": "restored with one channel ended and three running: the channel handed 1 still holds the fault it took",
+      "restore": true,
+      "event": "camera.link", "data": { "camera": 1, "up": false },
+      "expect": { "state": "steady", "variables": { "grants": 3, "mends": 3, "retired": 3 } } },
+
+    { "note": "the channel handed 2 takes its second fault as it took its first",
+      "event": "camera.link", "data": { "camera": 2, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "queued": 0, "grants": 4, "mends": 3, "retired": 3 } } },
+
+    { "note": "restored with two channels ended and one recovering: `park` cancels the two that run",
+      "restore": true,
+      "event": "park",
+      "expect": { "state": "parked", "configuration": ["parked"], "variables": { "mending": 2, "mended": 3, "queued": 0, "grants": 4, "mends": 3, "retired": 3 } } },
+
+    { "note": "restored with no channel running: `unpark` starts four",
+      "restore": true,
+      "event": "unpark",
+      "expect": { "state": "steady", "configuration": ["watching", "steady"], "variables": { "mending": 2, "queued": 0, "grants": 4, "mends": 3, "retired": 0 } } },
+
+    { "note": "the new channel handed 0 gives up at its first fault, as the first one did",
+      "event": "camera.link", "data": { "camera": 0, "up": false },
+      "expect": { "state": "steady", "variables": { "grants": 4, "retired": 1 } } },
+
+    { "note": "restored after the second start: the new channel handed 1 holds no fault",
+      "restore": true,
+      "event": "camera.link", "data": { "camera": 1, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 1, "queued": 0, "grants": 5, "mends": 3, "retired": 1 } } },
+
+    { "note": "camera 2 waits behind it",
+      "event": "camera.link", "data": { "camera": 2, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 1, "queued": 1, "grants": 5, "mends": 3 } } },
+
+    { "note": "restored with a new channel recovering and another waiting",
+      "restore": true,
+      "event": "camera.link", "data": { "camera": 1, "up": true },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "mended": 1, "queued": 0, "grants": 6, "mends": 4 } } },
+
+    { "note": "camera 2 is back: every telling to recover was answered",
+      "event": "camera.link", "data": { "camera": 2, "up": true },
+      "expect": { "state": "steady", "configuration": ["watching", "steady"], "variables": { "mending": 2, "mended": 2, "queued": 0, "grants": 6, "mends": 5, "retired": 1 } } }
+  ]
+}

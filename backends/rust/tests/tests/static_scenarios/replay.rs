@@ -41,6 +41,7 @@ use tree::static_event_wildcard_sm::{StaticEventWildcardPersist, StaticEventWild
 use tree::static_foreach_sm::{StaticForeachPersist, StaticForeachPolicy};
 use tree::static_forge_calls_sm::{StaticForgeCallsPersist, StaticForgeCallsPolicy};
 use tree::static_history_sm::{StaticHistoryPersist, StaticHistoryPolicy};
+use tree::static_invoke_channels_sm::{StaticInvokeChannelsPersist, StaticInvokeChannelsPolicy};
 use tree::static_invoke_optional_sm::{StaticInvokeOptionalPersist, StaticInvokeOptionalPolicy};
 use tree::static_invoke_params_sm::{StaticInvokeParamsPersist, StaticInvokeParamsPolicy};
 use tree::static_invoke_sm::{StaticInvokePersist, StaticInvokePolicy};
@@ -1392,6 +1393,51 @@ fn static_invoke_tree_carries_on_across_a_restore() {
             }),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_tree.json"
+            ),
+        );
+    });
+}
+
+// One document started four times at once by `src`, each start handed its
+// camera's number: the machine tells the four apart by the id it sends to, the
+// number each sends back and the id each ends under, and lets one recover at a
+// time. A channel handed N ends at its (N+1)th fault, which only a child that
+// holds its own number and its own count does.
+#[test]
+fn static_invoke_channels_tells_four_children_of_one_document_apart() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticInvokeChannelsPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_channels.json"
+            ),
+        );
+    });
+}
+
+// The same story with the tree saved and restored between steps (docs/adr/0045):
+// each of the four sessions is resumed under its own invoke id where it stood,
+// with the number it was handed and the faults it took.
+#[test]
+fn static_invoke_channels_resumes_each_child_of_one_document_where_it_stood() {
+    on_a_stack_the_machine_fits(|| {
+        replay_with_hosts(
+            Box::new(Engine::new(StaticInvokeChannelsPolicy::new())),
+            |engine| engine.save_at(0).expect("saves"),
+            Hosts::none().restorer(|saved| {
+                Box::new(
+                    Engine::<StaticInvokeChannelsPolicy>::restore_with(
+                        StaticInvokeChannelsPolicy::new(),
+                        saved,
+                        SceClock::default(),
+                        0,
+                    )
+                    .expect("the saved tree restores"),
+                )
+            }),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_channels_restored.json"
             ),
         );
     });

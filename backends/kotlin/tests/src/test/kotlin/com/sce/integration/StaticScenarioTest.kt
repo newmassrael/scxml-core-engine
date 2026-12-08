@@ -55,6 +55,7 @@ import com.sce.integration.static_datamodel.static_host_call.StaticHostCallState
 import com.sce.integration.static_datamodel.static_host_duty.RecordingStaticHostDutyActions
 import com.sce.integration.static_datamodel.static_host_duty.StaticHostDutyStateMachine
 import com.sce.integration.static_datamodel.static_invoke.StaticInvokeStateMachine
+import com.sce.integration.static_datamodel.static_invoke_channels.StaticInvokeChannelsStateMachine
 import com.sce.integration.static_datamodel.static_invoke_optional.StaticInvokeOptionalStateMachine
 import com.sce.integration.static_datamodel.static_invoke_params.StaticInvokeParamsStateMachine
 import com.sce.integration.static_datamodel.static_invoke_tree.StaticInvokeTreeStateMachine
@@ -1124,6 +1125,54 @@ class StaticScenarioTest {
                 restore = { saved ->
                     val next = StaticInvokeTreeStateMachine()
                     next.clock = ManualClock(0)
+                    next.restore(com.sce.runtime.SavedState.fromJson(saved.toJson()))
+                    sm.cleanup()
+                    sm = next
+                },
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    // One document started four times at once by `src`, each start handed its
+    // camera's number: the machine tells the four apart by the id it sends to, the
+    // number each sends back and the id each ends under, and lets one recover at a
+    // time. A channel handed N ends at its (N+1)th fault, which only a child that
+    // holds its own number and its own count does.
+    @Test
+    fun staticInvokeChannelsTellsFourChildrenOfOneDocumentApart() {
+        val sm = StaticInvokeChannelsStateMachine()
+        sm.initialize()
+        try {
+            replay(
+                scenario("static_invoke_channels"),
+                send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
+                tick = { repeat(SETTLE_TICKS) { sm.tick() } },
+                save = { sm.save() },
+                ended = { sm.isInFinalState },
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    // The same story with the tree saved and restored between steps
+    // (docs/adr/0045): each of the four sessions is resumed under its own invoke id
+    // where it stood, with the number it was handed and the faults it took.
+    @Test
+    fun staticInvokeChannelsResumesEachChildOfOneDocumentWhereItStood() {
+        var sm = StaticInvokeChannelsStateMachine()
+        sm.initialize()
+        try {
+            replay(
+                scenario("static_invoke_channels_restored"),
+                send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
+                tick = { repeat(SETTLE_TICKS) { sm.tick() } },
+                save = { sm.save() },
+                ended = { sm.isInFinalState },
+                restore = { saved ->
+                    val next = StaticInvokeChannelsStateMachine()
                     next.restore(com.sce.runtime.SavedState.fromJson(saved.toJson()))
                     sm.cleanup()
                     sm = next

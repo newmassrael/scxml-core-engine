@@ -1,0 +1,76 @@
+{
+  "machine": "static_invoke_channels",
+  "about": "`watching` starts one document, `static_channel.scxml`, four times at once, as `cam0` to `cam3`, and hands each start the number of its camera. A host's `camera.link` names a camera and says whether its link is up; the machine tells that camera's channel alone (`fault` or `ready`, sent to `#_cam<n>`). A channel says `channel.lost` and `channel.restored` with the number it was handed, which is how the machine knows which of the four speaks, and it gives up at the fault its number names: the channel handed N ends at its (N+1)th, and `done.invoke.cam0` to `done.invoke.cam3` add 1, 2, 4 and 8 to `retired`. One channel recovers at a time: `mending` is the camera told to recover, `grants` counts the tellings, `queued` the channels that wait, `mends` the channels that came back and `mended` the last of them, by the number it sent. `park` leaves `watching` and cancels what runs; `unpark` starts four new channels. Expected values are derived from the two documents, not observed from a backend.",
+  "steps": [
+    { "note": "four channels run and none has lost its camera",
+      "expect": { "state": "steady", "configuration": ["watching", "steady"], "variables": { "mending": 0, "mended": 0, "queued": 0, "grants": 0, "mends": 0, "retired": 0 } } },
+
+    { "note": "camera 2 loses its link: its channel alone is told, says so with its own number, and is told to recover",
+      "event": "camera.link", "data": { "camera": 2, "up": false },
+      "expect": { "state": "repairing", "configuration": ["watching", "repairing"], "variables": { "mending": 2, "mended": 0, "queued": 0, "grants": 1, "mends": 0, "retired": 0 } } },
+
+    { "note": "camera 1 loses its link while camera 2 recovers: it is kept waiting and told nothing",
+      "event": "camera.link", "data": { "camera": 1, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "queued": 1, "grants": 1, "mends": 0 } } },
+
+    { "note": "and camera 3: two wait, one recovers",
+      "event": "camera.link", "data": { "camera": 3, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "queued": 2, "grants": 1, "mends": 0 } } },
+
+    { "note": "camera 1 has its link back, but its channel was not told to recover: it drops the news and nothing moves",
+      "event": "camera.link", "data": { "camera": 1, "up": true },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "mended": 0, "queued": 2, "grants": 1, "mends": 0 } } },
+
+    { "note": "camera 2 is back: its channel says so, and the lowest camera that waits, 1, is the next told to recover",
+      "event": "camera.link", "data": { "camera": 2, "up": true },
+      "expect": { "state": "repairing", "variables": { "mending": 1, "mended": 2, "queued": 1, "grants": 2, "mends": 1 } } },
+
+    { "note": "camera 1 is back, now that its channel was told: camera 3 is the next",
+      "event": "camera.link", "data": { "camera": 1, "up": true },
+      "expect": { "state": "repairing", "variables": { "mending": 3, "mended": 1, "queued": 0, "grants": 3, "mends": 2 } } },
+
+    { "note": "camera 3 is back and none waits: no channel recovers",
+      "event": "camera.link", "data": { "camera": 3, "up": true },
+      "expect": { "state": "steady", "configuration": ["watching", "steady"], "variables": { "mending": 3, "mended": 3, "queued": 0, "grants": 3, "mends": 3, "retired": 0 } } },
+
+    { "note": "the channel handed 0 gives up at its first fault: it ends, under its own id",
+      "event": "camera.link", "data": { "camera": 0, "up": false },
+      "expect": { "state": "steady", "variables": { "grants": 3, "mends": 3, "retired": 1 } } },
+
+    { "note": "the channel handed 1 took one fault and gives up at its second; the channels of 2 and 3 took one each and run on",
+      "event": "camera.link", "data": { "camera": 1, "up": false },
+      "expect": { "state": "steady", "variables": { "grants": 3, "mends": 3, "retired": 3 } } },
+
+    { "note": "the channel handed 2 takes its second fault as it took its first",
+      "event": "camera.link", "data": { "camera": 2, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "queued": 0, "grants": 4, "mends": 3, "retired": 3 } } },
+
+    { "note": "`park` leaves `watching`: the two channels still running are cancelled, one of them recovering",
+      "event": "park",
+      "expect": { "state": "parked", "configuration": ["parked"], "variables": { "mending": 2, "mended": 3, "queued": 0, "grants": 4, "mends": 3, "retired": 3 } } },
+
+    { "note": "`unpark` starts four channels again, and what `watching` counts of the old ones is put back",
+      "event": "unpark",
+      "expect": { "state": "steady", "configuration": ["watching", "steady"], "variables": { "mending": 2, "queued": 0, "grants": 4, "mends": 3, "retired": 0 } } },
+
+    { "note": "the new channel handed 0 gives up at its first fault, as the first one did",
+      "event": "camera.link", "data": { "camera": 0, "up": false },
+      "expect": { "state": "steady", "variables": { "grants": 4, "retired": 1 } } },
+
+    { "note": "the new channel handed 1 holds no fault of the one it replaces: this is its first, and it recovers",
+      "event": "camera.link", "data": { "camera": 1, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 1, "queued": 0, "grants": 5, "mends": 3, "retired": 1 } } },
+
+    { "note": "camera 2 waits behind it",
+      "event": "camera.link", "data": { "camera": 2, "up": false },
+      "expect": { "state": "repairing", "variables": { "mending": 1, "queued": 1, "grants": 5, "mends": 3 } } },
+
+    { "note": "camera 1 is back and camera 2 is told to recover",
+      "event": "camera.link", "data": { "camera": 1, "up": true },
+      "expect": { "state": "repairing", "variables": { "mending": 2, "mended": 1, "queued": 0, "grants": 6, "mends": 4 } } },
+
+    { "note": "camera 2 is back: every telling to recover was answered",
+      "event": "camera.link", "data": { "camera": 2, "up": true },
+      "expect": { "state": "steady", "configuration": ["watching", "steady"], "variables": { "mending": 2, "mended": 2, "queued": 0, "grants": 6, "mends": 5, "retired": 1 } } }
+  ]
+}
