@@ -13,7 +13,11 @@
 // under another, and a rebuild of the tombstones keeps every lookup right. A map whose host
 // lends its slots (docs/adr/0154), with and without an index, answers what the map that holds
 // its own arrays answers, takes no more than its limit, names each entry by a slot that a
-// remove or a clear makes stale, and retires a slot whose generation would wrap.
+// remove or a clear makes stale, and retires a slot whose generation would wrap. A map whose
+// type names the order it is walked in (docs/adr/0207) is walked in the order of its
+// comparison in every storage, keeps the sorted positions of its entries beside their links,
+// calls the comparison for a put of an absent key and for nothing else, and holds the same
+// entries as a map of the put order whatever the comparison answers.
 //
 // Each check names what it holds; the line that breaks it is the one in the header that
 // spells what the check names.
@@ -92,6 +96,39 @@ static void hat_start_maps(hat_t *value, sce_map_seed_t seed) {
 }
 
 SCE_MAP_HOLDING_DECLARE(hat_map, uint16_t, hat_t, 2u, sce_map_key_uint16, hat_start_maps)
+
+// docs/adr/0207, D2: the comparisons the ordered maps below name, each handed two keys as the
+// map holds them. Every call is counted, so a check can hold which operations call one.
+static unsigned before_calls = 0u;
+
+static bool uint8_ascending(const void *a, const void *b) {
+    ++before_calls;
+    return *(const uint8_t *)a < *(const uint8_t *)b;
+}
+
+static bool uint16_descending(const void *a, const void *b) {
+    ++before_calls;
+    return *(const uint16_t *)a > *(const uint16_t *)b;
+}
+
+static bool text_ascending(const void *a, const void *b) {
+    ++before_calls;
+    return strcmp(((const sce_static_string_8_t *)a)->data, ((const sce_static_string_8_t *)b)->data) < 0;
+}
+
+// No order: neither irreflexive nor transitive, and two keys may each be before the other.
+static bool uint16_unruly(const void *a, const void *b) {
+    ++before_calls;
+    return ((unsigned)*(const uint16_t *)a * 7u + (unsigned)*(const uint16_t *)b * 3u) % 5u < 3u;
+}
+
+SCE_MAP_ORDERED_DECLARE(sorted_small_map, uint8_t, uint8_t, 3u, sce_map_key_uint8, uint8_ascending)
+SCE_MAP_ORDERED_DECLARE(sorted_map, uint16_t, uint32_t, 12u, sce_map_key_uint16, uint16_descending)
+SCE_MAP_ORDERED_DECLARE(sorted_wide_map, uint16_t, uint32_t, 16u, sce_map_key_uint16, uint16_descending)
+SCE_MAP_ORDERED_DECLARE(unruly_map, uint16_t, uint32_t, 12u, sce_map_key_uint16, uint16_unruly)
+SCE_SET_ORDERED_DECLARE(sorted_tag_set, sce_static_string_8_t, 3u, sce_map_key_text, text_ascending)
+SCE_SET_ORDERED_DECLARE(sorted_peer_set, uint16_t, 4u, sce_map_key_uint16, uint16_descending)
+SCE_MAP_NESTED_ORDERED_DECLARE(sorted_peers_map, uint8_t, sorted_peer_set, 3u, sce_map_key_uint8, uint8_ascending)
 
 static int failures = 0;
 
@@ -1148,6 +1185,448 @@ static void a_map_of_records_that_hold_maps_starts_each_map_where_it_stands(void
     }
 }
 
+// The keys of a map of `uint16_t` keys in order, written into `keys`, which holds `most`:
+// how many the walk met.
+static size_t keys_walked(const void *map, uint16_t *keys, size_t most) {
+    size_t n = 0u;
+    for (uint32_t at = sce_map_first(map); at != SCE_MAP_NO_ENTRY; at = sce_map_next(map, at)) {
+        if (n < most) {
+            keys[n] = *(const uint16_t *)sce_map_key_at(map, at);
+        }
+        ++n;
+    }
+    return n;
+}
+
+// docs/adr/0207, D5: the sorted positions of an ordered map. Read from the first slot on, the
+// `prev` of the slots names the slot of each entry in the order the links walk, and no slot
+// past the entries. `slots` is the map's first slot, each of `slot_size` bytes.
+static bool positions_follow_the_walk(const void *map, const void *slots, size_t slot_size) {
+    uint32_t place = 0u;
+    for (uint32_t at = sce_map_first(map); at != SCE_MAP_NO_ENTRY; at = sce_map_next(map, at)) {
+        const void *slot = (const unsigned char *)slots + (size_t)place * slot_size;
+        if (((const sce_map_links_t *)slot)->prev != at) {
+            return false;
+        }
+        ++place;
+    }
+    return place == sce_map_count(map);
+}
+
+// docs/adr/0207, D1 and D4: a map whose type names its order is walked in it. Keys put out of
+// order are walked in order, a replaced key keeps its place, a full map answers `full`, is
+// as it was and calls no comparison, a removed key put again takes its place by its key and
+// not the last, and a cleared map orders the keys put after.
+static void an_ordered_map_is_walked_in_the_order_of_its_comparison(void) {
+    static sorted_small_map_t map;
+    static sorted_small_map_t before;
+    uint8_t keys[3];
+    uint8_t values[3];
+    sorted_small_map_start(&map, SEED);
+    expect(sorted_small_map_put(&map, 2u, 20u) == SCE_MAP_PUT_INSERTED, "2 is inserted");
+    expect(sorted_small_map_put(&map, 3u, 30u) == SCE_MAP_PUT_INSERTED, "3 is inserted");
+    expect(sorted_small_map_put(&map, 1u, 10u) == SCE_MAP_PUT_INSERTED, "1 is inserted");
+    expect(small_entries(&map, keys, values) == 3u && keys[0] == 1u && values[0] == 10u && keys[1] == 2u &&
+               values[1] == 20u && keys[2] == 3u && values[2] == 30u,
+           "keys put out of order are walked in the order of the comparison");
+    before_calls = 0u;
+    expect(sorted_small_map_put(&map, 2u, 21u) == SCE_MAP_PUT_REPLACED && before_calls == 0u,
+           "2 again is replaced, and no comparison is called");
+    expect(small_entries(&map, keys, values) == 3u && keys[0] == 1u && keys[1] == 2u && values[1] == 21u &&
+               keys[2] == 3u,
+           "a replaced key keeps its place");
+    memcpy(&before, &map, sizeof(map));
+    expect(sorted_small_map_put(&map, 0u, 5u) == SCE_MAP_PUT_FULL, "a fourth key is full");
+    expect(memcmp(&map, &before, sizeof(map)) == 0 && before_calls == 0u,
+           "a full ordered map is as it was and calls no comparison");
+    expect(sorted_small_map_remove(&map, 1u) == SCE_MAP_REMOVE_REMOVED && before_calls == 0u,
+           "1 is removed, and no comparison is called");
+    expect(sorted_small_map_remove(&map, 1u) == SCE_MAP_REMOVE_ABSENT, "1 again is absent");
+    expect(small_entries(&map, keys, values) == 2u && keys[0] == 2u && keys[1] == 3u, "the others keep their order");
+    expect(sorted_small_map_put(&map, 1u, 12u) == SCE_MAP_PUT_INSERTED && before_calls != 0u,
+           "1 is inserted again, by the comparison");
+    expect(small_entries(&map, keys, values) == 3u && keys[0] == 1u && values[0] == 12u && keys[1] == 2u &&
+               values[1] == 21u && keys[2] == 3u && values[2] == 30u,
+           "a removed key put again takes its place by its key, not the last");
+    expect(sce_map_holds(&map, SCE_MAP_KEY_UINT(3), sce_map_key_uint64) &&
+               !sce_map_holds(&map, SCE_MAP_KEY_UINT(0), sce_map_key_uint64),
+           "an ordered map finds a key as every map does");
+    expect(positions_follow_the_walk(&map, map.slots, sizeof(map.slots[0])), "the positions name the walk");
+    sce_map_clear(&map);
+    expect(sce_map_count(&map) == 0u && sce_map_first(&map) == SCE_MAP_NO_ENTRY, "a cleared ordered map is empty");
+    expect(sorted_small_map_put(&map, 5u, 50u) == SCE_MAP_PUT_INSERTED, "a cleared map takes 5");
+    expect(sorted_small_map_put(&map, 4u, 40u) == SCE_MAP_PUT_INSERTED, "and 4");
+    expect(small_entries(&map, keys, values) == 2u && keys[0] == 4u && values[0] == 40u && keys[1] == 5u &&
+               values[1] == 50u,
+           "a cleared map orders the keys put after");
+    // The order is kept beside the entries and in no member of its own.
+    expect(sizeof(sorted_small_map_t) == sizeof(small_map_t) &&
+               sizeof(sorted_small_map_lent_slot_t) == sizeof(small_map_lent_slot_t),
+           "an ordered map is as large as the map of the put order of its key, value and bound");
+}
+
+// docs/adr/0207, D4 and D5: the order survives any sequence of puts, removes and clears, in
+// every storage. Many operations run on an ordered map that holds its arrays, on a lent one
+// that keeps no index and on a lent one that keeps an index, and on a list kept sorted by the
+// comparison; after each every map holds the list's entries in the list's order, its
+// positions name its walk, and each key is found exactly where the list holds it. A put of
+// an absent key calls the comparison at most once for each halving of the entries held, and
+// at least once into a map that holds any; a replace, a full put, a remove, a clear, a walk
+// and a lookup call none.
+static void an_ordered_map_keeps_its_order_through_any_sequence_in_every_storage(void) {
+    enum { BOUND = 12, KEYS = 24, STEPS = 20000, FORMS = 3 };
+
+    static sorted_map_t owned;
+    static sorted_map_lent_t lent[2];
+    static sorted_map_lent_slot_t runs[2][BOUND];
+    static uint32_t cells[2u * BOUND];
+    void *maps[FORMS];
+    const void *slots[FORMS];
+    size_t slot_sizes[FORMS];
+    uint16_t model_keys[BOUND];
+    uint32_t model_values[BOUND];
+    size_t model_len = 0u;
+    uint64_t source = UINT64_C(0xd1b54a32d192ed03);
+    bool kept = true;
+    sorted_map_start(&owned, SEED);
+    expect(sorted_map_init_over(&lent[0], SEED, runs[0], BOUND, BOUND), "an ordered map lent no index is made");
+    expect(sorted_map_init_over_indexed(&lent[1], SEED, runs[1], BOUND, cells, 2u * BOUND, BOUND),
+           "an ordered map lent an index is made");
+    maps[0] = &owned;
+    slots[0] = owned.slots;
+    slot_sizes[0] = sizeof(owned.slots[0]);
+    for (size_t form = 1u; form < FORMS; ++form) {
+        maps[form] = &lent[form - 1u];
+        slots[form] = runs[form - 1u];
+        slot_sizes[form] = sizeof(runs[0][0]);
+    }
+    for (int step = 0; step < STEPS && kept; ++step) {
+        const uint64_t draw = xorshift(&source);
+        const uint16_t key = (uint16_t)(draw % KEYS);
+        const uint32_t value = (uint32_t)(draw >> 32);
+        const uint64_t op = (draw >> 8) % 16u;
+        size_t at = 0u;
+        while (at < model_len && model_keys[at] != key) {
+            ++at;
+        }
+        if (op <= 8u) {
+            sce_map_put_outcome_t expected;
+            // How many times a binary search over the entries held may call the comparison.
+            unsigned most = 0u;
+            if (at < model_len) {
+                model_values[at] = value;
+                expected = SCE_MAP_PUT_REPLACED;
+            } else if (model_len == BOUND) {
+                expected = SCE_MAP_PUT_FULL;
+            } else {
+                size_t place = 0u;
+                while (place < model_len && model_keys[place] > key) {
+                    ++place;
+                }
+                for (size_t i = model_len; i > place; --i) {
+                    model_keys[i] = model_keys[i - 1u];
+                    model_values[i] = model_values[i - 1u];
+                }
+                model_keys[place] = key;
+                model_values[place] = value;
+                for (size_t held = model_len; held != 0u; held /= 2u) {
+                    ++most;
+                }
+                ++model_len;
+                expected = SCE_MAP_PUT_INSERTED;
+            }
+            for (size_t form = 0u; form < FORMS; ++form) {
+                before_calls = 0u;
+                kept = kept && sce_map_put(maps[form], &key, sizeof(key), &value, sizeof(value)) == expected &&
+                       before_calls <= most && (before_calls == 0u) == (most == 0u);
+            }
+        } else if (op <= 14u) {
+            sce_map_remove_outcome_t expected = SCE_MAP_REMOVE_ABSENT;
+            if (at < model_len) {
+                for (size_t i = at + 1u; i < model_len; ++i) {
+                    model_keys[i - 1u] = model_keys[i];
+                    model_values[i - 1u] = model_values[i];
+                }
+                --model_len;
+                expected = SCE_MAP_REMOVE_REMOVED;
+            }
+            before_calls = 0u;
+            for (size_t form = 0u; form < FORMS; ++form) {
+                kept = kept && sce_map_remove(maps[form], &key, NULL) == expected;
+            }
+            kept = kept && before_calls == 0u;
+        } else {
+            model_len = 0u;
+            before_calls = 0u;
+            for (size_t form = 0u; form < FORMS; ++form) {
+                sce_map_clear(maps[form]);
+            }
+            kept = kept && before_calls == 0u;
+        }
+        before_calls = 0u;
+        for (size_t form = 0u; form < FORMS; ++form) {
+            size_t walked = 0u;
+            kept = kept && sce_map_count(maps[form]) == model_len;
+            for (uint32_t pos = sce_map_first(maps[form]); kept && pos != SCE_MAP_NO_ENTRY;
+                 pos = sce_map_next(maps[form], pos)) {
+                kept = walked < model_len && *(const uint16_t *)sce_map_key_at(maps[form], pos) == model_keys[walked] &&
+                       *(const uint32_t *)sce_map_value_at(maps[form], pos) == model_values[walked];
+                ++walked;
+            }
+            kept = kept && walked == model_len && positions_follow_the_walk(maps[form], slots[form], slot_sizes[form]);
+            for (uint16_t probe = 0u; kept && probe < KEYS; ++probe) {
+                size_t held = 0u;
+                while (held < model_len && model_keys[held] != probe) {
+                    ++held;
+                }
+                const sce_map_found_t found = sce_map_lookup(maps[form], &probe, NULL);
+                kept = found.found == (held < model_len) &&
+                       (!found.found || *(const uint32_t *)found.value == model_values[held]);
+            }
+        }
+        kept = kept && before_calls == 0u;
+        if (!kept) {
+            (void)fprintf(stderr, "FAIL: an ordered map and its sorted reference part at step %d\n", step);
+            failures++;
+        }
+    }
+}
+
+// docs/adr/0207, D3 and D5: a comparison that is no order can misplace an entry in the walk
+// and can do nothing else. The same operations run on a map whose comparison is no order and
+// on a map of the put order; after each the two answer the same outcome, hold the same
+// number of entries, find each key in both or in neither with the same value, and the walk of
+// the first meets each entry it holds once.
+static void a_comparison_that_is_no_order_loses_no_entry(void) {
+    enum { BOUND = 12, KEYS = 24, STEPS = 20000 };
+
+    static unruly_map_t unruly;
+    static order_map_t plain;
+    uint16_t walked[BOUND];
+    uint64_t source = UINT64_C(0x94d049bb133111eb);
+    bool kept = true;
+    unruly_map_start(&unruly, SEED);
+    order_map_start(&plain, SEED);
+    for (int step = 0; step < STEPS && kept; ++step) {
+        const uint64_t draw = xorshift(&source);
+        const uint16_t key = (uint16_t)(draw % KEYS);
+        const uint32_t value = (uint32_t)(draw >> 32);
+        const uint64_t op = (draw >> 8) % 16u;
+        if (op <= 8u) {
+            kept = unruly_map_put(&unruly, key, value) == order_map_put(&plain, key, value);
+        } else if (op <= 14u) {
+            kept = unruly_map_remove(&unruly, key) == order_map_remove(&plain, key);
+        } else {
+            sce_map_clear(&unruly);
+            sce_map_clear(&plain);
+        }
+        const size_t met = keys_walked(&unruly, walked, BOUND);
+        kept = kept && met == sce_map_count(&plain) && met == sce_map_count(&unruly) &&
+               positions_follow_the_walk(&unruly, unruly.slots, sizeof(unruly.slots[0]));
+        for (size_t i = 0u; kept && i < met; ++i) {
+            for (size_t j = i + 1u; kept && j < met; ++j) {
+                kept = walked[i] != walked[j];
+            }
+        }
+        for (uint16_t probe = 0u; kept && probe < KEYS; ++probe) {
+            const sce_map_found_t want = sce_map_lookup(&plain, &probe, NULL);
+            const sce_map_found_t got = sce_map_lookup(&unruly, &probe, NULL);
+            kept = want.found == got.found &&
+                   (!got.found || *(const uint32_t *)got.value == *(const uint32_t *)want.value);
+        }
+        if (!kept) {
+            (void)fprintf(stderr, "FAIL: a map of no order and a map of the put order part at step %d\n", step);
+            failures++;
+        }
+    }
+}
+
+// docs/adr/0207, D1: a set whose type names its order is walked in it, a text key ordered as
+// the set holds it, whatever the bound of the buffer it was put from, and a host's view begins
+// at the first key of the order.
+static void an_ordered_set_is_walked_in_the_order_of_its_comparison(void) {
+    static sorted_tag_set_t tags;
+    const sce_static_string_4_t cyan = word4("cyan");
+    const char *walked[3];
+    size_t n = 0u;
+    sorted_tag_set_start(&tags, SEED);
+    expect(sorted_tag_set_put(&tags, word8("red")) == SCE_MAP_PUT_INSERTED, "red is inserted");
+    expect(sorted_tag_set_put(&tags, word8("blue")) == SCE_MAP_PUT_INSERTED, "blue is inserted");
+    expect(sorted_tag_set_put(&tags, word8("red")) == SCE_MAP_PUT_REPLACED, "red again is replaced");
+    expect(sce_map_put(&tags, &cyan, sizeof(cyan), NULL, 0u) == SCE_MAP_PUT_INSERTED,
+           "cyan is inserted from a buffer of a smaller bound");
+    expect(sorted_tag_set_put(&tags, word8("pink")) == SCE_MAP_PUT_FULL, "pink is full");
+    for (uint32_t at = sce_map_first(&tags); at != SCE_MAP_NO_ENTRY && n < 3u; at = sce_map_next(&tags, at)) {
+        walked[n++] = ((const sce_static_string_8_t *)sce_map_key_at(&tags, at))->data;
+    }
+    expect(n == 3u && strcmp(walked[0], "blue") == 0 && strcmp(walked[1], "cyan") == 0 && strcmp(walked[2], "red") == 0,
+           "the set walks blue, cyan, red");
+    expect(sorted_tag_set_remove(&tags, word8("cyan")) == SCE_MAP_REMOVE_REMOVED, "cyan is removed");
+    expect(sorted_tag_set_put(&tags, word8("pink")) == SCE_MAP_PUT_INSERTED, "pink is inserted");
+    n = 0u;
+    for (uint32_t at = sce_map_first(&tags); at != SCE_MAP_NO_ENTRY && n < 3u; at = sce_map_next(&tags, at)) {
+        walked[n++] = ((const sce_static_string_8_t *)sce_map_key_at(&tags, at))->data;
+    }
+    expect(n == 3u && strcmp(walked[0], "blue") == 0 && strcmp(walked[1], "pink") == 0 && strcmp(walked[2], "red") == 0,
+           "the set walks blue, pink, red");
+    const sorted_tag_set_view_t view = sorted_tag_set_view(&tags);
+    expect(view.len == 3u && view.first != SCE_MAP_NO_ENTRY &&
+               strcmp(view.entries[view.first - 1u].key.data, "blue") == 0,
+           "the view begins at the first key of the order");
+}
+
+// docs/adr/0207, D1 and D4: a map taken whole into a place of its own order, and a copy for a
+// walk, keep the order and call no comparison; the place then takes a key at its place by the
+// comparison. Held of a place of a larger bound, of a lent map taken into a map that holds its
+// arrays and back, and of the copy of each.
+static void an_ordered_map_taken_whole_keeps_its_order_and_calls_no_comparison(void) {
+    static sorted_map_t map;
+    static sorted_map_t walked;
+    static sorted_wide_map_t wide;
+    static sorted_map_lent_t lent;
+    static sorted_map_lent_slot_t runs[12];
+    uint16_t keys[16];
+    sorted_map_start(&map, SEED);
+    sorted_wide_map_start(&wide, OTHER_SEED);
+    expect(sorted_map_init_over(&lent, OTHER_SEED, runs, 12u, 12u), "an ordered map lent twelve slots is made");
+    expect(sorted_map_put(&map, 3u, 30u) == SCE_MAP_PUT_INSERTED &&
+               sorted_map_put(&map, 9u, 90u) == SCE_MAP_PUT_INSERTED &&
+               sorted_map_put(&map, 5u, 50u) == SCE_MAP_PUT_INSERTED,
+           "3, 9 and 5 are inserted");
+    expect(sorted_wide_map_put(&wide, 100u, 1u) == SCE_MAP_PUT_INSERTED, "the place holds an entry before");
+    before_calls = 0u;
+    sce_map_assign(&wide, &map);
+    expect(before_calls == 0u, "a map taken whole calls no comparison");
+    expect(keys_walked(&wide, keys, 16u) == 3u && keys[0] == 9u && keys[1] == 5u && keys[2] == 3u,
+           "the place walks 9, 5, 3");
+    expect(positions_follow_the_walk(&wide, wide.slots, sizeof(wide.slots[0])), "the place's positions name its walk");
+    expect(sorted_wide_map_put(&wide, 7u, 70u) == SCE_MAP_PUT_INSERTED && before_calls != 0u,
+           "the place takes 7 by the comparison");
+    expect(keys_walked(&wide, keys, 16u) == 4u && keys[0] == 9u && keys[1] == 7u && keys[2] == 5u && keys[3] == 3u,
+           "the place walks 9, 7, 5, 3");
+    // A copy for a walk holds the map as it was.
+    before_calls = 0u;
+    sce_map_copy_for_walk(&walked, &map);
+    expect(sorted_map_remove(&map, 9u) == SCE_MAP_REMOVE_REMOVED, "9 is removed from the map");
+    expect(before_calls == 0u && keys_walked(&walked, keys, 16u) == 3u && keys[0] == 9u && keys[1] == 5u &&
+               keys[2] == 3u,
+           "the copy walks 9, 5, 3 and calls no comparison");
+    // Into a lent map and back, and the copy of the lent map.
+    sce_map_assign(&lent, &map);
+    expect(before_calls == 0u && keys_walked(&lent, keys, 16u) == 2u && keys[0] == 5u && keys[1] == 3u,
+           "an ordered map assigned into a lent one is held there in its order");
+    expect(sorted_map_lent_put(&lent, 4u, 40u) == SCE_MAP_PUT_INSERTED &&
+               sorted_map_lent_put(&lent, 8u, 80u) == SCE_MAP_PUT_INSERTED,
+           "the lent map takes 4 and 8");
+    expect(keys_walked(&lent, keys, 16u) == 4u && keys[0] == 8u && keys[1] == 5u && keys[2] == 4u && keys[3] == 3u &&
+               positions_follow_the_walk(&lent, runs, sizeof(runs[0])),
+           "the lent map walks 8, 5, 4, 3");
+    before_calls = 0u;
+    sce_map_copy_for_walk(&walked, &lent);
+    expect(sorted_map_lent_remove(&lent, 5u) == SCE_MAP_REMOVE_REMOVED, "5 is removed from the lent map");
+    expect(walked.core.layout == sorted_map_layout() && keys_walked(&walked, keys, 16u) == 4u && keys[0] == 8u &&
+               keys[1] == 5u && keys[2] == 4u && keys[3] == 3u,
+           "the copy of the lent map walks 8, 5, 4, 3 in a map that holds its arrays");
+    sce_map_assign(&map, &lent);
+    expect(before_calls == 0u && keys_walked(&map, keys, 16u) == 3u && keys[0] == 8u && keys[1] == 4u &&
+               keys[2] == 3u && positions_follow_the_walk(&map, map.slots, sizeof(map.slots[0])),
+           "a lent ordered map assigned into a map that holds its arrays keeps its order");
+}
+
+// docs/adr/0207, D1: the order of a map of sets is its own, and the order of each set is the
+// set's. A map of ordered sets is walked in its order whatever the order its keys were put
+// in, each set in its own; taken whole it keeps both and calls no comparison, and the place
+// then takes a key and a member at their places.
+static void an_ordered_map_of_ordered_sets_keeps_each_order(void) {
+    static sorted_peers_map_t peers;
+    static sorted_peers_map_t copy;
+    sce_map_put_outcome_t outcome = SCE_MAP_PUT_FULL;
+    uint16_t members[4];
+    sorted_peers_map_start(&peers, SEED);
+    sorted_peers_map_start(&copy, OTHER_SEED);
+    sorted_peer_set_t *two = sorted_peers_map_put_entry(&peers, 2u, &outcome);
+    expect(two != NULL && outcome == SCE_MAP_PUT_INSERTED, "the set at 2 is inserted");
+    sorted_peer_set_t *one = sorted_peers_map_put_entry(&peers, 1u, &outcome);
+    expect(one != NULL && outcome == SCE_MAP_PUT_INSERTED, "the set at 1 is inserted");
+    if (one == NULL || two == NULL) {
+        return;
+    }
+    expect(sorted_peer_set_put(two, 10u) == SCE_MAP_PUT_INSERTED &&
+               sorted_peer_set_put(two, 30u) == SCE_MAP_PUT_INSERTED &&
+               sorted_peer_set_put(two, 20u) == SCE_MAP_PUT_INSERTED &&
+               sorted_peer_set_put(one, 5u) == SCE_MAP_PUT_INSERTED,
+           "the members are put in place");
+    uint32_t at = sce_map_first(&peers);
+    expect(at != SCE_MAP_NO_ENTRY && *(const uint8_t *)sce_map_key_at(&peers, at) == 1u &&
+               *(const uint8_t *)sce_map_key_at(&peers, sce_map_next(&peers, at)) == 2u,
+           "the map walks 1, 2");
+    before_calls = 0u;
+    sorted_peers_map_assign(&copy, &peers);
+    expect(before_calls == 0u, "a map of sets taken whole calls no comparison");
+    at = sce_map_first(&copy);
+    expect(sce_map_count(&copy) == 2u && at != SCE_MAP_NO_ENTRY && *(const uint8_t *)sce_map_key_at(&copy, at) == 1u,
+           "the copy walks from 1");
+    const sce_map_found_t found = sce_map_lookup(&copy, SCE_MAP_KEY_UINT(2), sce_map_key_uint64);
+    expect(found.found && keys_walked(found.value, members, 4u) == 3u && members[0] == 30u && members[1] == 20u &&
+               members[2] == 10u,
+           "the copy's set at 2 walks 30, 20, 10");
+    expect(found.found &&
+               same_seed(((const sorted_peer_set_t *)found.value)->core.seed, sce_map_seed_of_inner(OTHER_SEED)),
+           "the copy's set is seeded from the copy");
+    expect(sorted_peers_map_put_entry(&copy, 0u, &outcome) != NULL && outcome == SCE_MAP_PUT_INSERTED,
+           "the copy takes the key 0");
+    at = sce_map_first(&copy);
+    expect(sce_map_count(&copy) == 3u && at != SCE_MAP_NO_ENTRY && *(const uint8_t *)sce_map_key_at(&copy, at) == 0u &&
+               positions_follow_the_walk(&copy, copy.slots, sizeof(copy.slots[0])),
+           "the copy walks from 0");
+    sorted_peer_set_t *again = sorted_peers_map_value_mut(&copy, SCE_MAP_KEY_UINT(2), sce_map_key_uint64);
+    expect(again != NULL && sorted_peer_set_put(again, 25u) == SCE_MAP_PUT_INSERTED &&
+               keys_walked(again, members, 4u) == 4u && members[0] == 30u && members[1] == 25u && members[2] == 20u &&
+               members[3] == 10u,
+           "the copy's set takes 25 at its place");
+}
+
+// docs/adr/0207, D5 with docs/adr/0154, D2: a lent ordered map keeps its positions through a
+// slot retired and a slot taken again. The positions stand in the slots by number, whatever
+// each slot holds, so a retired slot keeps a position and a slot taken from the free list
+// keeps the one it stood at.
+static void a_lent_ordered_map_keeps_its_positions_past_a_retired_slot(void) {
+    static sorted_small_map_lent_t map;
+    static sorted_small_map_lent_slot_t runs[3];
+    static uint32_t cells[6];
+    uint8_t keys[3];
+    uint8_t values[3];
+    for (int indexed = 0; indexed < 2; ++indexed) {
+        const bool made = indexed != 0 ? sorted_small_map_init_over_indexed(&map, SEED, runs, 3u, cells, 6u, 3u)
+                                       : sorted_small_map_init_over(&map, SEED, runs, 3u, 3u);
+        expect(made, "an ordered map lent three slots is made");
+        expect(sorted_small_map_lent_put(&map, 2u, 20u) == SCE_MAP_PUT_INSERTED, "2 is held in slot 0");
+        expect(sorted_small_map_lent_put(&map, 1u, 10u) == SCE_MAP_PUT_INSERTED, "1 is held in slot 1");
+        runs[0].generation = SCE_SLOT_GENERATION_RETIRED - 1u;
+        expect(sorted_small_map_lent_remove(&map, 2u) == SCE_MAP_REMOVE_REMOVED &&
+                   runs[0].generation == SCE_SLOT_GENERATION_RETIRED,
+               "2 is removed and its slot retired");
+        expect(sorted_small_map_lent_put(&map, 3u, 30u) == SCE_MAP_PUT_INSERTED, "3 takes slot 2");
+        expect(sorted_small_map_lent_put(&map, 0u, 5u) == SCE_MAP_PUT_FULL, "a map with a retired slot is full");
+        expect(small_entries(&map, keys, values) == 2u && keys[0] == 1u && keys[1] == 3u &&
+                   positions_follow_the_walk(&map, runs, sizeof(runs[0])),
+               "the map walks 1, 3 past the retired slot");
+        expect(sorted_small_map_lent_remove(&map, 1u) == SCE_MAP_REMOVE_REMOVED, "1 is removed");
+        expect(sorted_small_map_lent_put(&map, 2u, 21u) == SCE_MAP_PUT_INSERTED, "2 takes the slot 1 gave back");
+        expect(small_entries(&map, keys, values) == 2u && keys[0] == 2u && values[0] == 21u && keys[1] == 3u &&
+                   positions_follow_the_walk(&map, runs, sizeof(runs[0])),
+               "the map walks 2, 3");
+        sce_map_clear(&map);
+        expect(sorted_small_map_lent_put(&map, 9u, 90u) == SCE_MAP_PUT_INSERTED &&
+                   sorted_small_map_lent_put(&map, 8u, 80u) == SCE_MAP_PUT_INSERTED,
+               "a cleared map takes 9 and 8");
+        expect(sorted_small_map_lent_put(&map, 7u, 70u) == SCE_MAP_PUT_FULL, "the retired slot stays taken");
+        expect(small_entries(&map, keys, values) == 2u && keys[0] == 8u && keys[1] == 9u &&
+                   positions_follow_the_walk(&map, runs, sizeof(runs[0])),
+               "the map walks 8, 9");
+    }
+}
+
 int main(void) {
     siphash_meets_the_reference_vectors();
     keys_are_equal_by_their_canonical_bytes();
@@ -1173,6 +1652,13 @@ int main(void) {
     a_copy_for_a_walk_of_a_lent_map_holds_it_as_it_was();
     a_lent_set_and_a_lent_map_of_maps_are_written_as_owned_ones_are();
     a_map_of_records_that_hold_maps_starts_each_map_where_it_stands();
+    an_ordered_map_is_walked_in_the_order_of_its_comparison();
+    an_ordered_map_keeps_its_order_through_any_sequence_in_every_storage();
+    a_comparison_that_is_no_order_loses_no_entry();
+    an_ordered_set_is_walked_in_the_order_of_its_comparison();
+    an_ordered_map_taken_whole_keeps_its_order_and_calls_no_comparison();
+    an_ordered_map_of_ordered_sets_keeps_each_order();
+    a_lent_ordered_map_keeps_its_positions_past_a_retired_slot();
     if (failures != 0) {
         (void)fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

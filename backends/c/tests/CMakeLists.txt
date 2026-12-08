@@ -6493,7 +6493,9 @@ set_tests_properties(c11_unit_forge_optional PROPERTIES
 # a remove that moves no entry, a full map that answers `full` unchanged, keys
 # chosen to collide under one seed spread under another, and a map of maps or of
 # sets (D12) written in place, its inner maps and its absent value started under
-# seeds drawn per depth. Header-only code.
+# seeds drawn per depth; and a map whose type names its order (docs/adr/0207)
+# walked in the order of its comparison in every storage, the comparison called
+# by a put of an absent key alone. Header-only code.
 add_executable(sce_c_forge_map_unit_test unit/forge_map_test.c)
 target_link_libraries(sce_c_forge_map_unit_test PRIVATE sce_c_runtime)
 target_include_directories(sce_c_forge_map_unit_test PRIVATE

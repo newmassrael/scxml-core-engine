@@ -67,6 +67,22 @@
  * The functions a map of other values is put, started and assigned through are not those
  * of a map of maps, so a map of other values compiles none of it.
  *
+ * A map's type may name the order it is walked in (docs/adr/0207, D1): a comparison of
+ * two of its keys (`sce_map_before_fn`), which `SCE_MAP_ORDERED_DECLARE`,
+ * `SCE_MAP_NESTED_ORDERED_DECLARE` and `SCE_SET_ORDERED_DECLARE` take. Such a map holds its
+ * entries and finds a key as every map does, so which entries it holds never depends on the
+ * comparison, and it keeps the sorted positions of D5 where a map of the put order keeps
+ * its links to the entry before: read by position, from the first slot on, the `prev` of
+ * the slots is the slot of each entry in the order, and `next` stays the link to the entry
+ * after, so a walk, a host's view and every storage are as they were and the map is of the
+ * size of a map of the put order. A put of an absent key finds its place by a binary search
+ * under the comparison and moves the positions after it up by one; a remove finds its
+ * slot's position by a scan that compares slot numbers and moves the positions after it down
+ * by one; nothing else calls the comparison (D4). The comparison is a strict total order
+ * whose ties are the key's equality (D3), which the map relies on for the order of its walk
+ * and for nothing else: one that is no order can misplace an entry in the walk, and can
+ * neither lose an entry, nor hold a key twice, nor pass the bound.
+ *
  * A machine without an entropy source takes the seed from its host. A host with no
  * entropy hands a fixed seed, and a map of such a machine can then be flooded by a
  * peer that knows the seed: a deployment that faces peers it does not trust hands a
@@ -509,7 +525,10 @@ typedef enum {
 
 /* The first member of each slot: the hash of its key, which a rebuild of the index reads
  * instead of hashing again, and its neighbours, in the map's order for a slot in use and
- * on the free list (`next` alone) for one that is not. */
+ * on the free list (`next` alone) for one that is not. In a map whose type names its order
+ * (docs/adr/0207, D5) `prev` is no link of the slot's own: the `prev` of the slot numbered
+ * `p + 1` is the slot of the entry at the position `p` of the order, for each `p` below the
+ * count of the entries, and no slot past them. */
 typedef struct {
     uint64_t hash;
     uint32_t prev;
@@ -532,8 +551,16 @@ typedef enum { SCE_MAP_OWNED = 0, SCE_MAP_LENT = 1, SCE_MAP_LENT_INDEXED = 2 } s
  * each slot keeps its generation (docs/adr/0154, D1 and D2), the index and slot offsets
  * then unused; both offsets 0 for a map that holds its own arrays. `owned` answers the
  * layout of the map of the same key, value and bound that holds its own arrays, what a
- * lent map is copied into for a walk (D3): the layout itself for such a map. */
+ * lent map is copied into for a walk (D3): the layout itself for such a map. `before` is
+ * the comparison the map's type names its order by (docs/adr/0207, D1), NULL for a map
+ * walked in the order its keys were first put. */
 typedef struct sce_map_layout sce_map_layout_t;
+
+/* Whether the key at `a` is walked before the key at `b` (docs/adr/0207, D2), each a key as
+ * the map holds it, in a slot: the comparison a map's type names its order by, a strict
+ * total order whose ties are the key's equality (D3). A put of an absent key calls it, once
+ * for each halving of the entries held, and nothing else does (D4). */
+typedef bool (*sce_map_before_fn)(const void *a, const void *b);
 
 struct sce_map_layout {
     uint32_t capacity;
@@ -550,6 +577,7 @@ struct sce_map_layout {
     size_t runs_offset;
     size_t generation_offset;
     const sce_map_layout_t *(*owned)(void);
+    sce_map_before_fn before;
 };
 
 /* The runs a host lent a map (docs/adr/0154, D1), which a lent map holds beside its core:
@@ -920,15 +948,102 @@ static inline const void *sce_map_lookup_found(sce_map_found_t found) {
  * held in the type the algorithm names, docs/adr/0108, D6 items 1 and 4). C code only. */
 #define SCE_MAP_VALUE_AS(V, found) (*(const V *)(found))
 
+/* The position `key`, a key as `map` holds it and one it does not hold yet in its order,
+ * takes in the order the map's type names (docs/adr/0207, D5): the first position whose key
+ * `key` is before, and the end where it is before none, found by halving the positions, one
+ * call of the comparison for each probe. The answer is a position of the order or its end
+ * whatever the comparison answers. */
+static inline uint32_t sce_map_place_of_(const void *map, const void *key) {
+    const sce_map_core_t *core = sce_map_core_(map);
+    uint32_t low = 0u;
+    uint32_t high = core->live;
+    while (low < high) {
+        const uint32_t middle = low + (high - low) / 2u;
+        const uint32_t held = sce_map_links_of_(map, middle + 1u)->prev;
+        if (core->layout->before(key, sce_map_slot_of_(map, held) + core->layout->key_offset)) {
+            high = middle;
+        } else {
+            low = middle + 1u;
+        }
+    }
+    return low;
+}
+
+/* Link the slot `at`, just taken, at the position `place` of the order of a map whose type
+ * names its order, which holds its `live` entries before it (docs/adr/0207, D5): the
+ * positions from `place` on move up by one, the position takes the slot, and the slot is
+ * linked between the entries that now stand before and after it. `place` is at most the
+ * count of the entries, and the map has taken more slots than that, the one at `at` among
+ * them. */
+static inline void sce_map_place_(void *map, uint32_t at, uint32_t place) {
+    sce_map_core_t *core = (sce_map_core_t *)map;
+    const uint32_t live = core->live;
+    const uint32_t prior = place == 0u ? SCE_MAP_NO_ENTRY : sce_map_links_(map, place)->prev;
+    const uint32_t after = place >= live ? SCE_MAP_NO_ENTRY : sce_map_links_(map, place + 1u)->prev;
+    for (uint32_t position = live; position > place; --position) {
+        sce_map_links_(map, position + 1u)->prev = sce_map_links_(map, position)->prev;
+    }
+    sce_map_links_(map, place + 1u)->prev = at;
+    sce_map_links_(map, at)->next = after;
+    if (prior == SCE_MAP_NO_ENTRY) {
+        core->head = at;
+    } else {
+        sce_map_links_(map, prior)->next = at;
+    }
+    if (after == SCE_MAP_NO_ENTRY) {
+        core->tail = at;
+    }
+}
+
+/* Take the slot `at` out of the order of a map whose type names its order, which holds its
+ * `live` entries with it (docs/adr/0207, D5): its position is found by a scan of the
+ * positions for its number, which compares integers and calls no comparison, the positions
+ * after it move down by one, and the entries that stood before and after it are linked to
+ * each other. */
+static inline void sce_map_unplace_(void *map, uint32_t at) {
+    sce_map_core_t *core = (sce_map_core_t *)map;
+    const uint32_t live = core->live;
+    const uint32_t after = sce_map_links_(map, at)->next;
+    uint32_t place = 0u;
+    uint32_t prior;
+    while (place < live && sce_map_links_(map, place + 1u)->prev != at) {
+        ++place;
+    }
+    /* Every entry the map holds stands at one position, which the put that inserted it gave
+     * it. */
+    if (place >= live) {
+        return;
+    }
+    prior = place == 0u ? SCE_MAP_NO_ENTRY : sce_map_links_(map, place)->prev;
+    for (uint32_t position = place; position + 1u < live; ++position) {
+        sce_map_links_(map, position + 1u)->prev = sce_map_links_(map, position + 2u)->prev;
+    }
+    sce_map_links_(map, live)->prev = SCE_MAP_NO_ENTRY;
+    if (prior == SCE_MAP_NO_ENTRY) {
+        core->head = after;
+    } else {
+        sce_map_links_(map, prior)->next = after;
+    }
+    if (after == SCE_MAP_NO_ENTRY) {
+        core->tail = prior;
+    }
+}
+
 /* The position of the slot of the key at `key`, of `key_size` bytes, and in `outcome` what
  * a put of it does: a key that is present keeps its slot and its place, and one that is
- * absent takes a slot linked last, its key written and its value as the slot held it, while
- * the map holds fewer than its limit. Into a full map an absent key is not put, the map is
- * as it was, and the position is `SCE_MAP_NO_ENTRY`. A key smaller than the map's own is a
- * text buffer of a smaller bound, which the map's buffer holds with its rest zero. A lent
- * map's slot taken for the first time starts at generation 0, whatever an earlier map left
- * in it, and one taken from the free list keeps the generation its free moved it to. */
-static inline uint32_t sce_map_enter_(void *map, const void *key, size_t key_size, sce_map_put_outcome_t *outcome) {
+ * absent takes a slot, its key written and its value as the slot held it, while the map
+ * holds fewer than its limit: linked last in a map of the put order, and in a map whose
+ * type names its order at the place a binary search under its comparison finds
+ * (`sce_map_place_of_`, docs/adr/0207, D5), or last without a call of the comparison
+ * where `last` says the key stands after every key the map holds (`sce_map_assign`). Into
+ * a full map an absent key is not put, the map is as it was, no comparison is called, and
+ * the position is `SCE_MAP_NO_ENTRY`. A key smaller than the map's own is a text buffer of a
+ * smaller bound, which the map's buffer holds with its rest zero, and it is as the map
+ * holds it that the comparison is handed it. A lent map's slot taken for the first time
+ * starts at generation 0, whatever an earlier map left in it, and one taken from the free
+ * list keeps the generation its free moved it to. */
+static inline uint32_t sce_map_enter_(void *map, const void *key, size_t key_size, bool last,
+                                      sce_map_put_outcome_t *outcome) {
     sce_map_core_t *core = (sce_map_core_t *)map;
     const sce_map_layout_t *layout = core->layout;
     const uint32_t limit = sce_map_limit(map);
@@ -950,12 +1065,16 @@ static inline uint32_t sce_map_enter_(void *map, const void *key, size_t key_siz
         *outcome = SCE_MAP_PUT_FULL;
         return SCE_MAP_NO_ENTRY;
     }
+    /* A slot taken from the free list keeps its `prev`, which in a map whose type names its
+     * order is a position of that order and no link of the slot's own; one taken for the
+     * first time stands past every position the map holds. */
     if (core->free != SCE_MAP_NO_ENTRY) {
         at = core->free;
         core->free = sce_map_links_(map, at)->next;
     } else {
         core->taken += 1u;
         at = core->taken;
+        sce_map_links_(map, at)->prev = SCE_MAP_NO_ENTRY;
         if (layout->storage != SCE_MAP_OWNED) {
             *sce_map_generation_(map, at) = 0u;
         }
@@ -963,17 +1082,21 @@ static inline uint32_t sce_map_enter_(void *map, const void *key, size_t key_siz
     slot = sce_map_slot_(map, at);
     links = (sce_map_links_t *)slot;
     links->hash = hash;
-    links->prev = core->tail;
     links->next = SCE_MAP_NO_ENTRY;
     links->used = true;
     memset(slot + layout->key_offset, 0, layout->key_size);
     memcpy(slot + layout->key_offset, key, key_size);
-    if (core->tail == SCE_MAP_NO_ENTRY) {
-        core->head = at;
+    if (layout->before != NULL) {
+        sce_map_place_(map, at, last ? core->live : sce_map_place_of_(map, slot + layout->key_offset));
     } else {
-        sce_map_links_(map, core->tail)->next = at;
+        links->prev = core->tail;
+        if (core->tail == SCE_MAP_NO_ENTRY) {
+            core->head = at;
+        } else {
+            sce_map_links_(map, core->tail)->next = at;
+        }
+        core->tail = at;
     }
-    core->tail = at;
     if (layout->storage != SCE_MAP_LENT) {
         if (held_at[probe.cell] == SCE_MAP_CELL_TOMBSTONE) {
             core->tombstones -= 1u;
@@ -986,23 +1109,18 @@ static inline uint32_t sce_map_enter_(void *map, const void *key, size_t key_siz
 }
 
 /* The slot `sce_map_enter_` answers the position of, or NULL for none. */
-static inline unsigned char *sce_map_entry_(void *map, const void *key, size_t key_size,
+static inline unsigned char *sce_map_entry_(void *map, const void *key, size_t key_size, bool last,
                                             sce_map_put_outcome_t *outcome) {
-    const uint32_t at = sce_map_enter_(map, key, key_size, outcome);
+    const uint32_t at = sce_map_enter_(map, key, key_size, last, outcome);
     return at == SCE_MAP_NO_ENTRY ? NULL : sce_map_slot_(map, at);
 }
 
-/* Put the key at `key`, of `key_size` bytes, with the zero value, and answer where that
- * value is held, for the caller to write it there (docs/adr/0108, D12 items 2 and 4): a key
- * that is present keeps its place and its value is made zero, and one that is absent goes
- * last while the map holds fewer than its bound. Into a full map an absent key is not put,
- * the map is as it was, and the answer is NULL. `outcome`, which is not NULL, takes what
- * the put did, as `sce_map_put` answers it. No value passes through the caller's frame, so
- * a value of any bound is put where the map holds it. A value that is a map or a set is
- * started by the `prefix##_put_entry` `SCE_MAP_NESTED_DECLARE` declares, which calls this. */
-static inline void *sce_map_put_entry(void *map, const void *key, size_t key_size, sce_map_put_outcome_t *outcome) {
+/* `sce_map_put_entry`, the key linked as `sce_map_enter_` links it: at its place in the
+ * map's order, or last where `last` says it stands after every key the map holds. */
+static inline void *sce_map_put_entry_(void *map, const void *key, size_t key_size, bool last,
+                                       sce_map_put_outcome_t *outcome) {
     const sce_map_layout_t *layout = sce_map_core_(map)->layout;
-    unsigned char *slot = sce_map_entry_(map, key, key_size, outcome);
+    unsigned char *slot = sce_map_entry_(map, key, key_size, last, outcome);
     if (slot == NULL) {
         return NULL;
     }
@@ -1010,16 +1128,13 @@ static inline void *sce_map_put_entry(void *map, const void *key, size_t key_siz
     return slot + layout->value_offset;
 }
 
-/* Put the key at `key`, of `key_size` bytes, with the value at `value`, of `value_size`:
- * a key that is present keeps its place and takes the value, and one that is absent goes
- * last while the map holds fewer than its bound. Into a full map an absent key is not
- * put, and the map is as it was. A key or a value smaller than the map's own is a text
- * buffer of a smaller bound, which the map's buffer holds with its rest zero. */
-static inline sce_map_put_outcome_t sce_map_put(void *map, const void *key, size_t key_size, const void *value,
-                                                size_t value_size) {
+/* `sce_map_put`, the key linked as `sce_map_enter_` links it: at its place in the map's
+ * order, or last where `last` says it stands after every key the map holds. */
+static inline sce_map_put_outcome_t sce_map_put_(void *map, const void *key, size_t key_size, const void *value,
+                                                 size_t value_size, bool last) {
     const sce_map_layout_t *layout = sce_map_core_(map)->layout;
     sce_map_put_outcome_t outcome;
-    unsigned char *slot = sce_map_entry_(map, key, key_size, &outcome);
+    unsigned char *slot = sce_map_entry_(map, key, key_size, last, &outcome);
     if (slot != NULL && layout->value_size != 0u) {
         memset(slot + layout->value_offset, 0, layout->value_size);
         memcpy(slot + layout->value_offset, value, value_size);
@@ -1027,9 +1142,33 @@ static inline sce_map_put_outcome_t sce_map_put(void *map, const void *key, size
     return outcome;
 }
 
+/* Put the key at `key`, of `key_size` bytes, with the zero value, and answer where that
+ * value is held, for the caller to write it there (docs/adr/0108, D12 items 2 and 4): a key
+ * that is present keeps its place and its value is made zero, and one that is absent goes
+ * last, or at its place in the order the map's type names (docs/adr/0207, D4), while the
+ * map holds fewer than its bound. Into a full map an absent key is not put, the map is as
+ * it was, and the answer is NULL. `outcome`, which is not NULL, takes what the put did, as
+ * `sce_map_put` answers it. No value passes through the caller's frame, so a value of any
+ * bound is put where the map holds it. A value that is a map or a set is started by the
+ * `prefix##_put_entry` `SCE_MAP_NESTED_DECLARE` declares, which calls this. */
+static inline void *sce_map_put_entry(void *map, const void *key, size_t key_size, sce_map_put_outcome_t *outcome) {
+    return sce_map_put_entry_(map, key, key_size, false, outcome);
+}
+
+/* Put the key at `key`, of `key_size` bytes, with the value at `value`, of `value_size`:
+ * a key that is present keeps its place and takes the value, and one that is absent goes
+ * last, or at its place in the order the map's type names (docs/adr/0207, D4), while the
+ * map holds fewer than its bound. Into a full map an absent key is not put, and the map is
+ * as it was. A key or a value smaller than the map's own is a text buffer of a smaller
+ * bound, which the map's buffer holds with its rest zero. */
+static inline sce_map_put_outcome_t sce_map_put(void *map, const void *key, size_t key_size, const void *value,
+                                                size_t value_size) {
+    return sce_map_put_(map, key, key_size, value, value_size, false);
+}
+
 /* Take the entry at `key`, written by `feed` (NULL for the map's own), out of the map, the
  * others keeping their order and their slots; a key that is absent leaves the map as it
- * was. */
+ * was. No comparison is called (docs/adr/0207, D4). */
 static inline sce_map_remove_outcome_t sce_map_remove(void *map, const void *key, sce_map_feed_fn feed) {
     sce_map_core_t *core = (sce_map_core_t *)map;
     const sce_map_storage_t storage = core->layout->storage;
@@ -1045,18 +1184,22 @@ static inline sce_map_remove_outcome_t sce_map_remove(void *map, const void *key
         core->tombstones += 1u;
     }
     links = sce_map_links_(map, probe.at);
-    if (links->prev == SCE_MAP_NO_ENTRY) {
-        core->head = links->next;
+    if (core->layout->before != NULL) {
+        sce_map_unplace_(map, probe.at);
     } else {
-        sce_map_links_(map, links->prev)->next = links->next;
-    }
-    if (links->next == SCE_MAP_NO_ENTRY) {
-        core->tail = links->prev;
-    } else {
-        sce_map_links_(map, links->next)->prev = links->prev;
+        if (links->prev == SCE_MAP_NO_ENTRY) {
+            core->head = links->next;
+        } else {
+            sce_map_links_(map, links->prev)->next = links->next;
+        }
+        if (links->next == SCE_MAP_NO_ENTRY) {
+            core->tail = links->prev;
+        } else {
+            sce_map_links_(map, links->next)->prev = links->prev;
+        }
+        links->prev = SCE_MAP_NO_ENTRY;
     }
     links->used = false;
-    links->prev = SCE_MAP_NO_ENTRY;
     links->next = core->free;
     core->free = probe.at;
     /* A lent map's slot moves its generation on as it is freed (docs/adr/0154, D2), and one
@@ -1119,7 +1262,7 @@ static inline sce_map_put_outcome_t sce_map_put_slot(void *map, const void *key,
                                                      size_t value_size, sce_map_slot_t *slot) {
     const sce_map_layout_t *layout = sce_map_core_(map)->layout;
     sce_map_put_outcome_t outcome;
-    const uint32_t at = sce_map_enter_(map, key, key_size, &outcome);
+    const uint32_t at = sce_map_enter_(map, key, key_size, false, &outcome);
     if (at != SCE_MAP_NO_ENTRY && layout->value_size != 0u) {
         unsigned char *held = sce_map_slot_(map, at);
         memset(held + layout->value_offset, 0, layout->value_size);
@@ -1132,9 +1275,11 @@ static inline sce_map_put_outcome_t sce_map_put_slot(void *map, const void *key,
 /* `to` takes the entries of `from` whole, in its order, each key and value as `from` holds
  * it, under the seed `to` was started with (docs/adr/0108, D2): what an `<assign>` of one
  * map variable to another writes. The build held `from` to a type `to`'s fits (a bound no
- * larger, each text of a bound no larger), so no entry is refused. A map whose value is a
- * map is taken whole by the `prefix##_assign` `SCE_MAP_NESTED_DECLARE` declares, which
- * draws each inner map's seed from `to`'s. */
+ * larger, each text of a bound no larger, and the one order, docs/adr/0207, D1), so no entry
+ * is refused and each stands after those taken before it: an entry is linked last whatever
+ * the order, and no comparison is called. A map whose value is a map is taken whole by the
+ * `prefix##_assign` `SCE_MAP_NESTED_DECLARE` declares, which draws each inner map's seed from
+ * `to`'s. */
 static inline void sce_map_assign(void *to, const void *from) {
     const sce_map_layout_t *held = sce_map_core_(from)->layout;
     if (to == from) {
@@ -1142,7 +1287,8 @@ static inline void sce_map_assign(void *to, const void *from) {
     }
     sce_map_clear(to);
     for (uint32_t at = sce_map_first(from); at != SCE_MAP_NO_ENTRY; at = sce_map_next(from, at)) {
-        (void)sce_map_put(to, sce_map_key_at(from, at), held->key_size, sce_map_value_at(from, at), held->value_size);
+        (void)sce_map_put_(to, sce_map_key_at(from, at), held->key_size, sce_map_value_at(from, at), held->value_size,
+                           true);
     }
 }
 
@@ -1184,8 +1330,10 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
 
 /* The layout of a lent map type `prefix##_lent_t` of the bound `B`, its slots of
  * `prefix##_lent_slot_t`, kept in the storage `STORAGE` (docs/adr/0154, D1): the function
- * `name` that answers it. A set's value is of size 0 at offset 0. */
-#define SCE_MAP_LENT_LAYOUT_(name, prefix, B, STORAGE, KEY_SIZE, VALUE_OFFSET, VALUE_SIZE, ABSENT_OFFSET, FEED)        \
+ * `name` that answers it. A set's value is of size 0 at offset 0. `BEFORE` is the comparison
+ * the type names its order by (docs/adr/0207, D1), NULL for the order of the puts. */
+#define SCE_MAP_LENT_LAYOUT_(name, prefix, B, STORAGE, KEY_SIZE, VALUE_OFFSET, VALUE_SIZE, ABSENT_OFFSET, FEED,        \
+                             BEFORE)                                                                                   \
     static inline const sce_map_layout_t *name(void) {                                                                 \
         static const sce_map_layout_t layout = {(uint32_t)(B),                                                         \
                                                 sizeof(prefix##_lent_slot_t),                                          \
@@ -1200,7 +1348,8 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
                                                 STORAGE,                                                               \
                                                 offsetof(prefix##_lent_t, runs),                                       \
                                                 offsetof(prefix##_lent_slot_t, generation),                            \
-                                                prefix##_layout};                                                      \
+                                                prefix##_layout,                                                       \
+                                                BEFORE};                                                               \
         return &layout;                                                                                                \
     }
 
@@ -1209,8 +1358,10 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
  * `SCE_MAP_NESTED_DECLARE` declare alike. Beside the map that holds its own arrays,
  * `prefix##_t`, the map whose host lends its slots (docs/adr/0154, D1), `prefix##_lent_t`:
  * its core, the runs it was lent and the value a read at an absent key gives, and no slot,
- * its slots `prefix##_lent_slot_t` in the host's run, each keeping its generation (D2). */
-#define SCE_MAP_TYPE_(prefix, K, V, B, FEED)                                                                           \
+ * its slots `prefix##_lent_slot_t` in the host's run, each keeping its generation (D2). Each
+ * is walked in the order of the comparison `BEFORE` (docs/adr/0207, D1), or, for NULL, in
+ * the order its keys were first put. */
+#define SCE_MAP_TYPE_(prefix, K, V, B, FEED, BEFORE)                                                                   \
     SCE_STATIC_ASSERT((B) >= 1u && (B) <= 0x7fffffffu, "a map's bound is at least 1 and twice it 32 bits");            \
     typedef struct {                                                                                                   \
         sce_map_links_t links;                                                                                         \
@@ -1258,13 +1409,16 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
                                                 SCE_MAP_OWNED,                                                         \
                                                 0u,                                                                    \
                                                 0u,                                                                    \
-                                                prefix##_layout};                                                      \
+                                                prefix##_layout,                                                       \
+                                                BEFORE};                                                               \
         return &layout;                                                                                                \
     }                                                                                                                  \
     SCE_MAP_LENT_LAYOUT_(prefix##_lent_layout, prefix, B, SCE_MAP_LENT, sizeof(K),                                     \
-                         offsetof(prefix##_lent_slot_t, value), sizeof(V), offsetof(prefix##_lent_t, absent), FEED)    \
+                         offsetof(prefix##_lent_slot_t, value), sizeof(V), offsetof(prefix##_lent_t, absent), FEED,    \
+                         BEFORE)                                                                                       \
     SCE_MAP_LENT_LAYOUT_(prefix##_lent_indexed_layout, prefix, B, SCE_MAP_LENT_INDEXED, sizeof(K),                     \
-                         offsetof(prefix##_lent_slot_t, value), sizeof(V), offsetof(prefix##_lent_t, absent), FEED)    \
+                         offsetof(prefix##_lent_slot_t, value), sizeof(V), offsetof(prefix##_lent_t, absent), FEED,    \
+                         BEFORE)                                                                                       \
     /* `sce_map_value_mut`: the value at `key`, written by `feed` (NULL for the map's own), or NULL. */                \
     static inline V *prefix##_value_mut(prefix##_t *map, const void *key, sce_map_feed_fn feed) {                      \
         return (V *)sce_map_value_mut(map, key, feed);                                                                 \
@@ -1321,8 +1475,16 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
  * the same key, value and bound, `prefix##_lent_t` (docs/adr/0154), is made by
  * `prefix##_init_over` or `prefix##_init_over_indexed` and put by `prefix##_lent_put`, and
  * `prefix##_lent_put_slot` answers the slot each entry is held in. */
-#define SCE_MAP_DECLARE(prefix, K, V, B, FEED)                                                                         \
-    SCE_MAP_TYPE_(prefix, K, V, B, FEED)                                                                               \
+#define SCE_MAP_DECLARE(prefix, K, V, B, FEED) SCE_MAP_ORDERED_DECLARE(prefix, K, V, B, FEED, NULL)
+
+/* `SCE_MAP_DECLARE` of a map walked in the order of the comparison `BEFORE` (a
+ * `sce_map_before_fn`, docs/adr/0207, D1), which answers whether one key of `K` is walked
+ * before another, each as the map holds it: every type and every function
+ * `SCE_MAP_DECLARE` declares, the map and the lent map alike of that order. A put of an
+ * absent key takes its place by the comparison, and no other operation calls it (D4). A
+ * `BEFORE` of NULL is the order the keys were first put. */
+#define SCE_MAP_ORDERED_DECLARE(prefix, K, V, B, FEED, BEFORE)                                                         \
+    SCE_MAP_TYPE_(prefix, K, V, B, FEED, BEFORE)                                                                       \
     SCE_MAP_LENT_INIT_(prefix, (void)0)                                                                                \
     static inline void prefix##_start(prefix##_t *map, sce_map_seed_t seed) {                                          \
         sce_map_start(map, prefix##_layout(), seed);                                                                   \
@@ -1363,7 +1525,13 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
  * frame, and its seed is drawn, not copied. The lent map of the same type is made and put
  * the same way (`prefix##_init_over`, `prefix##_lent_put_entry`). */
 #define SCE_MAP_NESTED_DECLARE(prefix, K, INNER, B, FEED)                                                              \
-    SCE_MAP_TYPE_(prefix, K, INNER##_t, B, FEED)                                                                       \
+    SCE_MAP_NESTED_ORDERED_DECLARE(prefix, K, INNER, B, FEED, NULL)
+
+/* `SCE_MAP_NESTED_DECLARE` of a map walked in the order of the comparison `BEFORE` of its
+ * keys (docs/adr/0207, D1), as `SCE_MAP_ORDERED_DECLARE` declares a map of other values; the
+ * order of each value is its own type's. */
+#define SCE_MAP_NESTED_ORDERED_DECLARE(prefix, K, INNER, B, FEED, BEFORE)                                              \
+    SCE_MAP_TYPE_(prefix, K, INNER##_t, B, FEED, BEFORE)                                                               \
     SCE_MAP_LENT_INIT_(prefix, INNER##_start(&map->absent, sce_map_seed_of_inner(seed)))                               \
     /* The empty map, the value a read at an absent key gives started empty under the seed                             \
      * drawn from `seed`. */                                                                                           \
@@ -1389,7 +1557,8 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
         return value;                                                                                                  \
     }                                                                                                                  \
     /* `to` takes the entries of `from` whole, in its order, as `sce_map_assign` takes them:                           \
-     * each value into the empty map `to` holds for it under the seed drawn from `to`'s. */                            \
+     * each linked last, with no call of a comparison, and each value into the empty map `to`                          \
+     * holds for it under the seed drawn from `to`'s. */                                                               \
     static inline void prefix##_assign(prefix##_t *to, const prefix##_t *from) {                                       \
         if (to == from) {                                                                                              \
             return;                                                                                                    \
@@ -1397,8 +1566,10 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
         sce_map_clear(to);                                                                                             \
         for (uint32_t at = sce_map_first(from); at != SCE_MAP_NO_ENTRY; at = sce_map_next(from, at)) {                 \
             sce_map_put_outcome_t outcome;                                                                             \
-            INNER##_t *value = prefix##_put_entry(to, from->slots[at - 1u].key, &outcome);                             \
+            INNER##_t *value =                                                                                         \
+                (INNER##_t *)sce_map_put_entry_(to, &from->slots[at - 1u].key, sizeof(K), true, &outcome);             \
             if (value != NULL) {                                                                                       \
+                INNER##_start(value, sce_map_seed_of_inner(to->core.seed));                                            \
                 INNER##_assign(value, &from->slots[at - 1u].value);                                                    \
             }                                                                                                          \
         }                                                                                                              \
@@ -1453,7 +1624,11 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
 /* The type `prefix##_t` of a set of at most `B` keys of `K`, the map whose entries carry no
  * value, declared as `SCE_MAP_DECLARE` declares a map, and the lent set of the same key and
  * bound, `prefix##_lent_t` (docs/adr/0154), made and put as the lent map is. */
-#define SCE_SET_DECLARE(prefix, K, B, FEED)                                                                            \
+#define SCE_SET_DECLARE(prefix, K, B, FEED) SCE_SET_ORDERED_DECLARE(prefix, K, B, FEED, NULL)
+
+/* `SCE_SET_DECLARE` of a set walked in the order of the comparison `BEFORE` of its keys
+ * (docs/adr/0207, D1), as `SCE_MAP_ORDERED_DECLARE` declares a map. */
+#define SCE_SET_ORDERED_DECLARE(prefix, K, B, FEED, BEFORE)                                                            \
     SCE_STATIC_ASSERT((B) >= 1u && (B) <= 0x7fffffffu, "a set's bound is at least 1 and twice it 32 bits");            \
     typedef struct {                                                                                                   \
         sce_map_links_t links;                                                                                         \
@@ -1493,11 +1668,13 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
                                                 SCE_MAP_OWNED,                                                         \
                                                 0u,                                                                    \
                                                 0u,                                                                    \
-                                                prefix##_layout};                                                      \
+                                                prefix##_layout,                                                       \
+                                                BEFORE};                                                               \
         return &layout;                                                                                                \
     }                                                                                                                  \
-    SCE_MAP_LENT_LAYOUT_(prefix##_lent_layout, prefix, B, SCE_MAP_LENT, sizeof(K), 0u, 0u, 0u, FEED)                   \
-    SCE_MAP_LENT_LAYOUT_(prefix##_lent_indexed_layout, prefix, B, SCE_MAP_LENT_INDEXED, sizeof(K), 0u, 0u, 0u, FEED)   \
+    SCE_MAP_LENT_LAYOUT_(prefix##_lent_layout, prefix, B, SCE_MAP_LENT, sizeof(K), 0u, 0u, 0u, FEED, BEFORE)           \
+    SCE_MAP_LENT_LAYOUT_(prefix##_lent_indexed_layout, prefix, B, SCE_MAP_LENT_INDEXED, sizeof(K), 0u, 0u, 0u, FEED,   \
+                         BEFORE)                                                                                       \
     SCE_MAP_LENT_INIT_(prefix, (void)0)                                                                                \
     static inline void prefix##_start(prefix##_t *map, sce_map_seed_t seed) {                                          \
         sce_map_start(map, prefix##_layout(), seed);                                                                   \

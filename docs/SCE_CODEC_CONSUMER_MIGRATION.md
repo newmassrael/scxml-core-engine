@@ -5917,3 +5917,38 @@ calls a codec, and a codec's unit is printed as before.
   Before, every backend refused such an algorithm by name, as one whose call it does not lower.
 - Every other backend, and the Interpreter, refuse an algorithm that calls a codec, or names its value, by name
   as before.
+
+## A map's type may name the order its keys are walked in (ADR 0207, steps 4 and 5)
+
+Landing: the commits of ADR 0207's order of work, steps 4 and 5; the commit that adds this section is the C11
+runtime's. A machine whose document names no order is as it was: its generated text, the bytes it saves and the order
+of its walks do not change.
+
+- **The Rust map takes its order as a type parameter with a default**: `BoundedMap<K, V, N, S, O = PutOrder>`,
+  `BoundedSet<K, N, S, O = PutOrder>` and their iterators `Iter` and `SetIter`. A type spelled without the last
+  argument is the map of the put order, as before. A consumer's own generic code over a map of any order adds the
+  parameter (`impl<K, V, const N: usize, S: MapStorage, O> MyTrait for BoundedMap<K, V, N, S, O>`); where it puts,
+  removes or widens it adds the bound `O: MapOrder<K>`, which `put`, `put_found`, `put_slot`, `remove` and
+  `widened_map` now carry.
+- **An order is a unit type that implements `sce_rust_runtime::MapOrder<K>`**, `fn before(a: &K, b: &K) -> bool`. A
+  generated machine declares one per comparison its document names, `<Machine><Alias>Order`, and holds an ordered
+  variable in `BoundedMap<K, V, N, SceStorage, <Machine><Alias>Order>`: a host that spells the type of such a
+  variable spells the order with it.
+- **The Rust saved-state functions of a map take one more type parameter**: `map_to_saved`, `map_from_saved`,
+  `map_read_into`, `map_judge`, `set_to_saved`, `set_from_saved`, `set_read_into` and `set_judge` of
+  `sce_rust_runtime::saved_state`. A call that lets the arguments be inferred compiles as before; one that names
+  them in a turbofish adds the order last (`_` to have it inferred).
+- **The C11 `sce_map_layout_t` gains a member at its end**, `sce_map_before_fn before`: the comparison of two keys
+  as the map holds them, NULL for a map of the put order. Every layout the header's macros declare sets it. A host
+  that writes a layout of its own with a positional initialiser leaves it NULL, the put order, and adds the member
+  where its compiler asks for every one.
+- **Three C11 macros declare an ordered map**: `SCE_MAP_ORDERED_DECLARE(prefix, K, V, B, FEED, BEFORE)`,
+  `SCE_MAP_NESTED_ORDERED_DECLARE(prefix, K, INNER, B, FEED, BEFORE)` and
+  `SCE_SET_ORDERED_DECLARE(prefix, K, B, FEED, BEFORE)`. `SCE_MAP_DECLARE`, `SCE_MAP_NESTED_DECLARE` and
+  `SCE_SET_DECLARE` keep their parameters and declare what they declared.
+- **In an ordered C11 map a slot's `links.prev` is not the entry before it.** Read by slot number, the `prev` fields
+  are the sorted positions of the entries; `links.next` is the entry after, as in every map, and is what a host's
+  view walks. A host that walked a view backwards through `links.prev` does so only over a map of the put order.
+- **`sce_map_assign` takes each entry after the one before it and calls no comparison.** For a map of the put order
+  that is what it did. A host that calls it by hand keeps to what the build holds a document to: the two maps are of
+  one order.
