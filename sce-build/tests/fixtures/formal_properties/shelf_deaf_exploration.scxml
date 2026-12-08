@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5 and D9: the two machines of shelf_deaf_deploy.yaml judged
+     by composition, each with the exploration it is judged alone with. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="shelf_deaf_exploration">
+  <sce:deployment src="shelf_deaf_deploy.yaml"/>
+  <sce:member machine="stock" exploration="shelf_stock_exploration.scxml"/>
+  <sce:member machine="tally" exploration="turnstile_exploration.scxml"/>
+  <sce:composed/>
+</scxml>

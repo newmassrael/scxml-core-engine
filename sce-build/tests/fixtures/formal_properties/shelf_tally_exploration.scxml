@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5, D7 and D9: the tally of shelf_deploy.yaml, searched with
+     at most two events arriving: an entry of the journal it follows, of
+     each fact the stock says, in any order. Judged alone, an entry is an
+     event from outside like any other, given by the names written here,
+     and the tally's own properties assume no void comes; in the product of
+     shelf_exploration.scxml the stock is a member, and the entries come off
+     its journal in the order it said them. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="shelf_tally_exploration">
+  <sce:machine src="shelf_tally.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="shelf.added">
+      <sce:value>{"item": 1}</sce:value>
+    </sce:event>
+    <sce:event name="shelf.removed">
+      <sce:value>{"item": 1}</sce:value>
+    </sce:event>
+    <sce:event name="shelf.voided">
+      <sce:value>{"item": 1}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>

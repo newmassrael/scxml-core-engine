@@ -236,9 +236,30 @@ well. So unless the exploration gives it from outside it is named in the bound o
 machine takes: what was searched is the fact applied where the session said it, and nowhere else.
 
 The output is an `Extend` of `docs/formal/JournalService.tla` by the session that says it: in a product the two
-are one action (order step 6). To a machine that follows a journal (`follows:` of its deployment), an entry is an
-event from outside like any other: alone, the environment gives it, under the exploration's names; composed, the
-journal's model gives it in the order the journal promises.
+are one action. To a machine that follows a journal (`follows:` of its deployment), an entry is an event from
+outside like any other: alone, the environment gives it, under the exploration's names; composed, the journal's
+model gives it in the order the journal promises.
+
+*In a product (D6).* Where the deployment entry of a member follows the journal of another member, the product
+holds that journal as an instance of `JournalService.tla` (`J<n> == INSTANCE JournalService WITH ...`), one for
+each pair of a member that keeps a journal and a member that follows it. The module is compiled into the generator
+as the semantics modules are, and the judge stages it beside the product's. The session of the keeper the product
+holds is the journal's one stream. A step of the keeper and the journal's `Extend` are one action: each fact among
+the calls the step told becomes the stream's next entry, in the order told. The follower takes the next entry by
+the journal's `Take`, which is its `Arrive` of the event the fact was said with: in the order said, each once,
+none passed, none lost. No binding is read for it, since this is what a journal is, whatever the bindings between
+the two declare. A fact the keeper says is then no event the follower's exploration gives (D7), and the two hold
+the fact's data by one schema, as over a wire. The journal of a machine that is no member, and an observed stream
+(`streams:`), stay the follower's environment's, under the names of its exploration.
+
+A follower whose pool keys its sessions by a field of an entry's data (`sessions.key_from: data.<field>`) takes
+the entries of its key alone, which the one session a product holds of a pool (D6) is not. It is refused by name;
+a pool that keeps one session (`key_from: none`), which takes every entry, is judged. The family of sessions of
+order step 9 is what lifts the refusal.
+
+*By composition (D9).* A machine whose journal a member follows sends that member each fact it says. It is then
+among the senders an assumption of the follower is held to, and a guarantee of it over
+`sent('sce:journal', '<event>')` discharges one.
 
 ### D6. A deployment is the product of its machines, wired as it says
 
@@ -277,20 +298,24 @@ promises, which is order step 6.
 
 An exploration document may be of a deployment: `<sce:deployment src>` in place of `<sce:machine src>`, one
 `<sce:member machine exploration>` for each machine of the product, naming the machine as the deployment does and
-the exploration it is judged alone with, and one `<sce:wire most>`, the most events a wire holds at once.
+the exploration it is judged alone with, one `<sce:wire most>`, the most events a wire holds at once, and one
+`<sce:journal most>`, the most entries a journal a member follows holds (D5), which is the `MaxEntry` its
+instance of `JournalService.tla` is given.
 
 A member's exploration gives the product two things: the events and data the environment gives the member for the
-inputs no member sends it, and `most`, the most events that arrive at it, from the environment and from the wires
-alike. Nothing else of the search is chosen. A verdict that holds where a count was reached holds within the
-counts, each named: the most events to each member, the most a wire holds.
+inputs no member sends it, and `most`, the most events that arrive at it, from the environment, from the wires
+and from the journals it follows alike. Nothing else of the search is chosen. A verdict that holds where a count
+was reached holds within the counts, each named: the most events to each member, the most a wire holds, the most
+entries a journal holds.
 
 One exploration of a member serves both judgements. Judged alone, the member's peers are its environment, and its
 exploration names the events they may send it, which stand for them (D3). In the product a peer that is a member
 sends those events itself, so what the member's exploration names for an event a member sends it is left out, and
 the event comes off the wire with the data the sender gave it. A step that would put on a wire more than its most
-ends the search there, and a run of its own says whether any did. `<sce:wire>` is written where a member sends
-another, and a member another sends names its `most`: an exploration that leaves either out is a problem of the
-declaration, since no count is assumed.
+ends the search there, and a run of its own says whether any did; a step that would say into a journal more
+entries than its most ends it likewise. `<sce:wire>` is written where a member sends another, `<sce:journal>`
+where a member follows the journal of another that says a fact, and a member that either brings events names its
+`most`: an exploration that leaves one out is a problem of the declaration, since no count is assumed.
 
 ### D8. A property of a deployment is a properties document of it
 
@@ -333,7 +358,8 @@ discharge may be circular. A `<sce:leads-to>` or `<sce:recurs>` is never dischar
 
 *How the argument is written.* Nothing is discharged that a document does not name. The properties of the
 deployment (D8) name each machine's own properties, its contract, and each discharge, and an exploration of the
-deployment that writes `<sce:composed/>` where `<sce:wire most>` would stand asks for this route:
+deployment that writes `<sce:composed/>` where `<sce:wire most>` and `<sce:journal most>` would stand asks for
+this route:
 
 ```
 <sce:contract machine="post" properties="guard_post_properties.scxml"/>
@@ -353,7 +379,8 @@ every event its peers may send it, so a state it reaches alone it may not reach 
 two machines is refused by name: what two machines hold together is no consequence of what each keeps alone until
 the contracts speak of the history of a wire, and route (b) judges it. Judged alone, a machine is given what its
 peers send it by its own exploration, so an event a member sends it that its exploration gives none of is a
-problem of the declaration.
+problem of the declaration. A fact a member says into a journal another follows (D5) is held to the same: the
+follower's exploration names it, and one the follower takes by no transition is refused by name.
 
 *What discharges what.* An assumption that is discharged is an `<sce:always>` of the event that comes: a safety
 property of each input, which reads the event by its name. A guarantee that discharges it is an `<sce:always>` of
@@ -362,10 +389,13 @@ that reads nothing else of the sender, since nothing else of it reaches the rece
 implication *every set of sends the guarantee admits holds no event to the receiver the assumption excludes*, a
 finite statement over the sender's sends that TLC decides in a module of its own (`<properties>Discharge`). It
 stands where the implication holds, the guarantee holds as its machine was judged alone, and every macrostep of
-that machine ends. An assumption a discharge names is held to every machine that sends its machine events: for a
+that machine ends. An assumption a discharge names is held to every machine that sends its machine events, which
+are the machines that bind it and the machines whose journal it follows: the sends that come to the receiver are
+those to its name by the SCXML Event I/O Processor and, of a machine it follows, each fact said. For a
 member no discharge names a guarantee of, the same module states that its document makes no send the assumption
-excludes; a machine of the deployment that binds the receiver and is no member of the exploration is read by
-nothing, and the assumption then does not stand. Refused by name: an `<sce:recurs>` named as the assumption,
+excludes; a machine of the deployment that binds the receiver, or whose journal it follows, and is no member of
+the exploration is read by nothing, and the assumption then does not stand. Refused by name: an `<sce:recurs>`
+named as the assumption,
 a guarantee of another form than `<sce:always>` (an `<sce:step>` says nothing of the first observation), one
 that reads a state, a `<data>`, `_event` or the data a send carries, and a binding of `delivery: causal`.
 
@@ -373,13 +403,15 @@ that reads a state, a `<data>`, `_event` or the data a send carries, and a bindi
 comes, and the wire's promise (D6) stands between them. An assumption of this kind says each event that comes is
 among those allowed; a wire that reorders, drops or repeats what it holds brings no event that was not sent, so
 the implication over what was sent carries to what comes over every wire that forges nothing, the weakest channel
-of D6 among them, and the two bindings' promises are not read. An assumption of the order in which events come
+of D6 among them, and the two bindings' promises are not read. A journal forges nothing either: an entry is a
+fact its session said. An assumption of the order in which events come
 would need `ordering: required` of the sender's binding, and one that what was sent does come would need
 `receipt: durable` and the wire's fairness: over a wire that may drop, *may not come* is part of what the
 receiver assumes. Neither is written as an assumption yet, since an assumption reads one event; they are order
 step 6. The events a member sends a machine are taken to come from the members alone, as the product takes them
 (D7); what the assumption still excludes of the events its machine's exploration gives that no member sends is
-named with the verdict as assumed of what is outside the deployment.
+named with the verdict as assumed of what is outside the deployment. An entry of an observed stream the machine
+follows is among those, whatever member says an event of its name.
 
 *What is said.* A guarantee of the deployment that its machine keeps alone, every discharge it rests on standing,
 *holds of the deployment at every size of it*: no count of sessions and no most of a wire bounds it, since no
@@ -411,14 +443,18 @@ the bound D3 names, together with the bounds on data ADR 0115 D15 already names.
 model (`Called` changes no variable a guard reads), so adding them removed no behaviour: a verdict of a machine
 judged before it made outputs is the same verdict.
 
-The product's verdict is sound for safety because each wire is the weakest channel its binding allows (D6) and
-each member is the module it is alone: every behaviour of a deployment with those bindings, restricted to the
-members, within the counts, is a behaviour of the product.
+The product's verdict is sound for safety because each wire is the weakest channel its binding allows (D6), each
+journal a member follows is what a reader of one may rely on and no more (D5), and each member is the module it is
+alone: every behaviour of a deployment with those bindings, restricted to the members, within the counts, is a
+behaviour of the product. An entry the follower has not taken yet stands for one not yet visible to it: `Take` is
+an action of its own, so the journal's model gives the follower an entry at any moment after it was said and at no
+moment before.
 
 The verdict by composition is sound by induction on the first assumption broken (Misra and Chandy; Abadi and
 Lamport's `E` while-plus `M`). Suppose a behaviour of the deployment, each member within its own bounds, in which
 some event that comes to a member `R` breaks an assumption every discharge of which stands, and take the first
-such arrival. The event was sent by a member `S`, in a macrostep of `S` before the arrival. Up to that macrostep
+such arrival. The event was sent by a member `S`, or said by it into a journal `R` follows, in a macrostep of `S`
+before the arrival. Up to that macrostep
 every event that came to `S` met the assumptions of `S` that are discharged, by the choice of the first, so that
 prefix of `S` is a behaviour of `S` judged alone under its assumptions. An arrival changes no observation
 (`PArrive` leaves `obs` as it is), so the guarantee of `S` cannot be broken by an arrival that breaks an
@@ -492,7 +528,8 @@ read: a run held to calls it does not say would be refused step by step for the 
    sent (D3) and a guarantee over two machines, each of which needs a wire's history in the contract, and the
    obligation as a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
 6. Progress over a product: the fairness a binding's promise gives a wire, and `<sce:leads-to>` of a deployment.
-   The journal's model (`JournalService.tla`) and the causal group's as members of a product (D5, D6).
+   The journal's model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and
+   the causal group's as members of a product (D6).
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
    made out of the session. It changes `$pending` and `Due` of the semantics modules, and with them every
    committed model, so it is taken when a document needs it.

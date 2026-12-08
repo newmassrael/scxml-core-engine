@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5 and D9: the stock's contract. It assumes no word to
+     recount comes (STOCK-ENV-1), which is the tally's to keep, and under
+     that it guarantees it never says a void into its journal (STOCK-1),
+     read of what each macrostep sent: a fact said is a send by the journal,
+     which `sent()` reads by `sce:journal`. In the deployment,
+     shelf_properties.scxml names the tally's guarantee that discharges the
+     assumption. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="shelf_stock_properties">
+  <sce:machine src="shelf_stock.scxml"/>
+  <sce:assume>
+    <sce:always req="STOCK-ENV-1" cond="_event.name != 'stock.recount'"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="STOCK-1" cond="!sent('sce:journal', 'shelf.voided')"/>
+  </sce:guarantee>
+</scxml>

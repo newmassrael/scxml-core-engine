@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5 and D8: what the journal's order gives the deployment
+     shelf_deploy.yaml. The tally is never broken (SHELF-ORDER-1): it reads
+     no removal while it counts the shelf empty and no addition while it
+     counts it stocked. No machine of the two keeps it alone: the tally
+     judged alone is given the entries in any order, and breaks. It holds
+     of the product, where the entries come off the stock's journal in the
+     order the stock said them, each once and none passed, and is judged
+     there only; the stock built with `phantom` says a removal first, and
+     the tally breaks. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="shelf_order_properties">
+  <sce:deployment src="shelf_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="SHELF-ORDER-1" cond="!tally.In('broken')"/>
+  </sce:guarantee>
+</scxml>

@@ -1,0 +1,21 @@
+# docs/adr/0214, D5: the stock of a shelf, which keeps a journal, and the tally
+# that follows it. What the stock says into its journal comes to the tally as
+# the journal promises a reader: in the order said, each once, none passed. No
+# binding says so: it is what a journal is. What the tally sends the stock
+# goes over the wire its binding declares, which promises no order and no
+# receipt. Each is a pool of one session.
+version: "1.0"
+topology:
+  store:
+    machines:
+      stock:
+        source: shelf_stock.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        journal: true
+      tally:
+        source: shelf_tally.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        follows: [stock]
+        bindings:
+          "#stock":
+            transport: local

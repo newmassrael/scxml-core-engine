@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5 and D9: the two machines of shelf_deploy.yaml judged by
+     composition, the stock built with no feature on. No product is searched
+     and no most of a wire or a journal is named: each member is judged
+     alone with the exploration named here, by the contract
+     shelf_properties.scxml names for it, and the discharges written there
+     compose what each keeps, one of them over the journal. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="shelf_composed_exploration">
+  <sce:deployment src="shelf_deploy.yaml"/>
+  <sce:member machine="stock" exploration="shelf_stock_exploration.scxml"/>
+  <sce:member machine="tally" exploration="shelf_tally_exploration.scxml"/>
+  <sce:composed/>
+</scxml>

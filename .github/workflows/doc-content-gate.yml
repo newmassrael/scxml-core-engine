@@ -61,6 +61,7 @@ on:
       - 'docs/formal/Clock.tla'
       - 'docs/formal/DocumentTables.tla'
       - 'docs/formal/Effects.tla'
+      - 'docs/formal/JournalService.tla'
       - 'docs/formal/Map.tla'
       - 'docs/formal/Values.tla'
       # The library suite compiles the module its tests include by path.
@@ -107,6 +108,7 @@ on:
       - 'docs/formal/Clock.tla'
       - 'docs/formal/DocumentTables.tla'
       - 'docs/formal/Effects.tla'
+      - 'docs/formal/JournalService.tla'
       - 'docs/formal/Map.tla'
       - 'docs/formal/Values.tla'
       # The library suite compiles the module its tests include by path.

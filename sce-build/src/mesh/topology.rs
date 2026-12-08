@@ -4628,20 +4628,45 @@ pub fn followed_entry_events(
     deploy_dir: &Path,
     reading: &crate::DocumentReading<'_>,
 ) -> Result<BTreeSet<String>, TopologyError> {
-    let follows: Vec<String> = deploy
+    let mut events = observed_entry_events(machine, deploy, deploy_dir)?;
+    for followed in followed_names(machine, deploy) {
+        if deploy.streams.contains_key(followed) {
+            continue;
+        }
+        if let Some(model) = load_machine_model(followed, deploy, deploy_dir, reading)? {
+            events.extend(crate::forge::journal::journal_events(&model));
+        }
+    }
+    Ok(events)
+}
+
+/// The names `machine` follows (`follows:`), as its deployment entry writes
+/// them; none for a machine the deployment does not declare.
+fn followed_names<'d>(machine: &str, deploy: &'d DeployConfig) -> &'d [String] {
+    deploy
         .topology
         .values()
         .find_map(|d| d.machines.get(machine))
-        .map(|m| m.follows.clone())
-        .unwrap_or_default();
+        .map(|m| m.follows.as_slice())
+        .unwrap_or_default()
+}
+
+/// The events of the entries of the observed streams `machine` follows
+/// (`follows:` naming a stream of `streams:`, docs/adr/0114, D4 and D6): the
+/// event of each schema such a stream names. No machine of the deployment
+/// writes them: they come from outside it. Empty for a machine that follows
+/// no observed stream.
+pub fn observed_entry_events(
+    machine: &str,
+    deploy: &DeployConfig,
+    deploy_dir: &Path,
+) -> Result<BTreeSet<String>, TopologyError> {
     let mut events = BTreeSet::new();
-    for followed in &follows {
+    for followed in followed_names(machine, deploy) {
         if let Some(stream) = deploy.streams.get(followed) {
             for schema in &stream.schemas {
                 events.insert(stream_schema_event(followed, schema, deploy_dir)?);
             }
-        } else if let Some(model) = load_machine_model(followed, deploy, deploy_dir, reading)? {
-            events.extend(crate::forge::journal::journal_events(&model));
         }
     }
     Ok(events)
@@ -8965,5 +8990,50 @@ topology:
             }
             other => panic!("expected InvalidSessions, got {other:?}"),
         }
+    }
+
+    /// docs/adr/0114, D4 and D6: the events of the entries of the observed
+    /// streams a machine follows are those of the streams' schemas, and a
+    /// machine it follows gives none of them: no machine of the deployment
+    /// writes an observed stream. Turns red if a fact of a followed machine
+    /// is read as an entry of an observed stream, a schema of a stream is
+    /// left out, or a machine that follows no stream is given an entry of
+    /// one.
+    #[test]
+    fn the_entries_of_an_observed_stream_are_of_no_machine() {
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formal_properties");
+        let deploy = parse_deploy_str(
+            r#"
+version: "1.0"
+streams:
+  receipts:
+    schemas: [shelf_voided.scxml, shelf_added.scxml]
+topology:
+  store:
+    machines:
+      stock:
+        source: shelf_stock.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        journal: true
+      tally:
+        source: shelf_tally.scxml
+        sessions: { key_from: none, idle_ms: 60000 }
+        follows: [stock, receipts]
+"#,
+        )
+        .expect("a journal, its follower and a stream");
+        let observed = |machine: &str| -> Vec<String> {
+            observed_entry_events(machine, &deploy, &fixtures)
+                .expect("each schema of the stream is read")
+                .into_iter()
+                .collect()
+        };
+        // The stock says `shelf.removed` too, which no stream holds.
+        assert_eq!(observed("tally"), ["shelf.added", "shelf.voided"]);
+        assert!(observed("stock").is_empty());
+        assert!(observed("nobody").is_empty());
+        assert_eq!(followed_names("tally", &deploy), ["stock", "receipts"]);
+        assert!(followed_names("nobody", &deploy).is_empty());
     }
 }

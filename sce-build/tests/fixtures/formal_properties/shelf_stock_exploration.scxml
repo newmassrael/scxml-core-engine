@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3, D5 and D9: the stock of shelf_deploy.yaml built with no
+     feature on, searched with at most three events arriving: a thing put, a
+     thing taken, and the tally's word to recount at any moment. Judged
+     alone, the word to recount is an event from outside like any other,
+     which the stock's own properties assume does not come; in the product
+     of shelf_exploration.scxml the tally is a member and sends it itself. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="shelf_stock_exploration">
+  <sce:machine src="shelf_stock.scxml" features=""/>
+  <sce:outside most="3">
+    <sce:event name="stock.put"/>
+    <sce:event name="stock.take"/>
+    <sce:event name="stock.recount"/>
+  </sce:outside>
+</scxml>

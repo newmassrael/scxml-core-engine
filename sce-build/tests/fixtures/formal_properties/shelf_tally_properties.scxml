@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5 and D9: the tally's contract. It assumes no void comes
+     off the journal it follows (TALLY-ENV-1), which is the stock's to keep,
+     and under that it guarantees it never asks the stock to recount
+     (TALLY-1). Judged alone, the assumption is one of its environment; in
+     the deployment, shelf_properties.scxml names the stock's guarantee that
+     discharges it, a guarantee of what the stock says into its journal. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="shelf_tally_properties">
+  <sce:machine src="shelf_tally.scxml"/>
+  <sce:assume>
+    <sce:always req="TALLY-ENV-1" cond="_event.name != 'shelf.voided'"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="TALLY-1" cond="!sent('#stock', 'stock.recount')"/>
+  </sce:guarantee>
+</scxml>

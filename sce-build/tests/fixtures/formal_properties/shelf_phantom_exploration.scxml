@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D5 and D7: the product of the two machines of
+     shelf_deploy.yaml, the stock built with `phantom`. A journal holds two
+     entries at most and a wire one event. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="shelf_phantom_exploration">
+  <sce:deployment src="shelf_deploy.yaml"/>
+  <sce:member machine="stock" exploration="shelf_stock_phantom_exploration.scxml"/>
+  <sce:member machine="tally" exploration="shelf_tally_exploration.scxml"/>
+  <sce:wire most="1"/>
+  <sce:journal most="2"/>
+</scxml>
