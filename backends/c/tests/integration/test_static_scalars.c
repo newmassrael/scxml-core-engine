@@ -2904,8 +2904,8 @@ static const variable_t tree_variables[] = {
     {"stamps", static_invoke_tree_read_stamps},
 };
 
-static bool static_invoke_tree_advance_clock(void *sm, int64_t ms) {
-    static_invoke_tree_advance_time_ms((static_invoke_tree_t *)sm, (uint64_t)ms);
+static bool static_invoke_tree_advance_clock(void *sm, int64_t us) {
+    static_invoke_tree_advance_time_us((static_invoke_tree_t *)sm, (uint64_t)us);
     static_invoke_tree_run((static_invoke_tree_t *)sm);
     return true;
 }
