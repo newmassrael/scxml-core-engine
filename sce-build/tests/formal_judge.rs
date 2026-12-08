@@ -99,6 +99,55 @@ fn models_run(manifest: &Path, record: bool) -> (Option<i32>, String) {
     )
 }
 
+/// The consumer fixture's run without the bound checks two properties, of
+/// which the counter's wrap breaks one, `Rises`, and names it
+/// (docs/adr/0211, D4): the run is as declared. Named for the other,
+/// `StepsByOne`, which the wrap keeps, the same run is refused with
+/// `formal/verdict`: TLC still answers that a property is violated, and
+/// `StepsByOne` checked alone holds. Turns red if a violating run that
+/// names one property of several is judged by the configuration's answer
+/// alone, or the property it names is not checked alone.
+#[test]
+#[ignore = "needs the pinned Java, TLC and Apalache: sce-codegen formal install"]
+fn a_violation_among_several_properties_is_of_the_one_the_run_names() {
+    let fixture = consumer_manifest();
+    let fixture = fixture.parent().expect("its directory");
+    let named = fixture_copy(fixture, "consumer-rises", &[]);
+    let (status, printed) = models_run(&named, false);
+    assert_eq!(status, Some(0), "{printed}");
+    assert!(
+        printed.contains("ok   Counter_without_bound_rises.cfg: violates"),
+        "{printed}"
+    );
+
+    let other = fixture_copy(
+        fixture,
+        "consumer-steps-by-one",
+        &[
+            (
+                "models.json",
+                "\"property\": \"Rises\"",
+                "\"property\": \"StepsByOne\"",
+            ),
+            (
+                "Counter.cfg",
+                "PROPERTIES\n    Rises\n",
+                "PROPERTIES\n    StepsByOne\n",
+            ),
+        ],
+    );
+    let (status, printed) = models_run(&other, false);
+    assert_eq!(status, Some(1), "{printed}");
+    assert!(printed.contains("formal/verdict"), "{printed}");
+    assert!(
+        printed.contains(
+            "Counter_without_bound_rises.cfg: expected a violation of StepsByOne, and checked \
+             alone TLC answered 0: the violation is of another property the configuration checks"
+        ),
+        "{printed}"
+    );
+}
+
 /// The fixture's recorded subset is the fixed point Houdini reaches with the
 /// pinned Apalache, its property holds for every length, and the run without
 /// Same takes YAtMostThree with it; a subset that records a refuted candidate
@@ -182,7 +231,12 @@ fn a_manifest_not_as_the_tree_is_is_refused_with_exit_1() {
     std::fs::create_dir_all(&dir).expect("a directory");
     let fixture = consumer_manifest();
     let from = fixture.parent().expect("its directory");
-    for name in ["Counter.tla", "Counter.cfg", "Counter_without_bound.cfg"] {
+    for name in [
+        "Counter.tla",
+        "Counter.cfg",
+        "Counter_without_bound.cfg",
+        "Counter_without_bound_rises.cfg",
+    ] {
         std::fs::copy(from.join(name), dir.join(name)).expect("copied");
     }
     let mut manifest: serde_json::Value =

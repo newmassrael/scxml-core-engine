@@ -119,7 +119,7 @@ TLC's exit status is an input of the judge, never its exit. For each run of a mo
 |---|---|
 | `expect: holds` | 0, and the count of distinct states the run records |
 | `expect: violates` with `invariant: I` | 12, naming `I` and no other invariant |
-| `expect: violates` with `property: P` | 13; and, where the configuration checks more than `P`, a violation (12 or 13) of `P` checked alone (D4) |
+| `expect: violates` with `property: P` | 13; and, where the configuration checks another property beside `P`, a violation (12 or 13) of `P` checked alone (D4) |
 | a `promise` said `broken` | a violation (12 or 13) of the promise checked alone |
 | `expect: incomplete` | an action that leaves the variable named unassigned |
 

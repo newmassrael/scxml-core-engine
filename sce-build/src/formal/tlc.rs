@@ -303,6 +303,26 @@ pub fn sany_report(output: &str) -> Option<String> {
     Some(shown.join("\n"))
 }
 
+/// What a run SANY refused a module of ([`SANY_REFUSED`]) is said to have
+/// answered, in the one line a judge's verdict gives a run (docs/adr/0211,
+/// D5): SANY's report ([`sany_report`]), each line of it that says anything
+/// after the other; or, where TLC left with that status and printed no report
+/// the judge reads, that.
+pub fn sany_refusal(output: &str) -> String {
+    let said = sany_report(output).map_or_else(
+        || "it printed no report the judge reads".to_string(),
+        |report| {
+            report
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("; ")
+        },
+    );
+    format!("SANY refused a module, so TLC checked nothing: {said}")
+}
+
 /// Whether `line` begins what follows SANY's report of a parse or semantic
 /// error: the residual stack trace of a parse error, the warnings after the
 /// errors, SANY's abort and TLC's lines after it, or the next module SANY
@@ -867,6 +887,28 @@ Finished in 00s at (2026-12-05 02:30:00)";
                         Unknown operator: `NoEvent'.";
         assert_eq!(sany_report(SEMANTIC_ERROR).as_deref(), Some(expected));
         assert_eq!(reported(SEMANTIC_ERROR, 25), expected);
+    }
+
+    /// Turns red if the one line of a run SANY refused loses the module, the
+    /// place or the message of an error, keeps a blank line of the report, or
+    /// says nothing where SANY printed no report.
+    #[test]
+    fn a_run_sany_refused_is_one_line_of_what_sany_said() {
+        assert_eq!(
+            sany_refusal(SEMANTIC_ERROR),
+            "SANY refused a module, so TLC checked nothing: Semantic processing of module X; \
+             Semantic errors:; *** Errors: 1; line 32, col 45 to line 32, col 51 of module X; \
+             Unknown operator: `NoEvent'."
+        );
+        assert_eq!(
+            sany_refusal(PARSE_ERROR),
+            "SANY refused a module, so TLC checked nothing: Parsing file /tmp/tlc-1/X.tla; \
+             ***Parse Error***; Encountered \"NoEvent\" at line 32, column 45 and token \"}\""
+        );
+        assert_eq!(
+            sany_refusal("Error: Parsing or semantic analysis failed."),
+            "SANY refused a module, so TLC checked nothing: it printed no report the judge reads"
+        );
     }
 
     /// Turns red if a report of a run SANY refused nothing in is taken for

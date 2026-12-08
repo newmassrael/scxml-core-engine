@@ -1005,6 +1005,9 @@ pub fn judged(answer: &tlc::Answer) -> Judged {
             Some(at) => Judged::RefusedAt(at),
             None => Judged::NoVerdict("TLC wrote no graph of the run's states".to_string()),
         },
+        // A module SANY refused, the model's or the one written of the run:
+        // what SANY said of it (docs/adr/0211, D5).
+        tlc::SANY_REFUSED => Judged::NoVerdict(tlc::sany_refusal(&answer.output)),
         status => Judged::NoVerdict(format!(
             "TLC answered {status}, which judges nothing of a run"
         )),
@@ -4001,6 +4004,16 @@ mod tests {
             judged(&answer(255, "", None)),
             Judged::NoVerdict(_)
         ));
+        let refused = "Parsing file /tmp/t/MTrace.tla\n***Parse Error***\n\
+                       Encountered \"==\" at line 4, column 9\n\nResidual stack trace follows:\n";
+        assert_eq!(
+            judged(&answer(tlc::SANY_REFUSED, refused, None)),
+            Judged::NoVerdict(
+                "SANY refused a module, so TLC checked nothing: Parsing file /tmp/t/MTrace.tla; \
+                 ***Parse Error***; Encountered \"==\" at line 4, column 9"
+                    .to_string()
+            )
+        );
         let broken = "Error: Invariant NoRunAfterDeliveryEnded is violated.\n\
                       State 1: <Initial predicate>\n/\\ traceCursor = 1\n\
                       State 2: <TraceNext>\n/\\ traceCursor = 2\n\
