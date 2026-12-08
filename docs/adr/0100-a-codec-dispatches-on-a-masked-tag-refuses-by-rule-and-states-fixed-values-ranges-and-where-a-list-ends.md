@@ -383,6 +383,19 @@ type, of any `sce:bit-size` that is a number of bits or `vle`.
   `codec/variant-arm-inner-mid-undeclared`, and `codec/variant-arm-mid-mismatch` holds it equal to the arm's tag, as it
   holds `value=` today.
 
+Amended 2026-12-08, decided while building the Rust step: two elements the list above does not name take no fixed
+value either, each for the reason the list gives.
+
+- A field a gate decides (`sce:present-if`) takes no `sce:fixed` (`validation/attribute-rule-violated`). What says a
+  gated field is in a frame is the member a value holds it in (ADR 0058), and a fixed field has no member: nothing
+  would say whether the frame holds it. A consumer that needs a fixed field under a gate needs a decision on what
+  presents its presence, which this record does not make.
+- A chain tells its entries apart (`entry-id`) by nothing its entry codec fixes: not a field fixed whole, not a fixed
+  flag, not a carrier that holds a fixed flag the chain does not leave out of the identifier (`entry-id-except`). The
+  identifier is read off each entry's value where the chain is written, and a value holds no member of a fixed
+  element: `codec/constraint-on-derived-element`, judged where the chain imports its entry codec, as the chain's
+  continuation flag is.
+
 A fixed byte string (Kaitai's `contents:`) is not decided here; no consumer needs one.
 
 ### 4. A chain that may be empty at the end of its scope (L4)

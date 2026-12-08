@@ -1173,9 +1173,11 @@ class Codec:
                 if f.id in self.measured() or tag_ref == f.id:
                     raise Refused(f"{self.name}: `{f.id}` is fixed, and a measure or the tag of "
                                   "the variant is derived")
+                # What says a gated field is in a frame is the member the value
+                # holds it in, and a fixed field has none.
                 if f.gate is not None:
-                    raise Unread(f"{self.name}: `{f.id}`, a fixed field under a gate, is not "
-                                 "read yet")
+                    raise Refused(f"{self.name}: `{f.id}` is fixed, and a gate decides "
+                                  "whether a frame holds it")
             for flag in f.flags:
                 if flag.fixed_to is None:
                     continue
@@ -1549,6 +1551,10 @@ def read_held(
     if entry_id is not None:
         carrier, _, flag = entry_id.partition(".")
         held_in = next((f for f in child.fields if f.id == carrier), None)
+        # An entry states nothing of what its document fixes (docs/adr/0100
+        # §3), so no kind is read off a field it fixes.
+        if held_in is not None and held_in.fixed_to is not None:
+            raise Refused(f"{stem}: the kind `{entry_id}` of `{id}` is a field its entry fixes")
         # The kind is read from what the entry's value states, so it is an
         # element the value presents: a number, or a carrier stated whole.
         if held_in is None or held_in.sce_type not in WIDTH or not child.presented(held_in):
@@ -1561,6 +1567,13 @@ def read_held(
                 raise Unread(f"{stem}: `{id}` leaves `{name}` out of a kind it is not in")
             child.flag(carrier, except_flag)
             entry_except.append(except_flag)
+        # Nor off a flag it fixes: the one flag the kind is, or a flag of the
+        # carrier the kind is that the chain does not leave out of it.
+        fixed = [g.name for g in held_in.flags if g.fixed_to is not None
+                 and (g.name == flag if flag else g.name not in entry_except)]
+        if fixed:
+            raise Refused(f"{stem}: the kind `{entry_id}` of `{id}` holds "
+                          f"`{carrier}.{fixed[0]}`, which its entry fixes")
     elif node.get("entry-id-except") is not None:
         raise Unread(f"{stem}: `{id}` leaves a flag out of a kind it does not declare")
     if after_key and entry_id is None:
