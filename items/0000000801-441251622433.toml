@@ -1,9 +1,14 @@
 seq = 801
 id = "441251622433"
-order = 812
 
 [submit]
 commit = "1321803132b5fc916604376140297a7bf47492da"
 base = "31cb1354c53b4d2cadadee4029f0193e75155ab9"
 machine = "mf977c53d872e"
 at = 1796647963
+
+[return]
+reason = "conflict"
+detail = "sce-build/src/formal/document_model.rs"
+report = "mb2af4e1c456c:0000000801-441251622433/attempt-12.log"
+at = 1796703181
