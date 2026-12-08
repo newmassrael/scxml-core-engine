@@ -117,7 +117,7 @@
       <!-- A sequence cut short by the end of the string is not one. -->
       <sce:require cond="tails &lt;= n - i - 1"/>
       <sce:var name="k" type="uint32" init="1"/>
-      <sce:while cond="k &lt;= tails">
+      <sce:while cond="k &lt;= tails" max-iter="3">
         <sce:var name="b" type="uint32" init="data[i + k]"/>
         <sce:require cond="b &gt;= (k === 1 ? lo : 128) &amp;&amp; b &lt;= (k === 1 ? hi : 191)"/>
         <sce:assign target="k" expr="k + 1"/>

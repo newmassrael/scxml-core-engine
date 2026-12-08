@@ -54,7 +54,8 @@
       <sce:require cond="x.depth &lt;= 30 &amp;&amp; (x.depth &gt; prevDepth || (x.depth === prevDepth &amp;&amp; x.prefix &gt; prevPrefix))"/>
       <sce:assign target="prevDepth" expr="x.depth"/>
       <sce:assign target="prevPrefix" expr="x.prefix"/>
-      <sce:while cond="pd &lt;= 30 &amp;&amp; (pd &lt; x.depth || (pd === x.depth &amp;&amp; pp &lt; x.prefix))">
+      <!-- Each pass places the depth pd, 0 to 30, and moves past it. -->
+      <sce:while cond="pd &lt;= 30 &amp;&amp; (pd &lt; x.depth || (pd === x.depth &amp;&amp; pp &lt; x.prefix))" max-iter="31">
         <sce:var name="created" type="record:Node">
           <sce:set name="depth" expr="pd"/>
           <sce:set name="prefix" expr="pp"/>
@@ -84,7 +85,7 @@
         </sce:else>
       </sce:if>
     </sce:foreach>
-    <sce:while cond="pd &lt;= 30">
+    <sce:while cond="pd &lt;= 30" max-iter="31">
       <sce:var name="tail" type="record:Node">
         <sce:set name="depth" expr="pd"/>
         <sce:set name="prefix" expr="pp"/>

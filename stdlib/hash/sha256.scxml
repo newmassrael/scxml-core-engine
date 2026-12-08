@@ -170,7 +170,7 @@
       <sce:var name="g" type="uint64" init="h6"/>
       <sce:var name="h" type="uint64" init="h7"/>
       <sce:var name="t" type="uint32" init="0"/>
-      <sce:while cond="t &lt; 64">
+      <sce:while cond="t &lt; 64" max-iter="64">
         <sce:var name="word" type="uint64" init="0"/>
         <sce:if cond="t &lt; 16">
           <!-- Words 0 to 15 are the block's, big-endian (section 5.2.1), read
@@ -184,7 +184,7 @@
             </sce:if>
             <sce:else>
               <sce:var name="j" type="uint64" init="0"/>
-              <sce:while cond="j &lt; 4">
+              <sce:while cond="j &lt; 4" max-iter="4">
                 <sce:var name="p" type="uint64" init="block + t * 4 + j"/>
                 <sce:var name="part" type="uint64" init="0"/>
                 <sce:if cond="p &lt; n">

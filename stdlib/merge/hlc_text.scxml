@@ -46,8 +46,9 @@
     <sce:var name="unit" type="int64" init="1000"/>
     <sce:var name="field" type="uint32" init="0"/>
     <!-- year-month-dayThh:mm:ss.mmm : seven fields and the separator after each. -->
-    <sce:while cond="field &lt; 7">
-      <sce:while cond="unit &gt; 0">
+    <sce:while cond="field &lt; 7" max-iter="7">
+      <!-- At most four digits: the year's, from 1000. -->
+      <sce:while cond="unit &gt; 0" max-iter="4">
         <sce:var name="digit" type="uint8" init="48 + (value / unit) % 10"/>
         <sce:append target="out" expr="digit"/>
         <sce:assign target="unit" expr="unit / 10"/>
@@ -64,7 +65,7 @@
     <sce:var name="shift" type="uint32" init="12"/>
     <sce:var name="nibble" type="uint8" init="0"/>
     <sce:var name="more" type="bool" init="true"/>
-    <sce:while cond="more">
+    <sce:while cond="more" max-iter="4">
       <sce:assign target="nibble" expr="(ts.counter &gt;&gt; shift) &amp; 15"/>
       <sce:var name="upper" type="uint8" init="nibble &lt; 10 ? 48 + nibble : 55 + nibble"/>
       <sce:append target="out" expr="upper"/>
@@ -77,7 +78,7 @@
     <!-- The node: sixteen lower-case hex digits. -->
     <sce:assign target="shift" expr="60"/>
     <sce:assign target="more" expr="true"/>
-    <sce:while cond="more">
+    <sce:while cond="more" max-iter="16">
       <sce:assign target="nibble" expr="(ts.nodeId &gt;&gt; shift) &amp; 15"/>
       <sce:var name="lower" type="uint8" init="nibble &lt; 10 ? 48 + nibble : 87 + nibble"/>
       <sce:append target="out" expr="lower"/>

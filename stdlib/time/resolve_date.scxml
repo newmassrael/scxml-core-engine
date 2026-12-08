@@ -95,10 +95,12 @@
       </sce:if>
       <!-- Otherwise the next year that has it, which is at most eight years on
            for a 29 February (2096 to 2104). Each step is checked at the int32
-           a year is held in, so a year past the largest fails `overflow`. -->
+           a year is held in, so a year past the largest fails `overflow`. The
+           loop moves from the year after this one past at most seven years
+           without the day (2097 to 2103). -->
       <sce:assign target="landing" expr="landing + 1"/>
       <sce:assign target="landingLast" expr="monthLength(landing, expression.month)"/>
-      <sce:while cond="expression.day &gt; landingLast">
+      <sce:while cond="expression.day &gt; landingLast" max-iter="7">
         <sce:assign target="landing" expr="landing + 1"/>
         <sce:assign target="landingLast" expr="monthLength(landing, expression.month)"/>
       </sce:while>

@@ -72,7 +72,8 @@
     <sce:var name="k" type="uint64" init="0"/>
     <sce:var name="span" type="uint64" init="205891132094649"/>
     <sce:var name="descending" type="bool" init="true"/>
-    <sce:while cond="descending &amp;&amp; d &lt; 30">
+    <!-- One pass for each depth it descends from, 0 to 29. -->
+    <sce:while cond="descending &amp;&amp; d &lt; 30" max-iter="30">
       <sce:assign target="descending" expr="false"/>
       <sce:var name="started" type="bool" init="false"/>
       <sce:var name="last" type="uint64" init="0"/>
