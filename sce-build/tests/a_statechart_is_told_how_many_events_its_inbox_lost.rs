@@ -485,6 +485,17 @@ fn the_c11_drain_posts_the_signal_of_each_run_with_its_count() {
         ),
         "the signal's handle is held to the link's table:\n{c11}"
     );
+    // docs/adr/0086, section 8, item 8: a save leaves out the record of a
+    // signal, as it leaves out a row's.
+    let saved = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_signalled_saved_holds_link_record(\
+         const link_events_signalled_queued_event_t *queued) {\n",
+    );
+    assert!(
+        saved.contains("    case LINK_EVENTS_SIGNALLED_PAYLOAD_SIGNALLING_LOST:\n"),
+        "a save tells the entry that holds the signal's record:\n{saved}"
+    );
 }
 
 /// The machine itself posts the signal, and under the drive, where each event

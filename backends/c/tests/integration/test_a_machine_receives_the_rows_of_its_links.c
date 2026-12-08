@@ -21,7 +21,9 @@
 // instance the link's table no longer holds is discarded where the machine
 // takes it. A post the inbox has no room for answers so and is counted, and a
 // value no record holds, a text with a NUL in it, is refused before a slot is
-// taken, by the drive and by the post alike.
+// taken, by the drive and by the post alike. A save leaves out an event of a
+// row the machine has not taken (docs/adr/0086, section 8, item 8): its record
+// names an instance by a handle, and no restore reopens an instance.
 //
 // Fixtures: tests/forge/conformance/link_events/link_events_sessions.scxml and
 // link_events_notes.scxml, generated at build time by
@@ -36,6 +38,7 @@
 
 #include "../require_started.h"
 #include "link_events_notes_sm.h"
+#include "link_events_sessions_saved.h"
 #include "link_events_sessions_sm.h"
 
 static int failures = 0;
@@ -47,6 +50,9 @@ static int failures = 0;
             fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, what);                                              \
         }                                                                                                              \
     } while (0)
+
+/* The wall-clock moment a machine is saved at. */
+#define WALL_MS INT64_C(1700000000000)
 
 /* The facts of an instance of either link as its host opens it: a datagram
    link. */
@@ -294,6 +300,43 @@ static void an_event_of_an_instance_the_table_no_longer_holds_is_discarded(void)
     link_events_sessions_destroy(sm);
 }
 
+/* docs/adr/0086, section 8, item 8: a save leaves out an entry that holds the
+   record of a row. The record names the instance it came from by a handle and
+   a restore closes every instance, so a restored machine could only discard
+   the event. An event no link raised, queued behind it, is saved as ever, and
+   the machine that saved still takes the row. */
+static void a_save_leaves_out_a_row_s_event_the_machine_has_not_taken(void) {
+    static const kept_t THE_GREETING = {1u, 0x2Au, 0u, 0u, 0u, 0u, 0u, 0u};
+    static const kept_t AND_ITS_FRAME = {1u, 0x2Au, 0u, 0u, 0u, 0u, 1u, 0x01u};
+    static char text[16384];
+    sce_slot_index_t instance;
+    link_events_sessions_t *sm = sessions_with_an_instance(&instance);
+    heard_t heard = hearing(sm, instance);
+    link_events_sessions_event_with_meta_t stop;
+    sce_saved_error_t err;
+    size_t len = 0u;
+
+    /* A greeting and its frame, posted, and a call that takes one event: the
+       frame waits on the machine's queue, and the host's `stop` behind it. */
+    CHECK(link_events_session_deliver(NARROW, sizeof(NARROW), post_session, &heard) == 2u, "a greeting and its frame");
+    CHECK(heard.taken == 2u, "the inbox took both");
+    CHECK(link_events_sessions_set_max_external_events_per_call(sm, 1u), "a call takes one event");
+    link_events_sessions_step(sm);
+    CHECK(kept_is(sm, THE_GREETING), "the step took the greeting and left its frame queued");
+    memset(&stop, 0, sizeof(stop));
+    stop.event = LINK_EVENTS_SESSIONS_EVENT_STOP;
+    link_events_sessions_raise_external(sm, &stop);
+
+    memset(&err, 0, sizeof(err));
+    CHECK(link_events_sessions_save(sm, WALL_MS, text, sizeof(text), &len, &err), err.message);
+    CHECK(strstr(text, "\"external\":[{\"name\":\"stop\",") != NULL, "the save holds the host's event, first");
+    CHECK(strstr(text, "\"name\":\"session.") == NULL, "and no event of a row");
+
+    link_events_sessions_step(sm);
+    CHECK(kept_is(sm, AND_ITS_FRAME), "the machine that saved still takes the frame");
+    link_events_sessions_destroy(sm);
+}
+
 /* What the rows of `link_events_noted` were handed to. */
 typedef struct {
     link_events_notes_t *sm;
@@ -464,6 +507,7 @@ int main(void) {
     a_machine_off_the_drive_takes_each_posted_row_s_event_at_its_next_step();
     a_post_the_inbox_has_no_room_for_answers_full_and_is_counted();
     an_event_of_an_instance_the_table_no_longer_holds_is_discarded();
+    a_save_leaves_out_a_row_s_event_the_machine_has_not_taken();
     a_machine_under_the_drive_reads_a_row_s_text_and_keeps_a_copy();
     a_machine_off_the_drive_reads_a_posted_row_s_text_alike();
     a_text_that_holds_a_nul_is_refused_before_a_record_is_made();

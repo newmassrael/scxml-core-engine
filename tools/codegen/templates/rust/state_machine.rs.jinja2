@@ -3390,6 +3390,15 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
             ::sce_rust_runtime::portable::SlotIndex::new(slot, generation),
         ))
     }
+
+    // docs/adr/0086, section 8, item 8: the same of an event a queue holds,
+    // read from the record its payload is, in place: what a saved state
+    // leaves out.
+    fn queued_link_row(
+        payload: &Self::Payload,
+    ) -> ::core::option::Option<(usize, ::sce_rust_runtime::portable::SlotIndex)> {
+        Self::link_row(payload.data())
+    }
 {% endif %}
 {% else %}
     // docs/adr/0124: this document's events carry no typed data.

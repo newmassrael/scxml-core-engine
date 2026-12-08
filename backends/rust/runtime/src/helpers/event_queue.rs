@@ -185,6 +185,11 @@ impl<Payload, const N: usize, Person> EventQueue<Payload, N, Person> {
     pub fn persons(&self) -> impl Iterator<Item = &Person> {
         self.carried.iter().map(|(_, person)| person)
     }
+
+    /// The payload each queued event carries, front first, left in place.
+    pub fn payloads(&self) -> impl Iterator<Item = &Payload> {
+        self.carried.iter().map(|(payload, _)| payload)
+    }
 }
 
 impl<Payload, const N: usize, Person> Default for EventQueue<Payload, N, Person> {
@@ -598,6 +603,14 @@ pub trait EventQueueStorage<Payload, Person = NoPrincipal>: Default {
     fn persons<'a>(&'a self) -> impl Iterator<Item = &'a Person>
     where
         Person: 'a;
+    /// The payload each queued event carries, front first, left in place:
+    /// what a saved state reads to tell an event it leaves out, the record of
+    /// one a link's coupling raised (docs/adr/0086, section 8, item 8). Empty
+    /// for a queue whose events carry nothing of any size, which stores
+    /// nothing.
+    fn payloads<'a>(&'a self) -> impl Iterator<Item = &'a Payload>
+    where
+        Payload: 'a;
 }
 
 impl<Payload, const N: usize, Person> EventQueueStorage<Payload, Person>
@@ -629,6 +642,12 @@ impl<Payload, const N: usize, Person> EventQueueStorage<Payload, Person>
         Person: 'a,
     {
         EventQueue::persons(self)
+    }
+    fn payloads<'a>(&'a self) -> impl Iterator<Item = &'a Payload>
+    where
+        Payload: 'a,
+    {
+        EventQueue::payloads(self)
     }
 }
 
@@ -837,6 +856,20 @@ mod tests {
         assert!(!queue.events().has_events());
         assert!(queue.pop_carried().is_none());
         assert_eq!(queue.persons().count(), 0);
+        assert_eq!(queue.payloads().count(), 0);
+    }
+
+    /// What each queued event carries is read front first and left where it
+    /// is: the payloads a save reads beside the events.
+    #[test]
+    fn the_payloads_a_queue_carries_are_read_in_order_and_left_in_place() {
+        let mut queue: EventQueue<u8, 4> = EventQueue::new();
+        queue.push_carried(7, NoPrincipal);
+        queue.push_carried(9, NoPrincipal);
+        assert!(queue.payloads().copied().eq([7, 9]));
+        assert_eq!(queue.pop_carried(), Some((7, NoPrincipal)));
+        assert!(queue.payloads().copied().eq([9]));
+        assert!(queue.persons().eq([&NoPrincipal]));
     }
 
     #[test]

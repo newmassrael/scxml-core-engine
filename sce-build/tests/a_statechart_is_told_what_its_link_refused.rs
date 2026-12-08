@@ -864,6 +864,17 @@ fn the_c11_machine_is_told_each_refusal_through_its_coupling() {
     ] {
         assert!(c11.contains(written), "the C11 machine writes {written}:\n{c11}");
     }
+    // docs/adr/0086, section 8, item 8: a save leaves out the record of a
+    // refusal, as it leaves out a row's.
+    let saved = c11_function(
+        &c11,
+        "SCE_SM_FN static bool link_events_auditor_saved_holds_link_record(\
+         const link_events_auditor_queued_event_t *queued) {\n",
+    );
+    assert!(
+        saved.contains("    case LINK_EVENTS_AUDITOR_PAYLOAD_AUDITED_REFUSED:\n"),
+        "a save tells the entry that holds a refusal's record:\n{saved}"
+    );
     // A refusal is held to the paths the link declares, and its header, of
     // numbers alone, to no bound.
     let fits = c11_function(

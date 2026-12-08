@@ -1610,6 +1610,34 @@ void {{ _t }}_trace_datamodel(sce_jw_t *w, const void *machine) {
     {{ _t }}_save_variables((const {{ _t }}_t *)machine, w);
 }
 
+{% if link_coupling %}
+/* docs/adr/0086, section 8, item 8: whether the entry `queued` holds the record of an event the
+   coupling of a link raised: a row's, the event a link's refusals are posted as, or the one a link
+   signals its backpressure by. A save leaves such an entry out. Its record names the instance it
+   came from by a handle, a restore closes every instance the save held open (docs/adr/0111, D1),
+   and an event of an instance its link's table no longer holds is discarded where it is taken
+   (D2), so a restored machine could only discard it. An entry under one of those names that holds
+   no record, a text a host or a peer handed the machine, is written as every entry is. */
+SCE_SM_FN static bool {{ _t }}_saved_holds_link_record(const {{ _t }}_queued_event_t *queued) {
+    switch (queued->payload.tag) {
+{% for k in link_coupling.kinds %}
+{% for row in k.rows %}
+    case {{ row.tag }}:
+{% endfor %}
+{% if k.refusal %}
+    case {{ k.refusal.tag }}:
+{% endif %}
+{% if k.signal %}
+    case {{ k.signal.tag }}:
+{% endif %}
+{% endfor %}
+        return true;
+    default:
+        return false;
+    }
+}
+
+{% endif %}
 /* The members of this session, in the order every backend writes them: the shape and the id, the
    configuration and where the machine stands, every variable, what each history recorded, the
    delayed sends still waiting as the wall-clock moment each comes due, the children, the host-run
@@ -1921,6 +1949,12 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
             sce_saved_event_out_t event;
             char sender[SCE_MAX_SESSION_ID_LEN];
             bool sent_by_session;
+            at = (uint16_t)((at + 1u) % (uint16_t){{ _t | upper }}_EVENT_QUEUE_DEPTH);
+{% if link_coupling %}
+            if ({{ _t }}_saved_holds_link_record(queued)) {
+                continue;
+            }
+{% endif %}
             memset(&event, 0, sizeof(event));
             /* §scxml-5.10: a queued event is saved under the name it ARRIVED under, so a restore
                gives the machine the same `_event.name`. */
@@ -1945,7 +1979,6 @@ bool {{ _t }}_save_members(const {{ _t }}_t *sm, int64_t wall_now_ms, sce_jw_t *
 {% endif %}
             sce_jw_element(w);
             sce_saved_write_event(w, &event);
-            at = (uint16_t)((at + 1u) % (uint16_t){{ _t | upper }}_EVENT_QUEUE_DEPTH);
         }
     }
     sce_jw_end_array(w);
