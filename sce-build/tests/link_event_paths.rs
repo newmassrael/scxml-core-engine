@@ -734,6 +734,68 @@ fn c11_transmit_path_encodes_into_a_slot_of_the_transmit_pool() {
     assert_has(over, "(void)scout_tx_pool_over_pool_return(pool, &slot);");
 }
 
+/// docs/adr/0111, D3: a C11 link that sends names each row it sends and
+/// declares one value of a row with the event it is sent for, which one send
+/// takes for whichever row: what a machine that imports the link hands the
+/// sender its host registers. A link that sends through a pool has the same
+/// send into a pool of the lending type, in the header of those sends, and a
+/// link with no outbound row declares none of it. Red if the send hands a
+/// row's value to another row's path, or a value that names no row is
+/// answered as sent.
+#[test]
+fn c11_one_send_takes_the_value_of_whichever_row_it_names() {
+    let body = generate(OUTBOUND, Language::C11).expect("c11 link with an outbound row");
+    for needle in [
+        "    UDP_SCOUT_OUTBOUND_SCOUT_QUERY_SEND = 0, /* `scout.query.send` */\n} udp_scout_outbound_t;",
+        "    udp_scout_outbound_t event;\n    union {\n        const ",
+        " *ev_scout_query_send; /* `scout.query.send` */\n    } value;\n} udp_scout_sent_t;",
+        "static inline udp_scout_send_result_t udp_scout_link_send(\n    udp_scout_link_t *self, \
+         const udp_scout_sent_t *sent) {",
+        "    case UDP_SCOUT_OUTBOUND_SCOUT_QUERY_SEND:\n        return \
+         udp_scout_link_send_scout_query_send(self, sent->value.ev_scout_query_send);",
+        "    }\n    result.codec_status = SCE_FORGE_CODEC_OK;\n    result.link_status = \
+         SCE_FORGE_LINK_ERR_DRIVER;\n    return result;",
+    ] {
+        assert_has(&body, needle);
+    }
+    assert!(
+        !body.contains("pool_exhausted"),
+        "a link that names no pool answers nothing of one; full source:\n{body}"
+    );
+
+    let files = generate_files(OUTBOUND_THROUGH_POOL, Language::C11)
+        .expect("c11 link with a transmit pool");
+    let pooled = &files[0].1;
+    let over = &files[1].1;
+    assert_has(
+        pooled,
+        "    }\n    result.pool_exhausted = false;\n    result.codec_status = SCE_FORGE_CODEC_OK;\n    \
+         result.link_status = SCE_FORGE_LINK_ERR_DRIVER;",
+    );
+    assert!(
+        !pooled.contains("_over_send("),
+        "the link's own header sends into no lent pool; full source:\n{pooled}"
+    );
+    assert_has(
+        over,
+        "static inline udp_scout_send_result_t udp_scout_link_over_send(\n    udp_scout_link_t *self, \
+         scout_tx_pool_over_t *pool, const udp_scout_sent_t *sent) {",
+    );
+    assert_has(
+        over,
+        "    case UDP_SCOUT_OUTBOUND_SCOUT_QUERY_SEND:\n        return \
+         udp_scout_link_send_scout_query_send_over(self, pool, sent->value.ev_scout_query_send);",
+    );
+
+    let inbound = generate(INBOUND, Language::C11).expect("c11 link with inbound rows alone");
+    for absent in ["_outbound_t", "_sent_t", "udp_scout_link_send("] {
+        assert!(
+            !inbound.contains(absent),
+            "a link that sends nothing must not name `{absent}`; full source:\n{inbound}"
+        );
+    }
+}
+
 /// docs/adr/0111, D3 and D4: a C11 link that declares its stages gives the
 /// runtime's channel (sce/forge/link_batch.h) the table of its pool's lending
 /// operations, in the header of its sends into a pool of the lending type, and

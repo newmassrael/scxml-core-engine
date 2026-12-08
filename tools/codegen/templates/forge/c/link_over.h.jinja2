@@ -29,7 +29,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-{% macro over_sends(self_type, prefix, events, snake_name) %}
+{% macro over_sends(self_type, prefix, events, snake_name, upper_name) %}
 {% for row in events.outbound %}
 
 /* The transmit path of `{{ row.event }}` into a slot of `pool`, a pool of the
@@ -64,10 +64,30 @@ static inline {{ snake_name }}_send_result_t {{ prefix }}_send_{{ row.snake }}_o
     return result;
 }
 {% endfor %}
+
+/* The transmit path of the event `sent` names, with the value it holds, into
+ * a slot of `pool` (docs/adr/0111, D3 and D4): what
+ * `{{ prefix }}_send` is through the pool over the pool header's own storage,
+ * for a host that lends its pool. A value that names no row sends nothing,
+ * and is answered as a frame the driver did not send. */
+static inline {{ snake_name }}_send_result_t {{ prefix }}_over_send(
+    {{ self_type }} *self, {{ events.tx_pool.prefix }}_over_t *pool, const {{ snake_name }}_sent_t *sent) {
+    {{ snake_name }}_send_result_t result;
+    switch (sent->event) {
+{% for row in events.outbound %}
+    case {{ upper_name }}_OUTBOUND_{{ row.constant }}:
+        return {{ prefix }}_send_{{ row.snake }}_over(self, pool, sent->value.{{ row.member }});
+{% endfor %}
+    }
+    result.pool_exhausted = false;
+    result.codec_status = SCE_FORGE_CODEC_OK;
+    result.link_status = SCE_FORGE_LINK_ERR_DRIVER;
+    return result;
+}
 {% endmacro %}
-{{ over_sends(snake_name ~ "_link_t", snake_name ~ "_link", events, snake_name) }}
+{{ over_sends(snake_name ~ "_link_t", snake_name ~ "_link", events, snake_name, upper_name) }}
 {% if is_listener_with_sibling %}
-{{ over_sends(snake_name ~ "_established_session_t", snake_name ~ "_established_session", events, snake_name) }}
+{{ over_sends(snake_name ~ "_established_session_t", snake_name ~ "_established_session", events, snake_name, upper_name) }}
 {% endif %}
 {% if events.batching %}
 {% set batching = events.batching %}

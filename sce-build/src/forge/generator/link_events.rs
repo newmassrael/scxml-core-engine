@@ -64,7 +64,7 @@ pub(super) struct LinkInboundRow {
     /// event carries its value whole.
     each: Option<String>,
     /// The C11 member of the received value's union its value is handed in
-    /// ([`received_member`]).
+    /// ([`c11_value_member`]).
     member: String,
 }
 
@@ -173,6 +173,9 @@ pub(super) struct LinkOutboundRow {
     /// The event's name in snake case (`scout_query_send`): the C11 send
     /// function's suffix.
     snake: String,
+    /// The C11 member of the link's sent value that points at the row's value
+    /// ([`c11_value_member`]).
+    member: String,
     /// The codec's value type: Rust `Pascal`, C11 `snake_t`.
     codec_type: String,
     /// The codec's function prefix in C11 (`snake`, for `snake_encode_to_buf`).
@@ -486,7 +489,7 @@ pub(super) fn resolve(
             }
             Some(_) => {}
             None => inbound_events.push(LinkReceivedEvent {
-                member: received_member(&name),
+                member: c11_value_member(&name.constant),
                 name: name.clone(),
                 value_type: value.value_type.clone(),
                 value_borrowed: value.borrowed,
@@ -501,7 +504,7 @@ pub(super) fn resolve(
             }
         }
         inbound_rows.push(LinkInboundRow {
-            member: received_member(&name),
+            member: c11_value_member(&name.constant),
             name,
             when,
             decode,
@@ -583,6 +586,7 @@ pub(super) fn resolve(
         }
         outbound.push(LinkOutboundRow {
             snake: filters::to_snake_case(row.event.clone()),
+            member: c11_value_member(&name.constant),
             name,
             codec_type: codec.member_type.clone(),
             codec_prefix: codec.namespace.clone(),
@@ -878,7 +882,7 @@ impl<'m> EventNames<'m> {
 
     fn name(&mut self, event: &str, side: Side) -> Result<LinkEventName, ForgeError> {
         let variant = filters::to_pascal_case(event.to_string());
-        let constant = filters::to_upper_snake_case(event.to_string());
+        let constant = c11_event_constant(event);
         let spellable = variant
             .chars()
             .next()
@@ -936,12 +940,22 @@ impl<'m> EventNames<'m> {
     }
 }
 
-/// The C11 member of a link's received value that points at the value of the
-/// event `name`: its enumerator's suffix in lower case, after `ev_`, so that no
-/// event name spells a keyword of the language. Two names are never one
-/// enumerator ([`EventNames`]), so no two are one member.
-fn received_member(name: &LinkEventName) -> String {
-    format!("ev_{}", name.constant.to_ascii_lowercase())
+/// The suffix of the C11 enumerator a link names its event `event` by, placed
+/// after the link's own prefix and the side the event is of
+/// (`<LINK>_INBOUND_<suffix>`, `<LINK>_OUTBOUND_<suffix>`): what the link's
+/// header declares, and what a machine that imports the link names the event
+/// by.
+pub(crate) fn c11_event_constant(event: &str) -> String {
+    filters::to_upper_snake_case(event.to_string())
+}
+
+/// The C11 member of a link's received value, or of its sent one, that points
+/// at the value of the event whose enumerator's suffix is `constant`
+/// ([`c11_event_constant`]): the suffix in lower case, after `ev_`, so that no
+/// event name spells a keyword of the language. Two names of one side are
+/// never one enumerator ([`EventNames`]), so no two are one member.
+pub(crate) fn c11_value_member(constant: &str) -> String {
+    format!("ev_{}", constant.to_ascii_lowercase())
 }
 
 fn refused(m: &LinkModel, why: String) -> ForgeError {

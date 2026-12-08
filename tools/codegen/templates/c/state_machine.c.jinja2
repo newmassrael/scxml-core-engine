@@ -3611,6 +3611,19 @@ SCE_SM_FN static void host_handles_taken({{ csym_prefix }}{{ model.name }}_t *sm
 SCE_SM_FN static void host_handles_flush({{ csym_prefix }}{{ model.name }}_t *sm);
 SCE_SM_FN static void host_handles_end_run({{ csym_prefix }}{{ model.name }}_t *sm);
 {% endif %}
+{% if link_sends %}
+/* docs/adr/0111, D3: the machine's side of each send over a link, defined with
+   the table of the links, below; declared here because the statements that
+   send (`<send type="sce:link">`) come before that. Each hands one value of
+   its row to the sender the host registered for the link, and answers whether
+   the value was sent. */
+{% for s in link_sends %}
+{% for row in s.rows %}
+SCE_SM_FN static SCE_C_UNUSED bool {{ row.send }}({{ csym_prefix }}{{ model.name }}_t *sm, const char *send_id, sce_slot_index_t instance,
+                                  const {{ row.value }} *value);
+{% endfor %}
+{% endfor %}
+{% endif %}
 
 {# docs/adr/0084: a machine whose tree can run a host-run invocation takes its
    ending through the inbox — one that runs one itself, and a `sce-static` one,
@@ -7608,6 +7621,90 @@ SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_close_link_{{ k.name }}({{ csym
 SCE_SM_FN bool {{ csym_prefix }}{{ model.name }}_link_holds_{{ k.name }}(const {{ csym_prefix }}{{ model.name }}_t *sm, sce_slot_index_t handle) {
     return sm != NULL && sce_link_holds(sm->links.{{ k.name }}_entries, {{ k.capacity }}u, handle);
 }
+{% endfor %}
+{% for s in link_sends %}
+
+SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_register_link_sender_{{ s.name }}({{ csym_prefix }}{{ model.name }}_t *sm, {{ csym_prefix }}{{ model.name }}_link_sender_{{ s.name }}_fn sender, void *user_data) {
+    if (sm == NULL) {
+        return;
+    }
+    sm->links.{{ s.name }}_sender = sender;
+    sm->links.{{ s.name }}_sender_data = user_data;
+}
+{% for row in s.rows %}
+
+/* docs/adr/0111, D3: hand the instance of `{{ s.alias }}` that `instance` names one
+   value of the row `{{ row.event }}`, which is what a `<send type="sce:link">`
+   of the row runs. The machine's table is asked first, so the sender is never
+   handed a handle the table does not hold; then the sender the host registered
+   is handed the value with the row's event, and what it answers is the
+   statement's outcome. True when the value was sent. A send that was not has
+   raised its error by then, where the document names the event, under
+   `send_id`, the id the statement writes (the empty text for none):
+   `error.communication` with the reason the outcome is, for a send the table,
+   the link or its instance refuses, and `error.execution` for a send no host
+   serves a sender for. */
+SCE_SM_FN static SCE_C_UNUSED bool {{ row.send }}({{ csym_prefix }}{{ model.name }}_t *sm, const char *send_id, sce_slot_index_t instance,
+                                  const {{ row.value }} *value) {
+    {{ s.sent }} sent;
+    {{ s.result }} result;
+    (void)send_id;
+    if (!sce_link_holds(sm->links.{{ s.name }}_entries, {{ s.capacity }}u, instance)) {
+{% if 'error.communication' in model.events %}
+        {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+            sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_STALE_LINK,
+            {{ reason("link_send_stale", row.construct) }}, send_id);
+{% endif %}
+        return false;
+    }
+    if (sm->links.{{ s.name }}_sender == NULL) {
+{% if 'error.execution' in model.events %}
+        {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+            sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_PROCESSOR_UNREGISTERED,
+            {{ reason("link_send_unserved", row.construct, s.alias) }}, send_id);
+{% endif %}
+        return false;
+    }
+    sent.event = {{ row.outbound }};
+    sent.value.{{ row.member }} = value;
+    result = sm->links.{{ s.name }}_sender(sm->links.{{ s.name }}_sender_data, instance, &sent);
+{% if s.pooled %}
+    if (result.pool_exhausted) {
+{% if 'error.communication' in model.events %}
+        {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+            sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_POOL_EXHAUSTED,
+            {{ reason("link_send_pool_exhausted", row.construct) }}, send_id);
+{% endif %}
+        return false;
+    }
+{% endif %}
+    if (result.codec_status != SCE_FORGE_CODEC_OK) {
+{% if 'error.communication' in model.events %}
+        {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+            sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_ENCODE_REFUSED,
+            {{ reason("link_send_encode_refused", row.construct) }}, send_id);
+{% endif %}
+        return false;
+    }
+    if (result.link_status == SCE_FORGE_LINK_ERR_BACKPRESSURE) {
+{% if 'error.communication' in model.events %}
+        {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+            sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_BACKPRESSURE_DROP,
+            {{ reason("link_send_backpressure", row.construct) }}, send_id);
+{% endif %}
+        return false;
+    }
+    if (result.link_status != SCE_FORGE_LINK_OK) {
+{% if 'error.communication' in model.events %}
+        {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
+            sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_SEND_FAILED,
+            {{ reason("link_send_failed", row.construct) }}, send_id);
+{% endif %}
+        return false;
+    }
+    return true;
+}
+{% endfor %}
 {% endfor %}
 {% if static_saved_shape %}
 

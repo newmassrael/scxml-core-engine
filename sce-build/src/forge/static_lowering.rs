@@ -23936,11 +23936,9 @@ impl CTarget {
                 // The machine ends a host handle through its door
                 // (docs/adr/0111, D3, [`StaticTarget::host_handle_end`]).
                 "sce_handle_end" => {}
-                // A send over a link is named as the document writes it
-                // (docs/adr/0111, D3).
-                "sce_link_send" => {
-                    return Some(crate::forge::link_send::construct(&action.event));
-                }
+                // The machine sends over a link through the sender its host
+                // registers (docs/adr/0111, D3, [`StaticTarget::link_send`]).
+                "sce_link_send" => {}
                 // A test component's statements are calls on its runtime
                 // context (docs/SCE_TEST_PROFILE.md §12.3,
                 // [`StaticTarget::test_statement`]).
@@ -25967,6 +25965,44 @@ impl StaticTarget for CTarget {
             "{}_host_handle_end(sm, {kind}u, sce_slot_index({slot}, {generation}));",
             self.machine
         ))
+    }
+    // The machine's function of the row (`c/state_machine.c.jinja2`,
+    // [`crate::forge::link_send::c11_send_fn`]) asks the machine's table, hands
+    // the value to the sender the host registered, and raises what a failure
+    // raises. It answers whether the value was sent, and a send that was not
+    // ends its block by the `return` every block's function ends on. The value
+    // is the struct the row's codec declares, named by the sibling convention
+    // and made in a block of the statement's own before the function is
+    // called. Where a field's value can fail, the failure is read before the
+    // call, as a statement that can fail reads it
+    // ([`Self::receiving_statement`]), so a failure sends nothing. A statement
+    // that writes no id hands the empty text, as an error raised with none
+    // does.
+    fn link_send(&self, send: &LinkSend<'_>) -> Option<String> {
+        let fields: Vec<String> = send
+            .fields
+            .iter()
+            .map(|(id, value)| format!(".{} = {value}", filters::to_snake_case(id.clone())))
+            .collect();
+        let made = format!(
+            "const {} sce_value = {{ {} }};",
+            crate::forge::link_send::c11_value_type(send.codec),
+            fields.join(", ")
+        );
+        let handed = format!(
+            "if (!{}(sm, {}, sce_slot_index({}, {}), &sce_value)) {{ return; }}",
+            crate::forge::link_send::c11_send_fn(send.machine, &send.kind.alias, send.event),
+            c_text(send.id.unwrap_or_default()),
+            send.slot,
+            send.generation
+        );
+        Some(match send.value_failed {
+            None => format!("{{ {made} {handed} }}"),
+            Some(failed) => format!(
+                "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; {made} \
+                 if (sce_failure_.failed) {{ {failed} return; }} {handed} }}"
+            ),
+        })
     }
     // The machine is cleared before its variables are declared, and the zero
     // storage of a map is no map until the machine starts it under its seed

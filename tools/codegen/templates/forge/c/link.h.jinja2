@@ -17,7 +17,8 @@
  * decodes every frame it has with the framer codec `{{ framer }}` and
  * injects the event of every `<sce:inbound>` row whose `when` holds for the
  * frame. Transmit path: one `{{ snake_name }}_link_send_<event>` per
- * `<sce:outbound>` row encodes the event's value with its codec into
+ * `<sce:outbound>` row, and `{{ snake_name }}_link_send` for a value that
+ * names its row, encodes the event's value with its codec into
 {% if events.tx_pool %}
  * a slot of the transmit pool `{{ tx_pool }}`
 {% else %}
@@ -201,6 +202,26 @@ typedef struct {
     sce_forge_codec_status_t codec_status;
     sce_forge_link_status_t link_status;
 } {{ snake_name }}_send_result_t;
+
+/* The events this link sends, one per `<sce:outbound>` row. */
+typedef enum {
+{% for row in events.outbound %}
+    {{ upper_name }}_OUTBOUND_{{ row.constant }} = {{ loop.index0 }}, /* `{{ row.event }}` */
+{% endfor %}
+} {{ snake_name }}_outbound_t;
+
+/* One value of a row, with the event it is handed to the link for
+ * (docs/adr/0111, D3): what a machine that imports this link hands the sender
+ * its host registers for each `<send type="sce:link">`. `value` holds the
+ * member of `event`, valid for the call only. */
+typedef struct {
+    {{ snake_name }}_outbound_t event;
+    union {
+{% for row in events.outbound %}
+        const {{ row.codec_type }} *{{ row.member }}; /* `{{ row.event }}` */
+{% endfor %}
+    } value;
+} {{ snake_name }}_sent_t;
 {% endif %}
 {% macro received(row, value, pad) %}
 {% if row.each %}
@@ -788,6 +809,29 @@ static inline {{ snake_name }}_send_result_t {{ prefix }}_send_{{ row.snake }}(
 }
 {% endif %}
 {% endfor %}
+{% if events.outbound %}
+
+/* The transmit path of the event `sent` names, with the value it holds
+ * (docs/adr/0111, D3): the one call a sender a host registers with a machine
+ * makes for whichever row the machine sends. A value that names no row sends
+ * nothing, and is answered as a frame the driver did not send. */
+static inline {{ snake_name }}_send_result_t {{ prefix }}_send(
+    {{ self_type }} *self, const {{ snake_name }}_sent_t *sent) {
+    {{ snake_name }}_send_result_t result;
+    switch (sent->event) {
+{% for row in events.outbound %}
+    case {{ upper_name }}_OUTBOUND_{{ row.constant }}:
+        return {{ prefix }}_send_{{ row.snake }}(self, sent->value.{{ row.member }});
+{% endfor %}
+    }
+{% if events.tx_pool %}
+    result.pool_exhausted = false;
+{% endif %}
+    result.codec_status = SCE_FORGE_CODEC_OK;
+    result.link_status = SCE_FORGE_LINK_ERR_DRIVER;
+    return result;
+}
+{% endif %}
 {% endmacro %}
 
 /* Generated wrapper around an `sce_forge_link_t` driver handle.

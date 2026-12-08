@@ -630,6 +630,33 @@ pub const REASONS: &[Reason] = &[
         text: "<invoke type='{v}' id='{v}'>: _sce_deadline_ms='{v}' is not a whole number of \
                milliseconds",
     },
+    // A send over a link (docs/adr/0111, D3); `{0}` is the statement as the
+    // document writes it, and `{1}` the alias the document imports the link
+    // under. Each sentence is the one the Rust machine raises for the outcome.
+    Reason {
+        row: "link_send_stale",
+        text: "{0}: the machine's table no longer holds the instance the handle names",
+    },
+    Reason {
+        row: "link_send_unserved",
+        text: "{0}: no host serves a sender for the link {1}",
+    },
+    Reason {
+        row: "link_send_pool_exhausted",
+        text: "{0}: every slot of the link's transmit pool is in use",
+    },
+    Reason {
+        row: "link_send_encode_refused",
+        text: "{0}: the row's codec refused the value",
+    },
+    Reason {
+        row: "link_send_backpressure",
+        text: "{0}: the link's driver dropped the frame under its backpressure policy",
+    },
+    Reason {
+        row: "link_send_failed",
+        text: "{0}: the link's driver did not send the frame",
+    },
     // `<donedata>`.
     Reason {
         row: "donedata_failed",

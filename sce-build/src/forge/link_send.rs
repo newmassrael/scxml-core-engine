@@ -331,21 +331,171 @@ fn bind(actions: &mut [Action], handles: &Handles, carried: &[Carried], kinds: &
     }
 }
 
-/// The links `model` sends over, each by its position in
-/// [`SCXMLModel::link_kinds`], as [`resolve`] wrote it on the statement: the
-/// links whose host registers a sender.
-pub fn kinds_sent_over(model: &SCXMLModel) -> BTreeSet<usize> {
-    let mut kinds = BTreeSet::new();
+/// The rows `model` sends, each by its event, under the link it is a row of:
+/// the link's position in [`SCXMLModel::link_kinds`], as [`resolve`] wrote it
+/// on the statement.
+pub fn rows_sent_over(model: &SCXMLModel) -> BTreeMap<usize, BTreeSet<String>> {
+    let mut rows: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     for block in model.content_blocks() {
         for action in block.actions() {
             action.walk(&mut |action| {
-                if action.action_type == ACTION_TYPE {
-                    kinds.extend(action.link_send);
+                let sent = action
+                    .link_send
+                    .filter(|_| action.action_type == ACTION_TYPE);
+                if let Some(kind) = sent {
+                    rows.entry(kind).or_default().insert(action.event.clone());
                 }
             });
         }
     }
-    kinds
+    rows
+}
+
+/// The links `model` sends over, each by its position in
+/// [`SCXMLModel::link_kinds`]: the links whose host registers a sender.
+pub fn kinds_sent_over(model: &SCXMLModel) -> BTreeSet<usize> {
+    rows_sent_over(model).into_keys().collect()
+}
+
+/// The function of a C11 machine's source each send of the row `event` over
+/// the link imported as `alias` calls, `machine` the symbol every name of the
+/// machine starts with: the alias as the machine's table names the link, and
+/// the event as the link's own send of the row is named.
+pub(crate) fn c11_send_fn(machine: &str, alias: &str, event: &str) -> String {
+    format!(
+        "{machine}_link_send_{}_{}",
+        crate::filters::to_c11_lower_ident(alias.into()),
+        crate::filters::to_snake_case(event.to_string())
+    )
+}
+
+/// What a C11 machine names the document `document` by, which a link it
+/// imports names and it does not import itself: the sibling convention every
+/// import uses (`#include "<document>.h"`, `<document>_t`).
+fn c11_sibling(document: &str) -> crate::forge::generator::ImportIdentity {
+    crate::forge::generator::forge_import_identity(
+        document,
+        &crate::generator::Language::C11,
+        false,
+        &crate::ForgeCompileOptions::default(),
+    )
+}
+
+/// The C11 type of the value the codec whose document names itself `codec`
+/// encodes, which a send makes one of.
+pub(crate) fn c11_value_type(codec: &str) -> String {
+    c11_sibling(codec).member_type
+}
+
+/// One row a C11 machine sends over a link, as its templates write the
+/// function each send of the row calls.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11LinkSentRow {
+    /// The event the row's `<sce:outbound>` declares.
+    pub event: String,
+    /// The function of the machine's source a send of the row calls
+    /// ([`c11_send_fn`]).
+    pub send: String,
+    /// The enumerator the link's header names the row by.
+    pub outbound: String,
+    /// The member of the link's sent value that points at the row's value.
+    pub member: String,
+    /// The type of the value the row's codec encodes.
+    pub value: String,
+    /// The statement as its failure names it ([`construct`]).
+    pub construct: String,
+}
+
+/// One link a C11 machine sends over, as its templates write the sender its
+/// host registers and what a failed send raises (docs/adr/0111, D3, as
+/// amended 2026-12-08).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct C11LinkSender {
+    /// The alias the document imports the link under.
+    pub alias: String,
+    /// The alias as a C identifier: the suffix of the function a host
+    /// registers its sender by, and the name of the machine's table of the
+    /// link.
+    pub name: String,
+    /// How many instances its table holds at once.
+    pub capacity: u32,
+    /// The line that includes the link's header, by the sibling convention
+    /// every import uses.
+    pub include: String,
+    /// The link's type of one value of a row with the event it is sent for,
+    /// which the sender is handed.
+    pub sent: String,
+    /// The link's type of what a send did, which the sender answers.
+    pub result: String,
+    /// The link names a transmit pool, so a send of it can find no free slot.
+    pub pooled: bool,
+    /// The rows the document sends, in the order the link declares them.
+    pub rows: Vec<C11LinkSentRow>,
+}
+
+/// The links a C11 machine sends over, in the order the document imports
+/// them, each with the rows the document sends; none for a document that
+/// sends over no link. The machine includes each link's header and names its
+/// types by the sibling convention every import uses. Two sends whose
+/// functions the machine would name alike are refused by name.
+pub fn c11_senders(
+    model: &SCXMLModel,
+    csym_prefix: &str,
+) -> Result<Vec<C11LinkSender>, crate::forge::error::GenerateError> {
+    let machine = format!("{csym_prefix}{}", model.name);
+    let mut senders = Vec::new();
+    let mut named: BTreeMap<String, String> = BTreeMap::new();
+    for (index, events) in rows_sent_over(model) {
+        let Some(kind) = model.link_kinds.get(index) else {
+            continue;
+        };
+        let link = crate::filters::to_snake_case(kind.link.clone());
+        let link_upper = link.to_uppercase();
+        let mut rows = Vec::with_capacity(events.len());
+        for row in kind
+            .transmit
+            .rows
+            .iter()
+            .filter(|row| events.contains(&row.event))
+        {
+            let statement = construct(&row.event);
+            let value = row.value.as_ref().map_err(|why| {
+                crate::forge::error::GenerateError::unsupported(format!(
+                    "{statement}: a statechart says no value of the row {} of the link {}: \
+                     {why} (docs/adr/0111, D3)",
+                    row.event, kind.alias
+                ))
+            })?;
+            let send = c11_send_fn(&machine, &kind.alias, &row.event);
+            let sends = format!("{statement} over the link {}", kind.alias);
+            if let Some(other) = named.insert(send.clone(), sends.clone()) {
+                return Err(crate::forge::error::GenerateError::unsupported(format!(
+                    "{other} and {sends}: a C11 machine names the function of both {send}; \
+                     import one of the links under another alias (docs/adr/0111, D3)"
+                )));
+            }
+            let constant = crate::forge::generator::c11_link_event_constant(&row.event);
+            rows.push(C11LinkSentRow {
+                event: row.event.clone(),
+                send,
+                outbound: format!("{link_upper}_OUTBOUND_{constant}"),
+                member: crate::forge::generator::c11_link_value_member(&constant),
+                value: c11_value_type(&value.codec),
+                construct: statement,
+            });
+        }
+        senders.push(C11LinkSender {
+            alias: kind.alias.clone(),
+            name: crate::filters::to_c11_lower_ident(kind.alias.as_str().into()),
+            capacity: kind.capacity,
+            include: c11_sibling(&kind.link).include_stmt,
+            sent: format!("{link}_sent_t"),
+            result: format!("{link}_send_result_t"),
+            pooled: kind.transmit.pooled,
+            rows,
+        });
+    }
+    Ok(senders)
 }
 
 /// Judge each send over a link `model` writes against the links it imports,

@@ -40,6 +40,9 @@ mod kotlin_test_template;
 mod length_guard;
 mod link_events;
 pub(crate) use link_events::DECODED as LINK_DECODED;
+pub(crate) use link_events::{
+    c11_event_constant as c11_link_event_constant, c11_value_member as c11_link_value_member,
+};
 mod printed_codec;
 mod python_source;
 mod python_test_tables;

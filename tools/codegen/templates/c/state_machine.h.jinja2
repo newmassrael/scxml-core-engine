@@ -196,6 +196,16 @@
 {{ k.include }}
 {% endfor %}
 {% endif %}
+{% set coupled_includes = (link_coupling.kinds | map(attribute='include') | list) if link_coupling else [] %}
+{% for s in link_sends if s.include not in coupled_includes %}
+{% if loop.first %}
+
+/* docs/adr/0111, D3: the header of each link this machine sends over, whose
+   value of a row the sender its host registers is handed, by the sibling
+   convention every import uses. */
+{% endif %}
+{{ s.include }}
+{% endfor %}
 {% set latched_links = (link_coupling.kinds | selectattr('refusal') | list) if link_coupling else [] %}
 {% set tallied_links = (link_coupling.kinds | selectattr('signal') | list) if link_coupling else [] %}
 {% if latched_links or tallied_links %}
@@ -1247,9 +1257,22 @@ typedef struct {{ csym_prefix }}{{ model.name }}_link_claim {
     uint32_t kind;
     sce_slot_index_t handle;
 } {{ csym_prefix }}{{ model.name }}_link_claim_t;
+{% for s in link_sends %}
+
+/* docs/adr/0111, D3: the sender of the link `{{ s.alias }}`, which the host
+   registers (`{{ csym_prefix }}{{ model.name }}_register_link_sender_{{ s.name }}`) and each
+   `<send type="sce:link">` of the document over the link is handed to:
+   `instance` is the handle of the instance, which the machine's table holds,
+   and `sent` one value of a row with the event it is sent for, valid for the
+   call only. It answers what the instance's own send answers, which is the
+   statement's outcome. */
+typedef {{ s.result }} (*{{ csym_prefix }}{{ model.name }}_link_sender_{{ s.name }}_fn)(void *user_data, sce_slot_index_t instance,
+                                  const {{ s.sent }} *sent);
+{% endfor %}
 
 /* What the machine keeps of the links its document imports: each link's
-   entries, {% if links.dials %}the dialer the host registered for each, {% endif %}the handle events
+   entries, {% if links.dials %}the dialer the host registered for each, {% endif %}{% if link_sends %}the sender it
+   registered for each link the document sends over, {% endif %}the handle events
    queued and not yet taken, and the one being taken. A handle event waits in the
    external queue, so no more of them wait than the queue holds. */
 typedef struct {{ csym_prefix }}{{ model.name }}_links {
@@ -1261,6 +1284,12 @@ typedef struct {{ csym_prefix }}{{ model.name }}_links {
     sce_link_dialer_fn dialers[{{ links.kinds | length }}];
     void *dialer_data[{{ links.kinds | length }}];
 {% endif %}
+{% for s in link_sends %}
+    /* The sender of `{{ s.alias }}` and what it is handed back; none until the
+       host registers one. */
+    {{ csym_prefix }}{{ model.name }}_link_sender_{{ s.name }}_fn {{ s.name }}_sender;
+    void *{{ s.name }}_sender_data;
+{% endfor %}
     {{ csym_prefix }}{{ model.name }}_link_claim_t claims[{{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_QUEUE_DEPTH];
     uint32_t claim_count;
     {{ csym_prefix }}{{ model.name }}_link_claim_t taking;
@@ -2720,6 +2749,18 @@ bool {{ csym_prefix }}{{ model.name }}_close_link_{{ k.name }}({{ csym_prefix }}
    `handle`. */
 bool {{ csym_prefix }}{{ model.name }}_link_holds_{{ k.name }}(const {{ csym_prefix }}{{ model.name }}_t *sm,
                                   sce_slot_index_t handle);
+{% endfor %}
+{% for s in link_sends %}
+
+/* docs/adr/0111, D3: register `sender` for the link `{{ s.alias }}`, replacing any
+   registered for it: each `<send type="sce:link">` of the document over an
+   instance the machine's table holds is handed to it with `user_data`, within
+   the step the statement runs in, so it does not wait. A send over a link the
+   host registered no sender for raises `error.execution` and sends nothing, as
+   a send to a processor no host serves does. A restore builds the machine
+   again, so a host registers each sender again after it. */
+void {{ csym_prefix }}{{ model.name }}_register_link_sender_{{ s.name }}({{ csym_prefix }}{{ model.name }}_t *sm,
+                                  {{ csym_prefix }}{{ model.name }}_link_sender_{{ s.name }}_fn sender, void *user_data);
 {% endfor %}
 {% endif %}
 
