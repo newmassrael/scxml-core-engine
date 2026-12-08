@@ -505,7 +505,9 @@ impl {{ machine_name }}Payload {
     /// callback: where the frame, or a value of it, was refused and why, each
     /// a value of this machine's enum for it, how many of its bytes were read,
     /// whether the instance closes, and `link`, the handle of the instance the
-    /// frame came in on (docs/adr/0111, D2).
+    /// frame came in on (docs/adr/0111, D2). Its `untold`, how many refusals
+    /// a latch counted into it, is zero: the inbox this machine is posted into
+    /// takes every refusal, so none waits for room.
 {% if refusal.fallible %}
     /// None where a text or a byte string of the framer's value does not fit
     /// the record the event carries.
@@ -541,6 +543,10 @@ impl {{ machine_name }}Payload {
                 offset: <u32 as ::core::convert::TryFrom<usize>>::try_from(refusal.offset)
                     .unwrap_or(u32::MAX),
                 closes: refusal.closes,
+                {# The inbox this coupling posts into is unbounded, so it takes
+                   every refusal and the latch of an instance counts none into
+                   another (docs/adr/0111, D2, as amended 2026-12-08). #}
+                untold: 0,
 {% if refusal.header %}
                 header: {{ refusal.header }},
 {% endif %}

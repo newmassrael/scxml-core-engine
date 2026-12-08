@@ -65,6 +65,11 @@ pub const OFFSET_FIELD: &str = "offset";
 /// it.
 pub const CLOSES_FIELD: &str = "closes";
 
+/// The field of a refusal's event data that holds how many later refusals of
+/// the instance the latch counted into it while it was held for a full inbox
+/// (docs/adr/0111, D2, "A refusal is never lost").
+pub const UNTOLD_FIELD: &str = "untold";
+
 /// The variant of a link's refusal path that names a frame no row's `when`
 /// holds for, spelled as the standard library spells a variant.
 pub const NO_ROW_VARIANT: &str = "noRow";

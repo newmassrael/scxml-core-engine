@@ -1070,6 +1070,14 @@ target_compile_options(host_handle_test_c PRIVATE -Wall -Wextra -Wpedantic -Werr
 target_link_libraries(host_handle_test_c PRIVATE sce_queue_host_intrinsics)
 add_test(NAME host_handle_c COMMAND host_handle_test_c)
 
+# The refusal latch of an instance of a link (docs/adr/0111, D2, as amended
+# 2026-12-08): sce/link_latch.h of the C11 runtime, the word a poster and the
+# machine order themselves through, run on the host's atomics.
+add_executable(link_latch_test_c "${CMAKE_CURRENT_SOURCE_DIR}/link_latch_test.c")
+target_compile_options(link_latch_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(link_latch_test_c PRIVATE sce_queue_host_intrinsics)
+add_test(NAME link_latch_c COMMAND link_latch_test_c)
+
 # The buffer-pool kind's lending contract (docs/adr/0111 D4): a run-time count
 # and length, storage the caller holds, the generational index and its reclaim,
 # the headroom and the prefixed take, and a received slot lent to the events of

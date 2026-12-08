@@ -1518,3 +1518,83 @@ generated and no longer refused by name. Writing it decided the following.
   refusals `_post_refused_<link>` posts, as in Rust.
 - **What remains**: the rest of step 5's order. The refusal latch, the inbox's backpressure policies, the send, the
   listeners, and the machine talking to itself over a loopback link.
+
+## Amendment, 2026-12-08: a refusal the inbox has no room for waits in the latch of its instance
+
+D2 says a refusal is never lost: one that finds the inbox full is held in the latch of its link instance and posted
+when the inbox has room, before any later event of that instance, with the refusals that arrive meanwhile counted into
+it. The latch is now written. Writing it decided the following.
+
+- **The latch is the C11 lane's, where the inbox is bounded.** The inbox a C11 machine is posted into holds
+  `SCE_MAX_INBOX` inputs, so `<machine>_post_refused_<link>` can find it full. The inbox a Rust machine's coupling
+  posts into (`EngineInbox`, the std profile) has no bound: it refuses a post only for an engine that is gone or a
+  session the tree does not hold, never for room. A Rust machine therefore holds no latch, and its record says so
+  (below). The bounded Rust inbox (`BoundedInbox`) has no coupling of a link yet; its latch is written with that
+  coupling.
+- **The record says how many it stands for: `untold`.** `sce:std/link/refusal.scxml` gains `untold`, a `uint32`: how
+  many later refusals of the instance the latch counted into this one. It is 0 of a refusal the inbox took and of one
+  processed under the drive, and always 0 in Rust. A machine that must know of every refusal reads it; one that
+  closes the link on any refusal does not need to. This is the count D2 names, carried where the machine reads
+  everything else of a refusal, and not D2's `dropped`, which counts the rest of a batch.
+- **One latch beside each entry of the link's table, in the machine.** The machine keeps, for each link that names
+  `<sce:refused>`, an array of latches as long as the link's table and beside each the record of the refusal it holds,
+  in the machine's own type (`<machine>_link_latches_t`). They stand in the part of the machine another context may
+  reach, after the inbox, since a poster writes them. A latch is the word `sce_link_latch_t` of `sce/link_latch.h`;
+  all zero is empty.
+- **The word holds the state, the count and the instance.** Two bits of state (empty, writing, held, taking),
+  fourteen bits of count, which stays at 16383, and the low sixteen bits of the generation of the instance the latch
+  stands for. A poster moves it from empty to writing by one compare-and-swap, writes the record, which is its own
+  while the word says writing, and publishes it. The machine moves a held latch to taking, and empties it in the step
+  that answers the count. No step waits for another context, so an interrupt handler posts through it. This is the
+  shape D3's amendment of 2026-12-05 gave the door's entry: one 32-bit word, and beside it what only the party the
+  word names may touch.
+- **Why the word names the instance.** The table of a link's instances is the machine's alone, so a poster cannot ask
+  it whether its instance is still the one the entry holds, and a post for an instance the machine closed may be under
+  way when the next is opened in the entry. Without the instance in the word such a post could take the latch of the
+  new instance, whose refusals would then be counted into a record the machine discards. With it, every step a poster
+  takes is a compare-and-swap of a word that names its own instance, and the machine writes the word's instance where
+  it opens one. The 64-bit generation does not fit beside the state in a word a 32-bit target swaps, as D3 found;
+  sixteen bits tell an instance from the 65535 that follow it in its entry. That is enough because the word guards one
+  call under way and not a name that is kept: the handle a document keeps is still judged by all 64 bits where the
+  machine takes the event.
+- **What a post of a refusal does**, in order: (1) if the latch holds a refusal of the instance, the new one is
+  counted into it; (2) otherwise it is offered to the inbox; (3) if the inbox has no room, the latch is taken and the
+  record made in it, or, where another post took it in between, the refusal is counted. (1) and (3) answer the new
+  `SCE_LINK_POST_HELD`: the machine will be told, and the poster posts it no more. A refusal whose instance is not the
+  one the latch stands for, or whose handle is past the table, is never held; with no room in the inbox it answers
+  `SCE_LINK_POST_FULL`. Nothing is lost by that, since the machine discards a refusal of an instance its table no
+  longer holds.
+- **No later event of the instance passes a refusal held.** While the latch of an instance holds a refusal,
+  `<machine>_post_<link>` answers a row's event of that instance `SCE_LINK_POST_FULL` and counts it as a post the
+  inbox refused, whether or not the inbox has room by then. It is the inbox's refusal, which D2's next decision makes
+  the link's backpressure. The events of one instance are posted by its pump, one context at a time, so the order a
+  pump hands them on is the order the checks see.
+- **The machine posts what its latches hold after each drain.** A drain applies what the inbox held and so makes
+  room. Behind it the machine goes through its latches, as it flushes the door's held ends (D3): a held refusal is
+  written into a slot of the inbox as a poster would have written it, with `untold` read in the step that empties the
+  latch, inside the inbox's writer, where the slot is already the refusal's. A refusal counted before that step is in
+  the count; one that comes after finds the latch empty and is posted behind. If the inbox has no room after all, the
+  refusal is put back with what was counted meanwhile and waits for the next drain. Posting into the inbox, and not
+  applying the refusal at once, is what keeps it behind the events of the instance posted before it: the inbox is
+  first in, first out.
+- **A post that holds a refusal wakes the owner.** The drain that made room may have passed between the post's offer
+  to the inbox and its taking the latch, and the inbox calls its waker only for an input it took. So the post calls
+  the waker itself once the latch holds the record (`sce_inbox_wake`), and the owner's next drain posts it.
+- **A held or counted refusal is no refused post.** `<machine>_refused_inbox_posts` counts what the machine is not
+  told. The inbox gains `sce_inbox_offer_with`, the post of a poster that keeps what the inbox does not take, which
+  counts nothing; `sce_inbox_post_with` is that and the count, as before.
+- **Opening an instance opens its latch.** A table with latches is minted through `sce_link_mint_latched`: the entry
+  taken has its latch set to the new instance, empty. A refusal the latch still held of the instance before, which is
+  closed, is let go there, with its count. An entry whose latch a post is writing at that moment is not free yet and
+  is passed over, so the open takes another entry or answers that the table is full; the machine never waits for the
+  post. A refusal a latch holds for an instance that is closed and whose entry is not opened again is posted by the
+  next drain and discarded where the machine takes it, as one the inbox held is.
+- **A restart and a restore.** The latches are not saved: a restore closes every instance a saved state held open
+  (D1), and a refusal of a closed instance is discarded. A child session started again in its slot keeps its latches
+  with its inbox, as it keeps what was posted to it, and the first open in an entry empties that entry's latch.
+- **What is not modelled.** `docs/formal/LinkChannel.tla` states the table and the stages of a link, not the inbox it
+  posts into, so the latch's word is held by its tests (`link_latch_c`) and the machine's
+  (`c11_integration_a_machine_is_told_what_its_link_refused`) and by no model.
+- **What remains**: the rest of step 5's order. The inbox's backpressure policies, the send, the listeners, and the
+  machine talking to itself over a loopback link; and the latch of a Rust coupling over the bounded inbox, with that
+  coupling.
