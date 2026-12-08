@@ -51,6 +51,10 @@
   0156's order step 2a.
 - Amended by: ADR 0179 (2026-12-02, the owner): D3's theorem for every size is proved by TLAPS on a skeleton the
   judge generates from a `theorems` entry of the models manifest.
+- Amended by: ADR 0211 (2026-12-08, the main session under the owner's standing rule): D4, a run of code that is no
+  document's is read against a model a person wrote, through a map module its repository writes, by the cursor every
+  trace module shares; D5, a module `sce-codegen model` wrote names the semantics modules it was written against,
+  and the judge refuses one written against others.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) at the owner's question whether TLA+ can be designed and applied so, and whether SCE can meet what a survey

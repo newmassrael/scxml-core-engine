@@ -31,6 +31,12 @@
   leaves is the heap, and the rest is left to Z3 (D4).
 - Amended by: ADR 0169 (2026-12-07, D5 and D14, as its amendment of that day builds them): D1 gains the subcommands
   `formal obligations` and `formal allowlist`, and the stage `formal` the code `formal/allowlist`.
+
+- Amended by: ADR 0211 (2026-12-08, the main session under the owner's standing rule): D1, a run that names the property
+  it violates may check others beside it and is judged again with that property alone, a module SANY refuses is
+  refused by what SANY said, and the judge's exit is told apart from TLC's statuses; D5, the traces manifest gains
+  `events`, runs of a hand-written model read through a map module, in the event run format; D7, a repository with
+  several manifests runs the judge once for each.
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
