@@ -30,7 +30,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::composed_lowering::{lowering, refusing_or_skip};
+use common::composed_lowering::{check_of, lowering, refusing_or_skip};
 use sce_build::{compile_scxml_lang_typed, find_template_dir_for};
 use tempfile::tempdir;
 
@@ -453,7 +453,7 @@ fn a_payload_that_holds_a_union_is_read_on_kotlin_and_refused_by_name_elsewhere(
     assert!(ok, "Kotlin reads a payload that holds a union:\n{out}");
     for language in lowering(|row| row.unions) {
         let (ok, out) = run(
-            &["check", "-l", language],
+            &check_of(language),
             &unions,
             &SHAPES,
             "shapes_reader.scxml",

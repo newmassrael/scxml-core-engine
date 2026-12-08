@@ -13,9 +13,12 @@
 // refusal here is one an enum value would otherwise have walked past into
 // generated code that does not compile.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use common::composed_lowering::check_of;
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::model::ForgeKind;
 use tempfile::tempdir;
@@ -310,19 +313,19 @@ fn a_loop_items_enum_field_is_read_and_not_written() {
 #[test]
 fn an_enum_field_of_a_record_variable_is_carried_as_a_param() {
     // The field crosses as the name its enum declares for it, a string, on every
-    // backend that lowers a `<send>`'s `<param>`.
+    // backend that lowers a `<send>`'s `<param>`. The record's schema imports
+    // its enum, and a check judges the schema as it is generated beside the
+    // machine, so Go is asked under the module path it places an import by.
     let body = r#"<send event="out"><param name="s" expr="gear.speed"/></send>"#;
-    for args in [
-        &["check"][..],
-        &["check", "-l", "rust"],
-        &["check", "-l", "kotlin"],
-        &["check", "-l", "go"],
-        &["check", "-l", "python"],
-        &["check", "-l", "cpp"],
-        &["check", "-l", "c11"],
-    ] {
-        let (ok, out) = run(args, &machine(true, "Mode.fast", body));
-        assert!(ok, "{args:?}: an enum field of a record as a param:\n{out}");
+    let doc = machine(true, "Mode.fast", body);
+    let (ok, out) = run(&["check"], &doc);
+    assert!(ok, "an enum field of a record as a param:\n{out}");
+    for language in ["rust", "kotlin", "go", "python", "cpp", "c11"] {
+        let (ok, out) = run(&check_of(language), &doc);
+        assert!(
+            ok,
+            "{language}: an enum field of a record as a param:\n{out}"
+        );
     }
 }
 
@@ -359,7 +362,7 @@ fn a_list_of_records_holds_an_enum_field_the_document_does_not_import() {
     let (ok, out) = run(&["check"], doc);
     assert!(ok, "a list of records whose enum is not imported:\n{out}");
     for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
-        let (ok, out) = run(&["check", "-l", language], doc);
+        let (ok, out) = run(&check_of(language), doc);
         assert!(
             ok,
             "{language}: a list of records whose enum is not imported:\n{out}"
@@ -385,7 +388,7 @@ fn an_enum_field_of_a_payload_lists_element_is_a_value_of_its_enum() {
     let (ok, out) = run(&["check"], &doc);
     assert!(ok, "an enum field of a payload list's element:\n{out}");
     for language in emitting(ForgeKind::Statechart).map(|language| language.canonical_name()) {
-        let (ok, out) = run(&["check", "-l", language], &doc);
+        let (ok, out) = run(&check_of(language), &doc);
         assert!(
             ok,
             "{language}: an enum field of a payload list's element:\n{out}"
@@ -528,11 +531,7 @@ fn an_enum_field_of_a_received_lists_element_is_a_value_of_its_enum() {
     for language in emitting(ForgeKind::TestComponent).map(|language| language.canonical_name()) {
         // A Go unit imports the documents it names by module path, so its
         // check is given the module the generated packages live in.
-        let mut args = vec!["check", "-l", language];
-        if language == "go" {
-            args.extend(["--go-module-prefix", "example.test/generated"]);
-        }
-        let (ok, out) = run_line_reader(&args, body);
+        let (ok, out) = run_line_reader(&check_of(language), body);
         assert!(
             ok,
             "{language}: an enum field of a received list's element:\n{out}"
