@@ -759,7 +759,7 @@ static void {{ csym_prefix }}{{ model.name }}_execute_pending_invokes({{ csym_pr
             if (luaL_dostring(sm->L,
                 "local p = _sce_invoke_pairs or {}; _sce_invoke_pairs = nil; "
                 "if #p == 0 then return '' end; "
-                "return JSON.stringify(_scxml_params(table.unpack(p)))") == 0) {
+                "return _sce_engine.JSON.stringify(_scxml_params(_sce_engine.table.unpack(p)))") == 0) {
                 size_t _host_inv_ed_len = 0u;
                 const char *_host_inv_ed = lua_tolstring(sm->L, -1, &_host_inv_ed_len);
                 if (_host_inv_ed == NULL) {
