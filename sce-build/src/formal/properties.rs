@@ -1953,10 +1953,26 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     } else {
         String::new()
     };
+    // docs/adr/0214, the amendment of 2026-12-09, S28: the runtime's drive
+    // of a step returns only where every child it drove has settled, so the
+    // macrostep a machine with children takes ends there, and the machine
+    // settles again only there.
+    let (at_rest, settled_again, of_children) = if composed.is_some() {
+        (
+            "(AtRest /\\ Clear)",
+            "(Settled /\\ Clear)",
+            "\\* With children, the machine rests only where each child its steps drove has\n\
+             \\* settled and no hand-off waits (docs/adr/0214, the amendment of 2026-12-09,\n\
+             \\* S28).\n",
+        )
+    } else {
+        ("AtRest", "Settled", "")
+    };
     text.push_str(&format!(
         "\\* Every macrostep ends: there is always a next observation, or the session\n\
          \\* has ended.\n\
-         {MACROSTEPS_END} == []<>(AtRest \\/ phase = \"end\"){cut}{withheld}\n\n"
+         {of_children}\
+         {MACROSTEPS_END} == []<>({at_rest} \\/ phase = \"end\"){cut}{withheld}\n\n"
     ));
     if parts.cuts {
         text.push_str(&format!(
@@ -1982,7 +1998,8 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              \\* waiting on its external queue, or the session has ended. A machine that\n\
              \\* keeps its external queue from emptying keeps every event from outside\n\
              \\* away (docs/adr/0115, D15).\n\
-             {SETTLES_AGAIN} == []<>(Settled \\/ phase = \"end\")\n\n"
+             {of_children}\
+             {SETTLES_AGAIN} == []<>({settled_again} \\/ phase = \"end\")\n\n"
         ));
         if parts.cuts || composed.is_some() {
             let at_the_cut = if parts.cuts {
@@ -5212,6 +5229,50 @@ mod tests {
             config.contains("INVARIANT\n    NoOverflow\n    CopiesNoOverflow\n"),
             "{config}"
         );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S28: a machine with
+    /// children rests only where each child its steps drove has settled and
+    /// no hand-off waits, whether arrivals are counted or the environment
+    /// waits, so a child whose macrostep never ends breaks `MacrostepsEnd`
+    /// and `SettlesAgain` rather than leaving the machine resting while it
+    /// waits forever. Turns red if either property is written without
+    /// `Clear` beside the machine's rest where the machine has a child.
+    #[test]
+    fn a_machine_with_children_rests_only_where_they_have_settled() {
+        let with_kid = |body: &str, exploration: &str| Documents {
+            machine: statechart(INVOKING_TURNSTILE, "turnstile"),
+            children: vec![ReadChild {
+                id: "kid".to_string(),
+                parent: None,
+                path: PathBuf::from("kid.scxml"),
+                document: Some(statechart(KID, "kid")),
+            }],
+            ..documents(body, false, exploration)
+        };
+        let counted = write(&with_kid(SAFE_AND_LIVE, EXPLORATION)).expect("a module");
+        let ends = "MacrostepsEnd == []<>((AtRest /\\ Clear) \\/ phase = \"end\") \\/ <>[]AnyCut \\/ <>[]~WithinHandOffs\n";
+        assert!(
+            counted.text.contains(ends),
+            "missing {ends:?} in\n{}",
+            counted.text
+        );
+
+        let open = EXPLORATION.replace(r#"<sce:outside most="3">"#, "<sce:outside>");
+        let waits =
+            format!(r#"<sce:assume><sce:arrival when="settled"/></sce:assume>{SAFE_AND_LIVE}"#);
+        let settled = write(&with_kid(&waits, &open)).expect("a module");
+        assert!(settled.arrives_settled);
+        for expected in [
+            ends,
+            "SettlesAgain == []<>((Settled /\\ Clear) \\/ phase = \"end\")\n",
+        ] {
+            assert!(
+                settled.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                settled.text
+            );
+        }
     }
 
     /// docs/adr/0156, D17: where a step of the machine is withheld because

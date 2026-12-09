@@ -443,7 +443,7 @@ receipt and the wire the gate revokes the post over may drop the revocation, and
 stands again and again unless the gate stays closed, that a gate closed at its observation before is closed
 still, and that it stays possible that the post stands or the gate is closed hold of both.
 
-**A machine that starts a child** (docs/adr/0214, the amendment of 2026-12-09, S20 to S27). The properties module of a
+**A machine that starts a child** (docs/adr/0214, the amendment of 2026-12-09, S20 to S28). The properties module of a
 machine whose document invokes another holds each `<invoke>` of a SCXML document beside it as a copy of that document's
 flat module, `C<n> == INSTANCE ... WITH` over the variables `c<n>_...`, numbered in pre-order over the tree of
 invocations (`sce-build/src/formal/properties/children.rs`). Whether a child runs is a field of its parent's model,
@@ -451,7 +451,9 @@ invocations (`sce-build/src/formal/properties/children.rs`). Whether a child run
 `#_<id>` with no delay is the output where the child runs and `error.communication` where it does not. A step that
 starts a child or sends one an event puts the hand-off on `handing`, a hand-off is made only where no session below
 its maker works, and a session steps only where nothing below it works or waits for a hand-off, so a child runs until
-it is settled before its parent goes on. What a child sends `#_parent` joins its parent's external queue, its end puts
+it is settled before its parent goes on, as the runtime's drive does. So the machine rests, for `MacrostepsEnd` and
+`SettlesAgain`, only where `Clear` also holds, and a child whose macrostep never ends breaks `MacrostepsEnd` as the
+machine's own would (S28). What a child sends `#_parent` joins its parent's external queue, its end puts
 `done.invoke.<id>` after it, and the exit of the invoking state resets the copy and every copy below it. The machine's
 step is owed only where nothing below it works (`PStepEnabled`), the steps inside it are fair (`ChildrenFair`), and a
 behaviour that ends at a send with no delay to a child that a send of the same step before it ended judges nothing,
