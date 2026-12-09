@@ -15,6 +15,11 @@
 //!   queues every membership of a principal it looks up and passes over a group
 //!   queued again, where the earlier body looked each group up in what it had
 //!   found for every membership of every principal.
+//! - `changes_apply_answers_as_its_selecting_body`: `sce:std/sync/changes_apply`
+//!   takes the items the log names in ascending order, each by its last row,
+//!   and the items of `state` between them, where the earlier body chose each
+//!   item of the answer anew from every row and item, each judged by a walk of
+//!   the whole log.
 //!
 //! Gated on `alloc`, as the numerical harness is.
 #![cfg(feature = "alloc")]
@@ -38,11 +43,22 @@ mod generated {
     pub mod acl_privilege {
         include!(concat!(env!("OUT_DIR"), "/acl_privilege.rs"));
     }
+    pub mod change_entry {
+        include!(concat!(env!("OUT_DIR"), "/change_entry.rs"));
+    }
+    pub mod changes_apply {
+        include!(concat!(env!("OUT_DIR"), "/changes_apply.rs"));
+    }
+    pub mod item_version {
+        include!(concat!(env!("OUT_DIR"), "/item_version.rs"));
+    }
 }
 
 use generated::acl_ace::AclAcePayload;
 use generated::acl_edge::AclEdgePayload;
 use generated::acl_privilege::AclPrivilegePayload;
+use generated::change_entry::ChangeEntryPayload;
+use generated::item_version::ItemVersionPayload;
 
 /// What a call answers: the list it returns, or the name of its failure in the
 /// contract (`precondition`, `capacity-exceeded`).
@@ -396,4 +412,178 @@ fn acl_membership_answers_as_its_rescanning_body() {
             "the full graph, from {user}"
         );
     }
+}
+
+// sce:std/sync/changes_apply
+
+/// An item of a replica's state and the token it was written at.
+type Held = (u64, u64);
+
+/// A row of a change log: its item, its `op` (1 add, 2 modify, 3 delete) and
+/// its token.
+type Change = (u64, u8, u64);
+
+/// The items `sce:std/sync/changes_apply` leaves after it applies `log` to
+/// `state`.
+fn applied(state: &[Held], log: &[Change]) -> Answer<Held> {
+    let state: Vec<ItemVersionPayload> = state
+        .iter()
+        .map(|&(item, token)| ItemVersionPayload { item, token })
+        .collect();
+    let log: Vec<ChangeEntryPayload> = log
+        .iter()
+        .map(|&(item, op, token)| ChangeEntryPayload { item, op, token })
+        .collect();
+    let mut out = <Inline as ListStorage>::empty_list();
+    generated::changes_apply::changes_apply(&state, &log, &mut out)
+        .map_err(|failure| failure.contract_name())?;
+    Ok(out
+        .as_slice()
+        .iter()
+        .map(|held: &ItemVersionPayload| (held.item, held.token))
+        .collect())
+}
+
+/// What `state` holds of `item` once `log` is applied, as the earlier body
+/// judged it by a walk of the whole log: whether it is present, and its token.
+fn decided(item: u64, held: Option<u64>, log: &[Change]) -> (bool, u64) {
+    match log.iter().rev().find(|&&(named, _, _)| named == item) {
+        Some(&(_, op, token)) => (op != 3, token),
+        None => (held.is_some(), held.unwrap_or(0)),
+    }
+}
+
+/// The items left as the body before each round took the next item the log
+/// names applied them, written here as it was: the inputs held to their order
+/// first, then each item of the answer chosen anew as the least present item
+/// above the last one, among every item of `state` and every row of `log`,
+/// each judged by a walk of the whole log.
+fn applied_by_the_earlier_body(state: &[Held], log: &[Change]) -> Answer<Held> {
+    let ascending = state.windows(2).all(|pair| pair[1].0 > pair[0].0);
+    let ordered = log.windows(2).all(|pair| pair[1].2 >= pair[0].2);
+    if !ascending || !ordered || log.iter().any(|&(_, op, _)| !(1..=3).contains(&op)) {
+        return Err(PRECONDITION);
+    }
+    let mut out = Vec::new();
+    let mut last: Option<u64> = None;
+    loop {
+        let above = |item: u64| last.is_none_or(|taken| item > taken);
+        let mut best: Option<Held> = None;
+        for &(item, token) in state {
+            if above(item) && best.is_none_or(|(least, _)| item < least) {
+                if let (true, token) = decided(item, Some(token), log) {
+                    best = Some((item, token));
+                }
+            }
+        }
+        for &(item, _, _) in log {
+            if above(item) && best.is_none_or(|(least, _)| item < least) {
+                if let (true, token) = decided(item, None, log) {
+                    best = Some((item, token));
+                }
+            }
+        }
+        let Some(held) = best else {
+            return Ok(out);
+        };
+        if out.len() == 256 {
+            return Err(CAPACITY_EXCEEDED);
+        }
+        out.push(held);
+        last = Some(held.0);
+    }
+}
+
+/// `sce:std/sync/changes_apply` against the body before it on random states
+/// and logs: an item held and named, named and not held, held and not named,
+/// added, modified and deleted in any order, now and then a state out of order
+/// or with an item twice, a log whose token goes back or whose `op` is none of
+/// the three; and at its bounds, 256 items and 256 rows, past the 256 items an
+/// answer holds or within them. Red if an item is decided by its first row
+/// rather than its last (`<=` made `<`), if an item of `state` the log
+/// names is written too, or if the answer leaves ascending item order.
+#[test]
+fn changes_apply_answers_as_its_selecting_body() {
+    let mut rng = Rng(0x5EED_5CA1_0001);
+    let (mut held, mut refused) = (0, 0);
+    for round in 0..30_000 {
+        let items = 1 + rng.below(10);
+        let mut state: Vec<Held> = Vec::new();
+        let mut item = 0;
+        for _ in 0..rng.below(7) {
+            if rng.chance(85) {
+                item += 1 + rng.below(3) as u64;
+            }
+            state.push((item, rng.below(20) as u64));
+        }
+        if rng.chance(5) {
+            state.reverse();
+        }
+        let mut log: Vec<Change> = Vec::new();
+        let mut token = 0;
+        for _ in 0..rng.below(9) {
+            if rng.chance(97) {
+                token += rng.below(4) as u64;
+            } else {
+                token = u64::saturating_sub(token, 1);
+            }
+            let op = if rng.chance(98) {
+                1 + rng.below(3) as u8
+            } else {
+                rng.below(5) as u8
+            };
+            log.push((rng.below(items + 4) as u64, op, token));
+        }
+        let earlier = applied_by_the_earlier_body(&state, &log);
+        held += usize::from(earlier.as_ref().is_ok_and(|out| out.len() > 1));
+        refused += usize::from(earlier.is_err());
+        assert_eq!(
+            applied(&state, &log),
+            earlier,
+            "round {round}: state {state:?}, log {log:?}"
+        );
+    }
+    assert!(
+        held > 10_000,
+        "an answer of two items or more is judged often enough: {held}"
+    );
+    assert!(
+        refused > 3_000,
+        "an input is refused often enough to be judged: {refused}"
+    );
+    let mut rng = Rng(0x5EED_5CA1_0002);
+    let mut within = 0;
+    for round in 0..6 {
+        let size = if round % 2 == 0 { 256 } else { 128 };
+        let mut state: Vec<Held> = Vec::new();
+        let mut item = 0;
+        for _ in 0..size {
+            item += 1 + rng.below(2) as u64;
+            state.push((item, rng.below(1000) as u64));
+        }
+        let mut log: Vec<Change> = Vec::new();
+        let mut token = 0;
+        for _ in 0..256 {
+            token += rng.below(3) as u64;
+            let op = if round % 2 == 0 {
+                1 + rng.below(3) as u8
+            } else if rng.chance(50) {
+                3
+            } else {
+                1 + rng.below(2) as u8
+            };
+            log.push((rng.below(item as usize + 64) as u64, op, token));
+        }
+        let earlier = applied_by_the_earlier_body(&state, &log);
+        within += usize::from(earlier.is_ok());
+        assert_eq!(
+            applied(&state, &log),
+            earlier,
+            "round {round} at the bounds"
+        );
+    }
+    assert_eq!(
+        within, 3,
+        "the rounds of 128 items fit the answer, those of 256 do not"
+    );
 }

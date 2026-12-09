@@ -27,8 +27,10 @@
 
   `state` must be in ascending item order with no item twice (as this
   answers), `log` in non-decreasing token order, and `op` 1 add, 2 modify or
-  3 delete; otherwise it fails `precondition`. The answer is chosen item by
-  item, O((n + m)^3) — a page of changes on a replica's page of state.
+  3 delete; otherwise it fails `precondition`. The answer is written in
+  ascending item order in one round for each item the log names, each round a
+  walk of `log` and of `state`: O(m (n + m)), a page of changes on a
+  replica's page of state.
 
   state {1@5, 2@5}, log {3 add@6, 1 delete@7, 3 modify@8} → {2@5, 3@8} ·
   log {4 add@6, 4 delete@7} → {1@5, 2@5} · log {4 delete@6, 4 add@7} →
@@ -43,10 +45,6 @@
     <sce:param name="state" type="list&lt;record:Held&gt;[256]"/>
     <sce:param name="log" type="list&lt;record:Change&gt;[256]"/>
     <sce:return type="list&lt;record:Held&gt;[256]" may-fail="true"/>
-    <!-- A call costs at most about 257 * |state| * |log| * 31 ticks, 5.1e8 at
-         the bounds its parameters state (docs/adr/0169, D2 item 5): past the
-         default budget of a call, so the budget it needs is declared. -->
-    <sce:budget ticks="1073741824"/>
   </sce:signature>
   <sce:body>
     <sce:var name="prevItem" type="uint64" init="0"/>
@@ -62,59 +60,41 @@
       <sce:assign target="prevToken" expr="row0.token"/>
     </sce:foreach>
     <sce:var name="out" type="list&lt;record:Held&gt;[256]"/>
-    <!-- The next item to answer: the least item above the last one answered
-         that its last row, or failing one `state`, leaves present. -->
+    <!-- Each round takes the least item the log names above the last one
+         taken, decided by its last row, and before it the items of `state`
+         between the two, which no row names. The last round, which finds no
+         item, takes the items of `state` above the last one. -->
     <sce:var name="last" type="uint64" init="0"/>
     <sce:var name="started" type="bool" init="false"/>
     <sce:var name="more" type="bool" init="true"/>
-    <!-- Each pass that finds an item appends it to `out`, which holds at most
-         256, and the pass that finds none ends the walk (docs/adr/0169, D2). -->
     <sce:while cond="more" max-iter="257">
       <sce:var name="found" type="bool" init="false"/>
       <sce:var name="best" type="uint64" init="0"/>
       <sce:var name="bestToken" type="uint64" init="0"/>
-      <sce:foreach item="s" in="state">
-        <sce:if cond="(!started || s.item &gt; last) &amp;&amp; (!found || s.item &lt; best)">
-          <!-- Held unless a row names it; then its last row decides. -->
-          <sce:var name="present" type="bool" init="true"/>
-          <sce:var name="token" type="uint64" init="s.token"/>
-          <sce:foreach item="r" in="log">
-            <sce:if cond="r.item === s.item">
-              <sce:assign target="present" expr="r.op !== 3"/>
-              <sce:assign target="token" expr="r.token"/>
-            </sce:if>
-          </sce:foreach>
-          <sce:if cond="present">
-            <sce:assign target="found" expr="true"/>
-            <sce:assign target="best" expr="s.item"/>
-            <sce:assign target="bestToken" expr="token"/>
-          </sce:if>
+      <sce:var name="present" type="bool" init="false"/>
+      <sce:foreach item="c" in="log">
+        <sce:if cond="(!started || c.item &gt; last) &amp;&amp; (!found || c.item &lt;= best)">
+          <!-- A later row of the same item replaces what an earlier one
+               said: its last row decides. -->
+          <sce:assign target="found" expr="true"/>
+          <sce:assign target="best" expr="c.item"/>
+          <sce:assign target="bestToken" expr="c.token"/>
+          <sce:assign target="present" expr="c.op !== 3"/>
         </sce:if>
       </sce:foreach>
-      <sce:foreach item="c" in="log">
-        <sce:if cond="(!started || c.item &gt; last) &amp;&amp; (!found || c.item &lt; best)">
-          <!-- An item the log names: its last row decides. -->
-          <sce:var name="present2" type="bool" init="false"/>
-          <sce:var name="token2" type="uint64" init="0"/>
-          <sce:foreach item="d" in="log">
-            <sce:if cond="d.item === c.item">
-              <sce:assign target="present2" expr="d.op !== 3"/>
-              <sce:assign target="token2" expr="d.token"/>
-            </sce:if>
-          </sce:foreach>
-          <sce:if cond="present2">
-            <sce:assign target="found" expr="true"/>
-            <sce:assign target="best" expr="c.item"/>
-            <sce:assign target="bestToken" expr="token2"/>
-          </sce:if>
+      <sce:foreach item="s" in="state">
+        <sce:if cond="(!started || s.item &gt; last) &amp;&amp; (!found || s.item &lt; best)">
+          <sce:append target="out" expr="s"/>
         </sce:if>
       </sce:foreach>
       <sce:if cond="found">
-        <sce:var name="held" type="record:Held">
-          <sce:set name="item" expr="best"/>
-          <sce:set name="token" expr="bestToken"/>
-        </sce:var>
-        <sce:append target="out" expr="held"/>
+        <sce:if cond="present">
+          <sce:var name="held" type="record:Held">
+            <sce:set name="item" expr="best"/>
+            <sce:set name="token" expr="bestToken"/>
+          </sce:var>
+          <sce:append target="out" expr="held"/>
+        </sce:if>
         <sce:assign target="last" expr="best"/>
         <sce:assign target="started" expr="true"/>
       </sce:if>
