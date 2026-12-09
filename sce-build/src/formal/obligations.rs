@@ -680,7 +680,7 @@ fn deployment_obligations(
             let mut bindings: Vec<_> = deployed.bindings.iter().collect();
             bindings.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
             for (target, binding) in bindings {
-                let durable = matches!(binding.receipt, ReceiptMode::Durable);
+                let durable = matches!(binding.receipt(), ReceiptMode::Durable);
                 let node = format!(
                     "/topology/{device}/machines/{machine}/bindings/{}",
                     target.as_str()
@@ -722,7 +722,7 @@ fn declared(binding: &BindingConfig) -> Vec<(&'static str, &'static str)> {
         OrderingRequirement::Required => Some(("ordering", "required")),
         OrderingRequirement::None => None,
     };
-    let receipt = match binding.receipt {
+    let receipt = match binding.receipt() {
         ReceiptMode::Durable => Some(("receipt", "durable")),
         ReceiptMode::Transport => None,
     };
