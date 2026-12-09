@@ -23,7 +23,9 @@ use sce_build::action::build_script::{
 /// their collections on the heap (docs/adr/0086, section 16.3) and which a
 /// host on an application processor runs, the world simulation among them; and
 /// `static_datamodel_large`, the signing and sealing machine built with its
-/// records' bounds moved (docs/adr/0109, D17).
+/// records' bounds moved (docs/adr/0109, D17), and the machine that holds a
+/// view with a viewer, built with the `max_viewers` it keeps (docs/adr/0151,
+/// D8).
 const MOUNTED: &str = "backends/rust/tests/src/integration";
 
 /// The modules the replay names, each a directory the tree places in

@@ -20,6 +20,14 @@
 //   what was saved, and a change after the restore is a change of the view as it was.
 // - `a_tie_on_due_is_broken_by_the_key_as_a_number`: two tasks due at once whose keys
 //   cross a digit count, the larger put first, are ordered by the keys' numbers.
+//
+// `desk` of `sce-build/tests/fixtures/view_machine/held_desk.scxml` is a view with a
+// viewer (D8, D9), generated with `max_viewers` 2: its value is one per viewer a host
+// holds through `HeldDeskObserve`, and no field of the machine holds it.
+//
+// - `a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted`: two viewers
+//   held, a third is refused with the bound, the two keep their values, a second hold
+//   of a viewer kept is taken, and a viewer let go makes room for the third.
 
 use std::mem::MaybeUninit;
 
@@ -271,4 +279,115 @@ fn a_restored_view_equals_the_one_before_it_was_saved() {
         vec![row(3, 10, "three"), row(5, 20, "five"), row(9, 20, "nine")],
         "taking out the task put after the restore leaves the view that was saved"
     );
+}
+
+/// docs/adr/0151, D8 and D9: the machine that holds the view `desk`, which has a viewer.
+mod with_a_viewer {
+    use std::mem::MaybeUninit;
+
+    use sce_forge_runtime::view_maintenance::ViewersFull;
+    use sce_rust_runtime::saved_state::StateRefusal;
+    use sce_rust_runtime::Engine;
+    use sce_rust_scenarios::integration::static_datamodel_large::held_desk_sm::{
+        HeldDeskObserve, HeldDeskPolicy as Policy,
+    };
+
+    /// What the viewer `hold` holds reads of `desk` now: each task's key with the
+    /// title of its project where the viewer may read the project, and the count of
+    /// every task.
+    macro_rules! value_for {
+        ($engine:expr, $hold:expr) => {{
+            let value = $engine.view_desk($hold);
+            let rows: Vec<(u8, Option<String>)> = value
+                .rows
+                .as_slice()
+                .iter()
+                .map(|row| {
+                    (
+                        row.task,
+                        row.project.as_ref().map(|title| title.as_str().to_string()),
+                    )
+                })
+                .collect();
+            (rows, i128::from(value.total))
+        }};
+    }
+
+    /// The policy written into `slot`, as a host builds it.
+    fn built(slot: &mut MaybeUninit<Policy>) -> Result<&mut Policy, StateRefusal> {
+        Ok(Policy::new_in_place(slot))
+    }
+
+    /// Raise `event` with `data`, and run the machine to quiescence.
+    fn raise(engine: &mut Engine<Policy>, event: &str, data: &str) {
+        engine.raise_external_by_name(event, data);
+        engine.step();
+    }
+
+    #[test]
+    fn a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted() {
+        let mut engine = Engine::new_boxed_with(built)
+            .unwrap_or_else(|refusal| panic!("the machine is built: {refusal}"));
+        assert!(engine.initialize().is_ok(), "the machine starts");
+        // Person 1 is held before any table is written: each put after it is a
+        // change of the value kept for it.
+        let one = engine
+            .hold_desk(&1)
+            .unwrap_or_else(|full| panic!("the first viewer is held: {full}"));
+        assert_eq!(
+            value_for!(engine, &one),
+            (Vec::new(), 0),
+            "empty tables are a value of no row"
+        );
+        raise(&mut engine, "setup", "");
+        raise(&mut engine, "desk.project", r#"{"title":"p1"}"#);
+        let two = engine
+            .hold_desk(&2)
+            .unwrap_or_else(|full| panic!("the second viewer is held: {full}"));
+        let granted = (vec![(1, Some("p1".to_string()))], 1);
+        let denied = (vec![(1, None)], 1);
+        assert_eq!(
+            value_for!(engine, &one),
+            granted,
+            "person 1, a viewer of project 1 by the tuple put, reads its title"
+        );
+        assert_eq!(
+            value_for!(engine, &two),
+            denied,
+            "person 2 reads the task and not the title of a project it may not read"
+        );
+
+        assert_eq!(
+            engine.hold_desk(&3).err(),
+            Some(ViewersFull { max_viewers: 2 }),
+            "a third viewer is refused with the bound"
+        );
+        assert_eq!(
+            value_for!(engine, &one),
+            granted,
+            "the refusal evicts no viewer kept"
+        );
+        assert_eq!(value_for!(engine, &two), denied);
+
+        // A second hold of a viewer kept is no new viewer, so the full table takes
+        // it, and the viewer is kept while either hold keeps it.
+        let again = engine
+            .hold_desk(&1)
+            .unwrap_or_else(|full| panic!("a viewer kept is held again: {full}"));
+        engine.release_desk(one);
+        assert_eq!(
+            value_for!(engine, &again),
+            granted,
+            "a viewer is kept while a hold of it is held"
+        );
+        engine.release_desk(again);
+
+        let three = engine
+            .hold_desk(&3)
+            .unwrap_or_else(|full| panic!("a viewer let go makes room: {full}"));
+        assert_eq!(value_for!(engine, &three), denied);
+        assert_eq!(value_for!(engine, &two), denied);
+        engine.release_desk(two);
+        engine.release_desk(three);
+    }
 }

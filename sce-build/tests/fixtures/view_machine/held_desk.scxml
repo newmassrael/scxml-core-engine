@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/adr/0151, D8 and D9): a machine that holds a view
+  with a viewer. `desk` is the view view_desk_tasks of
+  sce-build/tests/fixtures/formal_properties over the maps `tasks` and
+  `projects` and the set `tuples`: every task, with the title of its project
+  where the viewer may read the project. Its value is one per viewer a host
+  holds, at most `max_viewers` of them, which the generation gives
+  (tools/codegen/trees/rust-static-datamodel.toml); no expression reads it and
+  no field of the machine holds it.
+
+  A machine of the Rust lane alone, the lane that prints a view's circuit.
+  backends/rust/scenarios/tests/view.rs drives it.
+
+  `setup` puts task 1, of project 1, and the tuple that makes person 1 a viewer
+  of project 1; `desk.project` puts project 1 with the title it brings.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="held_desk">
+  <sce:import kind="event-schema" src="../formal_properties/view_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="../formal_properties/view_desk_project.scxml" as="Project"/>
+  <sce:import kind="event-schema" src="../formal_properties/view_desk_tuple.scxml" as="Tuple"/>
+  <sce:import kind="event-schema" src="../formal_properties/view_desk_row.scxml" as="Row"/>
+  <sce:import kind="view" src="../formal_properties/view_desk_tasks.scxml" as="Desk"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint8, record:Task&gt;[desk_tasks=1]"/>
+    <data id="projects" sce:type="map&lt;uint8, record:Project&gt;[desk_projects=2]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[desk_tuples=2]"/>
+    <data id="task" sce:type="record:Task">
+      <sce:set name="project" expr="1"/>
+    </data>
+    <data id="project" sce:type="record:Project">
+      <sce:set name="title" expr="''"/>
+    </data>
+    <data id="first" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="1"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="1"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="desk" sce:view="Desk">
+      <sce:bind table="tasks" expr="tasks"/>
+      <sce:bind table="projects" expr="projects"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="open">
+    <transition event="setup" type="internal">
+      <sce:put target="tuples" key="first"/>
+      <sce:put target="tasks" key="1" expr="task"/>
+    </transition>
+    <transition event="desk.project" type="internal">
+      <assign location="project.title" expr="_event.data.title"/>
+      <sce:put target="projects" key="1" expr="project"/>
+    </transition>
+  </state>
+</scxml>

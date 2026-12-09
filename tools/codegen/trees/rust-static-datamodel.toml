@@ -140,6 +140,24 @@ arguments = [
 place = "backends/rust/tests/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+# docs/adr/0151, D8 and D9: a machine that holds a view with a viewer, whose
+# value is one per viewer a host holds through the machine's observer, at most
+# `max_viewers` of them, a bound with no default that this generation gives.
+# A generation of its own for the reason the machine above has one, placed in
+# `static_datamodel_large` beside the other machine built with a bound the
+# generation gives, whose `source-hash` names the limit, so `sce-codegen
+# verify` of the tree built as written does not read it;
+# backends/rust/scenarios/tests/view.rs drives it.
+[[generation]]
+arguments = [
+    "generate", "--with-imports",
+    "sce-build/tests/fixtures/view_machine/held_desk.scxml",
+    "--limit", "max_viewers=2",
+    "-l", "rust", "-o", "{out}",
+]
+place = "backends/rust/tests/src/integration/static_datamodel_large"
+keep = ["*.rs"]
+
 # docs/adr/0165, D1 to D3: a machine that keeps a router's table and declares
 # graphs over it, each statement over one lowered to the library of the forge
 # runtime, a lane only Rust serves (every other lane refuses a graph and its
