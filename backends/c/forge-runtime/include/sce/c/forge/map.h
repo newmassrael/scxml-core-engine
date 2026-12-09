@@ -877,13 +877,37 @@ static inline void sce_map_rebuild_(void *map) {
     }
 }
 
+/* What a search of a map found for a key (docs/adr/0161, D2): the position of the key's
+ * entry, or, the key absent, the cell of the index a put of it takes and the hash that put
+ * keeps, or that the map has no cell for it. A read and a put through it search the map no
+ * more, which is right while nothing between them can move the key's entry or change
+ * whether the key is held: a generated algorithm makes a search once only where the build
+ * has proved that (D1), and a put through it leaves it naming the entry. */
+typedef struct {
+    sce_map_probe_t probe;
+    uint64_t hash;
+} sce_map_search_t;
+
+/* The search of `map` for `key`, written by `feed` (NULL for the map's own), made once
+ * (docs/adr/0161, D2): every read and put of the key it reaches goes through what it found. */
+static inline sce_map_search_t sce_map_find(const void *map, const void *key, sce_map_feed_fn feed) {
+    const sce_map_core_t *core = sce_map_core_(map);
+    const sce_map_feed_fn by = feed != NULL ? feed : core->layout->feed;
+    sce_map_search_t search;
+    search.probe = sce_map_find_(map, key, by, &search.hash);
+    return search;
+}
+
+/* Whether the key `search` was made for is a key of the map it searched (`has(m, k)` through
+ * the search, docs/adr/0161, D3). */
+static inline bool sce_map_found_holds(sce_map_search_t search) {
+    return search.probe.found;
+}
+
 /* Whether `key`, written by `feed`, is a key of `map` (`has(m, k)`). A `feed` of NULL is
  * the map's own: `key` is a value of its key's type. */
 static inline bool sce_map_holds(const void *map, const void *key, sce_map_feed_fn feed) {
-    const sce_map_core_t *core = sce_map_core_(map);
-    const sce_map_feed_fn by = feed != NULL ? feed : core->layout->feed;
-    uint64_t hash;
-    return sce_map_find_(map, key, by, &hash).found;
+    return sce_map_found_holds(sce_map_find(map, key, feed));
 }
 
 /* The value at a key, or the zero value the map holds for a key it does not: whether the
@@ -893,17 +917,21 @@ typedef struct {
     bool found;
 } sce_map_found_t;
 
+/* The value of `map` at the key `search` was made for, read where the search found it, or
+ * the map's zero value where it found the key absent (`m[k]` through the search,
+ * docs/adr/0161, D3): what `sce_map_lookup` answers for the same key. */
+static inline sce_map_found_t sce_map_found_lookup(const void *map, sce_map_search_t search) {
+    const sce_map_core_t *core = sce_map_core_(map);
+    sce_map_found_t found;
+    found.found = search.probe.found;
+    found.value = search.probe.found ? sce_map_value_at(map, search.probe.at)
+                                     : (const void *)((const unsigned char *)map + core->layout->absent_offset);
+    return found;
+}
+
 /* The value of `map` at `key`, written by `feed` (NULL for the map's own) (`m[k]`). */
 static inline sce_map_found_t sce_map_lookup(const void *map, const void *key, sce_map_feed_fn feed) {
-    const sce_map_core_t *core = sce_map_core_(map);
-    const sce_map_feed_fn by = feed != NULL ? feed : core->layout->feed;
-    uint64_t hash;
-    const sce_map_probe_t probe = sce_map_find_(map, key, by, &hash);
-    sce_map_found_t found;
-    found.found = probe.found;
-    found.value = probe.found ? sce_map_value_at(map, probe.at)
-                              : (const void *)((const unsigned char *)map + core->layout->absent_offset);
-    return found;
+    return sce_map_found_lookup(map, sce_map_find(map, key, feed));
 }
 
 /* The value of `map` at `key`, written by `feed` (NULL for the map's own), to be written
@@ -1042,14 +1070,13 @@ static inline void sce_map_unplace_(void *map, uint32_t at) {
  * smaller bound, which the map's buffer holds with its rest zero, and it is as the map
  * holds it that the comparison is handed it. A lent map's slot taken for the first time
  * starts at generation 0, whatever an earlier map left in it, and one taken from the free
- * list keeps the generation its free moved it to. */
-static inline uint32_t sce_map_enter_(void *map, const void *key, size_t key_size, bool last,
-                                      sce_map_put_outcome_t *outcome) {
+ * list keeps the generation its free moved it to. `probe` and `hash` are what the search of
+ * the key found (`sce_map_find_`), with nothing between that moved an entry or the index. */
+static inline uint32_t sce_map_enter_found_(void *map, sce_map_probe_t probe, uint64_t hash, const void *key,
+                                            size_t key_size, bool last, sce_map_put_outcome_t *outcome) {
     sce_map_core_t *core = (sce_map_core_t *)map;
     const sce_map_layout_t *layout = core->layout;
     const uint32_t limit = sce_map_limit(map);
-    uint64_t hash;
-    const sce_map_probe_t probe = sce_map_find_(map, key, layout->feed, &hash);
     uint32_t *held_at = sce_map_index_(map);
     unsigned char *slot;
     sce_map_links_t *links;
@@ -1109,6 +1136,25 @@ static inline uint32_t sce_map_enter_(void *map, const void *key, size_t key_siz
     return at;
 }
 
+/* `sce_map_enter_found_` of the key the map is searched for here. */
+static inline uint32_t sce_map_enter_(void *map, const void *key, size_t key_size, bool last,
+                                      sce_map_put_outcome_t *outcome) {
+    uint64_t hash;
+    const sce_map_probe_t probe = sce_map_find_(map, key, sce_map_core_(map)->layout->feed, &hash);
+    return sce_map_enter_found_(map, probe, hash, key, key_size, last, outcome);
+}
+
+/* Write `value`, of `value_size` bytes, as the value of the entry at the position `at`, its
+ * rest zero; a set's entry carries none. */
+static inline void sce_map_write_value_(void *map, uint32_t at, const void *value, size_t value_size) {
+    const sce_map_layout_t *layout = sce_map_core_(map)->layout;
+    if (layout->value_size != 0u) {
+        unsigned char *slot = sce_map_slot_(map, at);
+        memset(slot + layout->value_offset, 0, layout->value_size);
+        memcpy(slot + layout->value_offset, value, value_size);
+    }
+}
+
 /* The slot `sce_map_enter_` answers the position of, or NULL for none. */
 static inline unsigned char *sce_map_entry_(void *map, const void *key, size_t key_size, bool last,
                                             sce_map_put_outcome_t *outcome) {
@@ -1133,12 +1179,10 @@ static inline void *sce_map_put_entry_(void *map, const void *key, size_t key_si
  * order, or last where `last` says it stands after every key the map holds. */
 static inline sce_map_put_outcome_t sce_map_put_(void *map, const void *key, size_t key_size, const void *value,
                                                  size_t value_size, bool last) {
-    const sce_map_layout_t *layout = sce_map_core_(map)->layout;
     sce_map_put_outcome_t outcome;
-    unsigned char *slot = sce_map_entry_(map, key, key_size, last, &outcome);
-    if (slot != NULL && layout->value_size != 0u) {
-        memset(slot + layout->value_offset, 0, layout->value_size);
-        memcpy(slot + layout->value_offset, value, value_size);
+    const uint32_t at = sce_map_enter_(map, key, key_size, last, &outcome);
+    if (at != SCE_MAP_NO_ENTRY) {
+        sce_map_write_value_(map, at, value, value_size);
     }
     return outcome;
 }
@@ -1165,6 +1209,25 @@ static inline void *sce_map_put_entry(void *map, const void *key, size_t key_siz
 static inline sce_map_put_outcome_t sce_map_put(void *map, const void *key, size_t key_size, const void *value,
                                                 size_t value_size) {
     return sce_map_put_(map, key, key_size, value, value_size, false);
+}
+
+/* `sce_map_put` of the key `search` was made for (docs/adr/0161, D2), at `key`, of `key_size`
+ * bytes, through what the search found and with no search again: a key it found takes the
+ * value at its position, and one it found absent is put with the hash it kept at the cell it
+ * found, while the map holds fewer than its limit. A put that puts the key leaves `search`
+ * naming its entry, so a read or a put through it after reads that entry; into a full map an
+ * absent key is not put, and the map and `search` are as they were. */
+static inline sce_map_put_outcome_t sce_map_put_found(void *map, sce_map_search_t *search, const void *key,
+                                                      size_t key_size, const void *value, size_t value_size) {
+    sce_map_put_outcome_t outcome;
+    const uint32_t at = sce_map_enter_found_(map, search->probe, search->hash, key, key_size, false, &outcome);
+    if (at == SCE_MAP_NO_ENTRY) {
+        return outcome;
+    }
+    sce_map_write_value_(map, at, value, value_size);
+    search->probe.at = at;
+    search->probe.found = true;
+    return outcome;
 }
 
 /* Take the entry at `key`, written by `feed` (NULL for the map's own), out of the map, the
