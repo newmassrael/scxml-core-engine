@@ -18268,65 +18268,6 @@ fn forge_timer_diag_scheduler_python() {
     assert_standalone_forge_python("timer_diag_scheduler", "timer_diag_scheduler.py");
 }
 
-// ── Golden file generator ───────────────────────────────────
-
-/// Generate golden files for Go and Python. Run with:
-/// cargo test -p sce-build --test forge_conformance forge_generate_golden -- --ignored --nocapture
-#[test]
-#[ignore = "writes goldens, as UPDATE_GOLDEN=1 on the tests that judge them does"]
-fn forge_generate_golden() {
-    let test_cases = [
-        "transform_temperature",
-        "transform_multi_output",
-        "transform_bitwise",
-        "lookup_engine_status",
-        "lookup_gear_position",
-        "lookup_single_default",
-        "condition_programming",
-        "condition_threshold",
-        "condition_range",
-        "codec_simple_frame",
-        "codec_little_endian",
-        "codec_subbyte",
-        "validator_rpm_check",
-        "validator_range_only",
-        "validator_signed_roc",
-        "validator_plausibility_only",
-        "procedure_startup_check",
-        "procedure_linear",
-        "procedure_diamond",
-    ];
-
-    for name in &test_cases {
-        let scxml_path = resource_dir().join(format!("{name}.scxml"));
-        let content = std::fs::read_to_string(&scxml_path).unwrap();
-
-        // Go
-        let go_out = sce_build::compile_forge_from_string(
-            &content,
-            sce_build::DocumentLabel::symmetric(name),
-            sce_build::generator::Language::Go,
-        )
-        .unwrap();
-        let (go_filename, go_code) = &go_out.files[0];
-        let go_path = expected_dir().join(go_filename);
-        std::fs::write(&go_path, go_code).unwrap();
-        println!("  Go: {}", go_path.display());
-
-        // Python
-        let py_out = sce_build::compile_forge_from_string(
-            &content,
-            sce_build::DocumentLabel::symmetric(name),
-            sce_build::generator::Language::Python,
-        )
-        .unwrap();
-        let (py_filename, py_code) = &py_out.files[0];
-        let py_path = expected_dir().join(py_filename);
-        std::fs::write(&py_path, py_code).unwrap();
-        println!("  Py: {}", py_path.display());
-    }
-}
-
 // ── Negative tests: ForgeCompileOptions validation ──────────────
 //
 // These guard the fail-fast contract of `resolve_imports`: when Go

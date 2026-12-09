@@ -5256,12 +5256,6 @@ IGNORED_WITHOUT_A_GATE: dict[str, str] = {
     "sce-build/tests/a_forge_declaration_is_spelled_the_way_the_collision_rule_says.rs::"
     "measure_the_spelling_of_every_declaring_attribute":
         "a measuring tool for adding a row to the table, whose rows the test beside it holds",
-    # A writer of nineteen documents' Go and Python goldens, older than
-    # `UPDATE_GOLDEN`, which writes every golden through the tests that judge
-    # them and with the options they judge with; this one compiles without
-    # those options, so what it writes is not what they judge.
-    "sce-build/tests/forge_conformance.rs::forge_generate_golden":
-        "writes goldens without the options the tests judge them with; UPDATE_GOLDEN writes them",
 }
 
 IGNORE_ATTRIBUTE = re.compile(r'^\s*#\[ignore(?:\s*=\s*"((?:[^"\\]|\\.)*)")?\s*\]')
