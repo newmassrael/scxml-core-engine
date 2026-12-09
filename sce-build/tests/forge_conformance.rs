@@ -18273,7 +18273,7 @@ fn forge_timer_diag_scheduler_python() {
 /// Generate golden files for Go and Python. Run with:
 /// cargo test -p sce-build --test forge_conformance forge_generate_golden -- --ignored --nocapture
 #[test]
-#[ignore]
+#[ignore = "writes goldens, as UPDATE_GOLDEN=1 on the tests that judge them does"]
 fn forge_generate_golden() {
     let test_cases = [
         "transform_temperature",
