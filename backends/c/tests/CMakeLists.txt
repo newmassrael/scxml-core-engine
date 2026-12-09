@@ -6236,6 +6236,45 @@ set_tests_properties(c11_integration_forge_bounded_collection PROPERTIES
     LABELS "integration;c11;aot"
 )
 
+# docs/adr/0175, D11: a C11 algorithm is lent a record of a text of 262141 bytes
+# by a const pointer and writes the record it returns through the place its
+# caller hands it, a call of another algorithm handing both on, on a thread of a
+# 128 KiB stack: neither the record taken nor the record returned is a value in
+# a frame. Each document is generated once, as a called algorithm's is.
+if(SCE_C_RUNTIME_POSIX)
+    find_package(Threads REQUIRED)
+    set(_WR_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/a_wide_record_crosses_an_algorithm_on_a_small_stack")
+    set(_WR_HEADERS "")
+    foreach(_WR_DOCUMENT wide_page page_kept page_relayed page_counted)
+        sce_c_integration_generation(_WR_ONE "${_WR_FIXTURE_DIR}/${_WR_DOCUMENT}.scxml")
+        list(APPEND _WR_HEADERS ${_WR_ONE_HEADERS})
+    endforeach()
+    add_executable(sce_c_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack
+        integration/test_a_wide_record_crosses_an_algorithm_on_a_small_stack.c
+        ${_WR_HEADERS}
+    )
+    sce_c_link_runtime(sce_c_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack EXCLUDES lua dom http clock)
+    # The thread the calls run on.
+    target_link_libraries(sce_c_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack PRIVATE Threads::Threads)
+    target_include_directories(sce_c_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+        "${CMAKE_SOURCE_DIR}/backends/c/runtime/include"
+    )
+    set_target_properties(sce_c_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack
+        COMMAND sce_c_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack
+    )
+    set_tests_properties(c11_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+endif()
+
 # ─── test templates: docs/SCE_TEST_PROFILE.md §11.4, §12.6 ──────────
 #
 # The test profile's templates, each a document of its own kind whose header

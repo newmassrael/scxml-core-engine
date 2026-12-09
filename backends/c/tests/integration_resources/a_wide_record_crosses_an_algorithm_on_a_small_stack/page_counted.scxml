@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The count of the page it is given plus `stamp`, refused with `overflow`
+  past a `uint32`: an algorithm that may fail and returns a number. C11 lends
+  it the page and hands it the place to write the number in, and answers
+  whether it wrote it (docs/adr/0175, D11).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="page_counted"
+       version="1.0">
+  <sce:import kind="event-schema" src="wide_page.scxml" as="Page"/>
+  <sce:signature>
+    <sce:param name="page" type="record:Page"/>
+    <sce:param name="stamp" type="uint32"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="page.count + stamp"/>
+  </sce:body>
+</scxml>
