@@ -1135,7 +1135,7 @@ impl CodecQuicVarintPositionsOwnedVariant {
     /// projection that returns one copies the declared maximum at every layer
     /// it passes through. A caller on a path where that shows projects into a
     /// destination it owns. On `Err`, `_out` holds what was projected so far.
-    pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecQuicVarintPositionsVariant) {
+    pub fn as_borrowed_into(&self, _out: &mut CodecQuicVarintPositionsVariant) {
         match self {
             CodecQuicVarintPositionsOwnedVariant::CodecVariantSessionOpen(_b) => {
                 *_out = CodecQuicVarintPositionsVariantIn::CodecVariantSessionOpen(Default::default());
