@@ -890,7 +890,8 @@ fn the_rust_lane_lowers_a_tensor_graph_and_every_other_backend_refuses_it_by_nam
             Language::C11,
             Language::Cpp,
             Language::Go,
-            Language::Kotlin
+            Language::Kotlin,
+            Language::Python
         ]
     );
     for language in Language::ALL.iter().copied() {
@@ -1244,6 +1245,80 @@ fn the_kotlin_lane_prints_a_graph_as_one_function_of_arrays() {
     // The arithmetic shift of a 64-bit value, by a channel's own shift.
     assert!(
         unit.contains(" shr kotlin.intArrayOf(31, 36, 33)[sce_channel])"),
+        "{unit}"
+    );
+}
+
+/// The Python lane prints the same lowering as one module: a frozen dataclass
+/// of the outputs' tuples, a tuple of each CONST, and a function of sequences
+/// that checks each one's length, which its type does not state, raises the
+/// forge runtime's precondition failure for an input outside its domain, and
+/// keeps the low bits of a result TOSA truncates, since Python's integers do
+/// not.
+#[test]
+fn the_python_lane_prints_a_graph_as_one_function_of_sequences() {
+    let unit = unit_in(&fixture_dir().join("clamp_graph.scxml"), Language::Python);
+    assert!(
+        unit.contains("@dataclass(frozen=True)\nclass ClampGraphOutputs:"),
+        "{unit}"
+    );
+    assert!(unit.contains("    y: tuple[int, ...]\n"), "{unit}");
+    assert!(
+        unit.contains("def clamp_graph(x: Sequence[int]) -> ClampGraphOutputs:"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "    if len(x) != 4:\n        raise ValueError(\"the input x holds 4 elements\")"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("y[sce_o] = -10 if sce_value < -10 else 10 if sce_value > 10 else sce_value"),
+        "{unit}"
+    );
+    assert!(unit.contains("        y=(*y,),"), "{unit}");
+    assert!(!unit.contains("sce_algorithm"), "{unit}");
+
+    let unit = unit_in(
+        &resource_dir().join(format!("{MLP}.scxml")),
+        Language::Python,
+    );
+    assert!(
+        unit.contains("from sce_forge_runtime import algorithm as sce_algorithm"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "def tensor_graph_mlp(x: Sequence[int], offset: Sequence[int]) -> \
+             TensorGraphMlpOutputs:"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("SCE_LEAST_OFFSET: Final[tuple[int, ...]] = (-1000, -2000, 0)"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("        if x[sce_e] < -100 or x[sce_e] > 100:"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "raise sce_algorithm.AlgorithmFailure(sce_algorithm.AlgorithmError.PRECONDITION)"
+        ),
+        "{unit}"
+    );
+    // The arithmetic shift of an exact value, by a channel's own shift.
+    assert!(unit.contains(" >> (31, 36, 33)[sce_channel])"), "{unit}");
+    // The unsigned level, 255 where its low 32 bits read unsigned are not
+    // below it, then the low 8 bits read as an i8_t.
+    assert!(
+        unit.contains("sce_kept = sce_result if (sce_result & 4294967295) < 255 else 255"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("level[sce_o] = ((sce_kept + 128) & 255) - 128"),
         "{unit}"
     );
 }

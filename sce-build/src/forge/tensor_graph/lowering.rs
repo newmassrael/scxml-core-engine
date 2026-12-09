@@ -176,13 +176,18 @@ fn language_name(language: Language) -> &'static str {
 }
 
 /// The names a lane's code calls bare in the body of the function a graph
-/// is, which a local of that spelling would hide: Python's `range` and
-/// Swift's `precondition`. Every other name a lane's body writes is a type,
-/// is written through its package or its namespace, or is one the language's
-/// spelling of a local already keeps apart ([`forge_local_id`]).
-fn lane_words(language: Language) -> &'static [&'static str] {
+/// is: Python's `len` and `range`, and Swift's `precondition`. A local of
+/// one of those spellings would hide it, and so would the function itself,
+/// which shares the unit's scope with them: a Python module's function of that
+/// name replaces the builtin for the module, and a Swift enum's static function
+/// of that name is what its own body's call finds first. So a local is shifted
+/// off them ([`local_spelling`]) and the function is refused where it is one
+/// ([`Names::of`]). Every other name a lane's body writes is a type, is written
+/// through its package or its namespace, or is a constant of the unit, which no
+/// local is spelled as.
+fn bare_calls(language: Language) -> &'static [&'static str] {
     match language {
-        Language::Python => &["range"],
+        Language::Python => &["len", "range"],
         Language::Swift => &["precondition"],
         Language::Rust | Language::C11 | Language::Cpp | Language::Go | Language::Kotlin => &[],
     }
@@ -190,11 +195,16 @@ fn lane_words(language: Language) -> &'static [&'static str] {
 
 /// How `language` spells a parameter or a local the document names `name`:
 /// the language's spelling of a local of a forge kind, with one more trailing
-/// `_` where its stem is one of [`lane_words`]. A shift, as every spelling of
-/// a local is, so no two names meet.
+/// `_` where its stem is one of [`bare_calls`] that this spelling leaves as it
+/// is (Python's spelling already shifts `len`, and not `range`). A shift, as
+/// every spelling of a local is, so no two names meet.
 fn local_spelling(name: &str, language: Language) -> String {
     let spelled = forge_local_id(name, language);
-    if lane_words(language).contains(&spelled.trim_end_matches('_')) {
+    let stem = spelled.trim_end_matches('_');
+    let hides = bare_calls(language)
+        .iter()
+        .any(|&word| word == stem && forge_local_id(word, language) == word);
+    if hides {
         format!("{spelled}_")
     } else {
         spelled
@@ -308,6 +318,14 @@ impl Names {
     /// function reads; a field is of the outputs' own scope.
     fn of(model: &TensorGraphModel, language: Language) -> Result<Names, String> {
         let function = forge_algorithm_symbol(&model.name, language);
+        if bare_calls(language).contains(&function.as_str()) {
+            let language = language_name(language);
+            return Err(format!(
+                "the function of the graph {} is `{function}` in {language}, a name its body \
+                 calls",
+                model.name
+            ));
+        }
         let outputs = outputs_spelling(&model.name, language);
         let mut module = Scope::new(language);
         module.take(
@@ -1508,5 +1526,24 @@ mod tests {
             "precondition_"
         );
         assert_eq!(local_spelling("range", Language::Rust), "range");
+        // Python's spelling of a local already shifts `len`, so once is enough.
+        assert_eq!(local_spelling("len", Language::Python), "len_");
+        assert_eq!(local_spelling("len_", Language::Python), "len__");
+    }
+
+    /// The function a graph is shares the unit's scope with the names its
+    /// body calls bare, so it is refused where it would hide one of them.
+    #[test]
+    fn a_function_spelled_as_a_name_its_body_calls_is_refused() {
+        let (mut model, _) = mlp();
+        model.name = "range".to_string();
+        let Err(refused) = Names::of(&model, Language::Python) else {
+            panic!("Python refuses a function named range");
+        };
+        assert!(refused.contains("is `range` in Python"), "{refused}");
+        assert!(Names::of(&model, Language::Rust).is_ok());
+        model.name = "precondition".to_string();
+        assert!(Names::of(&model, Language::Swift).is_err());
+        assert!(Names::of(&model, Language::Python).is_ok());
     }
 }

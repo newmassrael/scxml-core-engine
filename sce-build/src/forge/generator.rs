@@ -40158,12 +40158,15 @@ pub fn generate_python_with_imports(
         // is read and checked, and refused by name on a backend not in
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
-        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on a backend not in
-        // `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
-        ForgeDocument::TensorGraph(m) => {
-            return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
-        }
+        // docs/adr/0177, D9: the function a tensor graph is, lowered once for
+        // every lane (`tensor_graph::lowering`) and spelled by the Python template.
+        ForgeDocument::TensorGraph(m) => crate::forge::tensor_graph::lowering::render(
+            &env,
+            m,
+            imports,
+            options,
+            crate::generator::Language::Python,
+        )?,
         // docs/adr/0092, section 7, the Python row: a union is a class and one
         // frozen dataclass per case derived from it.
         ForgeDocument::Union(m) => render_union_python(&env, m, imports, options)?,
