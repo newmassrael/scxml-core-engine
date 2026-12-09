@@ -14,8 +14,8 @@
 //! The rules follow the lattice of lengths, whose top is [`TextBound::Unbounded`]:
 //! - a typed place takes the `B` of its `string[B]` (a variable's
 //!   `sce:capacity`, a record's or a payload's field's `sce:max-size`, a loop
-//!   item's field), read through the place's type or the bound the data model
-//!   declares for its name;
+//!   item's field), read through the place's type, the bound a parameter
+//!   states, or the bound the data model declares for its name;
 //! - a string literal takes the bytes of the text it denotes, its escapes read;
 //! - a concatenation takes the saturating sum of its operands', a conditional
 //!   the larger of its branches', and `x ?? d` the larger of `x`'s present text
@@ -277,8 +277,8 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     }
     // A parameter that states the bound of what it takes holds at most it
     // (docs/adr/0192, D3).
-    if let Some(bytes) = ctx.stated_lengths.get(path.as_str()) {
-        return TextBound::Bounded(*bytes);
+    if let Some(bound) = ctx.stated_lengths.get(path.as_str()) {
+        return TextBound::Bounded(u64::from(bound.max));
     }
     match ctx.string_capacities.get(path.as_str()) {
         Some(bytes) => TextBound::Bounded(*bytes as u64),
@@ -292,16 +292,20 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
 
 /// The name a build moves the bound of the text or the byte string the place
 /// `node` reads by (`string[name=B]`, `bytes[name=B]`, docs/adr/0050), where
-/// its type states one. A refusal of the value for its length names it
-/// ([`crate::forge::expr`]'s judge of a bounded argument): the number such a
-/// bound has is the build's, so one build takes what another refuses, and the
-/// name says which number moved.
+/// its type states one, or the parameter it reads states one. A refusal of
+/// the value for its length names it ([`crate::forge::expr`]'s judge of a
+/// bounded argument): the number such a bound has is the build's, so one
+/// build takes what another refuses, and the name says which number moved.
 pub(crate) fn place_limit(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<String> {
-    let place = expr::place_path(node).and_then(|path| ctx.value_of(&path))?;
-    match place.ty {
-        ValueType::Text { max } | ValueType::Bytes { max } => max.limit,
-        _ => None,
+    let path = expr::place_path(node)?;
+    if let Some(place) = ctx.value_of(&path) {
+        if let ValueType::Text { max } | ValueType::Bytes { max } = place.ty {
+            return max.limit;
+        }
     }
+    ctx.stated_lengths
+        .get(path.as_str())
+        .and_then(|bound| bound.limit.clone())
 }
 
 /// The growth of the normal form `callee` names, for a call of `nfc` or `nfkc`
@@ -390,7 +394,7 @@ pub(crate) fn byte_string_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBoun
             let stated = path
                 .as_deref()
                 .and_then(|path| ctx.stated_lengths.get(path))
-                .copied();
+                .map(|bound| u64::from(bound.max));
             match (held.map(|place| place.ty), stated) {
                 (Some(ValueType::Bytes { max }), _) => TextBound::Bounded(u64::from(max.max)),
                 (_, Some(bytes)) => TextBound::Bounded(bytes),

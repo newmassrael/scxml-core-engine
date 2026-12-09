@@ -1866,9 +1866,11 @@ pub struct TypeCtx<'a> {
     /// of a number (docs/adr/0192, D3; docs/adr/0169, D2.4): the bytes of a
     /// text or a byte string, what the bound of a value read from it is
     /// ([`crate::forge::text_bound`]), and the elements or entries of a list,
-    /// a map or a set, what an argument it is lent as is held to. Empty
-    /// everywhere but an algorithm's body.
-    pub stated_lengths: HashMap<&'a str, u64>,
+    /// a map or a set, what an argument it is lent as is held to. The bound is
+    /// kept as the parameter states it, with the name a build moves it by
+    /// where one carries it (`[name=N]`, docs/adr/0050), which a refusal of an
+    /// argument it lends names. Empty everywhere but an algorithm's body.
+    pub stated_lengths: HashMap<&'a str, crate::forge::value_type::Bound>,
     /// Where a join of strings is written, into a part of the buffer the
     /// machine holds for joins sized from the bounds of its operands
     /// ([`TypeCtx::string_capacities`], [`JoinBuffers`]) — present where the
