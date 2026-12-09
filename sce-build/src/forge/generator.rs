@@ -57930,7 +57930,7 @@ impl<'a> AlgorithmTypes<'a> {
         self.scope
             .enums
             .iter()
-            .find(|(_, own)| *own == held)
+            .find(|(_, own)| own.is(held))
             .map(|(alias, _)| alias.as_str())
     }
 
