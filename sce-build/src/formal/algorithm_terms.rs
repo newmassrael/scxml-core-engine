@@ -85,11 +85,10 @@ pub struct Translated {
     pub joins: bool,
 }
 
-/// The bound a byte string or a text a parameter takes is held within when
-/// the parameter states none: it takes an argument of any bound, and no bound
-/// a type states is past this one, as a text a host hands is held
-/// ([`Held::of_argument`]).
-const UNSTATED: u32 = u32::MAX;
+/// Why a parameter that states no bound has no form: every lane refuses it
+/// where the document is read, so no argument's bound is known to the call.
+const UNBOUNDED_PARAMETER: &str = "a parameter that states no bound, which every lane refuses \
+     where the document is read (algorithm/param-unbounded, docs/adr/0169, D2.4)";
 
 /// The width of a byte.
 const BYTE: Width = Width {
@@ -570,18 +569,20 @@ fn collection_named(ty: &AlgorithmValueType) -> Option<&'static str> {
     }
 }
 
-/// What a parameter of `ty` holds: a byte string or a text of no stated bound
-/// takes an argument of any bound ([`UNSTATED`]), a list is the sequence of
-/// its elements, a view of its argument no statement of the body writes
-/// (SCE_FORGE.md section 4.12), of the bound it states or of any, a map the
-/// sequence of its entries in the order their keys were first put
-/// (docs/adr/0108, D1 and D2), which the body reads and no statement of it
-/// writes, of the bound it states or of any, and every other type holds what
-/// a value of it holds.
+/// What a parameter of `ty` holds: a list the sequence of its elements, a
+/// view of its argument no statement of the body writes (SCE_FORGE.md section
+/// 4.12), and a map the sequence of its entries in the order their keys were
+/// first put (docs/adr/0108, D1 and D2), which the body reads and no statement
+/// of it writes, each of the bound its type states, which every argument is
+/// held to (docs/adr/0169, D2.4); every other type holds what a value of it
+/// holds, a text and a byte string of the bound they state among them. A text,
+/// a byte string, a list or a map that states no bound is refused
+/// ([`UNBOUNDED_PARAMETER`]).
 fn parameter_kind(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
     match ty {
-        TypeOf::Bytes { max: None } => Ok(Held::Bytes { bound: UNSTATED }),
-        TypeOf::Text { max: None } => Ok(Held::Text { bound: UNSTATED }),
+        TypeOf::Bytes { max: None } | TypeOf::Text { max: None } => {
+            Err(UNBOUNDED_PARAMETER.to_string())
+        }
         TypeOf::Map {
             key,
             value,
@@ -594,9 +595,9 @@ fn parameter_kind(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, St
                 ));
             }
             let bound = match max {
-                None => UNSTATED,
                 Some(bound) if bound.expr.is_none() => bound.max,
                 Some(_) => return Err(unwritten("a map of a bound parameter".to_string())),
+                None => return Err(UNBOUNDED_PARAMETER.to_string()),
             };
             Ok(Held::Map {
                 key: Box::new(parameter_kind(key, scope)?),
@@ -606,13 +607,13 @@ fn parameter_kind(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, St
         }
         TypeOf::List { elem, max } => {
             let bound = match max {
-                None => UNSTATED,
                 Some(bound) if bound.expr.is_none() && bound.min == 0 => bound.max,
                 Some(_) => {
                     return Err(unwritten(
                         "a list of a bound parameter or of a lower count".to_string(),
                     ))
                 }
+                None => return Err(UNBOUNDED_PARAMETER.to_string()),
             };
             Ok(Held::List {
                 elem: Box::new(kind_of(elem, scope)?),
@@ -1382,13 +1383,7 @@ impl<'b> Body<'b, '_> {
                 let walked = Pass::Entry { item, key };
                 return self.foreach_sequence(&walked, source, &entry, body, state, proven);
             }
-            Some(Held::Bytes { bound }) if *bound != UNSTATED => *bound,
-            Some(Held::Bytes { .. }) => {
-                return Err(format!(
-                    "the <sce:foreach in=\"{source}\"> walks a parameter that states no bound, so \
-                     no bound holds its passes"
-                ))
-            }
+            Some(Held::Bytes { bound }) => *bound,
             Some(Held::List { elem, .. }) => {
                 let elem = elem.snowcat();
                 let walked = Pass::Element(item);
@@ -1787,7 +1782,7 @@ mod tests {
     }
 
     /// docs/adr/0156, D17, over the fixture every lane runs: a list a
-    /// parameter takes is the sequence of its elements, of any bound, and a
+    /// parameter takes is the sequence of its elements, of the bound it states, and a
     /// walk over it is a fold over the list itself, each pass binding the
     /// item to the next element. Turns red if a list parameter is refused
     /// (`parameter_kind`), the walk is refused or given a count of passes of
@@ -2194,7 +2189,7 @@ mod tests {
     const TAIL: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_tail" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;uint16&gt;"/>
+    <sce:param name="xs" type="list&lt;uint16&gt;[4]"/>
     <sce:return type="list&lt;uint16&gt;[3]" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -2212,7 +2207,7 @@ mod tests {
     const SUM: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_sum" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;uint16&gt;"/>
+    <sce:param name="xs" type="list&lt;uint16&gt;[4]"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -2231,7 +2226,7 @@ mod tests {
   <sce:import kind="algorithm" src="probe_tail.scxml" as="Tail"/>
   <sce:import kind="algorithm" src="probe_sum.scxml" as="Sum"/>
   <sce:signature>
-    <sce:param name="extra" type="list&lt;uint16&gt;"/>
+    <sce:param name="extra" type="list&lt;uint16&gt;[4]"/>
     <sce:return type="list&lt;uint16&gt;[4]" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -2250,7 +2245,7 @@ mod tests {
     const LOOKUP: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_lookup" version="1.0">
   <sce:signature>
-    <sce:param name="m" type="map&lt;uint32, uint64&gt;"/>
+    <sce:param name="m" type="map&lt;uint32, uint64&gt;[4]"/>
     <sce:param name="k" type="uint32"/>
     <sce:return type="uint64" may-fail="true"/>
   </sce:signature>
@@ -2350,6 +2345,35 @@ mod tests {
         }
     }
 
+    /// docs/adr/0169, D2.4: a parameter states the most its argument holds, and
+    /// is held within it; one that states none, which every lane refuses where
+    /// the document is read, has no form here either. Turns red if
+    /// `parameter_kind` gives a parameter that states no bound any bound again,
+    /// or holds one that states its bound past it.
+    #[test]
+    fn a_parameter_that_states_no_bound_has_no_form() {
+        let scope = TypeScope::default();
+        for written in ["string", "bytes", "list<uint16>", "map<uint32, uint64>"] {
+            let ty = AlgorithmValueType::read(written).expect("a type of the grammar");
+            assert_eq!(
+                parameter_kind(&ty, &scope),
+                Err(UNBOUNDED_PARAMETER.to_string()),
+                "{written}"
+            );
+        }
+        let ty = AlgorithmValueType::read("list<uint16>[4]").expect("a type of the grammar");
+        assert_eq!(
+            parameter_kind(&ty, &scope),
+            Ok(Held::List {
+                elem: Box::new(Held::Integer(Width {
+                    signed: false,
+                    bits: 16,
+                })),
+                bound: 4,
+            })
+        );
+    }
+
     /// An event schema: what a pool keeps of a key under its id.
     const KEPT: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="event-schema" name="probe_kept" sce:event-name="probe.kept">
@@ -2387,7 +2411,7 @@ mod tests {
     const ADMITTED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_admitted" version="1.0">
   <sce:signature>
-    <sce:param name="secret" type="string"/>
+    <sce:param name="secret" type="string[64]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>
@@ -2402,7 +2426,7 @@ mod tests {
   <sce:import kind="event-schema" src="probe_pushed.scxml" as="Pushed"/>
   <sce:import kind="algorithm" src="probe_admitted.scxml" as="admitted"/>
   <sce:signature>
-    <sce:param name="keys" type="list&lt;record:Pushed&gt;"/>
+    <sce:param name="keys" type="list&lt;record:Pushed&gt;[4]"/>
     <sce:return type="list&lt;record:Pushed&gt;[4]" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -2423,7 +2447,7 @@ mod tests {
   <sce:import kind="event-schema" src="probe_pushed.scxml" as="Pushed"/>
   <sce:import kind="algorithm" src="probe_admitted_keys.scxml" as="AdmittedKeys"/>
   <sce:signature>
-    <sce:param name="keys" type="list&lt;record:Pushed&gt;"/>
+    <sce:param name="keys" type="list&lt;record:Pushed&gt;[4]"/>
     <sce:return type="list&lt;record:Pushed&gt;[4]" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -2445,8 +2469,8 @@ mod tests {
   <sce:import kind="enum" src="probe_refusal.scxml" as="Refusal"/>
   <sce:import kind="algorithm" src="probe_admitted.scxml" as="admitted"/>
   <sce:signature>
-    <sce:param name="pool" type="map&lt;string[36], record:Kept&gt;"/>
-    <sce:param name="keys" type="list&lt;record:Pushed&gt;"/>
+    <sce:param name="pool" type="map&lt;string[36], record:Kept&gt;[4]"/>
+    <sce:param name="keys" type="list&lt;record:Pushed&gt;[4]"/>
     <sce:return type="enum:Refusal"/>
   </sce:signature>
   <sce:body>
