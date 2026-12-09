@@ -43,29 +43,36 @@
 //! same run wherever it is judged.
 //!
 //! A run writes nothing another run reads or writes, of this judge or of
-//! another process. The parser of the pinned TLC (`util.SimpleFilenameToStream`
-//! of 1.7.4) copies each standard module it reads from its jar into
-//! `java.io.tmpdir` under the module's own name (`FiniteSets.tla`), and has it
-//! deleted when its virtual machine exits. Left at the machine's temporary
-//! directory, which every run shares, one run's exit deleted the copy another
-//! run was about to read, and two runs wrote one file at once: SANY said
-//! "Cannot find source file for module FiniteSets" or "Module-Table lookup
-//! failure" of runs made at once, and a run made alone passed. So each run's
-//! `java.io.tmpdir` and TLC's `-metadir` are directories of the run's own
-//! (`super::WorkDir`), and the virtual machine writes no file of its performance
-//! data under the machine's `/tmp` (`-XX:-UsePerfData`), which it names by a
-//! process number two containers may both have.
+//! another process. The parser of TLC copies each standard module it reads
+//! from its jar under `java.io.tmpdir` (`util.SimpleFilenameToStream`) and has
+//! it deleted when its virtual machine exits. The 1.7.4 TLC pinned until
+//! 2026-12-10 copied it to that directory itself, under the module's own name
+//! (`FiniteSets.tla`): left at the machine's temporary directory, which every
+//! run shares, one run's exit deleted the copy another run was about to read,
+//! and two runs wrote one file at once, so SANY said "Cannot find source file
+//! for module FiniteSets" or "Module-Table lookup failure" of runs made at
+//! once, and a run made alone passed. The pinned commit of the 1.8 line copies
+//! it into a directory of its own process made there (`tlc-<random>`), which
+//! keeps the copies of two runs apart. Each run's `java.io.tmpdir` and TLC's
+//! `-metadir` are still directories of the run's own (`super::WorkDir`),
+//! removed with it, so nothing it makes there outlives it, and the virtual machine
+//! writes no file of its performance data under the machine's `/tmp`
+//! (`-XX:-UsePerfData`), which it names by a process number two containers may
+//! both have.
 //!
 //! The state graph a run is asked for (`-dump dot`) never reaches the disk.
-//! The pinned TLC (1.7.4, `tlc2.util.DotStateWriter`) writes each state as
-//! its label, every variable as it prints the state, and a line for every
-//! step; it applies no `ALIAS` (1.7.4 has none), and a `VIEW` would be the
-//! state's fingerprint too, so a graph of fewer values is a graph of fewer
-//! states. So the graph is as large as TLC makes it, 21 GB of one consumer's
-//! in 16 minutes, of which a judgement reads the fingerprints, the steps and
-//! the predicates the states carry. TLC writes it into a pipe in the run's
-//! directory, and the judge reads it as it is written
-//! ([`graph_read_as_written`]).
+//! TLC writes it into a pipe in the run's directory, and the judge reads it as
+//! it is written ([`graph_read_as_written`]): 21 GB of one consumer's in 16
+//! minutes, of which a judgement reads the fingerprints, the steps and the
+//! predicates the states carry. The pinned TLC (`tlc2.util.DotStateWriter` of
+//! its 1.8 line) writes a line for every step, and each state once ([`DotState`]):
+//! its label, the state as the configuration's `ALIAS` gives it, and, but for
+//! a state the run starts in, a tooltip of the whole state, every variable as
+//! TLC prints it. The tooltip is written whatever the alias, so an `ALIAS`
+//! does not make the graph smaller than the whole states; it keeps the label to
+//! the values the judge reads, where without one the label is the whole state
+//! a second time. A `VIEW` would be the state's fingerprint too, so a graph of
+//! fewer values would be a graph of fewer states.
 
 use std::io::{BufRead, BufReader};
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -198,11 +205,12 @@ pub const UNSPECIFIED: &str = "Successor state is not completely specified";
 
 /// The variables TLC names unassigned where an action leaves a successor
 /// state with no value for them ("Successor state is not completely
-/// specified by action ... The following variables are not assigned: a, b."),
-/// in its order; None where it names no such state.
+/// specified by action ... The following variables are not defined: a, b.",
+/// as the pinned TLC's `tlc2.output.MP` words it; 1.7.4 said "not
+/// assigned"), in its order; None where it names no such state.
 pub fn unassigned_variables(output: &str) -> Option<Vec<String>> {
     let at = output.find(UNSPECIFIED)?;
-    let (_, after) = output[at..].split_once("not assigned:")?;
+    let (_, after) = output[at..].split_once("not defined:")?;
     let line = after.lines().next().unwrap_or_default();
     Some(
         line.trim()
@@ -213,6 +221,94 @@ pub fn unassigned_variables(output: &str) -> Option<Vec<String>> {
             .map(str::to_string)
             .collect(),
     )
+}
+
+/// A line of the graph TLC writes (`-dump dot`) that writes a state, as the
+/// pinned TLC's `tlc2.util.DotStateWriter` writes it: a state the run starts
+/// in as `<fingerprint> [label="<label>",style = filled]`, and every other
+/// state once, as `<fingerprint> [label="<label>",tooltip="<state>"];`. The
+/// label is the state as the configuration's `ALIAS` gives it, the state
+/// itself where it names none; the tooltip is the whole state. In both TLC
+/// doubles each backslash, escapes each quote and writes each line break as
+/// `\n`, so the label is what lies before the first quote it did not escape
+/// ([`dot_unescaped`] undoes the escapes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DotState<'a> {
+    /// The state's fingerprint, as the lines of its steps name it.
+    pub fingerprint: &'a str,
+    /// The state's label as TLC wrote it, its escapes in.
+    pub label: &'a str,
+    /// What the line holds past the label's closing quote.
+    rest: &'a str,
+}
+
+impl<'a> DotState<'a> {
+    /// The state `line` writes, or None where it writes none: a step's line,
+    /// a line of the graph's head or of its levels, or a label with no
+    /// closing quote.
+    pub fn of(line: &'a str) -> Option<Self> {
+        let (fingerprint, after) = fingerprint_at(line)?;
+        let quoted = after.strip_prefix(" [label=\"")?;
+        let mut escaped = false;
+        for (at, c) in quoted.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                return Some(DotState {
+                    fingerprint,
+                    label: &quoted[..at],
+                    rest: &quoted[at + 1..],
+                });
+            }
+        }
+        None
+    }
+
+    /// Whether the run starts in the state: TLC fills its node.
+    pub fn initial(&self) -> bool {
+        self.rest.starts_with(",style = filled]")
+    }
+}
+
+/// A line of the graph TLC writes that writes a step, `<from> -> <to>;` (with
+/// a label of the step after where TLC was asked for one): the fingerprints
+/// of the state it leaves and of the state it reaches, or None.
+pub fn dot_step(line: &str) -> Option<(&str, &str)> {
+    let (from, after) = fingerprint_at(line)?;
+    let (to, _) = fingerprint_at(after.strip_prefix(" -> ")?)?;
+    Some((from, to))
+}
+
+/// The fingerprint `text` opens with, a number TLC writes signed, and what
+/// follows it; None where it opens with none.
+fn fingerprint_at(text: &str) -> Option<(&str, &str)> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let length = digits.len()
+        - digits
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .len();
+    (length > 0).then(|| text.split_at(text.len() - digits.len() + length))
+}
+
+/// A label of TLC's graph ([`DotState`]) with its escapes undone: TLC doubles
+/// each backslash, escapes each quote and writes each line break as `\n`.
+pub fn dot_unescaped(label: &str) -> String {
+    let mut text = String::with_capacity(label.len());
+    let mut chars = label.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            text.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => text.push('\n'),
+            Some(other) => text.push(other),
+            None => text.push('\\'),
+        }
+    }
+    text
 }
 
 /// The most lines of one block TLC opens with `Error:` that a report shows.
@@ -881,9 +977,12 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Command {
 /// extends or instantiates, and checks nothing of a model.
 const SANY_CLASS: &str = "tla2sany.SANY";
 
-/// The status SANY run alone ends with where it read its module. The pinned
-/// 1.7.4 ends so after a semantic error as well, and with 255 after a parse
-/// error or a module it cannot find (measured 2026-12-09), so only its report
+/// The status SANY run alone ends with where it read its module. It ends so
+/// after a semantic error as well, and with 255 after a parse error or a
+/// module it cannot find: measured of 1.7.4 on 2026-12-09, and so in the
+/// source of the pinned commit (`tla2sany.drivers.SANY`, which returns a
+/// semantic error's status only when asked with `-error-codes`, and ends a
+/// parse error with `SanyExitCode.ERROR`). So only its report
 /// ([`sany_report`]) says whether it refused a module it ended 0 on.
 pub const SANY_READ: i32 = 0;
 
@@ -1823,7 +1922,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
         assert_eq!(
             unassigned_variables(
                 "Error: Successor state is not completely specified by action Tx of the \
-                 next-state relation. The following variable is not assigned: state.\n\
+                 next-state relation. The following variable is not defined: state.\n\
                  Error: The behavior up to this point is:"
             ),
             Some(vec!["state".to_string()])
@@ -1831,7 +1930,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
         assert_eq!(
             unassigned_variables(
                 "Error: Successor state is not completely specified by the next-state action. \
-                 The following variables are not assigned: state, world.\n"
+                 The following variables are not defined: state, world.\n"
             ),
             Some(vec!["state".to_string(), "world".to_string()])
         );
@@ -1839,6 +1938,57 @@ Finished in 00s at (2026-12-05 02:30:00)";
             unassigned_variables("Model checking completed. No error has been found."),
             None
         );
+    }
+
+    /// Turns red if a state's line of the graph is read past its label's
+    /// closing quote (into the tooltip of the whole state TLC writes after
+    /// it), a quote or a backslash TLC escaped ends the label, a state the
+    /// run starts in is not told from one it reaches, a line of a step, of
+    /// the graph's head or of its levels is read as a state's, or a step is
+    /// read otherwise than as the two fingerprints it joins.
+    #[test]
+    fn a_state_of_the_graph_is_its_label_up_to_the_quote_tlc_did_not_escape() {
+        let started = DotState::of(
+            r#"-12 [label="/\\ sce_holds_1 = TRUE\n/\\ sce_holds_2 = FALSE",style = filled]"#,
+        )
+        .expect("a state");
+        assert_eq!(started.fingerprint, "-12");
+        assert_eq!(
+            started.label,
+            r#"/\\ sce_holds_1 = TRUE\n/\\ sce_holds_2 = FALSE"#
+        );
+        assert!(started.initial());
+        let reached = DotState::of(
+            r#"34 [label="sce_holds = FALSE",tooltip="/\\ x = \"a\\\"b\"\n/\\ sce_holds = FALSE"];"#,
+        )
+        .expect("a state");
+        assert_eq!(reached.fingerprint, "34");
+        assert_eq!(reached.label, "sce_holds = FALSE");
+        assert!(!reached.initial());
+        let quoted = DotState::of(r#"5 [label="/\\ s = \"a\\\\\"\n/\\ x = 1",tooltip="t"];"#)
+            .expect("a state");
+        assert_eq!(quoted.label, r#"/\\ s = \"a\\\\\"\n/\\ x = 1"#);
+        assert_eq!(dot_unescaped(quoted.label), "/\\ s = \"a\\\\\"\n/\\ x = 1");
+        for line in [
+            "1 -> 2;",
+            "strict digraph DiskGraph {",
+            "digraph DiskGraph {",
+            "node [shape=box,style=rounded]",
+            "{rank = same; 1;2;}",
+            "}",
+            r#"7 [label="no closing quote"#,
+            r#"8 [label="ends in an escape\""#,
+        ] {
+            assert_eq!(DotState::of(line), None, "{line}");
+        }
+        assert_eq!(dot_step("-1 -> 22;"), Some(("-1", "22")));
+        assert_eq!(
+            dot_step(r#"1 -> 2 [label="Next",color="black",fontcolor="black"];"#),
+            Some(("1", "2"))
+        );
+        assert_eq!(dot_step(r#"1 [label="x = 1"]"#), None);
+        assert_eq!(dot_step("{rank = same; 1;2;}"), None);
+        assert_eq!(dot_step("-> 2;"), None);
     }
 
     /// A run of `java` as TLC over the modules of `sources`, asked for its
