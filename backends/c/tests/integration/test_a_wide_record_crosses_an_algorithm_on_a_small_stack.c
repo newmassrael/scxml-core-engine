@@ -51,6 +51,7 @@ static sce_forge_algorithm_error_t refused_why;
 static bool counted_written;
 static uint32_t counted;
 static bool overflowed_written;
+static uint32_t past;
 static bool overflowed_failed;
 static sce_forge_algorithm_error_t overflowed_why;
 
@@ -65,8 +66,8 @@ static void *call_on_the_small_stack(void *unused) {
     counted_written = page_counted(&given, 5u, &counted, &counting);
 
     // Seeded with another failure, so the one the call records is read and not
-    // the seed.
-    uint32_t past = 0u;
+    // the seed; the place is seeded too, which a call that fails leaves as it was.
+    past = 77u;
     sce_forge_algorithm_failure_t overflow = {false, SCE_FORGE_ALGORITHM_PRECONDITION};
     overflowed_written = page_counted(&given, UINT32_MAX, &past, &overflow);
     overflowed_failed = overflow.failed;
@@ -121,6 +122,10 @@ int main(void) {
     }
     if (overflowed_written || !overflowed_failed || overflowed_why != SCE_FORGE_ALGORITHM_OVERFLOW) {
         (void)fprintf(stderr, "FAIL - page_counted wrote a count past a uint32\n");
+        ++failures;
+    }
+    if (past != 77u) {
+        (void)fprintf(stderr, "FAIL - page_counted wrote %u into its place and failed\n", (unsigned)past);
         ++failures;
     }
     if (refused_written || refused_why != SCE_FORGE_ALGORITHM_PRECONDITION) {

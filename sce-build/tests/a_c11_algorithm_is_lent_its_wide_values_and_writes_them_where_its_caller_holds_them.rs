@@ -153,6 +153,29 @@ fn documents() -> Vec<(&'static str, String)> {
             ),
         ),
         (
+            "page_checked",
+            algorithm(
+                "page_checked",
+                &[],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="record:Page" may-fail="true"/>"#,
+                r#"    <sce:require cond="page.count &lt; 100"/>
+    <sce:return expr="page"/>"#,
+            ),
+        ),
+        (
+            "page_guessed",
+            algorithm(
+                "page_guessed",
+                &[],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:param name="first" type="optional&lt;record:Page&gt;"/>
+    <sce:param name="second" type="optional&lt;record:Page&gt;"/>
+    <sce:return type="optional&lt;record:Page&gt;" may-fail="true"/>"#,
+                r#"    <sce:return expr="page.count + 1 &gt; 3 ? first : second"/>"#,
+            ),
+        ),
+        (
             "page_tested",
             algorithm(
                 "page_tested",
@@ -263,6 +286,19 @@ fn a_c11_algorithm_that_may_fail_writes_a_number_through_its_place_and_declares_
          sce_forge_algorithm_failure_t *sce_caller_failure_) {",
     );
     holds(&text, "(*page).count");
+    // The number is computed into a local and its failure read before the
+    // place takes it, so a call that fails leaves the place as it was handed.
+    holds(&text, "    {\n        uint32_t sce_value_ = ");
+    holds(
+        &text,
+        "\n        if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, \
+         sce_failure_.error); return false; }\n        \
+         (*sce_out_) = sce_value_;\n        return true;\n    }\n}",
+    );
+    assert!(
+        !text.contains("(*sce_out_) = (*page)"),
+        "no number is computed where the caller's place stands:\n{text}"
+    );
     holds(
         &text,
         "static inline uint32_t page_counted_take(sce_forge_algorithm_failure_t *sce_failure_, \
@@ -271,6 +307,34 @@ fn a_c11_algorithm_that_may_fail_writes_a_number_through_its_place_and_declares_
          if (!page_counted(page, stamp, &sce_value_, sce_failure_)) {\n        \
          return (uint32_t)0;\n    }\n    \
          return sce_value_;\n}",
+    );
+}
+
+/// A record returned by name by one that may fail: a name records no failure,
+/// so the place takes it as the last statement and the body answers that it
+/// wrote it, with no failure read after the place was written. Pinned by the
+/// wide arm of `ReturnChannel::value`.
+#[test]
+fn a_c11_algorithm_that_may_fail_writes_a_record_by_name_as_its_last_statement() {
+    let text = c11("page_checked");
+    holds(
+        &text,
+        "static inline bool page_checked(const WidePagePayload_t *page, WidePagePayload_t *sce_out_, \
+         sce_forge_algorithm_failure_t *sce_caller_failure_) {",
+    );
+    holds(&text, "    (*sce_out_) = (*page);\n    return true;\n}");
+}
+
+/// A wide value returned whole by an expression that can fail has no place to
+/// be computed in before its failure is read: the caller's place would hold
+/// part of it after the call failed. C11 refuses it by name. Pinned by the
+/// refusal in the return of `lower_algorithm_stmt`.
+#[test]
+fn a_c11_algorithm_is_refused_a_wide_return_whose_expression_can_fail() {
+    let why = generated("page_guessed", Language::C11).expect_err("C11 refuses the return");
+    assert!(
+        why.contains("returned whole by an expression that can fail"),
+        "the refusal names the return: {why}"
     );
 }
 
