@@ -34,7 +34,8 @@
 //!   stratum by stratum by delete and rederive, whose changes grant and refuse
 //!   a filter's viewers the objects they stand in a relation to.
 //! - [`Viewers`]: the viewers a machine keeps for their holds, at most
-//!   `max_viewers` (D8, D9).
+//!   `max_viewers` (D8, D9), each hold answered only by the table that gave
+//!   it ([`ForeignHold`]).
 //! - [`ViewWork`]: the rows each operator reads from its state and writes to
 //!   its output, which a test holds to the work D4 states.
 //!
@@ -63,5 +64,5 @@ pub use relations::{
     RewriteTerm, Tuple,
 };
 pub use sce_portable_bytes::exact_sum::Format;
-pub use viewers::{KeptViewers, ViewHold, Viewers, ViewersFull};
+pub use viewers::{ForeignHold, KeptViewers, ViewHold, Viewers, ViewersFull};
 pub use work::ViewWork;

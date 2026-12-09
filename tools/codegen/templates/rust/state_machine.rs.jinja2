@@ -1137,18 +1137,29 @@ pub trait {{ machine_name }}Observe {
 
     /// docs/adr/0151, D9: the value of the view `{{ view.id }}` for the viewer
     /// `hold` holds, as the tables are now: the first rows it may read and the
-    /// count of them all. No variable of the machine holds it.
+    /// count of them all. No variable of the machine holds it. Refused where
+    /// this machine did not give `hold`: another machine, or this one before a
+    /// restore.
     fn {{ view.viewer.view }}(
         &self,
         hold: &::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
-    ) -> {{ view.viewer.value_type }}<{{ machine_name }}Storage>;
+    ) -> Result<
+        {{ view.viewer.value_type }}<{{ machine_name }}Storage>,
+        ::sce_forge_runtime::view_maintenance::ForeignHold,
+    >;
 
     /// docs/adr/0151, D9: give `hold` back; its viewer's value is no longer kept
-    /// where no other hold keeps it.
+    /// where no other hold keeps it. Refused, and handed back with nothing let
+    /// go, where this machine did not give `hold`.
     fn {{ view.viewer.release }}(
         &mut self,
         hold: ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
-    );
+    ) -> Result<
+        (),
+        ::sce_forge_runtime::view_maintenance::ForeignHold<
+            ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+        >,
+    >;
 {% endif %}
 {% endfor %}
 }
@@ -1195,20 +1206,31 @@ impl{{ policy_generics_decl }} {{ machine_name }}Observe for Engine<{{ machine_n
     fn {{ view.viewer.view }}(
         &self,
         hold: &::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
-    ) -> {{ view.viewer.value_type }}<{{ machine_name }}Storage> {
-        self.policy()
+    ) -> Result<
+        {{ view.viewer.value_type }}<{{ machine_name }}Storage>,
+        ::sce_forge_runtime::view_maintenance::ForeignHold,
+    > {
+        let policy = self.policy();
+        let viewer = policy.{{ view.viewer.field }}.viewer_of(hold)?;
+        Ok(policy
             .{{ view.circuit_field }}
-            .value::<{{ machine_name }}Storage>(hold.viewer())
+            .value::<{{ machine_name }}Storage>(viewer))
     }
 
     fn {{ view.viewer.release }}(
         &mut self,
         hold: ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
-    ) {
+    ) -> Result<
+        (),
+        ::sce_forge_runtime::view_maintenance::ForeignHold<
+            ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+        >,
+    > {
         let policy = self.policy_mut();
-        if let Some(viewer) = policy.{{ view.viewer.field }}.release(hold) {
+        if let Some(viewer) = policy.{{ view.viewer.field }}.release(hold)? {
             let _ = policy.{{ view.circuit_field }}.release(&viewer);
         }
+        Ok(())
     }
 {% endif %}
 {% endfor %}

@@ -292,12 +292,23 @@ mod with_a_viewer {
         HeldDeskObserve, HeldDeskPolicy as Policy,
     };
 
+    /// Give `hold` back to `engine`, the machine that gave it.
+    macro_rules! release {
+        ($engine:expr, $hold:expr) => {
+            $engine
+                .release_desk($hold)
+                .unwrap_or_else(|foreign| panic!("the machine gave the hold: {foreign}"))
+        };
+    }
+
     /// What the viewer `hold` holds reads of `desk` now: each task's key with the
     /// title of its project where the viewer may read the project, and the count of
     /// every task.
     macro_rules! value_for {
         ($engine:expr, $hold:expr) => {{
-            let value = $engine.view_desk($hold);
+            let value = $engine
+                .view_desk($hold)
+                .unwrap_or_else(|foreign| panic!("the machine gave the hold read: {foreign}"));
             let rows: Vec<(u8, Option<String>)> = value
                 .rows
                 .as_slice()
@@ -324,11 +335,17 @@ mod with_a_viewer {
         engine.step();
     }
 
-    #[test]
-    fn a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted() {
+    /// A machine built and started, with no table written.
+    fn started() -> Box<Engine<Policy>> {
         let mut engine = Engine::new_boxed_with(built)
             .unwrap_or_else(|refusal| panic!("the machine is built: {refusal}"));
         assert!(engine.initialize().is_ok(), "the machine starts");
+        engine
+    }
+
+    #[test]
+    fn a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted() {
+        let mut engine = started();
         // Person 1 is held before any table is written: each put after it is a
         // change of the value kept for it.
         let one = engine
@@ -374,20 +391,67 @@ mod with_a_viewer {
         let again = engine
             .hold_desk(&1)
             .unwrap_or_else(|full| panic!("a viewer kept is held again: {full}"));
-        engine.release_desk(one);
+        release!(engine, one);
         assert_eq!(
             value_for!(engine, &again),
             granted,
             "a viewer is kept while a hold of it is held"
         );
-        engine.release_desk(again);
+        release!(engine, again);
 
         let three = engine
             .hold_desk(&3)
             .unwrap_or_else(|full| panic!("a viewer let go makes room: {full}"));
         assert_eq!(value_for!(engine, &three), denied);
         assert_eq!(value_for!(engine, &two), denied);
-        engine.release_desk(two);
-        engine.release_desk(three);
+        release!(engine, two);
+        release!(engine, three);
+    }
+
+    #[test]
+    fn a_hold_another_machine_gave_is_refused_and_its_own_machine_takes_it() {
+        // Two machines of one document, each holding person 1 and given the
+        // same writes, so each keeps for it the title it may read.
+        let mut one = started();
+        let mut other = started();
+        let from_one = one
+            .hold_desk(&1)
+            .unwrap_or_else(|full| panic!("the first machine holds the viewer: {full}"));
+        let from_other = other
+            .hold_desk(&1)
+            .unwrap_or_else(|full| panic!("the second machine holds the viewer: {full}"));
+        for engine in [&mut one, &mut other] {
+            raise(engine, "setup", "");
+            raise(engine, "desk.project", r#"{"title":"p1"}"#);
+        }
+        let granted = (vec![(1, Some("p1".to_string()))], 1);
+
+        assert!(
+            other.view_desk(&from_one).is_err(),
+            "a machine reads no value for a hold another machine gave"
+        );
+        let Err(refused) = other.release_desk(from_one) else {
+            panic!("a machine takes no hold another machine gave");
+        };
+        assert_eq!(
+            value_for!(other, &from_other),
+            granted,
+            "the refusal lets go of no viewer the other machine keeps"
+        );
+
+        // The hold refused is handed back whole: its own machine reads it and
+        // takes it, and the room the viewer leaves there is taken by two others.
+        let from_one = refused.into_hold();
+        assert_eq!(value_for!(one, &from_one), granted);
+        release!(one, from_one);
+        let two = one
+            .hold_desk(&2)
+            .unwrap_or_else(|full| panic!("a viewer let go makes room: {full}"));
+        let three = one
+            .hold_desk(&3)
+            .unwrap_or_else(|full| panic!("the viewer given back was let go: {full}"));
+        release!(one, two);
+        release!(one, three);
+        release!(other, from_other);
     }
 }
