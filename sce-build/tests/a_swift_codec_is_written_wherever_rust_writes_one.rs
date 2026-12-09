@@ -44,8 +44,33 @@ const CODEC_ROOTS: &[&str] = &[
 /// which the other codec backends print and Swift refuses by name until its step of the landing
 /// order (docs/adr/0100, "Landing order" step 11); and the text codecs a grammar reads, which only
 /// the lanes that print a grammar's reader serve (`codegen/text-codec-not-served`,
-/// docs/adr/0185, D8).
+/// docs/adr/0185, D8). Of Rust's own conformance fixtures, four hold what Rust alone prints and
+/// every other backend refuses by name: a chain's known entry kept in a field of the view
+/// (docs/adr/0180, D6) or read by a codec of its own (docs/adr/0199, D4), a chain whose parts
+/// place its entries by identity (docs/adr/0199, D7), and a gated arm whose fields name a build
+/// feature (docs/adr/0201).
 const REFUSED: &[(&str, &str)] = &[
+    (
+        "../backends/rust/forge-conformance/fixtures/codec_admission_push.scxml",
+        "the <sce:known id='0x02' keep='shm'> of the <sce:tlv-chain id='extensions'>, which keeps \
+         an entry of the chain in a field of the view, has no Swift lowering yet",
+    ),
+    (
+        "../backends/rust/forge-conformance/fixtures/codec_admission_request.scxml",
+        "the <sce:known id='0x24' body='codec_admission_target'> of the <sce:tlv-chain \
+         id='extensions'>, which reads the entry's body by a codec of its own, has no Swift \
+         lowering yet",
+    ),
+    (
+        "../backends/rust/forge-conformance/fixtures/codec_chain_placed.scxml",
+        "the <sce:tlv-chain id='extensions' place=\\\"by-identity\\\">, which places the chain's \
+         entries in the codec's parts by identity, has no Swift lowering yet",
+    ),
+    (
+        "../backends/rust/forge-conformance/fixtures/codec_feature_gated_zbuf.scxml",
+        "the field 'encoding' names the build feature 'gated-arm', and the gated arm it is in, \
+         which a build without the feature leaves out, has no Swift lowering yet",
+    ),
     (
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_composed.scxml",
         "CBOR entry 'small' holds `int8`, a type of the language whose int8 the printer does not \
@@ -86,6 +111,10 @@ const REFUSED: &[(&str, &str)] = &[
     (
         "../tests/forge/resources/codec_variant_tag_except_plain.scxml",
         r#"a <sce:variant tag=\"header\" tag-except=\"header.Z\"> has no Swift lowering yet"#,
+    ),
+    (
+        "tests/fixtures/formal_properties/lift_release_text.scxml",
+        "CodegenTextCodecNotServed",
     ),
     (
         "tests/fixtures/static_datamodel/codec_semver_text.scxml",
