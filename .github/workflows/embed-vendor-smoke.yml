@@ -131,11 +131,10 @@ jobs:
   embed-smoke:
     name: Embed vendor smoke build (part ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 65
     strategy:
       fail-fast: false
@@ -217,11 +216,10 @@ jobs:
   emit-fail-fast:
     name: emit_embed_manifest fail-fast case
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 65
 
     steps:
@@ -264,11 +262,10 @@ jobs:
   manifest-stamp:
     name: embed manifest stamp
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 30
 
     steps:

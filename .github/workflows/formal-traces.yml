@@ -103,12 +103,11 @@ jobs:
     name: Formal Traces (part ${{ matrix.shard }} of 8)
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    # `packages: write` for the image a run on main builds and pushes
-    # (.github/actions/gate-image says why the permission cannot follow the
-    # event); `contents: read` is what checkout needs.
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
       contents: read
-      packages: write
+      packages: read
     strategy:
       fail-fast: false
       max-parallel: 8
