@@ -24,8 +24,9 @@
 
   `tree` holds each privilege once, DAV:all (0) first as its own parent,
   every other parent earlier in the list; otherwise it fails
-  `precondition`. Each entry of `acl` is judged once, and at most 256 of
-  them apply to the user; more fail `capacity-exceeded`.
+  `precondition`. An entry of `acl` is judged where the walk meets the
+  privilege it grants, so each is judged at most once; more than 256
+  privileges granted fail `capacity-exceeded`.
 
   tree {all, read⊂all, read-acl⊂read, write⊂all}, acl {authenticated:
   read}, user 7 → {read, read-acl} · user 0 → {}.
@@ -45,27 +46,6 @@
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;uint32&gt;[256]"/>
-    <!-- The privilege each entry of acl that applies to the user grants, each
-         entry judged once. -->
-    <sce:var name="grants" type="list&lt;uint32&gt;[256]"/>
-    <sce:foreach item="a" in="acl">
-      <sce:var name="applies" type="bool"
-               init="a.principal === 4294967295 || (a.principal === 4294967294 ? user !== 0 : (a.principal === 4294967293 ? user === 0 : false))"/>
-      <sce:var name="who" type="uint32" init="a.principal === 4294967292 ? owner : a.principal"/>
-      <sce:if cond="who !== 0 &amp;&amp; user !== 0 &amp;&amp; who &lt; 4294967292">
-        <sce:if cond="who === user">
-          <sce:assign target="applies" expr="true"/>
-        </sce:if>
-        <sce:foreach item="g" in="groups">
-          <sce:if cond="g === who">
-            <sce:assign target="applies" expr="true"/>
-          </sce:if>
-        </sce:foreach>
-      </sce:if>
-      <sce:if cond="applies">
-        <sce:append target="grants" expr="a.privilege"/>
-      </sce:if>
-    </sce:foreach>
     <sce:var name="n" type="uint32" init="0"/>
     <sce:foreach item="p" in="tree">
       <!-- The tree's shape: the root first, each parent before its child. -->
@@ -82,18 +62,35 @@
         <sce:assign target="k" expr="k + 1"/>
       </sce:foreach>
       <sce:require cond="parentEarlier"/>
-      <!-- Granted when an entry that applies grants p itself, or when its
-           parent is: the parent stands earlier, so it was decided before p,
-           and `out` holds it when it was granted. -->
+      <!-- Granted when its parent is, or when an entry that applies grants p
+           itself: the parent stands earlier, so it was decided before p, and
+           `out` holds it when it was granted. An entry is judged only where
+           it names p, and no id stands twice in the tree up to p, so no
+           entry is judged twice. -->
       <sce:var name="granted" type="bool" init="false"/>
-      <sce:foreach item="grant" in="grants">
-        <sce:if cond="grant === p.id">
-          <sce:assign target="granted" expr="true"/>
-        </sce:if>
-      </sce:foreach>
       <sce:foreach item="prior" in="out">
         <sce:if cond="prior === p.parent">
           <sce:assign target="granted" expr="true"/>
+        </sce:if>
+      </sce:foreach>
+      <sce:foreach item="a" in="acl">
+        <sce:if cond="!granted &amp;&amp; a.privilege === p.id">
+          <sce:var name="applies" type="bool"
+                   init="a.principal === 4294967295 || (a.principal === 4294967294 ? user !== 0 : (a.principal === 4294967293 ? user === 0 : false))"/>
+          <sce:var name="who" type="uint32" init="a.principal === 4294967292 ? owner : a.principal"/>
+          <sce:if cond="who !== 0 &amp;&amp; user !== 0 &amp;&amp; who &lt; 4294967292">
+            <sce:if cond="who === user">
+              <sce:assign target="applies" expr="true"/>
+            </sce:if>
+            <sce:foreach item="g" in="groups">
+              <sce:if cond="g === who">
+                <sce:assign target="applies" expr="true"/>
+              </sce:if>
+            </sce:foreach>
+          </sce:if>
+          <sce:if cond="applies">
+            <sce:assign target="granted" expr="true"/>
+          </sce:if>
         </sce:if>
       </sce:foreach>
       <sce:if cond="granted">

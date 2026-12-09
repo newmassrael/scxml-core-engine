@@ -12,9 +12,10 @@
 //!   the earlier body walked up from each privilege and judged every entry of
 //!   `acl` again at each step.
 //! - `acl_membership_answers_as_its_rescanning_body`: `sce:std/acl/acl_membership`
-//!   queues every membership of a principal it looks up and passes over a group
-//!   queued again, where the earlier body looked each group up in what it had
-//!   found for every membership of every principal.
+//!   walks the groups it has found as its queue, as the earlier body did: a
+//!   queue of every membership saved no work and outgrew the 256 groups the
+//!   answer holds, failing a walk of more memberships than that, so it was
+//!   taken back, and the walk is held here to the earlier body past it.
 //! - `changes_apply_answers_as_its_selecting_body`: `sce:std/sync/changes_apply`
 //!   takes the items the log names in ascending order, each by its last row,
 //!   and the items of `state` between them, where the earlier body chose each
@@ -338,9 +339,11 @@ fn acl_granted_answers_as_its_climbing_body() {
 }
 
 /// `sce:std/acl/acl_granted` against the body before it on trees of 256
-/// privileges, a path among them, and ACLs of up to 256 entries, the bounds its
-/// parameters state. Red as the small trees are, and if a privilege deep in a
-/// path stops being granted through its root.
+/// privileges, the most its answer holds, a path among them, ACLs of up to 256
+/// entries, and ACLs of 300 entries that all apply. Red as the small trees are,
+/// if a privilege deep in a path stops being granted through its root, and if
+/// the body holds the entries that apply in a list of its own, which 300 of
+/// them overflow where the earlier body answered.
 #[test]
 fn acl_granted_answers_as_its_climbing_body_at_its_bounds() {
     let mut rng = Rng(0x5EED_0AC1_0002);
@@ -360,6 +363,19 @@ fn acl_granted_answers_as_its_climbing_body_at_its_bounds() {
             granted(&tree, &acl, user, &groups, owner),
             granted_by_the_earlier_body(&tree, &acl, user, &groups, owner),
             "round {round}"
+        );
+        let every: Vec<(u32, u32)> = (0..300)
+            .map(|at| (DAV_ALL, tree[at % tree.len()].0))
+            .collect();
+        let earlier = granted_by_the_earlier_body(&tree, &every, user, &groups, owner);
+        assert!(
+            earlier.is_ok(),
+            "round {round}: 300 entries that apply answer"
+        );
+        assert_eq!(
+            granted(&tree, &every, user, &groups, owner),
+            earlier,
+            "round {round}: 300 entries that apply"
         );
     }
 }
@@ -409,10 +425,13 @@ fn membership_by_the_earlier_body(edges: &[(u32, u32)], user: u32) -> Answer<u32
 /// `sce:std/acl/acl_membership` against the body before it on random graphs:
 /// a few principals or many, cycles, memberships of no one and in no group,
 /// a membership given twice, asked of every principal and of no one; and on a
-/// chain of 256 groups and a full graph of 16 principals, its bounds. Red if a
-/// group queued again is looked up again (a group is listed twice), if a group
-/// is listed where it is looked up rather than where it is first met (the order
-/// moves), or if the user is listed among its own groups.
+/// chain of 256 groups and one of 300, a full graph of 16 principals, and a full
+/// graph of 20, whose 400 memberships lead to 19 groups. Red if a group found
+/// again is looked up again (a group is listed twice), if a group is listed
+/// where it is looked up rather than where it is first met (the order moves),
+/// if the user is listed among its own groups, or if the walk holds its
+/// memberships in a list of its own, which the graph of 20 overflows where the
+/// earlier body answered.
 #[test]
 fn acl_membership_answers_as_its_rescanning_body() {
     let mut rng = Rng(0x5EED_0AC1_0003);
@@ -435,13 +454,15 @@ fn acl_membership_answers_as_its_rescanning_body() {
         held > 5_000,
         "a walk meets more than one group often enough to be judged: {held}"
     );
-    let chain: Vec<(u32, u32)> = (1..=256).map(|member| (member, member + 1)).collect();
-    for user in [1, 2, 128, 256, 257] {
-        assert_eq!(
-            membership(&chain, user),
-            membership_by_the_earlier_body(&chain, user),
-            "the chain, from {user}"
-        );
+    for length in [256, 300] {
+        let chain: Vec<(u32, u32)> = (1..=length).map(|member| (member, member + 1)).collect();
+        for user in [1, 2, 128, 256, 257] {
+            assert_eq!(
+                membership(&chain, user),
+                membership_by_the_earlier_body(&chain, user),
+                "the chain of {length}, from {user}"
+            );
+        }
     }
     let full: Vec<(u32, u32)> = (0..256).map(|at| (1 + at / 16, 1 + at % 16)).collect();
     for user in [1, 9, 16] {
@@ -449,6 +470,16 @@ fn acl_membership_answers_as_its_rescanning_body() {
             membership(&full, user),
             membership_by_the_earlier_body(&full, user),
             "the full graph, from {user}"
+        );
+    }
+    let dense: Vec<(u32, u32)> = (0..400).map(|at| (1 + at / 20, 1 + at % 20)).collect();
+    for user in [1, 20] {
+        let earlier = membership_by_the_earlier_body(&dense, user);
+        assert!(earlier.is_ok(), "19 groups answer, from {user}");
+        assert_eq!(
+            membership(&dense, user),
+            earlier,
+            "the full graph of 20, from {user}"
         );
     }
 }
