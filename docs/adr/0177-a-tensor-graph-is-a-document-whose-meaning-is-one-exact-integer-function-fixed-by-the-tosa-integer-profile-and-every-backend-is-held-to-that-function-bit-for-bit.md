@@ -11,6 +11,8 @@
   `<sce:requires>` and without the obligations' rows in ADR 0169's manifest ("Order of work", step 5).
 - Built 2026-12-09: D7's `<sce:requires>` as per-element intervals, without linear constraints, and the list of
   each operator's obligations that ADR 0169's manifest reads ("Order of work", step 5, "Built since").
+- Built 2026-12-09: step 6, the Rust lowering with D7's check at the function's entry, its fixture in the numerical
+  harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -370,8 +372,35 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        for a tensor graph are not added here.
      - Not built: a linear constraint over the elements, which needs the polyhedra of D2's fourth point rather
        than intervals; and the check of the domain at the entry of a generated function, which belongs with the
-       lowering of step 6.
+       lowering of step 6 (built since, step 6).
 6. The Rust lowering, its fixtures in the numerical harness, and the amendments of `SCE_FORGE.md` §3.2, §8 and §10.
+   - Built 2026-12-09: `sce_build::forge::tensor_graph::rust` and `forge/rust/tensor_graph.rs.jinja2` lower a graph
+     the build admits to one function of its inputs, each a reference to a fixed-size array of the integer type its
+     elements are held in (`bool` for `bool_t`, `i8` for `i4_t` and `i8_t`, `i16`, `i32`, `i64` for `i48_t`),
+     whose outputs are one struct of such arrays (`RustDeriveCategory::TensorGraphOutputs`). A CONST is a `static`
+     and every other value a local built element by element, each argument read at the offset its operator reads it
+     at, written out from the shapes; a value no graph output reads is not printed. Since step 5 proved that no
+     `REQUIRE` fails on the domain, each operator is printed as what it computes there: a sum, a product and a scale
+     each in a type it cannot leave, and a clip. The constants are the ones the check built
+     (`tensor_graph::checked`), carried to the lane by `ForgeCompileOptions::tensor_graph` where the document's
+     directory is known; a route that compiles the document's text alone is refused by name.
+   - D7's check at the entry: where an element of an input has a domain narrower than the values of the type it is
+     held in (its `<sce:requires>` narrows it, or it is an `i4_t` or an `i48_t`), the function checks each input at
+     its entry and returns `AlgorithmError::Precondition` for one outside its domain, the failure an algorithm reports
+     for an input outside its domain (`SCE_FORGE.md` §3.4.1); such a document depends on the forge runtime
+     (`RuntimeDep::ForgeRuntime`), and one that checks nothing on no runtime.
+   - The numerical harness: the fixture `tensor_graph_mlp` (`tests/forge/resources/tensor_graph_mlp.scxml`), a layer
+     of every operator of the first set with a per-channel `DOUBLE_ROUND` scale, a narrowed domain and an unsigned
+     output, its oracle under `tensor_graphs` of `numerical_reference.json`, and the Rust fragment
+     (`kinds/tensor-graph.rs.jinja2`) that holds the function to it bit for bit. Every case of the oracle is held to
+     the reference evaluator (`tensor_graph::evaluate_graph`) by
+     `sce-build/tests/a_tensor_graph_is_held_to_tosa_integer_profile.rs`, so the oracle is the evaluator's.
+   - `codegen_matrix::TENSOR_GRAPH_BACKENDS` is `[Rust]`; every other backend, and the Interpreter, refuses a tensor
+     graph by name (`generate/unsupported-feature`) and its harness leaves the fixture out.
+   - `SCE_FORGE.md`: §3.2 lists the kind among the document-level kinds and among those not yet inline-eligible
+     (D8), §8 gains its row, and §10's Axis 1 row and an "Application" entry record the admission (D1).
+   - Not built: the run of the TOSA reference model over the fixture (D9.2) and the Verus proof (D9.3); the
+     obligations' rows in ADR 0169's manifest, which `tensor_graph::obligations` lists for it to read; another lane.
 7. The remaining PRO-INT operators, one at a time, toward D4's end state, which is the release (D4).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
