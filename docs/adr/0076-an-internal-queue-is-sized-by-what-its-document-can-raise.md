@@ -45,6 +45,31 @@
   push past it stops the program (`queue_full`); what a macrostep takes in all, every generation (ADR 0169, D2 item 5,
   `MacrostepLength`), is `R x (1 + D) x (1 + F)`, `F = f x (1 + F')` never more than `r + ... + r^L`, and is read only
   where the depth is proven (`sce-build/src/internal_queue_bound.rs`, `Chains::follow`).
+- Amended (2026-12-09, third): the chains start only where a macrostep's internal events start, at the first
+  generation (the events raised before its first dequeue), and read the queue's order. Every internal event of a
+  macrostep is of the first generation or is raised by the microstep of a dequeued one, so the chains from the first
+  generation hold every chain a macrostep runs, and a transition none of them reaches takes no internal event. An
+  event is dequeued after the events queued ahead of it and only those: the events behind the one whose microstep
+  raised it, and what that microstep raised before it. So the states that can be active when it is dequeued are
+  those its microstep leaves, with what the other transitions on the same event can enter, and what a transition on
+  an event ahead of it, or an eventless one, can enter from them, none removed; behind it then wait the rest of what
+  its microstep raised and every event a transition on an event ahead of it can enqueue. An event of the first
+  generation is read where it is raised: beside the state whose `<onentry>`, `<initial>` or `<history>` content
+  raises it, from the states a transition whose content raises it leaves, or from every state for an `<onexit>` and
+  for a `done.state` event or an error raised outside a block; ahead of it, the events of the statements before it in
+  its block, what its own statement raises besides it, the events of every other block and those raised outside a
+  block, or every event where an eventless transition can add microsteps before the first dequeue; behind it, every
+  event. A link's fan-out is what the transitions on its event whose state can be active enqueue, and an eventless
+  transition follows the microstep of an internal event only where its state can be active after it. A chain that
+  returns to a transition from the same states with the same events behind it has no end. A region whose state
+  raises `e` and then other events on entry, moves on `e` to a sibling, and is taken back by the sibling on `e`, was
+  read as a cycle (the nostd-mcu gate's `parallel_history_probe`): the sibling is never active when an `e` is
+  dequeued, so the depth is proven.
+- Amended (2026-12-09, fourth): a bare-metal build takes only a proven depth. A machine generated `--no-std` whose
+  internal depth is not proven is refused, `codegen/no-std-internal-queue-unbounded`, located on its `<scxml>`
+  element and naming the reason; neither `sce:capacity`, which is the external queue's, nor `MAX_EVENT_QUEUE_DEPTH`
+  sizes its internal queue, since a push past either stops the program while it runs. The hosted profile's queue
+  grows, and keeps the external rule of decision 1.
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no
