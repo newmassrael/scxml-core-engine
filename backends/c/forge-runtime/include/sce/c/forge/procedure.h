@@ -31,6 +31,10 @@
 #include "sce/c/forge/bytes.h" /* sce_forge_bytes_t (relocated to the shared bytes header) */
 #include "sce/c/forge/limits.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Service request dispatched by `<send sce:service=...>`. */
 typedef struct {
     const char *service; /* sce:service — always present */
@@ -120,5 +124,9 @@ typedef struct {
     bool raised;
     int event;
 } sce_forge_procedure_raise_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SCE_C_FORGE_PROCEDURE_H */

@@ -232,6 +232,10 @@
 
 #include "sce/text.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 SCE_C_UNUSED static inline void sce_copy_bounded_n(char *dst, const char *src, size_t cap) {
     const char *s = src != NULL ? src : "";
     size_t n = 0;
@@ -843,5 +847,9 @@ typedef struct sce_forwarded_event_s {
     char type[SCE_MAX_EVENT_TYPE_LEN];
     char invoke_id[SCE_MAX_ID_LEN];
 } sce_forwarded_event_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif  // SCE_TYPES_H

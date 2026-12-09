@@ -32,6 +32,10 @@
 #include "sce/c/forge/algorithm.h" /* sce_forge_algorithm_failure_t, which a rendering that did not fit records */
 #include "sce/text.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* A rendering in progress: the buffer, its capacity with the terminator, the
  * bytes written so far, and whether a part did not fit. */
 typedef struct {
@@ -148,5 +152,9 @@ static inline const char *sce_forge_text_rendered(sce_forge_algorithm_failure_t 
     }
     return rendered;
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SCE_C_FORGE_TEXT_TEMPLATE_H */
