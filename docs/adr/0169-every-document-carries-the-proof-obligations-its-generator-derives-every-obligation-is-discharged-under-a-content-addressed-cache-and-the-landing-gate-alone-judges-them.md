@@ -1178,6 +1178,50 @@ owed:
    `a_waived_budget_is_listed_with_its_reason_and_not_counted` in `sce-build/tests/a_document_lists_what_it_costs.rs`;
    the generic's cases in `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs`.
 
+## Amended 2026-12-09: a machine's state with no bound is refused
+
+The `obligation/state-unbounded` part of order step 14 lands. What it built, and what stays owed:
+
+1. **The judgement.** The bound of the internal queue (`sce-build/src/internal_queue_bound.rs`) types why no depth is
+   proven: a loop (`Unproven::Loop`) or a construct it does not count (`Unproven::Uncounted`, each by its cause). It
+   reads the model the Rust lowering leaves (`as_lowered`), where it is known which statement and which guard can
+   fail, and the macrostep's cost of D2.5 reads the same. A loop is refused where every lane writes a machine, after
+   the budget of D2.5 so a budget over such a machine is refused by its own name: `obligation/state-unbounded` at
+   `validation`, the loop as the bound names it in the message. A loop is a chain of internal events that leads back
+   to itself through transitions that need no condition, each of which can be taken whatever the data, or an
+   eventless guard that can fail, whose `error.execution` the selection after every internal event raises again.
+   The walk goes on past an `<invoke>` it does not count, so a loop beside one is refused all the same.
+2. **The defect it found.** A handler of `error.execution` that counts its refusals by `+ 1` fails at the count's
+   largest value and raises the event it takes, again each time it is taken: 89 documents of the tree held one, and
+   each now counts by `saturatingAdd`, which raises nothing.
+3. **Not judged, and named.** A construct the bound does not count leaves the state not judged: the machine is not
+   refused for it, and `sce-codegen formal obligations` writes each statechart's `state_bound` (`proven` with its
+   depth, `unbounded`, or `not-judged` with its cause), its listing a line `not judged: bounded (ADR 0169 D2.4)`
+   with the cause, so no manifest reads the state as bounded when it is not. The `bounded` kind stays among those
+   not listed as records until step 4 counts it.
+4. **Owed: the causes not counted.** Each is work the bound still owes before a machine that holds it is judged:
+   an `<invoke>` that is no local child session, a Mesh peer among them (`non-local-invoke`); a `<finalize>`
+   (`finalize`); a delayed `<send>` whose delivery can reach the internal queue, `#_internal` among them
+   (`delayed-send`); a `<send>` to `#_internal` that computes its event's name (`computed-event`); a `<foreach>`
+   that enqueues over a list of no declared bound (`unbounded-foreach`); a script engine (`script-engine`); an
+   eventless condition that reads `_event` (`eventless-reads-event`); what follows an internal event raising more
+   than its own microstep (`raises-after-internal-event`); a chain of internal events that leads back to itself only
+   through a transition with a condition, which can end it and which the bound does not read
+   (`guarded-internal-cycle`); a depth past what a queue counts (`past-queue-count`); and a statement the bound
+   does not know (`uncounted-statement`).
+5. **Owed: the macrostep's end.** Eventless transitions that can follow one another in a cycle, and one with no
+   target, are D2.3's obligation, not the state's: the queue does not grow, W3C SCXML lets such a macrostep run on,
+   every engine bounds it as it runs, and the cycle the bound reads may be one no configuration holds (two regions
+   of a `<parallel>`). They are not judged here (`eventless-cycle`, `eventless-without-target`), and are owed
+   with step 14's macrostep's end. The delayed sends a loop schedules, ADR 0118 D3's other part of the state, are
+   owed with the bound of the scheduler.
+6. **Tests.** `sce-build/tests/a_machine_whose_state_has_no_bound_is_refused.rs` (a handler that counts by `+ 1`
+   refused on every lane, the same by `saturatingAdd` generated); the tests of `internal_queue_bound.rs` (each loop
+   refused, a chain through a condition, an eventless cycle and an `<invoke>` not judged, a loop beside an
+   `<invoke>` refused, a sce-static handler read as every lane reads it); the state bound of the tests of
+   `sce-build/src/formal/obligations.rs`, the schema's causes held to the bound's; and
+   `a_budget_over_a_macrostep_of_no_length_is_refused`, whose machine with no budget is now refused by its loop.
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The
