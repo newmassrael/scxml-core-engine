@@ -31,6 +31,10 @@ const LABEL: DocumentLabel<'static> = DocumentLabel {
     diagnostic_label: "probe.scxml",
 };
 
+/// A parameter as its signature reads: its name, and the bound it states, if
+/// any, as the number it holds and the limit it is named by, if one.
+type ParameterBound = (String, Option<(u32, Option<String>)>);
+
 /// An algorithm `name` whose root holds `declarations`, whose signature holds
 /// `signature` and whose body holds `body`.
 fn algorithm(name: &str, declarations: &str, signature: &str, body: &str) -> String {
@@ -212,7 +216,7 @@ fn a_named_bound_on_a_parameter_is_the_number_the_build_gives_its_name() {
     <sce:return type="uint32"/>"#,
         r#"    <sce:return expr="len(licenses)"/>"#,
     );
-    let read = || -> Vec<(String, Option<(u32, Option<String>)>)> {
+    let read = || -> Vec<ParameterBound> {
         let parsed: ParsedForge = parse_forge_with_imports(&text, LABEL)
             .unwrap_or_else(|e| panic!("the algorithm parses: {e:?}"))
             .expect("a forge document");

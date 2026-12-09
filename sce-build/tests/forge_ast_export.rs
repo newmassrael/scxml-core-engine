@@ -1149,7 +1149,7 @@ fn unnamed_fields<'s>(
         }
         Value::Array(items) => {
             let at = format!("{path}/*");
-            for schema in schemas.iter().copied() {
+            for schema in schemas.iter() {
                 match schema.get("items") {
                     Some(Value::Array(tuple)) => {
                         for (item, item_schema) in items.iter().zip(tuple) {
