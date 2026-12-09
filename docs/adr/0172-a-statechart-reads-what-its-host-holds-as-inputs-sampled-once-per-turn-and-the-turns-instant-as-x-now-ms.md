@@ -25,7 +25,9 @@
   `StaticExecutionEngine::beginTurn` calls; Go the policy's `OpenTurn`, which the engine's `beginTurn` calls; Python
   the policy's `open_turn`, which the engine's `_begin_turn` calls; Kotlin the machine's `openTurn`, which
   `StateMachineEngine.startTurn` calls; Swift `StatePolicy.openTurn`, which `Engine.beginTurn` calls); every lane
-  replays `scenarios/static_lease.json`, and no lane refuses an input or `_x.now_ms`. Step 5 is not built.
+  replays `scenarios/static_lease.json`, and no lane refuses an input or `_x.now_ms`. Step 5 is built too
+  (ddaeb1a7854, 2026-11-30): the compiled form of `tests/integration/static_class/lease_keeper.scxml`, which reads an
+  input and `_x.now_ms`, is held to its engine on a manual clock by `a_compiled_machine_runs_as_its_engine_does`.
 - Amended 2026-11-30: D1a, an input's declared range, at the consumer's request.
 - Amended 2026-11-30: D6, the values the model chooses an input and `_x.now_ms` from, and what is refused.
 - Built 2026-12-08: step 6 for `_x.now_ms` in the module of a `sce-static` document (D6, "Built 2026-12-08"), and
