@@ -611,7 +611,11 @@ I/O Processors the build's host is declared to serve (docs/adr/0214, D2), each o
 none under the reserved prefix `sce:`, as `generate --host-processor` names each; and at
 most one `<sce:outside most>` of one `<sce:event name>` per event that may
 come from outside, a name of non-empty dot-separated tokens, unique in the document,
-with `most`, where it is written, above 0 exactly when an event is named; an exploration
+with `most`, where it is written, above 0 exactly when an event is named; each
+`<sce:event>` may name the origins the event may come with, one `<sce:origin>` each,
+its text the origin as `_event.origin` reads it and `<sce:origin/>` the empty origin of an
+event no session sent, each written once (docs/adr/0214, the amendment of 2026-12-09,
+S14), which a model whose document reads `_event.origin` requires; an exploration
 of properties that assume `<sce:arrival when="settled"/>` leaves `most` out, and every
 other that names an event writes it, which the judge holds. A missing attribute or
 element, an empty value other than of `features`, a name or `req` written twice, a

@@ -121,7 +121,7 @@ the session, and every other refused by name.
 | `target="#_internal"` | the internal queue, as before |
 | `target` `#_parent`, `#_<invokeid>`, `#<peer>`, the origin of an instance | an output, `to` the target as written (D1) |
 | `target` `#_scxml_<sessionid>`, `sce://scxml/<id>` | the session itself or nothing (the amendment of 2026-12-09, S9 to S12): the empty id, and the id the model chose for the session as it started, is the session's own external queue, as no `target` is; any other id raises `error.communication`, sends nothing and ends the block. A location is read by its percent-decoding to UTF-8; one whose encoding is not well formed, or whose bytes are no UTF-8 text, is refused, `a session's location that decodes to no text` |
-| `targetexpr` | a choice among the values its `sce:targets` declare (ADR 0005, decision 3), by the text the expression computes: each declared value is the destination it would be as a written `target`, tried in the order declared. A text that is none of them, or is `undefined`, raises `error.communication` on the internal queue where the document declares the event, sends nothing and ends the block, judged before the event's data is read; an expression that fails raises `error.execution`. A declared value with no translation as a `target` is refused under that target's name, and one that is a peer of a deployment or the route to the instances of an open machine as `a targetexpr that may name a peer of a deployment or an instance of an open machine` (order step 9) |
+| `targetexpr` | a choice among the values its `sce:targets` declare (ADR 0005, decision 3), by the text the expression computes: each declared value is the destination it would be as a written `target`, tried in the order declared. A text that is none of them, or is `undefined`, raises `error.communication` on the internal queue where the document declares the event, sends nothing and ends the block, judged before the event's data is read; an expression that fails raises `error.execution`. A declared value with no translation as a `target` is refused under that target's name, and one that is a peer of a deployment as `a targetexpr that may name a peer of a deployment or an instance of an open machine` (order step 9). The route to the instances of an open machine, `mesh://<machine>/{instance}`, is the output to the instance whose id the text names (the amendment of 2026-12-09, S17), and stays refused so for a processor of the host's |
 | `event` | the event's variant, as before |
 | `eventexpr` | where the expression is a text the document writes, or a choice among such texts (`c ? 'a' : 'b'`, nested as deep as it is written): the send of each name under the condition that chooses it, the condition a computation like any other. An empty name is the argument error (`error.execution`, nothing sent). Out of the session every name goes. To the session itself a name is delivered as the lanes resolve a computed name: where the document's events hold it or a token prefix of it, or a transition takes any event; else no transition could take it, every lane drops it, and the model puts it on no queue. An expression that reads its name from a text `<data>` is the send of each name the place can hold, chosen by the name it holds, where the document writes every one: its `expr` and each `<assign>` to it compute a text the document writes or a choice among such texts, and nothing else writes it (no input, value of the deployment, of the journal or of whoever opens the machine, no lift, generated id, `<foreach>` or other statement). The place holds one of them, so the last is chosen where it holds none of the others. An expression that reads any other place is refused, `an eventexpr that is no choice among names the document writes`: a model's events are the ones its document writes, the data model declares no set of names as it does of targets, and a text such a place holds may be any. An enum place is no name: an `eventexpr` is a text, which no enum is. A fact said into the journal names its event as written |
 | `<param>`, `namelist` | the fields of the record the event's schema declares, each the value of the pair of its name, as before |
@@ -632,7 +632,7 @@ of it, refused at that observation with why (ADR 0190, D4).
    - (b) A `targetexpr` over the instances of an open machine (`mesh://<machine>/{instance}`, ADR 0113, D2): each
      instance opened under an id, the ids the values the exploration names for the family, and a send to the text
      the sender computes taken by the instance that stands under it, or failing as the runtime fails it where none
-     does (`error.communication`).
+     does (`error.communication`). *(S13 to S19)*
    - (c) A target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`), written or among the
      `sce:targets` (S9 to S12): the session's id chosen once as it starts, among the ids its targets name and one
      no target names, a send to it the session's own and a send to any other id failing as the runtime fails it
@@ -683,7 +683,8 @@ and Dill 1996, symmetry).
   a field carries the field, of one kind in every event, or the declaration has a problem. An instance of an open machine is opened by the environment, and an event from outside comes to an instance
   that stands. An input that would open a session where none is dormant ends the search (`WithinSessions`), and
   the verdict names the most sessions of the family as a bound it reached. A send to `#R` where `R` is an open
-  machine names no instance, and is refused by name until the instance route has its translation (order step 11).
+  machine names no instance, and is refused by name, as `generate` refuses it (ADR 0113, D2); an instance is reached
+  by the route of its origin (S17, S18).
 - **S5. Each session is a sender of its own.** A wire runs from each session of a family, and what its binding
   promises is promised of each.
 - **S6. A guarantee is stated of every session of a family it reads.** A guarantee whose conditions read members
@@ -736,6 +737,86 @@ and Dill 1996, symmetry).
   no session's id, and a lane's session then runs under one it draws, the id no target names: a behaviour in which
   the session has an id a target names is no run a lane replays, and is refused as one in which a lift took the
   model's choice is (ADR 0163, D15).
+
+## Amended: the origin of an event, and a send to an instance of an open machine (2026-12-09)
+
+Order step 11 (b). A document of an open machine's peer answers an instance at the origin its event carried, `<send
+targetexpr="_event.origin" sce:targets="mesh://<machine>/{instance}">` (ADR 0113, D2), so the model holds what
+§scxml-5.10.1 calls the event's origin where it is read, and the product takes a send to an instance to the copy that
+stands under its id. This amendment also amends `schemas/sce-forge-ext.xsd` (`<sce:origin>` under an exploration's
+`<sce:event>`), `apis/forge-ast.v1.schema.json` (an exploration's `origins`), `docs/SCE_ACCEPTED_SUBSET.md` and
+`docs/formal/README.md`. No semantics module changes: Appendix D reads an event by its tag alone.
+
+- **S13. An event carries its origin where it can be read.** The event of such a model is the variant of its name
+  whose value is the record `[data |-> D, origin |-> O]`: `D` its data, as the variant carried it before, and `O`
+  a text, the sequence of the code points of its origin, empty where it has none. A model carries the origin where
+  its document reads `_event.origin`, and in every member of a product that holds an open machine, so that an event
+  on a wire is of one shape at both ends. Any other model is the one it was, byte for byte: an origin no expression
+  reads changes nothing a property, a run or a step can tell.
+- **S14. Each event's origin is the one the runtime gives it.** The runtime that runs a `sce-static` document that
+  reads `_event.origin`, and that serves an open machine, is the Rust host core alone (ADR 0113, D7), so the origins
+  are its own:
+  - an event raised, sent to `#_internal`, or given by the platform (`done.state.<id>`, `error.execution`,
+    `error.communication`, the answers of a seam's call, `done.invoke.<id>`): none, the empty text
+    (`backends/rust/runtime/src/engine.rs`, `send_to_target`, the internal queue's arm);
+  - an event the session sends to its own external queue, at once or when its delay is over: `sce://scxml/` and the
+    session's id percent-encoded (RFC 3986, its unreserved characters as they stand and every other byte `%` with two
+    upper-case hex digits; `scxml_origin`, `backends/rust/runtime/src/helpers/io_processors.rs` line 80), the id
+    the model chose as the session started (S10) where it holds one, and otherwise the id no target names;
+  - an event from outside: one of the origins the exploration names for it, `<sce:origin>` under its `<sce:event>`,
+    each with each value of its data. A model whose document reads `_event.origin` refuses an event from outside
+    whose `<sce:event>` names no origin, `an event from outside whose origin the exploration names none of`:
+    an origin is a value the environment gives, and the judge names no value for it. A member whose document does
+    not read it gives such an event the empty origin, which nothing in it reads;
+  - in a product, an event off a wire: its sender's address, `mesh://<machine>` for a session of a machine that is
+    one or a pool, and `mesh://<machine>/<id>` for an instance of an open machine (`mesh_event_metadata`,
+    `backends/rust/runtime/src/host_processor.rs` line 335, of the envelope's source and instance);
+  - in a product, an entry of a journal: `journal://<machine>/<key>/<position>`, the position numbered over every
+    journal the store holds, which the product does not hold. A follower whose document reads `_event.origin` is
+    refused by name, `the origin of an entry of a journal, whose position the store numbers over every journal it
+    holds`; any other follower takes the entry with the empty origin.
+- **S15. `_event.origin` reads the origin of the event being processed**, a text compared and stored as any text is;
+  where no event is being processed (`NoEvent`, an `<onentry>` of the first configuration) it is empty.
+- **S16. An instance's id is the text of its index.** An instance id is opaque, compared for equality alone, neither a
+  key nor a person (ADR 0113, D1), and the instances of a family are copies alike that open at the least dormant
+  index (S3). So the instance at index `j` stands under the decimal text of `j`, and its origin is
+  `mesh://<machine>/<j>`: the reduction by symmetry S3 makes, applied to the ids.
+- **S17. A `targetexpr` over the route of an open machine's instances.** A value the expression computes takes the
+  route `mesh://<machine>/{instance}` where it is `mesh://<machine>/` and an instance id after it, 1 to 64 of
+  `A-Z a-z 0-9 . _ -`, as the Rust core reads an origin (`origin_instance`,
+  `backends/rust/runtime/src/helpers/send.rs` line 175), tried in the order the values are declared. Such a send is
+  the output `Variant("SendInstance", [machine |-> "<machine>", instance |-> <the id>, event |-> e])`, the id as
+  its code points, of the type `$call`, which gains `SendInstance({machine: Str, instance: Seq(Int), event:
+  $event})` exactly where the document makes one; the document's sends name it `to` the route as written. Judged
+  alone the output is its environment's, as every output is (D3). A processor of the host's reads its target itself,
+  and a route of instances among the values of its `targetexpr` stays refused.
+- **S18. In a product, a send to an instance is taken by the instance that stands under its id.** The Rust router binds
+  the name of an instance of an open machine under its machine's configuration while fewer than `max_instances` are
+  bound (`bind`, `backends/rust/mesh/src/router.rs` lines 551 to 572); a send whose name it cannot bind raises
+  `transportUnavailable` (`send`, the same file, lines 1325 to 1331), which the endpoint hands the engine as the
+  event `error.communication` (`raise`, `backends/rust/mesh/src/endpoint.rs` lines 1202 to 1213), an external
+  event whose origin is the sender's own machine. So, for a send to the id `<j>`:
+  - an instance at index `j` that the environment opened and that has not ended takes it, over the wire from the
+    sender's session to the family, with the sender's origin (S14);
+  - an instance that opened and ended is still bound, and the router holds the event for a link no session reads:
+    the product drops it;
+  - an id no opened instance stands under is bound while the router has room, and held for an instance that may never
+    come: the product drops it. Where the family holds `max_instances` sessions and none is dormant, the router has
+    no room: the sender is given `error.communication`, with the origin `mesh://<the sender's machine>`, as an
+    event off a list of its own, where its document declares that event, and nothing otherwise, as the runtime
+    gives an event no event of the document names to no transition.
+
+  An id the router binds for a send is a place among its `max_instances` that the product does not count, so a
+  verdict of a product in which a member sends to an instance names the bound `the instances the router binds are
+  the ones the product opens`.
+- **S19. A run says no origin.** Neither a run trace nor an observed run says an event's origin. The judge of a run
+  holds each event a step took, and each event an observation saw, to the model's over its name and its data, and
+  leaves its origin to the model, as it leaves the session's id (S12): the module of the run compares the model's
+  event with its origin cleared. The model gives an event from outside only the origins its exploration names, so a
+  run is accepted only by a behaviour in which each such event came from one of them. A scenario written from a
+  behaviour gives its inputs no origin, and a lane's replay gives each the empty one (`deliver_by_name` of a sender
+  that is none): a behaviour in which an input came with another origin is no run a lane replays, and is refused as
+  one in which the session has an id a target names is (S12).
 
 ## Sources
 
