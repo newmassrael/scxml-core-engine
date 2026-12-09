@@ -6619,6 +6619,15 @@ not taken whole. Each field is written into the record the machine holds under
 the variable's name. `static_record_list_fields` holds every backend to it, and
 `a_record_whose_schema_holds_a_list_is_written_a_field_at_a_time.rs` the text the
 generator writes for each field and the judge's refusals.
+The present value of an optional record whose schema holds a composition is such a
+record too: where a test proves it present, `<assign location="kept.value.tags"
+expr="_event.data.tags"/>` writes a field of it by the same rules, through the
+optional record the machine holds under the variable's name, and a write no test
+proves present is refused as one of a field of an optional record of entries is
+("An optional record", above). `static_lift_list` writes two fields of one entry
+of such a record on every backend, and
+`a_field_of_an_optional_record_whose_schema_holds_a_list_is_written_through_its_present_value.rs`
+holds the text the generator writes for each kind of field and the judge's refusals.
 A missing field is refused on the
 `sce:type` that names the record, an unknown or repeated one on its `name`,
 both as `validation/attribute-rule-violated`. `<sce:set>` is its own element
