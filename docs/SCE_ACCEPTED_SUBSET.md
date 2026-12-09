@@ -601,8 +601,8 @@ attribute of its TOSA name (`A`, `B_zp`, `rounding_mode`): CONST, IDENTITY, RESH
 CLAMP, MATMUL, RESCALE and ARGMAX, and the elementwise operators of PRO-INT: ADD, SUB, MUL,
 INTDIV, MAXIMUM, MINIMUM, the bitwise, logical and shift operators, the comparisons EQUAL,
 GREATER and GREATER_EQUAL, ABS, BITWISE_NOT, CLZ, LOGICAL_NOT, NEGATE and SELECT, the
-reductions REDUCE_ALL, REDUCE_ANY, REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, and CAST between
-the integer types and `bool_t`
+reductions REDUCE_ALL, REDUCE_ANY, REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, CAST between
+the integer types and `bool_t`, and TABLE
 (`tensor-graph/operator-not-admitted`, with the admitted set as the fix's candidates). The extensions a graph needs, EXT-INT16, EXT-INT4 and
 EXT-DOUBLEROUND, are read from the types and the rounding modes its operators use; a type, an
 operator or a mode of an experimental extension is `tensor-graph/extension-not-admitted`. A

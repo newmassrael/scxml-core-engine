@@ -1315,7 +1315,7 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  ARGMAX and the elementwise operators of PRO-INT, ADD, SUB, MUL, INTDIV, \
                  MAXIMUM, MINIMUM, ABS, NEGATE, CLZ, SELECT, the bitwise, logical and \
                  shift operators and the comparisons, the reductions REDUCE_ALL, REDUCE_ANY, \
-                 REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, and CAST \
+                 REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, CAST and TABLE \
                  (tensor-graph/operator-not-admitted); \
                  a zero point, a multiplier and a shift are the outputs of a CONST \
                  (tensor-graph/argument-not-constant)",
