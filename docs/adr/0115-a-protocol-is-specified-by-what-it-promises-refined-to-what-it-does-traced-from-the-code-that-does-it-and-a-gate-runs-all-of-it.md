@@ -637,7 +637,10 @@ chooses from:
 - **The turn's instant** (ADR 0172 D3 and D6): `<sce:sampled data="_x.now_ms">` names the moments a turn may open
   at, one chosen as each turn opens that is not below the last turn's; a machine that reads `_x.now_ms` named no
   moment is refused at each read by name (`INSTANT`), and moments named for a machine that reads none are a problem
-  of the exploration.
+  of the exploration. A send with a delay that such a machine makes comes due against the same instant (ADR 0172 D6,
+  "Built 2026-12-08 (one clock)"): in a turn that opens no earlier than the instant of the turn that made it and its
+  delay, at any moment named from there on, and never where no moment named reaches it, which ends the model's time
+  for that send and is a bound a progress guarantee is excused by.
 
 A value outside its type or its bound, a set named for a `<data>` the machine does not declare so, and a set named
 for an event that never comes from outside are problems of the exploration, refused when it is read

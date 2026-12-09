@@ -58,17 +58,6 @@ VARIABLES
 \* @type: Int -> Int;
 NoTicks == [n \in {} |-> 0]
 
-\* The marks of the sends pending.
-\* @type: Seq($pending) => Set(Int);
-PendingMarks(pending) == {pending[i].mark : i \in DOMAIN pending}
-
-\* The delay of the last send made under the mark n among the sends made.
-\* @type: (Seq($made), Int) => Seq(Int);
-MadeDelay(made, n) ==
-    LET \* @type: (Seq(Int), $made) => Seq(Int);
-        LaterMade(found, sent) == IF sent.mark = n THEN sent.delay ELSE found
-    IN ApaFoldSeqLeft(LaterMade, <<>>, made)
-
 \* The ticks of the delay t, or -1 where the clock cannot count it.
 \* @type: Seq(Int) => Int;
 TicksOf(t) == DelayIn(t, DelayUnit, Horizon)

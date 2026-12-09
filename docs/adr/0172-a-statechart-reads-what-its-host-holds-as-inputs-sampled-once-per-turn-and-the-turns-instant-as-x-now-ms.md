@@ -28,8 +28,9 @@
   replays `scenarios/static_lease.json`, and no lane refuses an input or `_x.now_ms`. Step 5 is not built.
 - Amended 2026-11-30: D1a, an input's declared range, at the consumer's request.
 - Amended 2026-11-30: D6, the values the model chooses an input and `_x.now_ms` from, and what is refused.
-- Built 2026-12-08: step 6 for `_x.now_ms` in the module of a `sce-static` document (D6, "Built 2026-12-08"); the
-  tie of the instant to the timed module's clock is not built.
+- Built 2026-12-08: step 6 for `_x.now_ms` in the module of a `sce-static` document (D6, "Built 2026-12-08"), and
+  D3's one clock where a property is judged (D6, "Built 2026-12-08 (one clock)"); the tie of the instant to the
+  timed module's clock is not built.
 - Date: 2026-11-30
 - Amends (each gains an "Amended by: ADR 0172" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15 (the `sce-static` data model): `sce:direction="in"` on a statechart's
@@ -205,10 +206,34 @@ that are not below it, so the last moment named is where time ends in the model,
 by its id (`INSTANT_TAKEN`); moments named for a document that reads no instant are a problem of the exploration; a
 document that reads it named no moment is refused at each read by name (`INSTANT`), and an observer's read by
 `OBSERVER_GIVEN`. A scenario says the moment each turn opened at among the inputs, by the name `_x.now_ms`
-(`run_trace::Sampled`). Not built: D3's one clock in the timed module. Its clock (`Clock.tla`) counts the ticks left
-to each send and not the instant, so a delayed send does not yet come due against the same variable; the untimed
-module, which lets a send come due at any moment, holds every behaviour the one clock allows, so a safety verdict
-that holds there holds of it, and a verdict that needs the two tied is not given.
+(`run_trace::Sampled`).
+
+**Built 2026-12-08 (one clock)**, where a property is judged. The properties module of a machine whose model holds
+the instant and which makes a send with a delay keeps one history variable more, `dueAt`: by the mark of each send
+pending (`Effects.tla`'s `FreeMark`), the instant it may come due from, which is the instant of the turn that made
+it and its delay. The delay is read from the text the send was made with (`TimedMade`), in whole milliseconds
+(`Values.tla`'s `MillisUpTo`): the microseconds every lane counts, the part of a millisecond dropped, since a clock
+read in milliseconds that has reached a moment has passed no fewer of them since. Every step of the interpreter gives
+`dueAt` the sends it leaves pending, and a send comes due only in a turn whose instant has reached its own
+(`DueOnClock`). This is the lower-bound timer of Abadi and Lamport (1994), conjoined to the steps as their
+"old-fashioned recipe" conjoins a timer, and no upper bound: a host may open a turn late, so a send that is due may
+come at any later moment the exploration names, and nothing forces it at the first. An upper bound would be an
+assumption about the host that no document writes.
+
+A send whose instant no moment named reaches waits for ever (`TimeEnded`). That is where the model's time ends and no
+machine that waits, so a progress guarantee is excused by it as it is by the most events (`BoundReached`), and the
+verdict that holds names the moments as its bound. A `delayexpr` that reads `_x.now_ms` is a count like any other,
+read as the build reads it (`delay_count`), so `(t - _x.now_ms) + 'ms'` is translated wherever moments are named and
+refused by `INSTANT` only where none is, as every other read of the instant is: `sce-codegen model`, which is given
+no exploration, refuses it still. A last moment past 214748362 is a problem of the exploration where a send waits,
+since the delay is read up to the last moment within TLC's integers. The fixture is
+`sce-build/tests/fixtures/formal_properties/watch.scxml`: a timer that never comes before its time, never once
+cancelled, in the instant it was asked for only where its delay was computed as nothing, and in the end unless the
+model's time ends first; built with either of its two defects it breaks one of them.
+
+Not built: the one clock in the timed module (`sce-codegen model --timed`). Its clock (`Clock.tla`) counts the ticks
+left to each send and not the instant, and it is the judge of no property; a machine that reads no instant has no
+clock in its properties module either, and its sends come due at any moment, as before.
 
 ### D7. Lanes
 

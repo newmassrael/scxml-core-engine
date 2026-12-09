@@ -220,7 +220,13 @@ An exploration names the values the environment gives a `sce-static` machine (do
 2026-12-07): the data an event from outside carries (`<sce:value>` under its `<sce:event>`, a byte string written
 `{"hex": "..."}`), the values a `<data>` the deployment supplies may hold (`<sce:deployed>`, chosen once at the start)
 and those an input of the host may hold (`<sce:sampled>`, chosen anew as each turn opens), and the moments a turn may
-open at (`<sce:sampled data="_x.now_ms">`, never below the last turn's, docs/adr/0172, D6). Each set that is not every
+open at (`<sce:sampled data="_x.now_ms">`, never below the last turn's, docs/adr/0172, D6). A machine that reads the
+instant and makes a send with a delay is judged with one clock (D3): its properties module keeps, by the mark of each
+send pending, the instant the send may come due from (`dueAt`, the instant of the turn that made it and its delay in
+whole milliseconds), and the send comes due only in a turn that has reached it, at any moment named from there on. A
+send no moment named reaches waits for ever, where the model's time ends (`TimeEnded`), and a progress guarantee is
+excused by it as by the most events. The fixture's `watch.scxml` is judged so: its timer never comes before its time,
+never once cancelled, and at once only where its delay was computed as nothing. Each set that is not every
 value of its kind is a bound a verdict that holds names. A list is written as the array of its elements, a map as the
 array of its `[key, value]` pairs and a set as the array of its keys, in order (docs/adr/0108, D8), and a bound a
 name carries is cut by the build's limit (`sce-codegen --limit NAME=N model ...`), which a verdict that holds names
