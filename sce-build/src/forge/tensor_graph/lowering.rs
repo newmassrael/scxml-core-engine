@@ -36,13 +36,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use sce_tensor_graph_reference::admission::Role;
 use sce_tensor_graph_reference::bounds::Interval;
 use sce_tensor_graph_reference::{
-    reciprocal_scale, tensor_size, DType, Operator, Reduction, RoundingMode, Tensor,
+    reciprocal_scale, tensor_size, DType, Operator, Reduction, ResizeMode, RoundingMode, Tensor,
 };
 use serde::Serialize;
 
 use super::{
     axis, boolean, checked_elements, checks_its_domain, dtype_of, held_in, integer, operator_of,
-    perms, rounding_of, value_named, values_named, Constants, ConvWindow, PoolWindow,
+    perms, resize_mode_of, rounding_of, value_named, values_named, Constants, ConvWindow,
+    PoolWindow,
 };
 use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
@@ -727,6 +728,11 @@ pub(crate) enum Compute {
     Pool { pool: Box<Pool>, reads_offset: bool },
     /// CONV2D, CONV3D, DEPTHWISE_CONV2D or TRANSPOSE_CONV2D ([`Conv`]).
     Conv { conv: Box<Conv>, reads_offset: bool },
+    /// RESIZE ([`Resize`]).
+    Resize {
+        resize: Box<Resize>,
+        reads_offset: bool,
+    },
 }
 
 /// A spatial dimension of the window of a pooling step: the window's first
@@ -820,6 +826,51 @@ pub(crate) struct Conv {
     pub guarded: bool,
     pub taps: usize,
     pub accumulator: &'static str,
+}
+
+/// A spatial dimension of RESIZE's output sampled on its input's: the
+/// sample `sce_{name}s`, the output's coordinate `start` times the scale's
+/// denominator, left out where the output has one coordinate along it, plus
+/// `add`, the offset moved past 0 by the numerator `unit`, and for
+/// NEAREST_NEIGHBOR by half a unit more; and its quotient by `unit`,
+/// `sce_{name}q`, one past the input's coordinate at or before the
+/// position, or the nearest. The coordinate before it is held at 0 where
+/// the quotient may be 0 (`lift`), and a coordinate at `cap`, the input's
+/// last, where it may pass it.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Sample {
+    pub name: &'static str,
+    pub start: Option<Part>,
+    pub add: usize,
+    pub unit: usize,
+    pub lift: bool,
+    pub cap: Option<usize>,
+}
+
+/// What RESIZE reads at its samples: the input's element nearest the
+/// position (NEAREST_NEIGHBOR), at the coordinates `sce_y` and `sce_x`;
+/// or the four around it (BILINEAR), `corners` at `sce_y0` and `sce_x0`,
+/// `sce_y0` and `sce_x1`, `sce_y1` and `sce_x0`, and `sce_y1` and
+/// `sce_x1`, each by its weight in `accumulator`, the mode's `out_t`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum ResizeRead {
+    Nearest {
+        input: Read,
+    },
+    Bilinear {
+        corners: Vec<Read>,
+        accumulator: &'static str,
+    },
+}
+
+/// RESIZE's step: its rows and its columns sampled on the input's, and
+/// what it reads at the samples.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Resize {
+    pub rows: Sample,
+    pub columns: Sample,
+    pub read: ResizeRead,
 }
 
 /// How a reduction folds an element into its accumulator: AND, OR, the
@@ -1306,6 +1357,7 @@ fn lower<'m>(
         Operator::AvgPool2d | Operator::MaxPool2d => {
             pool(op, operator, named("input"), size, constants)
         }
+        Operator::Resize => resize(op, named("input"), size, constants),
         Operator::Conv2d
         | Operator::Conv3d
         | Operator::DepthwiseConv2d
@@ -2149,6 +2201,112 @@ fn convolution<'m>(
     ))
 }
 
+/// RESIZE of `input`, `[N,IH,IW,C]`, into the output, `[N,OH,OW,C]`: each
+/// spatial coordinate sampled at `at * scale_d + offset` in units of
+/// `1 / scale_n` of the input's, moved past 0 by a unit so a quotient is
+/// one past the coordinate at or before the position (the specification's
+/// `iy + 1`) and a remainder the distance past it (`dy`); for
+/// NEAREST_NEIGHBOR by half a unit more, so the quotient is one past the
+/// nearest coordinate, which is held to the input's.
+fn resize<'m>(
+    op: &'m TensorOp,
+    (read, input): (&'m str, &Value<'_>),
+    size: usize,
+    constants: &Constants,
+) -> Result<Lowered<'m>, String> {
+    let shape = op.shape.as_slice();
+    let scale = constant_of(constants, op, value_named(op, "scale"))?.values();
+    let offsets = constant_of(constants, op, value_named(op, "offset"))?.values();
+    let mode = resize_mode_of(op);
+    let nearest = mode == ResizeMode::NearestNeighbor;
+    let whole = |value: i64| {
+        usize::try_from(value).map_err(|_| {
+            format!(
+                "a sample of <sce:op output=\"{}\"> is below 0, which its check refuses",
+                op.output
+            )
+        })
+    };
+    let wide = |value: usize| i64::try_from(value).map_err(|_| "an extent outside i64".to_string());
+    let sample = |name: &'static str, axis: usize, unit: i64, step: i64, moved: i64| {
+        let add = moved + unit + if nearest { unit / 2 } else { 0 };
+        let (extent, input_last) = (shape[axis], input.shape[axis] - 1);
+        let (least, most) = (add / unit, ((wide(extent)? - 1) * step + add) / unit);
+        // NEAREST_NEIGHBOR's coordinate is one below the quotient, BILINEAR's
+        // coordinate after the position the quotient.
+        let past = if nearest { most - 1 } else { most };
+        Ok::<Sample, String>(Sample {
+            name,
+            start: if extent > 1 {
+                Some(Part {
+                    step: whole(step)?,
+                    ..coordinate(shape, size, axis)
+                })
+            } else {
+                None
+            },
+            add: whole(add)?,
+            unit: whole(unit)?,
+            lift: least == 0,
+            cap: (past > wide(input_last)?).then_some(input_last),
+        })
+    };
+    let rows = sample("y", 1, scale[0], scale[1], offsets[0])?;
+    let columns = sample("x", 2, scale[2], scale[3], offsets[1])?;
+    let input_strides = strides(input.shape);
+    let dimensions = || {
+        vec![
+            Dimension {
+                stride: strides(shape)[0],
+                extent: shape[0],
+                step: input_strides[0],
+            },
+            Dimension {
+                stride: 1,
+                extent: shape[3],
+                step: 1,
+            },
+        ]
+    };
+    let at = |row: &'static str, column: &'static str| {
+        offset(
+            size,
+            dimensions(),
+            &[(row, input_strides[1]), (column, input_strides[2])],
+        )
+    };
+    let corner = at("y", "x");
+    let reads_offset = corner.reads_offset || rows.start.is_some() || columns.start.is_some();
+    let read_at = if nearest {
+        ResizeRead::Nearest {
+            input: input.read(&corner),
+        }
+    } else {
+        ResizeRead::Bilinear {
+            corners: [("y0", "x0"), ("y0", "x1"), ("y1", "x0"), ("y1", "x1")]
+                .into_iter()
+                .map(|(row, column)| input.read(&at(row, column)))
+                .collect(),
+            accumulator: match input.dtype {
+                DType::I8 => "i32",
+                DType::I16 => "i64",
+                other => return Err(format!("RESIZE reads no {}", other.name())),
+            },
+        }
+    };
+    Ok((
+        Compute::Resize {
+            resize: Box::new(Resize {
+                rows,
+                columns,
+                read: read_at,
+            }),
+            reads_offset,
+        },
+        BTreeSet::from([read]),
+    ))
+}
+
 fn reduce<'m>(
     op: &'m TensorOp,
     operator: Operator,
@@ -2730,6 +2888,7 @@ mod tests {
             graph("tensor_graph_gather"),
             graph("tensor_graph_pool"),
             graph("tensor_graph_conv"),
+            graph("tensor_graph_resize"),
         ] {
             let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
             for &language in Language::ALL {
@@ -3143,6 +3302,104 @@ mod tests {
     /// that hold 4, 6 and 9 of the input's elements each divide by their own
     /// number, picked by the window's place, and whole windows of 4 by one
     /// scale.
+    #[test]
+    fn a_resize_step_samples_its_rows_and_columns_on_the_input() {
+        let (model, constants) = graph("tensor_graph_resize");
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let compute = |name: &str| {
+            let step = unit
+                .steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("a step {name}"));
+            serde_json::to_value(&step.compute).expect("serializes")
+        };
+        let part = |variable: &str, divisor: usize, modulus: Option<usize>, step: usize| {
+            serde_json::json!({
+                "variable": variable, "divisor": divisor, "modulus": modulus, "step": step
+            })
+        };
+        let sample = |name: &str,
+                      start: serde_json::Value,
+                      add: usize,
+                      numerator: usize,
+                      lift: bool,
+                      cap: Option<usize>| {
+            serde_json::json!({
+                "name": name, "start": start, "add": add, "unit": numerator, "lift": lift,
+                "cap": cap
+            })
+        };
+
+        // NEAREST_NEIGHBOR from 3 quarters of a row before the first: the
+        // sample moved by a unit and a half, the row before the quotient
+        // held at 0 where the quotient is 0.
+        let near = compute("near");
+        assert_eq!(near["kind"], "resize");
+        let resize = &near["resize"];
+        assert_eq!(
+            resize["rows"],
+            sample("y", part("o", 16, None, 2), 3, 4, true, None)
+        );
+        assert_eq!(
+            resize["columns"],
+            sample("x", part("o", 2, Some(8), 2), 5, 4, false, None)
+        );
+        assert_eq!(resize["read"]["kind"], "nearest");
+        assert_eq!(
+            resize["read"]["input"]["offset"],
+            serde_json::json!([
+                part("o", 1, Some(2), 1),
+                part("y", 1, None, 8),
+                part("x", 1, None, 2)
+            ])
+        );
+
+        // BILINEAR: the sample moved by a unit, the row after the position
+        // held at the input's last, and the four corners in order.
+        let blend = compute("blend")["resize"].clone();
+        assert_eq!(
+            blend["rows"],
+            sample("y", part("o", 12, None, 1), 2, 2, false, Some(2))
+        );
+        assert_eq!(blend["read"]["kind"], "bilinear");
+        assert_eq!(blend["read"]["accumulator"], "i32");
+        let corners: Vec<serde_json::Value> = blend["read"]["corners"]
+            .as_array()
+            .expect("corners")
+            .iter()
+            .map(|corner| corner["offset"].clone())
+            .collect();
+        assert_eq!(
+            corners,
+            [("y0", "x0"), ("y0", "x1"), ("y1", "x0"), ("y1", "x1")].map(|(row, column)| {
+                serde_json::json!([
+                    part("o", 1, Some(2), 1),
+                    part(row, 1, None, 8),
+                    part(column, 1, None, 2)
+                ])
+            })
+        );
+
+        // From a third of a unit before the first row and column: both
+        // held at 0 and at the input's last.
+        let shifted = compute("shifted")["resize"].clone();
+        assert_eq!(shifted["rows"]["lift"], true);
+        assert_eq!(shifted["columns"]["cap"], 3);
+
+        // NEAREST_NEIGHBOR of i16_t with a unit of 1 along the rows: one
+        // batch and one channel, read at the rows and columns alone.
+        let shrunk = compute("shrunk")["resize"].clone();
+        assert_eq!(
+            shrunk["columns"],
+            sample("x", part("o", 1, Some(3), 3), 4, 2, false, Some(3))
+        );
+        assert_eq!(
+            shrunk["read"]["input"]["offset"],
+            serde_json::json!([part("y", 1, None, 4), part("x", 1, None, 1)])
+        );
+    }
+
     #[test]
     fn a_convolution_step_sums_its_taps_where_they_are_of_the_input() {
         let (model, constants) = graph("tensor_graph_conv");

@@ -3219,9 +3219,9 @@ fn tensor_op_line(op: &TensorOp) -> String {
         .iter()
         .map(|argument| {
             let value = match &argument.value {
-                TensorArgumentValue::Value(name) | TensorArgumentValue::RoundingMode(name) => {
-                    text(name).into_owned()
-                }
+                TensorArgumentValue::Value(name)
+                | TensorArgumentValue::RoundingMode(name)
+                | TensorArgumentValue::ResizeMode(name) => text(name).into_owned(),
                 TensorArgumentValue::Bool(value) => value.to_string(),
                 TensorArgumentValue::Integer(value) => value.to_string(),
                 TensorArgumentValue::Values(names) => {

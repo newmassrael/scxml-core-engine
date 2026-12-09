@@ -60,6 +60,7 @@ const SHAPE: &str = "tensor_graph_shape";
 const GATHER: &str = "tensor_graph_gather";
 const POOL: &str = "tensor_graph_pool";
 const CONV: &str = "tensor_graph_conv";
+const RESIZE: &str = "tensor_graph_resize";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -407,6 +408,7 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
                     "CONV3D",
                     "DEPTHWISE_CONV2D",
                     "TRANSPOSE_CONV2D",
+                    "RESIZE",
                 ]
             );
         }
@@ -2415,6 +2417,131 @@ fn a_convolution_is_admitted_only_where_its_window_and_its_sum_hold() {
     }
 }
 
+/// Every lane samples a RESIZE's rows and columns on the input's: the
+/// sample, its quotient by the scale's numerator held to the input, and for
+/// BILINEAR the four elements around the position each by its weight.
+#[test]
+fn every_lane_spells_a_resize() {
+    let path = resource_dir().join(format!("{RESIZE}.scxml"));
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    for &language in Language::ALL {
+        let unit = sce_build::compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers the graph: {e}"))
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit");
+        let div = if language == Language::Python {
+            "//"
+        } else {
+            "/"
+        };
+        let (lift, cap) = match language {
+            Language::Rust => ("sce_yq.max(1) - 1", "sce_xl.min(3)"),
+            Language::C | Language::Cpp => {
+                ("(sce_yq > 1 ? sce_yq : 1) - 1", "(sce_xl < 3 ? sce_xl : 3)")
+            }
+            Language::Kotlin => ("maxOf(sce_yq, 1) - 1", "minOf(sce_xl, 3)"),
+            _ => ("max(sce_yq, 1) - 1", "min(sce_xl, 3)"),
+        };
+        let lines = [
+            // NEAREST_NEIGHBOR doubling from 3 quarters of a row before the
+            // first: the row before the quotient held at 0.
+            format!("sce_o {div} 16 * 2 + 3"),
+            format!("sce_ys {div} 4"),
+            lift.to_string(),
+            format!("sce_o {div} 2 % 8 * 2 + 5"),
+            "[sce_o % 2 + sce_y * 8 + sce_x * 2]".to_string(),
+            // BILINEAR: the four elements around the position.
+            format!("sce_o {div} 12 + 2"),
+            "[sce_o % 2 + sce_y1 * 8 + sce_x0 * 2]".to_string(),
+            // NEAREST_NEIGHBOR of a unit of 1 along the rows, the columns
+            // held at the input's last.
+            "sce_o % 3 * 3 + 4".to_string(),
+            cap.to_string(),
+            "[sce_y * 4 + sce_x]".to_string(),
+        ];
+        for line in lines {
+            assert!(
+                unit.contains(&line),
+                "{language:?} spells {line:?}:\n{unit}"
+            );
+        }
+    }
+}
+
+/// RESIZE's mode is a name of `resize_mode_t`, its `shape_t` arguments the
+/// outputs of a CONST_SHAPE; an input of `i16_t` asks EXT-INT16, and its
+/// check and its page hold what the graph writes.
+#[test]
+fn a_resize_is_admitted_only_where_its_scale_and_its_extents_hold() {
+    let resized = |dtype: &str, out: &str, mode: &str, scale: &str| {
+        graph_of(
+            "PRO-INT",
+            &[
+                port("x", "in", dtype, "[1, 2, 2, 1]"),
+                port("y", "out", out, "[1, 3, 3, 1]"),
+            ]
+            .join("\n"),
+            &format!(
+                r#"  <sce:op operator="CONST_SHAPE" output="scale" dtype="shape_t" shape="[4]">{scale}</sce:op>
+  <sce:op operator="CONST_SHAPE" output="offset" dtype="shape_t" shape="[2]">0 0</sce:op>
+  <sce:op operator="CONST_SHAPE" output="border" dtype="shape_t" shape="[2]">0 0</sce:op>
+  <sce:op operator="RESIZE" output="y" dtype="{out}" shape="[1, 3, 3, 1]" input="x" scale="scale" offset="offset" border="border" mode="{mode}"/>"#
+            ),
+        )
+    };
+    let read = parsed(&resized("i16_t", "i16_t", "NEAREST_NEIGHBOR", "2 1 2 1"));
+    assert_eq!(model(&read).extensions, ["EXT-INT16"]);
+    assert_eq!(
+        model(&read).ops[3].argument("mode"),
+        Some(&TensorArgumentValue::ResizeMode("NEAREST_NEIGHBOR".into()))
+    );
+    let page = sce_build::forge::pseudo::render(&read.document).expect("a tensor graph renders");
+    assert!(page.contains("mode: NEAREST_NEIGHBOR"), "{page}");
+    checked(&resized("i8_t", "i32_t", "BILINEAR", "2 1 2 1"))
+        .expect("a BILINEAR of i8_t into i32_t holds");
+    let (attr, allowed) =
+        match validation(refused(&resized("i8_t", "i8_t", "BICUBIC", "2 1 2 1")).error) {
+            ValidationError::InvalidAttribute { attr, allowed, .. } => (attr, allowed),
+            other => panic!("{other:?}"),
+        };
+    assert_eq!(attr, "mode");
+    assert_eq!(allowed, ["NEAREST_NEIGHBOR", "BILINEAR"]);
+    match validation(
+        checked(&resized("i8_t", "i8_t", "NEAREST_NEIGHBOR", "2 3 2 1"))
+            .expect_err("a row count of 3 by a scale of 2 over 3 is no whole count")
+            .error,
+    ) {
+        ValidationError::TensorGraphShapeMismatch { element, condition } => {
+            assert_eq!(element, "<sce:op output=\"y\">");
+            assert_eq!(
+                condition,
+                "RESIZE: ERROR_IF: idiv_check((IH - 1) * scale_y_n - offset_y + border_y, \
+                 scale_y_d): input1 % input2 != 0"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    match validation(
+        checked(&resized("i8_t", "i8_t", "BILINEAR", "2 1 2 1"))
+            .expect_err("a BILINEAR of i8_t writes i32_t")
+            .error,
+    ) {
+        ValidationError::TensorGraphShapeMismatch { condition, .. } => {
+            assert!(
+                condition.starts_with("RESIZE: the argument table: "),
+                "{condition}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// The oracle of the numerical harness (`tensor_graphs` of
 /// tests/forge/conformance/numerical_reference.json), which every lane that
 /// lowers a tensor graph is held to bit for bit, is the reference evaluator's
@@ -2440,6 +2567,7 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
         (GATHER, 5, 2),
         (POOL, 5, 0),
         (CONV, 5, 0),
+        (RESIZE, 5, 0),
     ];
     let mut graphs: Vec<&str> = oracle["tensor_graphs"]
         .as_object()

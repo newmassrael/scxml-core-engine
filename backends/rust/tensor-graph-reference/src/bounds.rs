@@ -48,6 +48,7 @@ use crate::ops::{
 };
 use crate::pool::{averaged, plan_avg_pool2d, plan_max_pool2d, AvgPlan, Pooling, Window};
 use crate::reduce::{plan_reduce, Reduction};
+use crate::resize::{out_t_of, plan_resize, ResizeMode};
 use crate::scatter_gather::{
     gathered_row, plan_gather, plan_scatter, scattered_row, written_twice, Rows,
 };
@@ -1497,5 +1498,55 @@ pub fn convolution(
             least: apply_add_s(operator, acc_t, acc.least, bias_el.least)?,
             most: apply_add_s(operator, acc_t, acc.most, bias_el.most)?,
         })
+    })
+}
+
+/// RESIZE's bounds: each element a sum of the input's elements its position
+/// reads, each by a weight at least 0, so the least of the sum is the sum of
+/// the least values by their weights and its most the sum of the most
+/// values. An element's taps along a dimension the input does not vary
+/// along read elements of one interval, and its weights sum to one number,
+/// so the bounds vary along it no more than the input's do.
+pub fn resize(
+    input: &Bounds,
+    scale: &Tensor,
+    offset: &Tensor,
+    border: &Tensor,
+    mode: ResizeMode,
+    shape: &[usize],
+) -> Result<Bounds, Invalid> {
+    let out_t = out_t_of(input.dtype, mode).unwrap_or(input.dtype);
+    let plan = plan_resize(
+        input.tensor_type(),
+        scale,
+        offset,
+        border,
+        mode,
+        TensorType {
+            dtype: out_t,
+            shape,
+        },
+    )?;
+    let extents = shape
+        .iter()
+        .enumerate()
+        .map(|(axis, &extent)| {
+            if input.varies_along(4, axis) {
+                extent
+            } else {
+                1
+            }
+        })
+        .collect();
+    tabulate(Operator::Resize, plan.out_t, shape, extents, |index| {
+        let mut sum = Interval::exactly(0);
+        for (at, weight) in plan.taps(index) {
+            let element = input.at(&at);
+            sum = Interval {
+                least: sum.least + element.least * weight,
+                most: sum.most + element.most * weight,
+            };
+        }
+        Ok(sum)
     })
 }

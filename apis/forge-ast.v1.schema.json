@@ -11101,6 +11101,19 @@
             "rounding_mode"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `resize_mode_t` attribute, as the specification names it.",
+          "properties": {
+            "resize_mode": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "resize_mode"
+          ],
+          "type": "object"
         }
       ]
     },

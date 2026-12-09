@@ -508,7 +508,8 @@ fn an_elementwise_operator_is_named_by_its_operator_and_read_from_its_table() {
             | Operator::Conv2d
             | Operator::Conv3d
             | Operator::DepthwiseConv2d
-            | Operator::TransposeConv2d => assert_eq!(made, None, "{}", operator.name()),
+            | Operator::TransposeConv2d
+            | Operator::Resize => assert_eq!(made, None, "{}", operator.name()),
             _ => {
                 let made = made.unwrap_or_else(|| panic!("{} is elementwise", operator.name()));
                 assert_eq!(made.operator(), operator);

@@ -1042,6 +1042,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.12",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/resize.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {

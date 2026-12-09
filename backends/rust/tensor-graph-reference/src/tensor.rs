@@ -186,6 +186,7 @@ pub enum Operator {
     Conv3d,
     DepthwiseConv2d,
     TransposeConv2d,
+    Resize,
 }
 
 impl Operator {
@@ -245,6 +246,7 @@ impl Operator {
             Operator::Conv3d => "CONV3D",
             Operator::DepthwiseConv2d => "DEPTHWISE_CONV2D",
             Operator::TransposeConv2d => "TRANSPOSE_CONV2D",
+            Operator::Resize => "RESIZE",
         }
     }
 }

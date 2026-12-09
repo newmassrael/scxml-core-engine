@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0177, step 7: RESIZE of PRO-INT and EXT-INT16, held bit for bit
+     to the oracle of the numerical harness in every lane. Each of scale,
+     offset and border is the output of a CONST_SHAPE. A NEAREST_NEIGHBOR
+     doubles the i8_t input from a position before its first row; a BILINEAR
+     scales its rows by 2 and its columns by 3 over 2, and another by 3 over 2
+     from a position before its first row and column, each into the units
+     of its scale; and a NEAREST_NEIGHBOR halves the rows of the i16_t input
+     and takes its columns 3 over 2 apart from half a column in. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="tensor_graph_resize"
+       sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="a" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3, 4, 2]"/>
+    <data id="c" sce:direction="in" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 5, 4, 1]"/>
+    <data id="near" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 7, 8, 2]"/>
+    <data id="blend" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 5, 6, 2]"/>
+    <data id="shifted" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 5, 6, 2]"/>
+    <data id="shrunk" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 3, 3, 1]"/>
+  </datamodel>
+  <sce:op operator="CONST_SHAPE" output="near_scale" dtype="shape_t" shape="[4]">4 2 4 2</sce:op>
+  <sce:op operator="CONST_SHAPE" output="near_offset" dtype="shape_t" shape="[2]">-3 -1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="near_border" dtype="shape_t" shape="[2]">1 1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="blend_scale" dtype="shape_t" shape="[4]">2 1 3 2</sce:op>
+  <sce:op operator="CONST_SHAPE" output="blend_offset" dtype="shape_t" shape="[2]">0 0</sce:op>
+  <sce:op operator="CONST_SHAPE" output="blend_border" dtype="shape_t" shape="[2]">0 1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="shifted_scale" dtype="shape_t" shape="[4]">3 2 3 2</sce:op>
+  <sce:op operator="CONST_SHAPE" output="shifted_offset" dtype="shape_t" shape="[2]">-1 -1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="shifted_border" dtype="shape_t" shape="[2]">1 0</sce:op>
+  <sce:op operator="CONST_SHAPE" output="shrunk_scale" dtype="shape_t" shape="[4]">1 2 2 3</sce:op>
+  <sce:op operator="CONST_SHAPE" output="shrunk_offset" dtype="shape_t" shape="[2]">0 1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="shrunk_border" dtype="shape_t" shape="[2]">0 1</sce:op>
+  <sce:op operator="RESIZE" output="near" dtype="i8_t" shape="[1, 7, 8, 2]" input="a" scale="near_scale" offset="near_offset" border="near_border" mode="NEAREST_NEIGHBOR"/>
+  <sce:op operator="RESIZE" output="blend" dtype="i32_t" shape="[1, 5, 6, 2]" input="a" scale="blend_scale" offset="blend_offset" border="blend_border" mode="BILINEAR"/>
+  <sce:op operator="RESIZE" output="shifted" dtype="i32_t" shape="[1, 5, 6, 2]" input="a" scale="shifted_scale" offset="shifted_offset" border="shifted_border" mode="BILINEAR"/>
+  <sce:op operator="RESIZE" output="shrunk" dtype="i16_t" shape="[1, 3, 3, 1]" input="c" scale="shrunk_scale" offset="shrunk_offset" border="shrunk_border" mode="NEAREST_NEIGHBOR"/>
+</scxml>

@@ -10,8 +10,8 @@
 //! - [`Tensor`] holds a value of one of the integer types and its static
 //!   shape; [`DType`] names the types the admitted operators read and write.
 //! - [`admission`] reads a name of the specification, a data type, an
-//!   operator, a profile, an extension or a rounding mode, as a tensor graph
-//!   admits it, and states each operator's arguments.
+//!   operator, a profile, an extension, a rounding mode or a resize mode, as
+//!   a tensor graph admits it, and states each operator's arguments.
 //! - [`bounds`] holds every value a graph computes to an interval over its
 //!   inputs' domain, operator by operator, and names each `REQUIRE` it does
 //!   not show to hold for every input: what a graph is refused for as
@@ -40,9 +40,10 @@
 //!   the pooling operators [`avg_pool2d`] and [`max_pool2d`], over the
 //!   [`Window`] their attributes give; and the convolutions CONV2D,
 //!   CONV3D, DEPTHWISE_CONV2D and TRANSPOSE_CONV2D, each computed by
-//!   [`convolution`] over the window [`Convolve`] gives.
-//!   Every other operator of the profile is added one at a time, toward D4's
-//!   end state.
+//!   [`convolution`] over the window [`Convolve`] gives; and [`resize`],
+//!   in the [`ResizeMode`] its `mode` names. With RESIZE every operator
+//!   PRO-INT defines is here but CUSTOM, whose operation the specification
+//!   leaves to an implementation; an experimental extension's is not (D4).
 //!
 //! An element is held as an `i64`, the signed (two's complement) reading of
 //! its bits, as the specification reads a signless integer unless an operator
@@ -66,6 +67,7 @@ mod layout;
 mod ops;
 mod pool;
 mod reduce;
+mod resize;
 mod scatter_gather;
 mod table;
 mod tensor;
@@ -86,6 +88,7 @@ pub use pool::{
     avg_pool2d, check_avg_pool2d, check_max_pool2d, max_pool2d, reciprocal_scale, Window,
 };
 pub use reduce::{check_reduce, reduce, Reduction};
+pub use resize::{check_resize, resize, ResizeMode};
 pub use scatter_gather::{check_gather, check_scatter, gather, scatter};
 pub use table::{check_table, table};
 pub use tensor::{tensor_size, Clause, DType, Invalid, Operator, Tensor, TensorType, MAX_RANK};

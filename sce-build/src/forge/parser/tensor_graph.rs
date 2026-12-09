@@ -684,6 +684,22 @@ fn read_op(
                     }
                 }
             }
+            Role::Attribute(AttributeType::ResizeMode) => {
+                let text = written()?;
+                if !matches!(admission::resize_mode(text.trim()), Admission::Admitted(_)) {
+                    return Err(located(
+                        node,
+                        doc,
+                        ValidationError::InvalidAttribute {
+                            element,
+                            attr: argument.name.into(),
+                            value: text,
+                            allowed: vec!["NEAREST_NEIGHBOR".into(), "BILINEAR".into()],
+                        },
+                    ));
+                }
+                TensorArgumentValue::ResizeMode(text.trim().into())
+            }
             Role::Attribute(AttributeType::RoundingMode) => {
                 let text = written()?;
                 let refusal = match admission::rounding_mode(text.trim()) {

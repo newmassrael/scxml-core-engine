@@ -11216,6 +11216,8 @@ pub enum TensorArgumentValue {
     Integers(Vec<i64>),
     /// A `rounding_mode_t` attribute, as the specification names it.
     RoundingMode(String),
+    /// A `resize_mode_t` attribute, as the specification names it.
+    ResizeMode(String),
 }
 
 /// The values of a CONST: written in the document, or the bytes of a file

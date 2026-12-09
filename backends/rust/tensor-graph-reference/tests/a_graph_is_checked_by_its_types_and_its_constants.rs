@@ -474,6 +474,11 @@ fn an_attribute_is_of_the_type_its_argument_table_states() {
         Some(Role::Attribute(AttributeType::I32List))
     );
     assert_eq!(of(Operator::TransposeConv2d, "dilation"), None);
+    assert_eq!(of(Operator::Resize, "scale"), Some(Role::ShapeInput));
+    assert_eq!(
+        of(Operator::Resize, "mode"),
+        Some(Role::Attribute(AttributeType::ResizeMode))
+    );
     // A convolution's mode is its input's type and its weight's.
     assert_eq!(
         admission::mode_arguments(Operator::DepthwiseConv2d),

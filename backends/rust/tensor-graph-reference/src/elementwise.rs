@@ -151,7 +151,8 @@ impl<'a> Elementwise<'a> {
             | Operator::Conv2d
             | Operator::Conv3d
             | Operator::DepthwiseConv2d
-            | Operator::TransposeConv2d => return None,
+            | Operator::TransposeConv2d
+            | Operator::Resize => return None,
         })
     }
 
