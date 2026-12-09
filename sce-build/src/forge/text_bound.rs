@@ -36,7 +36,7 @@
 //!
 //! A byte string an expression computes is bounded by the same reading of
 //! places and calls ([`byte_string_bound_of`]): its length is its bytes, as a
-//! text's is.
+//! text's is, and a text read as its bytes is bounded as the text is.
 //!
 //! One analysis for every lane. The C11 join of strings sizes its buffer by it
 //! ([`crate::forge::expr`]), and the C11 size calculus measures the data a
@@ -301,6 +301,10 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
 /// a bound has is the build's, so one build takes what another refuses, and
 /// the name says which number moved.
 pub(crate) fn place_limit(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<String> {
+    // A text read as its bytes is bounded by the text's place.
+    if let ExprKind::BytesView { source, .. } = &node.kind {
+        return place_limit(source, ctx);
+    }
     let path = expr::place_path(node)?;
     if let Some(place) = ctx.declared_place(&path) {
         if let ValueType::Text { max } | ValueType::Bytes { max } = place.ty {
@@ -409,6 +413,12 @@ pub(crate) fn byte_string_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBoun
             }
         }
         ExprKind::Call { callee, .. } => call_bound(node, callee, ctx),
+        // A text read as its bytes, a text handed to a `bytes` parameter
+        // (`project_str_as_bytes_view`), is as many bytes as its UTF-8 is: the
+        // text's bound.
+        ExprKind::BytesView { source, .. } if source.ty == InferredType::Str => {
+            text_bound(source, ctx)
+        }
         _ => TextBound::Unbounded(Unbounded::at(
             node,
             "is a byte string computed by an operation the bound of whose length is not known",

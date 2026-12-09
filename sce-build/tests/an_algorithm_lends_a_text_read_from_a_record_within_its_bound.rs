@@ -18,12 +18,14 @@
 //!   item's field.
 //! * `probe_scanner` walks a bounded collection of `probe_entry` codecs,
 //!   whose `pattern` is a text of at most `pattern_max=24` bytes, and lends
-//!   the item's field.
+//!   the item's field to a text parameter and, read as its bytes, to a byte
+//!   string parameter.
 //!
 //! What was wrong: a field read from a record parameter, from a loop's item
 //! over records or from a collection's item had no bound the build knew, so
 //! every such call was refused as `a string of no bound the build knows`,
-//! whatever the schema or the element declared.
+//! whatever the schema or the element declared; and a text read as its bytes
+//! had none either, whatever bounded the text.
 
 use std::path::{Path, PathBuf};
 
@@ -88,8 +90,14 @@ const TABLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-/// An algorithm `probe_label` whose one parameter is `s` of `ty`.
+/// An algorithm `probe_label` whose one parameter is `s` of `ty`: a text
+/// it compares, or a byte string whose length it tests.
 fn label(ty: &str) -> String {
+    let test = if ty.starts_with("bytes") {
+        "len(s) > 0"
+    } else {
+        "s === 'ok'"
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -99,7 +107,7 @@ fn label(ty: &str) -> String {
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>
-    <sce:return expr="s === 'ok'"/>
+    <sce:return expr="{test}"/>
   </sce:body>
 </scxml>
 "#
@@ -355,5 +363,22 @@ fn a_collection_items_text_field_is_lent_within_its_elements_bound() {
         &[SCAN],
         ("string[24]", "string[16]"),
         &[pattern_refused("string").as_str()],
+    );
+}
+
+/// The text field of a collection's item, handed to a byte string parameter,
+/// is read as its bytes, as many as the text's bound: lent within the bound the
+/// element declares, and refused past it naming its limit. Red where
+/// `text_bound::byte_string_bound` gives a text read as its bytes
+/// (`ExprKind::BytesView`) no bound, or where `text_bound::place_limit` does not
+/// read the text's place through it.
+#[test]
+fn a_collection_items_text_read_as_bytes_is_lent_within_its_elements_bound() {
+    held_to_the_field(
+        "probe_scanner",
+        (TABLE_ONLY, ""),
+        &[SCAN],
+        ("bytes[24]", "bytes[16]"),
+        &[pattern_refused("bytes").as_str()],
     );
 }
