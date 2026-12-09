@@ -8,6 +8,8 @@
   the digest of the module, of every module it reads, and of the pinned tlapm and its back ends.
 - Amended 2026-12-07: the commands of D5 and D14 built for a downstream repository, order steps 4 and 13 in part,
   and what the two decisions left open settled (section "Amended 2026-12-07").
+- Amended 2026-12-09: D3's table as data of the generator, order step 9, the rows whose construct names its
+  property derived and a promise the generator does not hold refused (section "Amended 2026-12-09").
 - Date: 2026-11-29
 - Requested by: the owner, after the incident the Context states, who asked for the long-term, textbook structure,
   whatever it costs.
@@ -679,8 +681,10 @@ tree; step 9 onwards waits where it says.
 9. **D3's table**: the rows as data, `obligation/property-undeclared`,
    `sce-build/tests/a_construct_requires_its_property.rs` with a case per row. Red without it: a view with an audience
    and no `<sce:noninterference>` generates. A row whose property has no checker yet is a grandfather entry of its
-   kind (step 6). *(In part: the table and the rows whose construct names its property, the amendment of
-   2026-12-09.)*
+   kind (step 6). *(Built: `9f2dc081a27` and `925cce6c495`, the amendment of 2026-12-09: the table, the rows whose
+   construct names its property, and the refusal of a promise the generator does not hold.
+   `obligation/property-undeclared` and the test of a view with an audience land with ADR 0151 order step 4, item 5
+   of that amendment.)*
 10. **A seam is the environment** (D10), after ADR 0156 D17's step 2b and with ADR 0156 D7's contract form: a seam's
     result a choice over its contract, `obligation/seam-contract-missing`; `sce-build/src/formal/document_model.rs`'s
     test in which a property that holds only for results in `0..10` of a seam whose contract admits `0..100` must be
@@ -869,8 +873,9 @@ The allowlist (D13 and D14, order step 13 in part):
 
 ## Amended 2026-12-09: D3's table as data, and the rows whose construct names its property
 
-Order step 9 lands in part: the table is data of the generator, and the two rows whose construct names its property
-derive their obligations. What the step still owes stays owed, each row with what it waits for.
+Order step 9 lands (`9f2dc081a27`, `925cce6c495`): the table is data of the generator, the two rows whose construct
+names its property derive their obligations, and a promise the generator does not hold is refused (item 8). What the
+rows that wait owe, `obligation/property-undeclared` among it (item 5), lands where each row says.
 
 1. **The table is data.** `sce-build/src/formal/requires.rs` holds D3's twelve rows in this record's order, each with
    the construct, the property, the record and what discharges it, and whether the generator derives it.
@@ -913,6 +918,16 @@ derive their obligations. What the step still owes stays owed, each row with wha
    durable receipt, an order under each receipt, two bindings of one connector sharing its keys, a deployment its
    parser refuses, and the schema refusing a property it does not write. In `sce-build/src/formal/requires.rs`: the
    statement of a configuration, every run of a connector checking the refinement of its promise, and the appendix.
+8. **A promise the generator does not hold is refused.** An obligation stated over a promise no discharge checks
+   would read as dischargeable, so the deriver refuses the deployment, naming the binding (`formal/declaration`),
+   where a binding declares a `key: value` no row of the table holds (`requires::named`), and where the connector a
+   row names is not held as it says (`requires::kept`): its module is not of its name, its promise module is not
+   held under the name it gives, its module does not instantiate that promise, a binding of either receipt has no
+   configuration, or a configuration is of another module or does not check the refinement. Each value of each key a
+   binding reads is decided in the deriver by an exhaustive match, so a value a deployment gains names a connector
+   or none by a decision, not by being passed over. Tests: in `sce-build/src/formal/requires.rs`, a connector broken
+   each way refused with its reason and a declaration no row holds refused; in `sce-build/src/formal/obligations.rs`,
+   a deployment refused over a table without the row of a binding and over a row whose promise module is not held.
 
 ## Sources
 
