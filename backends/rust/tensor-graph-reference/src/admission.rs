@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! What a tensor graph admits of what TOSA 1.1.0 names (docs/adr/0177, D2 and
+//! D4): a data type, an operator, a profile, an extension or a rounding mode
+//! read by its name in the specification, and each operator's arguments.
+//!
+//! §tosa-1.7: the profiles and their extensions, each Complete or
+//! Experimental, and the profiles each extension requires. PRO-INT and its
+//! Complete extensions EXT-INT16, EXT-INT4 and EXT-DOUBLEROUND are admitted;
+//! PRO-FP, and every extension that requires it alone, is a tolerance and is
+//! not; an experimental extension is not.
+//! §tosa-2.1: an operator's arguments, inputs and attributes, and the inputs
+//! a profile makes compile time constants, which a conformant graph connects
+//! to the output of a CONST.
+
+use crate::ops::RoundingMode;
+use crate::tensor::{DType, Operator};
+
+/// What a name of the specification is to a tensor graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Admission<T> {
+    /// Of PRO-INT or of one of its Complete extensions, and computed here.
+    Admitted(T),
+    /// Of PRO-FP, or of an extension that requires it alone: a floating-point
+    /// semantics, whose compliance is a tolerance.
+    FloatingPoint,
+    /// Of an experimental extension, named as the specification names it.
+    Experimental(&'static str),
+    /// An operator of the specification the accepted set does not hold yet.
+    NotYetAdmitted,
+    /// A name the specification does not define.
+    Unknown,
+}
+
+/// The operators the accepted set holds (docs/adr/0177, D4), in the order a
+/// refusal names them.
+pub const ADMITTED_OPERATORS: [Operator; 8] = [
+    Operator::Const,
+    Operator::Identity,
+    Operator::Reshape,
+    Operator::Add,
+    Operator::Clamp,
+    Operator::Matmul,
+    Operator::Rescale,
+    Operator::Argmax,
+];
+
+/// The data types of PRO-INT and its Complete extensions.
+const ADMITTED_TYPES: [DType; 6] = [
+    DType::Bool,
+    DType::I4,
+    DType::I8,
+    DType::I16,
+    DType::I32,
+    DType::I48,
+];
+
+/// The floating-point data types, each of PRO-FP or of an extension that
+/// requires it.
+const FLOATING_POINT_TYPES: [&str; 16] = [
+    "fp16_t",
+    "fp32_t",
+    "bf16_t",
+    "fp8e4m3fn_t",
+    "fp8e5m2_t",
+    "fp6e3m2fn_t",
+    "fp6e2m3fn_t",
+    "fp4e2m1fn_t",
+    "fp8ue8m0_t",
+    "mxint8_t",
+    "bs32_fp8ue8m0_fp8e4m3fn_t",
+    "bs32_fp8ue8m0_fp8e5m2_t",
+    "bs32_fp8ue8m0_fp6e3m2fn_t",
+    "bs32_fp8ue8m0_fp6e2m3fn_t",
+    "bs32_fp8ue8m0_fp4e2m1fn_t",
+    "bs32_fp8ue8m0_mxint8_t",
+];
+
+/// The data type `name` names.
+pub fn data_type(name: &str) -> Admission<DType> {
+    if let Some(dtype) = ADMITTED_TYPES
+        .into_iter()
+        .find(|dtype| dtype.name() == name)
+    {
+        return Admission::Admitted(dtype);
+    }
+    if name == "i64_t" {
+        return Admission::Experimental("EXT-INT64");
+    }
+    if FLOATING_POINT_TYPES.contains(&name) {
+        return Admission::FloatingPoint;
+    }
+    Admission::Unknown
+}
+
+/// The operators of an experimental extension, each with it.
+const EXPERIMENTAL_OPERATORS: [(&str, &str); 25] = [
+    ("ARGMIN", "EXT-ARGMIN"),
+    ("AVG_POOL2D_V2", "EXT-AVGPOOL2D-V2"),
+    ("MATMUL_T", "EXT-MATMUL-T"),
+    ("MAX_POOL2D_V2", "EXT-MAXPOOL2D-V2"),
+    ("VARIABLE", "EXT-VARIABLE"),
+    ("VARIABLE_WRITE", "EXT-VARIABLE"),
+    ("VARIABLE_READ", "EXT-VARIABLE"),
+    ("COND_IF", "EXT-CONTROLFLOW"),
+    ("WHILE_LOOP", "EXT-CONTROLFLOW"),
+    ("ADD_SHAPE", "EXT-SHAPE"),
+    ("ASSERT_EQUAL_SHAPE", "EXT-SHAPE"),
+    ("CONCAT_SHAPE", "EXT-SHAPE"),
+    ("CONST_SHAPE", "EXT-SHAPE"),
+    ("DIM", "EXT-SHAPE"),
+    ("DIV_CEIL_SHAPE", "EXT-SHAPE"),
+    ("DIV_FLOOR_SHAPE", "EXT-SHAPE"),
+    ("EXP2_SHAPE", "EXT-SHAPE"),
+    ("LOG2_CEIL_SHAPE", "EXT-SHAPE"),
+    ("LOG2_FLOOR_SHAPE", "EXT-SHAPE"),
+    ("MAX_SHAPE", "EXT-SHAPE"),
+    ("MIN_SHAPE", "EXT-SHAPE"),
+    ("MOD_SHAPE", "EXT-SHAPE"),
+    ("MUL_SHAPE", "EXT-SHAPE"),
+    ("SLICE_SHAPE", "EXT-SHAPE"),
+    ("SUB_SHAPE", "EXT-SHAPE"),
+];
+
+/// Every other operator the specification defines, which the accepted set
+/// grows to hold one at a time (docs/adr/0177, D4).
+const OTHER_OPERATORS: [&str; 61] = [
+    "AVG_POOL2D",
+    "CONV2D",
+    "CONV3D",
+    "DEPTHWISE_CONV2D",
+    "FFT2D",
+    "MAX_POOL2D",
+    "RFFT2D",
+    "TRANSPOSE_CONV2D",
+    "ERF",
+    "SIGMOID",
+    "TANH",
+    "ARITHMETIC_RIGHT_SHIFT",
+    "BITWISE_AND",
+    "BITWISE_OR",
+    "BITWISE_XOR",
+    "INTDIV",
+    "LOGICAL_AND",
+    "LOGICAL_LEFT_SHIFT",
+    "LOGICAL_RIGHT_SHIFT",
+    "LOGICAL_OR",
+    "LOGICAL_XOR",
+    "MAXIMUM",
+    "MINIMUM",
+    "MUL",
+    "POW",
+    "SUB",
+    "TABLE",
+    "ABS",
+    "BITWISE_NOT",
+    "CEIL",
+    "CLZ",
+    "COS",
+    "EXP",
+    "FLOOR",
+    "LOG",
+    "LOGICAL_NOT",
+    "NEGATE",
+    "RECIPROCAL",
+    "RSQRT",
+    "SIN",
+    "SELECT",
+    "EQUAL",
+    "GREATER",
+    "GREATER_EQUAL",
+    "REDUCE_ALL",
+    "REDUCE_ANY",
+    "REDUCE_MAX",
+    "REDUCE_MIN",
+    "REDUCE_PRODUCT",
+    "REDUCE_SUM",
+    "CONCAT",
+    "PAD",
+    "REVERSE",
+    "SLICE",
+    "TILE",
+    "TRANSPOSE",
+    "GATHER",
+    "SCATTER",
+    "RESIZE",
+    "CAST",
+    "CUSTOM",
+];
+
+/// The operator `name` names.
+pub fn operator(name: &str) -> Admission<Operator> {
+    if let Some(operator) = ADMITTED_OPERATORS
+        .into_iter()
+        .find(|operator| operator.name() == name)
+    {
+        return Admission::Admitted(operator);
+    }
+    if let Some(&(_, extension)) = EXPERIMENTAL_OPERATORS.iter().find(|(op, _)| *op == name) {
+        return Admission::Experimental(extension);
+    }
+    if OTHER_OPERATORS.contains(&name) {
+        return Admission::NotYetAdmitted;
+    }
+    Admission::Unknown
+}
+
+/// The profile `name` names.
+pub fn profile(name: &str) -> Admission<&'static str> {
+    match name {
+        "PRO-INT" => Admission::Admitted("PRO-INT"),
+        "PRO-FP" => Admission::FloatingPoint,
+        _ => Admission::Unknown,
+    }
+}
+
+/// The extensions of PRO-INT whose status is Complete.
+const COMPLETE_EXTENSIONS: [&str; 3] = ["EXT-INT16", "EXT-INT4", "EXT-DOUBLEROUND"];
+
+/// The experimental extensions a graph of PRO-INT could name.
+const EXPERIMENTAL_EXTENSIONS: [&str; 10] = [
+    "EXT-INT64",
+    "EXT-ARGMIN",
+    "EXT-AVGPOOL2D-V2",
+    "EXT-MATMUL-T",
+    "EXT-MAXPOOL2D-V2",
+    "EXT-VARIABLE",
+    "EXT-CONTROLFLOW",
+    "EXT-DYNAMIC",
+    "EXT-INEXACTROUND",
+    "EXT-SHAPE",
+];
+
+/// The extensions that require PRO-FP alone.
+const FLOATING_POINT_EXTENSIONS: [&str; 11] = [
+    "EXT-BF16",
+    "EXT-FP8E4M3FN",
+    "EXT-FP8E5M2",
+    "EXT-FFT",
+    "EXT-MX-COMMON",
+    "EXT-MX-FP4E2M1FN",
+    "EXT-MX-FP6E2M3FN",
+    "EXT-MX-FP6E3M2FN",
+    "EXT-MX-FP8E4M3FN",
+    "EXT-MX-FP8E5M2",
+    "EXT-MX-INT8",
+];
+
+/// The extension `name` names.
+pub fn extension(name: &str) -> Admission<&'static str> {
+    if let Some(&extension) = COMPLETE_EXTENSIONS.iter().find(|ext| **ext == name) {
+        return Admission::Admitted(extension);
+    }
+    if let Some(&extension) = EXPERIMENTAL_EXTENSIONS.iter().find(|ext| **ext == name) {
+        return Admission::Experimental(extension);
+    }
+    if FLOATING_POINT_EXTENSIONS.contains(&name) {
+        return Admission::FloatingPoint;
+    }
+    Admission::Unknown
+}
+
+/// RESCALE's rounding mode `name` names: `INEXACT_ROUND` is of
+/// EXT-INEXACTROUND, an experimental extension.
+pub fn rounding_mode(name: &str) -> Admission<RoundingMode> {
+    match name {
+        "SINGLE_ROUND" => Admission::Admitted(RoundingMode::SingleRound),
+        "DOUBLE_ROUND" => Admission::Admitted(RoundingMode::DoubleRound),
+        "INEXACT_ROUND" => Admission::Experimental("EXT-INEXACTROUND"),
+        _ => Admission::Unknown,
+    }
+}
+
+/// What an argument of an operator is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Role {
+    /// An input tensor, a value the graph computes or holds.
+    Input,
+    /// An input tensor PRO-INT makes a compile time constant: the output of a
+    /// CONST.
+    ConstantInput,
+    /// An attribute, a value written with the operator.
+    Attribute,
+}
+
+/// One argument of an operator: its name in the specification and its role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Argument {
+    pub name: &'static str,
+    pub role: Role,
+}
+
+const fn input(name: &'static str) -> Argument {
+    Argument {
+        name,
+        role: Role::Input,
+    }
+}
+
+const fn constant_input(name: &'static str) -> Argument {
+    Argument {
+        name,
+        role: Role::ConstantInput,
+    }
+}
+
+const fn attribute(name: &'static str) -> Argument {
+    Argument {
+        name,
+        role: Role::Attribute,
+    }
+}
+
+const CONST_ARGUMENTS: [Argument; 1] = [attribute("values")];
+const UNARY_ARGUMENTS: [Argument; 1] = [input("input1")];
+const ADD_ARGUMENTS: [Argument; 2] = [input("input1"), input("input2")];
+const CLAMP_ARGUMENTS: [Argument; 3] = [input("input"), attribute("min_val"), attribute("max_val")];
+const MATMUL_ARGUMENTS: [Argument; 4] = [
+    input("A"),
+    input("B"),
+    constant_input("A_zp"),
+    constant_input("B_zp"),
+];
+const RESCALE_ARGUMENTS: [Argument; 10] = [
+    input("input"),
+    constant_input("multiplier"),
+    constant_input("shift"),
+    constant_input("input_zp"),
+    constant_input("output_zp"),
+    attribute("scale32"),
+    attribute("rounding_mode"),
+    attribute("per_channel"),
+    attribute("input_unsigned"),
+    attribute("output_unsigned"),
+];
+const ARGMAX_ARGUMENTS: [Argument; 2] = [input("input"), attribute("axis")];
+
+impl Operator {
+    /// The operator's arguments other than its output, in the order its
+    /// argument table states them. CONST's `values` is its attribute; RESHAPE's
+    /// `shape`, a `shape_t` compile time constant, is its output's shape; the
+    /// `nan_mode` of CLAMP and ARGMAX, which no integer type reads, is not
+    /// one.
+    pub const fn arguments(self) -> &'static [Argument] {
+        match self {
+            Operator::Const => &CONST_ARGUMENTS,
+            Operator::Identity | Operator::Reshape => &UNARY_ARGUMENTS,
+            Operator::Add => &ADD_ARGUMENTS,
+            Operator::Clamp => &CLAMP_ARGUMENTS,
+            Operator::Matmul => &MATMUL_ARGUMENTS,
+            Operator::Rescale => &RESCALE_ARGUMENTS,
+            Operator::Argmax => &ARGMAX_ARGUMENTS,
+        }
+    }
+}

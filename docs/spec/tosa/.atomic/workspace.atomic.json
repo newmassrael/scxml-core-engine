@@ -268,6 +268,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-1.12",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/tensor.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -658,6 +664,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-1",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/admission.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -725,6 +737,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/admission.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -796,6 +814,11 @@
         {
           "file": "backends/rust/tensor-graph-reference/src/ops.rs",
           "symbol": "reshape",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "check_reshape",
           "kind": "implements"
         }
       ],
@@ -1005,6 +1028,11 @@
           "file": "backends/rust/tensor-graph-reference/src/ops.rs",
           "symbol": "rescale",
           "kind": "implements"
+        },
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "check_rescale",
+          "kind": "implements"
         }
       ],
       "normative_excerpt": {
@@ -1039,6 +1067,11 @@
           "file": "backends/rust/tensor-graph-reference/src/ops.rs",
           "symbol": "constant",
           "kind": "implements"
+        },
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "check_constant",
+          "kind": "implements"
         }
       ],
       "normative_excerpt": {
@@ -1065,6 +1098,11 @@
         {
           "file": "backends/rust/tensor-graph-reference/src/ops.rs",
           "symbol": "identity",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "check_identity",
           "kind": "implements"
         }
       ],
@@ -1665,6 +1703,11 @@
           "file": "backends/rust/tensor-graph-reference/src/ops.rs",
           "symbol": "argmax",
           "kind": "implements"
+        },
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "check_argmax",
+          "kind": "implements"
         }
       ],
       "normative_excerpt": {
@@ -1938,6 +1981,11 @@
           "file": "backends/rust/tensor-graph-reference/src/ops.rs",
           "symbol": "matmul",
           "kind": "implements"
+        },
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "check_matmul",
+          "kind": "implements"
         }
       ],
       "normative_excerpt": {
@@ -1971,6 +2019,11 @@
         {
           "file": "backends/rust/tensor-graph-reference/src/ops.rs",
           "symbol": "clamp",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "check_clamp",
           "kind": "implements"
         }
       ],
@@ -2068,6 +2121,11 @@
         {
           "file": "backends/rust/tensor-graph-reference/src/ops.rs",
           "symbol": "add",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "check_add",
           "kind": "implements"
         }
       ],
