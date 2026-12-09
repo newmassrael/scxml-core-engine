@@ -13,7 +13,7 @@
        sce:kind="algorithm" name="ordering_prune" version="1.0">
   <sce:import kind="event-schema" src="ordering_slot.scxml" as="Slot"/>
   <sce:signature>
-    <sce:param name="pending" type="list&lt;record:Slot&gt;"/>
+    <sce:param name="pending" type="list&lt;record:Slot&gt;[256]"/>
     <sce:param name="next" type="uint64"/>
     <sce:return type="list&lt;record:Slot&gt;[256]"/>
   </sce:signature>

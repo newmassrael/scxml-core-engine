@@ -39,7 +39,7 @@
        sce:kind="algorithm" name="changes_since" version="1.0">
   <sce:import kind="event-schema" src="change_entry.scxml" as="Change"/>
   <sce:signature>
-    <sce:param name="log" type="list&lt;record:Change&gt;"/>
+    <sce:param name="log" type="list&lt;record:Change&gt;[256]"/>
     <sce:param name="since" type="uint64"/>
     <sce:param name="current" type="uint64"/>
     <sce:param name="lowWater" type="uint64"/>

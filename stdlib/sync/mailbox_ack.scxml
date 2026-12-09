@@ -22,8 +22,8 @@
   <sce:import kind="event-schema" src="mailbox_slot.scxml" as="Slot"/>
   <sce:import kind="event-schema" src="sce:std/mesh/envelope_id.scxml" as="Id"/>
   <sce:signature>
-    <sce:param name="queue" type="list&lt;record:Slot&gt;"/>
-    <sce:param name="acked" type="list&lt;record:Id&gt;"/>
+    <sce:param name="queue" type="list&lt;record:Slot&gt;[256]"/>
+    <sce:param name="acked" type="list&lt;record:Id&gt;[256]"/>
     <sce:return type="list&lt;record:Slot&gt;[256]"/>
   </sce:signature>
   <sce:body>

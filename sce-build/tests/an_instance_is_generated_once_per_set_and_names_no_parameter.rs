@@ -481,8 +481,8 @@ fn two_instances_one_set_names_alike_are_refused() {
     <sce:bound-arg name="merge_entries" bound="1024"/>
   </sce:import>
   <sce:signature>
-    <sce:param name="a" type="list&lt;record:Tag&gt;"/>
-    <sce:param name="b" type="list&lt;record:Tag&gt;"/>
+    <sce:param name="a" type="list&lt;record:Tag&gt;[1024]"/>
+    <sce:param name="b" type="list&lt;record:Tag&gt;[1024]"/>
     <sce:return type="list&lt;record:Tag&gt;[1024]" may-fail="true"/>
   </sce:signature>
   <sce:body>

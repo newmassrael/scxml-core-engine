@@ -16,7 +16,7 @@
        sce:kind="algorithm" name="text_slot_holds" version="1.0">
   <sce:import kind="event-schema" src="text_slot.scxml" as="Slot"/>
   <sce:signature>
-    <sce:param name="slots" type="list&lt;record:Slot&gt;"/>
+    <sce:param name="slots" type="list&lt;record:Slot&gt;[16]"/>
     <sce:param name="probe" type="record:Slot"/>
     <sce:return type="bool"/>
   </sce:signature>

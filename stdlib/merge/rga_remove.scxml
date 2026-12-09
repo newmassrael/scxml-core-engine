@@ -22,7 +22,7 @@
        sce:kind="algorithm" name="rga_remove" version="1.0">
   <sce:import kind="event-schema" src="rga_gone.scxml" as="Gone"/>
   <sce:signature>
-    <sce:param name="gone" type="list&lt;record:Gone&gt;"/>
+    <sce:param name="gone" type="list&lt;record:Gone&gt;[256]"/>
     <sce:param name="removal" type="record:Gone"/>
     <sce:return type="list&lt;record:Gone&gt;[256]" may-fail="true"/>
   </sce:signature>

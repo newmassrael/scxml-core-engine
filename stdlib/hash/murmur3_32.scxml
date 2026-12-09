@@ -10,6 +10,8 @@
   mixed without the state rotation; then the length is folded in and
   fmix32 (0x85ebca6b, 0xc2b2ae35) finishes. Not a cryptographic hash.
 
+  `data` holds at most 65536 bytes, and the loop takes one pass for each.
+
   The algorithm is defined modulo 2^32. Every product and sum below is
   taken in uint64 from operands first masked to 32 bits, where it cannot
   overflow (a 32-bit value times a 32-bit constant is below 2^64), and
@@ -28,7 +30,7 @@
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="murmur3_32" version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[65536]"/>
     <sce:param name="seed" type="uint32"/>
     <sce:return type="uint32"/>
   </sce:signature>
@@ -37,7 +39,7 @@
     <sce:var name="h" type="uint64" init="seed"/>
     <sce:var name="k" type="uint64" init="0"/>
     <sce:var name="j" type="uint32" init="0"/>
-    <sce:while cond="j &lt; n">
+    <sce:while cond="j &lt; n" max-iter="65536">
       <sce:var name="b" type="uint64" init="data[j]"/>
       <sce:assign target="k" expr="(k | (b &lt;&lt; (8 * (j &amp; 3)))) &amp; 0xFFFFFFFF"/>
       <sce:if cond="(j &amp; 3) === 3">

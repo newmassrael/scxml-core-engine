@@ -15,7 +15,7 @@
        sce:kind="algorithm" name="mv_value_holds" version="1.0">
   <sce:import kind="event-schema" src="mv_value.scxml" as="Value"/>
   <sce:signature>
-    <sce:param name="values" type="list&lt;record:Value&gt;"/>
+    <sce:param name="values" type="list&lt;record:Value&gt;[merge_values=512]"/>
     <sce:param name="probe" type="record:Value"/>
     <sce:return type="bool"/>
   </sce:signature>
