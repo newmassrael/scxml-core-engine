@@ -1434,6 +1434,7 @@ fn write_as(
                 deployed: &exploration.deployed,
                 sampled: &exploration.sampled,
                 origins: &exploration.origins,
+                decoded: &exploration.decoded,
             },
             ..document_model::Options::default()
         },
@@ -4740,10 +4741,12 @@ mod tests {
 
     /// docs/adr/0115, D15: an exploration names the data an event from
     /// outside may carry, the values a `<data>` the deployment supplies may
-    /// hold and the values an input may hold, each a JSON value as written.
-    /// Turns red if a value is dropped, read out of order or kept where it is
-    /// no JSON value, or if a deployed or sampled `<data>` of no value, or
-    /// one named twice, is taken.
+    /// hold and the values an input may hold, each a JSON value as written,
+    /// and the records a payload a host verifies may read as, by the schema
+    /// (docs/adr/0170, the amendment of 2026-12-09, item 9). Turns red if a
+    /// value is dropped, read out of order or kept where it is no JSON value,
+    /// or if a deployed or sampled `<data>` of no value, a schema of no
+    /// record, or one named twice, is taken.
     #[test]
     fn an_exploration_names_the_values_the_environment_gives() {
         let valued = EXPLORATION
@@ -4757,7 +4760,8 @@ mod tests {
                 r#"</sce:outside>
                 <sce:deployed data="limit"><sce:value>3</sce:value></sce:deployed>
                 <sce:sampled data="ready"><sce:value>true</sce:value>
-                    <sce:value>false</sce:value></sce:sampled>"#,
+                    <sce:value>false</sce:value></sce:sampled>
+                <sce:decoded schema="Note"><sce:value>{"serial": 7}</sce:value></sce:decoded>"#,
             );
         let ForgeDocument::Exploration(explored) = forge(&valued, "turnstile_exploration") else {
             panic!("an exploration document");
@@ -4789,6 +4793,10 @@ mod tests {
                 vec!["true".to_string(), "false".to_string()]
             )]
         );
+        assert_eq!(
+            named(&explored.decoded),
+            [("Note".to_string(), vec![r#"{"serial": 7}"#.to_string()])]
+        );
         assert_eq!(explored.outside, ["coin", "push"]);
         for (text, what) in [
             (
@@ -4808,6 +4816,20 @@ mod tests {
                     r#"</sce:sampled><sce:sampled data="ready"><sce:value>true</sce:value></sce:sampled>"#,
                 ),
                 "a sampled <data> named twice",
+            ),
+            (
+                valued.replace(
+                    r#"<sce:decoded schema="Note"><sce:value>{"serial": 7}</sce:value></sce:decoded>"#,
+                    r#"<sce:decoded schema="Note"/>"#,
+                ),
+                "a schema of no record",
+            ),
+            (
+                valued.replace(
+                    "</sce:decoded>",
+                    r#"</sce:decoded><sce:decoded schema="Note"><sce:value>{}</sce:value></sce:decoded>"#,
+                ),
+                "a schema named twice",
             ),
         ] {
             let parsed = crate::forge::parser::parse_forge_with_imports(
