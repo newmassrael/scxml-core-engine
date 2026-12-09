@@ -6,7 +6,8 @@
   in the model's writing, and kept here over the review's text): D1 (a subscription to a machine that keeps one session
   names no key), D10 (`Authorized`, `Silent` per version, `Converges` with the session's publishing, and the code held
   to the model) ("Amended on acceptance", 14 to 16).
-- Built: its model (D10, `docs/formal/Subscriptions.tla`, step 2) and the store (step 3; "Decided while building").
+- Built: its model (D10, `docs/formal/Subscriptions.tla`, step 2), the store (step 3) and the build (step 4; "Decided
+  while building").
 - Date: 2026-11-27
 - Amended by: ADR 0194 (2026-12-05, accepted, not yet built): D1, a view with parameters is not `subscribable:`
   (`view/parameterized-view-subscribed`), and a machine entry may list a view with a page `readable:`, with an audience
@@ -552,6 +553,31 @@ Step 3, the store (2026-11-29), each fork decided by the textbook where the reco
    changelog's row. A deployment that seals its store therefore keeps no changelog until a record seals one, which is
    owed before the server of step 5 writes values through a sealed store. The committer (ADR 0109, D15) carries the
    values of each write it holds.
+
+Step 4, the build (2026-12-09).
+
+9. **`subscribable:` is a list on the entry of the machine that publishes**, each entry `{value, audience}` with the
+   bounds of D8 beside it (`tombstones` and `tombstone_retention_ms` per changelog, `max_viewers` exactly beside
+   `audience: viewer`), and `max_subscriptions` is a term of the open machine's `members:`, written exactly where an
+   audience admits it (`sce-build/src/mesh/subscribable.rs`). No bound has a default.
+10. **The transport is not its own refusal**: a binding to an open machine is on `https` already
+    (`mesh/deploy-invalid-instances`), so D9's transport rule needs no code of its own. The binding is signed both
+    ways (`mesh/deploy-subscribable-unsigned`), and the cursors an instance may hold fit its binding's
+    `max_body_bytes` at their largest, counted from the record of `stdlib/mesh/value_subscribe.scxml`
+    (`mesh/codegen-subscribable-cursors-exceed-body`).
+11. **Every backend refuses a machine that publishes or subscribes** (`mesh/codegen-subscriptions-unsupported`), Rust
+    included, after every check of the deployment and the document: no core serves step 5 or 6 yet, and those steps
+    turn the Rust arm.
+12. **The four patterns are `stdlib/mesh/pattern_kind.scxml`'s 10 to 13, and their records are documents of
+    `stdlib/mesh`**. The Rust, Kotlin and Swift cores number none of them on any binding and drop each before the
+    engine, as they drop a `causalVector` on a binding that is not causal; the hand-written C++ `PatternKind` leaves
+    them out, as it leaves out 22.
+13. **`event.subscribe.X` and `event.unsubscribe.X` over `https` are admitted by the capability check** where the
+    target lists `X` and that entry's audience holds the sender, and refused with every other pattern `https` does not
+    carry. `field.notify.X` is given to the client by its core, never sent by a document, so no check of the build
+    reads it.
+14. **A view with parameters is refused where the deployment names it** (`view/parameterized-view-subscribed`, ADR
+    0194 D10), before what else the entry says is asked.
 
 ## Sources
 
