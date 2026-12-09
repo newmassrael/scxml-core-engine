@@ -12963,15 +12963,26 @@ topology:
         );
         let text = format!("{}{}", written.text, written.flat);
         let late = static_terms::code_points("denied.late");
-        for expected in [
-            format!(
-                "(IF data.word = {late} THEN Sent(data, Variant(\"Ev_denied_2elate\", UNIT)) \
-                 ELSE Sent(data, Variant(\"Ev_granted\", UNIT)))"
-            ),
-            format!("(IF data.word = {late} THEN Called(data, Variant(\"Send\", "),
-        ] {
-            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
-        }
+        let sent_here = format!(
+            "(IF data.word = {late} THEN Sent(data, Variant(\"Ev_denied_2elate\", UNIT)) \
+             ELSE Sent(data, Variant(\"Ev_granted\", UNIT)))"
+        );
+        assert!(
+            text.contains(&sent_here),
+            "missing {sent_here:?} in\n{text}"
+        );
+        // The send out of the session is the second statement of its block, so
+        // it reads the place over the datamodel the first left (Effects.tla's
+        // `Then`), the one it tells its output over.
+        let told_out = regex::Regex::new(&format!(
+            r#"\(IF (\w+)\.word = {} THEN Called\((\w+), Variant\("Send", "#,
+            regex::escape(&late)
+        ))
+        .expect("a pattern");
+        let read_over = told_out
+            .captures(&text)
+            .unwrap_or_else(|| panic!("no send out of the session chosen by the place in\n{text}"));
+        assert_eq!(&read_over[1], &read_over[2], "{text}");
         assert!(
             !text.contains(&format!("= {} THEN", static_terms::code_points("granted"))),
             "the last name is chosen by a test in\n{text}"
