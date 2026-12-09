@@ -728,6 +728,32 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties talk_properties.scxml talk_eager_exploration.scxml 1 \
         "TALK-ORDER-1 (<sce:always>): violated"
+    # docs/adr/0214, D17: the same three machines by composition. The reader
+    # assumes the order the group gives it, that an answer comes only after
+    # more questions than answers came, and keeps TALK-ORDER-1 under it. The
+    # answerer guarantees it answers no more than the questions that came to
+    # it, and the group gives the reader the answerer's answers in the order
+    # made, each after the questions the answerer had delivered, the
+    # answer's past: the reader's assumption is discharged by the answerer's
+    # guarantee and, for the asker, by its document, and TALK-ORDER-1 holds
+    # of the deployment at every size of it. The answerer built with `eager`
+    # breaks its own guarantee alone, so that discharge does not stand and
+    # TALK-ORDER-1 is not judged.
+    TALK_ASKER_DISCHARGED="discharged: \`READER-ENV-1\` of \`reader\` for \`asker\`, whose document sends it no event the assumption excludes"
+    TALK_ANSWERER_DISCHARGED="discharged: \`READER-ENV-1\` of \`reader\` by \`ANSWERER-1\` of \`answerer\`"
+    judge_properties talk_properties.scxml talk_composed_exploration.scxml 0 \
+        "\`answerer\`: ANSWERER-1 (<sce:always>): holds within: the most events from outside (1) reached" \
+        "\`reader\`: READER-1 (<sce:always>): holds within: the most events from outside (2) reached" \
+        "$TALK_ASKER_DISCHARGED" \
+        "$TALK_ANSWERER_DISCHARGED" \
+        "TALK-ORDER-1: holds of the deployment at every size of it, by composition: \`reader\` keeps it judged alone; $TALK_ASKER_DISCHARGED; $TALK_ANSWERER_DISCHARGED" \
+        "every property holds as judged"
+    TALK_UNKEPT="not ${TALK_ANSWERER_DISCHARGED}: \`answerer\`: ANSWERER-1 (<sce:always>): violated"
+    judge_properties talk_properties.scxml talk_composed_eager_exploration.scxml 1 \
+        "\`answerer\`: ANSWERER-1 (<sce:always>): violated" \
+        "$TALK_ASKER_DISCHARGED" \
+        "$TALK_UNKEPT" \
+        "TALK-ORDER-1 (<sce:always>): not judged: \`reader\` keeps it under what it assumes of its peers, and what it rests on does not stand: $TALK_UNKEPT"
     SUITE="$(mktemp -d)"
     judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
         "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \

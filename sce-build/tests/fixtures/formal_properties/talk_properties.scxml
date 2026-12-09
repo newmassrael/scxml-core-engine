@@ -1,16 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0214, D6 and D8: what the causal group gives the deployment
+<!-- docs/adr/0214, D6, D8 and D17: what the causal group gives the deployment
      talk_deploy.yaml. The reader is never broken (TALK-ORDER-1): it delivers
      no answer before the question it answers. No machine keeps it alone:
      the reader judged alone is given the two in any order. It holds of the
      product, where the answer is made after the answerer delivered the
      question, so every member delivers it after the question; the answerer
      built with `eager` answers a prompt before any question, and the reader
-     breaks. -->
+     breaks.
+
+     By composition the reader keeps it under its assumption of the order the
+     group gives it, which the answerer's guarantee that it answers no more
+     than the questions that came to it discharges: the group gives the
+     reader the answerer's answers in the order made, and each after the
+     questions the answerer had delivered when it made it, the answer's past.
+     The asker, which no discharge names a guarantee of, is held to the
+     assumption by its document. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="properties" name="talk_properties">
   <sce:deployment src="talk_deploy.yaml"/>
+  <sce:contract machine="answerer" properties="talk_answerer_properties.scxml"/>
+  <sce:contract machine="reader" properties="talk_reader_properties.scxml"/>
+  <sce:discharge assume="READER-ENV-1" of="reader" by="ANSWERER-1" from="answerer"/>
   <sce:guarantee>
     <sce:always req="TALK-ORDER-1" cond="!reader.In('broken')"/>
   </sce:guarantee>

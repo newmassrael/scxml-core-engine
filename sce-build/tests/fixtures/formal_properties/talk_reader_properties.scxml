@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D16 and D17: the reader's contract. It assumes the order
+     the group gives it (READER-ENV-1): an answer comes only after more
+     questions than answers came. Under that it guarantees it never breaks
+     (READER-1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="talk_reader_properties">
+  <sce:machine src="talk_reader.scxml"/>
+  <sce:assume>
+    <sce:always req="READER-ENV-1"
+        cond="_event.name != 'talk.answered' || cameCount('talk.answered') &lt; cameCount('talk.asked')"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="READER-1" cond="!In('broken')"/>
+  </sce:guarantee>
+</scxml>
