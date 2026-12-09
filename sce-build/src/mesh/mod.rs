@@ -30,6 +30,9 @@ pub mod topology;
 pub mod transport;
 pub mod vsomeip_config;
 
+#[cfg(test)]
+mod store_documents;
+
 use std::path::Path;
 
 /// Resolved view of a parsed `deploy.yaml` after the SCE_MESH.md

@@ -16,6 +16,9 @@
   the generated `TransportRouter`'s `https` arm, the C++ side under `receipt: transport` alone, its client core held to
   the Rust core's trace; serving an open machine stays the Rust host core's (D2, D8 of this record). D7's refusal by
   name stays for the serving side on C++ and for every machine of such a deployment on every other backend.
+- Amended by: ADR 0182, in D1: On a store binding the identity of a sender is (machine, key): the key is the second axis
+  of a pooled sender as the instance is of an open machine's, held to the write the store judged rather than to a link
+  (ADR 0182 D4). Its origin is `mesh://<machine>/<key>`; envelope key 21 stays the instance's alone.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a new facility is built only on the backends a consumer needs,

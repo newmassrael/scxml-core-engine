@@ -54,6 +54,12 @@ Amended by ADR 0181
 D1 to D9: the instance of an open machine may be a generated C++ machine under `receipt: transport`, whose client
 core is held to the Rust core's trace; the server stays the Rust host core's (section 0).
 
+Amended by ADR 0182
+(`docs/adr/0182-the-machines-of-one-deployment-that-keep-their-sessions-in-one-store-send-to-each-other-through-it.md`),
+D1 to D8: two keyed pools of one store send to each other through it, an envelope appended by the write that keeps
+the checkpoint that sent it and taken in once by the session it names, each queue bounded by its window, and the
+store's identity (sections 0, 1, 3 and 10.1).
+
 SCE builds the parts of a server, as libraries of the Rust host core; it builds no server program. Each deployment
 writes the program that joins the parts to its machine, its keys and its credentials (section 1). What this document
 says of "the program" is what such a program must do.
@@ -91,13 +97,16 @@ says of "the program" is what such a program must do.
 | Health: whether a part takes work in, is stopping, and reaches its store | `HttpsServer::health`, `Pool::health` (`sce_rust_mesh::health::Health`) | ADR 0109, D16; section 10.4 |
 | The members of an open machine: a join offered an incarnation, confirmed by the next exchange, leased, and an exchange under an incarnation the store does not hold fenced `412`; a run kept only under the incarnations it was made under; the person an incarnation acts for | `MembershipStore` of `sce-rust-session-store` (`SqliteStore`, sealed under `Sealed`); `HttpsServer::keep_members` and `keep_principals`, `Listening::admits`; `Pool::with_members`, `Pool::receive_member_for`, `Pool::stand`, `Pool::end_members` | ADR 0113, D3 to D6; ADR 0116; SCE_MESH.md sections 10.9 (invariant 11), 10.11 and 22.3 |
 | An outbox per instance of a durable open binding, with its window, ended with its membership | `sce_rust_mesh::outbox::Outboxes` (`Outboxes::end`), kept by the pool and answered from by the server (`HttpsServer::keep_outboxes`) | ADR 0113, D4; SCE_MESH.md sections 10.11 and 22.3 |
+| The queues of store bindings: what a session sends a keyed pool of the same store, appended by the write that keeps the session's checkpoint and taken in once by the session its row names, each queue bounded by its window; the store's identity, which a pool bound over the store checks | `QueueStore` of `sce-rust-session-store` (`SqliteStore` from layout 16, sealed under `Sealed`), appended to by `Write::queue`; `sce_rust_mesh::queues::Queues` and the pool's `Pool::over_store` and `Pool::read_queues` | ADR 0182, D1 to D8; SCE_MESH.md sections 10.11 and 14.4 |
 | The dialing side of an instance: joins, makes every exchange under its incarnation with its low-water mark, and on a fence tells its machine an unknown outcome and joins anew | Rust: `ClientSettings::instance`, `Router::speak_as_instance`, `LinkEvent::Fenced`, `Endpoint::peer_fenced`. C++, under `receipt: transport`: `ClientHost::instance` (`isInstanceId`, `drawInstanceId`), `Credentials` keyed by `CredentialFor`, `ClientEvents::fenced`, and the generated `TransportRouter` of the open machine | ADR 0113, D4, D5 and D7; ADR 0181, D1 to D9; SCE_MESH.md sections 16.7 row 20 and 22.3 |
 
 The suite of ADR 0107 D10 holds these parts together, under `tests/server`: sessions killed at random points and
 restored, two processes against one store, the binding through proxies with responses lost on purpose, a durable
 outbox through kills of its commit, acknowledgement and expiry, an orderly stop under load, the edge's rate limits,
 an input killed at every write making one entry of the journal or none, and a follower of many sessions killed again
-and again repeating entries and missing none. It is a test suite, not a guarantee of a deployment's own composition.
+and again repeating entries and missing none, two pools on one store sending to each other killed at random points of
+commit and reading, two processes on one store with a lease taken over while envelopes wait in its queue, and a send
+past a queue's window refused at admit. It is a test suite, not a guarantee of a deployment's own composition.
 
 Not built, and a server must not count on them:
 
@@ -140,11 +149,12 @@ Not built, and a server must not count on them:
 | Its name as the holder of leases, the lease's length and its renewal period (`PoolConfig`: `owner`, `lease_ttl_ms`, `renew_every_ms`) | `Pool::new` | section 4 |
 | The session store, opened on a file, sealed under the keys of its key ring; a handle of it for each machine of the deployment that keeps sessions (`SqliteStore::of_machine`, each sealed), since a session is its machine and its key | `Pool::new` | section 3 |
 | For a machine that follows journals (`follows:`), the store they are kept in: the file the followed machines' pools write, through a handle or a connection of its own (`SqliteStore::open` on the same file), sealed as they are | `Pool::follow_from` | SCE_MESH.md section 14.4, "The event journal" |
+| For a machine bound over the store (`transport: store`), the store its sessions are kept in as a `QueueStore` (the handle `Pool::new` would be given, sealed as it is), and one `Queues` every pool of the process bound over that store shares | `Pool::over_store`, in place of `Pool::new` | SCE_MESH.md section 14.4, "Bound over the store" |
 | The key-encryption key (`KeyEncryptionKey::from_file` or `from_variable`), held apart from the store | the key ring the sealing keys are read from, and the host's | sections 3, 3.2 and 8 |
 | The authenticator's check (`StoredTokens` or a `BearerCheck`, a `PinStore`, `CertificateCheck`, or `KeyPins` over a `PinStore`), and the credential store it and the machine's host share | `HttpsServer::new`, `ReferenceHost::set_credentials` | section 5 |
 | The key that signs every `200` when the binding names `sign` (`ServerSettings::signer`, read from the key ring) | `HttpsServer::new` | section 5, "Message signatures" |
 | The server's certificate chain and key, and for `mtls` the client authorities | `server_tls` | section 5 |
-| The clock loop: `Pool::due`, `Pool::renew_leases`, `Pool::evict_idle` and `Pool::tick` on its own schedule, `Pool::expire` when a binding is durable, `Pool::end_members` when the machine is bound to an open machine, and `Pool::follow` when the machine follows journals, sleeping until `Pool::next_wake_ms` between them (which counts the outbox entries read in this process as they come to expire, and nothing a followed journal comes to hold: a follower's loop calls `Pool::follow` at an interval of its own, the longest its sessions may lag the journal), and `Pool::run` for each key they answer | the pool | `pool.rs`, module documentation; `pool/follow.rs` and `pool/reader.rs` |
+| The clock loop: `Pool::due`, `Pool::renew_leases`, `Pool::evict_idle` and `Pool::tick` on its own schedule, `Pool::expire` when a binding is durable, `Pool::end_members` when the machine is bound to an open machine, `Pool::follow` when the machine follows journals, and `Pool::read_queues` when the machine is bound over the store (and at once when the watcher the program set with `Queues::watch` is called, ADR 0182 D7), sleeping until `Pool::next_wake_ms` between them (which counts the outbox entries read in this process as they come to expire, and nothing a followed journal comes to hold: a follower's loop calls `Pool::follow` at an interval of its own, the longest its sessions may lag the journal), and `Pool::run` for each key they answer | the pool | `pool.rs`, module documentation; `pool/follow.rs`, `pool/queue.rs` and `pool/reader.rs` |
 | The checkpoint each exchange waits for: `ServerHost::deliver` answers the endpoint's `sealed_through()`, and `HttpsServer::durable` is told each checkpoint reported durable. The server calls `deliver` at once for different clients and one at a time for each: a host over a keyed pool runs the sessions it is handed on the calling thread, and one over a single endpoint takes a lock of its own | the server | SCE_MESH.md section 22.8 |
 | The standard host features its machine asks for: a `ReferenceHost` over a clock and a transport (`ReferenceHost::new`), or over the key-value store it is given (`ReferenceHost::with_kv_store(clock, transport, store)`, the sealed store of section 3 for one that outlives the process) | the machine, through `sce_rust_host_features::serve` | `docs/SCE_HOST_FEATURES.md` sections 3, 8 and 9 |
 | The transport of the host's HTTP feature, built with the destination policy that says where the machine may reach: `NetworkTransport::new(DestinationPolicy::allow_list(..), NetworkSettings::default())`, or `public_internet()` | `ReferenceHost::new`, `with_kv_store` | `docs/SCE_HOST_FEATURES.md` section 5, "Destination policy" |
@@ -432,23 +442,35 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   one sync of the log at the commit. A write refused for its version or its fence, or one the database refuses part
   of the way through, is rolled back to its savepoint and answered alone; the others commit. Section 3.1 says when a
   batch holds more than one write, and how to measure what it buys.
-- **Its layout.** The database's `user_version` names the layout, `16` today. A file of layout `1` to `15` is brought
-  to `16` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
-  journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of
-  an earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of;
-  layout 13 keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said
-  for nobody; layout 14 keeps what each fact was decided having read (ADR 0116, D5), and an entry of an earlier file
-  read nothing; layout 15 keeps the changelogs of the values a session publishes to its subscribers (ADR 0152, D2),
-  and an earlier file publishes none; layout 16 keeps the queues of store bindings and the store's identity
-  (ADR 0182, D1 to D3), and an earlier file is given an identity when it is brought to it and holds no queue. A file of a layout this build does not know, or one that holds tables the store
-  did not make, is refused. A later build that changes the layout makes a rollback to an earlier build refuse the
-  file: a build before layout 16 refuses a file this one opened.
+- **Its layout.** The database's `user_version` names the layout, `16` today. A file of layout `1` to `15` is brought to
+  `16` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+  journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of an
+  earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of; layout 13
+  keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said for nobody;
+  layout 14 keeps what each fact was decided having read (ADR 0116, D5), and an entry of an earlier file read nothing;
+  layout 15 keeps the changelogs of the values a session publishes to its subscribers (ADR 0152, D2), and an earlier
+  file publishes none; layout 16 keeps the queues of store bindings and the store's identity (ADR 0182, D1 to D3), and
+  an earlier file is given an identity when it is brought to it and holds no queue. A file of a layout this build does
+  not know, or one that holds tables the store did not make, is refused. A later build that changes the layout makes a
+  rollback to an earlier build refuse the file: a build before layout 16 refuses a file this one opened.
 - **The outboxes** (ADR 0109, D10). Under `receipt: durable` what a session sends a client is appended to the
   client's outbox by the same transaction that writes the session's checkpoint (`SessionStore::write`), so either
   both are durable or neither; an acknowledgement deletes what it covers, and an expiry what is older than
   `retain_ms`, writing in the same transaction a note for the session that sent it and making that session due at
   once, so it is told at its next run. Under the sealed store every envelope is a record sealed for the entry of its
   client's name, the client's name and the sending session's key inside it.
+- **The queues** (ADR 0182, D2, D3 and D6). What a session sends a machine bound to it over the store
+  (`transport: store`) is appended to the queue of the two machines by the same transaction that writes the session's
+  checkpoint (`Write::queue`), at a position the store gives, with the sending session's key and the receiving key
+  beside it, so either both are durable or neither, and a write the lease's fence refuses appends nothing. The receiving
+  pool reads the queue by position and keeps its reader's mark in the store (`QueueStore::keep_queue_read`), which
+  deletes every row at or below it in the same transaction: a queue holds only what is not yet taken in, and its depth
+  is a count of rows (`QueueStore::queue_depth`, which a sending process counts its window by). A queue's last position
+  given is kept in its head, which no deletion moves, so no position is given twice. The store's identity, sixteen
+  random bytes drawn from SQLite's random source, is written once by the transaction that lays out layout 16 and moved
+  by no write; a pool bound over the store is refused a handle of another store (`PoolConfigError::StoreNotJoined`).
+  Under the sealed store a row's keys are kept as their entries, and its envelope is a record of the sending key, the
+  receiving key and the envelope, bound to the queue's two machines and the position.
 - **Sealed at rest** (ADR 0109, D8; `docs/SCE_SEALED_RECORD.md`). SCE_MESH.md section 10.11 asks the host to store a
   checkpoint encrypted at rest, since the saved state in it holds the document's values in the clear. The program
   opens the store sealed: `Sealed::new(SqliteStore::open(path)?, keys)`, where `keys` is
@@ -470,22 +492,22 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   sequences, moments and chain, and the journal's positions and recorded moments (the table below). The index key
   (`index:sealed`) and the sealing keys (`sealing:<hex>`) are rows of the `keys` table wrapped under the key-encryption key, the one thing the sealed store
   keeps as it is given.
-- **Rotation.** `SealingKeys::rotate(&keyring, now_ms, &mut SystemRandom)` makes a new sealing key and retires the
-  one before, which still opens what it sealed. Give each process the keys read again (`Sealed::set_keys`, or a
-  restart), then run the re-seal passes: `Sealed::reseal_sessions(owner, lease_ttl_ms, now_ms)`, which takes each
-  session's lease under the name `owner` and writes it again from the version it read, leaving one another process
-  holds; `Sealed::reseal_credentials()`; `Sealed::reseal_values()`, the key-value feature's;
-  `Sealed::reseal_outboxes()`, every durable client's outbox and every expiry's note; `Sealed::reseal_audit()`, every
-  audit row's entry and every checkpoint's signature, each row's sequence, moment and chain kept, so a reader verifies
-  the stream as before; `Sealed::reseal_journal()`, every journal entry's data, its position and its moments kept, so
-  no answer changes; `Sealed::reseal_queues()`, every envelope a store binding's queue holds (ADR 0182), its position,
-  its moment and its keys' entries kept; and `Sealed::reseal_keys()`, never beside a rotation of the key-encryption key. Each writes a
-  row again by the store's replacement from the bytes it read, so a row another process changed or deleted in between
-  is left, not overwritten. Each answers `Resealed`: rows written again (`resealed`), rows `left` (run the pass again
+- **Rotation.** `SealingKeys::rotate(&keyring, now_ms, &mut SystemRandom)` makes a new sealing key and retires the one
+  before, which still opens what it sealed. Give each process the keys read again (`Sealed::set_keys`, or a restart),
+  then run the re-seal passes: `Sealed::reseal_sessions(owner, lease_ttl_ms, now_ms)`, which takes each session's lease
+  under the name `owner` and writes it again from the version it read, leaving one another process holds;
+  `Sealed::reseal_credentials()`; `Sealed::reseal_values()`, the key-value feature's; `Sealed::reseal_outboxes()`, every
+  durable client's outbox and every expiry's note; `Sealed::reseal_audit()`, every audit row's entry and every
+  checkpoint's signature, each row's sequence, moment and chain kept, so a reader verifies the stream as before;
+  `Sealed::reseal_journal()`, every journal entry's data, its position and its moments kept, so no answer changes;
+  `Sealed::reseal_queues()`, every envelope a store binding's queue holds (ADR 0182), its position, its moment and its
+  keys' entries kept; and `Sealed::reseal_keys()`, never beside a rotation of the key-encryption key. Each writes a row
+  again by the store's replacement from the bytes it read, so a row another process changed or deleted in between is
+  left, not overwritten. Each answers `Resealed`: rows written again (`resealed`), rows `left` (run the pass again
   later), rows `refused` (they do not open: changed on the medium, or sealed under a key the process was not given).
   Once every pass answers no row left and none refused, the retired key opens nothing the store holds and may be
-  destroyed; a backup carries the keys its own rows were sealed under (section 8). Each record names the key that
-  sealed it in the clear, after its magic (`docs/SCE_SEALED_RECORD.md` section 1), so a read confirms it:
+  destroyed; a backup carries the keys its own rows were sealed under (section 8). Each record names the key that sealed
+  it in the clear, after its magic (`docs/SCE_SEALED_RECORD.md` section 1), so a read confirms it:
   `SELECT count(*) FROM audit_rows WHERE CAST(substr(entry, 14, 40) AS TEXT) = '<the retired id>'`, and the same of
   `sessions.state`, `outbox_entries.envelope`, `outbox_notes.envelope`, `audit_checkpoints.signature`,
   `journal_entries.data` and the other sealed columns of the table below. The index key is never rotated.

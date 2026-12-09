@@ -14,6 +14,13 @@
   the program composes, given the deployment's policy and host operations (`SessionHost`).
 - Amended by: ADR 0181 (D12): an envelope the client hands back, for a status it does not take in or a failure at the
   transport, comes back with the attempts made to send it, and the core counts on from them toward row 3.
+- Amended by: ADR 0182, in D3: A session of a pool sends to a session of another pool of its store through the store
+  (ADR 0182): its envelope is appended by the write that keeps its checkpoint, and taken in once by the session the
+  envelope's receiving key names. A pool still serialises a key's inputs by its own run to completion; the binding adds
+  no lock.
+- Amended by: ADR 0182, in D4: On a store binding a repeat is told by its queue position, which the receiving session
+  keeps with its effect, so it is dropped exactly and with no window (ADR 0182 D3); a held request is not carried there
+  (D5).
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0107" line in the landing that moves it):
   - `SCE_MESH.md` §10.5 (a duplicate of a request is answered with the reply the first one produced, D4), §10.11
     (built in the Rust host core, D5), §14 (a keyed session pool on a host core, D3), §19 (the host core stops

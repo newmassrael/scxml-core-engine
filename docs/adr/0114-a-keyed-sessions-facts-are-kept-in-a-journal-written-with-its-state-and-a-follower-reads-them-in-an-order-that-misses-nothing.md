@@ -18,6 +18,9 @@
   fact a follower's session says records how far it had read each journal it follows (`Fact::read`, `SqliteStore`
   layout 14, inside the record under `Sealed`), and a request that carries a position of them waits in its session's
   inbox until the reader's mark has passed it (D4, `sessions.position_from`).
+- Amended by: ADR 0182, in "Not in scope": A journal several stores share stays out of scope. A command between the
+  pools of one store is not a journal's: it is ADR 0182's queue, addressed, one-way and deleted once taken in. The
+  reader of D4 reads both, from one module.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract is
