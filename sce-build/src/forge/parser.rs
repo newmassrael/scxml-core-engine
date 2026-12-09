@@ -15592,8 +15592,9 @@ pub(crate) fn parse_algorithm_signature(
     let mut seen_return = false;
     let mut ensures = Vec::new();
     let mut budget: Option<crate::forge::budget::DeclaredBudget> = None;
+    let mut exemptions = Vec::new();
 
-    let signature: &'static [&'static str] = &["param", "return", "ensure", "budget"];
+    let signature: &'static [&'static str] = &["param", "return", "ensure", "budget", "exempt"];
     for child in sce_children_among(node, signature) {
         match child.tag_name().name() {
             "param" => {
@@ -15836,6 +15837,17 @@ pub(crate) fn parse_algorithm_signature(
                 }
                 budget = Some(read_budget_ticks(&child, doc_name, true)?);
             }
+            // docs/adr/0169, D4: an obligation of a call the document waives,
+            // with its reason.
+            "exempt" => {
+                read_exemption(
+                    &child,
+                    doc_name,
+                    ForgeKind::Algorithm,
+                    "<sce:signature>",
+                    &mut exemptions,
+                )?;
+            }
             other => unreachable!("sce_children_among yields only {signature:?}, not {other}"),
         }
     }
@@ -15846,7 +15858,57 @@ pub(crate) fn parse_algorithm_signature(
         may_fail,
         ensures,
         budget,
+        exemptions,
     })
+}
+
+/// `<sce:exempt obligation="..." reason="..." answers="..."/>`
+/// (docs/adr/0169, D4), read into `exemptions`, those of the element written
+/// as `under` so far: one that no element may carry is refused where it is read
+/// ([`crate::forge::exemption::Exemption::refusal`]), and so is a second of an
+/// obligation one already waives. Whether a `cost` exemption waives a cost the
+/// document fails is judged where the cost is.
+pub(crate) fn read_exemption(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    kind: ForgeKind,
+    under: &str,
+    exemptions: &mut Vec<crate::forge::exemption::Exemption>,
+) -> Result<(), Located<ForgeError>> {
+    let Some(obligation) = node.attribute("obligation") else {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::MissingAttribute {
+                element: "<sce:exempt>".into(),
+                attr: "obligation".into(),
+            },
+        ));
+    };
+    let written = |attr: &str| node.attribute(attr).map(str::trim).unwrap_or_default();
+    let exemption = crate::forge::exemption::Exemption {
+        obligation: obligation.trim().to_string(),
+        reason: written("reason").to_string(),
+        answers: Some(written("answers"))
+            .filter(|answers| !answers.is_empty())
+            .map(str::to_string),
+    };
+    if let Some(refused) = exemption.refusal(under) {
+        return Err(located(node, doc_name, refused));
+    }
+    if crate::forge::exemption::of(exemptions, &exemption.obligation).is_some() {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::DuplicateId {
+                kind,
+                what: "exemption".into(),
+                id: exemption.obligation,
+            },
+        ));
+    }
+    exemptions.push(exemption);
+    Ok(())
 }
 
 /// `<sce:budget ticks="N"/>`: the most ticks a call of an algorithm, or a

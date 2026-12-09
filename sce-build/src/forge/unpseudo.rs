@@ -1780,6 +1780,7 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
             may_fail,
             ensures: Vec::new(),
             budget: None,
+            exemptions: Vec::new(),
         },
         consts: Vec::new(),
         body: Vec::new(),
@@ -1815,6 +1816,12 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
             .filter(|_| !signature_ends && m.signature.budget.is_none())
         {
             m.signature.budget = Some(read_budget(ticks, line.number, true)?);
+            continue;
+        }
+        // The obligations of a call the document waives (docs/adr/0169, D4),
+        // written after the budget, as `pseudo` writes them.
+        if line.text.starts_with("exempt ") && !signature_ends {
+            m.signature.exemptions.push(parse_exemption(line, &kids)?);
             continue;
         }
         signature_ends = true;
@@ -4239,6 +4246,39 @@ fn parse_codec_test(
 // is why the round-trip law for this kind compares RENDERINGS rather
 // than models. See the gate's own note; the split is stated there.
 
+/// `exempt <obligation>`, with the `reason <text>` and the `answers <text>`
+/// nested under it, as `pseudo` writes an exemption (docs/adr/0169, D4): one
+/// with no reason is no exemption a document could hold.
+fn parse_exemption(
+    line: &Line<'_>,
+    kids: &[&Line<'_>],
+) -> Result<crate::forge::exemption::Exemption, ParseError> {
+    let obligation = undo(line.text["exempt ".len()..].trim(), line.number)?;
+    let mut reason = None;
+    let mut answers = None;
+    for kid in kids {
+        if let Some(written) = kid.text.strip_prefix("reason ") {
+            reason = Some(undo(written, kid.number)?);
+        } else if let Some(written) = kid.text.strip_prefix("answers ") {
+            answers = Some(undo(written, kid.number)?);
+        } else {
+            return Err(ParseError {
+                line: kid.number,
+                why: format!("`{}` is no line of an exemption", kid.text),
+            });
+        }
+    }
+    let reason = reason.ok_or_else(|| ParseError {
+        line: line.number,
+        why: format!("`exempt {obligation}` states no reason"),
+    })?;
+    Ok(crate::forge::exemption::Exemption {
+        obligation,
+        reason,
+        answers,
+    })
+}
+
 /// The budget a page writes after `budget`, a number or a term of named
 /// limits, and in an algorithm's signature, where `parameters` holds, of a
 /// generic's bound parameters too, read as the document's `<sce:budget ticks>`
@@ -4319,6 +4359,9 @@ fn parse_statechart(
             // something the page carries — the renderer prints the href
             // alone, because the rest of a `DriverRef` is derived.
             // Counting here reproduces what the parser counted there.
+            // The obligations of the machine its document waives
+            // (docs/adr/0169, D4).
+            Some("exempt") => m.exemptions.push(parse_exemption(line, &kids)?),
             Some("driver") => {
                 m.driver_refs.push(crate::model::DriverRef {
                     href: undo(w.get(1).copied().unwrap_or(""), line.number)?,

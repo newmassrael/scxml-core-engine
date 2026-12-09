@@ -699,6 +699,7 @@ mod tests {
                     may_fail: false,
                     ensures: Vec::new(),
                     budget: None,
+                    exemptions: Vec::new(),
                 },
                 consts: Vec::new(),
                 body: Vec::new(),

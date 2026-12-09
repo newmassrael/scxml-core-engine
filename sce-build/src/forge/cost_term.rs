@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use crate::forge::bound_expr::BoundExpr;
 use crate::forge::budget::DeclaredBudget;
 use crate::forge::error::{ForgeError, ValidationError};
+use crate::forge::exemption::{self, Exemption};
 use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr};
 use crate::forge::generator::ImportContext;
 use crate::forge::import_source::Imported;
@@ -204,6 +205,40 @@ pub fn over_budget(subject: &str, term: &Term, budget: Budget) -> Option<Validat
     })
 }
 
+/// `term`, the cost of what `subject` names, held to `budget` unless `exempt`
+/// waives it (docs/adr/0169, D4): the refusal of a term past the budget where
+/// nothing waives it, and of an exemption where the term is within the budget
+/// or has no value at the build, since it then waives nothing the generator
+/// derives. A cost with no term (a macrostep of no bounded length) has no
+/// value either.
+pub fn held(
+    subject: &str,
+    term: Option<&Term>,
+    budget: Budget,
+    exempt: Option<&Exemption>,
+) -> Result<(), ValidationError> {
+    let refusal = term.and_then(|term| over_budget(subject, term, budget));
+    match (refusal, exempt) {
+        (Some(refusal), None) => Err(refusal),
+        (Some(_), Some(_)) | (None, None) => Ok(()),
+        (None, Some(exemption)) => Err(ValidationError::ObligationExemptionMatchesNothing {
+            subject: subject.to_string(),
+            obligation: exemption.obligation.clone(),
+            why: match term.and_then(Term::at_build) {
+                Some(value) => format!(
+                    "the cost of {} is at most {value} ticks at this build's limits, within {}",
+                    budget.what(),
+                    budget.phrase()
+                ),
+                None => format!(
+                    "the cost of {} has no value at this build's limits, so no budget is judged",
+                    budget.what()
+                ),
+            },
+        }),
+    }
+}
+
 /// Each bound `term` reads, at its value at this build, as a refusal prints
 /// them: `, `|known|` = 4096 at this build's limits`; empty for a term that reads
 /// none.
@@ -243,14 +278,13 @@ pub fn check(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeE
     }
     let known = import_costs(imports);
     let cost = algorithm_cost(m, &known);
-    match over_budget(
+    held(
         &format!("algorithm '{}'", m.name),
-        &cost.term,
+        Some(&cost.term),
         Budget::Call(m.signature.budget.as_ref().map(|budget| budget.ticks)),
-    ) {
-        Some(refusal) => Err(refusal.into()),
-        None => Ok(()),
-    }
+        exemption::of(&m.signature.exemptions, exemption::COST),
+    )
+    .map_err(Into::into)
 }
 
 /// The cost of a call of `m`, a generic that imports nothing and declares
@@ -263,7 +297,9 @@ pub fn check(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeE
 /// every instance costs what the generic does and is held to the same budget,
 /// so a term past it is refused here, at the generic's own line, with no
 /// instance. Every other generic is judged on each instance, as the document it
-/// is generated as.
+/// is generated as. A `cost` exemption is judged as the comparison is: refused
+/// where every instance is within the budget, and where the term and the budget
+/// read no parameter, as a written algorithm's is (docs/adr/0169, D4).
 ///
 /// A generic that imports, or takes an algorithm parameter, calls what this
 /// read gives no cost, and a value of a type parameter is a shape whose
@@ -277,20 +313,32 @@ pub fn check_generic(m: &AlgorithmModel) -> Result<(), ValidationError> {
         || BoundExpr::natural(DEFAULT_CALL_BUDGET),
         DeclaredBudget::form,
     );
+    let subject = format!("algorithm '{}'", m.name);
+    let exempt = exemption::of(&m.signature.exemptions, exemption::COST);
     if within_at_every_instance(&cost.term, &budget) {
+        return match exempt {
+            Some(exemption) => Err(ValidationError::ObligationExemptionMatchesNothing {
+                subject,
+                obligation: exemption.obligation.clone(),
+                why: format!(
+                    "the cost of a call, `{}`, is within its budget at every instance",
+                    cost.term
+                ),
+            }),
+            None => Ok(()),
+        };
+    }
+    // A budget of the parameters, or a term with no value until an instance
+    // gives each its number, is judged on each instance.
+    if budget.constant_value().is_none() || cost.term.at_build().is_none() {
         return Ok(());
     }
-    if budget.constant_value().is_none() {
-        return Ok(());
-    }
-    match over_budget(
-        &format!("algorithm '{}'", m.name),
-        &cost.term,
+    held(
+        &subject,
+        Some(&cost.term),
         Budget::Call(declared.map(|budget| budget.ticks)),
-    ) {
-        Some(refusal) => Err(refusal),
-        None => Ok(()),
-    }
+        exempt,
+    )
 }
 
 /// Whether `term`, the cost of a generic, is at most `budget` at every

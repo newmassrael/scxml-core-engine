@@ -54,6 +54,14 @@
 //! statechart or a deployment derives nothing yet, and is listed with its
 //! source hash.
 //!
+//! The exemption ledger (docs/adr/0169, D4) is a part of it: every
+//! `<sce:exempt>` of the set, the obligation it waives, the element it stands
+//! on, its reason and what answers it, so the count a judgment reports is read
+//! from the documents and nowhere else. Whether an exemption waives an
+//! obligation the document fails is the generator's judgment where it writes
+//! the call or the machine ([`crate::forge::exemption`]); the ledger lists what
+//! the documents write.
+//!
 //! The manifest is a build output, never committed (docs/adr/0097): the judge
 //! and the editor compute it. Its wire form is
 //! `schemas/sce-obligations.v1.schema.json`.
@@ -74,10 +82,12 @@ use super::theorems::Action;
 use super::toolchain;
 use super::FormalError;
 use crate::forge::drift::{ClosureOptions, DriftHeader, InputClosure};
+use crate::forge::model::{ForgeDocument, ForgeKind};
 use crate::manifest::DocumentKind;
 use crate::mesh::deploy::{
     parse_deploy, BindingConfig, DeliveryMode, OrderingRequirement, ReceiptMode,
 };
+use crate::DocumentLabel;
 
 /// The surface's stability (`SCE_WIRE_CONTRACTS.md`), which the header of
 /// `schemas/sce-obligations.v1.schema.json` repeats.
@@ -125,6 +135,9 @@ pub const UNSTATED: &str = "FALSE";
 
 /// The node an obligation of the whole machine is of: the document's root.
 pub const ROOT_NODE: &str = "/scxml";
+
+/// The node an algorithm's exemption of an obligation of a call stands on.
+pub const SIGNATURE_NODE: &str = "/scxml/sce:signature";
 
 /// What an obligation that every initial state satisfies a candidate is
 /// named by, in place of an action of `Next`, whose names are capitalised.
@@ -201,6 +214,40 @@ pub struct Manifest {
     pub documents: Vec<Document>,
     pub obligations: Vec<Obligation>,
     pub underived: Vec<Underived>,
+    /// The exemption ledger (docs/adr/0169, D4), in the order the documents
+    /// are given and each document's exemptions in document order.
+    pub exemptions: Vec<ExemptionRecord>,
+}
+
+/// One exemption a document of the set writes (docs/adr/0169, D4).
+#[derive(Debug, Clone, Serialize)]
+pub struct ExemptionRecord {
+    pub document: String,
+    /// The element it stands on: [`ROOT_NODE`] for a machine's,
+    /// [`SIGNATURE_NODE`] for one of a call of an algorithm.
+    pub node: &'static str,
+    /// The kind of obligation it waives.
+    pub obligation: String,
+    pub reason: String,
+    /// The record or the open debt that answers it, where it names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answers: Option<String>,
+}
+
+impl ExemptionRecord {
+    fn of(
+        document: &str,
+        node: &'static str,
+        exemption: &crate::forge::exemption::Exemption,
+    ) -> Self {
+        Self {
+            document: document.to_string(),
+            node,
+            obligation: exemption.obligation.clone(),
+            reason: exemption.reason.clone(),
+            answers: exemption.answers.clone(),
+        }
+    }
 }
 
 /// The limits as the manifest records them: a key moves with each.
@@ -357,9 +404,9 @@ pub struct Underived {
 }
 
 /// The obligations of `documents` at `limits`, in the order the documents are
-/// given; or the parser's refusal of a document, a document with no model
-/// (`formal/no-translation`), or one that cannot be read
-/// (`formal/declaration`).
+/// given, with the exemptions each writes; or the parser's refusal of a
+/// document, a document with no model (`formal/no-translation`), or one that
+/// cannot be read (`formal/declaration`).
 pub fn derive(
     documents: &[PathBuf],
     limits: Limits<'_>,
@@ -395,6 +442,7 @@ pub fn derive(
                 why,
             })
             .collect(),
+        exemptions: Vec::new(),
     };
     for path in documents {
         let shown = path.to_string_lossy().into_owned();
@@ -426,6 +474,23 @@ pub fn derive(
         // refuses it with its own diagnostic.
         let kind = DocumentKind::of(&text).map_or("statechart", |kind| kind.name);
         if kind != "statechart" {
+            // An algorithm's exemptions stand in its signature, read by the
+            // parser that reads every algorithm.
+            if kind == ForgeKind::Algorithm.as_attr() {
+                let parsed = crate::forge::parser::parse_forge_with_imports(
+                    &text,
+                    DocumentLabel::for_input_path(&shown),
+                )?;
+                if let Some(ForgeDocument::Algorithm(algorithm)) =
+                    parsed.as_ref().map(|parsed| &parsed.document)
+                {
+                    manifest.exemptions.extend(
+                        algorithm.signature.exemptions.iter().map(|exemption| {
+                            ExemptionRecord::of(&shown, SIGNATURE_NODE, exemption)
+                        }),
+                    );
+                }
+            }
             manifest.documents.push(Document {
                 source_hash: source_hash(path, &shown, reading)?,
                 document: shown,
@@ -436,6 +501,12 @@ pub fn derive(
             continue;
         }
         let model = document_model::read_document(&shown, reading.with_features(limits.features))?;
+        manifest.exemptions.extend(
+            model
+                .exemptions
+                .iter()
+                .map(|exemption| ExemptionRecord::of(&shown, ROOT_NODE, exemption)),
+        );
         let written = document_model::write(
             &model,
             &shown,
@@ -1040,6 +1111,18 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
             underived.kind, underived.decision, underived.why
         ));
     }
+    for exemption in &manifest.exemptions {
+        let answers = exemption
+            .answers
+            .as_ref()
+            .map(|answers| format!(", answered by {answers}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "exempt: {} {}: {}, because {}{answers}",
+            exemption.document, exemption.node, exemption.obligation, exemption.reason
+        ));
+    }
+    lines.push(format!("{} exemption(s)", manifest.exemptions.len()));
     lines.push(format!(
         "{} obligation(s) of {} document(s)",
         manifest.obligations.len(),
@@ -1153,7 +1236,7 @@ mod tests {
             held.validate(&valid).is_ok(),
             "the control manifest must be valid, or a refusal below shows nothing"
         );
-        let cases: [Mutation; 7] = [
+        let cases: [Mutation; 9] = [
             ("a manifest without the generator stamp", |m| {
                 m.as_object_mut()
                     .expect("a manifest is an object")
@@ -1177,6 +1260,19 @@ mod tests {
                     .as_object_mut()
                     .expect("an obligation is an object")
                     .remove("statement");
+            }),
+            ("a manifest with no exemption ledger", |m| {
+                m.as_object_mut()
+                    .expect("a manifest is an object")
+                    .remove("exemptions");
+            }),
+            ("an exemption with no reason", |m| {
+                m["exemptions"] = serde_json::json!([{
+                    "document": "lamp.scxml",
+                    "node": "/scxml",
+                    "obligation": "cost",
+                    "reason": "",
+                }]);
             }),
         ];
         for (case, change) in cases {

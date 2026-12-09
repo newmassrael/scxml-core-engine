@@ -607,6 +607,13 @@
           },
           "type": "array"
         },
+        "exemptions": {
+          "description": "`<sce:exempt obligation reason>` inside `<sce:signature>` (docs/adr/0169, D4): the obligations of a call of the algorithm the document waives, each with its reason, in document order. A `cost` exemption waives the budget a call is held to ([`crate::forge::cost_term::check`]) where its cost passes it, and is refused where it does not.",
+          "items": {
+            "$ref": "#/definitions/Exemption"
+          },
+          "type": "array"
+        },
         "may_fail": {
           "description": "`<sce:return may-fail=\"true\">`: the algorithm's integer arithmetic can fail — an overflow, a division by zero, a signed `MIN / -1` — and its callers receive the failure (SCE_FORGE.md §3.4.1, the integer arithmetic contract). `false` for an algorithm whose every such operation is proven safe ([`crate::forge::int_ranges`]).",
           "type": "boolean"
@@ -2804,6 +2811,31 @@
       ],
       "type": "object"
     },
+    "Exemption": {
+      "description": "One `<sce:exempt>`: the obligation it waives, why, and what answers it.",
+      "properties": {
+        "answers": {
+          "description": "The record or the open debt that answers it, where it names one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "obligation": {
+          "description": "The kind of obligation it waives: `cost`, or a property a construct requires.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the obligation is waived, as written; never empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "obligation",
+        "reason"
+      ],
+      "type": "object"
+    },
     "ExploredMember": {
       "description": "One `<sce:member machine exploration>` of an exploration of a deployment (docs/adr/0214, D7): a machine of the product.",
       "properties": {
@@ -3223,6 +3255,13 @@
               "default": false,
               "description": "True iff the generated `executeEntryActions` body uses `this`.\n\nDrives the static/non-static decision in `tools/codegen/templates/entry_exit_actions.jinja2`. Each feature that emits a `this`-referencing expression into the body contributes to this predicate — adding a new feature means updating only this one spot rather than extending the template's conditional. Kept separate from `needs_nonstatic_method` (which gates lambda captures in parallel-region blocks) because the two sets of features overlap but are not identical — notably, mesh-rpc invokes synthesize a `reinterpret_cast<uintptr_t>(&engine)`-bearing block directly inside `executeEntryActions` but add no lambda captures, and scheduler state reached via `engine.scheduleEvent(...)` likewise touches `engine` (not `this`) but still leaks through the switch body.",
               "type": "boolean"
+            },
+            "exemptions": {
+              "description": "`<sce:exempt obligation reason>`, each a child of `<scxml>`: the obligations of the machine its document waives, each with its reason, in document order (docs/adr/0169, D4). A `cost` exemption waives the budget a macrostep is held to, the one its root declares or the default of a macrostep, where its cost passes it, and is refused where it does not; a deployment's budget of a reaction is the deployment's and holds.",
+              "items": {
+                "$ref": "#/definitions/Exemption"
+              },
+              "type": "array"
             },
             "external_ingress_events": {
               "description": "Derived external-ingress event set: the event descriptors that appear as `<transition event=\"...\">` triggers, with engine- reserved families excluded (`error.*`, `done.invoke*`, `done.state*`, the wildcard sentinels `*`/`.*`/`_*`, and the eventless empty token).\n\nThis is the contract a transport switchboard (e.g. a pub/sub key -> domain-event router) validates its injection targets against: an event raised via `Engine::raise_external_by_name` is accepted by this machine iff it matches a member per W3C SCXML 3.12.1 event-descriptor matching. Distinct from the kitchen-sink `events` set above, which also carries egress (`<send>`/`<raise>`) and engine-synthesized events. The reserved-family filter is SCE-owned (mirrors `crate::analyzer::add_system_events`) so downstream tooling validates against one published set instead of re-deriving the platform-event taxonomy. Populated in `crate::analyzer::compute_external_ingress_events`.",

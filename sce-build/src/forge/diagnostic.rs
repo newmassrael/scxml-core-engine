@@ -1430,6 +1430,14 @@ pub enum DiagnosticCode {
     //    D2 item 5): its cost term at the build's limits passes it. ────────
     #[serde(rename = "obligation/cost-over-budget")]
     ObligationCostOverBudget,
+    // ── An exemption gives its reason and waives a derived obligation
+    //    that may be waived (docs/adr/0169, D4). ───────────────────────
+    #[serde(rename = "obligation/exemption-without-reason")]
+    ObligationExemptionWithoutReason,
+    #[serde(rename = "obligation/exemption-matches-nothing")]
+    ObligationExemptionMatchesNothing,
+    #[serde(rename = "obligation/exemption-not-exemptible")]
+    ObligationExemptionNotExemptible,
     // ── A codec's statement of its encode's totality (SCE_FORGE.md §4.6,
     //    docs/adr/0065): the statement disagrees with the refusals the
     //    build finds. ───────────────────────────────────────────────────
@@ -5044,6 +5052,10 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         AlgorithmWhileUnbounded,
         // A call and a macrostep within its budget (docs/adr/0169, D2 item 5)
         ObligationCostOverBudget,
+        // An exemption, its reason and what it waives (docs/adr/0169, D4)
+        ObligationExemptionWithoutReason,
+        ObligationExemptionMatchesNothing,
+        ObligationExemptionNotExemptible,
         // A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065)
         CodecUndeclaredEncodeRefusal,
         CodecEncodeMayFailWithoutRefusal,
@@ -6309,6 +6321,10 @@ impl DiagnosticCode {
             AlgorithmParamUnbounded | AlgorithmWhileUnbounded => Some("ADR 0169 D2"),
             // ── A call and a macrostep within its budget (docs/adr/0169, D2) ──
             ObligationCostOverBudget => Some("ADR 0169 D2"),
+            // ── An exemption, its reason and what it waives (docs/adr/0169, D4) ──
+            ObligationExemptionWithoutReason
+            | ObligationExemptionMatchesNothing
+            | ObligationExemptionNotExemptible => Some("ADR 0169 D4"),
 
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ──
             CodecCapacityInvalid => Some("ADR 0077 §7"),
@@ -7223,6 +7239,9 @@ impl DiagnosticCode {
             | AlgorithmParamUnbounded
             | AlgorithmWhileUnbounded
             | ObligationCostOverBudget
+            | ObligationExemptionWithoutReason
+            | ObligationExemptionMatchesNothing
+            | ObligationExemptionNotExemptible
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -7949,6 +7968,9 @@ impl DiagnosticCode {
             AlgorithmParamUnbounded => "algorithm/param-unbounded",
             AlgorithmWhileUnbounded => "algorithm/while-unbounded",
             ObligationCostOverBudget => "obligation/cost-over-budget",
+            ObligationExemptionWithoutReason => "obligation/exemption-without-reason",
+            ObligationExemptionMatchesNothing => "obligation/exemption-matches-nothing",
+            ObligationExemptionNotExemptible => "obligation/exemption-not-exemptible",
             CodecUndeclaredEncodeRefusal => "codec/undeclared-encode-refusal",
             CodecEncodeMayFailWithoutRefusal => "codec/encode-may-fail-without-refusal",
             CodecCapacityInvalid => "codec/capacity-invalid",
@@ -12167,6 +12189,42 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![subject.clone(), what.clone()],
         },
+        ValidationError::ObligationExemptionWithoutReason { obligation } => DiagnosticPayload {
+            code: DiagnosticCode::ObligationExemptionWithoutReason,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            // The reason is the author's to write.
+            fix: None,
+            key_fragments: vec![obligation.clone()],
+        },
+        ValidationError::ObligationExemptionMatchesNothing {
+            subject,
+            obligation,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ObligationExemptionMatchesNothing,
+            stage: Stage::Validation,
+            expected: None,
+            // The kind of obligation the exemption names.
+            actual: Some(obligation.clone()),
+            // Removing it, or a document that fails the obligation it names:
+            // the record cannot tell which is meant.
+            fix: None,
+            key_fragments: vec![subject.clone(), obligation.clone()],
+        },
+        ValidationError::ObligationExemptionNotExemptible { obligation, .. } => {
+            DiagnosticPayload {
+                code: DiagnosticCode::ObligationExemptionNotExemptible,
+                stage: Stage::Validation,
+                expected: None,
+                // The kind of obligation the exemption names.
+                actual: Some(obligation.clone()),
+                // The obligation is discharged, never waived.
+                fix: None,
+                key_fragments: vec![obligation.clone()],
+            }
+        }
         ValidationError::CodecVariantArmUnreachable {
             codec,
             tag_field,
@@ -22481,6 +22539,35 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:86867e59183ab303","code":"obligation/cost-over-budget","stage":"generate","spec":"ADR 0169 D2","message":"machine 'macrostep_xor': the cost of a macrostep is at most `92` ticks, 92 in all, past the reaction budget its deployment declares, 10 — make the work a macrostep does smaller, or raise the deployment's reaction_budget_ticks (docs/adr/0169, D2)","actual":"92"}"#,
             ),
+            // ── An exemption, its reason and what it waives (docs/adr/0169, D4) ─
+            (
+                "forge/obligation-exemption-without-reason",
+                ValidationError::ObligationExemptionWithoutReason {
+                    obligation: "cost".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:22965cdfd618609a","code":"obligation/exemption-without-reason","stage":"validation","spec":"ADR 0169 D4","message":"<sce:exempt obligation=\"cost\">: an exemption states why the obligation is waived, and this one states no reason — write reason=\"...\", and answers=\"...\" where a record or an open debt answers it (docs/adr/0169, D4)"}"#,
+            ),
+            (
+                "forge/obligation-exemption-matches-nothing",
+                ValidationError::ObligationExemptionMatchesNothing {
+                    subject: "algorithm 'sum'".into(),
+                    obligation: "cost".into(),
+                    why: "the cost of a call is at most 7008 ticks at this build's limits, within the budget it declares, 8192".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:5e778dcc3a8df671","code":"obligation/exemption-matches-nothing","stage":"validation","spec":"ADR 0169 D4","message":"algorithm 'sum': the exemption of `cost` waives no obligation the generator derives — the cost of a call is at most 7008 ticks at this build's limits, within the budget it declares, 8192; remove it, so that an exemption cannot outlive its cause (docs/adr/0169, D4)","actual":"cost"}"#,
+            ),
+            (
+                "forge/obligation-exemption-not-exemptible",
+                ValidationError::ObligationExemptionNotExemptible {
+                    obligation: "bounded".into(),
+                    what: "a bound".into(),
+                    decision: "ADR 0169 D2.4".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:1b61fbd78e6a56bc","code":"obligation/exemption-not-exemptible","stage":"validation","spec":"ADR 0169 D4","message":"<sce:exempt obligation=\"bounded\">: a bound (ADR 0169 D2.4) is never exempted, since the generated code relies on it — only a cost budget (`cost`) and a property a construct requires (docs/adr/0169, D3) may be (docs/adr/0169, D4)","actual":"bounded"}"#,
+            ),
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ─
             (
                 "forge/codec-undeclared-encode-refusal",
@@ -26916,6 +27003,9 @@ mod tests {
             | AlgorithmParamUnbounded
             | AlgorithmWhileUnbounded
             | ObligationCostOverBudget
+            | ObligationExemptionWithoutReason
+            | ObligationExemptionMatchesNothing
+            | ObligationExemptionNotExemptible
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -28294,6 +28384,9 @@ mod tests {
                 | AlgorithmParamUnbounded
                 | AlgorithmWhileUnbounded
                 | ObligationCostOverBudget
+                | ObligationExemptionWithoutReason
+                | ObligationExemptionMatchesNothing
+                | ObligationExemptionNotExemptible
                 | CodecUndeclaredEncodeRefusal
                 | CodecEncodeMayFailWithoutRefusal
                 | CodecCapacityInvalid
@@ -28826,9 +28919,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            723,
+            726,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 723 distinct variants to match the DiagnosticCode \
+             expected 726 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -29569,6 +29662,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | AlgorithmParamUnbounded
             | AlgorithmWhileUnbounded
             | ObligationCostOverBudget
+            | ObligationExemptionWithoutReason
+            | ObligationExemptionMatchesNothing
+            | ObligationExemptionNotExemptible
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid

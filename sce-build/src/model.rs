@@ -5693,6 +5693,15 @@ pub struct SCXMLModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<crate::forge::budget::DeclaredBudget>,
 
+    /// `<sce:exempt obligation reason>`, each a child of `<scxml>`: the
+    /// obligations of the machine its document waives, each with its reason,
+    /// in document order (docs/adr/0169, D4). A `cost` exemption waives the
+    /// budget a macrostep is held to, the one its root declares or the default
+    /// of a macrostep, where its cost passes it, and is refused where it does
+    /// not; a deployment's budget of a reaction is the deployment's and holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exemptions: Vec<crate::forge::exemption::Exemption>,
+
     /// The budget of a reaction the deployment this model is generated for
     /// declares (`reaction_budget_ticks`), which a macrostep of the machine
     /// must hold beside its own (docs/adr/0169, D2 item 5). Set by
