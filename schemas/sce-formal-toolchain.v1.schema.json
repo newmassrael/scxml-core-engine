@@ -3,13 +3,14 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-toolchain.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal toolchain (wire schema v1)",
-  "description": "The tools the formal judges run (TLC, Verus, Apalache, Storm, TLAPS, Kani and CBMC), the Java runtime TLC and Apalache run on, and the inputs of TLAPS's build (opam, the opam repository at one commit, the back ends Isabelle, Z3 and LS4, and the TLA+ Community Modules its standard library ships), each with its release, where it is fetched from and the sha256 of what is fetched (docs/adr/0146, D3; TLAPS by the commit of its source, docs/adr/0179). Kept in sce-build/src/formal/toolchain.json, compiled into sce-codegen and printed by `sce-codegen formal toolchain`, so a consumer's cache key or installer reads the pins of the revision it builds. Authoritative reader is sce-build/src/formal/toolchain.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "The tools the formal judges run (TLC, Verus, Apalache, Storm, TLAPS, Kani and CBMC), the Java runtime TLC and Apalache run on, the Ant TLC is built by, and the inputs of TLAPS's build (opam, the opam repository at one commit, the back ends Isabelle, Z3 and LS4, and the TLA+ Community Modules its standard library ships), each with its release, where it is fetched from and the sha256 of what is fetched (docs/adr/0146, D3; TLC and TLAPS by the commit of their source, docs/adr/0179). Kept in sce-build/src/formal/toolchain.json, compiled into sce-codegen and printed by `sce-codegen formal toolchain`, so a consumer's cache key or installer reads the pins of the revision it builds. Authoritative reader is sce-build/src/formal/toolchain.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "tlc",
     "verus",
     "apalache",
     "java",
+    "ant",
     "storm",
     "tlaps",
     "opam",
@@ -29,6 +30,12 @@
           "$ref": "#/definitions/pin"
         }
       ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      },
       "not": {
         "anyOf": [
           {
@@ -47,7 +54,8 @@
             ]
           }
         ]
-      }
+      },
+      "description": "TLC, the model checker of levels 2, 4 and 5 (docs/adr/0115), pinned by its source: version is the full hash of one commit of tlaplus/tlaplus, url GitHub's archive of that commit and sha256 its digest. The installer holds the archive to the commit it records as well as to its digest and builds tla2tools.jar by the source tree's own build (customBuild.xml), run by the pinned ant on the pinned java, in a home of its own; it records the digest of the jar it built beside it, by which the judge admits the jar. TLA+ publishes no release of its 1.8 line whose bytes stay."
     },
     "verus": {
       "allOf": [
@@ -131,7 +139,34 @@
           }
         ]
       },
-      "description": "The Java runtime TLC and Apalache run on, pinned with them (docs/adr/0146, D3): Eclipse Temurin's JRE for Linux on x64, the release's .tar.gz, which unpacks as jdk-<version>-jre/. The judge runs its bin/java, never one a search path finds."
+      "description": "The Java runtime TLC and Apalache run on, pinned with them (docs/adr/0146, D3): Eclipse Temurin's JDK for Linux on x64, the release's .tar.gz, which unpacks as jdk-<version>/. The judge runs its bin/java, never one a search path finds, and TLC's build compiles by its javac."
+    },
+    "ant": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/pin"
+        }
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "toolchain"
+            ]
+          },
+          {
+            "required": [
+              "output"
+            ]
+          },
+          {
+            "required": [
+              "commit"
+            ]
+          }
+        ]
+      },
+      "description": "Apache Ant, which runs the build of TLC's source: the release's binary distribution, which unpacks as apache-ant-<version>/. It is an input of that build alone; the judge never runs it."
     },
     "storm": {
       "allOf": [
@@ -175,7 +210,7 @@
           "toolchain"
         ]
       },
-      "description": "TLAPS, the TLA+ proof system (docs/adr/0146, D3), pinned by its source (docs/adr/0179): commit is the full hash of one commit of tlaplus/tlapm, url GitHub's archive of that commit and sha256 its digest; the installer holds the archive to the commit it records as well as to its digest, and builds it by tlapm's own release build from the inputs pinned beside it (opam, opam_repository, isabelle, z3, ls4, community_modules, and tlc as its SANY). The judge runs its bin/tlaps, and reads what it proved by the one reader of the form its output names (docs/adr/0179, D5)."
+      "description": "TLAPS, the TLA+ proof system (docs/adr/0146, D3), pinned by its source (docs/adr/0179): commit is the full hash of one commit of tlaplus/tlapm, url GitHub's archive of that commit and sha256 its digest; the installer holds the archive to the commit it records as well as to its digest, and builds it by tlapm's own release build from the inputs pinned beside it (opam, opam_repository, isabelle, z3, ls4, community_modules, and tlc with the ant and java it is built by, as its SANY). The judge runs its bin/tlaps, and reads what it proved by the one reader of the form its output names (docs/adr/0179, D5)."
     },
     "opam": {
       "allOf": [

@@ -20,6 +20,8 @@
 //!
 //! The Java runtime TLC and Apalache run on is pinned with them: a tool pinned by
 //! its digest that runs on whatever virtual machine a machine has is not pinned.
+//! It is a JDK, since TLC is built from its source ([`TlcBuild`]), by the
+//! pinned Ant on that JDK.
 //!
 //! Storm, the probabilistic checker of the level of quantity (docs/adr/0119,
 //! D3), is published as a Debian package and no static build: the package holds
@@ -56,10 +58,16 @@ pub const TOOLCHAIN_SCHEMA_STATUS: &str = "pre-release";
 /// The pins, as the file spells them.
 pub const TOOLCHAIN_JSON: &str = include_str!("toolchain.json");
 
-/// TLC, the model checker of levels 2, 4 and 5. A stable release: `v1.8.0` is a
-/// rolling pre-release whose asset is replaced (its digest moved between
-/// 2026-10-17 and 2026-11-19), so a machine that fetched it later got another
-/// program under the same name.
+/// TLC, the model checker of levels 2, 4 and 5, pinned by its source: `version`
+/// is the full hash of one commit of tlaplus/tlaplus, and `url` and `sha256`
+/// GitHub's archive of that commit and its digest. The installer holds the
+/// archive to that commit as well as to its digest and builds the jar by the
+/// source tree's own build ([`TlcBuild`]). A release is not what is pinned:
+/// TLA+ publishes none of its 1.8 line whose bytes stay. The asset of the
+/// rolling release `v1.8.0` is replaced in place (its digest moved between
+/// 2026-10-17 and 2026-11-19, and again on 2026-12-06), so a machine that
+/// fetched it later got another program under the same name, and Maven Central
+/// holds no 1.8 release, only snapshots it removes.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TlcPin {
@@ -91,16 +99,74 @@ pub struct ApalachePin {
 }
 
 /// The Java runtime TLC and Apalache run on: the archive of Eclipse Temurin's
-/// runtime for Linux on x64, which unpacks as `jdk-<version>-jre/`. Apalache
-/// 0.63.0 is built for Java 21 (class file 65): on 2026-11-27 a build machine
-/// whose `java` was 17 answered `UnsupportedClassVersionError` to every
-/// inductive run, a run that judged nothing.
+/// JDK for Linux on x64, which unpacks as `jdk-<version>/`, and whose `javac`
+/// TLC is built by. Apalache 0.63.0 is built for Java 21 (class file 65): on
+/// 2026-11-27 a build machine whose `java` was 17 answered
+/// `UnsupportedClassVersionError` to every inductive run, a run that judged
+/// nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct JavaPin {
     pub version: String,
     pub url: String,
     pub sha256: String,
+}
+
+/// Apache Ant, which runs the build of TLC's source (its `customBuild.xml`):
+/// the archive of the release's binary distribution, which unpacks as
+/// `apache-ant-<version>/`. It is an input of that build alone; the judge
+/// never runs it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AntPin {
+    pub version: String,
+    pub url: String,
+    pub sha256: String,
+}
+
+/// Everything the build of TLC reads: the source of the commit `tlc` names,
+/// built by the Ant `ant` names on the JDK `java` names. The source tree
+/// holds the libraries it compiles against, so nothing else is fetched.
+#[derive(Debug, Clone, Copy)]
+pub struct TlcBuild<'a> {
+    pub tlc: &'a TlcPin,
+    pub ant: &'a AntPin,
+    pub java: &'a JavaPin,
+}
+
+impl TlcBuild<'_> {
+    /// Each pin the build reads, by its name in the pins and as the
+    /// installer reads it; `tool` names the tool a refusal is of.
+    fn pin_lines(&self, tool: &str) -> Result<Vec<(&'static str, String)>, FormalError> {
+        Ok(vec![
+            ("tlc", pin_line(tool, self.tlc)?),
+            ("ant", pin_line(tool, self.ant)?),
+            ("java", pin_line(tool, self.java)?),
+        ])
+    }
+
+    /// The pins the build reads, a line of each.
+    fn record(&self) -> String {
+        format!(
+            "tlc {} {} {}\nant {} {} {}\njava {} {} {}\n",
+            self.tlc.version,
+            self.tlc.url,
+            self.tlc.sha256,
+            self.ant.version,
+            self.ant.url,
+            self.ant.sha256,
+            self.java.version,
+            self.java.url,
+            self.java.sha256
+        )
+    }
+
+    /// The lowercase hex sha256 of every pin the build reads. A jar built
+    /// twice is not the same bytes, so what TLC decided is keyed by what its
+    /// jar was built from: this digest moves with any of them.
+    pub fn digest(&self) -> String {
+        hex(&Sha256::digest(self.record().as_bytes()))
+    }
 }
 
 /// Storm, the probabilistic model checker of the level of quantity
@@ -124,7 +190,7 @@ pub struct StormPin {
 /// pin is as reproducible as a release's. A release is not what is pinned: the
 /// last stable one, 1.5.0, cannot parse the standard module `Apalache` every
 /// model here extends through `Values.tla`, and the `1.6.0-pre` after it is a
-/// rolling pre-release whose asset is replaced, as TLC's `v1.8.0` is.
+/// rolling pre-release whose asset is replaced, as TLC's rolling `v1.8.0` is.
 /// `version` names the line the commit is of and the commit's first twelve hex
 /// digits, so the place the build is kept at is the commit's.
 ///
@@ -181,9 +247,10 @@ const TLAPS_INPUTS: [&str; 6] = [
 /// source"): the source of the commit `tlaps` names; `opam`, which installs the
 /// packages of `switch` from `opam_repository`; and the back ends tlapm's
 /// makefiles fetch, given to them from their pins: Isabelle, Z3, LS4, and SANY,
-/// which is the pinned TLC's jar, since what tlapm's build asks for is a rolling
-/// asset no digest pins; and the TLA+ Community Modules its standard library
-/// ships, a dated release given for the latest one the build asks for.
+/// which is the jar built from the pinned TLC's source by TLC's own build
+/// (`sany`), since what tlapm's build asks for is a rolling asset no digest
+/// pins; and the TLA+ Community Modules its standard library ships, a dated
+/// release given for the latest one the build asks for.
 #[derive(Debug, Clone, Copy)]
 pub struct TlapsBuild<'a> {
     pub tlaps: &'a TlapsPin,
@@ -193,7 +260,7 @@ pub struct TlapsBuild<'a> {
     pub z3: &'a TlapsInputPin,
     pub ls4: &'a TlapsInputPin,
     pub community_modules: &'a TlapsInputPin,
-    pub sany: &'a TlcPin,
+    pub sany: TlcBuild<'a>,
     pub switch: &'a str,
 }
 
@@ -229,10 +296,7 @@ impl<'a> TlapsBuild<'a> {
                 pin.version, pin.url, pin.sha256
             ));
         }
-        text.push_str(&format!(
-            "tlc {} {} {}\n",
-            self.sany.version, self.sany.url, self.sany.sha256
-        ));
+        text.push_str(&self.sany.record());
         text.push_str(self.switch);
         hex(&Sha256::digest(text.as_bytes()))
     }
@@ -303,6 +367,7 @@ pub struct Toolchain {
     pub verus: VerusPin,
     pub apalache: ApalachePin,
     pub java: JavaPin,
+    pub ant: AntPin,
     pub storm: StormPin,
     pub tlaps: TlapsPin,
     pub opam: TlapsInputPin,
@@ -316,6 +381,15 @@ pub struct Toolchain {
 }
 
 impl Toolchain {
+    /// What the pinned TLC is built from.
+    pub fn tlc_build(&self) -> TlcBuild<'_> {
+        TlcBuild {
+            tlc: &self.tlc,
+            ant: &self.ant,
+            java: &self.java,
+        }
+    }
+
     /// What the pinned TLAPS is built from.
     pub fn tlaps_build(&self) -> TlapsBuild<'_> {
         TlapsBuild {
@@ -326,7 +400,7 @@ impl Toolchain {
             z3: &self.z3,
             ls4: &self.ls4,
             community_modules: &self.community_modules,
-            sany: &self.tlc,
+            sany: self.tlc_build(),
             switch: TLAPM_SWITCH,
         }
     }
@@ -357,16 +431,34 @@ fn home() -> Result<PathBuf, FormalError> {
         })
 }
 
-/// Where the pinned TLC is kept: `~/.cache/sce-formal/tla2tools-<version>.jar`,
-/// or the file `TLA2TOOLS` names. Either is admitted by the pin's digest.
+/// The name of the jar under the place the pinned TLC is built into.
+const TLC_JAR: &str = "tla2tools.jar";
+
+/// Where the pinned TLC is built into: `~/.local/tlc/<commit>`, the place
+/// `bx.toml` declares for a build machine. It holds the jar, the record of the
+/// digest its build gave it (`tla2tools.jar.sha256`), and `bin/tla2tools`,
+/// which answers `--version` with the commit while the jar is that one.
+pub fn tlc_home(pin: &TlcPin) -> Result<PathBuf, FormalError> {
+    Ok(home()?.join(".local").join("tlc").join(&pin.version))
+}
+
+/// Where the jar of the pinned TLC is: under [`tlc_home`], or the file
+/// `TLA2TOOLS` names. Either is admitted by the digest its build recorded
+/// beside it.
 pub fn tlc_place(pin: &TlcPin) -> Result<PathBuf, FormalError> {
     if let Some(named) = std::env::var_os("TLA2TOOLS").filter(|named| !named.is_empty()) {
         return Ok(PathBuf::from(named));
     }
-    Ok(home()?
-        .join(".cache")
-        .join("sce-formal")
-        .join(format!("tla2tools-{}.jar", pin.version)))
+    Ok(tlc_home(pin)?.join(TLC_JAR))
+}
+
+/// The record of the digest the build of the jar at `jar` gave it: the file
+/// beside it named as the jar with `.sha256` after, in the form `sha256sum`
+/// writes.
+fn tlc_record(jar: &Path) -> PathBuf {
+    let mut name = jar.as_os_str().to_owned();
+    name.push(".sha256");
+    PathBuf::from(name)
 }
 
 /// Where the pinned Verus is unpacked: `~/.local/verus/<version>`, the place
@@ -387,9 +479,10 @@ pub fn apalache_place(pin: &ApalachePin) -> Result<PathBuf, FormalError> {
     Ok(home()?.join(".local").join("apalache").join(&pin.version))
 }
 
-/// Where the pinned Java runtime is unpacked: `~/.local/jre/<version>`.
+/// Where the pinned JDK is unpacked: `~/.local/jdk/<version>`, the place
+/// `bx.toml` declares for a build machine.
 pub fn java_place(pin: &JavaPin) -> Result<PathBuf, FormalError> {
-    Ok(home()?.join(".local").join("jre").join(&pin.version))
+    Ok(home()?.join(".local").join("jdk").join(&pin.version))
 }
 
 /// Where the pinned Storm is unpacked: `~/.local/storm/<version>`, the place
@@ -472,7 +565,7 @@ pub fn sha256_of(path: &Path) -> std::io::Result<String> {
     Ok(hex(&hasher.finalize()))
 }
 
-/// The pinned TLC, found and admitted by its digest.
+/// The pinned TLC, found and admitted by the digest its build recorded.
 pub fn admitted_tlc(pin: &TlcPin) -> Result<PathBuf, FormalError> {
     let jar = tlc_place(pin)?;
     if !jar.is_file() {
@@ -481,23 +574,40 @@ pub fn admitted_tlc(pin: &TlcPin) -> Result<PathBuf, FormalError> {
             format!("no TLC at {}: sce-codegen formal install", jar.display()),
         ));
     }
-    admit_tlc(pin, &jar)?;
+    admit_tlc(&jar)?;
     Ok(jar)
 }
 
-/// Refuse the TLC at `jar` unless its bytes are the ones `pin` names: a jar is
-/// run as it is found, with nothing unpacked from it, so it is admitted by its
-/// digest each time it is found.
-fn admit_tlc(pin: &TlcPin, jar: &Path) -> Result<(), FormalError> {
+/// Refuse the TLC at `jar` unless its bytes are the ones its build recorded
+/// beside it ([`tlc_record`]): a jar is run as it is found, with nothing
+/// unpacked from it, so it is admitted by its digest each time it is found.
+/// What was admitted by the pin's digest is the source it was built from, by
+/// `formal install`; a jar built twice is not the same bytes, so no pin can
+/// name the jar's.
+fn admit_tlc(jar: &Path) -> Result<(), FormalError> {
+    let record = tlc_record(jar);
+    let recorded = std::fs::read_to_string(&record).map_err(|e| {
+        unavailable(
+            "TLC",
+            format!(
+                "no record of the digest the build of {} gave it at {}: {e}; remove {} and run \
+                 sce-codegen formal install",
+                jar.display(),
+                record.display(),
+                jar.display()
+            ),
+        )
+    })?;
+    let recorded = recorded.split_whitespace().next().unwrap_or_default();
     let actual = sha256_of(jar)
         .map_err(|e| unavailable("TLC", format!("cannot read {}: {e}", jar.display())))?;
-    if actual != pin.sha256 {
+    if actual != recorded {
         return Err(unavailable(
             "TLC",
             format!(
-                "{} is not the TLC this judge pins (sha256 {actual}, pinned {})",
+                "{} is not the jar its build recorded (sha256 {actual}, recorded {recorded} in {})",
                 jar.display(),
-                pin.sha256
+                record.display()
             ),
         ));
     }
@@ -778,14 +888,29 @@ fn run_installer_with(
     Ok(())
 }
 
-/// Fetch the pinned TLC into `place` (`tlc_place`), unless the one pinned is
-/// there.
-pub fn install_tlc(pin: &TlcPin, place: &Path) -> Result<Installed, FormalError> {
-    if place.is_file() {
-        admit_tlc(pin, place)?;
+/// Build the pinned TLC into `place` (`tlc_home`), unless it is there: the
+/// source of the commit its pin names, admitted by its digest and held to that
+/// commit, built by the source tree's own build with the Ant and the JDK of
+/// `build`, each admitted by its digest, in a home of its own. The place
+/// holds the jar, the record of its digest, and `bin/tla2tools`. A jar there
+/// that is not the one its build recorded is refused, never taken as present.
+pub fn install_tlc(build: &TlcBuild<'_>, place: &Path) -> Result<Installed, FormalError> {
+    if !is_commit(&build.tlc.version) {
+        return Err(unavailable(
+            "TLC",
+            format!(
+                "its pin names no commit of 40 lowercase hex digits as its version ({:?}): TLC \
+                 is built from the source of one commit of tlaplus/tlaplus, and its pin names \
+                 that commit's full hash",
+                build.tlc.version
+            ),
+        ));
+    }
+    if place.join("bin").join("tla2tools").is_file() {
+        admit_tlc(&place.join(TLC_JAR))?;
         return Ok(Installed::Present(place.to_path_buf()));
     }
-    run_installer("TLC", "tlc", pin, place)?;
+    run_installer_with("TLC", "tlc", &build.pin_lines("TLC")?, &[], place)?;
     Ok(Installed::Fetched(place.to_path_buf()))
 }
 
@@ -800,9 +925,8 @@ pub fn install_verus(pin: &VerusPin, place: &Path) -> Result<Installed, FormalEr
     Ok(Installed::Fetched(place.to_path_buf()))
 }
 
-/// Fetch the pinned Java runtime into `place` (`java_place`), unless it is
-/// there: the archive, admitted by its digest, whose `jdk-<version>-jre/` is
-/// the runtime.
+/// Fetch the pinned JDK into `place` (`java_place`), unless it is there: the
+/// archive, admitted by its digest, whose `jdk-<version>/` is the JDK.
 pub fn install_java(pin: &JavaPin, place: &Path) -> Result<Installed, FormalError> {
     if java_program(place).is_file() {
         return Ok(Installed::Present(place.to_path_buf()));
@@ -881,7 +1005,7 @@ pub fn install_tlaps(build: &TlapsBuild<'_>, place: &Path) -> Result<Installed, 
     for (key, pin) in build.inputs() {
         pins.push((key, pin_line("TLAPS", pin)?));
     }
-    pins.push(("tlc", pin_line("TLAPS", build.sany)?));
+    pins.extend(build.sany.pin_lines("TLAPS")?);
     run_installer_with(
         "TLAPS",
         "tlaps",
@@ -976,6 +1100,7 @@ mod tests {
             ("verus", &pins.verus.sha256, &pins.verus.url),
             ("apalache", &pins.apalache.sha256, &pins.apalache.url),
             ("java", &pins.java.sha256, &pins.java.url),
+            ("ant", &pins.ant.sha256, &pins.ant.url),
             ("storm", &pins.storm.sha256, &pins.storm.url),
             ("tlaps", &pins.tlaps.sha256, &pins.tlaps.url),
             ("opam", &pins.opam.sha256, &pins.opam.url),
@@ -1005,8 +1130,31 @@ mod tests {
             assert!(url.starts_with("https://"), "{tool}: fetched over https");
         }
         assert!(
-            pins.tlc.url.contains(&format!("/v{}/", pins.tlc.version)),
-            "the TLC fetched is the release the pin names"
+            is_commit(&pins.tlc.version),
+            "TLC is pinned by the full hash of one commit of tlaplus/tlaplus: {}",
+            pins.tlc.version
+        );
+        assert_eq!(
+            pins.tlc.url,
+            format!(
+                "https://github.com/tlaplus/tlaplus/archive/{}.tar.gz",
+                pins.tlc.version
+            ),
+            "the TLC fetched is GitHub's archive of the commit the pin names, which records \
+             that commit"
+        );
+        assert_eq!(
+            pins.ant.url,
+            format!(
+                "https://archive.apache.org/dist/ant/binaries/apache-ant-{}-bin.tar.gz",
+                pins.ant.version
+            ),
+            "the Ant fetched is the binary distribution of the release the pin names, which the \
+             installer unpacks as apache-ant-<version>/"
+        );
+        assert!(
+            INSTALLER.contains("\"$tool\" == tlc"),
+            "the installer refuses a pin of TLC that names no commit"
         );
         assert!(
             pins.verus.url.contains(&pins.verus.version),
@@ -1159,15 +1307,15 @@ mod tests {
         );
         assert!(
             pins.java.url.ends_with(&format!(
-                "-jre_x64_linux_hotspot_{}.tar.gz",
+                "-jdk_x64_linux_hotspot_{}.tar.gz",
                 release.replace('+', "_")
             )),
-            "the runtime fetched is the JRE for Linux on x64: {}",
+            "the runtime fetched is the JDK for Linux on x64, whose javac TLC is built by: {}",
             pins.java.url
         );
         assert_eq!(
-            java_program(Path::new("/opt/jre")),
-            Path::new("/opt/jre/bin/java")
+            java_program(Path::new("/opt/jdk")),
+            Path::new("/opt/jdk/bin/java")
         );
     }
 
@@ -1220,7 +1368,7 @@ mod tests {
         /// One input of the build, by the name a failure gives it, and how
         /// the test moves it.
         type Moved = (&'static str, fn(&mut Toolchain));
-        let edits: [Moved; 9] = [
+        let edits: [Moved; 11] = [
             ("the source's commit", |t| t.tlaps.commit = "f".repeat(40)),
             ("the source's digest", |t| t.tlaps.sha256 = "f".repeat(64)),
             ("opam", |t| t.opam.sha256 = "f".repeat(64)),
@@ -1233,7 +1381,13 @@ mod tests {
             ("the Community Modules", |t| {
                 t.community_modules.sha256 = "f".repeat(64)
             }),
-            ("SANY, the pinned TLC", |t| t.tlc.sha256 = "f".repeat(64)),
+            ("SANY, the pinned TLC's source", |t| {
+                t.tlc.sha256 = "f".repeat(64)
+            }),
+            ("the Ant SANY is built by", |t| {
+                t.ant.sha256 = "f".repeat(64)
+            }),
+            ("the JDK SANY is built on", |t| t.java.url.push('x')),
         ];
         for (input, edit) in edits {
             let mut moved = pins.clone();
@@ -1261,9 +1415,9 @@ mod tests {
         let tools = pins.as_object().expect("the pins are an object of tools");
         assert_eq!(
             tools.len(),
-            14,
-            "TLC, Verus, Apalache, Java, Storm, TLAPS and the six inputs of its build, Kani \
-             and CBMC"
+            15,
+            "TLC, Verus, Apalache, Java, the Ant TLC is built by, Storm, TLAPS and the six \
+             inputs of its build, Kani and CBMC"
         );
         for (key, pin) in tools {
             let fields = pin.as_object().expect("a pin is an object");
@@ -1307,7 +1461,9 @@ mod tests {
             "kani_wrapper \"$toolchain\" standalone >\"$built/bin/kani\"",
             "kani_wrapper \"$toolchain\" cargo >\"$built/bin/cargo-kani\"",
             "ln -s \"$HOME/.local/rust/$toolchain\" \"$built/toolchain\"",
-            "built=\"$unpacked/jdk-$version-jre\"",
+            "built=\"$unpacked/jdk-$version\"",
+            "tla2tools_wrapper >\"$built/bin/tla2tools\"",
+            "(cd \"$built\" && sha256sum tla2tools.jar >tla2tools.jar.sha256)",
             "mkdir -p \"$built/modules\"",
         ] {
             assert!(
@@ -1316,6 +1472,7 @@ mod tests {
             );
         }
         for answer in [
+            "echo \"tla2tools $version\"",
             "echo \"verus $version\"",
             "echo \"apalache $version\"",
             "echo \"storm $version\"",
@@ -1326,6 +1483,20 @@ mod tests {
             assert!(
                 INSTALLER.contains(answer),
                 "a wrapper answers --version with no runtime, as bx.toml's check asks: {answer}"
+            );
+        }
+        for line in [
+            "build_tla2tools \"$fetched\" \"$built/tla2tools.jar\"",
+            "build_tla2tools \"$inputs/tla2tools-source.tar.gz\" \"$inputs/tla2tools.jar\"",
+            "sh \"$ant/bin/ant\" --noconfig -noinput -nouserlib -noclasspath -q",
+            "-f customBuild.xml compile compile-test dist",
+            "sha256sum --check --status tla2tools.jar.sha256",
+        ] {
+            assert!(
+                INSTALLER.contains(line),
+                "TLC is built from its source by its own build, with the pinned Ant and JDK, \
+                 for TLC and for TLAPS's SANY, and answers its commit while its jar is the \
+                 one built: {line}"
             );
         }
         assert!(INSTALLER.contains("VERUS_USE_RUSTUP=0"));
@@ -1356,50 +1527,232 @@ mod tests {
         format!("file://{}", path.display())
     }
 
+    /// What the JDK of a fake TLC build lists of a jar it built, in the form
+    /// `printf` reads: the classes of TLC and SANY.
+    #[cfg(target_os = "linux")]
+    const LISTING: &str = "tlc2/TLC.class\\ntla2sany/SANY.class\\n";
+
+    /// An Ant shaped as the installer runs it on TLC's source: it is asked for
+    /// the targets compile, compile-test and dist of `customBuild.xml`, with no
+    /// configuration, no user's library and no class path of the environment's,
+    /// on a JDK whose `javac` is there, and writes `dist/tla2tools.jar`, which
+    /// names the home it was built in.
+    #[cfg(target_os = "linux")]
+    const ANT: &str = r#"#!/bin/sh
+[ "$*" = "--noconfig -noinput -nouserlib -noclasspath -q -f customBuild.xml compile compile-test dist" ] || {
+    echo "ant was asked: $*" >&2
+    exit 3
+}
+[ -f customBuild.xml ] || exit 4
+[ -x "$JAVA_HOME/bin/javac" ] || exit 5
+mkdir -p dist
+printf 'tla2tools built in %s\n' "$HOME" >dist/tla2tools.jar
+"#;
+
+    /// A gzipped archive `dir/<name>.tar.gz` that unpacks as `root/`, holding
+    /// `programs`, each its path under `root` and its text, made a program.
+    #[cfg(target_os = "linux")]
+    fn tarball(dir: &Path, name: &str, root: &str, programs: &[(&str, &str)]) -> PathBuf {
+        let released = dir.join(format!("{name}-released"));
+        for (path, text) in programs {
+            let file = released.join(root).join(path);
+            std::fs::create_dir_all(file.parent().expect("a directory")).expect("made");
+            std::fs::write(&file, text).expect("written");
+            executable(&file);
+        }
+        let archive = dir.join(format!("{name}.tar.gz"));
+        let packed = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&released)
+            .arg(root)
+            .status()
+            .expect("tar runs");
+        assert!(packed.success(), "the archive is made");
+        archive
+    }
+
+    /// Everything a build of TLC reads, as pins of files and their digests.
+    #[cfg(target_os = "linux")]
+    struct TlcSources {
+        tlc: TlcPin,
+        ant: AntPin,
+        java: JavaPin,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl TlcSources {
+        fn build(&self) -> TlcBuild<'_> {
+            TlcBuild {
+                tlc: &self.tlc,
+                ant: &self.ant,
+                java: &self.java,
+            }
+        }
+    }
+
+    /// Everything a build of TLC reads, made under `dir`: a source of TLA+'s
+    /// tools archived as GitHub archives a commit, the Ant of [`ANT`], and a
+    /// JDK whose `jar` lists `listing` of any jar.
+    #[cfg(target_os = "linux")]
+    fn tlc_sources(dir: &Path, listing: &str) -> TlcSources {
+        let (source, commit) = source_archive(
+            dir,
+            "tlaplus",
+            &[(
+                "tlatools/org.lamport.tlatools/customBuild.xml",
+                "<project/>\n",
+            )],
+        );
+        let ant = tarball(dir, "ant", "apache-ant-0", &[("bin/ant", ANT)]);
+        let jar = format!("#!/bin/sh\n[ \"$1\" = tf ] || exit 3\nprintf '{listing}'\n");
+        let jdk = tarball(
+            dir,
+            "jdk",
+            "jdk-0",
+            &[
+                ("bin/java", "#!/bin/sh\n"),
+                ("bin/javac", "#!/bin/sh\n"),
+                ("bin/jar", &jar),
+            ],
+        );
+        TlcSources {
+            tlc: TlcPin {
+                url: url_of(&source),
+                sha256: sha256_of(&source).expect("read"),
+                version: commit,
+            },
+            ant: AntPin {
+                version: "0".to_string(),
+                url: url_of(&ant),
+                sha256: sha256_of(&ant).expect("read"),
+            },
+            java: JavaPin {
+                version: "0".to_string(),
+                url: url_of(&jdk),
+                sha256: sha256_of(&jdk).expect("read"),
+            },
+        }
+    }
+
+    /// Turns red if TLC is not built from the source its pin names by the
+    /// source tree's own build, run by the pinned Ant on the pinned JDK in a
+    /// home of its own; if the place does not hold the jar, the record of its
+    /// digest and `bin/tla2tools`, which answers `--version` with the commit
+    /// only while the jar is the one recorded; if a source of another digest or
+    /// a jar without TLC puts anything where the judge looks or leaves scratch;
+    /// or if a jar replaced under the same name is taken as present.
     #[test]
     #[cfg(target_os = "linux")]
-    fn a_tool_of_another_digest_is_refused_and_nothing_is_put_in_its_place() {
-        let dir = super::super::WorkDir::new("test-admit").expect("a working directory");
-        let fetched = dir.path().join("released.jar");
-        std::fs::write(&fetched, b"not TLC").expect("written");
-        let place = dir.path().join("cache").join("tla2tools.jar");
-        let mut pin = TlcPin {
-            version: "0.0.0".to_string(),
-            url: url_of(&fetched),
-            sha256: "0".repeat(64),
-        };
+    fn tlc_is_built_from_its_pinned_source_and_admitted_by_the_digest_its_build_recorded() {
+        let dir = super::super::WorkDir::new("test-tlc").expect("a working directory");
+        let sources = tlc_sources(dir.path(), LISTING);
+        let store = dir.path().join("store");
+        let place = store.join("entry");
 
-        let refused = install_tlc(&pin, &place).expect_err("another digest");
-        match refused {
-            FormalError::ToolUnavailable { detail, .. } => {
-                assert!(detail.contains("this judge pins"), "{detail}")
-            }
-            other => panic!("refused as unavailable, not {other:?}"),
-        }
+        let other = TlcPin {
+            sha256: "0".repeat(64),
+            ..sources.tlc.clone()
+        };
+        let detail = refused_detail(
+            install_tlc(
+                &TlcBuild {
+                    tlc: &other,
+                    ..sources.build()
+                },
+                &place,
+            )
+            .expect_err("another digest"),
+        );
+        assert!(detail.contains("this judge pins"), "{detail}");
         assert!(!place.exists(), "nothing is put where the judge looks");
-        let left: Vec<_> = std::fs::read_dir(dir.path().join("cache"))
+        let left: Vec<_> = std::fs::read_dir(&store)
             .expect("the place's directory")
             .collect();
         assert!(left.is_empty(), "the installer's scratch is gone: {left:?}");
 
-        pin.sha256 = sha256_of(&fetched).expect("read");
-        assert_eq!(
-            install_tlc(&pin, &place).expect("the pinned bytes"),
-            Installed::Fetched(place.clone())
+        let named = TlcPin {
+            version: "1.8.0".to_string(),
+            ..sources.tlc.clone()
+        };
+        let detail = refused_detail(
+            install_tlc(
+                &TlcBuild {
+                    tlc: &named,
+                    ..sources.build()
+                },
+                &place,
+            )
+            .expect_err("a release's name"),
         );
-        assert_eq!(std::fs::read(&place).expect("installed"), b"not TLC");
-        assert_eq!(
-            install_tlc(&pin, &place).expect("there"),
-            Installed::Present(place.clone())
+        assert!(
+            detail.contains("no commit of 40 lowercase hex digits"),
+            "{detail}"
         );
 
-        std::fs::write(&place, b"another TLC").expect("replaced");
+        assert_eq!(
+            install_tlc(&sources.build(), &place).expect("built"),
+            Installed::Fetched(place.clone())
+        );
+        let jar = place.join("tla2tools.jar");
+        let built = std::fs::read_to_string(&jar).expect("built");
+        let built_in = built
+            .trim()
+            .strip_prefix("tla2tools built in ")
+            .expect("built by the pinned Ant");
+        assert_ne!(
+            Path::new(built_in),
+            home().expect("a home"),
+            "the build runs in a home of its own"
+        );
+        assert!(built_in.ends_with("/home"), "{built_in}");
+        assert_eq!(
+            std::fs::read_to_string(place.join("tla2tools.jar.sha256")).expect("recorded"),
+            format!("{}  tla2tools.jar\n", sha256_of(&jar).expect("read"))
+        );
+        assert_eq!(tlc_record(&jar), place.join("tla2tools.jar.sha256"));
+        let program = place.join("bin").join("tla2tools");
+        assert_eq!(
+            said(&program, &["--version"]),
+            format!("tla2tools {}\n", sources.tlc.version)
+        );
+        assert_eq!(
+            install_tlc(&sources.build(), &place).expect("there"),
+            Installed::Present(place.clone())
+        );
+        let beside: Vec<_> = std::fs::read_dir(&store)
+            .expect("the store")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(
+            beside,
+            [std::ffi::OsString::from("entry")],
+            "no scratch is left"
+        );
+
+        let lacking = tlc_sources(&dir.path().join("lacking"), "tla2sany/SANY.class\\n");
+        let refused = store.join("lacking");
+        let detail =
+            refused_detail(install_tlc(&lacking.build(), &refused).expect_err("a jar without TLC"));
+        assert!(detail.contains("holds no tlc2/TLC.class"), "{detail}");
+        assert!(!refused.exists(), "nothing is put where the judge looks");
+
+        std::fs::write(&jar, b"another TLC").expect("replaced");
         assert!(
             matches!(
-                install_tlc(&pin, &place),
+                install_tlc(&sources.build(), &place),
                 Err(FormalError::ToolUnavailable { .. })
             ),
             "a jar replaced under the same name is refused, never taken as present"
+        );
+        let asked = Command::new(&program)
+            .arg("--version")
+            .output()
+            .expect("the program runs");
+        assert!(
+            !asked.status.success(),
+            "a jar replaced under the same name answers no commit: {asked:?}"
         );
     }
 
@@ -1408,7 +1761,7 @@ mod tests {
     fn the_runtime_is_put_whole_into_the_empty_place_a_tool_store_gives() {
         let dir = super::super::WorkDir::new("test-install").expect("a working directory");
         let version = "21.0.0+1";
-        let root = format!("jdk-{version}-jre");
+        let root = format!("jdk-{version}");
         let released = dir.path().join("released");
         std::fs::create_dir_all(released.join(&root).join("bin")).expect("made");
         std::fs::create_dir_all(released.join(&root).join("lib")).expect("made");
@@ -1419,7 +1772,7 @@ mod tests {
         .expect("written");
         std::fs::write(released.join(&root).join("lib").join("modules"), b"modules")
             .expect("written");
-        let archive = dir.path().join("jre.tar.gz");
+        let archive = dir.path().join("jdk.tar.gz");
         let packed = Command::new("tar")
             .arg("-czf")
             .arg(&archive)
@@ -1592,7 +1945,9 @@ mod tests {
         let repository = dir.join(format!("{name}-repository"));
         std::fs::create_dir_all(&repository).expect("made");
         for (path, text) in files {
-            std::fs::write(repository.join(path), text).expect("written");
+            let file = repository.join(path);
+            std::fs::create_dir_all(file.parent().expect("a directory")).expect("made");
+            std::fs::write(&file, text).expect("written");
         }
         let hooks = dir.join("no-hooks").display().to_string();
         let git = |args: &[&str]| -> String {
@@ -1727,7 +2082,7 @@ esac
         z3: TlapsInputPin,
         ls4: TlapsInputPin,
         community_modules: TlapsInputPin,
-        sany: TlcPin,
+        sany: TlcSources,
     }
 
     #[cfg(target_os = "linux")]
@@ -1741,7 +2096,7 @@ esac
                 z3: &self.z3,
                 ls4: &self.ls4,
                 community_modules: &self.community_modules,
-                sany: &self.sany,
+                sany: self.sany.build(),
                 switch: TLAPM_SWITCH,
             }
         }
@@ -1759,8 +2114,8 @@ esac
 
     /// Everything a build of TLAPS reads, made under `dir`: a tlapm source whose
     /// release build asks for `extra` as well where it is given, an opam, an opam
-    /// repository, the back ends, Isabelle, Z3, LS4 and SANY, and the Community
-    /// Modules.
+    /// repository, the back ends, Isabelle, Z3, LS4 and SANY (the source of TLC
+    /// and what builds it, [`tlc_sources`]), and the Community Modules.
     #[cfg(target_os = "linux")]
     fn sources(dir: &Path, extra: Option<&str>) -> Sources {
         let inputs = dir.join("inputs");
@@ -1775,12 +2130,7 @@ esac
         let ls4 = input_pin(&file("v0.zip", b"ls4"), "0");
         let community_modules =
             input_pin(&file("CommunityModules-0.jar", b"community modules"), "0");
-        let sany = file("tla2tools-0.jar", b"sany");
-        let sany = TlcPin {
-            version: "0".to_string(),
-            url: url_of(&sany),
-            sha256: sha256_of(&sany).expect("read"),
-        };
+        let sany = tlc_sources(&dir.join("tlc"), LISTING);
         let opam = input_pin(&file("opam", OPAM.as_bytes()), "0");
         let (repository, repository_commit) = source_archive(
             dir,
@@ -1826,7 +2176,8 @@ esac
     /// source's own release build, run with the pinned opam in a home of its
     /// own and given each back end from its pin: if the build reads the
     /// machine's home, is given bytes other than its pins admitted (SANY the
-    /// pinned TLC's jar), leaves scratch, or `bin/tlaps` does not run its tlapm.
+    /// jar built from the pinned TLC's source), leaves scratch, or `bin/tlaps`
+    /// does not run its tlapm.
     #[test]
     #[cfg(target_os = "linux")]
     fn tlaps_is_built_from_its_pinned_source_with_only_admitted_inputs() {
@@ -1858,7 +2209,6 @@ esac
         for (installed, given) in [
             (backends.join("bin").join("z3"), &b"z3"[..]),
             (backends.join("bin").join("ls4"), &b"ls4"[..]),
-            (backends.join("bin").join("tla2tools.jar"), &b"sany"[..]),
             (
                 backends.join("Isabelle-install").join("heaps").join("TLA+"),
                 &b"isabelle"[..],
@@ -1871,6 +2221,12 @@ esac
                 installed.display()
             );
         }
+        let sany =
+            std::fs::read_to_string(backends.join("bin").join("tla2tools.jar")).expect("built");
+        assert!(
+            sany.starts_with("tla2tools built in "),
+            "SANY is the jar built from the pinned TLC's source by TLC's own build: {sany}"
+        );
         let built_in = std::fs::read_to_string(place.join("home")).expect("its home");
         let built_in = Path::new(built_in.trim());
         assert_ne!(
