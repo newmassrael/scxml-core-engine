@@ -53,9 +53,15 @@
     no other cell.
   - 5 an `op` this library does not know.
 
-  The work is bounded. The cells are gone over again and again, and a pass
-  works out the cells whose operands an earlier pass had; a pass that works out
-  none is the last, and there are at most as many passes as cells.
+  The work is bounded, and quadratic in the cells. Where each cell stands, the
+  cells each one reads and the order they are worked out in are found first:
+  the cells a cell reads are a set of bits over the indices of `cells`, and the
+  cells are gone over pass after pass, each taken once every cell it reads is,
+  by an earlier pass or earlier in the same one; a pass that takes none is the
+  last, and there are at most as many passes as cells. Then each cell is worked
+  out in that order, from the cells the trail holds before it. Finding the cell
+  at a place, and the cells inside a rectangle, is a walk of `cells` for each
+  cell, since an algorithm holds no store whose lookup costs less than a walk.
 
   A place held twice, which lww_write never leaves, is read as the first.
   The trail holds at most 256 cells (SCE_FORGE.md §4.12).
@@ -75,110 +81,117 @@
     <sce:param name="cols" type="list&lt;record:Node&gt;[256]"/>
     <sce:param name="goneCols" type="list&lt;record:Gone&gt;[256]"/>
     <sce:return type="list&lt;int64&gt;[768]" may-fail="true"/>
-    <!-- A call costs at most about 257 * |cells|^2 * 256 * 321 ticks, 1.4e12 at
-         the bounds its parameters state (docs/adr/0169, D2 item 5): past the
-         default budget of a call, so the budget it needs is declared. -->
-    <sce:budget ticks="4398046511104"/>
+    <!-- A call costs at most about 2.0e7 ticks at the bounds its parameters
+         state (docs/adr/0169, D2 item 5), some 300 for each pair of cells: the
+         walks of `cells` for each cell and the passes over it, which no lookup
+         cheaper than a walk replaces in an algorithm. Past the default budget
+         of a call, so the budget it needs is declared. -->
+    <sce:budget ticks="33554432"/>
   </sce:signature>
   <sce:body>
-    <sce:var name="trail" type="list&lt;int64&gt;[768]"/>
-    <sce:var name="moving" type="bool" init="true"/>
-    <sce:var name="passes" type="int64" init="0"/>
-    <!-- A pass that moves appends a cell's three values to the trail, which
-         holds at most 256 cells, and the pass that moves none is the last
-         (docs/adr/0169, D2). -->
-    <sce:while cond="moving &amp;&amp; passes &lt;= len(cells)" max-iter="257">
-      <sce:assign target="moving" expr="false"/>
-      <sce:assign target="passes" expr="passes + 1"/>
-      <sce:var name="at" type="int64" init="0"/>
-      <sce:foreach item="c" in="cells">
-        <sce:var name="settled" type="bool" init="false"/>
-        <sce:var name="d" type="int64" init="0"/>
-        <sce:while cond="d &lt; len(trail)" max-iter="256">
-          <sce:if cond="trail[d] === at">
-            <sce:assign target="settled" expr="true"/>
+    <!-- Where each cell stands: its row's and its column's place in the orders
+         (the last mark that names it), 0 where an order does not hold it, and
+         whether either has been removed. -->
+    <sce:var name="rowAt" type="list&lt;int64&gt;[256]"/>
+    <sce:var name="colAt" type="list&lt;int64&gt;[256]"/>
+    <sce:var name="hidden" type="list&lt;bool&gt;[256]"/>
+    <sce:foreach item="q" in="cells">
+      <sce:var name="qr" type="int64" init="0"/>
+      <sce:var name="qc" type="int64" init="0"/>
+      <sce:var name="qs" type="int64" init="0"/>
+      <sce:foreach item="rq" in="rows">
+        <sce:assign target="qs" expr="qs + 1"/>
+        <sce:if cond="rq.key === q.row">
+          <sce:assign target="qr" expr="qs"/>
+        </sce:if>
+      </sce:foreach>
+      <sce:assign target="qs" expr="0"/>
+      <sce:foreach item="cq" in="cols">
+        <sce:assign target="qs" expr="qs + 1"/>
+        <sce:if cond="cq.key === q.col">
+          <sce:assign target="qc" expr="qs"/>
+        </sce:if>
+      </sce:foreach>
+      <sce:var name="qgone" type="bool" init="false"/>
+      <sce:foreach item="gq" in="gone">
+        <sce:if cond="gq.key === q.row">
+          <sce:assign target="qgone" expr="true"/>
+        </sce:if>
+      </sce:foreach>
+      <sce:foreach item="hq" in="goneCols">
+        <sce:if cond="hq.key === q.col">
+          <sce:assign target="qgone" expr="true"/>
+        </sce:if>
+      </sce:foreach>
+      <sce:append target="rowAt" expr="qr"/>
+      <sce:append target="colAt" expr="qc"/>
+      <sce:append target="hidden" expr="qgone"/>
+    </sce:foreach>
+
+    <!-- What each cell needs before it can be worked out, and what it is worked
+         out from. An operand of operations 1 to 5 reads the first cell at its
+         place: its index, -1 where no cell holds the place, -2 for a literal.
+         A sum reads every cell inside its rectangle that is not removed, and a
+         sum whose rectangle is not defined reads none and shows fault 4. The
+         cells a cell reads are a set of bits over the indices of `cells`, 64
+         to a word in the four words its 256 cells take. -->
+    <sce:var name="opOf" type="list&lt;uint8&gt;[256]"/>
+    <sce:var name="litA" type="list&lt;int64&gt;[256]"/>
+    <sce:var name="litB" type="list&lt;int64&gt;[256]"/>
+    <sce:var name="readA" type="list&lt;int64&gt;[256]"/>
+    <sce:var name="readB" type="list&lt;int64&gt;[256]"/>
+    <sce:var name="fixed" type="list&lt;uint8&gt;[256]"/>
+    <sce:var name="need0" type="list&lt;uint64&gt;[256]"/>
+    <sce:var name="need1" type="list&lt;uint64&gt;[256]"/>
+    <sce:var name="need2" type="list&lt;uint64&gt;[256]"/>
+    <sce:var name="need3" type="list&lt;uint64&gt;[256]"/>
+    <sce:foreach item="c" in="cells">
+      <sce:var name="w0" type="uint64" init="0"/>
+      <sce:var name="w1" type="uint64" init="0"/>
+      <sce:var name="w2" type="uint64" init="0"/>
+      <sce:var name="w3" type="uint64" init="0"/>
+      <sce:var name="sides" type="int64" init="(c.op &gt;= 1 &amp;&amp; c.op &lt;= 5) ? (c.op === 1 ? 1 : 2) : 0"/>
+      <sce:var name="holdA" type="int64" init="sides &gt;= 1 &amp;&amp; c.aRef ? -1 : -2"/>
+      <sce:var name="holdB" type="int64" init="sides &gt;= 2 &amp;&amp; c.bRef ? -1 : -2"/>
+      <sce:var name="fault" type="uint8" init="c.op &gt; 6 ? 5 : 0"/>
+      <sce:if cond="sides &gt; 0">
+        <sce:if cond="holdA === -1 || holdB === -1">
+          <sce:var name="j" type="int64" init="0"/>
+          <sce:foreach item="probe" in="cells">
+            <sce:if cond="holdA === -1 &amp;&amp; probe.row === c.aRow &amp;&amp; probe.col === c.aCol">
+              <sce:assign target="holdA" expr="j"/>
+            </sce:if>
+            <sce:if cond="holdB === -1 &amp;&amp; probe.row === c.bRow &amp;&amp; probe.col === c.bCol">
+              <sce:assign target="holdB" expr="j"/>
+            </sce:if>
+            <sce:assign target="j" expr="j + 1"/>
+          </sce:foreach>
+        </sce:if>
+        <sce:var name="side" type="int64" init="0"/>
+        <sce:while cond="side &lt; 2" max-iter="2">
+          <sce:var name="hold" type="int64" init="side === 0 ? holdA : holdB"/>
+          <sce:if cond="hold &gt;= 0">
+            <sce:var name="holdBit" type="uint64" init="1 &lt;&lt; (hold % 64)"/>
+            <sce:if cond="hold &lt; 64">
+              <sce:assign target="w0" expr="w0 | holdBit"/>
+              <sce:else>
+                <sce:if cond="hold &lt; 128">
+                  <sce:assign target="w1" expr="w1 | holdBit"/>
+                  <sce:else>
+                    <sce:if cond="hold &lt; 192">
+                      <sce:assign target="w2" expr="w2 | holdBit"/>
+                      <sce:else>
+                        <sce:assign target="w3" expr="w3 | holdBit"/>
+                      </sce:else>
+                    </sce:if>
+                  </sce:else>
+                </sce:if>
+              </sce:else>
+            </sce:if>
           </sce:if>
-          <sce:assign target="d" expr="d + 3"/>
+          <sce:assign target="side" expr="side + 1"/>
         </sce:while>
-        <sce:if cond="!settled">
-          <sce:var name="ready" type="bool" init="true"/>
-          <sce:var name="v" type="int64" init="0"/>
-          <sce:var name="f" type="int64" init="0"/>
-
-          <!-- The operands of operations 1 to 5: a literal, or what the cell at a
-               place shows once the trail holds it, 0 where there is no cell. -->
-          <sce:var name="va" type="int64" init="0"/>
-          <sce:var name="fa" type="int64" init="0"/>
-          <sce:var name="vb" type="int64" init="0"/>
-          <sce:var name="fb" type="int64" init="0"/>
-          <sce:var name="sides" type="int64" init="(c.op &gt;= 1 &amp;&amp; c.op &lt;= 5) ? (c.op === 1 ? 1 : 2) : 0"/>
-          <sce:var name="side" type="int64" init="0"/>
-          <sce:while cond="side &lt; sides" max-iter="2">
-            <sce:var name="isRef" type="bool" init="side === 0 ? c.aRef : c.bRef"/>
-            <sce:var name="wantRow" type="uint64" init="side === 0 ? c.aRow : c.bRow"/>
-            <sce:var name="wantCol" type="uint64" init="side === 0 ? c.aCol : c.bCol"/>
-            <sce:var name="xv" type="int64" init="side === 0 ? c.aVal : c.bVal"/>
-            <sce:var name="xf" type="int64" init="0"/>
-            <sce:if cond="isRef">
-              <sce:assign target="xv" expr="0"/>
-              <sce:var name="found" type="bool" init="false"/>
-              <sce:var name="holder" type="int64" init="0"/>
-              <sce:var name="j" type="int64" init="0"/>
-              <sce:foreach item="probe" in="cells">
-                <sce:if cond="!found &amp;&amp; probe.row === wantRow &amp;&amp; probe.col === wantCol">
-                  <sce:assign target="found" expr="true"/>
-                  <sce:assign target="holder" expr="j"/>
-                </sce:if>
-                <sce:assign target="j" expr="j + 1"/>
-              </sce:foreach>
-              <sce:if cond="found">
-                <sce:var name="hit" type="bool" init="false"/>
-                <sce:var name="m" type="int64" init="0"/>
-                <sce:while cond="m &lt; len(trail)" max-iter="256">
-                  <sce:if cond="trail[m] === holder">
-                    <sce:assign target="hit" expr="true"/>
-                    <sce:assign target="xv" expr="trail[m + 1]"/>
-                    <sce:assign target="xf" expr="trail[m + 2]"/>
-                  </sce:if>
-                  <sce:assign target="m" expr="m + 3"/>
-                </sce:while>
-                <sce:if cond="!hit">
-                  <sce:assign target="ready" expr="false"/>
-                </sce:if>
-              </sce:if>
-            </sce:if>
-            <sce:if cond="side === 0">
-              <sce:assign target="va" expr="xv"/>
-              <sce:assign target="fa" expr="xf"/>
-              <sce:else>
-                <sce:assign target="vb" expr="xv"/>
-                <sce:assign target="fb" expr="xf"/>
-              </sce:else>
-            </sce:if>
-            <sce:assign target="side" expr="side + 1"/>
-          </sce:while>
-
-          <sce:if cond="c.op === 0">
-            <sce:assign target="v" expr="c.value"/>
-          </sce:if>
-          <sce:if cond="c.op === 1">
-            <sce:assign target="v" expr="va"/>
-            <sce:assign target="f" expr="fa"/>
-          </sce:if>
-          <sce:if cond="c.op &gt;= 2 &amp;&amp; c.op &lt;= 5">
-            <sce:if cond="fa !== 0 || fb !== 0">
-              <sce:assign target="f" expr="fa === 0 ? fb : (fb === 0 ? fa : (fa &lt; fb ? fa : fb))"/>
-              <sce:else>
-                <sce:var name="applied" type="record:Value" init="apply(c.op, va, vb)"/>
-                <sce:assign target="v" expr="applied.value"/>
-                <sce:assign target="f" expr="applied.fault"/>
-              </sce:else>
-            </sce:if>
-          </sce:if>
-          <sce:if cond="c.op &gt; 6">
-            <sce:assign target="f" expr="5"/>
-          </sce:if>
-
+        <sce:else>
           <!-- A sum: the places of its four corners in the orders, and then every
                cell that stands inside the rectangle they bound. -->
           <sce:if cond="c.op === 6">
@@ -207,111 +220,207 @@
               </sce:if>
             </sce:foreach>
             <sce:if cond="!c.aRef || !c.bRef || ra === 0 || rb === 0 || ca === 0 || cb === 0">
-              <sce:assign target="f" expr="4"/>
+              <sce:assign target="fault" expr="4"/>
               <sce:else>
                 <sce:var name="rowLow" type="int64" init="ra &lt; rb ? ra : rb"/>
                 <sce:var name="rowHigh" type="int64" init="ra &lt; rb ? rb : ra"/>
                 <sce:var name="colLow" type="int64" init="ca &lt; cb ? ca : cb"/>
                 <sce:var name="colHigh" type="int64" init="ca &lt; cb ? cb : ca"/>
-                <sce:var name="above" type="int64" init="0"/>
-                <sce:var name="below" type="int64" init="0"/>
-                <sce:var name="spilled" type="bool" init="false"/>
-                <sce:var name="worst" type="int64" init="0"/>
-                <sce:var name="walked" type="int64" init="0"/>
-                <sce:foreach item="q" in="cells">
-                  <!-- Where this cell stands: its row's and its column's place in the
-                       orders, 0 where an order does not hold it, and whether either
-                       has been removed. -->
-                  <sce:var name="qr" type="int64" init="0"/>
-                  <sce:var name="qc" type="int64" init="0"/>
-                  <sce:var name="qs" type="int64" init="0"/>
-                  <sce:foreach item="rq" in="rows">
-                    <sce:assign target="qs" expr="qs + 1"/>
-                    <sce:if cond="rq.key === q.row">
-                      <sce:assign target="qr" expr="qs"/>
-                    </sce:if>
-                  </sce:foreach>
-                  <sce:assign target="qs" expr="0"/>
-                  <sce:foreach item="cq" in="cols">
-                    <sce:assign target="qs" expr="qs + 1"/>
-                    <sce:if cond="cq.key === q.col">
-                      <sce:assign target="qc" expr="qs"/>
-                    </sce:if>
-                  </sce:foreach>
-                  <sce:var name="qgone" type="bool" init="false"/>
-                  <sce:foreach item="gq" in="gone">
-                    <sce:if cond="gq.key === q.row">
-                      <sce:assign target="qgone" expr="true"/>
-                    </sce:if>
-                  </sce:foreach>
-                  <sce:foreach item="hq" in="goneCols">
-                    <sce:if cond="hq.key === q.col">
-                      <sce:assign target="qgone" expr="true"/>
-                    </sce:if>
-                  </sce:foreach>
-                  <sce:if cond="!qgone &amp;&amp; qr &gt;= rowLow &amp;&amp; qr &lt;= rowHigh &amp;&amp; qc &gt;= colLow &amp;&amp; qc &lt;= colHigh">
-                    <sce:var name="seen" type="bool" init="false"/>
-                    <sce:var name="w" type="int64" init="0"/>
-                    <sce:while cond="w &lt; len(trail)" max-iter="256">
-                      <sce:if cond="trail[w] === walked">
-                        <sce:assign target="seen" expr="true"/>
-                        <sce:var name="mv" type="int64" init="trail[w + 1]"/>
-                        <sce:var name="mf" type="int64" init="trail[w + 2]"/>
-                        <sce:if cond="mf !== 0">
-                          <sce:assign target="worst" expr="worst === 0 ? mf : (mf &lt; worst ? mf : worst)"/>
+                <sce:var name="t" type="int64" init="0"/>
+                <sce:foreach item="tr" in="rowAt">
+                  <sce:if cond="tr &gt;= rowLow &amp;&amp; tr &lt;= rowHigh &amp;&amp; colAt[t] &gt;= colLow &amp;&amp; colAt[t] &lt;= colHigh &amp;&amp; !hidden[t]">
+                    <sce:var name="takenBit" type="uint64" init="1 &lt;&lt; (t % 64)"/>
+                    <sce:if cond="t &lt; 64">
+                      <sce:assign target="w0" expr="w0 | takenBit"/>
+                      <sce:else>
+                        <sce:if cond="t &lt; 128">
+                          <sce:assign target="w1" expr="w1 | takenBit"/>
+                          <sce:else>
+                            <sce:if cond="t &lt; 192">
+                              <sce:assign target="w2" expr="w2 | takenBit"/>
+                              <sce:else>
+                                <sce:assign target="w3" expr="w3 | takenBit"/>
+                              </sce:else>
+                            </sce:if>
+                          </sce:else>
                         </sce:if>
-                        <sce:if cond="mf === 0 &amp;&amp; mv &gt; 0">
-                          <sce:var name="grown" type="record:Value" init="apply(2, above, mv)"/>
-                          <sce:if cond="grown.fault !== 0">
-                            <sce:assign target="spilled" expr="true"/>
-                            <sce:else>
-                              <sce:assign target="above" expr="grown.value"/>
-                            </sce:else>
-                          </sce:if>
-                        </sce:if>
-                        <sce:if cond="mf === 0 &amp;&amp; mv &lt; 0">
-                          <sce:var name="shrunk" type="record:Value" init="apply(2, below, mv)"/>
-                          <sce:if cond="shrunk.fault !== 0">
-                            <sce:assign target="spilled" expr="true"/>
-                            <sce:else>
-                              <sce:assign target="below" expr="shrunk.value"/>
-                            </sce:else>
-                          </sce:if>
-                        </sce:if>
-                      </sce:if>
-                      <sce:assign target="w" expr="w + 3"/>
-                    </sce:while>
-                    <sce:if cond="!seen">
-                      <sce:assign target="ready" expr="false"/>
+                      </sce:else>
                     </sce:if>
                   </sce:if>
-                  <sce:assign target="walked" expr="walked + 1"/>
+                  <sce:assign target="t" expr="t + 1"/>
                 </sce:foreach>
-                <sce:if cond="worst !== 0">
-                  <sce:assign target="f" expr="worst"/>
+              </sce:else>
+            </sce:if>
+          </sce:if>
+        </sce:else>
+      </sce:if>
+      <sce:append target="opOf" expr="c.op"/>
+      <sce:append target="litA" expr="c.op === 0 ? c.value : c.aVal"/>
+      <sce:append target="litB" expr="c.bVal"/>
+      <sce:append target="readA" expr="holdA"/>
+      <sce:append target="readB" expr="holdB"/>
+      <sce:append target="fixed" expr="fault"/>
+      <sce:append target="need0" expr="w0"/>
+      <sce:append target="need1" expr="w1"/>
+      <sce:append target="need2" expr="w2"/>
+      <sce:append target="need3" expr="w3"/>
+    </sce:foreach>
+
+    <!-- The order the cells are worked out in: pass after pass over `cells`,
+         each cell taken once every cell it reads is taken, whether by an
+         earlier pass or earlier in this one. A pass that takes none is the
+         last (docs/adr/0169, D2). The cells taken so far are a set of bits as
+         well, so a cell is judged by four tests of words. -->
+    <sce:var name="done0" type="uint64" init="0"/>
+    <sce:var name="done1" type="uint64" init="0"/>
+    <sce:var name="done2" type="uint64" init="0"/>
+    <sce:var name="done3" type="uint64" init="0"/>
+    <sce:var name="order" type="list&lt;int64&gt;[256]"/>
+    <sce:var name="moving" type="bool" init="true"/>
+    <sce:var name="passes" type="int64" init="0"/>
+    <sce:while cond="moving &amp;&amp; passes &lt;= len(cells)" max-iter="257">
+      <sce:assign target="moving" expr="false"/>
+      <sce:assign target="passes" expr="passes + 1"/>
+      <sce:var name="at" type="int64" init="0"/>
+      <sce:foreach item="n0" in="need0">
+        <sce:var name="own" type="uint64" init="1 &lt;&lt; (at % 64)"/>
+        <sce:var name="mine" type="uint64" init="at &lt; 64 ? done0 : (at &lt; 128 ? done1 : (at &lt; 192 ? done2 : done3))"/>
+        <sce:if cond="(mine &amp; own) === 0 &amp;&amp; (n0 &amp; done0) === n0 &amp;&amp; (need1[at] &amp; done1) === need1[at] &amp;&amp; (need2[at] &amp; done2) === need2[at] &amp;&amp; (need3[at] &amp; done3) === need3[at]">
+          <sce:append target="order" expr="at"/>
+          <sce:if cond="at &lt; 64">
+            <sce:assign target="done0" expr="done0 | own"/>
+            <sce:else>
+              <sce:if cond="at &lt; 128">
+                <sce:assign target="done1" expr="done1 | own"/>
+                <sce:else>
+                  <sce:if cond="at &lt; 192">
+                    <sce:assign target="done2" expr="done2 | own"/>
+                    <sce:else>
+                      <sce:assign target="done3" expr="done3 | own"/>
+                    </sce:else>
+                  </sce:if>
+                </sce:else>
+              </sce:if>
+            </sce:else>
+          </sce:if>
+          <sce:assign target="moving" expr="true"/>
+        </sce:if>
+        <sce:assign target="at" expr="at + 1"/>
+      </sce:foreach>
+    </sce:while>
+
+    <!-- The trail: each cell in that order, worked out from the cells the trail
+         holds before it, which are every cell it reads. -->
+    <sce:var name="trail" type="list&lt;int64&gt;[768]"/>
+    <sce:var name="top" type="int64" init="9223372036854775807"/>
+    <sce:var name="bottom" type="int64" init="-top - 1"/>
+    <sce:foreach item="k" in="order">
+      <sce:var name="kop" type="uint8" init="opOf[k]"/>
+      <sce:var name="ka" type="int64" init="readA[k]"/>
+      <sce:var name="kb" type="int64" init="readB[k]"/>
+      <sce:var name="va" type="int64" init="ka === -2 ? litA[k] : 0"/>
+      <sce:var name="fa" type="int64" init="0"/>
+      <sce:var name="vb" type="int64" init="kb === -2 ? litB[k] : 0"/>
+      <sce:var name="fb" type="int64" init="0"/>
+      <sce:var name="f" type="int64" init="fixed[k]"/>
+      <sce:var name="v" type="int64" init="0"/>
+      <sce:var name="summing" type="bool" init="kop === 6 &amp;&amp; f === 0"/>
+      <sce:var name="m0" type="uint64" init="need0[k]"/>
+      <sce:var name="m1" type="uint64" init="need1[k]"/>
+      <sce:var name="m2" type="uint64" init="need2[k]"/>
+      <sce:var name="m3" type="uint64" init="need3[k]"/>
+      <!-- A sum's overflow is decided on its positive terms and on its negative
+           terms apart, so it does not depend on the order the terms are met
+           in, and the worst fault is the smallest code. -->
+      <sce:var name="above" type="int64" init="0"/>
+      <sce:var name="below" type="int64" init="0"/>
+      <sce:var name="spilled" type="bool" init="false"/>
+      <sce:var name="worst" type="int64" init="0"/>
+      <sce:if cond="summing">
+        <sce:var name="w" type="int64" init="0"/>
+        <sce:while cond="w &lt; len(trail)" max-iter="256">
+          <sce:var name="held" type="int64" init="trail[w]"/>
+          <sce:var name="hv" type="int64" init="trail[w + 1]"/>
+          <sce:var name="hf" type="int64" init="trail[w + 2]"/>
+          <sce:var name="word" type="uint64" init="held &lt; 64 ? m0 : (held &lt; 128 ? m1 : (held &lt; 192 ? m2 : m3))"/>
+          <sce:if cond="(word &amp; (1 &lt;&lt; (held % 64))) !== 0">
+            <sce:if cond="hf !== 0">
+              <sce:assign target="worst" expr="worst === 0 ? hf : (hf &lt; worst ? hf : worst)"/>
+              <sce:else>
+                <sce:if cond="hv &gt; 0">
+                  <sce:if cond="above &gt; top - hv">
+                    <sce:assign target="spilled" expr="true"/>
+                    <sce:else>
+                      <sce:assign target="above" expr="above + hv"/>
+                    </sce:else>
+                  </sce:if>
                   <sce:else>
-                    <sce:if cond="spilled">
-                      <sce:assign target="f" expr="3"/>
-                      <sce:else>
-                        <sce:assign target="v" expr="above + below"/>
-                      </sce:else>
+                    <sce:if cond="hv &lt; 0">
+                      <sce:if cond="below &lt; bottom - hv">
+                        <sce:assign target="spilled" expr="true"/>
+                        <sce:else>
+                          <sce:assign target="below" expr="below + hv"/>
+                        </sce:else>
+                      </sce:if>
                     </sce:if>
                   </sce:else>
                 </sce:if>
               </sce:else>
             </sce:if>
           </sce:if>
+          <sce:assign target="w" expr="w + 3"/>
+        </sce:while>
+        <sce:else>
+          <sce:var name="u" type="int64" init="0"/>
+          <sce:while cond="u &lt; len(trail)" max-iter="256">
+            <sce:var name="took" type="int64" init="trail[u]"/>
+            <sce:if cond="took === ka">
+              <sce:assign target="va" expr="trail[u + 1]"/>
+              <sce:assign target="fa" expr="trail[u + 2]"/>
+            </sce:if>
+            <sce:if cond="took === kb">
+              <sce:assign target="vb" expr="trail[u + 1]"/>
+              <sce:assign target="fb" expr="trail[u + 2]"/>
+            </sce:if>
+            <sce:assign target="u" expr="u + 3"/>
+          </sce:while>
+        </sce:else>
+      </sce:if>
 
-          <sce:if cond="ready">
-            <sce:append target="trail" expr="at"/>
-            <sce:append target="trail" expr="v"/>
-            <sce:append target="trail" expr="f"/>
-            <sce:assign target="moving" expr="true"/>
-          </sce:if>
+      <sce:if cond="kop === 0">
+        <sce:assign target="v" expr="litA[k]"/>
+      </sce:if>
+      <sce:if cond="kop === 1">
+        <sce:assign target="v" expr="va"/>
+        <sce:assign target="f" expr="fa"/>
+      </sce:if>
+      <sce:if cond="kop &gt;= 2 &amp;&amp; kop &lt;= 5">
+        <sce:if cond="fa !== 0 || fb !== 0">
+          <sce:assign target="f" expr="fa === 0 ? fb : (fb === 0 ? fa : (fa &lt; fb ? fa : fb))"/>
+          <sce:else>
+            <sce:var name="applied" type="record:Value" init="apply(kop, va, vb)"/>
+            <sce:assign target="v" expr="applied.value"/>
+            <sce:assign target="f" expr="applied.fault"/>
+          </sce:else>
         </sce:if>
-        <sce:assign target="at" expr="at + 1"/>
-      </sce:foreach>
-    </sce:while>
+      </sce:if>
+      <sce:if cond="summing">
+        <sce:if cond="worst !== 0">
+          <sce:assign target="f" expr="worst"/>
+          <sce:else>
+            <sce:if cond="spilled">
+              <sce:assign target="f" expr="3"/>
+              <sce:else>
+                <sce:assign target="v" expr="above + below"/>
+              </sce:else>
+            </sce:if>
+          </sce:else>
+        </sce:if>
+      </sce:if>
+      <sce:append target="trail" expr="k"/>
+      <sce:append target="trail" expr="v"/>
+      <sce:append target="trail" expr="f"/>
+    </sce:foreach>
     <sce:return expr="trail"/>
   </sce:body>
 </scxml>
