@@ -13,6 +13,10 @@
 - Amended 2026-12-04 by the main session under the owner's standing rule, at a consumer's transport statechart: D15's
   time is a second module in explicit time that refines the document's untimed module (section D15, "The timed module
   refines the untimed one").
+- Amended 2026-12-09 by the main session under the owner's standing rule, at a consumer's `sce-static` machine whose
+  properties could say nothing of the data it keeps to itself: D16, a machine's own invariant
+  (`<sce:invariant id cond>`), stated in its properties document and judged with them, apart from D15's guarantees and
+  no part of any contract (section D16).
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -655,6 +659,41 @@ operator its body is (ADR 0156, "Amended: D17's byte strings, values given and a
 that answers anything: what it cannot write is refused by name, as every construct above is. The fixture
 `cantp.scxml` under `sce-build/tests/fixtures/formal_properties` holds four guarantees of the transport within its
 exploration, and the variant built with `relay-every-request` is found to break the first.
+
+### D16. A machine's own invariant is stated apart from what it guarantees
+
+Added 2026-12-09, amending D15. A guarantee reads what the machine's user sees (D15, "What a property is of"): of a
+`sce-static` machine, the `<data>` it publishes (`sce:direction="out"`) and nothing else. So the properties had no
+form for what a machine keeps true of its own state, a count that never passes the bound another field sets, two
+fields that move together, where the data are its own. Written as a guarantee, the private data would become a
+public promise, and the machine could no longer be rewritten under its properties (D1).
+
+**The form.** `<sce:invariant id="..." cond="..."/>`, any number, children of a properties document beside its
+`<sce:assume>` and `<sce:guarantee>`. Its `id` is an identifier, written once, taken by no `sce:req` the document
+states, since a verdict names each by it. A document that holds an invariant may guarantee nothing, as one that
+declares a refinement may (ADR 0156, D6).
+
+**One reading.** The condition is read as a guarantee's is, by the one translation every condition goes through
+(`document_model::translate` over the properties' scope), with each value written as the machine's model holds it
+(ADR 0156, D17), so there is no second reader to drift from the first. It reads the states (`In()`) and every
+`<data>` of the machine, whether it publishes it or not, as a map of a refinement reads them (ADR 0156, D6). It
+reads nothing that is not the machine's state: the event the observation took (`_event`), what the macrostep sent
+(`sent()`), the observation before (`previous()`), an observer and a prophecy are each refused by name, since an
+invariant is a predicate of a state, and what came before or around it is a guarantee's.
+
+**Judged as an invariant.** TLC checks it in every state the safe specification reaches, of the last observation
+(`obs.made => cond`), so it holds of the machine at rest after every macrostep; the middle of a macrostep is no state
+the machine's user or its next macrostep sees (Appendix D). Each part of it is made stronger in turn, as a
+guarantee's is, and one that still holds is vacuous and refused. A violation is a run every lane replays, as D15's
+is. Its verdict is reported and recorded by its id apart from the guarantees' (`invariants` of
+`schemas/sce-formal-verdicts.v1.schema.json`).
+
+**No contract.** An invariant is no guarantee. It is not among what a machine keeps for a deployment's composition
+(D12; ADR 0214, D9): a `<sce:discharge>` whose `by` names one is refused by name, so no property of another machine
+rests on it. The properties of a deployment state none, refused by name, since the product reads what each member
+publishes (ADR 0214, D8); a member's invariants are judged where its own properties are. The alterations of the
+machine (D15, coverage) are judged against its guarantees alone, which are what it promises. The obligation manifest
+of ADR 0169 is derived with no input from the author, and lists none.
 
 ## Sources
 
