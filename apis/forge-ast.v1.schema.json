@@ -2297,7 +2297,7 @@
       ]
     },
     "DeclaredBudget": {
-      "description": "The budget a document declares: its value at this build, and the term it is written as where it names a limit.",
+      "description": "The budget a document declares: its value at this build, and the term it is written as where it names a limit or a parameter.",
       "properties": {
         "term": {
           "description": "The term of named limits the budget is written as, as written, read at the build's limits into `ticks`; `None` for a budget written as a number.",
@@ -2307,7 +2307,7 @@
           ]
         },
         "ticks": {
-          "description": "The most ticks the budget allows at this build's limits.",
+          "description": "The most ticks the budget allows at this build's limits; of a budget that names a generic's bound parameter, the least it allows at any instance, each parameter at 1.",
           "format": "uint64",
           "minimum": 0.0,
           "type": "integer"
