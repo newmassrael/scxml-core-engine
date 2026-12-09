@@ -87,7 +87,7 @@ impl LentBreach {
 /// moment it takes the event to the moment it takes the next one
 /// (docs/adr/0124). Read by every hook through
 /// [`StatePolicy::event_data`].
-pub enum CurrentEventData<'d, P: StatePolicy> {
+pub enum CurrentEventData<'d, P: StatePolicy + 'd> {
     /// The payload the event carried through its queue, owned by the engine
     /// while the event is `_event`.
     Queued(P::Payload),
@@ -101,7 +101,14 @@ pub enum CurrentEventData<'d, P: StatePolicy> {
 ///
 /// Ports the C++ `StatePolicy` concept from `sce/include/core/StatePolicyConcepts.h`.
 /// Generated code produces one struct implementing `StatePolicy` per SCXML source file.
-pub trait StatePolicy: Sized + 'static {
+///
+/// A policy may borrow: a machine whose bounds name values its opener gives
+/// holds its variables in runs the opener lends for `'a`, and its policy is
+/// `<Machine>Policy<'a>` (docs/adr/0206, D3), so the compiler refuses any use
+/// of the machine past the storage. What the engine keeps beside the policy
+/// that outlives a call (a queued event, its payload, the states and events it
+/// names) is of the associated types below, which hold no borrow.
+pub trait StatePolicy: Sized {
     // ──────────────────────────────────────────────
     // Associated types (C++ `using State = ...; using Event = ...;`)
     // ──────────────────────────────────────────────

@@ -6804,7 +6804,7 @@ impl<P: StatePolicy> core::ops::DerefMut for Engine<P> {
 /// when an event is taken and stays until the next one is taken, and
 /// `lend` is what [`Engine::process_event_with`] lends until its event is
 /// taken.
-struct EngineHost<'e, 'd, P: StatePolicy> {
+struct EngineHost<'e, 'd, P: StatePolicy + 'd> {
     engine: &'e mut Engine<P>,
     /// The data of the event being processed: what every hook is handed.
     current: CurrentEventData<'d, P>,
@@ -6815,7 +6815,7 @@ struct EngineHost<'e, 'd, P: StatePolicy> {
 
 /// The data [`Engine::process_event_with`] lends with its event, until the
 /// turn takes that event (docs/adr/0124).
-struct Lend<'d, P: StatePolicy> {
+struct Lend<'d, P: StatePolicy + 'd> {
     /// The event's data, as the host holds it.
     data: P::EventData<'d>,
     /// The external events queued ahead of the lent one, each taken before it.

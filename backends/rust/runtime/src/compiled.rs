@@ -1709,7 +1709,7 @@ impl<const N: usize> Enabled<N> {
 /// `Engine` binds them (docs/adr/0086, section 4.2; docs/adr/0124, D2). The
 /// printed body's.
 #[doc(hidden)]
-pub enum Door<'d, P: StatePolicy> {
+pub enum Door<'d, P: StatePolicy + 'd> {
     /// The event is taken, with the data its readers read: the data its host
     /// lent, or the payload the door read for it.
     Delivered(CurrentEventData<'d, P>),
