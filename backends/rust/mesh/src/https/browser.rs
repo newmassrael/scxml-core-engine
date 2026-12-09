@@ -485,6 +485,7 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), Brows
         // docs/adr/0152, D9: an audience lists the instances of open machines, and a page's node
         // is none (`instance: false`), so its binding carries no subscription.
         subscribed: Vec::new(),
+        values: crate::values::holding::Holding::new(),
     };
     Ok((settings, RequestKey::new(&public_key), own))
 }
@@ -639,6 +640,11 @@ fn told(event: LinkEvent) -> Value {
         }
         LinkEvent::Unsubscribed(peer, value, words) => {
             json!({ "tell": "unsubscribed", "peer": peer, "value": value, "words": words })
+        }
+        // docs/adr/0152, D7: the page keeps it in IndexedDB under the incarnation, as one write
+        // with what it did with the values told before it.
+        LinkEvent::ValuesHeld(peer, held) => {
+            json!({ "tell": "held", "peer": peer, "held": held.saved() })
         }
     }
 }

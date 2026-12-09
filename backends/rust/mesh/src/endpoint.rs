@@ -324,6 +324,10 @@ pub struct Endpoint<T, E> {
     /// The verdicts of the causal layers on the changes the machine sent, in
     /// the order they were given ([`Self::take_verdicts`]).
     verdicts: Vec<CausalVerdict>,
+    /// What the machine holds of its subscriptions to the values each peer
+    /// publishes, as its link last told it (docs/adr/0152, D7;
+    /// [`Self::peer_values_held`]), by peer: kept by the next checkpoint.
+    values: std::collections::BTreeMap<String, crate::values::holding::Holding>,
 }
 
 /// The verdict of a causal peer's layer on a change the machine sent to it
@@ -377,6 +381,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             admission: None,
             sealer: None,
             verdicts: Vec::new(),
+            values: std::collections::BTreeMap::new(),
         }
     }
 
@@ -816,6 +821,23 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         );
     }
 
+    /// What the machine holds now of its subscriptions to the values `peer` publishes, as its
+    /// link tells it after each move (docs/adr/0152, D7; [`crate::link::LinkEvent::ValuesHeld`]):
+    /// kept in place of what was held before, and written by the next checkpoint
+    /// ([`Self::seal`]), after what the link told of the values that moved it, so the two are
+    /// one write.
+    pub fn peer_values_held(&mut self, peer: &str, held: crate::values::holding::Holding) {
+        self.values.insert(peer.to_string(), held);
+    }
+
+    /// What the machine held of its subscriptions to the values `peer` publishes, as the
+    /// checkpoint this endpoint was restored from kept it, or as its link last told it: what a
+    /// host gives the link it starts for `peer` (`ClientSettings::values`). `None` when the
+    /// machine holds none.
+    pub fn values_held(&self, peer: &str) -> Option<&crate::values::holding::Holding> {
+        self.values.get(peer)
+    }
+
     /// Bind `peer` while the endpoint runs: a device a host learned of after it built its router (a
     /// person who joined a list). Replaces the binding when `peer` is bound already, and with it
     /// what that binding held.
@@ -1004,6 +1026,11 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
                 })
                 .collect(),
             calls: self.to_engine.clone(),
+            values: self
+                .values
+                .iter()
+                .map(|(peer, held)| (peer.clone(), held.clone()))
+                .collect(),
         })
     }
 
@@ -1088,6 +1115,11 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             })
             .collect();
         self.to_engine = section.calls.clone();
+        // docs/adr/0152, D7: what the machine held of its subscriptions is kept with what it did
+        // with the values, and an instance's recovery keeps it too: what a subscription is owed
+        // is read from its cursor and the value's changelog alone (D3), so the link started
+        // again under the next incarnation names the cursors and is owed no reset.
+        self.values = section.values.iter().cloned().collect();
         self.apply(Ok(effects));
         Ok(())
     }

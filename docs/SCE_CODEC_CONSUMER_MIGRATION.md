@@ -7770,3 +7770,11 @@ peer tables already carry `subscribable` and `subscribed`.
   `..ClientSettings::new(..)`.
 - **`values::holding`** is what a client holds of each value it subscribes to (D7), public for a shell of another
   platform; the browser shell subscribes to nothing, since a page is no instance of an open machine.
+- **What a client holds is kept by the checkpoint** (D7). `LinkEvent` gains `ValuesHeld(peer, Holding)`, told
+  after each step that moved what the client holds, which `link::deliver` hands to
+  `Endpoint::peer_values_held`; the endpoint's section of the checkpoint gains `values`, written only by a machine
+  that subscribes, so every other checkpoint is the text it was (schema `sce-mesh-checkpoint` v1 gains the optional
+  member). `ClientSettings` gains `values: Holding`, empty from `ClientSettings::new` and `from_peer`: a host that
+  restores a machine gives the link it starts `endpoint.values_held(peer).cloned().unwrap_or_default()`, or the
+  restored machine, which does not subscribe again, holds no subscription. A consumer that matches `LinkEvent`
+  exhaustively adds the arm; one that keeps checkpoints elsewhere keeps the new member with them.

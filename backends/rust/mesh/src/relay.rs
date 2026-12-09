@@ -73,7 +73,8 @@ impl GroupRelay {
             | LinkEvent::Carried(..)
             | LinkEvent::Fenced(..)
             | LinkEvent::Notified(..)
-            | LinkEvent::Unsubscribed(..) => {}
+            | LinkEvent::Unsubscribed(..)
+            | LinkEvent::ValuesHeld(..) => {}
         }
     }
 }
