@@ -4753,6 +4753,293 @@ def distribution_link_failures(tables: dict[str, dict]) -> list[str]:
             if re.search(r"\bln\s+-[a-zA-Z]*s[a-zA-Z]*\s+/usr/", spec.get("install", ""))]
 
 
+# ── Ignored tests ─────────────────────────────────────────────────
+#
+# A Rust test marked `#[ignore]` is left out of every `cargo test` that does not
+# ask for it with `--ignored`, so one that no gate asks for is run by nobody,
+# whatever its reason says. On 2026-12-09 that was every one of the sixteen in
+# the tree: seven needed the pinned Java, TLC, Apalache or TLAPS the formal
+# gates install, four a Zenoh router, one ran ten thousand sessions, two
+# measured, and one wrote goldens that `UPDATE_GOLDEN` writes as well.
+#
+# `every-ignored-test-is-run-by-a-gate` holds each to a gate whose script runs it
+# by name (`ignored_test_registrations`): a `cargo test` command of
+# scripts/gates/<slug>.sh, for a slug of the table, with `--ignored`, the test's
+# package after `-p`, its target (`--test <target>` for a test of `tests/`,
+# `--lib` for one of `src/`) and its name after `--exact`, a unit test's by its
+# module path. The gate runs it where the tool it needs is, and holds libtest
+# to having run every name it gave. The rule reads the names both ways, so a
+# registration whose test was renamed, removed or is no longer ignored is
+# refused too. A test no gate can run is named in IGNORED_WITHOUT_A_GATE with
+# why; and each `#[ignore]` says why in its own words, as `#[ignore = "..."]`.
+#
+# The other runners' markers that leave a test out whatever the run asks for,
+# Kotlin's `@Ignore` and `@Disabled`, Swift Testing's `.disabled(`, Python's
+# `@unittest.skip(` and `@pytest.mark.skip(`, and GoogleTest's `DISABLED_`, have no
+# switch a gate could pass to run the test, so the rule refuses them. A test
+# that needs what a machine may lack skips on that absence instead (a variable
+# a gate sets, a tool it installs), as the forge lanes' history tests do on
+# SCE_QUEUE_HISTORY_DIR.
+
+# The ignored tests no gate runs, by `<path>::<name>`, each with why none can.
+IGNORED_WITHOUT_A_GATE: dict[str, str] = {
+    # The judge of theorems (docs/adr/0179): TLAPS is pinned by its source and
+    # built by `sce-codegen formal install --tool tlaps`, a build no machine has
+    # run yet (the ADR's "Not yet run"), and no image carries it, so no gate
+    # proves the theorems' fixture either (scripts/gates/formal-models.sh).
+    "sce-build/tests/formal_judge.rs::the_theorems_fixture_is_proved_and_needs_its_part":
+        "needs the pinned TLAPS, which no image carries and no machine has built",
+    "sce-build/tests/formal_judge.rs::every_printed_skeleton_is_parsed_by_sany":
+        "needs the standard modules of the pinned TLAPS, which no image carries",
+    # The Zenoh binding across a real router (SCE_MESH.md): the router is
+    # upstream's zenohd, which no image carries and nothing here pins.
+    "backends/rust/mesh/tests/zenoh_through_a_router.rs::"
+    "two_machines_meet_through_a_router_and_one_reaches_the_others_engine":
+        "needs a Zenoh router, which no image carries and nothing pins",
+    "backends/rust/mesh/tests/zenoh_through_a_router.rs::"
+    "two_machines_on_two_federated_routers_meet_as_if_on_one":
+        "needs a Zenoh router, which no image carries and nothing pins",
+    "backends/rust/mesh/tests/zenoh_through_a_router.rs::"
+    "a_device_that_was_away_catches_up_from_a_hub_that_stayed_up":
+        "needs a Zenoh router, which no image carries and nothing pins",
+    "backends/rust/mesh/tests/zenoh_through_a_router.rs::"
+    "a_machine_that_loses_its_session_comes_back_and_resyncs_through_a_router":
+        "needs a Zenoh router, which no image carries and nothing pins",
+    # The decision's scale (docs/adr/0107): the same assertions run at the
+    # suite's own count in
+    # `every_delayed_send_is_delivered_once_and_never_early_across_kills`, which
+    # the workspace suite runs.
+    "tests/server/tests/delayed_sends_survive_a_killed_server.rs::"
+    "ten_thousand_sessions_keep_their_delayed_sends_across_kills":
+        "ten thousand sessions take minutes; the suite's own count runs in every workspace run",
+    "tests/server/tests/group_commit_throughput.rs::group_commit_throughput":
+        "a measurement whose numbers docs/SCE_SERVER_DEPLOY.md records, taken on the machine it names",
+    "sce-build/tests/a_forge_declaration_is_spelled_the_way_the_collision_rule_says.rs::"
+    "measure_the_spelling_of_every_declaring_attribute":
+        "a measuring tool for adding a row to the table, whose rows the test beside it holds",
+    # A writer of nineteen documents' Go and Python goldens, older than
+    # `UPDATE_GOLDEN`, which writes every golden through the tests that judge
+    # them and with the options they judge with; this one compiles without
+    # those options, so what it writes is not what they judge.
+    "sce-build/tests/forge_conformance.rs::forge_generate_golden":
+        "writes goldens without the options the tests judge them with; UPDATE_GOLDEN writes them",
+}
+
+IGNORE_ATTRIBUTE = re.compile(r'^\s*#\[ignore(?:\s*=\s*"((?:[^"\\]|\\.)*)")?\s*\]')
+RUST_FN = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?"
+    r"fn\s+([A-Za-z_][A-Za-z0-9_]*)")
+RUST_TEST_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
+
+
+def ignored_tests_in(text: str) -> list[tuple[str | None, str | None, int]]:
+    """The tests a Rust source marks `#[ignore]`: for each attribute its test's
+    name, the reason it gives (None for a bare `#[ignore]`) and its line.
+
+    The test is the first `fn` after the attribute past other attributes,
+    comments and blank lines; its name is None when something else comes first.
+    An attribute written in a comment is none."""
+    found: list[tuple[str | None, str | None, int]] = []
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        marked = IGNORE_ATTRIBUTE.match(line)
+        if not marked:
+            continue
+        name = None
+        for following in lines[index + 1:]:
+            stripped = following.strip()
+            if not stripped or stripped.startswith(("#[", "//")):
+                continue
+            named = RUST_FN.match(following)
+            name = named.group(1) if named else None
+            break
+        found.append((name, marked.group(1), index + 1))
+    return found
+
+
+def rust_test_target(repo_root: Path, path: str) -> tuple[str, str] | None:
+    """The package of a Rust source and the `cargo test` selector of its target.
+
+    The package is the one whose manifest is nearest above the file. A file
+    under its `src/` is the library's (`--lib`); one under `tests/` is the test
+    target a `[[test]]` of the manifest names for its path, or else the target
+    of its stem (of its directory, for a module of `tests/<dir>/`). None for a
+    binary's source, or when no package or target can be told."""
+    parts = Path(path).parts
+    for cut in range(len(parts) - 1, 0, -1):
+        manifest = repo_root.joinpath(*parts[:cut], "Cargo.toml")
+        if not manifest.is_file():
+            continue
+        text = manifest.read_text(encoding="utf-8")
+        table = re.search(r"^\[package\][ \t]*\n(.*?)(?=^\[|\Z)", text, re.M | re.S)
+        package = table and re.search(r'^name\s*=\s*"([^"]+)"', table.group(1), re.M)
+        if not package:
+            return None
+        inner = parts[cut:]
+        if inner[0] == "src":
+            if len(inner) > 1 and inner[1] in ("bin", "main.rs"):
+                return None
+            return package.group(1), "--lib"
+        if inner[0] == "tests" and len(inner) >= 2:
+            relative = "/".join(inner)
+            for declared in re.finditer(r"^\[\[test\]\][ \t]*\n(.*?)(?=^\[|\Z)",
+                                        text, re.M | re.S):
+                body = declared.group(1)
+                at = re.search(r'^path\s*=\s*"([^"]+)"', body, re.M)
+                called = re.search(r'^name\s*=\s*"([^"]+)"', body, re.M)
+                if at and called and at.group(1) == relative:
+                    return package.group(1), f"--test {called.group(1)}"
+            first = inner[1]
+            stem = first[:-3] if len(inner) == 2 and first.endswith(".rs") else first
+            return package.group(1), f"--test {stem}"
+        return None
+    return None
+
+
+def ignored_test_registrations(code: str) -> list[tuple[str | None, str | None, list[str]]]:
+    """The `cargo test` commands of a gate script's code (`script_code`) that
+    ask for ignored tests: each one's package after `-p`, its target selector
+    (`--lib` or `--test <name>`) and the names after `--exact`, up to the first word
+    that is no test's name. A command continued over lines with a trailing
+    backslash is one command."""
+    found: list[tuple[str | None, str | None, list[str]]] = []
+    for line in code.replace("\\\n", " ").splitlines():
+        for command in line.split("cargo test")[1:]:
+            words = [word.strip("\"'") for word in command.split()]
+            if "--ignored" not in words:
+                continue
+            package = target = None
+            for at, word in enumerate(words[:-1]):
+                if word in ("-p", "--package"):
+                    package = words[at + 1]
+                elif word == "--test":
+                    target = f"--test {words[at + 1]}"
+            if "--lib" in words:
+                target = "--lib"
+            names: list[str] = []
+            if "--exact" in words:
+                for word in words[words.index("--exact") + 1:]:
+                    if not RUST_TEST_PATH.fullmatch(word):
+                        break
+                    names.append(word)
+            found.append((package, target, names))
+    return found
+
+
+# The markers that leave a test out of its runner whatever the run asks for:
+# the files each is looked for in, the bytes a file must hold to be read, the
+# line that marks a test, and how the refusal names it.
+UNCONDITIONAL_SKIPS = (
+    (("*.kt", "*.kts"), (b"@Ignore", b"@Disabled"),
+     re.compile(r"^\s*@(?:Ignore|Disabled)\b"), "Kotlin's `@Ignore` or `@Disabled`"),
+    (("*.swift",), (b".disabled",),
+     re.compile(r"^\s*@(?:Test|Suite)\b.*\.disabled\s*\("), "Swift Testing's `.disabled(`"),
+    (("*.py",), (b"skip",),
+     re.compile(r"^\s*@(?:unittest\.skip|pytest\.mark\.skip)\s*\("),
+     "Python's `@unittest.skip(` or `@pytest.mark.skip(`"),
+    (("*.cpp", "*.cc", "*.cxx", "*.h", "*.hpp"), (b"DISABLED_",),
+     re.compile(r"^\s*(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\([^)]*\bDISABLED_"),
+     "GoogleTest's `DISABLED_`"),
+)
+
+
+def unconditional_skips_in(text: str, marker: "re.Pattern[str]") -> list[int]:
+    """The lines of `text` that mark a test with `marker`, one of
+    UNCONDITIONAL_SKIPS."""
+    return [index + 1 for index, line in enumerate(text.splitlines())
+            if marker.match(line)]
+
+
+def ignored_test_failures(repo_root: Path, table=None) -> list[str]:
+    """What `every-ignored-test-is-run-by-a-gate` refuses (see "Ignored tests"
+    above): an ignored test no gate of `table` runs and IGNORED_WITHOUT_A_GATE
+    does not name, or one it names that a gate runs; an `#[ignore]` with no
+    reason or no test after it; a registration that names no ignored test of
+    its target, or that cannot be read; an entry of IGNORED_WITHOUT_A_GATE
+    that names no ignored test; and a marker no gate can ask to run."""
+    table = GATES if table is None else table
+    failures: list[str] = []
+    registered: list[tuple[str, str, str, str]] = []
+    for slug in sorted(table):
+        script = repo_root / "scripts" / "gates" / f"{slug}.sh"
+        if not script.is_file():
+            continue
+        for package, target, names in ignored_test_registrations(script_code(script)):
+            if package is None or target is None or not names:
+                failures.append(
+                    f"scripts/gates/{slug}.sh asks `cargo test` for ignored tests "
+                    f"without naming the package (`-p`), the target (`--lib` or "
+                    f"`--test`) and each test after `--exact`, so which tests it "
+                    f"runs cannot be told")
+                continue
+            registered.extend((slug, package, target, name) for name in names)
+    ignored: list[tuple[str, str, str, str]] = []
+    for path in tracked_paths(repo_root, "*.rs"):
+        try:
+            data = (repo_root / path).read_bytes()
+        except OSError:
+            continue
+        if b"#[ignore" not in data:
+            continue
+        for name, reason, line in ignored_tests_in(data.decode("utf-8", "replace")):
+            where = f"{path}:{line}"
+            if name is None:
+                failures.append(f"{where}: an `#[ignore]` with no test function after it")
+                continue
+            if not (reason or "").strip():
+                failures.append(f"{where}: the `#[ignore]` of {name} says no reason; "
+                                "write it as `#[ignore = \"...\"]`")
+            selector = rust_test_target(repo_root, path)
+            if selector is None:
+                failures.append(f"{where}: {name} is ignored where its package and its "
+                                f"test target cannot be told")
+                continue
+            ignored.append((path, name, *selector))
+
+    def runs(entry, test) -> bool:
+        _, package, target, token = entry
+        _, name, test_package, test_target = test
+        return (package, target) == (test_package, test_target) and (
+            token == name or token.endswith(f"::{name}"))
+
+    for test in ignored:
+        key = f"{test[0]}::{test[1]}"
+        gates = sorted({entry[0] for entry in registered if runs(entry, test)})
+        if gates and key in IGNORED_WITHOUT_A_GATE:
+            failures.append(f"{key} is run by {', '.join(gates)} and IGNORED_WITHOUT_A_GATE "
+                            f"names it as run by none; drop the entry")
+        elif not gates and key not in IGNORED_WITHOUT_A_GATE:
+            failures.append(
+                f"{key} is marked `#[ignore]` and no gate runs it: name it after "
+                f"`--ignored --exact` in a `cargo test` of the gate whose machine has "
+                f"what it needs, or say in IGNORED_WITHOUT_A_GATE why none can")
+    for entry in registered:
+        if not any(runs(entry, test) for test in ignored):
+            slug, package, target, token = entry
+            failures.append(
+                f"scripts/gates/{slug}.sh runs `{token}` of `-p {package} {target}` as an "
+                f"ignored test, and that target has no ignored test of that name: "
+                f"renamed, removed, or no longer ignored")
+    present = {f"{test[0]}::{test[1]}" for test in ignored}
+    for key in sorted(set(IGNORED_WITHOUT_A_GATE) - present):
+        failures.append(f"IGNORED_WITHOUT_A_GATE names {key}, which is no ignored test "
+                        f"of the tree")
+    for pathspecs, needles, marker, said in UNCONDITIONAL_SKIPS:
+        for path in tracked_paths(repo_root, *pathspecs):
+            try:
+                data = (repo_root / path).read_bytes()
+            except OSError:
+                continue
+            if not any(needle in data for needle in needles):
+                continue
+            for line in unconditional_skips_in(data.decode("utf-8", "replace"), marker):
+                failures.append(
+                    f"{path}:{line}: {said} leaves a test out of every run, and no gate "
+                    f"can ask for it; skip on the absence of what the test needs, "
+                    f"which a gate provides, or remove the test")
+    return failures
+
+
 def print_self_test_failures(failures: list[str]) -> int:
     """Print what the self-test found wrong, and the exit status it ends with."""
     for f in failures:
@@ -8990,6 +9277,82 @@ def self_test(repo_root: Path) -> int:
             f"deny the warnings group and 2-3 do not; the reader caught {caught}")
     failures.extend(f"no-crate-a-dependent-compiles-denies-warnings: {f}"
                     for f in warnings_denial_failures(repo_root))
+
+    # every-ignored-test-is-run-by-a-gate. Every Rust test marked #[ignore] is run
+    # by name by a gate, or IGNORED_WITHOUT_A_GATE says why none can, and no
+    # marker of another runner leaves a test out of every run (see "Ignored
+    # tests" above). The fixtures hold the readers to each shape they take and
+    # each they pass over, so a reader that stopped matching cannot pass the
+    # sweep below by finding nothing.
+    cases += 1
+    fixture_source = "\n".join([
+        "#[test]",
+        '#[ignore = "needs a tool"]',
+        "fn needs_a_tool() {}",
+        "/// #[ignore] in a comment",
+        "fn commented() {}",
+        "#[ignore]",
+        "#[cfg(unix)]",
+        "/// its doc",
+        "",
+        "pub(crate) async fn bare() {}",
+        '    #[ignore = "a \\"quoted\\" reason"]',
+        "    fn nested() {}",
+        '#[ignore = "x"]',
+        "struct NotATest;",
+    ])
+    read = ignored_tests_in(fixture_source)
+    expected = [("needs_a_tool", "needs a tool", 2), ("bare", None, 6),
+                ("nested", 'a \\"quoted\\" reason', 11), (None, "x", 13)]
+    if read != expected:
+        failures.append(
+            f"every-ignored-test-is-run-by-a-gate: the fixture's source marks "
+            f"{expected}, and the reader read {read}")
+    fixture_gate = "\n".join([
+        'run_ignored "the judge\'s tests" cargo test -p pkg --features cli \\',
+        "    --test judge -- --ignored --exact \\",
+        "    first_test \\",
+        "    second_test",
+        "cargo test -p pkg --lib -- --ignored --exact a::tests::unit --nocapture",
+        "cargo test -p pkg --test judge -- --exact not_ignored",
+        "cargo test --workspace -- --ignored",
+    ])
+    read = ignored_test_registrations(fixture_gate)
+    expected = [("pkg", "--test judge", ["first_test", "second_test"]),
+                ("pkg", "--lib", ["a::tests::unit"]), (None, None, [])]
+    if read != expected:
+        failures.append(
+            f"every-ignored-test-is-run-by-a-gate: the fixture's gate asks for "
+            f"{expected}, and the reader read {read}")
+    for path, selector in (
+            ("sce-build/tests/formal_judge.rs", ("sce-build", "--test formal_judge")),
+            ("sce-build/src/formal/verdicts/deployment.rs", ("sce-build", "--lib")),
+            ("sce-build/src/main.rs", None)):
+        told = rust_test_target(repo_root, path)
+        if told != selector:
+            failures.append(
+                f"every-ignored-test-is-run-by-a-gate: {path} is a source of "
+                f"{selector}, and the reader told {told}")
+    fixture_markers = {
+        "Kotlin's": ["    @Ignore", '@Disabled("why")', "@DisabledOnOs(OS.MAC)",
+                     "// @Ignore", "val Ignore = 1"],
+        "Swift Testing's": ['@Test(.disabled("why"))', "@Suite(.disabled())",
+                            "@Test(.enabled(if: ready))", "// @Test(.disabled())"],
+        "Python's": ['@unittest.skip("why")', "    @pytest.mark.skip(reason='x')",
+                     "@unittest.skipUnless(ok, 'why')", "@pytest.mark.skipif(x)",
+                     "# @unittest.skip('why')"],
+        "GoogleTest's": ["TEST(Suite, DISABLED_Case) {", "TEST_F(DISABLED_Suite, Case)",
+                         "TEST(Suite, Case) {", "// TEST(Suite, DISABLED_Case)"],
+    }
+    for _, _, marker, said in UNCONDITIONAL_SKIPS:
+        label = next(key for key in fixture_markers if said.startswith(key))
+        marked = unconditional_skips_in("\n".join(fixture_markers[label]), marker)
+        if marked != [1, 2]:
+            failures.append(
+                f"every-ignored-test-is-run-by-a-gate: the fixture's lines 1-2 mark a "
+                f"test with {said} and the others do not; the reader marked {marked}")
+    failures.extend(f"every-ignored-test-is-run-by-a-gate: {f}"
+                    for f in ignored_test_failures(repo_root))
 
     if failures:
         return print_self_test_failures(failures)
