@@ -706,6 +706,25 @@ install_inputs = ["scripts/install_bazel.sh"]
 prefix_file = "bin/bazel"
 needed_by = ["embed-vendor"]
 
+# cosign at the release `scripts/install_cosign.sh` pins, the release binary checked against the
+# SHA-256 its release lists. The runner checks the image a gate runs in with it before anything runs
+# in it: the signature and the provenance the builder of the gate images made (`verified` in
+# tools/git-hooks/gate_image.py, docs/adr/0215), so every gate in an image needs it, and no other
+# gate does. gate_image.py looks for it where this table puts it, and a hosted lane's job puts it
+# there by running the same script. The binary answers `--version` with an error, so it is asked
+# with `cosign version`, which prints `GitVersion:    v<release>`; `check` is the default, the
+# version. The registry's self-test holds the table to the pin, the place and the gates
+# (`a-gate-image-is-checked-with-the-pinned-cosign`).
+[platform.linux.tools.cosign]
+version_file = "scripts/install_cosign.sh"
+version_pattern = '^COSIGN_VERSION=([0-9.]+)$'
+path = "~/.local/share/cosign/{version}/bin/cosign"
+version_args = ["version"]
+install = "COSIGN_ROOT={prefix} bash scripts/install_cosign.sh"
+install_inputs = ["scripts/install_cosign.sh"]
+prefix_file = "bin/cosign"
+needed_by = ["authoring-core", "c11-mcu", "clang-format", "codec-no-alloc", "cpp-interface-standard", "cpp-suite", "cpp-suite-wasm", "drift-suites", "ecma262-lowered-cpp", "ecma262-lowered-swift", "embed-manifest-failfast", "embed-vendor", "example-codegen", "forge-c11", "forge-cpp", "forge-go", "forge-kotlin", "forge-python", "forge-rust", "forge-swift", "formal-isolation", "formal-models", "formal-proofs", "formal-seams", "formal-symbolic", "formal-traces", "generated-diff", "genmc-queue", "install-consumer", "mutation-rounds", "mutation-swift", "regen-reproduces", "release", "swift-backend", "targets", "tree-hygiene", "visualizer-layout", "visualizer-wasm", "w3c-c11", "w3c-cpp", "w3c-go", "w3c-kotlin", "w3c-python", "w3c-python-bindings", "w3c-rust", "w3c-swift", "w3c-wasm", "wasm32-scenarios", "workspace-tests"]
+
 # Headless Chrome, pinned as a Chrome for Testing release (`scripts/install_chrome.sh`, which says
 # why and how it is checked). `prefix_link` makes the unpacked archive the store entry, because the
 # binary loads the files beside it. `check` is the default, the version: the binary prints
