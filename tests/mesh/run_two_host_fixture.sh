@@ -96,7 +96,7 @@ WORKER_LINK=veth-sce-w
 WORKER_SIDE=""
 make_wire() {
     local ours i said
-    ours="$(readlink "/proc/$/ns/net")" || return 1
+    ours="$(readlink /proc/self/ns/net)" || return 1
     # The holder writes nothing to this run's output: a probe reads that
     # output to its end, and a holder still holding it open would keep the
     # probe waiting. What `unshare` says when it fails goes to a file.
