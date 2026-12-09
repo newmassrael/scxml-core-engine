@@ -887,6 +887,13 @@ pub trait ComposedSpelling {
     fn unit_entry_bytes(&self, _max: u32, held: &Held) -> String {
         self.copy_whole(held, false)
     }
+    /// The type a record's unit holds the part `unit` in, for a backend that
+    /// names it where it binds a part of a unit's value (C11, whose binding is
+    /// a pointer of the part's type): `None`, the default, for a backend that
+    /// names none.
+    fn unit_type(&self, _unit: &UnitPart<'_>) -> Option<String> {
+        None
+    }
     /// Whether the part `unit`, a list or a value that may be absent that
     /// names no record, enum or union, is made part by part, as one that names
     /// one is ([`Self::unit_list`], [`Self::unit_optional`]): false, the
@@ -1399,12 +1406,16 @@ pub struct UnionWriteArm {
 /// unit declares ([`ComposedSpelling::unit_union`]): the variant's declared
 /// name, which the unit names its case by, whether the case holds a record,
 /// which the arm binds to [`ComposedSpelling::copy_binding`], and the machine's
-/// value of the case, its record made from the one bound.
+/// value of the case, its record made from the one bound. `record_ty` is the
+/// type the leaving value holds the case's record in, as
+/// [`ComposedSpelling::unit_type`] names it, for a backend whose binding names
+/// its type (C11); `None` for an empty case and where no type is named.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitUnionArm {
     pub variant: String,
     pub holds_record: bool,
     pub value: String,
+    pub record_ty: Option<String>,
 }
 
 /// A part of a value as a record's unit declares it, which the machine's value
@@ -2436,9 +2447,21 @@ fn part_from_unit(
                         &element,
                     )?),
                 };
+                let record_ty = case.record.as_ref().and_then(|record| {
+                    spelling.unit_type(&UnitPart {
+                        ty: &ValueType::Record {
+                            alias: record.clone(),
+                        },
+                        within: Some(&union.key),
+                        records,
+                        documents,
+                        entry: false,
+                    })
+                });
                 arms.push(UnitUnionArm {
                     variant: case.variant.name.clone(),
                     holds_record: record.is_some(),
+                    record_ty,
                     value: spelling.union_value(
                         &ty,
                         &union.union.tag,
