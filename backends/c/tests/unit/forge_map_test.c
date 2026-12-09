@@ -17,7 +17,9 @@
 // type names the order it is walked in (docs/adr/0207) is walked in the order of its
 // comparison in every storage, keeps the sorted positions of its entries beside their links,
 // calls the comparison for a put of an absent key and for nothing else, and holds the same
-// entries as a map of the put order whatever the comparison answers.
+// entries as a map of the put order whatever the comparison answers. A search made once
+// (docs/adr/0161), read and put through, answers what a search made each time answers, in
+// every storage.
 //
 // Each check names what it holds; the line that breaks it is the one in the header that
 // spells what the check names.
@@ -1695,6 +1697,103 @@ static void an_ordered_map_of_records_that_hold_maps_orders_and_starts_them(void
     expect(keys_walked(&lent, keys, 3u) == 2u && keys[0] == 2u && keys[1] == 1u, "the lent map walks 2, 1");
 }
 
+// Whether two maps of `uint16_t` keys and `uint32_t` values hold the same entries in the same
+// order.
+static bool same_entries_in_order(const void *one, const void *other) {
+    uint32_t a = sce_map_first(one);
+    uint32_t b = sce_map_first(other);
+    while (a != SCE_MAP_NO_ENTRY && b != SCE_MAP_NO_ENTRY) {
+        if (*(const uint16_t *)sce_map_key_at(one, a) != *(const uint16_t *)sce_map_key_at(other, b) ||
+            *(const uint32_t *)sce_map_value_at(one, a) != *(const uint32_t *)sce_map_value_at(other, b)) {
+            return false;
+        }
+        a = sce_map_next(one, a);
+        b = sce_map_next(other, b);
+    }
+    return a == SCE_MAP_NO_ENTRY && b == SCE_MAP_NO_ENTRY && sce_map_count(one) == sce_map_count(other);
+}
+
+// docs/adr/0161, D2: a search made once answers what a search made each time answers. On a map
+// that holds its own arrays, on a lent map that keeps no index and on one that keeps an index,
+// and on a map whose type names its order, each step searches a key once and reads it and puts
+// it through what the search found, beside a twin of the same form that searches the key at
+// every read and put: whether the key is held, its value, what the put did and the entries in
+// order are the same after every step. A put through the search leaves it naming the key's
+// entry, so a read through it reads the value put and a second put through it replaces that
+// value; a full map answers `full` through it, and it still finds the key absent.
+static void a_search_made_once_answers_what_a_search_made_each_time_answers(void) {
+    enum { BOUND = 12, KEYS = 24, STEPS = 20000, FORMS = 4 };
+
+    static order_map_t owned[2];
+    static order_map_lent_t lent[2][2];
+    static order_map_lent_slot_t runs[2][2][BOUND];
+    static uint32_t cells[2][2u * BOUND];
+    static sorted_map_t sorted[2];
+    void *once[FORMS];
+    void *each[FORMS];
+    uint64_t source = UINT64_C(0x9e3779b97f4a7c15);
+    bool kept = true;
+    for (size_t twin = 0u; twin < 2u; ++twin) {
+        order_map_start(&owned[twin], SEED);
+        expect(order_map_init_over(&lent[twin][0], SEED, runs[twin][0], BOUND, BOUND),
+               "a map lent its bound and no index is made");
+        expect(order_map_init_over_indexed(&lent[twin][1], SEED, runs[twin][1], BOUND, cells[twin], 2u * BOUND, BOUND),
+               "a map lent its bound and an index is made");
+        sorted_map_start(&sorted[twin], SEED);
+    }
+    once[0] = &owned[0];
+    once[1] = &lent[0][0];
+    once[2] = &lent[0][1];
+    once[3] = &sorted[0];
+    each[0] = &owned[1];
+    each[1] = &lent[1][0];
+    each[2] = &lent[1][1];
+    each[3] = &sorted[1];
+    for (int step = 0; step < STEPS && kept; ++step) {
+        const uint64_t draw = xorshift(&source);
+        const uint16_t key = (uint16_t)(draw % KEYS);
+        const uint32_t value = (uint32_t)(draw >> 32);
+        const uint32_t again = value ^ UINT32_C(0x5a5a5a5a);
+        const uint64_t op = (draw >> 8) % 16u;
+        for (size_t form = 0u; form < FORMS && kept; ++form) {
+            if (op <= 9u) {
+                sce_map_search_t search = sce_map_find(once[form], &key, NULL);
+                const sce_map_found_t through = sce_map_found_lookup(once[form], search);
+                const sce_map_found_t searched = sce_map_lookup(each[form], &key, NULL);
+                kept = kept && sce_map_found_holds(search) == sce_map_holds(each[form], &key, NULL);
+                kept = kept && through.found == searched.found &&
+                       (!through.found || *(const uint32_t *)through.value == *(const uint32_t *)searched.value);
+                if (op <= 8u) {
+                    const sce_map_put_outcome_t put =
+                        sce_map_put_found(once[form], &search, &key, sizeof(key), &value, sizeof(value));
+                    kept = kept && put == sce_map_put(each[form], &key, sizeof(key), &value, sizeof(value));
+                    if (put == SCE_MAP_PUT_FULL) {
+                        kept = kept && !sce_map_found_holds(search);
+                    } else {
+                        const sce_map_found_t put_there = sce_map_found_lookup(once[form], search);
+                        kept = kept && sce_map_found_holds(search) && put_there.found &&
+                               *(const uint32_t *)put_there.value == value;
+                    }
+                    if (put != SCE_MAP_PUT_FULL && op % 2u == 0u) {
+                        kept =
+                            kept &&
+                            sce_map_put_found(once[form], &search, &key, sizeof(key), &again, sizeof(again)) ==
+                                SCE_MAP_PUT_REPLACED &&
+                            sce_map_put(each[form], &key, sizeof(key), &again, sizeof(again)) == SCE_MAP_PUT_REPLACED;
+                    }
+                }
+            } else if (op <= 14u) {
+                kept = kept && sce_map_remove(once[form], &key, NULL) == sce_map_remove(each[form], &key, NULL);
+            } else {
+                sce_map_clear(once[form]);
+                sce_map_clear(each[form]);
+            }
+            kept = kept && same_entries_in_order(once[form], each[form]);
+        }
+    }
+    expect(kept, "a search made once answers what a search made each time answers, in every storage");
+}
+
 int main(void) {
     siphash_meets_the_reference_vectors();
     keys_are_equal_by_their_canonical_bytes();
@@ -1728,6 +1827,7 @@ int main(void) {
     an_ordered_map_of_ordered_sets_keeps_each_order();
     an_ordered_map_of_records_that_hold_maps_orders_and_starts_them();
     a_lent_ordered_map_keeps_its_positions_past_a_retired_slot();
+    a_search_made_once_answers_what_a_search_made_each_time_answers();
     if (failures != 0) {
         (void)fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
