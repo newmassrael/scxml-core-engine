@@ -991,7 +991,9 @@ _sce_gate_w3c_report_attr() {
 #   - the interactive suite, when the run holds it, passed, and its GoogleTest
 #     report counts at least SCE_GATE_W3C_INTERACTIVE_FLOOR passing cases. It
 #     runs every fixture of the registry (W3CTestRegistry::fixtureIds), and a
-#     fixture it cannot find, load or start fails its cases; the one skip is a
+#     fixture it cannot find, load or start fails its cases, but for one its
+#     manual verifier judges a refusal at load conformant (test 301), whose
+#     cases pass on that refusal; the one skip is a
 #     fixture whose run is not the same run twice (test 579 and the BasicHTTP
 #     fixtures, five cases each), which has no replay to compare. The floor
 #     holds a suite that selected fewer fixtures than its name claims.

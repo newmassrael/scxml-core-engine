@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "InteractiveTestRunner.h"
+#include "ManualVerification.h"
 #include "W3CTestRegistry.h"
 #include "common/Logger.h"
 #include "core/LogMacros.h"
@@ -66,7 +67,8 @@ bool isNonDeterministic(const std::string &fixtureId) {
  * The only reason a case of this suite is not run: every scenario compares a
  * replay with the run it replays, which a run that is not the same run twice
  * does not have. A fixture that cannot be loaded or started is no such
- * reason; loadFixture() fails the case.
+ * reason: loadFixture() fails the case, or passes it when the refusal is the
+ * fixture's conformant outcome.
  */
 std::optional<std::string> whyNotReplayable(const std::string &fixtureId) {
     if (isNonDeterministic(fixtureId)) {
@@ -165,6 +167,17 @@ std::string getTestSCXMLPath(const std::string &fixtureId) {
 }
 
 /**
+ * @brief How a fixture's document came to a scenario
+ */
+enum class FixtureLoad {
+    /// Loaded and in its initial configuration: the scenario runs on it
+    Started,
+    /// Refused at load, and the fixture's verifier judges that refusal its
+    /// conformant outcome: the case has passed, and there is no run to replay
+    RefusedAsConformant,
+};
+
+/**
  * @brief Load a fixture's document into `runner` and enter its initial
  * configuration
  *
@@ -172,8 +185,17 @@ std::string getTestSCXMLPath(const std::string &fixtureId) {
  * document is missing, does not load, or does not start fails the case that
  * asked for it. A skip here would count a fixture the suite never judged as
  * one it chose not to judge.
+ *
+ * A refusal at load is judged rather than assumed to be a fault. Some
+ * fixtures exist to be refused (test 301 names a `<script>` whose src cannot
+ * be downloaded, and the platform must reject the document); their verdict
+ * is their manual verifier's (manualVerifierFor), the one the W3C runner
+ * gives, asked here about a run that was refused at load. When it passes
+ * that run, `load` says so and the case has passed; a refusal of any other
+ * fixture, or one its verifier does not accept, fails the case.
  */
-::testing::AssertionResult loadFixture(InteractiveTestRunner &runner, const std::string &fixtureId) {
+::testing::AssertionResult loadFixture(InteractiveTestRunner &runner, const std::string &fixtureId, FixtureLoad &load) {
+    load = FixtureLoad::Started;
     const std::string path = getTestSCXMLPath(fixtureId);
     if (path.empty()) {
         return ::testing::AssertionFailure() << "Test " << fixtureId
@@ -181,6 +203,17 @@ std::string getTestSCXMLPath(const std::string &fixtureId) {
                                                 "for it";
     }
     if (!runner.loadSCXML(path)) {
+        if (const ManualVerifier *verifier = manualVerifierFor(fixtureId)) {
+            const ValidationResult verdict = verifier->judge(ManualRun{});  // A run refused at load
+            if (verdict.finalResult == TestResult::PASS) {
+                load = FixtureLoad::RefusedAsConformant;
+                ::testing::Test::RecordProperty("refused_at_load", verdict.reason);
+                return ::testing::AssertionSuccess();
+            }
+            return ::testing::AssertionFailure()
+                   << "Test " << fixtureId << ": " << path
+                   << " did not load, and its verifier does not accept the refusal: " << verdict.reason;
+        }
         return ::testing::AssertionFailure() << "Test " << fixtureId << ": " << path << " did not load";
     }
     if (!runner.initialize()) {
@@ -271,7 +304,11 @@ TEST_P(ComprehensiveInteractiveTest, ForwardBackwardDeterminism) {
     }
 
     InteractiveTestRunner runner;
-    ASSERT_TRUE(loadFixture(runner, testId));
+    FixtureLoad load = FixtureLoad::Started;
+    ASSERT_TRUE(loadFixture(runner, testId, load));
+    if (load == FixtureLoad::RefusedAsConformant) {
+        return;  // The refusal was judged (loadFixture); there is no run to replay
+    }
 
     // Stage 1: Execute forward steps and capture snapshots
     std::vector<StateSnapshot> forwardSnapshots;
@@ -399,7 +436,11 @@ TEST_P(ComprehensiveInteractiveTest, ResetReplayConsistency) {
     }
 
     InteractiveTestRunner runner;
-    ASSERT_TRUE(loadFixture(runner, testId));
+    FixtureLoad load = FixtureLoad::Started;
+    ASSERT_TRUE(loadFixture(runner, testId, load));
+    if (load == FixtureLoad::RefusedAsConformant) {
+        return;  // The refusal was judged (loadFixture); there is no run to replay
+    }
 
     // Stage 1: Execute to completion and capture all snapshots
     std::vector<StateSnapshot> firstRunSnapshots;
@@ -477,7 +518,11 @@ TEST_P(ComprehensiveInteractiveTest, ComplexNavigationPattern) {
     }
 
     InteractiveTestRunner runner;
-    ASSERT_TRUE(loadFixture(runner, testId));
+    FixtureLoad load = FixtureLoad::Started;
+    ASSERT_TRUE(loadFixture(runner, testId, load));
+    if (load == FixtureLoad::RefusedAsConformant) {
+        return;  // The refusal was judged (loadFixture); there is no run to replay
+    }
 
     // Stage 1: Execute forward and capture all snapshots
     std::vector<StateSnapshot> referenceSnapshots;
@@ -604,7 +649,11 @@ TEST_P(ComprehensiveInteractiveTest, MultipleResetConsistency) {
     }
 
     InteractiveTestRunner runner;
-    ASSERT_TRUE(loadFixture(runner, testId));
+    FixtureLoad load = FixtureLoad::Started;
+    ASSERT_TRUE(loadFixture(runner, testId, load));
+    if (load == FixtureLoad::RefusedAsConformant) {
+        return;  // The refusal was judged (loadFixture); there is no run to replay
+    }
 
     // Execute 3 cycles: Execute → Reset → Execute → Reset → Execute
     const int numCycles = 3;
@@ -676,7 +725,11 @@ TEST_P(ComprehensiveInteractiveTest, RandomNavigationStress) {
     }
 
     InteractiveTestRunner runner;
-    ASSERT_TRUE(loadFixture(runner, testId));
+    FixtureLoad load = FixtureLoad::Started;
+    ASSERT_TRUE(loadFixture(runner, testId, load));
+    if (load == FixtureLoad::RefusedAsConformant) {
+        return;  // The refusal was judged (loadFixture); there is no run to replay
+    }
 
     // Stage 1: Capture reference execution
     std::vector<StateSnapshot> referenceSnapshots;
