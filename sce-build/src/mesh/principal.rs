@@ -125,7 +125,7 @@ pub fn proof_of_person(machine: &str, deploy: &DeployConfig) -> Result<(), Strin
                 target.name()
             ));
         }
-        if binding.receipt != ReceiptMode::Durable {
+        if binding.receipt() != ReceiptMode::Durable {
             return Err(format!(
                 "{at} does not receive under `receipt: durable`, and an event is told the person \
                  of the incarnation it was taken in under, which only an instance's completion \

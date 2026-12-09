@@ -1304,6 +1304,21 @@ pub enum DeployError {
         missing: String,
     },
 
+    /// A binding on `transport: store` that cannot join its two machines through the session
+    /// store they share (docs/adr/0182, D1): an end that is no keyed pool, a target that names
+    /// no machine or one of another device, another end that does not bind this machine back
+    /// over the store, or a key the binding does not read. `key` is the key of the binding the
+    /// refusal stands on, when it stands on one. Read off the deployment alone.
+    #[error(
+        "machine '{machine}': binding '{target}' on transport `store` cannot be kept — {reason}."
+    )]
+    InvalidStoreBinding {
+        machine: String,
+        target: String,
+        key: Option<&'static str>,
+        reason: String,
+    },
+
     /// A keyed pool reads its key from a field of the requests' data, and a
     /// request the machine serves does not carry that field as a key
     /// (SCE_MESH.md §mesh-14.4). Judged against the machine's document, when
@@ -3284,6 +3299,15 @@ impl DeployError {
             Self::ReceiptWithoutPersistence {
                 machine, target, ..
             } => binding(machine, target).key("receipt"),
+            Self::InvalidStoreBinding {
+                machine,
+                target,
+                key,
+                ..
+            } => match *key {
+                Some(key) => binding(machine, target).key(key),
+                None => binding(machine, target),
+            },
             Self::SessionKeyNotInRequest { machine, .. } => {
                 P::machine(machine).key("sessions").key("key_from")
             }
@@ -3906,6 +3930,25 @@ pub enum TopologyError {
         machine: String,
         target: super::target::TargetId,
         transport: String,
+    },
+
+    /// A request that waits for its reply (`<invoke type="sce:mesh-rpc">`) is reached over a
+    /// binding on `transport: store` (docs/adr/0182, D5). A store binding carries one-way sends:
+    /// the request's correlation would live in a router's memory and end at a restore, beside
+    /// the store's promise that nothing sent is lost. `invoke` is the request's id and `state`
+    /// the state that holds it.
+    #[error(
+        "machine '{machine}': the request `<invoke type=\"sce:mesh-rpc\">` '{invoke}' of state \
+         '{state}' is reached over binding '{target}' (transport: store), which carries one-way \
+         sends: a request held for its reply would end at a restore. Send the command with \
+         `<send>` and take its result as a later send to `_event.origin`, or bind '{target}' \
+         over a transport that carries a request."
+    )]
+    RequestOverStoreBinding {
+        machine: String,
+        target: super::target::TargetId,
+        state: String,
+        invoke: String,
     },
 
     /// A binding's `events:` table declares an entry for an SCXML event
@@ -4931,6 +4974,23 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), target.clone(), missing.clone()],
+        },
+        DeployError::InvalidStoreBinding {
+            machine,
+            target,
+            reason,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshDeployInvalidStoreBinding,
+            stage: Stage::MeshDeploy,
+            // The refusal stands on the binding, or on the key of it at fault, by its key
+            // path: no one scalar is the value refused.
+            actual: None,
+            // A machine made a keyed pool, a binding declared or moved to another transport, a
+            // key removed: which depends on what the deployment is for, so nothing is offered.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), target.clone(), reason.clone()],
         },
         DeployError::SessionKeyNotInRequest {
             machine,
@@ -6809,6 +6869,27 @@ fn topology_fields(e: &TopologyError) -> DiagnosticPayload {
                 machine.clone(),
                 target.as_str().to_string(),
                 transport.clone(),
+            ],
+        },
+        TopologyError::RequestOverStoreBinding {
+            machine,
+            target,
+            state,
+            invoke,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshTopologyRequestOverStoreBinding,
+            stage: Stage::MeshTopology,
+            // The request refused, by the id it is told back by.
+            actual: Some(invoke.clone()),
+            // The command sent with `<send>`, or the peer bound over another transport: two
+            // repairs, neither offered as the fix.
+            expected: None,
+            fix: None,
+            key_fragments: vec![
+                machine.clone(),
+                target.as_str().to_string(),
+                state.clone(),
+                invoke.clone(),
             ],
         },
         TopologyError::EventBindingUnused {

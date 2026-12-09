@@ -474,7 +474,9 @@ impl TargetStateView {
                 "TargetStateView::from_topology: unimplemented transport '{transport_name}' \
                  should have been rejected by the registry-lookup stage in generate_cpp_mesh"
             ),
-            TransportState::Wss { .. } | TransportState::ZenohInbox => unreachable!(
+            TransportState::Wss { .. }
+            | TransportState::ZenohInbox
+            | TransportState::Store { .. } => unreachable!(
                 "TargetStateView::from_topology: '{}' is served by the host cores and \
                  should have been rejected by refuse_transports_not_served_by in generate_cpp_mesh",
                 state.transport_name()

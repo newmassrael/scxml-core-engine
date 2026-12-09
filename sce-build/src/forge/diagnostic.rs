@@ -3921,6 +3921,10 @@ pub enum DiagnosticCode {
     /// checkpointed.
     #[serde(rename = "mesh/deploy-receipt-without-persistence")]
     MeshDeployReceiptWithoutPersistence,
+    /// A binding on `transport: store` cannot join its two machines through
+    /// the session store they share (docs/adr/0182, D1).
+    #[serde(rename = "mesh/deploy-invalid-store-binding")]
+    MeshDeployInvalidStoreBinding,
     /// A keyed pool's key field is not carried, as a key, by a request the
     /// machine serves.
     #[serde(rename = "mesh/deploy-sessions-key-not-in-request")]
@@ -4484,6 +4488,10 @@ pub enum DiagnosticCode {
     /// authenticator (docs/adr/0107, D2).
     #[serde(rename = "mesh/topology-binding-without-authenticator")]
     MeshTopologyBindingWithoutAuthenticator,
+    /// A request that waits for its reply is reached over a store binding,
+    /// which carries one-way sends (docs/adr/0182, D5).
+    #[serde(rename = "mesh/topology-request-over-store-binding")]
+    MeshTopologyRequestOverStoreBinding,
     #[serde(rename = "mesh/topology-event-binding-unused")]
     MeshTopologyEventBindingUnused,
     #[serde(rename = "mesh/topology-ordering-cannot-be-guaranteed")]
@@ -5541,6 +5549,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployConfigInvalid,
         MeshDeployInvalidReceipt,
         MeshDeployReceiptWithoutPersistence,
+        // ADR 0182, D1: a store binding that cannot join its two machines
+        MeshDeployInvalidStoreBinding,
         MeshDeployInvalidRetryPolicy,
         MeshDeployInvalidAuthPolicy,
         MeshDeployDiscoveryNotSupported,
@@ -5657,6 +5667,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshTopologyInvalidBindingField,
         // ADR 0107, D2: a mailbox binding that names no authenticator
         MeshTopologyBindingWithoutAuthenticator,
+        // ADR 0182, D5: a request held for its reply over a store binding
+        MeshTopologyRequestOverStoreBinding,
         MeshTopologyEventBindingUnused,
         MeshTopologyOrderingCannotBeGuaranteed,
         MeshTopologyPoolParamNameMissing,
@@ -6594,6 +6606,10 @@ impl DiagnosticCode {
 
             // ── A machine that reads a person (docs/adr/0116, D10) ──
             MeshCodegenPrincipalUnproved => Some("ADR 0116 D10"),
+
+            // ── The store binding (docs/adr/0182, D1 and D5) ──
+            MeshDeployInvalidStoreBinding => Some("ADR 0182 D1"),
+            MeshTopologyRequestOverStoreBinding => Some("ADR 0182 D5"),
 
             // ── Checkpoint and durable receipt (SCE_MESH.md §10.11) ──
             MeshDeployInvalidReceipt
@@ -7585,6 +7601,7 @@ impl DiagnosticCode {
             | MeshDeployConfigInvalid
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
+            | MeshDeployInvalidStoreBinding
             | MeshDeployInvalidRetryPolicy
             | MeshDeployInvalidAuthPolicy
             | MeshDeployDiscoveryNotSupported
@@ -7690,6 +7707,7 @@ impl DiagnosticCode {
             | MeshTopologyMissingBindingField
             | MeshTopologyInvalidBindingField
             | MeshTopologyBindingWithoutAuthenticator
+            | MeshTopologyRequestOverStoreBinding
             | MeshTopologyEventBindingUnused
             | MeshTopologyOrderingCannotBeGuaranteed
             | MeshTopologyPoolParamNameMissing
@@ -8419,6 +8437,7 @@ impl DiagnosticCode {
             MeshDeployInvalidJournal => "mesh/deploy-invalid-journal",
             MeshDeployInvalidReceipt => "mesh/deploy-invalid-receipt",
             MeshDeployReceiptWithoutPersistence => "mesh/deploy-receipt-without-persistence",
+            MeshDeployInvalidStoreBinding => "mesh/deploy-invalid-store-binding",
             MeshDeploySessionsKeyNotInRequest => "mesh/deploy-sessions-key-not-in-request",
             MeshDeployConfigMissing => "mesh/deploy-config-missing",
             MeshDeployConfigUnknown => "mesh/deploy-config-unknown",
@@ -8598,6 +8617,7 @@ impl DiagnosticCode {
             MeshTopologyBindingWithoutAuthenticator => {
                 "mesh/topology-binding-without-authenticator"
             }
+            MeshTopologyRequestOverStoreBinding => "mesh/topology-request-over-store-binding",
             MeshTopologyEventBindingUnused => "mesh/topology-event-binding-unused",
             MeshTopologyOrderingCannotBeGuaranteed => "mesh/topology-ordering-cannot-be-guaranteed",
             MeshTopologyPoolParamNameMissing => "mesh/topology-pool-param-name-missing",
@@ -24199,6 +24219,17 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:c696c565962a15c1","code":"mesh/deploy-receipt-without-persistence","stage":"mesh-deploy","spec":"SCE Mesh §10.11","message":"machine 'calendar': binding '#phone' declares `receipt: durable`, which needs both machines it joins checkpointed, and machine 'phone' is not: it declares no `persistence: checkpoint`, is no keyed pool, and is held in the tree of no machine that is. Declare `persistence: checkpoint` on 'phone', or remove `receipt: durable`.","actual":"phone"}"#,
             ),
             (
+                "mesh/deploy-invalid-store-binding",
+                DeployError::InvalidStoreBinding {
+                    machine: "rooms".into(),
+                    target: "#guest".into(),
+                    key: Some("receipt"),
+                    reason: "`receipt:` is not read on a store binding, since its receipt is the store's, durable by construction: an envelope is appended by the write that keeps the checkpoint that sent it, and taken in once by the session it names".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2e74161f612cafa9","code":"mesh/deploy-invalid-store-binding","stage":"mesh-deploy","spec":"ADR 0182 D1","message":"machine 'rooms': binding '#guest' on transport `store` cannot be kept — `receipt:` is not read on a store binding, since its receipt is the store's, durable by construction: an envelope is appended by the write that keeps the checkpoint that sent it, and taken in once by the session it names."}"#,
+            ),
+            (
                 "mesh/deploy-sessions-key-not-in-request",
                 DeployError::SessionKeyNotInRequest {
                     machine: "rooms".into(),
@@ -25480,6 +25511,17 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:ab88acfe148a4c4b","code":"mesh/topology-binding-without-authenticator","stage":"mesh-topology","spec":"SCE Mesh §14","message":"machine 'ecu_a': binding '#motor' (transport: https) names no authenticator, so any caller could claim a name and read its mailbox. Add 'authenticator:' with one of bearer, install, mtls to the binding in deploy.yaml.","fix":{"kind":"add_attribute","element":"machines.ecu_a.bindings.#motor","attr":"authenticator"}}"#,
+            ),
+            (
+                "mesh/topology-request-over-store-binding",
+                TopologyError::RequestOverStoreBinding {
+                    machine: "rooms".into(),
+                    target: TargetId::new("#guest").unwrap(),
+                    state: "asking".into(),
+                    invoke: "ask".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:e6cc4b1873e183b9","code":"mesh/topology-request-over-store-binding","stage":"mesh-topology","spec":"ADR 0182 D5","message":"machine 'rooms': the request `<invoke type=\"sce:mesh-rpc\">` 'ask' of state 'asking' is reached over binding '#guest' (transport: store), which carries one-way sends: a request held for its reply would end at a restore. Send the command with `<send>` and take its result as a later send to `_event.origin`, or bind '#guest' over a transport that carries a request.","actual":"ask"}"#,
             ),
             (
                 "mesh/event-binding-unused",
@@ -27654,6 +27696,7 @@ mod tests {
             | MeshDeployConfigInvalid
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
+            | MeshDeployInvalidStoreBinding
             | MeshDeployInvalidRetryPolicy
             | MeshDeployInvalidAuthPolicy
             | MeshDeployDiscoveryNotSupported
@@ -27776,6 +27819,7 @@ mod tests {
             // ADR 0107, D2: the fix adds the key; the value is the
             // deployment's choice, named in the message.
             | MeshTopologyBindingWithoutAuthenticator
+            | MeshTopologyRequestOverStoreBinding
             | MeshTopologyEventBindingUnused
             | MeshTopologyOrderingCannotBeGuaranteed
             | MeshTopologyPoolParamNameMissing
@@ -28714,6 +28758,7 @@ mod tests {
                 | MeshDeployConfigInvalid
                 | MeshDeployInvalidReceipt
                 | MeshDeployReceiptWithoutPersistence
+                | MeshDeployInvalidStoreBinding
                 | MeshDeployInvalidRetryPolicy
                 | MeshDeployInvalidAuthPolicy
                 | MeshDeployDiscoveryNotSupported
@@ -28812,6 +28857,7 @@ mod tests {
                 | MeshTopologyPatternCapabilityViolation
                 | MeshTopologyMissingBindingField | MeshTopologyInvalidBindingField
                 | MeshTopologyBindingWithoutAuthenticator
+                | MeshTopologyRequestOverStoreBinding
                 | MeshTopologyEventBindingUnused | MeshTopologyOrderingCannotBeGuaranteed
                 | MeshTopologyPoolParamNameMissing
                 | MeshTopologyOpenMachineNamedLiterally
@@ -28967,9 +29013,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            727,
+            729,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 727 distinct variants to match the DiagnosticCode \
+             expected 729 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30052,6 +30098,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshDeployConfigInvalid
             | MeshDeployInvalidReceipt
             | MeshDeployReceiptWithoutPersistence
+            | MeshDeployInvalidStoreBinding
             | MeshDeployInvalidRetryPolicy
             | MeshDeployInvalidAuthPolicy
             | MeshDeployDiscoveryNotSupported
@@ -30157,6 +30204,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshTopologyMissingBindingField
             | MeshTopologyInvalidBindingField
             | MeshTopologyBindingWithoutAuthenticator
+            | MeshTopologyRequestOverStoreBinding
             | MeshTopologyEventBindingUnused
             | MeshTopologyOrderingCannotBeGuaranteed
             | MeshTopologyPoolParamNameMissing

@@ -1273,6 +1273,7 @@ question from whether the transport *supplies* ordering.
 | `can` | C++ template | no | FA | — | no | no | no | None | None | no | no | no | no | no | no | Unsupported |
 | `wss` | host core | yes | RF | — | no | no | yes | None | None | no | yes | no | no | no | no | Unsupported |
 | `zenoh_inbox` | host core | yes | RF | — | no | no | yes | None | None | no | yes | no | no | no | no | Unsupported |
+| `store` | host core | no | RF | — | yes | yes | yes | None | None | no | no | no | no | no | no | Unsupported |
 | `https` | C++ template, host core | yes | RF | — | no | no | yes | None | None | no | yes | no | no | no | yes | Unsupported |
 <!-- END transport-capability-matrix -->
 

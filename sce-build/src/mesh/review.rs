@@ -411,6 +411,11 @@ fn push_transport(name: &str, state: &TransportState, out: &mut Vec<Fact>) {
         // are the host's own client configuration), so the transport fact
         // above is the whole of it.
         TransportState::ZenohInbox => {}
+        // docs/adr/0182, D6: the window in force, its default applied in
+        // topology.
+        TransportState::Store { window } => {
+            out.push(Fact::new(at("window"), window.to_string()));
+        }
         TransportState::Unimplemented { transport_name } => {
             out.push(Fact::new(at("unimplemented"), transport_name));
         }
