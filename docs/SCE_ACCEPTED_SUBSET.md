@@ -14908,7 +14908,10 @@ data of the generator, `sce-build/src/formal/requires.rs`, and this copy is held
 (`the_accepted_subset_prints_the_table`). A row whose construct names its property is derived: given a deployment,
 `sce-codegen formal obligations` lists, of each binding that declares `delivery: causal`, `ordering: required` or
 `receipt: durable`, the obligation that the connector the declaration names refines its promise, one per
-configuration TLC checks it at (the kind `property` of `schemas/sce-obligations.v1.schema.json`). Every other row
+configuration TLC checks it at (the kind `property` of `schemas/sce-obligations.v1.schema.json`). A deployment is
+refused as `formal/declaration`, naming the binding, where a binding declares a `key: value` no row holds, or where
+the connector a row names is not held as it says: its promise module missing under the name it gives, not
+instantiated by its module, or a configuration that does not check the refinement. Every other row
 derives nothing and refuses nothing yet, and says what it waits for; the refusal of a construct used without the
 declaration of its property lands with the first row whose property a document declares in a form of its own.
 
