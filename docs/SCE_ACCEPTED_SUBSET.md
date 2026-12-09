@@ -14908,10 +14908,13 @@ data of the generator, `sce-build/src/formal/requires.rs`, and this copy is held
 (`the_accepted_subset_prints_the_table`). A row whose construct names its property is derived: given a deployment,
 `sce-codegen formal obligations` lists, of each binding that declares `delivery: causal`, `ordering: required` or
 `receipt: durable`, the obligation that the connector the declaration names refines its promise, one per
-configuration TLC checks it at (the kind `property` of `schemas/sce-obligations.v1.schema.json`). A deployment is
-refused as `formal/declaration`, naming the binding, where a binding declares a `key: value` no row holds, or where
-the connector a row names is not held as it says: its promise module missing under the name it gives, not
-instantiated by its module, or a configuration that does not check the refinement. Every other row
+configuration TLC checks it at (the kind `property` of `schemas/sce-obligations.v1.schema.json`); and of each machine
+that keeps its sessions under its key's lease (a keyed pool, `sessions:`), that the pool's write keeps its checkpoint
+service, at each of its configurations. A deployment is
+refused as `formal/declaration`, naming the binding or the machine, where a binding declares a `key: value` no row
+holds, or a keyed pool no row of a lease holds, or where the connector a row names is not held as it says: its promise
+module, or a module its runs read, missing under the name it gives, the promise not instantiated by its module, or a
+configuration that does not check the refinement. Every other row
 derives nothing and refuses nothing yet, and says what it waits for; the refusal of a construct used without the
 declaration of its property lands with the first row whose property a document declares in a form of its own.
 
@@ -14926,7 +14929,7 @@ declaration of its property lands with the first row whose property a document d
 | a `queue` shared by more than one party | its rows linearizable to the bounded FIFO with its declared full policy (Herlihy and Wing 1990) | ADR 0157 D1 and D5 | GenMC, TLC | waits for a model of a queue's rows under its full policy (ADR 0157 D5) |
 | a blob held by grants | a blob a fact or a state reaches is never collected | ADR 0153 D4 | TLC | waits for the blob and its grants (ADR 0153), which the tree does not read yet |
 | an outbound exchange retried by its invocation's key | at most one effect per key (`AtMostOnceService.tla`) | ADR 0150 | TLC | waits for the outbound exchange (ADR 0150), which the tree does not read yet |
-| a lease or a fence | at most one holder acts under a fence at a time | ADR 0115 (`CheckpointWrite.tla`) | TLC | waits for a reading of which machine of a deployment writes under a lease, whose promise, `CheckpointWrite.tla` refining `CheckpointService.tla`, it then names |
+| a lease or a fence | at most one holder acts under a fence at a time | ADR 0115 (`CheckpointWrite.tla`) | TLC | derived of each machine of a deployment that declares `sessions:`, `CheckpointWrite.tla` refining `CheckpointService.tla` |
 | a binding that declares `ordering:`, `delivery:` or `receipt:` | the connector's promise it names (`OrderingBuffer.tla`, `DurableReceipt.tla`) | ADR 0156 D8 | TLC, composition | derived of each binding of a deployment that declares `ordering: required`, `OrderingBuffer.tla` refining `OrderService.tla`; `receipt: durable`, `DurableReceipt.tla` refining `ReceiptService.tla` |
 | a seam (a host operation, a host invocation, a link's driver) | its contract: type, range, failures and eventual return (D10) | ADR 0156 D7, D10 here | Kani, CBMC, Verus; the boundary validator (D12) | waits for order step 10 (D10), which refuses a seam whose contract is not declared |
 

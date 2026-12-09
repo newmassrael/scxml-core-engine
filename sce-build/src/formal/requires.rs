@@ -16,13 +16,18 @@
 //! its mechanism refines its promise module, as TLC checks at each
 //! configuration [`Connector::runs`] names (docs/adr/0156, D8: a machine is
 //! checked against the promises of its connectors, and each connector keeps
-//! its own). No obligation is stated over a promise the generator does not
-//! hold: a declaration no row holds ([`named`]), and a connector whose
-//! promise module is not held under the name it gives, whose module does not
-//! instantiate it, or whose run does not check the refinement ([`kept`]),
-//! refuse the deployment that names them. A row whose property a document
-//! must declare in a form of its
-//! own, or whose construct the generator does not read yet, waits for what
+//! its own). A machine of a deployment that keeps its sessions under its
+//! key's lease (a keyed pool, `sessions:`) names the connector that writes
+//! them under the lease's fence, `CheckpointWrite.tla` refining
+//! `CheckpointService.tla`: the row of a lease or a fence.
+//!
+//! No obligation is stated over a promise the generator does not hold: a
+//! declaration no row holds ([`named`], [`pooled`]), and a connector whose
+//! promise module, or a module a run reads, is not held under the name it
+//! gives, whose module does not instantiate its promise, or whose run does
+//! not check the refinement ([`kept`]), refuse the deployment that names
+//! them. A row whose property a document must declare in a form of its own,
+//! or whose construct the generator does not read yet, waits for what
 //! [`Derived::Waits`] names: it derives nothing and refuses nothing until
 //! then, so the manifest lists its kind as not wholly derived.
 
@@ -43,11 +48,19 @@ pub struct Row {
 
 impl Row {
     /// The declarations of a binding the row reads, each naming a connector;
-    /// none where the row waits.
+    /// none where the row derives none of a binding.
     pub fn declared(&self) -> &'static [Declared] {
         match self.derived {
             Derived::Binding(declared) => declared,
-            Derived::Waits(_) => &[],
+            Derived::Pool(_) | Derived::Waits(_) => &[],
+        }
+    }
+
+    /// The connector a keyed pool names where the row is of one.
+    pub fn pooled(&self) -> Option<&'static Connector> {
+        match self.derived {
+            Derived::Pool(connector) => Some(connector),
+            Derived::Binding(_) | Derived::Waits(_) => None,
         }
     }
 }
@@ -58,6 +71,11 @@ pub enum Derived {
     /// Of each binding of a deployment that declares one of these, the
     /// promise of the connector it names.
     Binding(&'static [Declared]),
+    /// Of each machine of a deployment that keeps its sessions under its
+    /// key's lease and the lease's fence (a keyed pool, `sessions:`,
+    /// docs/adr/0107), the promise of the connector that writes them, at
+    /// every run of the connector.
+    Pool(&'static Connector),
     /// Not derived: what the row waits for.
     Waits(&'static str),
 }
@@ -85,8 +103,20 @@ pub struct Connector {
     pub promise: &'static str,
     /// Its text.
     pub promise_text: &'static str,
+    /// Every other module a run reads: those the two instantiate or extend,
+    /// and those below them, but the modules TLC holds itself.
+    pub reads: &'static [Module],
     /// The configurations TLC checks the refinement at.
     pub runs: &'static [Run],
+}
+
+/// A module a connector's run reads beside its two own.
+#[derive(Debug, Clone, Copy)]
+pub struct Module {
+    /// The module's name.
+    pub name: &'static str,
+    /// Its text.
+    pub text: &'static str,
 }
 
 /// One configuration of TLC that discharges a connector's promise.
@@ -133,6 +163,7 @@ pub const CAUSAL_LAYER: Connector = Connector {
     text: checkout_file!("docs/formal/CausalLayer.tla"),
     promise: "CausalGroup",
     promise_text: checkout_file!("docs/formal/CausalGroup.tla"),
+    reads: &[],
     runs: &[
         Run {
             config: "CausalLayer.cfg",
@@ -155,6 +186,7 @@ pub const ORDERING_BUFFER: Connector = Connector {
     text: checkout_file!("docs/formal/OrderingBuffer.tla"),
     promise: "OrderService",
     promise_text: checkout_file!("docs/formal/OrderService.tla"),
+    reads: &[],
     runs: &[
         Run {
             config: "OrderingBuffer.cfg",
@@ -186,6 +218,7 @@ pub const DURABLE_RECEIPT: Connector = Connector {
     text: checkout_file!("docs/formal/DurableReceipt.tla"),
     promise: "ReceiptService",
     promise_text: checkout_file!("docs/formal/ReceiptService.tla"),
+    reads: &[],
     runs: &[
         Run {
             config: "DurableReceipt.cfg",
@@ -200,6 +233,53 @@ pub const DURABLE_RECEIPT: Connector = Connector {
         Run {
             config: "DurableReceipt_live.cfg",
             text: checkout_file!("docs/formal/DurableReceipt_live.cfg"),
+            when: When::Always,
+        },
+    ],
+};
+
+/// The write of a keyed pool's session (docs/adr/0115, D12, over
+/// docs/adr/0113 and docs/adr/0114; docs/adr/0107): a session runs in a
+/// transaction of the process that holds its key's lease, and the store
+/// judges the write that keeps its state, its journal's entry, its
+/// completion record and its answer whole by the lease's fence.
+pub const CHECKPOINT_WRITE: Connector = Connector {
+    module: "CheckpointWrite",
+    text: checkout_file!("docs/formal/CheckpointWrite.tla"),
+    promise: "CheckpointService",
+    promise_text: checkout_file!("docs/formal/CheckpointService.tla"),
+    reads: &[
+        Module {
+            name: "OpenInstances",
+            text: checkout_file!("docs/formal/OpenInstances.tla"),
+        },
+        Module {
+            name: "EventJournal",
+            text: checkout_file!("docs/formal/EventJournal.tla"),
+        },
+        Module {
+            name: "AtMostOnceService",
+            text: checkout_file!("docs/formal/AtMostOnceService.tla"),
+        },
+        Module {
+            name: "JournalService",
+            text: checkout_file!("docs/formal/JournalService.tla"),
+        },
+    ],
+    runs: &[
+        Run {
+            config: "CheckpointWrite.cfg",
+            text: checkout_file!("docs/formal/CheckpointWrite.cfg"),
+            when: When::Always,
+        },
+        Run {
+            config: "CheckpointWrite_two_requests.cfg",
+            text: checkout_file!("docs/formal/CheckpointWrite_two_requests.cfg"),
+            when: When::Always,
+        },
+        Run {
+            config: "CheckpointWrite_live.cfg",
+            text: checkout_file!("docs/formal/CheckpointWrite_live.cfg"),
             when: When::Always,
         },
     ],
@@ -307,10 +387,7 @@ pub const ROWS: [Row; 12] = [
         property: "at most one holder acts under a fence at a time",
         record: "ADR 0115 (`CheckpointWrite.tla`)",
         discharged_by: "TLC",
-        derived: Derived::Waits(
-            "for a reading of which machine of a deployment writes under a lease, whose \
-             promise, `CheckpointWrite.tla` refining `CheckpointService.tla`, it then names",
-        ),
+        derived: Derived::Pool(&CHECKPOINT_WRITE),
     },
     Row {
         construct: "a binding that declares `ordering:`, `delivery:` or `receipt:`",
@@ -402,6 +479,43 @@ fn names(text: &str, keyword: &str, name: &str) -> bool {
         .any(|pair| pair[0] == keyword && pair[1] == name)
 }
 
+/// The modules TLC holds itself, which a module may extend or instantiate
+/// with no file of its own beside it.
+const STANDARD_MODULES: [&str; 11] = [
+    "Apalache",
+    "Bags",
+    "FiniteSets",
+    "Integers",
+    "Naturals",
+    "Randomization",
+    "RealTime",
+    "Reals",
+    "Sequences",
+    "TLC",
+    "TLCExt",
+];
+
+/// The modules `text` instantiates or extends, in the order written.
+fn used(text: &str) -> Vec<&str> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut used = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        match *word {
+            "INSTANCE" => used.extend(words.get(at + 1).copied()),
+            "EXTENDS" => {
+                for name in &words[at + 1..] {
+                    used.push(name.trim_end_matches(','));
+                    if !name.ends_with(',') {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    used
+}
+
 /// A run of a connector, with what it checks.
 #[derive(Debug, Clone)]
 pub struct Stated {
@@ -437,6 +551,31 @@ pub fn kept(connector: &Connector) -> Result<Vec<Stated>, String> {
             "the connector {module} names the promise {promise}, which its module does not \
              instantiate"
         ));
+    }
+    for read in connector.reads {
+        if !names(read.text, "MODULE", read.name) {
+            return Err(format!(
+                "the connector {module} holds {} with no module of that name",
+                read.name
+            ));
+        }
+    }
+    let held = |name: &str| {
+        name == module
+            || name == promise
+            || STANDARD_MODULES.contains(&name)
+            || connector.reads.iter().any(|read| read.name == name)
+    };
+    for text in [connector.text, connector.promise_text]
+        .into_iter()
+        .chain(connector.reads.iter().map(|read| read.text))
+    {
+        if let Some(missing) = used(text).into_iter().find(|&name| !held(name)) {
+            return Err(format!(
+                "the connector {module} reads the module {missing}, which the generator does \
+                 not hold"
+            ));
+        }
     }
     for durable in [false, true] {
         if !connector.runs.iter().any(|run| run.when.admits(durable)) {
@@ -495,6 +634,22 @@ pub fn named(rows: &[Row], said: &[(&str, &str)]) -> Result<Vec<&'static Declare
     }
 }
 
+/// The connectors of `rows` a machine names that keeps its sessions under
+/// its key's lease (`sessions:`), in the order of the rows; or, where no row
+/// holds one, that the declaration names a promise the table does not know.
+pub fn pooled(rows: &[Row]) -> Result<Vec<&'static Connector>, String> {
+    let held: Vec<&'static Connector> = rows.iter().filter_map(Row::pooled).collect();
+    if held.is_empty() {
+        Err(
+            "declares `sessions:`, which names a promise no row of the table of \
+             docs/adr/0169, D3, holds"
+                .to_string(),
+        )
+    } else {
+        Ok(held)
+    }
+}
+
 /// The head of the table `docs/SCE_ACCEPTED_SUBSET.md` prints.
 pub const APPENDIX_HEAD: [&str; 2] = [
     "| Construct | Property the document must declare | Record | Discharged by | Derived |",
@@ -525,6 +680,11 @@ pub fn appendix() -> Vec<String> {
                     named.join("; ")
                 )
             }
+            Derived::Pool(connector) => format!(
+                "derived of each machine of a deployment that declares `sessions:`, `{}.tla` \
+                 refining `{}.tla`",
+                connector.module, connector.promise
+            ),
             Derived::Waits(why) => format!("waits {why}"),
         };
         lines.push(format!(
@@ -544,8 +704,25 @@ mod tests {
         ROWS.iter()
             .flat_map(Row::declared)
             .map(|declared| declared.connector)
+            .chain(ROWS.iter().filter_map(Row::pooled))
             .collect()
     }
+
+    /// The pool's write held with none of the modules its runs read beside
+    /// its own two.
+    const NO_READS: Connector = Connector {
+        reads: &[],
+        ..CHECKPOINT_WRITE
+    };
+
+    /// The pool's write holding a module it reads under another name.
+    const MISNAMED_READ: Connector = Connector {
+        reads: &[Module {
+            name: "OpenInstances",
+            text: "---- MODULE EventJournal ----\n====\n",
+        }],
+        ..CHECKPOINT_WRITE
+    };
 
     /// The durable receipt held with a promise module of another name.
     const ANOTHER_PROMISE: Connector = Connector {
@@ -613,6 +790,13 @@ mod tests {
             Some("Spec => Refines")
         );
         assert_eq!(
+            statement(CHECKPOINT_WRITE.runs[0].text).as_deref(),
+            Some(
+                "Spec => []AtMostOnce /\\ []Answered /\\ []AppendOnce /\\ []NothingLost /\\ \
+                 Refines /\\ TakenWhenDue"
+            )
+        );
+        assert_eq!(
             statement("\\* a comment SPECIFICATION Hidden\nSPECIFICATION Spec\n"),
             None,
             "a configuration that checks nothing states nothing"
@@ -628,9 +812,16 @@ mod tests {
         let connectors = connectors();
         assert_eq!(
             connectors.len(),
-            3,
-            "the causal layer, the ordering buffer and the receipt"
+            4,
+            "the causal layer, the ordering buffer, the receipt and the pool's write"
         );
+        for connector in ROWS.iter().filter_map(Row::pooled) {
+            assert!(
+                connector.runs.iter().all(|run| run.when == When::Always),
+                "a pool declares no receipt, so every run of {} is of it",
+                connector.module
+            );
+        }
         for connector in connectors {
             let stated = kept(connector).unwrap_or_else(|problem| panic!("{problem}"));
             assert_eq!(stated.len(), connector.runs.len(), "{}", connector.module);
@@ -641,14 +832,24 @@ mod tests {
         }
     }
 
-    /// Turns red if a connector is kept whose promise module the generator
-    /// does not hold under the name it gives, whose module instantiates no
-    /// promise of that name or is not the one it names, whose run checks no
-    /// refinement or is another module's, or which leaves a binding of a
-    /// durable receipt with no run: each check of [`kept`].
+    /// Turns red if a connector is kept whose promise module, or a module its
+    /// runs read, the generator does not hold under the name it gives, whose
+    /// module instantiates no promise of that name or is not the one it
+    /// names, whose run checks no refinement or is another module's, or
+    /// which leaves a binding of a durable receipt with no run: each check of
+    /// [`kept`].
     #[test]
     fn a_connector_that_does_not_keep_the_promise_it_names_is_refused() {
-        let cases: [(&Connector, &str); 6] = [
+        let cases: [(&Connector, &str); 8] = [
+            (
+                &NO_READS,
+                "the connector CheckpointWrite reads the module OpenInstances, which the \
+                 generator does not hold",
+            ),
+            (
+                &MISNAMED_READ,
+                "the connector CheckpointWrite holds OpenInstances with no module of that name",
+            ),
             (
                 &ANOTHER_PROMISE,
                 "the connector DurableReceipt names the promise ReceiptService, whose module \
@@ -702,6 +903,18 @@ mod tests {
         );
         assert_eq!(modules(&[("delivery", "causal")]), Ok(vec!["CausalLayer"]));
         assert_eq!(modules(&[]), Ok(Vec::new()));
+        assert_eq!(
+            pooled(&ROWS).map(|held| held.iter().map(|held| held.module).collect::<Vec<_>>()),
+            Ok(vec!["CheckpointWrite"])
+        );
+        assert_eq!(
+            pooled(&ROWS[..9]).map(|held| held.len()),
+            Err(
+                "declares `sessions:`, which names a promise no row of the table of \
+                 docs/adr/0169, D3, holds"
+                    .to_string()
+            )
+        );
         let without_the_bindings = &ROWS[..10];
         assert!(without_the_bindings.iter().all(|row| row
             .declared()

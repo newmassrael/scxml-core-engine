@@ -45,7 +45,10 @@
 //! or `receipt: durable` names a connector of the runtime, and the
 //! connector's obligation is that the module of its mechanism refines its
 //! promise module, one obligation per configuration TLC checks it at, each
-//! of the binding's node. Two bindings that name one connector have one key
+//! of the binding's node; and each machine of it that keeps its sessions
+//! under its key's lease (`sessions:`) names the connector that writes
+//! them under the lease's fence, of the node of its `sessions:`. Two
+//! bindings that name one connector have one key
 //! and two names: the name says which construct relies on the promise, the
 //! key what its discharge reads. Any other document of another kind than a
 //! statechart or a deployment derives nothing yet, and is listed with its
@@ -55,6 +58,7 @@
 //! and the editor compute it. Its wire form is
 //! `schemas/sce-obligations.v1.schema.json`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -158,9 +162,10 @@ pub const UNDERIVED: [(&str, &str, &str); 7] = [
     (
         "property",
         "ADR 0169 D3",
-        "derived in part by order step 9: of a deployment's bindings, the promise of each \
-         connector a causal route, an order or a durable receipt names; every other row of \
-         the table waits for what its row names (docs/SCE_ACCEPTED_SUBSET.md)",
+        "derived in part by order step 9: of a deployment's bindings and keyed pools, the \
+         promise of each connector a causal route, an order, a durable receipt or a lease \
+         names; every other row of the table waits for what its row names \
+         (docs/SCE_ACCEPTED_SUBSET.md)",
     ),
     (
         "seam-contract",
@@ -298,6 +303,10 @@ pub struct PropertyInputs {
     pub promise: String,
     /// The sha256 of the configuration TLC runs it under.
     pub config: String,
+    /// The sha256 of each other module a run reads, by its name; none for
+    /// a connector that reads only its two own.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub reads: BTreeMap<&'static str, String>,
 }
 
 /// What an obligation of a composition reads, each by its digest: the two
@@ -541,12 +550,16 @@ fn is_deployment(path: &Path) -> bool {
 
 /// The obligations of the properties the bindings of the deployment at
 /// `path`, given as `shown`, name (docs/adr/0169, D3), as the table `rows`
-/// holds them: of each binding, in the order of its device, its machine and
-/// its target, each configuration TLC checks each connector its
-/// declarations name at, where the binding takes it. Refused, naming the
-/// binding: a declaration that names a promise no row holds, and a
-/// connector that does not keep the promise it names as the generator holds
-/// it ([`requires::kept`]); and the parser's refusal of the deployment.
+/// holds them: in the order of its devices and their machines, of a machine
+/// that keeps its sessions under its key's lease (`sessions:`), each
+/// configuration TLC checks the connector that writes them at; then of each
+/// of its bindings, in the order of their targets, each configuration TLC
+/// checks each connector its declarations name at, where the binding takes
+/// it. Refused, naming the machine or the binding: a declaration that names
+/// a promise no row holds ([`requires::named`], [`requires::pooled`]), and
+/// a connector that does not keep the promise it names as the generator
+/// holds it ([`requires::kept`]); and the parser's refusal of the
+/// deployment.
 fn deployment_obligations(
     path: &Path,
     shown: &str,
@@ -568,6 +581,26 @@ fn deployment_obligations(
         let mut machines: Vec<_> = placed.machines.iter().collect();
         machines.sort_by(|a, b| a.0.cmp(b.0));
         for (machine, deployed) in machines {
+            if deployed.sessions.is_some() {
+                let at = format!("/topology/{device}/machines/{machine}");
+                let node = format!("{at}/sessions");
+                let pooled =
+                    requires::pooled(rows).map_err(|problem| refuse(format!("{at} {problem}")))?;
+                for connector in pooled {
+                    let stated = requires::kept(connector)
+                        .map_err(|problem| refuse(format!("{node}: {problem}")))?;
+                    for stated in &stated {
+                        obligations.push(property_obligation(
+                            shown,
+                            &node,
+                            source_hash,
+                            connector,
+                            stated,
+                            tools,
+                        ));
+                    }
+                }
+            }
             let mut bindings: Vec<_> = deployed.bindings.iter().collect();
             bindings.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
             for (target, binding) in bindings {
@@ -641,6 +674,9 @@ fn property_obligation(
         .field("module", connector.text.as_bytes())
         .field("promise", connector.promise_text.as_bytes())
         .field("config", run.text.as_bytes());
+    for read in connector.reads {
+        key = key.field(&format!("reads:{}", read.name), read.text.as_bytes());
+    }
     for (tool, sha256) in tools
         .iter()
         .filter(|(tool, _)| PROPERTY_TOOLS.contains(tool))
@@ -660,6 +696,11 @@ fn property_obligation(
             module: sha256_hex(connector.text.as_bytes()),
             promise: sha256_hex(connector.promise_text.as_bytes()),
             config: sha256_hex(run.text.as_bytes()),
+            reads: connector
+                .reads
+                .iter()
+                .map(|read| (read.name, sha256_hex(read.text.as_bytes())))
+                .collect(),
         }),
         key: key.key().as_str().to_string(),
         why: None,
@@ -968,7 +1009,7 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
                 composition.module
             )),
             (None, None) if document.kind == DEPLOYMENT => lines.push(format!(
-                "{}: {} obligation(s) of the promises its bindings name",
+                "{}: {} obligation(s) of the promises its bindings and pools name",
                 document.document,
                 of.len()
             )),
@@ -1528,7 +1569,8 @@ mod tests {
         let instance = serde_json::to_value(&manifest).expect("the manifest is JSON");
         assert_eq!(schema_errors(&instance), Vec::<String>::new());
         assert!(
-            listing(&manifest)[0].ends_with(": 3 obligation(s) of the promises its bindings name"),
+            listing(&manifest)[0]
+                .ends_with(": 3 obligation(s) of the promises its bindings and pools name"),
             "{:?}",
             listing(&manifest)
         );
@@ -1716,6 +1758,113 @@ mod tests {
             [
                 "/topology/yard/machines/gate/bindings/#post: the connector DurableReceipt names \
                  the promise ReceiptService, whose module the generator does not hold"
+            ]
+        );
+    }
+
+    /// docs/adr/0169, D3, the row of a lease or a fence: each machine of the
+    /// shelf keeps its sessions under its key's lease (`sessions:`), so each
+    /// derives that the pool's write refines the checkpoint service, at every
+    /// run of it, of the node of its `sessions:`, keyed by every module the
+    /// runs read; the tally's binding declares nothing and derives nothing.
+    /// Turns red if a keyed pool is not read, a run is dropped, or a module
+    /// the runs read leaves the inputs.
+    #[test]
+    fn a_keyed_pool_derives_the_promise_of_the_write_under_its_lease() {
+        let deployment = guard("shelf_deploy.yaml");
+        let manifest = derived(std::slice::from_ref(&deployment));
+        let shown = deployment.to_string_lossy().into_owned();
+        let of = |machine: &str, case: &str| {
+            format!(
+                "{PROPERTY}:{shown}:/topology/store/machines/{machine}/sessions:CheckpointWrite:{case}"
+            )
+        };
+        let cases = [
+            "CheckpointWrite",
+            "CheckpointWrite_two_requests",
+            "CheckpointWrite_live",
+        ];
+        let mut expected = Vec::new();
+        for machine in ["stock", "tally"] {
+            for case in cases {
+                expected.push(of(machine, case));
+            }
+        }
+        assert_eq!(names_of(&manifest), expected);
+        let first = named(&manifest, &expected[0]);
+        assert_eq!(
+            first.statement,
+            "Spec => []AtMostOnce /\\ []Answered /\\ []AppendOnce /\\ []NothingLost /\\ Refines \
+             /\\ TakenWhenDue"
+        );
+        assert_eq!(first.node, "/topology/store/machines/stock/sessions");
+        match &first.inputs {
+            ObligationInputs::Property(inputs) => assert_eq!(
+                inputs.reads.keys().copied().collect::<Vec<_>>(),
+                [
+                    "AtMostOnceService",
+                    "EventJournal",
+                    "JournalService",
+                    "OpenInstances"
+                ]
+            ),
+            ObligationInputs::Inductive(_) | ObligationInputs::Composition(_) => {
+                panic!("{} is of no property", first.name)
+            }
+        }
+        assert_eq!(
+            first.key,
+            named(&manifest, &of("tally", "CheckpointWrite")).key,
+            "two pools of one connector share its keys"
+        );
+        let instance = serde_json::to_value(&manifest).expect("the manifest is JSON");
+        assert_eq!(schema_errors(&instance), Vec::<String>::new());
+        assert!(
+            listing(&manifest)[0]
+                .ends_with(": 6 obligation(s) of the promises its bindings and pools name"),
+            "{:?}",
+            listing(&manifest)
+        );
+    }
+
+    /// The pool's write held with none of the modules its runs read beside
+    /// its own two.
+    const NO_READS: Connector = Connector {
+        reads: &[],
+        ..requires::CHECKPOINT_WRITE
+    };
+
+    /// The table with the row of a lease alone, whose write is [`NO_READS`].
+    const UNREAD: [Row; 1] = [Row {
+        derived: requires::Derived::Pool(&NO_READS),
+        ..requires::ROWS[9]
+    }];
+
+    /// docs/adr/0169, D3: a keyed pool over a table with no row of a lease
+    /// is refused, naming the machine, rather than deriving nothing. Turns
+    /// red if `requires::pooled`'s refusal is passed over.
+    #[test]
+    fn a_pool_whose_promise_no_row_holds_is_refused() {
+        assert_eq!(
+            refused_over("shelf_deploy.yaml", &requires::ROWS[..9]),
+            [
+                "/topology/store/machines/stock declares `sessions:`, which names a promise no \
+                 row of the table of docs/adr/0169, D3, holds"
+            ]
+        );
+    }
+
+    /// docs/adr/0169, D3: a pool's write whose runs read a module the
+    /// generator does not hold derives no obligation: the deployment is
+    /// refused, naming the node of the pool. Turns red if
+    /// `requires::kept`'s refusal is passed over for a pool.
+    #[test]
+    fn a_pool_whose_write_reads_a_module_not_held_is_refused() {
+        assert_eq!(
+            refused_over("shelf_deploy.yaml", &UNREAD),
+            [
+                "/topology/store/machines/stock/sessions: the connector CheckpointWrite reads the \
+                 module OpenInstances, which the generator does not hold"
             ]
         );
     }

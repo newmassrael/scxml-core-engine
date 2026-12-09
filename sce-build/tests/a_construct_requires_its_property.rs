@@ -10,7 +10,8 @@
 //! `receipt: durable`, that the connector the declaration names keeps its
 //! promise, at each configuration TLC checks it at; one case per row the
 //! generator derives, and one that holds every other row to what it waits
-//! for.
+//! for. A machine that keeps its sessions under its key's lease
+//! (`sessions:`) derives that the pool's write keeps its checkpoint service.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -159,6 +160,39 @@ fn a_binding_derives_the_promise_of_each_connector_it_names() {
         .all(|taken| **taken == serde_json::json!(["tlc"])));
 }
 
+/// The row of a lease or a fence: each machine of the shelf keeps its
+/// sessions under its key's lease (`sessions:`), so each derives that the
+/// pool's write refines the checkpoint service, at its three
+/// configurations, of the node of its `sessions:`. Turns red if a keyed
+/// pool is not read as one that writes under a lease.
+#[test]
+fn a_lease_derives_that_the_pools_write_keeps_its_checkpoint_service() {
+    let deployment = fixture("shelf_deploy.yaml");
+    let manifest = manifest(&[shown(&deployment)]);
+    let of = |machine: &str, case: &str| {
+        format!(
+            "property:{}:/topology/store/machines/{machine}/sessions:CheckpointWrite:{case}",
+            shown(&deployment)
+        )
+    };
+    let mut expected = Vec::new();
+    for machine in ["stock", "tally"] {
+        for case in [
+            "CheckpointWrite",
+            "CheckpointWrite_two_requests",
+            "CheckpointWrite_live",
+        ] {
+            expected.push(of(machine, case));
+        }
+    }
+    assert_eq!(each(&manifest, "name"), expected);
+    assert_eq!(
+        each(&manifest, "statement")[2],
+        "LiveSpec => []AtMostOnce /\\ []Answered /\\ []AppendOnce /\\ []NothingLost /\\ \
+         Refines /\\ Ends /\\ Followed /\\ TakenWhenDue"
+    );
+}
+
 /// A binding that declares no promise names no connector, and the kind is
 /// listed as derived in part. Turns red if a binding of no promise derives
 /// an obligation, or the listing reads the kind as wholly derived or not at
@@ -171,7 +205,7 @@ fn a_binding_that_declares_no_promise_derives_nothing() {
     let lines = obligations(false, &[shown(&deployment)]);
     assert!(
         lines.contains(&format!(
-            "{}: 0 obligation(s) of the promises its bindings name",
+            "{}: 0 obligation(s) of the promises its bindings and pools name",
             shown(&deployment)
         )),
         "{lines}"
@@ -183,8 +217,8 @@ fn a_binding_that_declares_no_promise_derives_nothing() {
 }
 
 /// Every row the generator does not derive says what it waits for, and the
-/// rows it derives are the two whose construct names its property. Turns red
-/// if a row is derived with no case above, or waits for nothing.
+/// rows it derives are the three whose construct names its property. Turns
+/// red if a row is derived with no case above, or waits for nothing.
 #[test]
 fn every_row_that_derives_nothing_says_what_it_waits_for() {
     let mut derived = Vec::new();
@@ -192,6 +226,10 @@ fn every_row_that_derives_nothing_says_what_it_waits_for() {
         match row.derived {
             Derived::Binding(declared) => {
                 assert!(!declared.is_empty(), "{}", row.construct);
+                derived.push(row.construct);
+            }
+            Derived::Pool(connector) => {
+                assert!(!connector.runs.is_empty(), "{}", row.construct);
                 derived.push(row.construct);
             }
             Derived::Waits(why) => {
@@ -203,6 +241,7 @@ fn every_row_that_derives_nothing_says_what_it_waits_for() {
         derived,
         vec![
             "a causal route",
+            "a lease or a fence",
             "a binding that declares `ordering:`, `delivery:` or `receipt:`",
         ]
     );
