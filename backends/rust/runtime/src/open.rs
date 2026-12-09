@@ -169,6 +169,18 @@ pub fn striped_map<'a, K, T, const N: usize, O>(
     StripedMap::over(map, stripes).map_err(|_| OpenRefused::Overflow { run: values_run })
 }
 
+/// A run of `needs` elements, each made by `make`, on the heap and never given
+/// back: what a host lends a machine it opens once for the program's life, the
+/// runs then as long-lived as the machine (`<Machine>Needs::for_life`). It is
+/// allocated here, before the open, and nothing is allocated after it.
+#[cfg(feature = "std")]
+pub fn for_life<T: 'static>(needs: usize, make: impl FnMut() -> T) -> &'static mut [T] {
+    std::iter::repeat_with(make)
+        .take(needs)
+        .collect::<Vec<T>>()
+        .leak()
+}
+
 /// A width the open held to a `uint32`, as an index of the target counts it;
 /// [`length`] refused any run of it past what one counts.
 fn width_of(width: u32) -> usize {
@@ -240,6 +252,17 @@ mod tests {
             .to_string(),
             "the run 'bytes' needs 7 elements, and 6 were lent"
         );
+    }
+
+    /// A run made for the program's life holds as many elements as it was
+    /// asked for, each as it was made.
+    #[cfg(feature = "std")]
+    #[test]
+    fn a_run_for_life_holds_what_it_was_made_with() {
+        let run = for_life(3, || LentCell::EMPTY);
+        assert_eq!(run.len(), 3);
+        assert!(run.iter().all(|cell| *cell == LentCell::EMPTY));
+        assert!(for_life(0, || 0u8).is_empty());
     }
 
     /// A striped map over the runs its opener lent takes the open count of

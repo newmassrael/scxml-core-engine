@@ -356,6 +356,24 @@ impl<K: MapKey, T, const N: usize, S: MapStorage, O> Keyed for StripedMap<'_, K,
     }
 }
 
+/// `m[k]` of a map whose values lie in stripes, as a machine reads it: the
+/// value at `key`, lent where its stripe holds it, or `None` where the key is
+/// absent, which the read fails on as a read of [`crate::map::value`] does.
+pub fn value<'m, K: MapKey, T, Q: MapKey + ?Sized, const N: usize, S: MapStorage, O>(
+    map: &'m StripedMap<'_, K, T, N, S, O>,
+    key: &Q,
+) -> Option<&'m [T]> {
+    map.get(key)
+}
+
+/// [`value`] of a map of texts, whose stripes hold the UTF-8 of each.
+pub fn text<'m, K: MapKey, Q: MapKey + ?Sized, const N: usize, S: MapStorage, O>(
+    map: &'m StripedMap<'_, K, u8, N, S, O>,
+    key: &Q,
+) -> Option<&'m str> {
+    map.get_text(key)
+}
+
 impl<K: fmt::Debug, T: fmt::Debug, const N: usize, S: MapStorage, O> fmt::Debug
     for StripedMap<'_, K, T, N, S, O>
 {
@@ -534,6 +552,23 @@ mod tests {
         assert_eq!(map.text_at(at), "ab");
         assert_eq!(map.width(), 3);
         assert_eq!(map.limit(), 3);
+    }
+
+    /// A machine's read of `m[k]` is the value its stripe holds, as a byte
+    /// string or as a text, and nothing where the key is absent.
+    #[test]
+    fn a_read_at_a_key_is_the_stripe_of_its_entry() {
+        let mut bytes = [0u8; 6];
+        let map =
+            BoundedMap::<u16, u32, 2, Inline, PutOrder>::with_seed(MapSeed::from_halves(3, 4));
+        let mut map = StripedMap::over(map, Stripes::over(&mut bytes, 2, 3).expect("two of three"))
+            .expect("a stripe for each of the two slots");
+        assert_eq!(map.put(4, b"xyz"), Ok(PutOutcome::Inserted));
+        assert_eq!(map.put_text(5, "ok"), Ok(PutOutcome::Inserted));
+        assert_eq!(value(&map, &4u16), Some(&b"xyz"[..]));
+        assert_eq!(text(&map, &5u16), Some("ok"));
+        assert_eq!(value(&map, &6u16), None);
+        assert_eq!(text(&map, &6u16), None);
     }
 
     /// A map given fewer stripes than the slots it may take is refused, and the
