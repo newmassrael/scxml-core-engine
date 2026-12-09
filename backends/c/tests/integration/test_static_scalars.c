@@ -4645,7 +4645,7 @@ int main(void) {
     bad |= static_state_algorithm_enum_scenario("static_state_algorithm_enum", 18);
     bad |= static_text_record_scenario("static_text_record", 12);
     bad |= static_lift_scenario("static_lift", 37);
-    bad |= static_lift_list_scenario("static_lift_list", 25);
+    bad |= static_lift_list_scenario("static_lift_list", 28);
     bad |= static_list_text_scenario("static_list_text", 19);
     bad |= static_record_list_fields_scenario("static_record_list_fields", 3);
     bad |= static_whole_field_scenario("static_whole_field", 6);

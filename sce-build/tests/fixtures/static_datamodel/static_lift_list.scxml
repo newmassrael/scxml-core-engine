@@ -16,7 +16,9 @@
   optional record of entries is: after each lift, its `priority` and the length of its
   list are taken into variables of their own; and `answer.read` is guarded by a test of
   its text and its number, so `weeks` counts the reads that found the week of priority
-  1 and `other_reads` every other, an absent answer among them.
+  1 and `other_reads` every other, an absent answer among them. They are written there
+  the same way: `answer.ranked` writes the title and the number of the present record
+  through its present value, its list kept, and writes nothing to an absent one.
 
   The item schema is imported beside the answer: the machine holds an item as its own
   record, which the answer's list holds. Expected values are derived from the document
@@ -55,6 +57,13 @@
     </transition>
     <transition event="answer.read" type="internal">
       <assign location="other_reads" expr="other_reads + 1"/>
+    </transition>
+    <!-- Two fields of the present record written under one test of it. -->
+    <transition event="answer.ranked" type="internal">
+      <if cond="answer !== null">
+        <assign location="answer.value.title" expr="'Ranked'"/>
+        <assign location="answer.value.priority" expr="9"/>
+      </if>
     </transition>
     <transition event="error.execution" type="internal">
       <assign location="errors" expr="saturatingAdd(errors, 1)"/>
