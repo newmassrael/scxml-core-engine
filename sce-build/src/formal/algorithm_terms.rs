@@ -32,11 +32,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::const_fold::{self, ConstSite, ConstValue};
 use crate::forge::expr::{self, Expected, TypedExpr};
 use crate::forge::generator::{
-    import_type_scope, judge_text_write, AlgorithmTypes, RecordField, RecordImport, TextRefusal,
-    TextSource, TEXT_WRITE_SOURCES,
+    import_type_scope, judge_text_write, judge_whole_list_call, whole_list_call, AlgorithmTypes,
+    ImportContext, RecordField, RecordImport, TextRefusal, TextSource, WholeListCall,
+    TEXT_WRITE_SOURCES,
 };
 use crate::forge::model::{
     AlgorithmBinding, AlgorithmConstType, AlgorithmModel, AlgorithmStmt, AlgorithmValueType,
@@ -46,7 +48,7 @@ use crate::forge::narrowing::{self, Chain, Facts};
 use crate::forge::static_js::{read_algorithm, ReadAlgorithm};
 use crate::forge::static_js_algorithm::{self, Imports};
 use crate::forge::types::{InferredType, TypeCtx};
-use crate::forge::value_type::{TypeOf, TypeScope};
+use crate::forge::value_type::{MapOrder, TypeOf, TypeScope};
 use crate::model::SCXMLModel;
 
 use super::document_model::{fitted_value, is_tla_identifier, record_type, Held, Width};
@@ -225,7 +227,7 @@ impl Translator<'_> {
         let Some(return_type) = &m.signature.return_type else {
             return Err(unwritten("a return of no value".to_string()));
         };
-        let returns = kind_of(return_type, &scope)
+        let returns = built_kind(return_type, &scope, m.signature.returns_max_size())
             .map_err(|why| format!("a return of type `{}`: {why}", return_type.as_attr()))?;
         let mut vars: BTreeMap<String, Held> = BTreeMap::new();
         let mut params: Vec<(String, Held)> = Vec::new();
@@ -243,14 +245,18 @@ impl Translator<'_> {
         }
         let mut locals: BTreeSet<String> = BTreeSet::new();
         let mut records: BTreeSet<String> = BTreeSet::new();
+        let mut lists: BTreeMap<String, AlgorithmValueType> = BTreeMap::new();
         for binding in m.body_bindings() {
             let (name, held) = match binding {
-                AlgorithmBinding::Local { name, sce_type } => (
-                    name,
-                    kind_of(sce_type, &scope).map_err(|why| {
+                AlgorithmBinding::Local { name, sce_type } => {
+                    let held = built_kind(sce_type, &scope, None).map_err(|why| {
                         format!("the local `{name}` of type `{}`: {why}", sce_type.as_attr())
-                    })?,
-                ),
+                    })?;
+                    if held.is_collection() {
+                        lists.insert(name.to_string(), sce_type.clone());
+                    }
+                    (name, held)
+                }
                 AlgorithmBinding::ForeachItem { name, source } => match vars.get(source.trim()) {
                     Some(Held::Bytes { .. }) => (name, Held::Integer(BYTE)),
                     Some(Held::List { elem, .. }) => (name, (**elem).clone()),
@@ -314,6 +320,8 @@ impl Translator<'_> {
             locals: &locals,
             records: &records,
             text_records: &text_records,
+            lists: &lists,
+            imports: contexts,
             returns: &returns,
             answer_type: &answer_type,
             prefix: self.prefix,
@@ -520,9 +528,10 @@ fn imported_enums(imports: &[ForgeImport], dir: &Path) -> BTreeMap<String, EnumM
 }
 
 /// What a value of `ty` holds, or why it has no form here. A list, a map and
-/// a set are held by a document's `<data>` and by no local or return of a
-/// body yet: a body's statements that write one have no translation. A list
-/// a parameter takes is read and walked ([`parameter_kind`]).
+/// a set are held whole by a document's `<data>`; in a body, a list a
+/// parameter takes is read and walked and a map one takes read
+/// ([`parameter_kind`]), and a list a local or the return holds is built
+/// ([`built_kind`]), none of them inside another value.
 fn kind_of(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
     if let Some(kind) = collection_named(ty) {
         return Err(unwritten(kind.to_string()));
@@ -556,12 +565,37 @@ fn collection_named(ty: &AlgorithmValueType) -> Option<&'static str> {
 /// What a parameter of `ty` holds: a byte string or a text of no stated bound
 /// takes an argument of any bound ([`UNSTATED`]), a list is the sequence of
 /// its elements, a view of its argument no statement of the body writes
-/// (SCE_FORGE.md section 4.12), of the bound it states or of any, and every
-/// other type holds what a value of it holds.
+/// (SCE_FORGE.md section 4.12), of the bound it states or of any, a map the
+/// sequence of its entries in the order their keys were first put
+/// (docs/adr/0108, D1 and D2), which the body reads and no statement of it
+/// writes, of the bound it states or of any, and every other type holds what
+/// a value of it holds.
 fn parameter_kind(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
     match ty {
         TypeOf::Bytes { max: None } => Ok(Held::Bytes { bound: UNSTATED }),
         TypeOf::Text { max: None } => Ok(Held::Text { bound: UNSTATED }),
+        TypeOf::Map {
+            key,
+            value,
+            max,
+            order,
+        } => {
+            if let MapOrder::By(_) = order {
+                return Err(unwritten(
+                    "a map walked in the order of a comparison (docs/adr/0207, D1)".to_string(),
+                ));
+            }
+            let bound = match max {
+                None => UNSTATED,
+                Some(bound) if bound.expr.is_none() => bound.max,
+                Some(_) => return Err(unwritten("a map of a bound parameter".to_string())),
+            };
+            Ok(Held::Map {
+                key: Box::new(parameter_kind(key, scope)?),
+                value: Box::new(kind_of(value, scope)?),
+                bound,
+            })
+        }
         TypeOf::List { elem, max } => {
             let bound = match max {
                 None => UNSTATED,
@@ -579,6 +613,35 @@ fn parameter_kind(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, St
         }
         _ => kind_of(ty, scope),
     }
+}
+
+/// What a local or the return of a body of `ty` holds: a list the sequence of
+/// its elements, of the bound it states, or, for a return that states none,
+/// of the bound its `returns-max-size` gives (`returned`), which the body's
+/// statements build (an append, a list taken whole from a call, SCE_FORGE.md
+/// section 4.12) and never past that bound; every other type what
+/// [`kind_of`] holds.
+fn built_kind(
+    ty: &AlgorithmValueType,
+    scope: &TypeScope,
+    returned: Option<u32>,
+) -> Result<Held, String> {
+    let TypeOf::List { elem, max } = ty else {
+        return kind_of(ty, scope);
+    };
+    let bound = match (max, returned) {
+        (Some(bound), _) if bound.expr.is_none() && bound.min == 0 => bound.max,
+        (None, Some(bound)) => bound,
+        _ => {
+            return Err(unwritten(
+                "a list of a bound parameter, of a lower count or of no bound".to_string(),
+            ))
+        }
+    };
+    Ok(Held::List {
+        elem: Box::new(kind_of(elem, scope)?),
+        bound,
+    })
 }
 
 /// Why the `<sce:foreach item in>` of `item` over `source` has no fold: what
@@ -668,6 +731,12 @@ struct Body<'b, 'c> {
     /// name: what a write to a text field of one is judged by
     /// ([`Self::text_written`]).
     text_records: &'b BTreeMap<String, &'b RecordImport>,
+    /// The list locals among them, by the type each declares, which a list
+    /// taken whole from a call is held to ([`Body::taken_whole`]).
+    lists: &'b BTreeMap<String, AlgorithmValueType>,
+    /// The imports of the algorithm, resolved as every lane resolves them: the
+    /// callee of a list taken whole and its slots.
+    imports: &'b [ImportContext],
     /// The kind the algorithm returns.
     returns: &'b Held,
     /// The type of the answer of a statement, as Snowcat writes it.
@@ -739,8 +808,20 @@ impl<'b> Body<'b, '_> {
                 let start = self.held(name)?.start();
                 Ok(format!("Ok([{state} EXCEPT !.vars.{name} = {start}])"))
             }
-            AlgorithmStmt::Assign { target, expr, .. } => {
+            AlgorithmStmt::Assign {
+                target,
+                expr,
+                expr_spelling,
+                ..
+            } => {
                 let target = target.trim();
+                let (lists, imports) = (self.lists, self.imports);
+                if let Some((declared, call)) =
+                    lists.get(target).zip(whole_list_call(expr, imports))
+                {
+                    let rhs = (expr.as_str(), expr_spelling.as_ref());
+                    return self.taken_whole(target, declared, &call, rhs, state, proven);
+                }
                 if self.locals.contains(target) {
                     return self.set(target, expr, state, proven);
                 }
@@ -891,6 +972,61 @@ impl<'b> Body<'b, '_> {
             .as_answer())
     }
 
+    /// The list local `target`, of the declared type `declared`, given whole the
+    /// list the call `call`, written `rhs`, returns (SCE_FORGE.md section
+    /// 4.12, "Where a list crosses"), judged as every lane judges it
+    /// ([`judge_whole_list_call`]): the answer of the operator the callee is
+    /// written as, of its arguments, a failure of which ends the body. The list
+    /// fits the local, its bound at most the local's, so it is held as it is
+    /// answered.
+    fn taken_whole(
+        &mut self,
+        target: &str,
+        declared: &AlgorithmValueType,
+        call: &WholeListCall<'_>,
+        rhs: (&str, Option<&AttributeSpelling>),
+        state: &str,
+        proven: &Facts,
+    ) -> Result<String, String> {
+        judge_whole_list_call(call, (target, declared), self.ctx, rhs)
+            .map_err(|refusal| refusal.to_string())?;
+        let alias = call.imp.alias.as_str();
+        let written = rhs.0.trim();
+        let callee = match self.reading.algorithms.get(alias) {
+            Some(Ok(callee)) => callee.clone(),
+            Some(Err(reason)) => return Err(format!("`{written}`: a call of `{alias}`: {reason}")),
+            None => {
+                return Err(format!(
+                    "`{written}`: `{alias}` is no algorithm the body imports"
+                ))
+            }
+        };
+        let slots =
+            call.imp.record_slots.as_ref().ok_or_else(|| {
+                format!("`{written}`: `{alias}` returns a list and has no signature")
+            })?;
+        // A list and a union are handed by the place that holds them, which no
+        // slot types; every other argument is judged against its parameter, as
+        // an argument of a call in an expression is.
+        let mut args = Vec::with_capacity(call.args.len());
+        for (arg, slot) in call.args.iter().zip(&slots.params) {
+            let expected =
+                (slot.list().is_none() && slot.union().is_none()).then(|| slot.inferred());
+            args.push(self.computed(arg, proven, expected)?);
+        }
+        let value = Computation::Call {
+            operator: callee.operator,
+            args,
+            returns: callee.returns,
+        };
+        let printed = self.print(&value, state);
+        Ok(self
+            .sequence(vec![printed], |values| {
+                Printed::value(format!("[{state} EXCEPT !.vars.{target} = {}]", values[0]))
+            })
+            .as_answer())
+    }
+
     /// The record local `name` built whole from its `<sce:set>` children
     /// (SCE_FORGE.md section 4.12): each field of its schema, in the schema's
     /// order as every lane writes them, the value the `<sce:set>` of its name
@@ -1029,7 +1165,8 @@ impl<'b> Body<'b, '_> {
 
     /// The byte or the bytes `text` computes appended to the byte string buffer
     /// `target`, which fails `capacity-exceeded` past its bound (Checked.tla's
-    /// `Appended`).
+    /// `Appended`); the element `text` computes appended to the list local
+    /// `target` ([`Self::list_append`]).
     fn append(
         &mut self,
         target: &str,
@@ -1039,10 +1176,14 @@ impl<'b> Body<'b, '_> {
     ) -> Result<String, String> {
         let bound = match self.reading.variables.get(target) {
             Some(Held::Bytes { bound }) if self.locals.contains(target) => *bound,
+            Some(Held::List { elem, bound }) if self.locals.contains(target) => {
+                let (elem, bound) = ((**elem).clone(), *bound);
+                return self.list_append(target, &elem, bound, text, state, proven);
+            }
             _ => {
                 return Err(unwritten(format!(
                     "<sce:append target=\"{target}\">, an append to a buffer that holds no byte \
-                     string"
+                     string and no list"
                 )))
             }
         };
@@ -1064,6 +1205,34 @@ impl<'b> Body<'b, '_> {
                 format!("<<{}>>", values[0])
             };
             Printed::answered(format!("Appended({bound}, {state}.vars.{target}, {tail})"))
+        });
+        Ok(self
+            .sequence(vec![appended], |values| {
+                Printed::value(format!("[{state} EXCEPT !.vars.{target} = {}]", values[0]))
+            })
+            .as_answer())
+    }
+
+    /// The value `text` computes, held to the kind `elem` of the elements of the
+    /// list local `target`, appended to it (SCE_FORGE.md section 4.12), which
+    /// fails `capacity-exceeded` where the list already holds `bound`
+    /// (Checked.tla's `ListAppended`), as an append to a list `<data>` does.
+    fn list_append(
+        &mut self,
+        target: &str,
+        elem: &Held,
+        bound: u32,
+        text: &str,
+        state: &str,
+        proven: &Facts,
+    ) -> Result<String, String> {
+        let value = self.value(elem, text, proven)?;
+        let printed = self.print(&value, state);
+        let appended = self.sequence(vec![printed], |values| {
+            Printed::answered(format!(
+                "ListAppended({bound}, {state}.vars.{target}, {})",
+                values[0]
+            ))
         });
         Ok(self
             .sequence(vec![appended], |values| {
@@ -1241,12 +1410,16 @@ impl<'b> Body<'b, '_> {
     /// by name and never judged as an expression, as every lane's lowering
     /// returns it (`static_js_algorithm`'s `whole_values`, SCE_FORGE.md
     /// section 4.12): a byte string, a text, a record or a union a parameter or
-    /// a local holds, a buffer the body builds among them.
+    /// a local holds, and a list a local holds, a buffer the body builds among
+    /// them.
     fn returned_whole(&self, name: &str) -> bool {
-        matches!(
-            self.reading.variables.get(name),
-            Some(Held::Bytes { .. } | Held::Text { .. } | Held::Record { .. } | Held::Union { .. })
-        )
+        match self.reading.variables.get(name) {
+            Some(
+                Held::Bytes { .. } | Held::Text { .. } | Held::Record { .. } | Held::Union { .. },
+            ) => true,
+            Some(Held::List { .. }) => self.locals.contains(name),
+            _ => false,
+        }
     }
 
     /// The kind the local or parameter `name` holds.
@@ -1400,6 +1573,7 @@ mod tests {
         let locals = BTreeSet::new();
         let records = BTreeSet::new();
         let text_records = BTreeMap::new();
+        let lists = BTreeMap::new();
         let returns = Held::Boolean;
         let mut fresh = 0;
         let mut body = Body {
@@ -1419,6 +1593,8 @@ mod tests {
             locals: &locals,
             records: &records,
             text_records: &text_records,
+            lists: &lists,
+            imports: &[],
             returns: &returns,
             answer_type: "Ok(Bool) | Fail(Str) | Beyond(UNIT)",
             prefix: "Doc",
@@ -1572,27 +1748,18 @@ mod tests {
         assert!(!written.text.contains("Repeat("), "{}", written.text);
     }
 
-    /// docs/adr/0156, D17: a list an algorithm returns or builds in a local
-    /// has no form in a body yet, so the algorithm has no operator and says
-    /// why, while the algorithms beside it that walk a list and build a
-    /// record are written, a field of a record local written inside the walk
-    /// among them. Turns red if a list a body builds is written as a
-    /// parameter's is, or the refusal of one algorithm refuses the others.
+    /// docs/adr/0156, D17: a list an algorithm builds in a local and returns is
+    /// the sequence of its elements, empty where it is declared, each append
+    /// held to the local's bound (Checked.tla's ListAppended), and returned
+    /// whole by name, beside the algorithms that walk a list and build a
+    /// record, a field of a record local written inside the walk among them.
+    /// Turns red if a list local or a list return is refused (`built_kind`),
+    /// an append to it is refused or written unchecked (`Body::list_append`),
+    /// or it is returned as anything but the local (`Body::returned_whole`).
     #[test]
-    fn a_list_a_body_returns_is_refused_by_name_beside_the_ones_written() {
+    fn a_list_a_body_builds_is_appended_within_its_bound_and_returned_whole() {
         let written = translated("static_state_algorithm.scxml");
-        match written.callees.get("AddEntry") {
-            Some(Err(why)) => {
-                assert!(
-                    why.starts_with("the algorithm `ledger_add`: a return of type `list<")
-                        && why.ends_with(
-                            ": a list, whose form (docs/adr/0156, D17) no translation writes yet"
-                        ),
-                    "{why}"
-                );
-            }
-            other => panic!("expected `AddEntry` refused, got {other:?}"),
-        }
+        assert_eq!(operator(&written, "AddEntry"), "DocAlgorithm_ledger_add");
         for alias in ["TotalOf", "AmountOf", "Bump", "IdSum"] {
             assert!(
                 operator(&written, alias).starts_with("DocAlgorithm_ledger_"),
@@ -1600,6 +1767,13 @@ mod tests {
             );
         }
         for expected in [
+            "\\* @type: (Seq({amount: Int, id: Int}), Int, Int) => Ok(Seq({amount: Int, id: \
+             Int})) | Fail(Str) | Beyond(UNIT);\nDocAlgorithm_ledger_add(",
+            " EXCEPT !.vars.out = <<>>])",
+            "ListAppended(8, ",
+            ".vars.out, ",
+            " EXCEPT !.done = TRUE, !.ret = ",
+            ".vars.out])",
             " EXCEPT !.vars.t = [count |-> 0, sum |-> 0]])",
             " EXCEPT !.vars.t.count = ",
             " EXCEPT !.vars.t.sum = ",
@@ -1611,6 +1785,185 @@ mod tests {
                 "missing {expected:?} in\n{}",
                 written.text
             );
+        }
+    }
+
+    /// The algorithms the statechart `machine` imports, each of `documents` written
+    /// by its name into one directory beside it, written as `sce-codegen model`
+    /// writes them.
+    fn translated_beside(machine: &str, documents: &[(&str, &str)]) -> Translated {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        for (name, text) in documents {
+            std::fs::write(dir.path().join(name), text).expect("write a document");
+        }
+        let path = dir.path().join("machine.scxml");
+        std::fs::write(&path, machine).expect("write the statechart");
+        let path = path.to_str().expect("a utf-8 path");
+        let mut model = SCXMLParser::new()
+            .parse_file(path)
+            .expect("the statechart is valid as a file is");
+        crate::analyzer::analyze(&mut model, path);
+        let mut fresh = 0;
+        translate(&model, dir.path(), "Doc", &mut fresh)
+    }
+
+    /// An algorithm that returns the first three elements of the list it is lent.
+    const TAIL: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_tail" version="1.0">
+  <sce:signature>
+    <sce:param name="xs" type="list&lt;uint16&gt;"/>
+    <sce:return type="list&lt;uint16&gt;[3]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;uint16&gt;[3]"/>
+    <sce:foreach item="x" in="xs">
+      <sce:if cond="len(out) &lt; 3">
+        <sce:append target="out" expr="x"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>"#;
+
+    /// An algorithm that sums the list it is lent.
+    const SUM: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_sum" version="1.0">
+  <sce:signature>
+    <sce:param name="xs" type="list&lt;uint16&gt;"/>
+    <sce:return type="uint32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="total" type="uint32" init="0"/>
+    <sce:foreach item="x" in="xs">
+      <sce:assign target="total" expr="total + x"/>
+    </sce:foreach>
+    <sce:return expr="total"/>
+  </sce:body>
+</scxml>"#;
+
+    /// An algorithm that takes whole into a list local the list `Tail` returns,
+    /// lends that local to `Tail` again and to `Sum`, and returns a list.
+    const CALLER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_caller" version="1.0">
+  <sce:import kind="algorithm" src="probe_tail.scxml" as="Tail"/>
+  <sce:import kind="algorithm" src="probe_sum.scxml" as="Sum"/>
+  <sce:signature>
+    <sce:param name="extra" type="list&lt;uint16&gt;"/>
+    <sce:return type="list&lt;uint16&gt;[4]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="kept" type="list&lt;uint16&gt;[4]"/>
+    <sce:var name="head" type="list&lt;uint16&gt;[3]"/>
+    <sce:assign target="head" expr="Tail(extra)"/>
+    <sce:assign target="kept" expr="Tail(head)"/>
+    <sce:if cond="Sum(head) &gt; 3">
+      <sce:append target="kept" expr="1"/>
+    </sce:if>
+    <sce:return expr="kept"/>
+  </sce:body>
+</scxml>"#;
+
+    /// An algorithm that reads the map it is lent, at a key it holds.
+    const LOOKUP: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_lookup" version="1.0">
+  <sce:signature>
+    <sce:param name="m" type="map&lt;uint32, uint64&gt;"/>
+    <sce:param name="k" type="uint32"/>
+    <sce:return type="uint64" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="got" type="uint64" init="0"/>
+    <sce:if cond="has(m, k)">
+      <sce:assign target="got" expr="m[k]"/>
+    </sce:if>
+    <sce:return expr="got"/>
+  </sce:body>
+</scxml>"#;
+
+    /// A statechart that asks `Caller` for a list it keeps and `Lookup` of a map it
+    /// keeps.
+    const MACHINE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="probe_machine">
+  <sce:import kind="algorithm" src="probe_caller.scxml" as="Caller"/>
+  <sce:import kind="algorithm" src="probe_lookup.scxml" as="Lookup"/>
+  <datamodel>
+    <data id="lines" sce:type="list&lt;uint16&gt;[4]" sce:direction="out"/>
+    <data id="kept" sce:type="list&lt;uint16&gt;[4]" sce:direction="out"/>
+    <data id="seen" sce:type="map&lt;uint32, uint64&gt;[4]" sce:direction="out"/>
+    <data id="got" sce:type="uint64" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="go" type="internal">
+      <assign location="kept" expr="Caller(lines)"/>
+      <assign location="got" expr="Lookup(seen, 1)"/>
+    </transition>
+  </state>
+</scxml>"#;
+
+    /// docs/adr/0156, D17: a list local takes whole the list another algorithm
+    /// returns, as the answer of the operator that algorithm is written as, of
+    /// its arguments, a failure of which ends the body; a list local is lent to
+    /// a list parameter by its value; and a map a parameter takes is the
+    /// sequence of its entries, read by `has` and at a key. Turns red if a list
+    /// taken whole is refused or written as anything but the call's answer
+    /// (`Body::taken_whole`), a list local is refused (`built_kind`), or a map
+    /// parameter is refused (`parameter_kind`).
+    #[test]
+    fn a_list_is_taken_whole_from_a_call_and_a_map_parameter_is_read() {
+        let written = translated_beside(
+            MACHINE,
+            &[
+                ("probe_tail.scxml", TAIL),
+                ("probe_sum.scxml", SUM),
+                ("probe_caller.scxml", CALLER),
+                ("probe_lookup.scxml", LOOKUP),
+            ],
+        );
+        assert_eq!(operator(&written, "Caller"), "DocAlgorithm_probe_caller");
+        assert_eq!(operator(&written, "Lookup"), "DocAlgorithm_probe_lookup");
+        for expected in [
+            "\\* @type: (Seq(Int)) => Ok(Seq(Int)) | Fail(Str) | Beyond(UNIT);\n\
+             DocAlgorithm_probe_caller(",
+            "DocAlgorithm_probe_tail(",
+            ".vars.extra)",
+            ".vars.head)",
+            " EXCEPT !.vars.head = ValueOf(DocAnswer",
+            " EXCEPT !.vars.kept = ValueOf(DocAnswer",
+            "DocAlgorithm_probe_sum(",
+            "ListAppended(4, ",
+            "\\* @type: (Seq(<<Int, Int>>), Int) => Ok(Int) | Fail(Str) | Beyond(UNIT);\n\
+             DocAlgorithm_probe_lookup(",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+    }
+
+    /// A list taken whole is held to the local it lands in, by the judge every
+    /// lane runs: one that may hold more than the local is refused by the
+    /// words a lane refuses it by. Turns red if `Body::taken_whole` skips
+    /// `judge_whole_list_call`.
+    #[test]
+    fn a_list_taken_whole_into_a_smaller_local_is_refused_by_the_lanes_words() {
+        let narrow = CALLER.replace(
+            r#"<sce:var name="head" type="list&lt;uint16&gt;[3]"/>"#,
+            r#"<sce:var name="head" type="list&lt;uint16&gt;[2]"/>"#,
+        );
+        let written = translated_beside(
+            MACHINE,
+            &[
+                ("probe_tail.scxml", TAIL),
+                ("probe_sum.scxml", SUM),
+                ("probe_caller.scxml", &narrow),
+                ("probe_lookup.scxml", LOOKUP),
+            ],
+        );
+        match written.callees.get("Caller") {
+            Some(Err(why)) => assert!(why.contains("may hold more than"), "{why}"),
+            other => panic!("expected `Caller` refused, got {other:?}"),
         }
     }
 }
