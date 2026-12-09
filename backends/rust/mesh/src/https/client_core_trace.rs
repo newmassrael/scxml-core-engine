@@ -26,7 +26,7 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use super::client_core::{CoreSettings, Drawn, Effect, Input, Lane, Task, Wait};
+use super::client_core::{CoreSettings, Drawn, Effect, Input, Keep, Kept, Lane, Task, Wait};
 use super::{split_sequence, HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent};
 use crate::frame::envelope_of;
 use crate::outbound::Attempts;
@@ -262,6 +262,11 @@ fn input_of(input: &Input) -> Value {
             },
         }),
         Input::Woken(lane) => json!({ "kind": "woken", "lane": lane_of(*lane) }),
+        Input::Kept(lane, kept) => json!({
+            "kind": "kept",
+            "lane": lane_of(*lane),
+            "kept": kept_of(kept),
+        }),
         Input::Held(received) => json!({
             "kind": "held",
             "epoch": received.epoch,
@@ -313,7 +318,24 @@ fn task_of(task: &Task) -> Value {
         }),
         Task::Carry(request) => json!({ "kind": "carry", "request": request_of(request) }),
         Task::Wake(wait) => json!({ "kind": "wake", "wait": wait_of(wait) }),
+        Task::Keep(keep) => json!({ "kind": "keep", "keep": keep_of(keep) }),
         Task::Stop => json!({ "kind": "stop" }),
+    }
+}
+
+/// What the store holds of an instance's membership (docs/adr/0117, D5).
+fn kept_of(kept: &Kept) -> Value {
+    json!({ "incarnation": kept.incarnation, "nonce": kept.nonce })
+}
+
+/// A change of an instance's membership the store is asked to make (docs/adr/0117, D5).
+fn keep_of(keep: &Keep) -> Value {
+    match keep {
+        Keep::Nonce(nonce) => json!({ "kind": "nonce", "nonce": nonce }),
+        Keep::Offer { incarnation, nonce } => {
+            json!({ "kind": "offer", "incarnation": incarnation, "nonce": nonce })
+        }
+        Keep::Fenced(incarnation) => json!({ "kind": "fenced", "incarnation": incarnation }),
     }
 }
 

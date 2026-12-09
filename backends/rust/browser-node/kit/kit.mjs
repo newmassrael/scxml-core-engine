@@ -18,6 +18,8 @@
 //              transport, as a network that is gone does
 //              { answer(status) }: answer every exchange with `status` and pass none on, as a
 //              server that refuses them does, or, with null, pass them on again
+//              { end(member) }: end the incarnation the member (`<machine>/<id>`) of the open
+//              machine the server binds stands under, as a lease that runs out ends it
 //
 // Each case answers nothing or throws why; `runKit` answers one row per case.
 
@@ -25,6 +27,9 @@ import { startNode, NodeRefused } from "../js/node.mjs";
 
 const WAIT_MS = 20_000;
 const SERVER = "kit";
+
+/** The open machine whose instances the server binds (`https_echo`, docs/adr/0113). */
+const OPEN = "phone";
 
 let names = 0;
 
@@ -34,9 +39,21 @@ function unique(env) {
   return `kit-${Date.now().toString(36)}-${Math.floor(Math.random() * 0x10000).toString(36)}-${names}`;
 }
 
-/** The name of a node's store, as the shell names it. */
-function storeName(own) {
-  return `sce-node/${SERVER}/${own}`;
+/** The name of a node's store, as the shell names it: of an instance, by its id too. */
+function storeName(own, instance) {
+  return instance === undefined ? `sce-node/${SERVER}/${own}` : `sce-node/${SERVER}/${own}/${instance}`;
+}
+
+/**
+ * A lock manager that grants every request at once: the lock as it is to a page that took it
+ * while its holder went on, not having noticed (docs/adr/0117, D5). Every page of it speaks.
+ */
+function everyoneLeads() {
+  return {
+    request(name, options, callback) {
+      return Promise.resolve().then(() => callback({ name, mode: "exclusive" }));
+    },
+  };
 }
 
 /** An envelope the server sends back as it came: one CBOR byte string, told apart by `tag`. */
@@ -115,17 +132,27 @@ async function start(env, own, changes = {}, platform = env.platform()) {
 }
 
 /** A node that speaks and whose server took it: it holds the lock, and a request of it was taken. */
-async function speaking(env, own) {
-  const started = await start(env, own);
+async function speaking(env, own, changes = {}, platform = env.platform()) {
+  const started = await start(env, own, changes, platform);
   await started.seen.until(is("leading"), "lock");
   await started.seen.until(is("ready"), "ready server");
   return started;
 }
 
-async function outboxOf(env, own) {
-  const store = await env.platform().openStore(storeName(own));
+async function outboxOf(env, own, instance) {
+  const store = await env.platform().openStore(storeName(own, instance));
   try {
     return await store.outbox();
+  } finally {
+    store.close();
+  }
+}
+
+/** What the store of the instance `instance` of the open machine holds of its membership. */
+async function membershipOf(env, instance) {
+  const store = await env.platform().openStore(storeName(OPEN, instance));
+  try {
+    return await store.membership();
   } finally {
     store.close();
   }
@@ -280,6 +307,139 @@ const CASES = [
         check(!next.seen.events.some(arrivedAs(envelope)), "a page carried what its server refused");
       } finally {
         await next.node.close();
+      }
+    },
+  },
+  {
+    // D5 and D6, of the store alone, as the shell's store and the kit's in memory both keep them,
+    // each change one transaction: the nonce of a join is the first one kept; an offer is kept
+    // only for the join the store waits on and only where it holds no incarnation, and what was
+    // accepted while it held none is accepted under it; a fence lets go of the incarnation only
+    // where the store holds it, and deletes what was accepted under it.
+    name: "the nonce of a join and the incarnation are the store's",
+    async run(env) {
+      const store = await env.platform().openStore(storeName(OPEN, unique(env)));
+      try {
+        const none = await store.membership();
+        check(none.incarnation === null && none.nonce === null, "a new store holds a membership");
+        check((await store.keepNonce("n1")).nonce === "n1", "the first nonce was not kept");
+        check((await store.keepNonce("n2")).nonce === "n1", "a second nonce took the first's place");
+        await store.accept(envelopeOf(8));
+        const other = await store.keepOffer("5", "n2");
+        check(
+          !other.recorded && other.kept.incarnation === null && other.kept.nonce === "n1",
+          "an offer to a join the store does not wait on was kept",
+        );
+        const taken = await store.keepOffer("5", "n1");
+        check(
+          taken.recorded && taken.kept.incarnation === "5" && taken.kept.nonce === null,
+          `the offer to the join the store waits on was not kept: ${JSON.stringify(taken)}`,
+        );
+        check((await store.keepNonce("n3")).incarnation === "5", "a nonce was kept beside an incarnation");
+        const again = await store.keepOffer("6", null);
+        check(!again.recorded && again.kept.incarnation === "5", "an offer took an incarnation's place");
+        await store.accept(envelopeOf(9));
+        const accepted = await store.outbox();
+        check(
+          accepted.length === 2 && accepted.every((entry) => entry.incarnation === "5"),
+          "what was accepted is not kept under the incarnation",
+        );
+        const stale = await store.keepFenced("4");
+        check(
+          !stale.ended && stale.kept.incarnation === "5" && (await store.outbox()).length === 2,
+          "the fence of another incarnation let go of the store's",
+        );
+        const fenced = await store.keepFenced("5");
+        check(
+          fenced.ended && fenced.kept.incarnation === null && fenced.kept.nonce === null,
+          "the fence of the store's incarnation did not let go of it",
+        );
+        check(
+          fenced.dropped.length === 2 && (await store.outbox()).length === 0,
+          "what was accepted under the incarnation a fence ended is still kept",
+        );
+      } finally {
+        store.close();
+      }
+    },
+  },
+  {
+    // D5, BrowserNode.tla's `PNonce` and `PJoin`: two pages that both believe they hold the lock
+    // both speak and both join, with the one nonce the store kept first, so the server offers
+    // them one incarnation, which the store takes once, and neither fences the other: they lose
+    // nothing but time.
+    name: "two pages that both speak join as one instance",
+    async run(env) {
+      const instance = unique(env);
+      const platform = { ...env.platform(), locks: everyoneLeads() };
+      const started = await Promise.allSettled([
+        start(env, OPEN, { instance }, platform),
+        start(env, OPEN, { instance }, platform),
+      ]);
+      const pages = started.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
+      try {
+        check(pages.length === 2, `a page did not start: ${started.map(({ reason }) => reason)}`);
+        for (const { seen } of pages) {
+          await seen.until(is("leading"), "lock");
+          await seen.until(is("ready"), "ready server");
+        }
+        await Promise.any(pages.map(({ seen }) => seen.until(is("joined"), "incarnation the store took")));
+        const kept = await membershipOf(env, instance);
+        check(kept.incarnation !== null, "the store holds no incarnation");
+        const joined = pages.flatMap(({ seen }) => seen.events.filter(is("joined")));
+        check(
+          joined.length === 1 && joined[0].incarnation === kept.incarnation,
+          `the store took other incarnations than one: ${JSON.stringify(joined)}`,
+        );
+        // Both pages poll the one mailbox, and either may be the one the echo reaches.
+        const envelope = envelopeOf(10);
+        await pages[1].node.accept(envelope);
+        await Promise.any(pages.map(({ seen }) => seen.until(arrivedAs(envelope), "echo")));
+        check(
+          !pages.some(({ seen }) => seen.events.some(is("fenced"))),
+          "a page was fenced: the two joins were offered two incarnations",
+        );
+      } finally {
+        for (const { node } of pages) await node.close();
+      }
+    },
+  },
+  {
+    // D5 and D6, BrowserNode.tla's `PFenced`: a fence of the incarnation the store holds lets go
+    // of it and of what was accepted under it in one transaction; the node publishes those as of
+    // unknown outcome, joins anew, and is taken under another incarnation, which the store holds.
+    name: "a fence lets go of the incarnation and what was accepted under it",
+    async run(env) {
+      const instance = unique(env);
+      const { node, seen } = await speaking(env, OPEN, { instance });
+      const envelope = envelopeOf(11);
+      try {
+        await seen.until(is("joined"), "incarnation the store took");
+        const before = await membershipOf(env, instance);
+        check(before.incarnation !== null, "the store holds no incarnation of the node that speaks");
+        await env.control.proxy(false);
+        await node.accept(envelope);
+        await seen.until(is("interrupted"), "interruption");
+        const ended = await env.control.end(`${OPEN}/${instance}`);
+        check(ended.incarnations === 1, `the server ended ${JSON.stringify(ended)}`);
+        const mark = seen.mark();
+        await env.control.proxy(true);
+        const fenced = await seen.until(is("fenced"), "fence", mark);
+        check(
+          fenced.envelopes.length === 1 && same(fenced.envelopes[0], envelope),
+          "the fence did not tell what was accepted under the incarnation",
+        );
+        await seen.until(is("joined"), "incarnation the store took after the fence", mark);
+        const after = await membershipOf(env, instance);
+        check(
+          after.incarnation !== null && after.incarnation !== before.incarnation,
+          `the store holds ${after.incarnation} after a fence of ${before.incarnation}`,
+        );
+        check((await outboxOf(env, OPEN, instance)).length === 0, "the store kept what the fence ended");
+        check(!seen.events.some(arrivedAs(envelope)), "what the fence ended was carried");
+      } finally {
+        await env.control.proxy(true);
+        await node.close();
       }
     },
   },

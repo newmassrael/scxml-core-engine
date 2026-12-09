@@ -33,6 +33,8 @@
         answer: async (status) => {
           await fetch(`/kit/answer?status=${status ?? ""}`, { method: "POST" });
         },
+        end: async (member) =>
+          (await fetch(`/kit/end?member=${encodeURIComponent(member)}`, { method: "POST" })).json(),
       },
     });
   } catch (error) {

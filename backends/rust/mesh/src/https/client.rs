@@ -445,11 +445,10 @@ impl HttpsClient {
         // place the client's machine name travels. An instance of an open machine posts under the
         // pair `<machine>/<instance>` (docs/adr/0113, D2).
         let url = match &settings.instance {
-            None => alloc::format!("{base}{PATH_PREFIX}{}", settings.own),
-            Some(instance) if is_instance_id(instance) => {
-                alloc::format!("{base}{PATH_PREFIX}{}/{instance}", settings.own)
+            Some(instance) if !is_instance_id(instance) => {
+                return Err(ClientError::NotAnInstanceId(instance.clone()))
             }
-            Some(instance) => return Err(ClientError::NotAnInstanceId(instance.clone())),
+            instance => exchange_url(base, &settings.own, instance.as_deref()),
         };
         let Some(target_uri) = normalize_target_uri(&url) else {
             return Err(ClientError::BadBase(settings.base));
@@ -472,6 +471,7 @@ impl HttpsClient {
             own_instance: settings.instance.clone(),
             subscribed: settings.subscribed,
             values: settings.values,
+            kept: None,
         });
         let shared = Arc::new(Shared {
             server: settings.server,
@@ -567,6 +567,16 @@ pub(super) fn base_is_allowed(base: &str) -> bool {
     }
 }
 
+/// The URL every exchange of the machine `own` posts to under `base`, which ends in no `/`: of the
+/// instance `instance` of the open machine `own`, under the pair (SCE_MESH.md section 22.1;
+/// docs/adr/0113, D2).
+pub(super) fn exchange_url(base: &str, own: &str, instance: Option<&str>) -> String {
+    match instance {
+        None => alloc::format!("{base}{PATH_PREFIX}{own}"),
+        Some(instance) => alloc::format!("{base}{PATH_PREFIX}{own}/{instance}"),
+    }
+}
+
 /// The authority of what follows a URL's scheme: everything before the first `/`.
 fn authority(rest: &str) -> &str {
     rest.split('/').next().unwrap_or_default()
@@ -620,6 +630,9 @@ fn run(shared: &Shared, lane: Lane) {
                 }
                 Input::Woken(lane)
             }
+            // The native shell keeps an instance's membership in the core (`kept: None`), which
+            // asks no change of a store (docs/adr/0117, D5).
+            Task::Keep(_) => unreachable!("a core whose membership it keeps asks no store"),
             Task::Stop => return,
         };
         shared.give(input);

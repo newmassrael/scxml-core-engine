@@ -85,6 +85,10 @@ impl Client {
         self.inner.woken(lane).map_err(refused)
     }
 
+    pub fn kept(&mut self, lane: &str, kept: &str) -> Result<String, JsError> {
+        self.inner.kept(lane, kept).map_err(refused)
+    }
+
     pub fn received(&self) -> String {
         self.inner.received()
     }
