@@ -7315,3 +7315,28 @@ the C++ forge runtime keeps `sce/forge/`. Every generated C11 file is written ag
   "@sce//:sce_seam_runtime_c"])`, the runtimes its default named. `sce_generated_library` is called as it was.
 - **`sce/types.h`, `sce/number_text.h` and `sce/payload_reading.h` open `extern "C"`**, as the runtime's other
   headers do. They hold types and `static inline` functions alone, so nothing a program links changes.
+## A procedure's function that takes an event's data is named in the generator's space (ADR 0213, step 6d)
+
+Landing: the commit that adds this section, after `787a928d473` and `974c0b173a1`. Every generated forge procedure
+changes text on C++, Rust and Go; a consumer that commits one generates it again. No diagnostic code is added and no
+document changes.
+
+The function the procedure runtime calls with an event's data was spelled as a setter a host calls, so an input
+`pendingEventData` had its setter beside the runtime's: on C++ an overload, or one function defined twice where the
+input is text. It is the generator's function, and is named in the generator's space:
+
+| Backend | Before | Now |
+|---|---|---|
+| C++ | `void setPendingEventData(std::string)`, called by `SCE::Forge::run_procedure` | `void sceSetPendingEventData(std::string)` |
+| Rust | `ProcedurePolicy::set_pending_event_data(&mut self, String)` (`sce_forge_runtime::procedure`) | `ProcedurePolicy::sce_set_pending_event_data(&mut self, String)` |
+| Go | `ProcedurePolicy.SetPendingEventData(string)` (`forge`) | `ProcedurePolicy.SceSetPendingEventData(string)` |
+| Kotlin | `ProcedureStateMachine.pendingEventData`, a `protected var` | the same property, whose setter is private |
+| Python, Swift, C11 | unchanged | unchanged |
+
+- **What a host calls does not change**: `runToCompletion`, `setServiceHandler`, the setter of each input and
+  helper (`set<Name>`, `set_<name>`), and `execute`. An input named `pendingEventData` now has its own setter on
+  every backend.
+- **A policy written by hand renames one function.** A consumer that implements the Rust trait, the Go interface or
+  the C++ policy shape of `run_procedure` itself writes the new name; a call of the old name is a compile error on
+  each. A Kotlin subclass written by hand that assigned `pendingEventData` no longer compiles: the base's run loop is
+  its only writer, and a subclass reads it.
