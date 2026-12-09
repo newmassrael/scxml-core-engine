@@ -4295,7 +4295,7 @@ fn swift_recording_host(
             "\n    /// The value the machine reads as the input `{id}` from the next turn on.\n    \
              public func set{pascal}(_ value: {ty}) {{\n        {stored} = value\n    }}\n\n    \
              public func {method}() -> {ty} {{\n        guard let value = {stored} else {{\n            \
-             preconditionFailure(\"Recording{interface_name} was given no value of the input `{id}` \
+             Swift.preconditionFailure(\"Recording{interface_name} was given no value of the input `{id}` \
              (set{pascal}) before a turn that reads it\")\n        }}\n        return value\n    }}\n"
         ));
     }
