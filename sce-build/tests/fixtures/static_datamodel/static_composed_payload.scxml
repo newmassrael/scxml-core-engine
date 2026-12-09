@@ -73,9 +73,11 @@
       </if>
     </transition>
     <!-- A delivery outside its type is refused whole: none of the content above
-         runs, and error.execution says so once. -->
+         runs, and error.execution says so once. The count saturates: an add
+         that could overflow would raise error.execution again from the handler
+         that takes it, which no queue of fixed depth holds. -->
     <transition event="error.execution" type="internal">
-      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
     </transition>
   </state>
 </scxml>
