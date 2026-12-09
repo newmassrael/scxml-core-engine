@@ -60,6 +60,19 @@ pub enum Unheld {
     Kind(&'static str),
 }
 
+/// The document a record `scope` names `alias` is of, which every alias of
+/// that document names alike ([`Held::Record`]'s identity); `alias` where
+/// `scope` reads no document of it (a table of one set of aliases).
+pub fn record_identity(scope: &TypeScope, alias: &str) -> String {
+    scope
+        .records
+        .get(alias)
+        .map(|record| record.identity.as_str())
+        .filter(|identity| !identity.is_empty())
+        .unwrap_or(alias)
+        .to_string()
+}
+
 /// What a value of the type `ty` holds, the enums, records and unions it
 /// names read in `scope` (the imports of the document that writes the type,
 /// by alias, each record and union with its own document's scope), or why it
@@ -77,6 +90,7 @@ pub fn held<B: BoundSlot>(ty: &TypeOf<B>, scope: &TypeScope) -> Result<Held, Unh
         TypeOf::Optional { elem } => held(elem, scope).map(|elem| Held::Optional(Box::new(elem))),
         TypeOf::Record { alias } => Ok(Held::Record {
             alias: alias.clone(),
+            identity: record_identity(scope, alias),
             fields: record_fields(alias, scope)?,
         }),
         TypeOf::Union { alias } => held_union(alias, scope),
@@ -572,6 +586,7 @@ impl Computation {
                 .cloned(),
             Computation::PayloadRecord(_) => reading.payload.map(|payload| Held::Record {
                 alias: payload.schema.to_string(),
+                identity: payload.identity.to_string(),
                 fields: payload.fields.to_vec(),
             }),
             Computation::Variant { alias, .. } => {
@@ -740,6 +755,8 @@ pub struct Payload<'p> {
     pub fields: &'p [(String, Held)],
     pub record: &'p str,
     pub schema: &'p str,
+    /// The document of the schema ([`Held::Record`]'s identity).
+    pub identity: &'p str,
 }
 
 impl<'p> Payload<'p> {
@@ -1260,7 +1277,7 @@ fn member(
     }
     let inner = computation(object, reading)?;
     match inner.held(reading) {
-        Some(Held::Record { alias, fields }) => {
+        Some(Held::Record { alias, fields, .. }) => {
             if fields.iter().any(|(field, _)| field == property) {
                 Ok(Computation::Field(Box::new(inner), property.to_string()))
             } else {
@@ -2026,6 +2043,7 @@ mod tests {
         )];
         let entry = Held::Record {
             alias: "Entry".to_string(),
+            identity: "Entry".to_string(),
             fields: fields.clone(),
         };
         let variables = BTreeMap::from([
@@ -2076,6 +2094,7 @@ mod tests {
                 fields: &fields,
                 record: "DocData1",
                 schema: "Entry",
+                identity: "Entry",
             }),
             origin: None,
             states: &states,
@@ -2222,6 +2241,7 @@ mod tests {
             term: "item".to_string(),
             held: Held::Record {
                 alias: "Seat".to_string(),
+                identity: "Seat".to_string(),
                 fields: vec![("codes".to_string(), set.clone())],
             },
         };

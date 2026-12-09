@@ -4048,6 +4048,7 @@ mod tests {
                         "r".to_string(),
                         Held::Record {
                             alias: "R".to_string(),
+                            identity: "R".to_string(),
                             fields: vec![
                                 ("short".to_string(), Held::Text { bound: 3 }),
                                 (
