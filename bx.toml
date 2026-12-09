@@ -452,6 +452,8 @@ needed_by = ["formal-proofs", "formal-seams"]
 # the entry runs the release's own launcher; it answers `--version` by itself, so `check` starts no
 # JVM. The JVM it and TLC run on is the next table's, not the machine's `java` (the one `needs` names
 # is the Kotlin lanes'): the release is built for Java 21, and the judge runs the pinned runtime alone.
+# `scripts/gates/formal-parse.sh` gives SANY the same standard modules where a module extends one,
+# so its unit needs the release too.
 [platform.linux.tools.apalache]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "apalache": \{"version": "([0-9.]+)"'
@@ -460,12 +462,13 @@ check = "apalache {version}"
 prefix_link = "~/.local/apalache/{version}"
 install = "bash sce-build/src/formal/install_tool.sh apalache {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
-needed_by = ["formal-models", "formal-symbolic", "formal-traces"]
+needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-traces"]
 
 # THE JAVA RUNTIME TLC and Apalache run on: Eclipse Temurin's JRE for Linux on x64, the pin `java`.
 # The entry is the runtime's own tree, whose `bin/java` the judge runs by its path, never a `java` a
 # search path finds; its `--version` names the release, so `check` is left to its default, the
-# version itself. It is needed by the units of the three gates that run TLC and Apalache.
+# version itself. It is needed by the units of the three gates that run TLC and Apalache, and of
+# formal-parse, which runs SANY, TLC's parser, on it.
 [platform.linux.tools.jre]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "java": \{"version": "([0-9.+]+)"'
@@ -473,7 +476,7 @@ path = "~/.local/jre/{version}/bin/java"
 prefix_link = "~/.local/jre/{version}"
 install = "bash sce-build/src/formal/install_tool.sh java {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
-needed_by = ["formal-models", "formal-symbolic", "formal-traces"]
+needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-traces"]
 
 # STORM, the probabilistic checker of the level of quantity (`scripts/gates/formal-models.sh`: the
 # second encoding of a document's model held to its TLA+ model, docs/adr/0119 D4). The installer

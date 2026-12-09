@@ -150,3 +150,21 @@ while read -r judged; do
         || sce_gate_fail "formal-models judges $judged, which this gate does not read: add it to scripts/gates/formal-parse.sh"
 done < <(sed -nE 's/^[[:space:]]*judge_properties ([^[:space:]]+) ([^[:space:]]+) .*/\1 \2/p' \
     scripts/gates/formal-models.sh)
+
+# A test the Rust lanes cannot run, since it needs the pinned tools, run here,
+# where they were installed above, by its name: `ignored_tests` in this gate's
+# registry entry names it, and the registry's self-test holds this script to
+# that name (`ignored-tests-are-run` in tools/git-hooks/gate_registry.py). It
+# imitates a generation that defines `Refines` twice, which the reading above
+# must refuse though SANY ends 0 on it. A name that matches no test leaves
+# libtest green over nothing, so it is held to having run the one test.
+IGNORED_TEST=a_generation_that_defines_refines_twice_is_refused_by_sany
+IGNORED_LOG="$(mktemp)"
+sce_gate_on_exit "rm -f '$IGNORED_LOG'"
+sce_gate_tested --log "$IGNORED_LOG" -- \
+    cargo test -p sce-build --features cli --test formal_judge -- --ignored --exact "$IGNORED_TEST" \
+    || sce_gate_fail "$IGNORED_TEST failed: a module SANY refuses is not refused by formal properties --parse"
+result="$(grep -E '^test result: ' "$IGNORED_LOG" | tail -1 || true)"
+passed="$(sed -nE 's/.* ([0-9]+) passed;.*/\1/p' <<<"$result")"
+[[ "$passed" == 1 ]] \
+    || sce_gate_fail "libtest ran ${passed:-no} test(s) of $IGNORED_TEST, and must run it once"
