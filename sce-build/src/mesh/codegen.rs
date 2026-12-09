@@ -1357,12 +1357,12 @@ fn serves_keyed_pool(language: Language) -> bool {
 /// The backends whose Mesh core serves a subscription to a published value
 /// (docs/adr/0152, D9): a server that keeps each value's changelog and owes a
 /// subscriber the change since the cursor it names, and a client core that
-/// holds the cursors. None carries both: the Rust host core's arm turns when
-/// its server and its client core do.
+/// holds the cursors. The Rust host core carries both
+/// (`HttpsServer::keep_subscriptions`, the client core's `Holding`).
 fn serves_subscriptions(language: Language) -> bool {
     match language {
-        Language::Rust
-        | Language::Cpp
+        Language::Rust => true,
+        Language::Cpp
         | Language::Kotlin
         | Language::Swift
         | Language::Go

@@ -43,9 +43,10 @@
 //!   `members:` of exactly the open machines an audience admits
 //!   (`mesh/deploy-invalid-members` for the last).
 //!
-//! No backend's Mesh core serves a subscription: a machine that publishes values,
-//! and one whose instances may subscribe to them ([`role`]), are refused by name
-//! when they are generated (`mesh/codegen-subscriptions-unsupported`).
+//! Only the Rust host core serves a subscription: a machine that publishes
+//! values, and one whose instances may subscribe to them ([`role`]), are
+//! refused by name when they are generated for any other backend
+//! (`mesh/codegen-subscriptions-unsupported`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1963,12 +1964,32 @@ topology:
         }
     }
 
-    /// docs/adr/0152, D9: no backend serves a subscription, so every backend
-    /// refuses a machine that takes a role in one, by its name, and generates a
-    /// machine that takes none. Red if a backend's arm admits one.
+    /// docs/adr/0152, D9: the Rust host core serves a subscription, both
+    /// sides of it; every other backend refuses a machine that takes a role in
+    /// one, by its name; and every backend generates a machine that takes
+    /// none. Red if `serves_subscriptions` turns the Rust arm off, or admits
+    /// another backend's.
     #[test]
-    fn every_backend_refuses_a_machine_that_takes_part_in_a_subscription() {
+    fn only_the_rust_host_core_takes_part_in_a_subscription() {
         for &language in Language::ALL {
+            assert!(crate::mesh::codegen::refuse_subscriptions("phone", None, language).is_ok());
+            if language == Language::Rust {
+                assert!(crate::mesh::codegen::refuse_subscriptions(
+                    "phone",
+                    Some(SubscriptionRole::Publishes),
+                    language,
+                )
+                .is_ok());
+                assert!(crate::mesh::codegen::refuse_subscriptions(
+                    "phone",
+                    Some(SubscriptionRole::Subscribes {
+                        publisher: "rooms".to_string(),
+                    }),
+                    language,
+                )
+                .is_ok());
+                continue;
+            }
             for role in [
                 SubscriptionRole::Publishes,
                 SubscriptionRole::Subscribes {
@@ -1994,7 +2015,6 @@ topology:
                     }
                 }
             }
-            assert!(crate::mesh::codegen::refuse_subscriptions("phone", None, language).is_ok());
         }
     }
 }
