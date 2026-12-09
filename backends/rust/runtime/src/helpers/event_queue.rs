@@ -21,10 +21,12 @@
 //! [`crate::MAX_EVENT_QUEUE_DEPTH`] for machines that declare no capacity (see
 //! [`crate::StatePolicy::ExternalQueue`] for the policy-carried wiring, and
 //! lib.rs for the default's reasoning). The internal queue's is the depth the
-//! generator proved from the document where it could, `0` among them, and the
-//! external rule where it could not ([`crate::StatePolicy::InternalQueue`],
-//! docs/adr/0076). Overflow under no_std panics with an explicit
-//! message rather than silently dropping the event — W3C SCXML Appendix D's
+//! generator proved from the document, `0` among them; a machine for which it
+//! proves none is not generated for this backing
+//! (`codegen/no-std-internal-queue-unbounded`,
+//! [`crate::StatePolicy::InternalQueue`], docs/adr/0076). Overflow under
+//! no_std panics with an explicit message rather than silently dropping the
+//! event — W3C SCXML Appendix D's
 //! `mainEventLoop` processes every queued event, so the no_std backing fails
 //! loud rather than drop.
 

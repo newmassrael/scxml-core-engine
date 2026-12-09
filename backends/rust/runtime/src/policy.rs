@@ -195,8 +195,10 @@ pub trait StatePolicy: Sized + 'static {
     /// microstep can enqueue, times the microsteps that can run before the
     /// first internal event is taken), and states in the generated policy
     /// which case gave it. `0` is a depth: a document that raises nothing for
-    /// itself keeps no internal slots. When the generator proves no bound, the
-    /// depth follows the [`ExternalQueue`](StatePolicy::ExternalQueue) rule.
+    /// itself keeps no internal slots. When the generator proves no bound, a
+    /// bare-metal machine is refused (`codegen/no-std-internal-queue-unbounded`),
+    /// and a hosted one's queue, which grows, follows the
+    /// [`ExternalQueue`](StatePolicy::ExternalQueue) rule.
     ///
     /// Under the std build the depth is inert (`VecDeque`, unbounded — the
     /// spec's unbounded `Queue`), so the same emission compiles on both

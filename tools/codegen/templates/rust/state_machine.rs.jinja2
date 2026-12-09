@@ -3090,8 +3090,10 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 
     // W3C SCXML Appendix D internalQueue: only what this machine raises for
     // itself during a macrostep, so its no_std depth is the bound the
-    // generator proves from the document, and the external rule where it
-    // proves none (docs/adr/0076). Inert under std, as above.
+    // generator proves from the document, and a bare-metal machine for which
+    // it proves none is refused (codegen/no-std-internal-queue-unbounded);
+    // the hosted queue then grows under the external rule (docs/adr/0076).
+    // Inert under std, as above.
 {% for line in internal_queue_basis %}
     // {{ line }}
 {% endfor %}

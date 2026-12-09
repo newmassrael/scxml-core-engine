@@ -13627,6 +13627,20 @@ profile's queue grows, and its policy states the same capacity
 (`StatePolicy::SCHEDULER_BOUND`), which every run of a build with debug
 assertions is held to.
 
+The internal queue is sized the same way (docs/adr/0076,
+`sce-build/src/internal_queue_bound.rs`): a bare-metal Rust machine keeps it in a
+ring of fixed capacity, and its depth is the most the document can raise for
+itself in one macrostep, proven from the document. A delayed `<send>` to
+`#_internal` waits in the delayed-send queue above and joins the internal queue
+only when it comes due, between macrosteps, so it starts a macrostep of its own
+and counts as one slot. A bare-metal build of a document for which no depth is
+proven (an internal event that leads back to itself, a raise in a `<foreach>`
+over a list of no stated bound, a delayed send to another target) is
+`codegen/no-std-internal-queue-unbounded`, located on the `<scxml>` element:
+the declared `sce:capacity` states what the host delivers to the external queue
+and does not size this one. The hosted profile's internal queue grows, and its
+policy says why no depth is proven.
+
 ---
 
 ### §2.24 Which entries a chain admits — `unknown-mandatory` (ADR 0173)
@@ -14293,6 +14307,7 @@ and its decode refuses a frame whose gate selects the other.
   (`validation/attribute-rule-violated`).
 
 ## Appendix — `DiagnosticCode` index (743 codes)
+## Appendix — `DiagnosticCode` index (738 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14752,6 +14767,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `codegen/no-std-fs-load-not-supported` | Generate |
 | `codegen/no-std-invoke-not-supported` | Generate |
 | `codegen/no-std-scheduler-unbounded` | Generate |
+| `codegen/no-std-internal-queue-unbounded` | Generate |
 | `generate/source-hash-unavailable` | Generate |
 | `generate/inline-child-unreturnable` | Generate |
 | `generate/journal-facts-in-child` | Generate |

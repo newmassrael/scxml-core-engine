@@ -410,7 +410,9 @@ fn rust_template_leaves_the_microstep_to_the_runtime() {
 
 /// A document with entry, exit and history default content, so every behaviour
 /// hook the runtime's procedures call is emitted. Sorted, its events are
-/// `back`, `go` and `left`, then the null event.
+/// `back`, `go` and `left`, then the null event. `s1` takes `left` into
+/// itself, not back into `s0`, whose entry would raise `go` again: what the
+/// machine raises for itself ends, so a bare-metal build has a depth.
 const HOOK_NUMBERS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="s0" name="hook_numbers">
   <state id="s0">
@@ -423,7 +425,7 @@ const HOOK_NUMBERS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
       <transition target="s1"><raise event="back"/></transition>
     </history>
     <state id="s1">
-      <transition event="left" target="s0"/>
+      <transition event="left" target="s1"/>
     </state>
   </state>
 </scxml>
@@ -1466,8 +1468,9 @@ fn rust_template_sizes_the_internal_queue_by_what_the_document_can_raise() {
 </scxml>
 "#;
     // A raised event a transition takes into the state that raised it, whose
-    // entry raises it again: no depth is proven, and the internal queue
-    // follows the declared capacity as the external one does.
+    // entry raises it again: no depth is proven, and the hosted internal queue,
+    // which grows, follows the declared capacity as the external one does. A
+    // bare-metal queue cannot grow, and the document is refused there.
     const RAISED_AND_TAKEN_FSM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -1524,21 +1527,38 @@ fn rust_template_sizes_the_internal_queue_by_what_the_document_can_raise() {
             "no_std={no_std}: the policy states the depth with its case"
         );
 
-        let taken = render(RAISED_AND_TAKEN_FSM, "taken_internal_queue", no_std);
-        assert!(
-            taken.contains(
-                "type InternalQueue = sce_rust_runtime::EventQueue<Self::Payload, { EVENT_QUEUE_CAPACITY }>;"
-            ),
-            "no_std={no_std}: with no depth proven the internal queue takes the declared capacity"
-        );
-        assert!(
-            taken.contains(DECLARED_EXTERNAL),
-            "no_std={no_std}: the external queue keeps the declared capacity"
-        );
-        assert!(
-            taken.contains("// No depth is proven"),
-            "no_std={no_std}: the policy says why no depth is proven"
-        );
+        if no_std {
+            let mut model = parse(RAISED_AND_TAKEN_FSM, "taken_internal_queue");
+            sce_build::analyzer::analyze(&mut model, "taken_internal_queue");
+            match generate(&model, &template_dir(), true) {
+                Err(GenerateError::CodegenNoStdInternalQueueUnbounded {
+                    document,
+                    reason,
+                    at,
+                }) => {
+                    assert_eq!(document, model.name);
+                    assert!(reason.contains("raises more"), "{reason}");
+                    assert!(at.is_some(), "the refusal is located on the document");
+                }
+                other => panic!("expected codegen/no-std-internal-queue-unbounded, got {other:?}"),
+            }
+        } else {
+            let taken = render(RAISED_AND_TAKEN_FSM, "taken_internal_queue", no_std);
+            assert!(
+                taken.contains(
+                    "type InternalQueue = sce_rust_runtime::EventQueue<Self::Payload, { EVENT_QUEUE_CAPACITY }>;"
+                ),
+                "with no depth proven the hosted internal queue takes the declared capacity"
+            );
+            assert!(
+                taken.contains(DECLARED_EXTERNAL),
+                "the external queue keeps the declared capacity"
+            );
+            assert!(
+                taken.contains("// No depth is proven"),
+                "the policy says why no depth is proven"
+            );
+        }
     }
 }
 

@@ -2378,6 +2378,11 @@ pub enum DiagnosticCode {
     /// [`GenerateError::CodegenNoStdSchedulerUnbounded`].
     #[serde(rename = "codegen/no-std-scheduler-unbounded")]
     CodegenNoStdSchedulerUnbounded,
+    /// A Rust machine generated `--no-std` whose internal queue has no depth
+    /// the generator proves from the document (docs/adr/0076) — see
+    /// [`GenerateError::CodegenNoStdInternalQueueUnbounded`].
+    #[serde(rename = "codegen/no-std-internal-queue-unbounded")]
+    CodegenNoStdInternalQueueUnbounded,
 
     // ── §synth-5-F build-time const-fold (SCE Protocol-Synthesis RFC §synth-5-F, item A4).
     //    The host interpreter (`forge::const_fold`) emits these
@@ -5376,6 +5381,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodegenNoStdInvokeNotSupported,
         // ADR 0132: a bare-metal delayed-send queue of no proven or declared capacity
         CodegenNoStdSchedulerUnbounded,
+        // ADR 0076: a bare-metal internal queue of no proven depth
+        CodegenNoStdInternalQueueUnbounded,
         // Algorithm §synth-5-F const-fold (SCE Protocol-Synthesis RFC §synth-5-F, item A4)
         AlgorithmConstNotFoldable,
         AlgorithmConstFoldBudgetExceeded,
@@ -6208,6 +6215,9 @@ impl DiagnosticCode {
 
             // ── A bare-metal delayed-send queue's capacity (docs/adr/0132) ──
             CodegenNoStdSchedulerUnbounded => Some("ADR 0132"),
+
+            // ── A bare-metal internal queue's depth (docs/adr/0076) ──
+            CodegenNoStdInternalQueueUnbounded => Some("ADR 0076"),
 
             // ── The codecs a build names hot (docs/adr/0139) ──
             CodegenInlineDecodeCodecNotInSet => Some("ADR 0139"),
@@ -7513,6 +7523,7 @@ impl DiagnosticCode {
             | CodegenNoStdFsLoadNotSupported
             | CodegenNoStdInvokeNotSupported
             | CodegenNoStdSchedulerUnbounded
+            | CodegenNoStdInternalQueueUnbounded
             | AlgorithmConstNotFoldable
             | AlgorithmConstFoldBudgetExceeded
             | AlgorithmConstYieldTypeMismatch
@@ -8242,6 +8253,7 @@ impl DiagnosticCode {
             CodegenNoStdFsLoadNotSupported => "codegen/no-std-fs-load-not-supported",
             CodegenNoStdInvokeNotSupported => "codegen/no-std-invoke-not-supported",
             CodegenNoStdSchedulerUnbounded => "codegen/no-std-scheduler-unbounded",
+            CodegenNoStdInternalQueueUnbounded => "codegen/no-std-internal-queue-unbounded",
             AlgorithmConstNotFoldable => "algorithm/const-not-foldable",
             AlgorithmConstFoldBudgetExceeded => "algorithm/const-fold-budget-exceeded",
             AlgorithmConstYieldTypeMismatch => "algorithm/const-yield-type-mismatch",
@@ -16371,6 +16383,21 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![document.clone(), reason.clone()],
         },
+        // docs/adr/0076: the reason names why no depth is proven, so a document
+        // that moves to another such reason gets a new id; where it is written
+        // is the record's position, not a key.
+        GenerateError::CodegenNoStdInternalQueueUnbounded {
+            document,
+            reason,
+            at: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodegenNoStdInternalQueueUnbounded,
+            stage: Stage::Generate,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![document.clone(), reason.clone()],
+        },
         GenerateError::ConstNotFoldable {
             algorithm,
             const_name,
@@ -22481,6 +22508,21 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:177c620b733d98bf","code":"codegen/no-std-scheduler-unbounded","stage":"generate","spec":"ADR 0132","message":"Rust no_std variant of 'demo' has no capacity for its delayed-send queue: the <send> in the <onentry> of `a` can run again before its earlier event is delivered or cancelled. Declare the most delayed events it holds at once with <scxml sce:scheduler-capacity=\"N\">, or cancel each delayed send by its id where its state exits (ADR 0132)"}"#,
             ),
+            (
+                // An internal queue a bare-metal build proves no depth for
+                // (docs/adr/0076).
+                "forge/codegen-no-std-internal-queue-unbounded",
+                GenerateError::CodegenNoStdInternalQueueUnbounded {
+                    document: "demo".into(),
+                    reason: "an internal event `go` starts a microstep that raises more, and what \
+                             that raises leads back to it, so the internal events of one \
+                             macrostep are not bounded"
+                        .into(),
+                    at: None,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:e482edbd3749d0d1","code":"codegen/no-std-internal-queue-unbounded","stage":"generate","spec":"ADR 0076","message":"Rust no_std variant of 'demo' has no proven depth for its internal queue: an internal event `go` starts a microstep that raises more, and what that raises leads back to it, so the internal events of one macrostep are not bounded. A bare-metal queue holds a fixed count and a push past it stops the program, so only a depth the generator proves sizes it: bound what one macrostep raises for itself, or generate the document without --no-std (ADR 0076)"}"#,
+            ),
             // ── Algorithm kind sema (SCE Protocol-Synthesis RFC §synth-5-A) ───────
             (
                 "forge/algorithm-local-shadows-param",
@@ -27815,6 +27857,7 @@ mod tests {
             | CodegenNoStdFsLoadNotSupported
             | CodegenNoStdInvokeNotSupported
             | CodegenNoStdSchedulerUnbounded
+            | CodegenNoStdInternalQueueUnbounded
             | AlgorithmConstNotFoldable
             | AlgorithmConstFoldBudgetExceeded
             | AlgorithmConstYieldTypeMismatch
@@ -28877,6 +28920,7 @@ mod tests {
                 | CodegenNoStdFsLoadNotSupported
                 | CodegenNoStdInvokeNotSupported
                 | CodegenNoStdSchedulerUnbounded
+                | CodegenNoStdInternalQueueUnbounded
                 | AlgorithmConstNotFoldable
                 | AlgorithmConstFoldBudgetExceeded
                 | AlgorithmConstYieldTypeMismatch
@@ -29318,9 +29362,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            743,
+            744,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 743 distinct variants to match the DiagnosticCode \
+             expected 744 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30179,6 +30223,11 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // bound through `locate_codegen_error`; the scenarios generate
             // without `--no-std`, so none raises it (docs/adr/0132).
             | CodegenNoStdSchedulerUnbounded
+            // Raised by the Rust generator under `--no-std`, after the static
+            // lowering, and located on the document's `<scxml>` through
+            // `locate_codegen_error`; the scenarios generate without
+            // `--no-std`, so none raises it (docs/adr/0076).
+            | CodegenNoStdInternalQueueUnbounded
             | AlgorithmConstNotFoldable
             | AlgorithmConstFoldBudgetExceeded
             | AlgorithmConstYieldTypeMismatch

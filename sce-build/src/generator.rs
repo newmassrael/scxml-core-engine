@@ -5216,6 +5216,20 @@ fn render_rust(
     let internal_queue = crate::internal_queue_bound::InternalQueueBound::of(&model_lowered);
     let internal_queue_depth = internal_queue.depth();
     let internal_queue_basis = internal_queue.basis_lines();
+    // docs/adr/0076, the amendment of 2026-12-09 (fourth): a bare-metal queue of
+    // fixed capacity stops the program on a push past it, so a bare-metal machine
+    // takes only a depth proven from its document. The external queue's declared
+    // capacity states what the host delivers, and the runtime's default is a
+    // guess; neither sizes this queue there.
+    if let (true, crate::internal_queue_bound::InternalQueueBound::NotProven { reason }) =
+        (options.no_std, &internal_queue)
+    {
+        return Err(GenerateError::CodegenNoStdInternalQueueUnbounded {
+            document: model.name.clone(),
+            reason: reason.clone(),
+            at: model.source_location.clone(),
+        });
+    }
     // How many delayed events the delayed-send queue holds at once
     // (docs/adr/0132), proven from the lowered model for the reason the
     // internal queue's depth is: which statement can fail, and so end a block

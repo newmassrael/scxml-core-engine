@@ -19,7 +19,7 @@
 
 mutation_tests -p sce-build --features cli --lib --test c3_no_std_template
 mutation_oracles sce-build/src/internal_queue_bound.rs sce-build/tests/c3_no_std_template.rs
-mutation_targets sce-build/src/internal_queue_bound.rs sce-build/src/bound_reading.rs tools/codegen/templates/rust/state_machine.rs.jinja2
+mutation_targets sce-build/src/internal_queue_bound.rs sce-build/src/bound_reading.rs sce-build/src/generator.rs tools/codegen/templates/rust/state_machine.rs.jinja2
 
 # ── The sources counted ─────────────────────────────────────────────
 
@@ -513,4 +513,12 @@ mutation_case "the policy does not say why" <<'PY'
 edit("tools/codegen/templates/rust/state_machine.rs.jinja2",
      r'''{% for line in internal_queue_basis %}''',
      r'''{% for line in [] %}''')
+PY
+
+# A bare-metal machine with no proven depth is generated with the external
+# rule's queue, which a push past it stops, and not refused.
+mutation_case "a bare-metal machine with no proven depth is not refused" <<'PY'
+edit("sce-build/src/generator.rs",
+     r'''        (options.no_std, &internal_queue)''',
+     r'''        (false, &internal_queue)''')
 PY

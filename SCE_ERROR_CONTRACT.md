@@ -844,6 +844,7 @@ references against a real document and drift silently.
 | `codegen/mcu-class-kind-on-non-mcu-language` | `generate` | no |  |
 | `codegen/no-std-fs-load-not-supported` | `generate` | no | SCE Protocol-Synthesis RFC §5.J.2 |
 | `codegen/no-std-http-not-supported` | `generate` | no | SCE Protocol-Synthesis RFC §5.J.2 |
+| `codegen/no-std-internal-queue-unbounded` | `generate` | no | ADR 0076 |
 | `codegen/no-std-invoke-not-supported` | `generate` | no | SCE Protocol-Synthesis RFC §5.J.2 |
 | `codegen/no-std-scheduler-unbounded` | `generate` | no | ADR 0132 |
 | `codegen/no-std-script-not-supported` | `generate` | no | SCE Protocol-Synthesis RFC §5.J.2 |

@@ -1927,6 +1927,7 @@ fn locate_codegen_error<E: Into<forge::error::ForgeError>>(
             | GenerateError::CodegenTextCodecNotServed { at, .. }
             | GenerateError::CodegenStandardHostBoundRelation { at, .. }
             | GenerateError::CodegenNoStdSchedulerUnbounded { at, .. }
+            | GenerateError::CodegenNoStdInternalQueueUnbounded { at, .. }
             | GenerateError::Migration { at, .. } => at.clone(),
             _ => None,
         },

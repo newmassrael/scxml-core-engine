@@ -9772,6 +9772,29 @@ pub enum GenerateError {
         at: Option<SourceLocation>,
     },
 
+    /// docs/adr/0076, the amendment of 2026-12-09 (fourth): the SCXML document
+    /// is generated with `sce-codegen generate -l rust --no-std`, and the
+    /// generator proves no depth for its internal queue. A bare-metal machine
+    /// keeps that queue in a ring of fixed capacity whose push past it stops
+    /// the program, so only a proven depth sizes it: the external queue's
+    /// declared capacity is a statement about what the host delivers, and the
+    /// runtime's default is a guess. Producer: the Rust generator, from
+    /// [`crate::internal_queue_bound::InternalQueueBound::of`] over the lowered
+    /// model. `document` is the machine's name; `reason` why no depth is proven,
+    /// as that analysis states it; `at` the document's `<scxml>` element, when the
+    /// model knows where it is written.
+    #[error(
+        "Rust no_std variant of '{document}' has no proven depth for its internal queue: \
+         {reason}. A bare-metal queue holds a fixed count and a push past it stops the \
+         program, so only a depth the generator proves sizes it: bound what one macrostep \
+         raises for itself, or generate the document without --no-std (ADR 0076)"
+    )]
+    CodegenNoStdInternalQueueUnbounded {
+        document: String,
+        reason: String,
+        at: Option<SourceLocation>,
+    },
+
     /// RFC §synth-5-F: a `<sce:fold>` body or a `<sce:const init=...>` scalar
     /// expression cannot be reduced to a build-time value. The host
     /// interpreter rejects every construct outside the §synth-5-F substrate
