@@ -244,6 +244,21 @@ impl fmt::Debug for FrameText {
 mod tests {
     use core::sync::atomic::{AtomicU32, Ordering};
 
+    /// Moves `count` by `next` where `next` answers a value, and says whether
+    /// it did. A compare-exchange loop, because `fetch_update` is deprecated by
+    /// the pinned toolchain and `try_update` is newer than the workspace's
+    /// `rust-version`.
+    fn step(count: &AtomicU32, next: impl Fn(u32) -> Option<u32>) -> bool {
+        let mut held = count.load(Ordering::SeqCst);
+        while let Some(moved) = next(held) {
+            match count.compare_exchange_weak(held, moved, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return true,
+                Err(now) => held = now,
+            }
+        }
+        false
+    }
+
     use super::{FrameHold, FramePool};
     use crate::SlotIndex;
 
@@ -282,27 +297,18 @@ mod tests {
     unsafe impl FramePool for Shelf {
         fn hold(&self, index: SlotIndex) -> bool {
             index == SLOT
-                && self
-                    .holds
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |held| {
-                        if held == 0 {
-                            None
-                        } else {
-                            held.checked_add(1)
-                        }
-                    })
-                    .is_ok()
+                && step(&self.holds, |held| {
+                    if held == 0 {
+                        None
+                    } else {
+                        held.checked_add(1)
+                    }
+                })
         }
 
         fn release(&self, index: SlotIndex) -> bool {
             self.releases.fetch_add(1, Ordering::SeqCst);
-            index == SLOT
-                && self
-                    .holds
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |held| {
-                        held.checked_sub(1)
-                    })
-                    .is_ok()
+            index == SLOT && step(&self.holds, |held| held.checked_sub(1))
         }
 
         fn frame(&self, index: SlotIndex) -> Option<(*const u8, usize)> {
