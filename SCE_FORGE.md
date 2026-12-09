@@ -1652,7 +1652,7 @@ it arrives with the commit that replaces the hand-written one.
 C11 generates a struct with no allocation: a text or byte string of a bare type
 is a fixed array the size of its `sce:max-size` (or `sce:length`) beside a
 `<name>_len`, and an `optional<T>` entry is the `sce_optional_<elem>_t` of its
-element (`sce/forge/optional.h`, docs/adr/0055), present when its `present`
+element (`sce/c/forge/optional.h`, docs/adr/0055), present when its `present`
 member is true and holding its value in `value` — the one struct a statechart's
 variable of the same type is held in, so a value read from a codec is taken
 whole by one. An optional text is the buffer of its bound ended by its
@@ -1672,7 +1672,7 @@ string and list at its bound, the deployment's capacity where it gives one, so
 the largest value encodes to exactly that many bytes, and a broadcast log's slot
 over the codec is sized by the same `C`. Its refusals are the statuses
 `SCE_FORGE_CODEC_CBOR_MALFORMED`, `_REQUIRED_KEY_MISSING`, `_WRONG_LENGTH`,
-`_TOO_DEEP` and `_OUT_OF_RANGE`, and `sce/forge/cbor.h` holds its items, the
+`_TOO_DEEP` and `_OUT_OF_RANGE`, and `sce/c/forge/cbor.h` holds its items, the
 skip walking a fixed stack rather than recursing.
 
 Every backend generates a CBOR codec. What still refuses one, by name
@@ -2055,10 +2055,10 @@ raises the `CodecError` subclass of the rule that refused (`LineMalformed`,
 the typed error of the rule (`LineTooLong`, `LineBadValue`, ...), and holds an
 integer to its declared width, which a Python `int` does not carry itself.
 
-C11 generates it over `sce/forge/content_line.h`, with no allocation: a string is
+C11 generates it over `sce/c/forge/content_line.h`, with no allocation: a string is
 a `char` array of what this node holds of it beside its length, a list an array of
 them beside a count (`<name>_count`), and an optional entry or parameter the
-`sce_optional_<elem>_t` of its element (`sce/forge/optional.h`, docs/adr/0055),
+`sce_optional_<elem>_t` of its element (`sce/c/forge/optional.h`, docs/adr/0055),
 present when its `present` member is true and holding its value in `value`, a
 text as the buffer of what it holds ended by its terminator. What a node holds is
 the capacity the deployment gives each container in its `codecs:` block, by the id
@@ -2613,7 +2613,7 @@ A **working buffer** (v2) is held where each backend holds a local, with the out
 
 **Where a list crosses.** A `list<T>` is something an algorithm builds and hands to its host, or takes from it, and, on the backends that lend one, hands to another algorithm or takes from one:
 
-- a `list<T>` **parameter** is a read-only view of the caller's elements, never copied: Rust `&[T]`, C++ `SCE::Forge::Span<const T>` (`sce/forge/span.h`, one type at C++17 and C++20, docs/adr/0059), C11 the runtime's `sce_forge_<T>_view_t` (`{const T *data; size_t len}`, `sce/forge/list_view.h`, the byte view's shape), Go `[]T`, Kotlin the element's primitive array, Python `list[T]`. The body reads it by `xs[i]`, `len(xs)` and `<sce:foreach in="xs">` (the item typed as the element); it is never an assignment or append target, as no parameter is (`algorithm/lvalue-unsupported`). Conformance: `algorithm_list_param_sum`, whose cases include an empty list;
+- a `list<T>` **parameter** is a read-only view of the caller's elements, never copied: Rust `&[T]`, C++ `SCE::Forge::Span<const T>` (`sce/forge/span.h`, one type at C++17 and C++20, docs/adr/0059), C11 the runtime's `sce_forge_<T>_view_t` (`{const T *data; size_t len}`, `sce/c/forge/list_view.h`, the byte view's shape), Go `[]T`, Kotlin the element's primitive array, Python `list[T]`. The body reads it by `xs[i]`, `len(xs)` and `<sce:foreach in="xs">` (the item typed as the element); it is never an assignment or append target, as no parameter is (`algorithm/lvalue-unsupported`). Conformance: `algorithm_list_param_sum`, whose cases include an empty list;
 - an algorithm whose signature takes or returns a list is **called from another algorithm** on the backends `ALGORITHM_LIST_CALL_BACKENDS` lists (`sce-build/src/forge/codegen_matrix.rs`; Rust). A list parameter is lent, by the place that holds it, a list parameter or a list local of the caller or the list field of a record parameter (`order.lines`, Records below), in an expression or with `<sce:call>`. The parameter is a view of its argument and holds the argument's bound, so it states none and takes a list of any length; the argument is held to it by its element, which fits the parameter's (docs/adr/0086, section 5.1): a number of the same type, a record of one schema document, an enum of the same values, a union of one document. Anything else (a call that answers a list, an element, a list of another element) is refused at the argument (`expression/unsupported-construct`), by the judge every route runs before it renders the body. Rust lends a list parameter as the slice it is and a list local or a record's list field as the slice of the elements it holds (`xs.as_slice()`). A list the callee returns is taken whole by an `<sce:assign>` to a list local whose type it fits (`<sce:assign target="tail" expr="Tail(xs)"/>`), its element the local's and its `returns-max-size` at most the local's bound: the callee declares `may-fail`, the one shape in which a list that cannot be built is returned, and so does the caller, which passes that failure on. Rust hands the callee a destination of the callee's own type and copies it into the local, which cannot pass the local's bound; a call of a list-returning algorithm anywhere else, a `<sce:call>` statement included, is refused naming its return. On every other backend such a call is refused where it is written, naming the list slot (`expression/unsupported-construct`). Held by `sce-build/tests/an_algorithm_calls_another_with_a_list.rs`;
 - a `<sce:test-vector>` on a list-returning algorithm is refused where the document is read: no test-vector literal writes a list (Test vectors, below).
 
