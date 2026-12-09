@@ -353,11 +353,11 @@ MicrosUpTo(t, cap) ==
 \* reached a moment has passed no fewer of them since (docs/adr/0172, D3).
 \* @type: (Seq(Int), Int) => Int;
 MillisUpTo(t, cap) ==
-    LET parts == MicrosParts(t, cap)
-        perMilli == parts.perUnit \div 1000
-        millis == parts.whole * perMilli + parts.below \div 1000
-    IN IF parts.whole > cap \div perMilli THEN cap + 1
-       ELSE IF millis > cap THEN cap + 1 ELSE millis
+    LET timeParts == MicrosParts(t, cap)
+        perMilli == timeParts.perUnit \div 1000
+        wholeMillis == timeParts.whole * perMilli + timeParts.below \div 1000
+    IN IF timeParts.whole > cap \div perMilli THEN cap + 1
+       ELSE IF wholeMillis > cap THEN cap + 1 ELSE wholeMillis
 
 \* The time t (IsDuration) as a count of units of unit milliseconds, of at
 \* most horizon units (docs/adr/0115, D15, the timed module): -1 where it is
