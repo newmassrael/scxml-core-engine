@@ -113,6 +113,46 @@ pub trait Transport: Send {
         member: &str,
         bytes: &[u8],
     ) -> Result<(), TransportFailure>;
+
+    /// Subscribe this machine to, or end its subscription to, a value `peer` publishes
+    /// (docs/adr/0152, D6), as `ask` says. `Some` when this transport carries the subscriptions
+    /// to `peer`'s values itself, the HTTPS binding's dialing side as patterns 10 to 13, with
+    /// whether it took the ask: what the subscription delivers it tells as
+    /// [`crate::link::LinkEvent::Notified`] and [`crate::link::LinkEvent::Unsubscribed`]. `None`
+    /// when it does not, and the endpoint sends the ask as it sends any event.
+    fn subscribe(
+        &mut self,
+        peer: &str,
+        ask: &ValueAsk<'_>,
+    ) -> Option<Result<(), TransportFailure>> {
+        let _ = (peer, ask);
+        None
+    }
+}
+
+/// A machine's ask of a value a peer publishes (docs/adr/0152, D6): `event.subscribe.<value>` or
+/// `event.unsubscribe.<value>` sent to the peer, with the event's data, from which a publisher
+/// that keys its sessions by a field of it reads the session's key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValueAsk<'a> {
+    /// The name of the value: the id of the publisher's variable.
+    pub value: &'a str,
+    /// Whether the ask ends the subscription.
+    pub ends: bool,
+    /// The event's data, JSON text.
+    pub data: &'a str,
+}
+
+impl<'a> ValueAsk<'a> {
+    /// The ask an event named `event`, with `data`, makes of a value: `None` for an event of
+    /// another name.
+    pub fn of(event: &'a str, data: &'a str) -> Option<Self> {
+        let (value, ends) = match event.strip_prefix("event.subscribe.") {
+            Some(value) => (value, false),
+            None => (event.strip_prefix("event.unsubscribe.")?, true),
+        };
+        (!value.is_empty()).then_some(ValueAsk { value, ends, data })
+    }
 }
 
 /// What the core leaves to the host: the time, and the randomness an
@@ -418,8 +458,29 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         }
     }
 
-    /// Perform a `<send type="sce:mesh">` the engine handed its host.
+    /// Perform a `<send type="sce:mesh">` the engine handed its host. A subscribe to a value of
+    /// a peer, or its end, is the transport's when it carries the peer's subscriptions
+    /// (docs/adr/0152, D6; [`Transport::subscribe`]); a transport that does not take it fails it
+    /// as a send, section 16.7 row 2.
     pub fn send(&mut self, request: &HostSendRequest) {
+        if let (Some(ask), Some(peer)) = (
+            ValueAsk::of(&request.event_name, &request.event_data),
+            sce_rust_runtime::helpers::send::mesh_peer(&request.target),
+        ) {
+            match self.transport.subscribe(peer, &ask) {
+                Some(Ok(())) => return,
+                Some(Err(failure)) => {
+                    self.raise(
+                        Some(peer),
+                        &Signal::SendFailed {
+                            transport_error: failure.message,
+                        },
+                    );
+                    return;
+                }
+                None => {}
+            }
+        }
         let id = self.environment.envelope_id();
         let now = self.environment.now_ms();
         let sealed = match self.sealer.as_mut() {
@@ -728,6 +789,31 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
     /// of the answer is believed.
     pub fn peer_unauthenticated(&mut self, peer: &str) {
         self.raise(Some(peer), &Signal::ResponseUnauthenticated);
+    }
+
+    /// A value `peer` publishes, which this machine subscribed to, changed (docs/adr/0152, D6):
+    /// the machine is told `field.notify.<value>` from `peer`, its data the whole value.
+    pub fn peer_notified(&mut self, peer: &str, value: &str, data: String) {
+        self.to_engine.push(Told::Event {
+            name: alloc::format!("field.notify.{value}"),
+            data,
+            source: peer.to_string(),
+            send_id: String::new(),
+            invoke_id: String::new(),
+            principal: None,
+        });
+    }
+
+    /// `peer` ended this machine's subscription to `value`, which it did not ask to end, for the
+    /// reason `why` (docs/adr/0152, D6): the machine is told `error.communication`, as a send
+    /// that failed (section 16.7 row 2), its words naming the value and the reason.
+    pub fn peer_unsubscribed(&mut self, peer: &str, value: &str, why: &str) {
+        self.raise(
+            Some(peer),
+            &Signal::SendFailed {
+                transport_error: Some(alloc::format!("the subscription to {value} ended: {why}")),
+            },
+        );
     }
 
     /// Bind `peer` while the endpoint runs: a device a host learned of after it built its router (a
@@ -1436,6 +1522,93 @@ mod tests {
             1,
             "the link is still ready, so a send leaves at once"
         );
+    }
+
+    /// docs/adr/0152, D6: a subscribe to a value is the transport's when it carries the peer's
+    /// subscriptions, and leaves as no envelope; what the subscription delivers is told as
+    /// `field.notify.<value>` from the peer, and an end not asked for, or a subscribe the
+    /// transport refused, as row 2 naming the value. Red if `send` routes the subscribe as an
+    /// event, or if `deliver` drops either event.
+    #[test]
+    fn a_subscription_is_the_transports_and_what_it_delivers_is_field_notify() {
+        use crate::link::{deliver, LinkEvent};
+
+        let mut hmi = endpoint("ecu", "hmi", None);
+        hmi.transport.subscribes = true;
+        hmi.send(&send("event.subscribe.board", "s-1"));
+        hmi.send(&send("event.unsubscribe.board", "s-2"));
+        assert!(
+            hmi.transport.sent.is_empty(),
+            "a subscribe left as an envelope"
+        );
+        assert_eq!(
+            hmi.transport.asks,
+            vec![
+                ("hmi".to_string(), "board".to_string(), false),
+                ("hmi".to_string(), "board".to_string(), true),
+            ]
+        );
+        deliver(
+            &mut hmi,
+            LinkEvent::Notified(
+                "hmi".to_string(),
+                "board".to_string(),
+                r#"{"n":1}"#.to_string(),
+            ),
+        );
+        deliver(
+            &mut hmi,
+            LinkEvent::Unsubscribed(
+                "hmi".to_string(),
+                "board".to_string(),
+                "notInAudience".to_string(),
+            ),
+        );
+        hmi.transport.failures.push_back(failure(false));
+        hmi.send(&send("event.subscribe.tasks", "s-3"));
+        let events = raised(&mut hmi);
+        let [notified, ended, refused] = events.as_slice() else {
+            panic!("expected three events, got {events:?}");
+        };
+        assert_eq!(notified.name, "field.notify.board");
+        assert_eq!(notified.metadata.data, r#"{"n":1}"#);
+        assert_eq!(notified.metadata.origin_address(), "mesh://hmi");
+        assert_eq!(ended.name, "error.communication");
+        assert!(
+            ended.metadata.data.contains(r#""reason":"sendFailed""#)
+                && ended
+                    .metadata
+                    .data
+                    .contains("the subscription to board ended: notInAudience"),
+            "{}",
+            ended.metadata.data
+        );
+        assert_eq!(refused.name, "error.communication");
+        assert!(refused
+            .metadata
+            .data
+            .contains(r#""transport_error":"reset""#));
+    }
+
+    /// A transport that does not carry subscriptions sends a subscribe as it sends any event,
+    /// and an event of another name is never an ask. Red if `ValueAsk::of` reads a name that is
+    /// no subscribe, or an empty value.
+    #[test]
+    fn a_subscribe_a_transport_does_not_carry_is_sent_as_an_event() {
+        let mut hmi = endpoint("ecu", "hmi", None);
+        hmi.send(&send("event.subscribe.board", "s-1"));
+        assert_eq!(hmi.transport.sent.len(), 1);
+        assert!(hmi.transport.asks.is_empty());
+        assert_eq!(
+            ValueAsk::of("event.unsubscribe.board", "{}"),
+            Some(ValueAsk {
+                value: "board",
+                ends: true,
+                data: "{}"
+            })
+        );
+        assert_eq!(ValueAsk::of("event.subscribe.", "{}"), None);
+        assert_eq!(ValueAsk::of("field.notify.board", "{}"), None);
     }
 
     /// docs/adr/0113, D4: a fence ends what the binding held that its server

@@ -64,14 +64,16 @@ impl GroupRelay {
             // peer that keeps what it sends (an interrupted exchange, a restarted mailbox, an
             // answer that does not verify, an acknowledgement, a fence) is the client side's,
             // and an envelope the relay could not write, or that was refused, is a loss it does
-            // not retry.
+            // not retry. A subscription to a value is its subscriber's, never a relay's.
             LinkEvent::Unsent(..)
             | LinkEvent::Refused(..)
             | LinkEvent::Interrupted(..)
             | LinkEvent::Restarted(_)
             | LinkEvent::Unauthenticated(..)
             | LinkEvent::Carried(..)
-            | LinkEvent::Fenced(..) => {}
+            | LinkEvent::Fenced(..)
+            | LinkEvent::Notified(..)
+            | LinkEvent::Unsubscribed(..) => {}
         }
     }
 }

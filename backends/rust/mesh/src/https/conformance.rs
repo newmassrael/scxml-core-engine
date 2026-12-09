@@ -467,7 +467,9 @@ impl ClientSide {
                     | LinkEvent::Restarted(_)
                     | LinkEvent::Unauthenticated(..)
                     | LinkEvent::Carried(..)
-                    | LinkEvent::Fenced(..) => {}
+                    | LinkEvent::Fenced(..)
+                    | LinkEvent::Notified(..)
+                    | LinkEvent::Unsubscribed(..) => {}
                 }
                 deliver(&mut self.endpoint, event);
             }

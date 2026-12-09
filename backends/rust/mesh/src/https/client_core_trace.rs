@@ -341,6 +341,12 @@ fn event_of(event: &LinkEvent) -> Value {
         LinkEvent::Fenced(_, messages) => {
             json!({ "kind": "fenced", "messages": messages_of(messages) })
         }
+        LinkEvent::Notified(_, value, data) => {
+            json!({ "kind": "notified", "value": value, "data": data })
+        }
+        LinkEvent::Unsubscribed(_, value, why) => {
+            json!({ "kind": "unsubscribed", "value": value, "words": why })
+        }
     }
 }
 
