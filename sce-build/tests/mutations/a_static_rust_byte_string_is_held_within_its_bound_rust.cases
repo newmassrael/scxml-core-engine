@@ -39,11 +39,13 @@ mutation_oracles backends/rust/tests/tests/static_scenarios.rs backends/rust/tes
 # The variable's `SceBytes<N>` holds the bound in its type (docs/adr/0086,
 # section 7.4), so a write that skipped the check would not compile: what is left
 # to fail at run time is the refusal, which raises error.execution and leaves the
-# variable as it was. The mutant swallows it, taking the empty value instead.
+# variable as it was. The variable is written where it stands (docs/adr/0175,
+# amendment of 2026-12-09); the mutant swallows the refusal its write answers, so
+# no error.execution is raised.
 mutation_case "an assignment to a byte string past its bound is not refused" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value})?\",",
-     "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value}).unwrap_or_default()\",")
+     "            HeldValue::Bytes { .. } => format!(\"{place}.assign_from_slice(&{value})?;\"),",
+     "            HeldValue::Bytes { .. } => format!(\"let _ = {place}.assign_from_slice(&{value});\"),")
 PY
 
 mutation_case "a byte string is saved as an array of numbers" <<'PY'
