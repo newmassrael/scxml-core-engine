@@ -1264,6 +1264,11 @@ pub struct MeshCodegenInputs<'a> {
     /// name (deploy.yaml `members:`, docs/adr/0113, D4 and D6): what this
     /// machine holds the instances of an open machine it is bound to to.
     pub open_members: &'a BTreeMap<String, super::deploy::MembersConfig>,
+    /// The keyed pool of each machine this one is bound to over the store, by its name
+    /// (docs/adr/0182, D2), as that machine's build resolves it
+    /// ([`super::topology::store_peer_pools`]): what a send to it is keyed by. Read only for a
+    /// backend whose core carries the store binding; empty for every other.
+    pub store_pools: &'a BTreeMap<String, super::topology::KeyedPool>,
     /// The machine keeps a journal of the facts its sessions say
     /// (`journal: true`, docs/adr/0114, D1), which the Rust host core's write
     /// appends with each checkpoint; no pool in storage its host lends keeps
@@ -1719,6 +1724,8 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
         open_machine: _,
         open,
         open_members: _,
+        // `generate_mesh` refused a keyed pool, which alone is bound over the store.
+        store_pools: _,
         // `generate_mesh` refused a keyed pool, which alone keeps a journal.
         journal: _,
         // A Rust flag: the C++ router is generated with `std` always.
@@ -2619,6 +2626,13 @@ enum HostLinkContext {
         receipt: Option<super::deploy::ReceiptConfig>,
         retain_ms: u64,
     },
+    /// The store binding (docs/adr/0182): the most envelopes its queue holds not yet taken in
+    /// (D6), and the receiving pool's keying, which reads the key of each send (D2).
+    Store {
+        window: u32,
+        key_from: super::deploy::SessionKeySource,
+        max_key_bytes: u32,
+    },
 }
 
 /// deploy.yaml's word for an HTTPS binding's authenticator, which the peer-table templates map to
@@ -2709,6 +2723,7 @@ fn generate_host_mesh(
         machine_receipt,
         open,
         open_members,
+        store_pools,
         ..
     } = inputs;
     use super::error::HostCoreGap;
@@ -2834,6 +2849,23 @@ fn generate_host_mesh(
                     "generate_host_mesh: an https binding with neither `url` nor `listen` passed \
                      deploy validation"
                 ),
+                // docs/adr/0182, D2: a send is keyed by the receiving pool's keying, which its own
+                // build resolved from its document; both ends of the binding are keyed pools
+                // (`deploy::validate_store_bindings`), so the build read one for every peer.
+                TransportState::Store { window } => {
+                    let pool = store_pools.get(t.target.name()).unwrap_or_else(|| {
+                        unreachable!(
+                            "generate_host_mesh: the store peer '{}' has no keyed pool though \
+                             deploy validation holds both ends of the binding to one",
+                            t.target.name()
+                        )
+                    });
+                    HostLinkContext::Store {
+                        window: *window,
+                        key_from: pool.key_from.clone(),
+                        max_key_bytes: pool.max_key_bytes,
+                    }
+                }
                 other => unreachable!(
                     "generate_host_mesh: '{}' passed refuse_transports_not_served_by(HostCore) \
                      but has no host binding arm",
