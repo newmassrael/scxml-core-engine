@@ -48,7 +48,8 @@
 //! - **It writes the C11 call** (the amendment for a C11 machine that calls a
 //!   seam): the machine's host table answers the checked caller of each seam it
 //!   imports ([`c11_host_members`]), and the start site holds each argument in
-//!   the type the seam's header takes it in, calls the operation through that
+//!   the type the seam's header takes it in, where the machine's scratch holds
+//!   the call's arguments and answer ([`C11_SEAM_CALLS`]), calls the operation through that
 //!   caller and delivers its result or its breach as the start's completion
 //!   ([`c11_call_sites`]). An action's call is written by the same rule
 //!   ([`C11SeamAct`]).
@@ -1834,7 +1835,8 @@ pub(crate) fn c11_breach_max_len(model: &SCXMLModel) -> u64 {
 
 /// How a C11 machine holds a value a call of a seam carries, in the type the
 /// seam's header takes it in (docs/adr/0170, the amendment for a C11 machine
-/// that calls a seam).
+/// that calls a seam), written where the machine holds what the call is handed
+/// ([`C11_SEAM_CALLS`]), never in a local of the call (docs/adr/0175, D11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum C11Held {
     /// A `bool`, an integer or a value of an enumeration, passed as it is, in
@@ -1846,21 +1848,53 @@ pub(crate) enum C11Held {
     /// and the machine both name ([`c11_absent_type`]).
     Value(String),
     /// A byte string or a text, held in the seam's own type of it, `ty`,
-    /// filled by `of` from the view or the characters the machine reads, and
-    /// passed by its address.
-    Lent { ty: String, of: String },
+    /// filled where it stands from the view or the characters the machine
+    /// reads ([`C11Fill`]), and passed by its address.
+    Lent { ty: String, fill: C11Fill },
     /// A list of a count, held in the seam's own struct of it
     /// ([`crate::forge::generator::SeamCList`]), filled element by element
     /// from the list variable the argument names, and passed by its address.
     Listed(crate::forge::generator::SeamCList),
 }
 
+/// How a C11 machine fills the buffer of a byte string or a text a call of a
+/// seam lends, where the buffer stands: as the function the seam's header
+/// declares for its type fills one ([`crate::forge::generator::seam_c_sequence`]),
+/// with no value of the buffer's bound made in a frame and copied
+/// (docs/adr/0175, D11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum C11Fill {
+    /// A text of at most this many bytes, from its characters.
+    Text(u32),
+    /// A byte string of at most this many bytes, from the view of it.
+    Bytes(u32),
+}
+
+impl C11Fill {
+    /// The statements that fill the buffer at `dest` from `from`.
+    fn statement(self, dest: &str, from: &str) -> String {
+        match self {
+            Self::Text(capacity) => {
+                crate::forge::static_lowering::c11_fill_text(dest, capacity, from)
+            }
+            Self::Bytes(capacity) => {
+                crate::forge::static_lowering::c11_fill_bytes(dest, capacity, from)
+            }
+        }
+    }
+}
+
 impl C11Held {
     /// How a value of `ty`, a type a call of the seam `imported` carries
     /// ([`carried`]), is held; `None` for a type a call does not carry.
     fn of(imported: &ImportedSeam, ty: &ValueType) -> Option<Self> {
-        if let Some((ty, of)) = crate::forge::generator::seam_c_sequence(&imported.seam, ty) {
-            return Some(Self::Lent { ty, of });
+        if let Some((held, _)) = crate::forge::generator::seam_c_sequence(&imported.seam, ty) {
+            let fill = match ty {
+                ValueType::Text { max } => C11Fill::Text(max.max),
+                ValueType::Bytes { max } => C11Fill::Bytes(max.max),
+                _ => return None,
+            };
+            return Some(Self::Lent { ty: held, fill });
         }
         match ty {
             ValueType::Scalar(SceType::Enum(reference)) => {
@@ -1890,36 +1924,37 @@ impl C11Held {
         }
     }
 
-    /// The statement that holds `text`, the argument at `position` as the
+    /// The statement that writes `text`, the argument at `position` as the
     /// static lowering wrote it for a C11 machine (a text as its characters, a
-    /// byte string as the view of it), in a local of its own, and the argument
-    /// as the call passes it.
-    fn hold(&self, position: usize, text: &str) -> (String, String) {
-        let local = format!("sce_arg_{position}");
+    /// byte string as the view of it), into `at`, the place the machine holds
+    /// it in ([`c11_seam_place`]), and the argument as the call passes it.
+    fn hold(&self, position: usize, at: &str, text: &str) -> (String, String) {
         match self {
-            Self::Value(ty) => (format!("const {ty} {local} = {text};"), local),
-            Self::Lent { ty, of } => (
-                format!("const {ty} {local} = {of}({text});"),
-                format!("&{local}"),
-            ),
+            Self::Value(_) => (format!("{at} = {text};"), at.to_string()),
+            Self::Lent { fill, .. } => (fill.statement(at, text), format!("&{at}")),
             // The list variable holds `len` elements at `data`, a text in the
             // buffer its bound gives it; the count the seam's struct holds is
             // the count copied, which is the variable's, since its type fits
-            // the parameter's ([`list_argument`]).
+            // the parameter's ([`list_argument`]). Each text is filled where
+            // its element stands.
             Self::Listed(list) => {
-                let (ty, bound) = (&list.ty, list.bound);
-                let at = format!("sce_at_{position}");
-                let element = match &list.of {
-                    Some(of) => format!("{of}({text}.data[{at}].data)"),
-                    None => format!("{text}.data[{at}]"),
+                let item = format!("sce_item_{position}");
+                let element = match list.text {
+                    Some(capacity) => crate::forge::static_lowering::c11_fill_text(
+                        &format!("({at}).items[{item}]"),
+                        capacity,
+                        &format!("{text}.data[{item}].data"),
+                    ),
+                    None => format!("({at}).items[{item}] = {text}.data[{item}];"),
                 };
                 (
                     format!(
-                        "{ty} {local} = {{ .len = 0u }}; \
-                         for (size_t {at} = 0u; {at} < {text}.len && {at} < {bound}u; ++{at}) \
-                         {{ {local}.items[{at}] = {element}; {local}.len = {at} + 1u; }}"
+                        "memset(&({at}), 0, sizeof({at})); \
+                         for (size_t {item} = 0u; {item} < {text}.len && {item} < {}u; ++{item}) \
+                         {{ {element} ({at}).len = {item} + 1u; }}",
+                        list.bound
                     ),
-                    format!("&{local}"),
+                    format!("&{at}"),
                 )
             }
         }
@@ -1943,19 +1978,52 @@ fn c11_absent_type(elem: &ValueType) -> Option<String> {
     crate::forge::static_lowering::c11_optional_type(&present)
 }
 
+/// The union of a C11 machine's scratch that holds, for each call of a seam
+/// it makes, what the call is handed and, for a start, what it answers
+/// (docs/adr/0175, D11): a member of each site, a struct of its arguments
+/// `a<position>` and its `result`, since a value of a bound is held in the
+/// machine and never in a local of the call. One union, since no two calls of
+/// a seam run at once, and apart from the calls of algorithms, which an
+/// argument computes while the call's earlier arguments are held. Not the
+/// name of a role of the slot (`crate::forge::c11_scratch::ROLES`).
+pub(crate) const C11_SEAM_CALLS: &str = "seam_calls";
+
+/// Where a C11 machine holds `part` of the call of a seam whose member of
+/// [`C11_SEAM_CALLS`] is `member`, which the machine's code reaches through
+/// `sm`.
+fn c11_seam_place(member: &str, part: &str) -> String {
+    format!("sm->scratch.{C11_SEAM_CALLS}.{member}.{part}")
+}
+
+/// The declaration of the member `member` of [`C11_SEAM_CALLS`] for a call
+/// whose arguments are held as `held` says, in their order, and whose answer,
+/// where it has one, is of the type `result`; `None` for a call that holds
+/// neither, which no member is declared for.
+fn c11_seam_member(member: &str, held: &[C11Held], result: Option<&str>) -> Option<String> {
+    let parts: Vec<String> = held
+        .iter()
+        .enumerate()
+        .map(|(position, kind)| format!("{} a{position};", kind.ty()))
+        .chain(result.map(|ty| format!("{ty} result;")))
+        .collect();
+    (!parts.is_empty()).then(|| format!("struct {{ {} }} {member};", parts.join(" ")))
+}
+
 /// Hold `texts`, the arguments of a call in the order of its parameters, each
-/// as `held` says ([`C11Held::hold`]): the statements that hold them, and the
-/// arguments as the call passes them after the caller, each behind a comma.
-fn c11_hold(held: &[C11Held], texts: &[String]) -> (Vec<String>, String) {
-    let mut locals = Vec::with_capacity(held.len());
+/// as `held` says ([`C11Held::hold`]), in the member `member` of
+/// [`C11_SEAM_CALLS`]: the statements that hold them, and the arguments as
+/// the call passes them after the caller, each behind a comma.
+fn c11_hold(held: &[C11Held], texts: &[String], member: &str) -> (Vec<String>, String) {
+    let mut statements = Vec::with_capacity(held.len());
     let mut passed = String::new();
     for (position, (kind, text)) in held.iter().zip(texts).enumerate() {
-        let (local, argument) = kind.hold(position, text);
-        locals.push(local);
+        let at = c11_seam_place(member, &format!("a{position}"));
+        let (statement, argument) = kind.hold(position, &at, text);
+        statements.push(statement);
         passed.push_str(", ");
         passed.push_str(&argument);
     }
-    (locals, passed)
+    (statements, passed)
 }
 
 /// What the C11 call site of an `<sce:action>` that calls an operation of a
@@ -1967,6 +2035,9 @@ pub(crate) struct C11SeamAct {
     call: String,
     /// The checked caller the machine's host answers ([`c11_caller`]).
     caller: String,
+    /// The member of [`C11_SEAM_CALLS`] the call's arguments are held in,
+    /// `act_<call>`: one for each operation, whichever action calls it.
+    member: String,
     /// The operation's parameters, each in the type a call carries it in, in
     /// the order the seam declares them, which is the order they are passed in.
     pub params: Vec<(String, ValueType)>,
@@ -1977,7 +2048,8 @@ pub(crate) struct C11SeamAct {
 impl C11SeamAct {
     /// The statement that makes the call with `arguments`, each parameter's as
     /// the static lowering wrote it, in the order of [`Self::params`]: each is
-    /// held in a local, in that order, before the caller is asked for; a call
+    /// held where the machine holds the call's arguments, in that order,
+    /// before the caller is asked for; a call
     /// that broke the operation's contract raises the breach on the internal
     /// queue, as `error.seam.contract` or `error.seam.timeout`, and ends the
     /// block the action stands in, as an error does: the `return` leaves the
@@ -1987,8 +2059,11 @@ impl C11SeamAct {
     /// the block with the call not made, as a host's act is left
     /// (docs/adr/0167, D4).
     pub(crate) fn statement(&self, arguments: &[String], failed: Option<&str>) -> String {
-        let (locals, passed) = c11_hold(&self.held, arguments);
-        let held: String = locals.iter().map(|local| format!("{local} ")).collect();
+        let (statements, passed) = c11_hold(&self.held, arguments, &self.member);
+        let held: String = statements
+            .iter()
+            .map(|statement| format!("{statement} "))
+            .collect();
         let (failure, received) = match failed {
             Some(failed) => (
                 "sce_forge_algorithm_failure_t sce_failure_ = {0}; ",
@@ -2015,8 +2090,10 @@ fn c11_act_sites(model: &SCXMLModel) -> BTreeMap<String, C11SeamAct> {
                 .iter()
                 .map(|(_, ty)| C11Held::of(imported, ty))
                 .collect::<Option<Vec<_>>>()?;
+            let call = crate::forge::generator::seam_c_call(&imported.seam, &found.operation.name);
             let act = C11SeamAct {
-                call: crate::forge::generator::seam_c_call(&imported.seam, &found.operation.name),
+                member: format!("act_{call}"),
+                call,
                 caller: c11_caller(imported),
                 params: found.params,
                 held,
@@ -2089,8 +2166,13 @@ pub(crate) fn c11_call_sites(
 ) -> Result<C11CallSites, GenerateError> {
     let mut sites = BTreeMap::new();
     let Some(scope) = crate::forge::type_ctx::StaticScope::of(model) else {
-        return Ok(C11CallSites { sites, joined: 0 });
+        return Ok(C11CallSites {
+            sites,
+            joined: 0,
+            members: BTreeMap::new(),
+        });
     };
+    let mut members = BTreeMap::new();
     let held_enums = model.held_enums();
     let proven = crate::forge::narrowing::Facts::none();
     for info in crate::forge::standard_host::host_invokes(model) {
@@ -2128,9 +2210,15 @@ pub(crate) fn c11_call_sites(
             held.push(kind);
             texts.push(lowered.text);
         }
-        let (locals, args) = c11_hold(&held, &texts);
-        // An answered value is `sce_result`; a field of an answered record is
-        // `sce_result.<field>`, as the record's unit names it.
+        let member = format!(
+            "start_{}",
+            crate::filters::to_snake_case(info.base.field_suffix.clone())
+        );
+        let (locals, args) = c11_hold(&held, &texts, &member);
+        // An answered value is held where the machine holds the call's
+        // arguments (docs/adr/0175, D11); a field of an answered record is
+        // `<result>.<field>`, as the record's unit names it.
+        let result = c11_seam_place(&member, "result");
         let answered_record = found
             .operation
             .result
@@ -2151,15 +2239,18 @@ pub(crate) fn c11_call_sites(
                 call.alias, call.operation
             )));
         };
+        if let Some(declared) = c11_seam_member(&member, &held, Some(result_type.as_str())) {
+            members.insert(member, declared);
+        }
         let fills: Vec<String> = call
             .result_fields
             .iter()
             .map(|(name, ty)| {
                 let answered = if call.result_type.is_some() {
-                    "sce_result".to_string()
+                    result.clone()
                 } else {
                     format!(
-                        "sce_result.{}",
+                        "{result}.{}",
                         crate::forge::generator::event_schema_field_ident(name, Language::C11)
                     )
                 };
@@ -2192,7 +2283,7 @@ pub(crate) fn c11_call_sites(
                 "caller": c11_caller(imported),
                 "args": args,
                 "no_fault": C11_NO_FAULT,
-                "result_type": result_type,
+                "result": result,
                 "record_type": record_type,
                 "wire": wire,
                 "fills": fills,
@@ -2202,6 +2293,7 @@ pub(crate) fn c11_call_sites(
     Ok(C11CallSites {
         sites,
         joined: scope.joins.held(),
+        members,
     })
 }
 
@@ -2215,6 +2307,33 @@ pub(crate) struct C11CallSites {
     /// machine holds it in its one buffer for joins
     /// ([`crate::forge::static_lowering::StaticLowering::joined`]).
     pub joined: usize,
+    /// The declaration of each site's member of [`C11_SEAM_CALLS`], by its
+    /// name ([`c11_seam_member`]).
+    members: BTreeMap<String, String>,
+}
+
+/// The member of a C11 machine's scratch that holds what each call of a seam
+/// it makes is handed and answers ([`C11_SEAM_CALLS`]): the members of the
+/// starts `sites` holds and of every operation an action of `model` may call
+/// ([`c11_act_sites`]), one union, as the machine's header declares it in its
+/// scratch; `None` for a machine that makes no such call.
+pub(crate) fn c11_seam_calls_member(model: &SCXMLModel, sites: &C11CallSites) -> Option<String> {
+    let mut members = sites.members.clone();
+    for act in c11_act_sites(model).into_values() {
+        if let Some(declared) = c11_seam_member(&act.member, &act.held, None) {
+            members.insert(act.member, declared);
+        }
+    }
+    (!members.is_empty()).then(|| {
+        format!(
+            "    union {{\n{}\n    }} {C11_SEAM_CALLS};",
+            members
+                .values()
+                .map(|declared| format!("        {declared}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    })
 }
 
 /// The accessor of a C++ machine's host that answers the checked caller of
@@ -3169,12 +3288,10 @@ mod tests {
     /// entry answered absent.
     #[test]
     fn a_value_that_may_be_absent_crosses_a_c11_call_whole_and_a_cpp_entry_as_a_pair() {
+        let at = "sm->scratch.seam_calls.start_read.a0";
         assert_eq!(
-            C11Held::Value("sce_optional_uint32_t".to_string()).hold(0, "sm->limit"),
-            (
-                "const sce_optional_uint32_t sce_arg_0 = sm->limit;".to_string(),
-                "sce_arg_0".to_string()
-            )
+            C11Held::Value("sce_optional_uint32_t".to_string()).hold(0, at, "sm->limit"),
+            (format!("{at} = sm->limit;"), at.to_string())
         );
         assert_eq!(
             c11_fill(
@@ -3313,7 +3430,7 @@ mod tests {
             Some(C11Held::Listed(crate::forge::generator::SeamCList {
                 ty: "link_tx_uint32_list_8_t".to_string(),
                 bound: 8,
-                of: None,
+                text: None,
             }))
         );
         assert_eq!(
@@ -3321,7 +3438,7 @@ mod tests {
             Some(C11Held::Listed(crate::forge::generator::SeamCList {
                 ty: "link_tx_string_16_list_4_t".to_string(),
                 bound: 4,
-                of: Some("sce_static_string_16_of".to_string()),
+                text: Some(16),
             }))
         );
         assert_eq!(
@@ -3373,29 +3490,37 @@ mod tests {
             )
         );
 
+        // A C11 machine fills the list where it holds the call's arguments
+        // (docs/adr/0175, D11), each text where its element stands.
         let held = |list: &ValueType| C11Held::of(&seam, list).expect("the list is carried");
+        let at = "sm->scratch.seam_calls.start_send.a0";
         assert_eq!(
-            held(&numbers).hold(0, "sm->policy.wanted"),
+            held(&numbers).hold(0, at, "sm->policy.wanted"),
             (
-                "link_tx_uint32_list_8_t sce_arg_0 = { .len = 0u }; \
-                 for (size_t sce_at_0 = 0u; sce_at_0 < sm->policy.wanted.len && sce_at_0 < 8u; \
-                 ++sce_at_0) { sce_arg_0.items[sce_at_0] = sm->policy.wanted.data[sce_at_0]; \
-                 sce_arg_0.len = sce_at_0 + 1u; }"
-                    .to_string(),
-                "&sce_arg_0".to_string()
+                format!(
+                    "memset(&({at}), 0, sizeof({at})); \
+                     for (size_t sce_item_0 = 0u; sce_item_0 < sm->policy.wanted.len && \
+                     sce_item_0 < 8u; ++sce_item_0) {{ ({at}).items[sce_item_0] = \
+                     sm->policy.wanted.data[sce_item_0]; ({at}).len = sce_item_0 + 1u; }}"
+                ),
+                format!("&{at}")
             )
         );
-        assert_eq!(
-            held(&names).hold(1, "sm->policy.known"),
-            (
-                "link_tx_string_16_list_4_t sce_arg_1 = { .len = 0u }; \
-                 for (size_t sce_at_1 = 0u; sce_at_1 < sm->policy.known.len && sce_at_1 < 4u; \
-                 ++sce_at_1) { sce_arg_1.items[sce_at_1] = \
-                 sce_static_string_16_of(sm->policy.known.data[sce_at_1].data); \
-                 sce_arg_1.len = sce_at_1 + 1u; }"
-                    .to_string(),
-                "&sce_arg_1".to_string()
-            )
+        let at = "sm->scratch.seam_calls.start_send.a1";
+        let (statement, passed) = held(&names).hold(1, at, "sm->policy.known");
+        assert_eq!(passed, format!("&{at}"));
+        for part in [
+            format!("memset(&({at}), 0, sizeof({at}));"),
+            "const char *const sce_text_ = sm->policy.known.data[sce_item_1].data;".to_string(),
+            format!("(({at}).items[sce_item_1]).data[sce_at_] = sce_text_[sce_at_];"),
+            "sce_at_ < 16u".to_string(),
+            format!("({at}).len = sce_item_1 + 1u; }}"),
+        ] {
+            assert!(statement.contains(&part), "`{part}` in:\n{statement}");
+        }
+        assert!(
+            !statement.contains("_of("),
+            "no text is made in a frame and copied:\n{statement}"
         );
 
         assert_eq!(
@@ -3438,14 +3563,14 @@ mod tests {
             C11Held::of(&seam, &ValueType::Bytes { max: Bound::of(8) }),
             Some(C11Held::Lent {
                 ty: "sce_static_bytes_8_t".to_string(),
-                of: "sce_static_bytes_8_of".to_string(),
+                fill: C11Fill::Bytes(8),
             })
         );
         assert_eq!(
             C11Held::of(&seam, &ValueType::Text { max: Bound::of(16) }),
             Some(C11Held::Lent {
                 ty: "sce_static_string_16_t".to_string(),
-                of: "sce_static_string_16_of".to_string(),
+                fill: C11Fill::Text(16),
             })
         );
         let other = ValueType::Scalar(SceType::Enum(EnumRef {
@@ -3459,29 +3584,89 @@ mod tests {
         assert_eq!(C11Held::of(&seam, &array), None);
     }
 
-    /// A value is held in a local of its type and passed as it is; a byte
-    /// string or a text is held in the seam's type of it, filled from what the
-    /// machine reads, and passed by its address. Red if `C11Held::hold` passes
-    /// a sequence by value, which the seam's function does not take.
+    /// A value is written where the machine holds the call's arguments and
+    /// passed as it is; a byte string or a text is held there in the seam's
+    /// type of it, filled where it stands from what the machine reads, and
+    /// passed by its address (docs/adr/0175, D11). Red if `C11Held::hold`
+    /// passes a sequence by value, which the seam's function does not take,
+    /// or makes one in a frame and copies it.
     #[test]
     fn a_c11_call_passes_a_value_as_it_is_and_lends_a_sequence_by_its_address() {
+        let at = "sm->scratch.seam_calls.act_stamp_call_note.a0";
         assert_eq!(
-            C11Held::Value("uint16_t".to_string()).hold(0, "sm->want"),
-            (
-                "const uint16_t sce_arg_0 = sm->want;".to_string(),
-                "sce_arg_0".to_string()
-            )
+            C11Held::Value("uint16_t".to_string()).hold(0, at, "sm->want"),
+            (format!("{at} = sm->want;"), at.to_string())
         );
+        let at = "sm->scratch.seam_calls.act_stamp_call_note.a1";
         let lent = C11Held::Lent {
             ty: "stamp_text_8_t".to_string(),
-            of: "stamp_text_8_of".to_string(),
+            fill: C11Fill::Text(8),
         };
         assert_eq!(
-            lent.hold(1, "sm->who.data"),
+            lent.hold(1, at, "sm->who.data"),
             (
-                "const stamp_text_8_t sce_arg_1 = stamp_text_8_of(sm->who.data);".to_string(),
-                "&sce_arg_1".to_string()
+                crate::forge::static_lowering::c11_fill_text(at, 8, "sm->who.data"),
+                format!("&{at}")
             )
+        );
+        let (statement, _) = lent.hold(1, at, "sm->who.data");
+        assert!(
+            statement.contains("const char *const sce_text_ = sm->who.data;")
+                && statement.contains(&format!("({at}).data[sce_at_] = sce_text_[sce_at_];")),
+            "the text is filled where it stands:\n{statement}"
+        );
+        let bytes = C11Held::Lent {
+            ty: "stamp_bytes_4_t".to_string(),
+            fill: C11Fill::Bytes(4),
+        };
+        let (statement, passed) = bytes.hold(1, at, "sce_view");
+        assert_eq!(passed, format!("&{at}"));
+        assert!(
+            statement.contains("const sce_forge_bytes_view_t sce_bytes_ = sce_view;")
+                && statement.contains(&format!("({at}).len = sce_held_;")),
+            "the bytes are filled where they stand:\n{statement}"
+        );
+    }
+
+    /// What each call of a seam is handed and answers is a struct of the
+    /// scratch's union for seams, its arguments `a<position>` and its
+    /// `result`, declared for a call that holds either and for none other;
+    /// the union is no role of the slot. Red if `c11_seam_member` declares an
+    /// empty struct, which C does not admit, or drops the answer.
+    #[test]
+    fn a_c11_call_of_a_seam_holds_its_arguments_and_answer_in_a_member_of_its_own() {
+        assert_eq!(
+            c11_seam_member(
+                "start_reserve",
+                &[C11Held::Value("uint16_t".to_string())],
+                Some("uint16_t")
+            ),
+            Some("struct { uint16_t a0; uint16_t result; } start_reserve;".to_string())
+        );
+        assert_eq!(
+            c11_seam_member(
+                "act_stamp_call_note",
+                &[
+                    C11Held::Lent {
+                        ty: "stamp_text_8_t".to_string(),
+                        fill: C11Fill::Text(8),
+                    },
+                    C11Held::Value("uint16_t".to_string()),
+                ],
+                None
+            ),
+            Some("struct { stamp_text_8_t a0; uint16_t a1; } act_stamp_call_note;".to_string())
+        );
+        assert_eq!(c11_seam_member("act_stock_call_ping", &[], None), None);
+        assert_eq!(
+            c11_seam_place("start_reserve", "result"),
+            "sm->scratch.seam_calls.start_reserve.result"
+        );
+        assert!(
+            crate::forge::c11_scratch::ROLES
+                .iter()
+                .all(|role| role.name != C11_SEAM_CALLS),
+            "`{C11_SEAM_CALLS}` is the name of a role of the slot"
         );
     }
 
@@ -3496,22 +3681,25 @@ mod tests {
         let act = C11SeamAct {
             call: "stock_call_release".to_string(),
             caller: "sm->actions.stock(sm->actions.user_data)".to_string(),
+            member: "act_stock_call_release".to_string(),
             params: vec![("count".to_string(), ValueType::Scalar(SceType::Uint16))],
             held: vec![C11Held::Value("uint16_t".to_string())],
         };
-        let made =
-            "sce_seam_fault_t sce_fault = { SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u }; \
-                    if (!stock_call_release(sm->actions.stock(sm->actions.user_data), sce_arg_0, \
-                    &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }";
+        let at = "sm->scratch.seam_calls.act_stock_call_release.a0";
+        let made = format!(
+            "sce_seam_fault_t sce_fault = {{ SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u }}; \
+             if (!stock_call_release(sm->actions.stock(sm->actions.user_data), {at}, \
+             &sce_fault)) {{ raise_seam_breach(sm, &sce_fault); return; }} }}"
+        );
         assert_eq!(
             act.statement(&["sm->want".to_string()], None),
-            format!("{{ const uint16_t sce_arg_0 = sm->want; {made}")
+            format!("{{ {at} = sm->want; {made}")
         );
         assert_eq!(
             act.statement(&["sm->want".to_string()], Some("raise();")),
             format!(
                 "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; \
-                 const uint16_t sce_arg_0 = sm->want; \
+                 {at} = sm->want; \
                  if (sce_failure_.failed) {{ raise(); return; }} {made}"
             )
         );
