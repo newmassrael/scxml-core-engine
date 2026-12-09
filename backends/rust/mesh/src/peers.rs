@@ -39,6 +39,16 @@ pub enum PeerLink {
     /// (the `zenoh` module's `client_config`), not a per-peer binding, and
     /// who is ready is the peer's liveliness token (section 20.3).
     ZenohInbox,
+    /// The store binding (docs/adr/0182, D1): the machine and the peer keep their sessions in one
+    /// session store, the one the host opened for the device. What the machine sends the peer is
+    /// appended to the queue of the two, in the write that keeps the checkpoint that sent it
+    /// (D2), and what the peer sends it is read from the queue of the peer and the machine (D3).
+    /// No connection is opened; the deployment binds both ends.
+    Store {
+        /// deploy.yaml's `window`: the most envelopes the queue the machine appends to holds not
+        /// yet taken in, a send past it refused at admit (D6).
+        window: u32,
+    },
     /// The HTTPS binding (SCE_MESH.md section 22): this machine posts its exchanges to the peer
     /// at `url` (`https://<host>[:<port>][<base>]`, before the binding's path).
     HttpsDial {
@@ -549,6 +559,51 @@ mod tests {
             ZENOH_MACHINE.peer("phone").map(|p| p.link),
             Some(PeerLink::ZenohInbox)
         );
+    }
+
+    const STORE_MACHINE: Machine = Machine {
+        name: "rooms",
+        dedup_window: 8,
+        gap_timeout_ms: 50,
+        peers: &[Peer {
+            name: "guest",
+            config: PeerConfig {
+                transport: "store",
+                buffer: None,
+                retry: None,
+                stamp_sequence: false,
+                // The receiving session drops a repeat by the position it kept
+                // (docs/adr/0182, D3), so the core's window does not run.
+                delivery: Delivery {
+                    dedup: false,
+                    ordered: false,
+                },
+                responders: Responders::Named(&["guest"]),
+                deadline_ms: None,
+                reply_events: &[],
+                causal: None,
+            },
+            link: PeerLink::Store { window: 8 },
+        }],
+        open_peers: &[],
+        instances: Instances::One,
+        sessions: None,
+    };
+
+    /// docs/adr/0182, D1 and D6: a store peer is held like any other, and its link carries the
+    /// window of the queue the machine appends to and nothing to dial. Red if the link drops its
+    /// window, or if the router is made to keep a durable stream of its own for the peer, which
+    /// the store's positions replace.
+    #[test]
+    fn a_store_peer_is_held_like_any_other_and_its_link_carries_its_window() {
+        let mut router = STORE_MACHINE.router().expect("a valid configuration");
+        assert!(router.peer_ready("guest", 0).is_ok());
+        assert!(router.peer_ready("elsewhere", 0).is_err());
+        assert_eq!(
+            STORE_MACHINE.peer("guest").map(|p| p.link),
+            Some(PeerLink::Store { window: 8 })
+        );
+        assert!(!router.is_checkpointed());
     }
 
     const HTTPS_SERVER: Machine = Machine {

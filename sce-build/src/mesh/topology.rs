@@ -413,6 +413,16 @@ pub enum TransportState {
     /// are the host's own client configuration. Not the variant of the C++
     /// template transport `zenoh_keyexpr`, which is a different wire.
     ZenohInbox,
+    /// The store binding (docs/adr/0182, D1): the two machines' sessions are
+    /// kept in one session store, and an envelope is a row of the binding's
+    /// queue in it, appended by the write that keeps the checkpoint that sent
+    /// it. The binding names its peer and its window and nothing else.
+    Store {
+        /// The most envelopes the queue holds not yet taken in, a send past
+        /// it refused at admit (D6); [`STORE_DEFAULT_WINDOW`] when the binding
+        /// sets none.
+        window: u32,
+    },
     /// Recognised in the registry but not yet implemented (can, …).
     /// Codegen rejects with `UnsupportedTransport` before this variant
     /// reaches the template — the variant exists so the sum type
@@ -439,6 +449,7 @@ impl TransportState {
             Self::Wss { .. } => "wss",
             Self::Https { .. } => "https",
             Self::ZenohInbox => "zenoh_inbox",
+            Self::Store { .. } => "store",
             Self::Unimplemented { transport_name } => transport_name,
         }
     }
@@ -501,6 +512,10 @@ pub const HTTPS_DEFAULT_ABSENCE_MS: u32 = 120_000;
 /// The envelopes a server keeps for one client when its binding sets no
 /// `mailbox`.
 pub const HTTPS_DEFAULT_MAILBOX: u32 = 1024;
+/// The envelopes a store binding's queue holds not yet taken in when the
+/// binding sets no `window` (docs/adr/0182, D6): the default of an `https`
+/// client's `mailbox`, the other durable window a pool's sessions share.
+pub const STORE_DEFAULT_WINDOW: u32 = HTTPS_DEFAULT_MAILBOX;
 /// The client entries a server holds in memory when its binding sets no
 /// `max_clients` (docs/adr/0109, D1).
 pub const HTTPS_DEFAULT_MAX_CLIENTS: u32 = 100_000;
@@ -2308,7 +2323,7 @@ pub(crate) fn contribute_send_partials(
                     event_patterns: pattern_map.remove(target).unwrap_or_default(),
                     invoke_sites: merged_sites,
                     ordering: binding.ordering,
-                    receipt: binding.receipt,
+                    receipt: binding.receipt(),
                     causal: causal_group(binding),
                     responders: responder_set(target, binding),
                     deadline_ms: binding.deadline_ms,
@@ -2399,9 +2414,43 @@ fn validate_binding_extras(
         if pt.transport == "https" {
             validate_https_extras_partial(machine_name, pt)?;
         }
+        if pt.transport == "store" {
+            validate_store_extras_partial(machine_name, pt)?;
+        }
 
         // SOME/IP per-event ID validation runs after `finalize_targets`
         // has fanned the per-binding resolution out into per-event entries.
+    }
+    Ok(())
+}
+
+/// docs/adr/0182, D5: a store binding carries one-way sends, and a request that
+/// waits for its reply (`<invoke type="sce:mesh-rpc">`) reached over one is
+/// refused. Its correlation would live in a router's memory and end at a
+/// restore, a second, weaker promise beside the store's that nothing sent is
+/// lost; a command's result is a later send. An `srcexpr` site reaches every
+/// declared binding ([`contribute_srcexpr_partials`]), a store binding among
+/// them, since the build cannot tell which one its expression names. Asked of
+/// the merged list, so the first site of the first store binding in target
+/// order is the one named.
+fn refuse_requests_over_store(
+    machine_name: &str,
+    partials: &[PartialTarget],
+) -> Result<(), TopologyError> {
+    let mut stores: Vec<&PartialTarget> = partials
+        .iter()
+        .filter(|pt| pt.transport == "store")
+        .collect();
+    stores.sort_by(|a, b| a.target.cmp(&b.target));
+    for pt in stores {
+        if let Some(site) = pt.invoke_sites.first() {
+            return Err(TopologyError::RequestOverStoreBinding {
+                machine: machine_name.to_string(),
+                target: pt.target.clone(),
+                state: site.state_name.clone(),
+                invoke: site.invoke_id.clone(),
+            });
+        }
     }
     Ok(())
 }
@@ -2533,8 +2582,16 @@ pub fn build_resolved_targets(
         merge_partial_into(&mut partials, p);
     }
 
+    // docs/adr/0182, D3: a store binding is read whether or not the document
+    // sends over it, so each contributes after the senders and merges into
+    // what they produced for the same key.
+    for p in contribute_store_partials(bindings) {
+        merge_partial_into(&mut partials, p);
+    }
+
     validate_binding_extras(machine_name, &partials)?;
     validate_fresh_steps(deploy, machine_name, &partials)?;
+    refuse_requests_over_store(machine_name, &partials)?;
     let mut resolved = finalize_targets(partials, machine_name, external)?;
     // docs/adr/0085, sections 3.2 and 3.3: a causal SOME/IP pool binding
     // sends its vector and its repairs to every view member it reaches, so
@@ -2772,7 +2829,7 @@ pub(crate) fn contribute_subscription_partials(
                 event_patterns: Vec::new(),
                 invoke_sites: Vec::new(),
                 ordering: binding.ordering,
-                receipt: binding.receipt,
+                receipt: binding.receipt(),
                 causal: causal_group(binding),
                 responders: responder_set(&source_target, binding),
                 deadline_ms: binding.deadline_ms,
@@ -2853,7 +2910,7 @@ pub(crate) fn contribute_srcexpr_partials(
                 event_patterns,
                 invoke_sites,
                 ordering: binding.ordering,
-                receipt: binding.receipt,
+                receipt: binding.receipt(),
                 causal: causal_group(binding),
                 responders: responder_set(&target, binding),
                 deadline_ms: binding.deadline_ms,
@@ -2913,7 +2970,7 @@ pub(crate) fn contribute_targetexpr_partials(
                 event_patterns,
                 invoke_sites: Vec::new(),
                 ordering: binding.ordering,
-                receipt: binding.receipt,
+                receipt: binding.receipt(),
                 causal: causal_group(binding),
                 responders: responder_set(&target, binding),
                 deadline_ms: binding.deadline_ms,
@@ -2927,6 +2984,43 @@ pub(crate) fn contribute_targetexpr_partials(
         );
     }
     partials
+}
+
+/// docs/adr/0182, D3: every binding of the machine on `transport: store`,
+/// whether or not the document sends over it. The machine reads the queue its
+/// peer's binding back appends to (`deploy::validate_store_bindings` holds
+/// that both ends declare the binding), so the peer is in its table even where
+/// the machine sends it nothing. A binding the document does send over merges
+/// into the partial its sends made, which carries the same binding fields.
+fn contribute_store_partials(
+    bindings: &std::collections::HashMap<TargetId, BindingConfig>,
+) -> Vec<PartialTarget> {
+    sorted_target_keys(bindings)
+        .into_iter()
+        .filter(|target| bindings[target].transport == "store")
+        .map(|target| {
+            let binding = &bindings[&target];
+            PartialTarget {
+                target: target.clone(),
+                events: Vec::new(),
+                transport: binding.transport.clone(),
+                extra: binding.extra.clone(),
+                event_patterns: Vec::new(),
+                invoke_sites: Vec::new(),
+                ordering: binding.ordering,
+                receipt: binding.receipt(),
+                causal: causal_group(binding),
+                responders: responder_set(&target, binding),
+                deadline_ms: binding.deadline_ms,
+                retry: binding.retry,
+                auth: binding.auth.clone(),
+                instance_from: binding.instance_from.clone(),
+                instances: binding.instances.clone(),
+                members: binding.members.clone(),
+                subscription_events: Vec::new(),
+            }
+        })
+        .collect()
 }
 
 /// Deterministic ordering for the `available` field of the unbound
@@ -3372,6 +3466,27 @@ fn validate_https_extras_partial(
                 ),
             ));
         }
+    }
+    Ok(())
+}
+
+/// Validate a store binding's one key (docs/adr/0182, D6): `window`, the most
+/// envelopes its queue holds not yet taken in, a positive integer that fits a
+/// u32. The closed key set is the registry's, held at parse time; what the
+/// deployment alone shows (both ends keyed pools of one device, each binding
+/// the other over the store) is `deploy::validate_store_bindings`'s.
+fn validate_store_extras_partial(
+    machine_name: &str,
+    pt: &PartialTarget,
+) -> Result<(), TopologyError> {
+    if let Some(v) = pt.extra.get("window") {
+        check_positive_u32(v).map_err(|reason| TopologyError::InvalidBindingField {
+            machine: machine_name.to_string(),
+            target: pt.target.clone(),
+            transport: pt.transport.clone(),
+            field: "window".to_string(),
+            reason,
+        })?;
     }
     Ok(())
 }
@@ -4044,6 +4159,15 @@ fn build_transport_state(
         // The registry lists no binding key for it, so `pt.extra` is empty
         // here: an unknown key was rejected at parse time.
         "zenoh_inbox" => TransportState::ZenohInbox,
+        // `window` was proven by `validate_store_extras_partial`.
+        "store" => TransportState::Store {
+            window: pt
+                .extra
+                .get("window")
+                .and_then(|v| v.as_u64())
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(STORE_DEFAULT_WINDOW),
+        },
         other => TransportState::Unimplemented {
             transport_name: other.to_string(),
         },
@@ -7861,6 +7985,124 @@ topology:
         let res = resolve_for_mesh_rpc(None, "");
         assert!(res.deadline_overrides.is_empty());
         assert_eq!(res.targets[0].invoke_sites[0].deadline_ms, None);
+    }
+
+    /// Two keyed pools of one device, `brake` and `motor`, each binding the other over the
+    /// store (docs/adr/0182, D1); `brake_line` is what follows `transport: store` on brake's
+    /// binding.
+    fn deploy_with_store_binding(brake_line: &str) -> String {
+        format!(
+            r##"version: "1.0"
+topology:
+  ecu1:
+    machines:
+      brake:
+        source: brake.scxml
+        sessions: {{ key_from: data.room, idle_ms: 60000 }}
+        bindings:
+          "#motor": {{ transport: store{brake_line} }}
+      motor:
+        source: motor.scxml
+        sessions: {{ key_from: data.room, idle_ms: 60000 }}
+        bindings:
+          "#brake": {{ transport: store }}
+"##
+        )
+    }
+
+    fn resolve_over_store(
+        scxml: &str,
+        brake_line: &str,
+    ) -> Result<TargetResolution, TopologyError> {
+        let model = parse_model(scxml, "brake");
+        let deploy = parse_deploy_str(&deploy_with_store_binding(brake_line)).unwrap();
+        let external = super::super::external::ExternalResolution::default();
+        build_resolved_targets(
+            &TargetContributions {
+                send_summary: &summary_for(&model),
+                subscriptions: &[],
+            },
+            &deploy,
+            "brake",
+            &external,
+        )
+    }
+
+    const SENDS_NOTHING: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="brake" initial="s">
+  <state id="s"/>
+</scxml>"##;
+
+    /// docs/adr/0182, D5: a request that waits for its reply, reached over a store binding, is
+    /// refused, naming the request and the state that holds it. Red if
+    /// `refuse_requests_over_store` is not called, or skips the store bindings.
+    #[test]
+    fn a_request_over_a_store_binding_is_refused() {
+        match resolve_over_store(&mesh_rpc_sender_scxml(None), "") {
+            Err(TopologyError::RequestOverStoreBinding {
+                machine,
+                target,
+                state,
+                invoke,
+            }) => {
+                assert_eq!(machine, "brake");
+                assert_eq!(target.as_str(), "#motor");
+                assert_eq!(state, "idle");
+                assert_eq!(invoke, "_invoke_0");
+            }
+            other => panic!("expected RequestOverStoreBinding, got {other:?}"),
+        }
+    }
+
+    /// docs/adr/0182, D3 and D6: a store binding is in the machine's table though the document
+    /// sends nothing over it, since the machine reads the queue its peer appends to; its window
+    /// is the binding's, or 1024 when it sets none. Red if `contribute_store_partials` is not
+    /// merged (no target), or the default moves.
+    #[test]
+    fn a_store_peer_is_resolved_though_the_document_sends_it_nothing() {
+        let resolved = resolve_over_store(SENDS_NOTHING, "")
+            .expect("resolve")
+            .targets;
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].target.as_str(), "#motor");
+        assert!(resolved[0].events.is_empty());
+        assert!(matches!(
+            resolved[0].state,
+            TransportState::Store { window: 1024 }
+        ));
+        assert_eq!(STORE_DEFAULT_WINDOW, 1024);
+        assert_eq!(resolved[0].state.transport_name(), "store");
+
+        let resolved = resolve_over_store(SENDS_NOTHING, ", window: 8")
+            .expect("resolve")
+            .targets;
+        assert!(matches!(
+            resolved[0].state,
+            TransportState::Store { window: 8 }
+        ));
+    }
+
+    /// docs/adr/0182, D6: a window of 0, or one past a u32, is refused as an invalid binding
+    /// field. Red if `validate_store_extras_partial` is not called.
+    #[test]
+    fn a_store_window_that_holds_nothing_is_refused() {
+        for line in [", window: 0", ", window: 4294967296"] {
+            match resolve_over_store(SENDS_NOTHING, line) {
+                Err(TopologyError::InvalidBindingField {
+                    machine,
+                    target,
+                    transport,
+                    field,
+                    ..
+                }) => {
+                    assert_eq!(machine, "brake");
+                    assert_eq!(target.as_str(), "#motor");
+                    assert_eq!(transport, "store");
+                    assert_eq!(field, "window");
+                }
+                other => panic!("{line}: expected InvalidBindingField, got {other:?}"),
+            }
+        }
     }
 
     // ── inject_auto_subscriptions ─────────────────────────────

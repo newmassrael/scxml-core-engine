@@ -14815,7 +14815,7 @@ pub fn compile_mesh_transport(
         m.persistence.is_some()
             || m.bindings
                 .values()
-                .any(|binding| binding.receipt == mesh::deploy::ReceiptMode::Durable)
+                .any(|binding| binding.receipt() == mesh::deploy::ReceiptMode::Durable)
     });
     let machine_receipt = machine_entry
         .and_then(|m| m.receipt)

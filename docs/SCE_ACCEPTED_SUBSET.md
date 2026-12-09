@@ -1999,6 +1999,21 @@ name (`mesh/codegen-durable-receipt-unsupported`); and
 `persistence: checkpoint` on a document that saves nothing is refused
 (`mesh/codegen-persistence-without-saved-state`).
 
+Two machines whose sessions one session store keeps send to each other
+through it over a binding of `transport: store` (docs/adr/0182, D1): its
+one key is `window` (default 1024), a positive integer that fits 32 bits
+(`mesh/topology-invalid-binding-field`). A store binding with an end that
+is no keyed pool, whose target is no machine of the deployment or one of
+another device, that the other end does not declare back over the store,
+or that writes `receipt:`, `retry:`, `auth:` or `deadline_ms:`, none of
+which it reads, is refused (`mesh/deploy-invalid-store-binding`); a
+request that waits for its reply (`<invoke type="sce:mesh-rpc">`) reached
+over one is refused when the machine is generated
+(`mesh/topology-request-over-store-binding`, D5). No backend generates a
+machine bound over it yet: the registry marks it not implemented, so the
+Rust backend, the one that serves a keyed pool, refuses it as a transport
+its core does not carry (`mesh/codegen-unsupported-transport`).
+
 A machine takes `instances: open`, the one value of the key (docs/adr/0113,
 D1): any number of copies of it run, each an instance. It is refused, as
 `mesh/deploy-invalid-instances`, beside `sessions:`, `server:` or
@@ -14156,7 +14171,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (727 codes)
+## Appendix — `DiagnosticCode` index (729 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14697,6 +14712,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/deploy-config-invalid` | Mesh Deploy |
 | `mesh/deploy-invalid-receipt` | Mesh Deploy |
 | `mesh/deploy-receipt-without-persistence` | Mesh Deploy |
+| `mesh/deploy-invalid-store-binding` | Mesh Deploy |
 | `mesh/deploy-invalid-retry-policy` | Mesh Deploy |
 | `mesh/deploy-invalid-auth-policy` | Mesh Deploy |
 | `mesh/deploy-discovery-not-supported` | Mesh Deploy |
@@ -14799,6 +14815,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/topology-missing-binding-field` | Mesh Topology |
 | `mesh/topology-invalid-binding-field` | Mesh Topology |
 | `mesh/topology-binding-without-authenticator` | Mesh Topology |
+| `mesh/topology-request-over-store-binding` | Mesh Topology |
 | `mesh/topology-event-binding-unused` | Mesh Topology |
 | `mesh/topology-ordering-cannot-be-guaranteed` | Mesh Topology |
 | `mesh/topology-pool-param-name-missing` | Mesh Topology |

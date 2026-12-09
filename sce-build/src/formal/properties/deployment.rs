@@ -409,7 +409,7 @@ pub(super) fn read(
                     }),
                     _ => Channel::Wire(Promise {
                         ordered: matches!(binding.ordering, OrderingRequirement::Required),
-                        durable: matches!(binding.receipt, ReceiptMode::Durable),
+                        durable: matches!(binding.receipt(), ReceiptMode::Durable),
                     }),
                 };
                 (target.name().to_string(), channel)
