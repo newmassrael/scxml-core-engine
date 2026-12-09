@@ -14,11 +14,13 @@
 //      first `<xs:documentation>` annotation.
 //   2. The registry lists every surface (keyed by its schema filename),
 //      so dropping a surface from the registry fails this test.
-//   3. Every schema file checked into `schemas/` and `apis/` appears in
-//      the surface lists above. Without this direction the lists are
-//      self-certifying: a schema can land on disk, be consumed by an
-//      external tool, and never acquire a status header or a registry
-//      row, because nothing walks from the tree back to the lists.
+//   3. Every schema file checked into `schemas/`, `apis/` and
+//      `tools/authoring/schema/` appears in the surface lists above, or in
+//      the list of schemas that are no surface, with its reason. Without
+//      this direction the lists are self-certifying: a schema can land on
+//      disk, be consumed by an external tool, and never acquire a status
+//      header or a registry row, because nothing walks from the tree back
+//      to the lists.
 //
 // Per-surface producer-const ↔ schema-header lockstep is guarded
 // separately next to each producer (diagnostic.rs, ast_export.rs,
@@ -75,6 +77,14 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-obligations.v1.schema.json",
     "schemas/sce-formal-allowlist.v1.schema.json",
     "schemas/sce-limits.v1.schema.json",
+    // The authoring tools' forms (docs/adr/0026, 0036, 0039 and 0040), each
+    // written and read by `tools/authoring` and read by a host beside it.
+    "tools/authoring/schema/extraction.v1.schema.json",
+    "tools/authoring/schema/conversion.v1.schema.json",
+    "tools/authoring/schema/scope.v1.schema.json",
+    "tools/authoring/schema/ledger.v1.schema.json",
+    "tools/authoring/schema/ledger-report.v1.schema.json",
+    "tools/authoring/schema/carry-report.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -125,10 +135,50 @@ fn every_xsd_surface_declares_valid_status() {
     }
 }
 
-/// Directories that hold checked-in wire schemas. A schema landing in
-/// either one is a wire surface by construction — it exists to be read
-/// by something outside this crate.
-const SCHEMA_DIRS: &[&str] = &["schemas", "apis"];
+/// Directories that hold checked-in schemas. A schema landing in `schemas/`
+/// or `apis/` is a wire surface by construction — it exists to be read by
+/// something outside this crate. `tools/authoring/schema/` holds the
+/// authoring tools' forms beside the inputs those tools read, so a schema
+/// there is a surface or is named in [`NOT_SURFACES`] with its reason.
+const SCHEMA_DIRS: &[&str] = &["schemas", "apis", "tools/authoring/schema"];
+
+/// Schemas in a walked directory that are not wire surfaces: `(schema, why)`.
+///
+/// Each is an input the authoring tools read; none declares a stability
+/// status, and whether one becomes a surface is a
+/// decision of its own, made by adding it to `JSON_SURFACES` with a status
+/// and a row. Registered rather than skipped, so the reverse walk still
+/// refuses a schema nobody classified, and checked both ways by
+/// `a_schema_that_is_no_surface_declares_no_status_and_is_named_in_the_registry`.
+const NOT_SURFACES: &[(&str, &str)] = &[
+    (
+        "tools/authoring/schema/interface-model.v1.schema.json",
+        "a pack's input: what exists outside a document, supplied by a pack",
+    ),
+    (
+        "tools/authoring/schema/conventions.v1.schema.json",
+        "a pack's input: a subject matter's answers to what prose never says",
+    ),
+    (
+        "tools/authoring/schema/examples.v1.schema.json",
+        "a pack's input: the cases that show a subject matter behaving",
+    ),
+    (
+        "tools/authoring/schema/binding.v1.schema.json",
+        "an input written beside a specification: which addresses of the \
+         interface model its inputs and outputs are",
+    ),
+    (
+        "tools/authoring/schema/decisions.v1.schema.json",
+        "the owner's record of answers, written by the owner and read by \
+         `decisions`",
+    ),
+    (
+        "tools/authoring/schema/requirement-lineage.v1.schema.json",
+        "kept beside a requirement manifest and read when a later list is \
+         built against it",
+    ),
+];
 
 /// Lower bound on the surfaces the reverse walk must observe. A scan
 /// that reads zero files passes every per-file assertion vacuously, so
@@ -164,6 +214,7 @@ fn every_checked_in_schema_is_a_declared_surface() {
             let rel = format!("{dir}/{name}");
             let declared = if is_json_schema {
                 JSON_SURFACES.contains(&rel.as_str())
+                    || NOT_SURFACES.iter().any(|(schema, _)| *schema == rel)
             } else {
                 XSD_SURFACES.contains(&rel.as_str())
             };
@@ -171,7 +222,8 @@ fn every_checked_in_schema_is_a_declared_surface() {
                 declared,
                 "{rel} is checked in but is not a declared wire surface. Add it to \
                  JSON_SURFACES / XSD_SURFACES, give it an x-sce-schema-status header, \
-                 and register it in SCE_WIRE_CONTRACTS.md.",
+                 and register it in SCE_WIRE_CONTRACTS.md, or name it in \
+                 NOT_SURFACES with its reason.",
             );
         }
     }
@@ -406,6 +458,43 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "a_limits_file_validates_against_the_wire_schema",
         "sce-build/src/limits.rs",
     ),
+    // The authoring tools are Python, and so are the tests that hold their
+    // forms to these schemas (`declares_test` reads a `def` there).
+    (
+        "tools/authoring/schema/extraction.v1.schema.json",
+        "test_what_the_code_writes_the_schema_accepts",
+        "tools/authoring/tests/test_the_extraction_schema_says_what_the_code_enforces.py",
+    ),
+    (
+        "tools/authoring/schema/conversion.v1.schema.json",
+        "test_what_the_code_writes_the_schema_accepts_and_the_other_way_round",
+        "tools/authoring/tests/test_a_conversion_is_one_form_and_is_made_and_checked_from_the_command_line.py",
+    ),
+    (
+        "tools/authoring/schema/scope.v1.schema.json",
+        "test_what_the_code_writes_the_schemas_accept",
+        "tools/authoring/tests/test_the_scope_and_ledger_schemas_say_what_the_code_enforces.py",
+    ),
+    (
+        "tools/authoring/schema/ledger.v1.schema.json",
+        "test_what_the_code_writes_the_schemas_accept",
+        "tools/authoring/tests/test_the_scope_and_ledger_schemas_say_what_the_code_enforces.py",
+    ),
+    (
+        "tools/authoring/schema/ledger.v1.schema.json",
+        "test_every_good_ledger_is_read_and_the_schema_takes_it",
+        "tools/authoring/tests/test_the_scope_and_ledger_schemas_say_what_the_code_enforces.py",
+    ),
+    (
+        "tools/authoring/schema/ledger-report.v1.schema.json",
+        "test_every_report_the_tools_write_validates_against_its_schema",
+        "tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py",
+    ),
+    (
+        "tools/authoring/schema/carry-report.v1.schema.json",
+        "test_every_report_the_tools_write_validates_against_its_schema",
+        "tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py",
+    ),
 ];
 
 /// Negative-case coverage: `(surface, test fn, file declaring it)`.
@@ -605,6 +694,36 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-limits.v1.schema.json",
         "the_limits_schema_rejects_what_the_reader_refuses",
         "sce-build/src/limits.rs",
+    ),
+    (
+        "tools/authoring/schema/extraction.v1.schema.json",
+        "test_a_recognised_block_must_say_how_sure_it_is_and_a_text_block_must_not",
+        "tools/authoring/tests/test_the_extraction_schema_says_what_the_code_enforces.py",
+    ),
+    (
+        "tools/authoring/schema/conversion.v1.schema.json",
+        "test_the_extraction_it_is_of_is_named_by_a_revision_and_not_by_anything_else",
+        "tools/authoring/tests/test_a_conversion_is_one_form_and_is_made_and_checked_from_the_command_line.py",
+    ),
+    (
+        "tools/authoring/schema/scope.v1.schema.json",
+        "test_a_scope_the_code_refuses_the_schema_refuses_and_the_nearest_good_one_both_take",
+        "tools/authoring/tests/test_the_scope_and_ledger_schemas_say_what_the_code_enforces.py",
+    ),
+    (
+        "tools/authoring/schema/ledger.v1.schema.json",
+        "test_a_ledger_the_code_refuses_the_schema_refuses_and_the_nearest_good_one_both_take",
+        "tools/authoring/tests/test_the_scope_and_ledger_schemas_say_what_the_code_enforces.py",
+    ),
+    (
+        "tools/authoring/schema/ledger-report.v1.schema.json",
+        "test_the_ledger_report_schema_rejects_what_the_check_does_not_write",
+        "tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py",
+    ),
+    (
+        "tools/authoring/schema/carry-report.v1.schema.json",
+        "test_the_carry_report_schema_rejects_what_the_carry_does_not_write",
+        "tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py",
     ),
 ];
 
@@ -871,6 +990,54 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          it are named by the revision the repository pins.",
         "limits file deliberately does",
     ),
+    (
+        "tools/authoring/schema/extraction.v1.schema.json",
+        "named by its revision, the SHA-256 of its canonical text, and kept by \
+         that hash in the specs folder: a stamp of the tools that read it would \
+         give two readings of one document by two releases of the tools two \
+         names though their blocks are the same. It names its extractor and \
+         that extractor's version instead.",
+        "authoring extraction deliberately does",
+    ),
+    (
+        "tools/authoring/schema/conversion.v1.schema.json",
+        "named by its revision, the SHA-256 of its canonical text, and kept by \
+         that hash: a stamp of the tools would rename a conversion whose blocks \
+         did not change. It names its converter, by kind, name and version, \
+         instead.",
+        "authoring conversion deliberately does",
+    ),
+    (
+        "tools/authoring/schema/scope.v1.schema.json",
+        "the owner's choice of blocks, named by its revision and by the \
+         extraction it is of: there is no run to stamp, and a stamp would \
+         rename the same choice.",
+        "authoring scope deliberately does",
+    ),
+    (
+        "tools/authoring/schema/ledger.v1.schema.json",
+        "the owner's division, saved as a chain of ledgers each named by its \
+         own digest: there is no run to stamp, and a stamp would give the same \
+         division a second name and move the head of the chain with nothing \
+         divided differently.",
+        "authoring ledger deliberately does",
+    ),
+    (
+        "tools/authoring/schema/ledger-report.v1.schema.json",
+        "printed by the authoring tools, which are not built and so have no \
+         digest of the sources a build compiled (policy item 2); the host that \
+         runs `check-ledger` pins the tools it runs, and the report names the \
+         extraction and the ledger it counted by their revisions.",
+        "ledger report deliberately does",
+    ),
+    (
+        "tools/authoring/schema/carry-report.v1.schema.json",
+        "printed by the authoring tools, which are not built and so have no \
+         digest of the sources a build compiled (policy item 2); the host that \
+         runs `carry-ledger` pins the tools it runs, and the report names both \
+         extractions and the draft ledger by their revisions.",
+        "carry report deliberately does",
+    ),
 ];
 
 /// Lower bound on surfaces that must actually be checked for a stamp.
@@ -957,6 +1124,46 @@ fn every_json_surface_names_the_generator_that_produced_it() {
     );
 }
 
+/// Whether `body`, the text of `file`, declares the test `test_fn`: a Rust
+/// test as `fn`, and a test of the Python authoring tools as `def`, in the
+/// language its file is written in.
+fn declares_test(file: &str, body: &str, test_fn: &str) -> bool {
+    let keyword = if file.ends_with(".py") { "def" } else { "fn" };
+    body.contains(&format!("{keyword} {test_fn}("))
+}
+
+/// Every schema the reverse walk takes as no surface is one: it declares no
+/// stability status, it is no surface as well, and the registry names it
+/// where it says why. A schema that gained a status here would be claiming
+/// a promise no row records.
+#[test]
+fn a_schema_that_is_no_surface_declares_no_status_and_is_named_in_the_registry() {
+    let registry = read("SCE_WIRE_CONTRACTS.md");
+    for (rel, why) in NOT_SURFACES {
+        let parsed: serde_json::Value =
+            serde_json::from_str(&read(rel)).unwrap_or_else(|e| panic!("{rel} invalid JSON: {e}"));
+        assert!(
+            parsed.get("x-sce-schema-status").is_none(),
+            "{rel} declares a stability status but is listed in NOT_SURFACES \
+             ({why}). Make it a surface (JSON_SURFACES, a row, its tests) or \
+             drop the status.",
+        );
+        assert!(
+            !JSON_SURFACES.contains(rel),
+            "{rel} is both a surface and listed as no surface",
+        );
+        let filename = Path::new(rel)
+            .file_name()
+            .and_then(|f| f.to_str())
+            .expect("schema path has a filename");
+        assert!(
+            registry.contains(filename),
+            "SCE_WIRE_CONTRACTS.md must name {filename:?} among the schemas \
+             that are no surface, with why ({why})",
+        );
+    }
+}
+
 /// Every JSON surface can be shown refusing something, and every test
 /// the negative table names still exists where it says it does.
 #[test]
@@ -977,8 +1184,8 @@ fn every_json_surface_has_a_negative_validation_test() {
     for (surface, test_fn, file) in NEGATIVE_VALIDATION {
         let body = read(file);
         assert!(
-            body.contains(&format!("fn {test_fn}(")),
-            "{file} no longer declares `fn {test_fn}` (registered as \
+            declares_test(file, &body, test_fn),
+            "{file} no longer declares `{test_fn}` (registered as \
              the negative-validation test for {surface}). Update the \
              NEGATIVE_VALIDATION table and SCE_WIRE_CONTRACTS.md.",
         );
@@ -1009,8 +1216,8 @@ fn every_json_surface_has_an_instance_validation_test() {
     for (surface, test_fn, file) in INSTANCE_VALIDATION {
         let body = read(file);
         assert!(
-            body.contains(&format!("fn {test_fn}(")),
-            "{file} no longer declares `fn {test_fn}` (registered as \
+            declares_test(file, &body, test_fn),
+            "{file} no longer declares `{test_fn}` (registered as \
              the instance-validation test for {surface}). Update the \
              INSTANCE_VALIDATION table and SCE_WIRE_CONTRACTS.md.",
         );
