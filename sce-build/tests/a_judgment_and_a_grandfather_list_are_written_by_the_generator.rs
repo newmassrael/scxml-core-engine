@@ -73,6 +73,19 @@ fn pair() -> KeyPair {
     KeyPair::from_seed(&SEED)
 }
 
+/// The digest of the tool the scratch's records are made by: not the
+/// Apalache this build pins.
+const ANOTHER_TOOL: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
+/// A tool other than the one this build pins.
+fn made_by_another() -> Tool {
+    Tool {
+        name: "apalache".to_string(),
+        version: "0.47.2".to_string(),
+        sha256: ANOTHER_TOOL.to_string(),
+    }
+}
+
 fn validator(schema: &str) -> jsonschema::JSONSchema {
     let schema: Value = serde_json::from_str(schema).expect("a schema is JSON");
     jsonschema::JSONSchema::options()
@@ -160,6 +173,11 @@ impl Scratch {
     /// An attested judgment of obligation `at`, kept in the store: that it
     /// holds, or that it is refuted.
     fn judged(&self, at: usize, outcome: Outcome) {
+        self.judged_by(at, outcome, made_by_another());
+    }
+
+    /// [`Self::judged`], the judgment made by `tool`.
+    fn judged_by(&self, at: usize, outcome: Outcome, tool: Tool) {
         let (name, key) = self.obligation(at);
         let detail = (outcome == Outcome::Refuted)
             .then(|| "a step of on ends in a state that violates it".to_string());
@@ -167,11 +185,7 @@ impl Scratch {
             obligation: &name,
             key: &key,
             discharger: "apalache",
-            tool: Tool {
-                name: "apalache".to_string(),
-                version: "0.47.2".to_string(),
-                sha256: "d".repeat(64),
-            },
+            tool,
             outcome,
             detail,
             counts: BTreeMap::new(),
@@ -213,6 +227,26 @@ impl Scratch {
         ];
         args.extend_from_slice(extra);
         codegen(self.dir.path(), &[], &args)
+    }
+
+    /// `formal recompute` of the lamp's records, the judgment drawn from
+    /// `seed`.
+    fn recompute(&self, seed: &str, extra: &[&str]) -> Ran {
+        let home = self.path("no-tools");
+        std::fs::create_dir_all(&home).expect("a home");
+        let mut args = vec![
+            "formal",
+            "recompute",
+            shown(&self.lamp),
+            "--seed",
+            seed,
+            "--store",
+            shown(&self.store),
+            "--executors",
+            shown(&self.executors),
+        ];
+        args.extend_from_slice(extra);
+        codegen(self.dir.path(), &[("HOME", &home)], &args)
     }
 
     fn judge(&self, list: &Path) -> Ran {
@@ -463,4 +497,131 @@ fn the_lamps_obligations_are_discharged_and_judged_by_their_records() {
     assert_eq!(ran.status, Some(0), "{:?}", ran.records);
     let ran = scratch.judge(&list);
     assert_eq!(ran.status, Some(0), "{:?}", ran.records);
+}
+
+/// Turns red if a sample of no record runs a discharger or looks for a tool,
+/// or if a record outside the sample is reported.
+#[test]
+fn a_recomputation_that_draws_no_record_runs_nothing() {
+    let scratch = Scratch::new();
+    scratch.judged(0, Outcome::Holds);
+    scratch.judged(1, Outcome::Refuted);
+    let drawn =
+        (0..2).any(|at| attestation::sampled(b"judgment-3", &scratch.obligation(at).1, u32::MAX));
+    assert!(!drawn, "the seed draws neither record at one in u32::MAX");
+    let ran = scratch.recompute(
+        "judgment-3",
+        &["--rate", "4294967295", "--judged-tool", ANOTHER_TOOL],
+    );
+    assert_eq!(ran.status, Some(0), "{:?}", ran.records);
+    assert!(ran.records.is_empty(), "{:?}", ran.records);
+    assert_eq!(ran.stdout, "", "no record is recomputed");
+}
+
+/// Turns red if a record of a tool no judgment judged before is left out of
+/// the sample, if the records come back in another order than the
+/// manifest's or differently for one seed twice, if a record this build's
+/// tool did not make is read as recomputed, or if a recomputation with no
+/// verdict ends in anything but "could not run".
+#[test]
+fn every_record_of_a_tool_not_judged_is_recomputed_in_the_manifest_order() {
+    let scratch = Scratch::new();
+    scratch.judged(0, Outcome::Holds);
+    scratch.judged(1, Outcome::Refuted);
+    let ran = scratch.recompute("judgment-4", &["--rate", "4294967295"]);
+    assert_eq!(ran.status, Some(15), "{:?}", ran.records);
+    assert_eq!(codes(&ran), ["formal/tool-unavailable"]);
+    let lines: Vec<Value> = ran
+        .stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a recomputation is JSON"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{}", ran.stdout);
+    for (at, (line, recorded)) in lines.iter().zip(["holds", "refuted"]).enumerate() {
+        let (name, key) = scratch.obligation(at);
+        assert_eq!(line["obligation"], name.as_str());
+        assert_eq!(line["key"], key.as_str());
+        assert_eq!(line["executor"], EXECUTOR);
+        assert_eq!(line["sequence"], at as u64);
+        assert_eq!(line["recorded"], recorded);
+        assert_eq!(line["recomputed"], Value::Null);
+        assert_eq!(line["agrees"], false);
+        let why = line["why"].as_str().expect("why no verdict");
+        assert!(why.contains(ANOTHER_TOOL), "{why}");
+    }
+    let again = scratch.recompute("judgment-4", &["--rate", "4294967295"]);
+    assert_eq!(again.stdout, ran.stdout, "one seed recomputes alike");
+}
+
+/// The lamp's obligations discharged by the pinned Apalache, one record then
+/// replaced by a signed judgment of the other verdict: a recomputation of
+/// every record agrees with each the discharger wrote and voids the one
+/// replaced, by name. Turns red if a disagreement is not voided, or an
+/// agreement is.
+#[test]
+#[ignore = "needs the pinned Java and Apalache: sce-codegen formal install"]
+fn a_recomputation_voids_the_record_whose_verdict_it_does_not_reach() {
+    let scratch = Scratch::new();
+    let ran = codegen(
+        scratch.dir.path(),
+        &[],
+        &[
+            "formal",
+            "discharge",
+            shown(&scratch.lamp),
+            "--executor",
+            EXECUTOR,
+            "--store",
+            shown(&scratch.store),
+            "--signing-key",
+            shown(&scratch.key),
+        ],
+    );
+    assert_eq!(ran.status, Some(0), "{:?}", ran.records);
+    let judgments: Vec<Judgment> = ran
+        .stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a judgment"))
+        .collect();
+    assert_eq!(judgments.len(), scratch.count(), "{}", ran.stdout);
+    let flipped = match judgments[0].verdict {
+        attestation::Verdict::Holds => Outcome::Refuted,
+        attestation::Verdict::Refuted => Outcome::Holds,
+    };
+    let tool = judgments[0].tool.clone();
+    let pinned = tool.sha256.clone();
+    scratch.judged_by(0, flipped, tool);
+    let ran = codegen(
+        scratch.dir.path(),
+        &[],
+        &[
+            "formal",
+            "recompute",
+            shown(&scratch.lamp),
+            "--seed",
+            "judgment-5",
+            "--rate",
+            "1",
+            "--judged-tool",
+            &pinned,
+            "--store",
+            shown(&scratch.store),
+            "--executors",
+            shown(&scratch.executors),
+        ],
+    );
+    assert_eq!(ran.status, Some(1), "{:?}", ran.records);
+    assert_eq!(codes(&ran), ["formal/discharge-unattested"]);
+    let (voided, _) = scratch.obligation(0);
+    let message = ran.records[0]["message"].as_str().expect("a message");
+    assert!(message.contains(&voided), "{message}");
+    let lines: Vec<Value> = ran
+        .stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a recomputation is JSON"))
+        .collect();
+    assert_eq!(lines.len(), scratch.count(), "{}", ran.stdout);
+    for (at, line) in lines.iter().enumerate() {
+        assert_eq!(line["agrees"], at != 0, "{line}");
+    }
 }

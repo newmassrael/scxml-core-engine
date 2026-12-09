@@ -171,6 +171,8 @@ pub mod progress;
 pub mod proofs;
 pub mod properties;
 pub mod quantities;
+#[cfg(feature = "cli")]
+pub mod recompute;
 pub mod replay;
 pub mod requires;
 pub mod schedules;

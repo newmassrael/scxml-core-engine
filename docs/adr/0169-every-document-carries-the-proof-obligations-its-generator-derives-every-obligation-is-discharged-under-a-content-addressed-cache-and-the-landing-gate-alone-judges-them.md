@@ -1264,6 +1264,18 @@ either:
    `a_judgment_is_written_once_for_one_run_and_read_back_as_written`,
    `apalaches_answer_is_the_outcome_of_the_run`, `the_list_written_holds_what_fails_of_the_kinds_introduced` and
    `an_inductive_obligation_is_discharged_at_every_constant_its_modules_declare`.
+5. **The recomputation.** `sce-codegen formal recompute <document>... --seed <s>` reads the attested records of the
+   documents' inductive obligations, in the order of the obligation manifest, and discharges again every one made by
+   a tool whose digest no `--judged-tool` names and one in `--rate` (32, settlement 4) of the others, each drawn by
+   the seed and the record's key (`attestation::to_recompute`). Its verdict is held to the record's: one that
+   disagrees voids the record, `formal/discharge-unattested` naming each; a record the pinned Apalache did not make,
+   or a run with no verdict, is `formal/tool-unavailable`. The draw and the comparison are a function of the records,
+   the seed and what each run concludes (`sce-build/src/formal/recompute.rs`), tested by its unit tests and by
+   `a_recomputation_that_draws_no_record_runs_nothing`,
+   `every_record_of_a_tool_not_judged_is_recomputed_in_the_manifest_order` and, with the pinned tools,
+   `a_recomputation_voids_the_record_whose_verdict_it_does_not_reach`. The revocation a disagreement writes beyond
+   the record (the executor's records since its last agreeing sample, and its key) stays the integrator's, which
+   holds the keys and the executors file.
 
 ## Amended 2026-12-09: R4, what holds it, and what a reading of the tree finds
 

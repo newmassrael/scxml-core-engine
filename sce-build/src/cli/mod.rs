@@ -18817,6 +18817,52 @@ enum FormalCommand {
         #[command(flatten)]
         reading: ReadingArgs,
     },
+    /// Recompute the sample of the attested records of the documents'
+    /// inductive obligations a judgment drawn from `--seed` reads
+    /// (docs/adr/0169, D6, and its settlement 4): every record made by a
+    /// tool whose digest no `--judged-tool` names, and one in `--rate` of
+    /// the others, each drawn by the seed and the record's key, is discharged
+    /// again by the pinned Apalache and its verdict held to the one the record
+    /// states. The same records and seed recompute the same records, in the
+    /// order of the obligation manifest. A person reads one line per record
+    /// recomputed; under `--error-format=json` each is one line of JSON on
+    /// stdout. A recomputation that disagrees voids its record,
+    /// `formal/discharge-unattested` naming each (exit 1); no Apalache or no
+    /// Java, where a record is drawn, is `formal/tool-unavailable` (exit 15),
+    /// and so is a run that reaches no verdict, once every other is compared.
+    Recompute {
+        /// The documents, each by its path.
+        #[arg(required = true)]
+        documents: Vec<PathBuf>,
+        /// The judgment's seed, whose bytes draw the sample.
+        #[arg(long)]
+        seed: String,
+        /// One record in this many is recomputed, of a tool judged before.
+        #[arg(long, default_value_t = crate::formal::attestation::SAMPLE_RATE)]
+        rate: u32,
+        /// The sha256 of a tool a judgment has judged before, one flag per
+        /// tool: every record of any other is recomputed.
+        #[arg(long)]
+        judged_tool: Vec<String>,
+        /// The discharge cache whose integrator's namespace is read (the
+        /// directory `SCE_DISCHARGE_CACHE` names, or
+        /// `~/.cache/sce-formal/discharge`, where none is given).
+        #[arg(long)]
+        store: Option<PathBuf>,
+        /// The keys of the integrator's executors and what is revoked
+        /// (`schemas/sce-formal-executors.v1.schema.json`).
+        #[arg(long, default_value = "docs/formal/executors.json")]
+        executors: PathBuf,
+        /// The memory each run is given, megabytes or `auto` (what this
+        /// process may use): Apalache's heap and its solver's, one run at a
+        /// time.
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
+        memory: crate::formal::tlc::Memory,
+        #[command(flatten)]
+        limits: ObligationLimitsArgs,
+        #[command(flatten)]
+        reading: ReadingArgs,
+    },
     /// Print the tools the judges run, as `sce-build/src/formal/toolchain.json`
     /// pins them (`schemas/sce-formal-toolchain.v1.schema.json`).
     Toolchain,
@@ -19846,6 +19892,156 @@ fn cmd_formal(judge: FormalCommand) {
                     tool: "Apalache".to_string(),
                     detail: format!(
                         "{} obligation(s) reached no verdict and keep no record: {}",
+                        unjudged.len(),
+                        unjudged.join("; ")
+                    ),
+                });
+            }
+        }
+        FormalCommand::Recompute {
+            documents,
+            seed,
+            rate,
+            judged_tool,
+            store,
+            executors,
+            memory,
+            limits,
+            reading,
+        } => {
+            use crate::formal::recompute::{self, Again, Recomputed};
+            use crate::formal::{apalache, attestation, discharge, discharger};
+            let (manifest, written) = derived_written(&documents, &limits, &reading);
+            let chosen =
+                discharger::chosen(&manifest, &written, &[]).unwrap_or_else(|err| leave(err));
+            let store = match store {
+                Some(root) => discharge::Store::at(root),
+                None => discharge::Store::local().unwrap_or_else(|err| leave(err)),
+            };
+            let trust = attestation::read_executors(&executors).unwrap_or_else(|err| leave(err));
+            // The records read, in the order of the obligation manifest: the
+            // attested judgment under the key of each obligation a discharger
+            // here runs. One void, absent or refused is the judge's to report,
+            // and no recomputation's.
+            let read: Vec<attestation::Judgment> = manifest
+                .obligations
+                .iter()
+                .filter(|obligation| {
+                    chosen
+                        .iter()
+                        .any(|one| one.obligation.key == obligation.key)
+                })
+                .filter_map(
+                    |obligation| match attestation::find(&store, &obligation.key, &trust) {
+                        Ok(Some(attestation::Found::Admitted(judgment))) => Some(judgment),
+                        Ok(Some(attestation::Found::Void(_)) | None) | Err(_) => None,
+                    },
+                )
+                .collect();
+            let judged: BTreeSet<&str> = judged_tool.iter().map(String::as_str).collect();
+            let made_by = discharger::apalache_tool();
+            // The pinned tools, admitted for the first record drawn: a sample
+            // of none runs nothing and needs none.
+            let mut tools: Option<(PathBuf, PathBuf)> = None;
+            let recomputed =
+                recompute::recompute(&read, &judged, seed.as_bytes(), rate, |judgment| {
+                    let one = chosen
+                        .iter()
+                        .find(|one| one.obligation.key == judgment.key)
+                        .expect("every record read is of an obligation chosen");
+                    if judgment.discharger != discharger::DISCHARGER
+                        || judgment.tool.sha256 != made_by.sha256
+                    {
+                        return Ok(Again::NoVerdict(format!(
+                            "made by {} {} ({}), and this build runs {} {} ({})",
+                            judgment.tool.name,
+                            judgment.tool.version,
+                            judgment.tool.sha256,
+                            made_by.name,
+                            made_by.version,
+                            made_by.sha256
+                        )));
+                    }
+                    let (tool, java_home) = match tools.take() {
+                        Some(admitted) => admitted,
+                        None => {
+                            let pins = toolchain::pinned();
+                            (
+                                toolchain::admitted_apalache(&pins.apalache)?,
+                                toolchain::admitted_java(&pins.java)?,
+                            )
+                        }
+                    };
+                    let with = discharger::Discharging {
+                        tools: apalache::Tools {
+                            tool: &tool,
+                            java_home: &java_home,
+                        },
+                        memory,
+                        outside: &limits.outside,
+                    };
+                    let ended = discharger::discharge(one, with);
+                    tools = Some((tool, java_home));
+                    let ended = ended?;
+                    Ok(match ended.outcome.verdict() {
+                        Some(verdict) => Again::Verdict(verdict),
+                        None => Again::NoVerdict(ended.why.unwrap_or_default()),
+                    })
+                })
+                .unwrap_or_else(|err| leave(err));
+            let mut unjudged = Vec::new();
+            for one in &recomputed {
+                let name = &one.judgment.obligation;
+                let recorded = recompute::shown(one.judgment.verdict);
+                let (again, why) = match &one.recomputed {
+                    Recomputed::Agrees => (Some(recorded), None),
+                    Recomputed::Disagrees { again, .. } => (Some(recompute::shown(*again)), None),
+                    Recomputed::NoVerdict(why) => {
+                        unjudged.push(format!("{name}: {why}"));
+                        (None, Some(why.as_str()))
+                    }
+                };
+                match current_error_format() {
+                    ErrorFormat::Human => out_line(&match &one.recomputed {
+                        Recomputed::Agrees => format!("{name}: recorded {recorded}, agrees"),
+                        Recomputed::Disagrees { again, .. } => format!(
+                            "{name}: recorded {recorded}, recomputed {}: void",
+                            recompute::shown(*again)
+                        ),
+                        Recomputed::NoVerdict(why) => {
+                            format!("{name}: recorded {recorded}, no verdict again: {why}")
+                        }
+                    }),
+                    ErrorFormat::Json => out_line(
+                        &serde_json::json!({
+                            "obligation": name,
+                            "key": one.judgment.key,
+                            "executor": one.judgment.executor,
+                            "sequence": one.judgment.sequence,
+                            "recorded": recorded,
+                            "recomputed": again,
+                            "agrees": one.recomputed == Recomputed::Agrees,
+                            "why": why,
+                        })
+                        .to_string(),
+                    ),
+                }
+            }
+            if matches!(current_error_format(), ErrorFormat::Human) {
+                out_line(&format!(
+                    "{} of {} record(s) recomputed, drawn by the seed one in {rate}",
+                    recomputed.len(),
+                    read.len()
+                ));
+            }
+            if let Some(err) = recompute::voided(&recomputed) {
+                leave(err);
+            }
+            if !unjudged.is_empty() {
+                leave(FormalError::ToolUnavailable {
+                    tool: "Apalache".to_string(),
+                    detail: format!(
+                        "{} recomputation(s) reached no verdict: {}",
                         unjudged.len(),
                         unjudged.join("; ")
                     ),

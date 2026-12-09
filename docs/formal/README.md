@@ -999,6 +999,14 @@ discharge <document>... --executor <keyid> --store <cache> --signing-key <seed f
 pinned Apalache on each inductive obligation (`--obligation <name>` chooses some) at the constants its key reads and
 keeps the judgment of each that reaches a verdict, signed, under the obligation's key; under `--error-format=json` each
 judgment is a line on stdout. Which host runs it, with which key, recomputing one record in 32, is the integrator's.
+The recomputation is `sce-codegen formal recompute <document>... --seed <the judgment's seed> --store <cache>
+--executors executors.json` (D6 and its settlement 4): of the attested records of the documents' inductive obligations,
+every one made by a tool whose digest no `--judged-tool` names and one in `--rate` (32) of the others, each drawn by the
+seed and the record's key, is discharged again by the pinned Apalache, and its verdict held to the record's. The same
+records and seed recompute the same records, in the order of the obligation manifest, one line each (one line of JSON
+under `--error-format=json`). A recomputation that reaches another verdict voids its record, `formal/discharge-unattested`
+naming each; a record this build's Apalache did not make, or a run with no verdict, is `formal/tool-unavailable`. What
+a disagreement revokes beyond the record, the executor's other records and its key, is the integrator's to write.
 
 What a call of each algorithm and a macrostep of each statechart costs at most is listed by `sce-codegen formal costs
 <document>...` (docs/adr/0169, D2 item 5), at the build's limits and the variant `--features` selects, read as
