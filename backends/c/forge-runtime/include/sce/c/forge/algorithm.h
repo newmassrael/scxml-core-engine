@@ -38,6 +38,10 @@
 #include "sce/c/forge/bytes.h"
 #include "sce/text.h" /* sce_forge_bytes_view_t, which a byte string's bound is held on */
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Why a `may-fail` algorithm has no value to return. */
 typedef enum {
     /* An integer result outside its declared width. */
@@ -888,5 +892,9 @@ static inline int64_t sce_forge_real_round(double x) {
     }
     return t;
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SCE_C_FORGE_ALGORITHM_H */
