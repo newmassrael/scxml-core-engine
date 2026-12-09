@@ -7,8 +7,9 @@
 #
 # The parser judges the buffers against the signature and the statements that
 # read them, for every backend alike; the generator holds the output in the
-# caller's destination on Rust and C11 and every working list in the body's own
-# storage, and walks a buffer as it walks a list parameter. The judges are
+# caller's destination on Rust and C11, every working list in the body's own
+# storage on Rust and in the destination's `work` on C11, and walks a buffer as
+# it walks a list parameter. The judges are
 # `every_standard_algorithm_generates_on_every_algorithm_backend` (every standard
 # algorithm, `sce:std/mesh/causal_cut` among them, on every backend the matrix
 # names), `an_algorithm_builds_working_lists_beside_its_output` (three buffers of
@@ -31,7 +32,8 @@
 #   the item of a loop over a buffer is typed as a byte;
 #   Kotlin walks a list buffer of numbers as if it were iterable;
 #   a Rust working list is given another bound than its own;
-#   a C11 working list is given another bound than its own.
+#   a C11 working list is given another bound than its own;
+#   a C11 working list is held in the frame of the function.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -118,8 +120,16 @@ PY
 # The working list's array is its bound.
 mutation_case "a C11 working list is given another bound than its own" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     "{t} items[{cap}];",
-     "{t} items[64];")
+     "{elem} items[{cap}];",
+     "{elem} items[64];")
+PY
+
+# A working list named as a local of the body, the frame's, is declared
+# nowhere the body reads it from (docs/adr/0082, section 2).
+mutation_case "a C11 working list is held in the frame of the function" <<'PY'
+edit("sce-build/src/forge/generator.rs",
+     "            format!(\"{output}.{C11_WORK}.{}\", l.local_id(name))\n",
+     "            l.local_id(name)\n")
 PY
 
 # A body that declares no buffer returns its list whole: the parameter goes

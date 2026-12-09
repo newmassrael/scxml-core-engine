@@ -4,6 +4,8 @@
   rule of 2026-10-26 and 2026-10-27: the most long-term correct structure, textbook in its foundations, cost
   ignored, and accepted the draft the same day.
 - Date: 2026-11-03
+- Amended (2026-12-09): §7, a C11 algorithm's working lists (SCE_FORGE.md §4.12, v2) are held in the destination its
+  caller holds, as a member `work` beside the output, and no longer in the function's frame.
 - Amends:
   - SCE_FORGE.md §4.12, whose byte-buffer-build and bounded-list tables give C11 a "by-value
     `<symbol>_result_t`" and Rust a `Result<SceOwnedList<T, N>, _>` return.
@@ -174,6 +176,22 @@ changes each backend says how (ADR 0078):
 - C11: `T_result_t r = F(a, b); if (!r.ok) …` becomes `F_list_t out; if (!F(a, b, &out[, &failure])) …`, with
   `out` placed in storage the host owns.
 - Rust: `let list = f(a, b)?;` becomes `f(a, b, &mut list)?;`, with `list` a `SceOwnedList<T, N>` the host keeps.
+
+### 7. A working list is held in the destination beside the output
+
+*Amended 2026-12-09.* SCE_FORGE.md §4.12 (v2) let a body build working lists beside the output, and C11 declared each
+as a struct of the function's frame: the stable cut of a causal route (`sce:std/mesh/causal_cut`) held 32 KiB of
+member bits and about 4 KiB of four more lists there, a frame of the size this ADR exists to keep off the stack. A
+working list is now a member of the destination's `work`, an anonymous struct of one `struct { T items[N]; size_t
+len; }` per working list in the order the body declares them, which `<symbol>_list_t`, `_bytes_t` and `_text_t` carry
+after `len` where the body holds any; the body reads and appends to `(*out).work.<name>` as it does to `(*out)`. Every
+caller already holds the destination, so the storage reaches the machine's `scratch` (`scratch.call.into_<symbol>`),
+an adapter's `r`, the conformance harness and a host with no change of signature or call, and the function's frame
+holds no list. A body that builds a buffer returns one (§4.12), so every C11 body with a working list has a
+destination to hold it in. Held by `a_c11_working_list_is_held_in_the_destination_and_not_in_the_frame`
+(`sce-build/tests/an_algorithm_builds_working_lists_beside_its_output.rs`). A separate struct of working storage
+handed by its own pointer, as the maps of docs/adr/0108 are, was not taken: it would add a parameter to every call
+for storage that only ever accompanies a destination.
 
 ## Order of work
 
