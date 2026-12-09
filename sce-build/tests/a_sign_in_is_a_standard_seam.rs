@@ -412,7 +412,7 @@ fn the_c11_harness_of_a_body_is_written() {
     .unwrap_or_else(|e| panic!("{}", e.error))
     .expect("the document is a seam");
     holds(
-        &harness,
+        &harness.text,
         &[
             "sce_seam_proof_operation_begin",
             "sce_seam_proof_operation_finish",
