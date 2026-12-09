@@ -75,6 +75,7 @@ use std::path::{Path, PathBuf};
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{Expr, ExprKind};
 use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel};
+use crate::formal::behaviour;
 use crate::formal::document_flat::{DELAYED_CAPACITY, NO_OVERFLOW, QUEUE_CAPACITY};
 use crate::formal::document_model::{
     self, is_tla_identifier, tla_string, Scope, Sent, Tla, Ty, Typed, CUT_TO_TLC, PARTS, SEND_TAG,
@@ -84,6 +85,8 @@ use crate::formal::FormalError;
 use crate::mesh::deploy::{
     parse_deploy, DeliveryMode, OrderingRequirement, ReceiptMode, SessionKeySource, SessionsConfig,
 };
+use crate::model::SCXMLModel;
+use crate::run_trace::Fired;
 
 use super::refinement::ModuleFacts;
 use super::{
@@ -523,6 +526,45 @@ impl Link {
     }
 }
 
+/// A step of a run of the product, placed in the documents it is of
+/// (docs/adr/0214, the amendment of 2026-12-09).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// The action of the product that took the step, as TLC names it.
+    pub action: String,
+    /// The member the step is of, by its name in the deployment.
+    pub member: String,
+    /// The member's document, the one the step is placed in.
+    pub document: PathBuf,
+    /// The lines of `document` the step is placed at, in the order taken: the
+    /// `<transition>` of each row a step of the member took, or the
+    /// `<sce:import>` of the link a step of a link posted by. Empty for a step
+    /// of no line of it: an arrival from the environment, off a wire or off a
+    /// journal, and a step of the interpreter that took no written transition.
+    pub lines: Vec<u32>,
+    /// What the step did, in words.
+    pub what: String,
+}
+
+/// `placed`, a run of the product placed step by step ([`Product::placed`]),
+/// as a verdict says it: each step numbered from 1, with the document and
+/// the lines it is placed at.
+pub fn in_documents(placed: &[Placed]) -> String {
+    let mut text = String::from("the run in the documents:");
+    for (at, step) in placed.iter().enumerate() {
+        text.push_str(&format!("\n  {}. `{}`: {}", at + 1, step.member, step.what));
+        if !step.lines.is_empty() {
+            let lines: Vec<String> = step.lines.iter().map(ToString::to_string).collect();
+            text.push_str(&format!(
+                " ({}:{})",
+                step.document.display(),
+                lines.join(",")
+            ));
+        }
+    }
+    text
+}
+
 /// Whether `sent` is a fact said into the session's journal (`<send
 /// type="sce:journal">`): the one output with no target that goes by the
 /// journal (docs/adr/0214, D5).
@@ -547,6 +589,14 @@ pub struct WrittenMember {
     pub name: String,
     pub written: PropertiesModule,
     pub outside: Vec<String>,
+    /// The member's document, the machine a run of the product is placed in
+    /// ([`Product::placed`]).
+    pub document: PathBuf,
+    /// The line of the member's document each row of its transitions is
+    /// written on, the row numbered `r` from 1 at `r - 1`, as the model
+    /// numbers them ([`PropertiesModule::rows`]); none for an initial or a
+    /// default transition, which no `<transition>` writes.
+    pub lines: Vec<Option<u32>>,
 }
 
 /// The product of a deployment's machines as TLA+ (docs/adr/0214, D6), and
@@ -684,6 +734,172 @@ impl Product {
             .collect();
         format!("the machines of the product: {}", named.join(", "))
     }
+
+    /// The run TLC reported in `output` placed in the documents it is of
+    /// (docs/adr/0214, the amendment of 2026-12-09): each step after the first
+    /// state by the action of the product that took it. A step of a member is
+    /// placed at the lines of the transitions it took, the rows its
+    /// `told.fired` names; a step of a link at the line of the import that
+    /// brings it in, saying the event it posted or why it posted none; every
+    /// other step by its member alone. Why it cannot be placed where the
+    /// output holds no behaviour, or a step no action of this product took.
+    pub fn placed(&self, output: &str) -> Result<Vec<Placed>, String> {
+        let behaviour = behaviour::read(output)?;
+        let mut placed = Vec::with_capacity(behaviour.states.len());
+        for (at, state) in behaviour.states.iter().enumerate().skip(1) {
+            let place = at + 1;
+            let action = state
+                .action
+                .as_deref()
+                .ok_or_else(|| format!("state {place} is reached by no action TLC names"))?;
+            let step = self
+                .place(action, &behaviour.states[at - 1], state)
+                .map_err(|why| format!("state {place}, reached by `{action}`: {why}"))?;
+            placed.push(step);
+        }
+        Ok(placed)
+    }
+
+    /// The step from `before` to `after` that `action` took, placed.
+    fn place(
+        &self,
+        action: &str,
+        before: &behaviour::State,
+        after: &behaviour::State,
+    ) -> Result<Placed, String> {
+        if let Some((number, "")) = numbered(action, "Step") {
+            let member = self.member(number)?;
+            let told = after
+                .variables
+                .get(&format!("m{number}_told"))
+                .ok_or_else(|| format!("TLC printed no `m{number}_told`"))?;
+            let lines = fired_rows(told)?
+                .into_iter()
+                .filter_map(|row| {
+                    row.checked_sub(1)
+                        .and_then(|at| member.lines.get(at))
+                        .copied()
+                        .flatten()
+                })
+                .collect();
+            return Ok(Placed::of(
+                action,
+                member,
+                lines,
+                "a step of its interpreter".to_string(),
+            ));
+        }
+        if let Some((number, "")) = numbered(action, "Arrive") {
+            let member = self.member(number)?;
+            return Ok(Placed::of(
+                action,
+                member,
+                Vec::new(),
+                "an event from its environment".to_string(),
+            ));
+        }
+        for (prefix, between) in [("Deliver", "to"), ("Lose", "to"), ("Take", "of")] {
+            let Some((first, rest)) = numbered(action, prefix) else {
+                continue;
+            };
+            let Some((second, "")) = numbered(rest, between) else {
+                continue;
+            };
+            let (from, to) = (self.member(first)?, self.member(second)?);
+            let (at, what) = match prefix {
+                "Deliver" => (to, format!("an event off the wire from `{}`", from.name)),
+                "Lose" => (from, format!("the wire to `{}` drops an event", to.name)),
+                _ => (from, format!("an entry of the journal of `{}`", to.name)),
+            };
+            return Ok(Placed::of(action, at, Vec::new(), what));
+        }
+        for prefix in ["Open", "Hear", "Refuse", "End"] {
+            let Some((number, rest)) = numbered(action, prefix) else {
+                continue;
+            };
+            let link = number
+                .checked_sub(1)
+                .and_then(|at| self.links.get(at))
+                .ok_or_else(|| format!("the product holds no link {number}"))?;
+            let member = self.member(link.member + 1)?;
+            let moved = |variable: &str| {
+                let name = format!("k{number}_{variable}");
+                before.variables.get(&name) != after.variables.get(&name)
+            };
+            let posted = moved("posted");
+            let alias = &link.alias;
+            let what = match (prefix, rest) {
+                ("Open", "") => format!(
+                    "the host opens an instance of the link `{alias}`, posting `{}`",
+                    link.opened
+                ),
+                ("Hear", rest) => {
+                    let row = numbered(rest, "Row")
+                        .filter(|(_, left)| left.is_empty())
+                        .and_then(|(row, _)| row.checked_sub(1))
+                        .and_then(|at| link.rows.get(at))
+                        .ok_or_else(|| format!("the link `{alias}` has no row of `{action}`"))?;
+                    if !posted {
+                        format!("the link `{alias}` discards a frame of an instance it closed")
+                    } else if link.values.contains_key(row) {
+                        format!("the link `{alias}` hands on a frame as `{row}`")
+                    } else {
+                        format!(
+                            "the link `{alias}` hands on a frame as `{row}`, which no \
+                             transition takes"
+                        )
+                    }
+                }
+                ("Refuse", "") => {
+                    if moved("inst") {
+                        format!("the link `{alias}` closes an instance for a frame it refused")
+                    } else if posted {
+                        format!(
+                            "the link `{alias}` posts a refusal as `{}`",
+                            link.refused.as_deref().unwrap_or_default()
+                        )
+                    } else {
+                        format!("the link `{alias}` discards a refusal of an instance it closed")
+                    }
+                }
+                ("End", "") => match &link.closed {
+                    Some(closed) => format!(
+                        "the host closes an instance of the link `{alias}`, posting `{closed}`"
+                    ),
+                    None => format!("the host closes an instance of the link `{alias}`"),
+                },
+                _ => continue,
+            };
+            return Ok(Placed::of(
+                action,
+                member,
+                link.line.into_iter().collect(),
+                what,
+            ));
+        }
+        Err("no action of the product".to_string())
+    }
+
+    /// The member numbered `number` from 1.
+    fn member(&self, number: usize) -> Result<&WrittenMember, String> {
+        number
+            .checked_sub(1)
+            .and_then(|at| self.members.get(at))
+            .ok_or_else(|| format!("the product holds no member {number}"))
+    }
+}
+
+impl Placed {
+    /// The step `action` took of `member`, at `lines` of its document.
+    fn of(action: &str, member: &WrittenMember, lines: Vec<u32>, what: String) -> Self {
+        Placed {
+            action: action.to_string(),
+            member: member.name.clone(),
+            document: member.document.clone(),
+            lines,
+            what,
+        }
+    }
 }
 
 /// How the host opens an instance of the link numbered `number`, which names
@@ -706,6 +922,51 @@ fn opening(number: usize, listeners: usize) -> (String, &'static str) {
             "HostAccept",
         )
     }
+}
+
+/// The number `name` holds after `prefix`, and what follows it: `Deliver2to1`
+/// after `Deliver` is 2 and `to1`. None where `name` does not begin with
+/// `prefix` and a number.
+fn numbered<'n>(name: &'n str, prefix: &str) -> Option<(usize, &'n str)> {
+    let rest = name.strip_prefix(prefix)?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let number = rest.get(..digits)?.parse().ok()?;
+    Some((number, rest.get(digits..)?))
+}
+
+/// The rows a step of a member took, as TLC printed its `told`: the numbers
+/// `told.fired` holds, each a row of the member's transitions from 1.
+fn fired_rows(told: &str) -> Result<Vec<usize>, String> {
+    let behaviour::Value::Record(fields) = behaviour::value(told)? else {
+        return Err(format!("`told` is no record: {told}"));
+    };
+    let Some((_, behaviour::Value::Seq(rows))) = fields.iter().find(|(name, _)| name == "fired")
+    else {
+        return Err(format!("`told` holds no sequence `fired`: {told}"));
+    };
+    rows.iter()
+        .map(|row| match row {
+            behaviour::Value::Int(number) => usize::try_from(*number)
+                .map_err(|_| format!("`told.fired` holds {number}, which numbers no row")),
+            other => Err(format!(
+                "`told.fired` holds {other:?}, which numbers no row"
+            )),
+        })
+        .collect()
+}
+
+/// The line each row of `rows`, the transitions of `model` as the model
+/// numbers them, is written on: the line of the `<transition>` a row names,
+/// none for one no `<transition>` writes.
+fn row_lines(rows: &[Option<Fired>], model: &SCXMLModel) -> Vec<Option<u32>> {
+    rows.iter()
+        .map(|row| {
+            let fired = row.as_ref()?;
+            let state = model.states.get(fired.source.as_str())?;
+            let transition = state.transitions.get(usize::try_from(fired.index).ok()?)?;
+            transition.source_location.as_ref()?.line
+        })
+        .collect()
 }
 
 /// The constants a run gives a module that extends the value modules: each
@@ -1008,6 +1269,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         // member imports posts comes by the link, so its environment gives it
         // none; the exploration's values of it stay the module's, which the
         // link's arrivals are given.
+        let lines = row_lines(&module_written.rows, &member.documents.machine.model);
         written.push(WrittenMember {
             name: member.name.clone(),
             written: module_written,
@@ -1018,6 +1280,8 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 .into_iter()
                 .filter(|event| !linked[at].contains(event))
                 .collect(),
+            document: member.documents.machine.path.clone(),
+            lines,
         });
     }
     for link in &mut links {
@@ -3729,13 +3993,50 @@ mod tests {
         );
     }
 
-    /// The line of listen_server.scxml its link's import is written on.
+    /// The lines of listen_server.scxml a run of its product is placed at:
+    /// the import of its link, and the transitions that take the open, the
+    /// close and a note after the close.
     const LISTEN_IMPORT: u32 = 9;
+    const LISTEN_OPENED: u32 = 11;
+    const LISTEN_CLOSED: u32 = 15;
+    const LISTEN_STALE: u32 = 18;
 
     /// The fixture's server of a link its host opens, with its properties,
     /// read with the exploration `exploration`.
     fn listen(exploration: &str) -> Documents {
         deployed("listen_properties.scxml", exploration)
+    }
+
+    /// A report of TLC whose behaviour is `states`: each reached by the action
+    /// named (none for the first), with the values of the variables printed.
+    fn reported(states: &[(&str, Vec<(&str, String)>)]) -> String {
+        let mut text = String::from(
+            "Error: Invariant Guarantee1 is violated.\nError: The behavior up to this point is:\n",
+        );
+        for (at, (action, variables)) in states.iter().enumerate() {
+            let header = if at == 0 {
+                "<Initial predicate>".to_string()
+            } else {
+                format!(
+                    "<{action} line 1, col 1 to line 2, col 2 of module listen_propertiesProduct>"
+                )
+            };
+            text.push_str(&format!("State {}: {header}\n", at + 1));
+            for (name, value) in variables {
+                text.push_str(&format!("/\\ {name} = {value}\n"));
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    /// `told` as TLC prints it for a step that took the rows `fired`.
+    fn told(fired: &[usize]) -> String {
+        let rows: Vec<String> = fired.iter().map(ToString::to_string).collect();
+        format!(
+            "[called |-> <<>>, entered |-> <<>>, exited |-> <<>>, fired |-> <<{}>>]",
+            rows.join(", ")
+        )
     }
 
     /// docs/adr/0214, the amendment of 2026-12-09: a link a member imports
@@ -3794,6 +4095,7 @@ mod tests {
             "{:?}",
             product.members[0].outside
         );
+        assert!(product.members[0].document.ends_with("listen_server.scxml"));
         let text = &product.text;
         for expected in [
             "CONSTANTS DiscardStale, RefusalKeepsOpen\n",
@@ -4002,5 +4304,218 @@ mod tests {
         .expect("every constant of the model is given");
         assert_eq!(given.variables.first().map(String::as_str), Some("k1_inst"));
         assert_eq!(given.variables.last().map(String::as_str), Some("k1_heard"));
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: a run of a product is placed
+    /// in its documents step by step: a step of the member at the lines of the
+    /// transitions it took, a step of its link at the line of the link's
+    /// import, saying what it posted, and a frame of a closed instance as
+    /// discarded. Turns red if a step is placed at another line, a row is read
+    /// as another, a post is said to be a discard, or a step no action of the
+    /// product took is placed.
+    #[test]
+    fn a_run_of_the_product_is_placed_at_the_lines_of_its_transitions_and_import() {
+        let text = std::fs::read_to_string(fixture("listen_server.scxml")).expect("the fixture");
+        let written: Vec<&str> = text.lines().collect();
+        for (line, holds) in [
+            (LISTEN_IMPORT, r#"kind="link""#),
+            (LISTEN_OPENED, r#"event="peer.opened""#),
+            (LISTEN_CLOSED, r#"event="peer.closed""#),
+            (LISTEN_STALE, r#"target="stale""#),
+        ] {
+            let at = written[line as usize - 1];
+            assert!(at.contains(holds), "line {line}: {at}");
+        }
+        let product = write(&listen("listen_exploration.scxml")).expect("a product");
+        let rows = &product.members[0].written.rows;
+        let row = |source: &str, index: u32| -> usize {
+            let fired = Fired {
+                source: source.to_string(),
+                index,
+            };
+            rows.iter()
+                .position(|row| row.as_ref() == Some(&fired))
+                .map(|at| at + 1)
+                .expect("a row of the transition")
+        };
+        let (opened, closed, stale) = (row("idle", 0), row("open", 1), row("ended", 0));
+        let none = "<<<<>>>>";
+        let open = r#"<<<<[kind |-> "opened", reason |-> "none", unsent |-> 0]>>>>"#;
+        let ended = r#"<<<<[kind |-> "opened", reason |-> "none", unsent |-> 0], [kind |-> "closed", reason |-> "peer", unsent |-> 0]>>>>"#;
+        let stale_post = r#"<<<<[kind |-> "opened", reason |-> "none", unsent |-> 0], [kind |-> "closed", reason |-> "peer", unsent |-> 0], [kind |-> "row", reason |-> "none", unsent |-> 0]>>>>"#;
+        let state = |fired: &[usize], posted: &str| {
+            vec![("m1_told", told(fired)), ("k1_posted", posted.to_string())]
+        };
+        let output = reported(&[
+            ("", state(&[], none)),
+            ("Step1", state(&[], none)),
+            ("Open1", state(&[], open)),
+            ("Step1", state(&[opened], open)),
+            ("End1", state(&[], ended)),
+            ("Step1", state(&[closed], ended)),
+            ("Hear1Row1", state(&[], stale_post)),
+            ("Step1", state(&[stale], stale_post)),
+            ("Hear1Row1", state(&[], stale_post)),
+        ]);
+        let placed = product.placed(&output).expect("the run is placed");
+        let said: Vec<(&str, &[u32], &str)> = placed
+            .iter()
+            .map(|step| {
+                (
+                    step.action.as_str(),
+                    step.lines.as_slice(),
+                    step.what.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("Step1", &[][..], "a step of its interpreter"),
+                (
+                    "Open1",
+                    &[LISTEN_IMPORT][..],
+                    "the host opens an instance of the link `peer`, posting `peer.opened`"
+                ),
+                ("Step1", &[LISTEN_OPENED][..], "a step of its interpreter"),
+                (
+                    "End1",
+                    &[LISTEN_IMPORT][..],
+                    "the host closes an instance of the link `peer`, posting `peer.closed`"
+                ),
+                ("Step1", &[LISTEN_CLOSED][..], "a step of its interpreter"),
+                (
+                    "Hear1Row1",
+                    &[LISTEN_IMPORT][..],
+                    "the link `peer` hands on a frame as `peer.note`"
+                ),
+                ("Step1", &[LISTEN_STALE][..], "a step of its interpreter"),
+                (
+                    "Hear1Row1",
+                    &[LISTEN_IMPORT][..],
+                    "the link `peer` discards a frame of an instance it closed"
+                ),
+            ]
+        );
+        assert!(placed
+            .iter()
+            .all(|step| step.member == "server" && step.document.ends_with("listen_server.scxml")));
+        let words = in_documents(&placed);
+        assert!(
+            words.starts_with(
+                "the run in the documents:\n  1. `server`: a step of its interpreter\n"
+            ),
+            "{words}"
+        );
+        assert!(
+            words.contains(&format!(
+                "\n  3. `server`: a step of its interpreter ({}:{LISTEN_OPENED})",
+                product.members[0].document.display()
+            )),
+            "{words}"
+        );
+
+        // A row of the link no transition takes is said so, and a step no
+        // action of the product took is not placed.
+        let ping = reported(&[
+            ("", state(&[], open)),
+            ("Hear1Row2", state(&[], stale_post)),
+        ]);
+        let placed = product.placed(&ping).expect("the run is placed");
+        assert_eq!(
+            placed[0].what,
+            "the link `peer` hands on a frame as `peer.ping`, which no transition takes"
+        );
+        for action in ["Hear1Row3", "Open2", "Step2", "Nothing1"] {
+            let unknown = reported(&[("", state(&[], none)), (action, state(&[], none))]);
+            assert!(product.placed(&unknown).is_err(), "{action} is placed");
+        }
+        assert!(product.placed("no behaviour").is_err());
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: a refusal is placed at the
+    /// import of its link, as posted, as the close it made, or as discarded.
+    /// Turns red if the three are told apart otherwise than by what the link
+    /// posted and whether its instance closed.
+    #[test]
+    fn a_refusal_is_placed_as_what_its_link_did_with_it() {
+        let mut product = write(&listen("listen_exploration.scxml")).expect("a product");
+        product.links[0].refused = Some("peer.refused".to_string());
+        let step = |posted: &str, inst: &str| {
+            vec![
+                ("k1_posted", posted.to_string()),
+                ("k1_inst", inst.to_string()),
+            ]
+        };
+        let output = reported(&[
+            ("", step("<<a>>", r#"<<"open">>"#)),
+            ("Refuse1", step("<<b>>", r#"<<"open">>"#)),
+            ("Refuse1", step("<<c>>", r#"<<"closed">>"#)),
+            ("Refuse1", step("<<c>>", r#"<<"closed">>"#)),
+        ]);
+        let what: Vec<String> = product
+            .placed(&output)
+            .expect("the run is placed")
+            .into_iter()
+            .map(|step| {
+                assert_eq!(step.lines, [LISTEN_IMPORT]);
+                step.what
+            })
+            .collect();
+        assert_eq!(
+            what,
+            [
+                "the link `peer` posts a refusal as `peer.refused`",
+                "the link `peer` closes an instance for a frame it refused",
+                "the link `peer` discards a refusal of an instance it closed",
+            ]
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: a step that is no step of a
+    /// member or of a link is placed by the member it comes to: an arrival
+    /// from the environment, a delivery off a wire, a wire's loss, an entry of
+    /// a journal. Turns red if one is placed by the other member of its pair.
+    #[test]
+    fn a_step_of_a_wire_a_journal_or_the_environment_is_placed_by_its_member() {
+        let product = write(&shelf("shelf_exploration.scxml")).expect("a product");
+        let output = reported(&[
+            ("", vec![("cut", "FALSE".to_string())]),
+            ("Arrive1", vec![("cut", "FALSE".to_string())]),
+            ("Deliver2to1", vec![("cut", "FALSE".to_string())]),
+            ("Lose2to1", vec![("cut", "FALSE".to_string())]),
+            ("Take2of1", vec![("cut", "FALSE".to_string())]),
+        ]);
+        let said: Vec<(String, String, bool)> = product
+            .placed(&output)
+            .expect("the run is placed")
+            .into_iter()
+            .map(|step| (step.member, step.what, step.lines.is_empty()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (
+                    "stock".to_string(),
+                    "an event from its environment".to_string(),
+                    true
+                ),
+                (
+                    "stock".to_string(),
+                    "an event off the wire from `tally`".to_string(),
+                    true
+                ),
+                (
+                    "tally".to_string(),
+                    "the wire to `stock` drops an event".to_string(),
+                    true
+                ),
+                (
+                    "tally".to_string(),
+                    "an entry of the journal of `stock`".to_string(),
+                    true
+                ),
+            ]
+        );
     }
 }
