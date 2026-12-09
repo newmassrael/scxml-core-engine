@@ -24,7 +24,8 @@
 //   SCE::Generated::<Name>; the C lane's names are global and prefixed.
 //
 // It is compiled as C++20: a seam's initial state is a designated initializer,
-// which C++ reads from C++20.
+// which C++ reads from C++20. The Bazel consumer smoke compiles and runs the
+// same unit (//seam:both_forge_runtimes_probe of tests/bazel_consumer/seam).
 
 #include <sce/forge/algorithm.h>
 #include <sce/forge/broadcast_log.h>
