@@ -336,11 +336,11 @@ pub fn judge(
                 discharges.push(discharge);
             }
             // An event that keeps coming is assumed of no event from outside.
-            let Some(outside) = &assumption.outside else {
+            let Some(outside_operator) = &assumption.outside else {
                 continue;
             };
             let excluded = runner.holds(
-                outside,
+                outside_operator,
                 &format!(
                     "whether `{}` of `{of}` excludes an event no member sends",
                     assumption.req

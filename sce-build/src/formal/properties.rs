@@ -1647,7 +1647,8 @@ fn write_as(
             possible.as_str(),
         ])
         .collect();
-    let counted = !properties.arrives_settled && exploration.most.is_some_and(|most| most > 0);
+    let arrivals_counted =
+        !properties.arrives_settled && exploration.most.is_some_and(|most| most > 0);
     let mut undeclared = Vec::new();
     let refined = properties.refinement.as_ref().and_then(|declared| {
         refinement::write(
@@ -1657,7 +1658,7 @@ fn write_as(
             &mut writer,
             &taken,
             &mut undeclared,
-            counted,
+            arrivals_counted,
         )
     });
     if !undeclared.is_empty() {
@@ -3435,7 +3436,7 @@ impl PropertyScope<'_> {
         else {
             return Err("cameCount() takes the name of an event, written as a string".to_string());
         };
-        event_name(event)?;
+        event_name(event, self.world.carriage)?;
         let at = counted.borrow_mut().came_at(event);
         let held = if arrival { "cameSoFar" } else { "cameBefore" };
         Ok(reads(Tla::atom(format!("{held}[{at}]")), Ty::Int))
