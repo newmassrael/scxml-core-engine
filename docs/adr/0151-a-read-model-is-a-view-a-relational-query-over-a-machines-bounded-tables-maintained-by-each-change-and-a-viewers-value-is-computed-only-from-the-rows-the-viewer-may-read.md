@@ -791,6 +791,12 @@ Step 4 (2026-12-09), the model:
     cutoff. `view_leak.scxml` is the same desk that publishes the count of its projects in a variable it declares
     out, whose `MachineNoninterference` TLC must find broken. `view_desk_properties.scxml` states both statements
     of the desk for the properties judge.
+33. **A statement of a view is an obligation of the machine** (ADR 0169 D3, its row of a view whose rows have an
+    audience). `sce-codegen formal obligations` refuses a machine that holds a view with a viewer and no
+    `<sce:noninterference view>` of it in a properties document of the set (`obligation/property-undeclared`), and lists
+    each statement it has as an obligation of the `<data>` that holds the view: the self-composed model's
+    `ViewSpec_<id> => []ViewNoninterference_<id> /\ []SelfComposedNoOverflow`, which TLC discharges. A statement of
+    the machine derives none until step 7 reads which value a machine publishes is computed from a filtered table.
 
 ## Not in scope
 

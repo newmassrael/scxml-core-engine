@@ -1411,6 +1411,32 @@ The `obligation/state-unbounded` part of order step 14 lands. What it built, and
    `sce-build/src/formal/obligations.rs`, the schema's causes held to the bound's; and
    `a_budget_over_a_macrostep_of_no_length_is_refused`, whose machine with no budget is now refused by its loop.
 
+## Amended 2026-12-09: the row of a view whose rows have an audience is derived
+
+With ADR 0151 order step 4, the row of a view whose rows have an audience no longer waits (item 4 of the amendment
+above), and item 5's code is emitted.
+
+1. **The refusal.** `sce-codegen formal obligations` refuses a statechart of the set that holds a view with a viewer
+   where no properties document of it in the set states `<sce:noninterference view>` of that view, as
+   `obligation/property-undeclared` at the `<data>` that holds the view (`2ca874dd1b4`). Step 9's test of red without
+   it is `a_view_with_an_audience_is_refused_without_its_declaration`.
+2. **The obligation.** Each such statement is an obligation of the kind `property` of the machine, of the `<data>`
+   that holds the view: named `property:<machine>:/scxml/datamodel/<id>:<Module>SelfComposed:<req>`, stated
+   `ViewSpec_<id> => []ViewNoninterference_<id> /\ []SelfComposedNoOverflow` on the machine's self-composed model
+   (ADR 0151, decided while building step 4, item 29), and discharged by TLC. It reads the source hashes of the
+   machine and of the properties document, the self-composed model, `docs/formal/View.tla` and the semantics, and is
+   keyed by those with the limits, the queues' capacities and the pinned TLC and Java archives. The properties
+   document is read by its digest because it gives the run its viewers. A machine whose self-composition is refused
+   (a delayed send, a call of a seam, a chosen value) is refused with the self-composition's reasons, since its
+   statement can be stated of no model.
+3. **The row of a filtered table waits** for a reading of which value a machine publishes is computed from a
+   filtered table, the certification of ADR 0151 D10 (its order step 7). The statement of the machine,
+   `<sce:noninterference/>`, is read and judged by the properties judge, and derives no obligation until then.
+4. **Tests.** `sce-build/tests/a_construct_requires_its_property.rs`:
+   `a_view_with_an_audience_derives_the_statement_its_properties_make`, and the row listed among the derived ones. In
+   `sce-build/src/formal/obligations.rs`: the obligation of the desk's view, its node, statement, inputs and listing,
+   and the schema refusing the inputs of a view's statement the generator does not write.
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The
