@@ -1,0 +1,114 @@
+name: Workspace Ignored Tests
+
+# The tests of the Rust workspace marked `#[ignore]`, run by name by the gate
+# workspace-ignored (scripts/gates/workspace-ignored.sh): the Zenoh binding
+# across a real router, upstream's zenohd, which the host image builds; the
+# server suite at the decision's ten thousand sessions; the measurement of
+# group commit, for its checks; and the measuring tool of the collision rule's
+# table. The sweep of rust-workspace-tests.yml skips each of them, and a skip
+# reads as a pass.
+#
+# ## Why a lane of its own
+#
+# The router is the host image's alone, the Zenoh binding is compiled under
+# features no other lane enables, and the server suite at scale takes minutes
+# the workspace lane's shards do not have. The gate runs in the host image
+# (tools/ci-images/host, docs/adr/0145).
+#
+# ## When it runs
+#
+# On a change to what the tests are about (the Zenoh binding and the session
+# pool, the store, the server suite, the collision rule's table and the
+# documents its tool renames) and once a week, for what those paths do not
+# name: the crates the tests compile beyond them.
+#
+# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# has no run of its own yet. It builds the Zenoh binding with upstream's client,
+# the server suite and sce-build's suite of the collision rule, then runs the
+# server at ten thousand sessions, so the row reads a 30.0 min median until the
+# lane has 25 runs of its own. That is above a 17.6 min median gap between
+# pushes to `main`, so `cancel-in-progress: false` keeps the run in flight, as
+# on every lane.
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'backends/rust/mesh/**'
+      - 'backends/rust/session-store/**'
+      - 'tests/server/**'
+      - 'sce-build/tests/a_forge_declaration_is_spelled_the_way_the_collision_rule_says.rs'
+      - 'sce-build/src/forge/declared_names.rs'
+      - 'tests/forge/resources/**'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/lib/ignored_tests.sh'
+      - 'scripts/gates/workspace-ignored.sh'
+      - '.github/workflows/workspace-ignored.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'backends/rust/mesh/**'
+      - 'backends/rust/session-store/**'
+      - 'tests/server/**'
+      - 'sce-build/tests/a_forge_declaration_is_spelled_the_way_the_collision_rule_says.rs'
+      - 'sce-build/src/forge/declared_names.rs'
+      - 'tests/forge/resources/**'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/lib/ignored_tests.sh'
+      - 'scripts/gates/workspace-ignored.sh'
+      - '.github/workflows/workspace-ignored.yml'
+  # Tuesday 17:53 UTC (02:53 in Korea), off the hour GitHub schedules cluster on.
+  schedule:
+    - cron: '53 17 * * 2'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  workspace-ignored:
+    name: The workspace's ignored tests, by name
+    runs-on: ubuntu-24.04
+    # No run is measured yet: about twice the stand-in above.
+    timeout-minutes: 60
+    # `packages: write` for the image a run on main builds and pushes
+    # (.github/actions/gate-image says why the permission cannot follow the
+    # event); `contents: read` is what checkout needs.
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install Rust Toolchain
+        uses: ./.github/actions/install-rust
+
+      - name: Compile through the shared compile cache
+        id: compile-cache
+        uses: ./.github/actions/compile-cache
+
+      - name: Pull the gate's image
+        uses: ./.github/actions/gate-image
+
+      - name: Workspace ignored tests gate
+        run: scripts/gate workspace-ignored
+
+      # What the compile cache answered of this job, and what it could not
+      # (.github/actions/compile-cache).
+      - name: Report what the compile cache answered
+        if: always() && steps.compile-cache.outcome == 'success'
+        run: sccache --show-stats
