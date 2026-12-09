@@ -5348,24 +5348,39 @@ fn render_rust(
         crate::forge::native_action::render(&mut model_lowered, &machine_name, Language::Rust);
     // A Rust machine that declares `<sce:action>`s is a policy over its host.
     refuse_a_test_component_host(model, native.any, "a type parameter of the Rust machine")?;
-    // `Engine<P: StatePolicy>` requires `P: 'static` (the runtime stores the
-    // policy and erases lifetimes through it), so the host `Actions` type
-    // parameter carries the same bound. A host impl is a plain owned type, so
-    // `'static` is the expected, non-restrictive shape.
-    let (policy_generics_decl, policy_generics_use) = if native.any {
-        (
-            format!("<A: {} + 'static>", native.interface_name),
-            "<A>".to_string(),
-        )
-    } else {
-        (String::new(), String::new())
-    };
     // SCE Accepted Subset §2.15: a `sce-static` document's every expression
     // lowered to Rust — its variables as the policy's fields — before the
     // payload channel is built, since the events whose payload a lowered
     // expression reads are ones that channel must carry.
     let static_lowering =
         crate::forge::static_lowering::lower_rust(&mut model_lowered, &machine_name)?;
+    // The host `Actions` type parameter is `'static`: a host impl is a plain
+    // owned type the engine keeps. A machine that holds a map over the runs
+    // its opener lends (docs/adr/0206, D3 and D4) borrows them, so its policy
+    // carries their life, first, and the compiler refuses any use of the
+    // machine past them; one whose open values bound no such map borrows
+    // nothing.
+    let open_lifetime = static_lowering
+        .fields
+        .iter()
+        .any(|field| field.open.is_some())
+        .then_some(crate::forge::static_lowering::OPEN_LIFETIME);
+    let (policy_generics_decl, policy_generics_use) = {
+        let mut decl: Vec<String> = open_lifetime.iter().map(|l| l.to_string()).collect();
+        let mut used = decl.clone();
+        if native.any {
+            decl.push(format!("A: {} + 'static", native.interface_name));
+            used.push("A".to_string());
+        }
+        let generics = |parts: Vec<String>| {
+            if parts.is_empty() {
+                String::new()
+            } else {
+                format!("<{}>", parts.join(", "))
+            }
+        };
+        (generics(decl), generics(used))
+    };
     // docs/adr/0116, D3: the person behind an instance rides an event's metadata, whose
     // text fields a `no_std` runtime does not carry; such a machine is refused by name,
     // whether its document reads the person or its deployment proves one to it, whose
@@ -5711,6 +5726,11 @@ fn render_rust(
         // docs/adr/0109, D12: the values the deployment supplies, which the
         // machine is built from; none for a machine that declares none.
         deployment => minijinja::Value::from_serialize(&static_lowering.deployment),
+        // docs/adr/0206, D1 and D3: the values the machine reads when it is
+        // opened, which it is opened with; none for a machine that declares
+        // none, which is built by its constructors as before.
+        open_values => minijinja::Value::from_serialize(&static_lowering.open),
+        open_lifetime => open_lifetime.unwrap_or_default(),
         // docs/adr/0172, D2 and D3: what the policy samples as each turn opens;
         // none for a machine with no input that reads no `_x.now_ms`.
         turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),

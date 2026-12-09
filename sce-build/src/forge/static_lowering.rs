@@ -156,6 +156,11 @@ pub struct StaticField {
     /// holds a value of the variable's size. `None` where the template assigns
     /// [`Self::init`].
     pub start: Option<String>,
+    /// For a map whose count and whose values' bound are open values, the runs
+    /// it is held over ([`StripedField`], docs/adr/0206, D4); its
+    /// [`Self::init`] then names the map the open built before any field was
+    /// written. `None` for every other variable.
+    pub open: Option<StripedField>,
 }
 
 /// What starts the maps and the sets a record variable holds
@@ -300,6 +305,80 @@ pub struct DeploymentValue {
     pub reader: String,
 }
 
+/// The values a machine reads when it is opened (`<data sce:from="open">`,
+/// docs/adr/0206, D1), each a field of it the machine reads and never writes,
+/// and none of them part of its saved state or its snapshot, as a value a
+/// deployment supplies is none (D6). They reach the machine as the record its
+/// opener gives (`<Machine>Open`, D3), which a host that holds them as JSON
+/// reads as a deployment's configuration is read: [`Self::depth`] and
+/// [`Self::path_bound`] are what [`DeploymentValues`] says of its own.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OpenValues {
+    /// The deepest container the record's JSON holds.
+    pub depth: u32,
+    /// The longest strict RFC 6901 pointer to a place the record declares.
+    pub path_bound: u32,
+    /// Each value, in declaration order.
+    pub values: Vec<OpenValue>,
+}
+
+/// One value a machine reads when it is opened ([`OpenValues`]).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OpenValue {
+    /// The `<data id>`, the field of the record that holds the value.
+    pub id: String,
+    /// The field the machine holds it in, as the backend names a variable's.
+    pub name: String,
+    /// The type it is held in: an unsigned integer of at most 32 bits (D1).
+    pub ty: String,
+    /// The reader of a value of its type, as a deployment value's is read.
+    pub reader: String,
+    /// The least value its range admits, and the most: its build maximum (D1).
+    pub least: u32,
+    pub most: u32,
+    /// Whether its type is narrower than the `uint32` a bound is, so it is
+    /// widened where a run's length or a map's count reads it.
+    pub narrow: bool,
+}
+
+/// A map variable whose count and whose values' bound are open values
+/// (`map<K, bytes[@m]>[@n]`, docs/adr/0206, D4), as a target that opens a
+/// machine over runs its opener lends holds it: its entries over a run of
+/// slots and a run of the cells of its index, the twin its host lends of the
+/// map's `Inline` storage, and its values in stripes of a third run, one
+/// stripe of the open width to each slot, each value's length kept in its
+/// slot ([`StaticField::open`]).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StripedField {
+    /// The type the map's keys are held in.
+    pub key: String,
+    /// The order its type names, where it names one, spelled as the target
+    /// spells a map's ([`StaticTarget::map_order`]); `None` for the order its
+    /// keys were first put.
+    pub order: Option<String>,
+    /// The bound of its type: its count's build maximum, held to what the
+    /// target's map numbers.
+    pub bound: u32,
+    /// The most bytes a value of its type holds: its width's build maximum,
+    /// which a restore holds a saved value to, whatever the open (D6).
+    pub width_bound: u32,
+    /// Whether its values are texts, held as their UTF-8.
+    pub text: bool,
+    /// The open value its count is, and its width, by id and by the field
+    /// the machine holds it in, with whether each is narrower than `uint32`.
+    pub count_id: String,
+    pub count: String,
+    pub count_narrow: bool,
+    pub width_id: String,
+    pub width: String,
+    pub width_narrow: bool,
+    /// The runs its opener lends, as the machine's `Lent` and `Needs` name
+    /// them: the slots', the cells' and the values'.
+    pub slots: String,
+    pub cells: String,
+    pub values: String,
+}
+
 /// The person behind an instance as a machine holds it (docs/adr/0116, D3): the record
 /// type of the schema the document reads them as (`<scxml sce:principal>`), and the
 /// target's expression that reads the person the event being processed was said for into
@@ -378,6 +457,9 @@ pub struct StaticLowering {
     /// The values the machine's deployment supplies, `None` for a machine
     /// that declares none (docs/adr/0109, D12).
     pub deployment: Option<DeploymentValues>,
+    /// The values the machine reads when it is opened, `None` for a machine
+    /// that declares none (docs/adr/0206, D1 and D3).
+    pub open: Option<OpenValues>,
     /// Events whose typed payload a lowered expression reads — the payload
     /// channel must carry them (see
     /// [`crate::forge::generator::build_kotlin_event_payload`] and its Rust
@@ -2379,6 +2461,10 @@ pub struct MapWalk<'a> {
     /// target may lend the body each entry where the map holds it; where one
     /// does not, it binds a copy of an entry it would lend.
     pub lends: bool,
+    /// How the map holds its values where they lie in stripes of an open
+    /// width (docs/adr/0206, D4): each is lent where its stripe holds it, a
+    /// text as the text it is. `None` for every other map.
+    pub striped: Option<Striped>,
 }
 
 /// Whether every statement of `block`, at any depth, is one a Rust machine
@@ -3592,6 +3678,29 @@ pub trait StaticTarget {
     /// deployment gave.
     fn reads_deployment_values(&self) -> bool {
         false
+    }
+    /// Whether the target opens a machine that declares an open value
+    /// (`<data sce:from="open">`, docs/adr/0206, D3): its machine takes the
+    /// values, and the runs the bounds that name them hold, where it is opened.
+    /// A target listed in [`crate::forge::codegen_matrix::OPEN_VALUE_BACKENDS`]
+    /// does; every other refuses such a machine by name before it reads a
+    /// variable.
+    fn opens_values(&self) -> bool {
+        false
+    }
+    /// The type a map whose values lie in stripes is held in ([`StripedField`],
+    /// docs/adr/0206, D4), its keys of `key`, its count bounded by `bound` and
+    /// walked in `order` where its type names one; `None` for a target that
+    /// holds none, which refuses the variable by name.
+    fn striped_map_type(&self, _key: &str, _bound: u32, _order: Option<&str>) -> Option<String> {
+        None
+    }
+    /// The value `value`, a byte string or a text, as a put into a map whose
+    /// values lie in stripes takes it: lent, and held to the open width by the
+    /// put itself, which writes nothing past it (docs/adr/0206, D5 item 1).
+    /// `None` for a target that holds no such map.
+    fn striped_value(&self, _value: &str) -> Option<String> {
+        None
     }
     /// The id a start of a child session is started under,
     /// `<state>.<start>.<id>` (docs/adr/0045), as an owned string expression of
@@ -8017,6 +8126,29 @@ impl StaticTarget for RustTarget {
     fn reads_deployment_values(&self) -> bool {
         true
     }
+    // The machine is opened by `<Machine>Policy::open`, which takes the values
+    // and the runs its map whose values lie in stripes is held over
+    // (docs/adr/0206, D3 and D4).
+    fn opens_values(&self) -> bool {
+        true
+    }
+    // The runtime's map whose values lie in stripes, over the runs its opener
+    // lends for the policy's life `'sce_open`, its slots and its index cells in
+    // `LentIndexed` storage, the lent twin of the `Inline` a map variable is
+    // held in (docs/adr/0206, D4).
+    fn striped_map_type(&self, key: &str, bound: u32, order: Option<&str>) -> Option<String> {
+        let order = order.map(|order| format!(", {order}")).unwrap_or_default();
+        Some(format!(
+            "::sce_rust_runtime::StripedMap<{OPEN_LIFETIME}, {key}, u8, {bound}, \
+             ::sce_rust_runtime::LentIndexed<{OPEN_LIFETIME}>{order}>"
+        ))
+    }
+    // A byte string or a text lent to the put, which reads it as the slice of
+    // its bytes or the text it is; a put past the open width answers
+    // `CapacityExceeded`, which the statement's closure returns through `?`.
+    fn striped_value(&self, value: &str) -> Option<String> {
+        Some(format!("&{value}"))
+    }
     // The start site holds the id it generates in the `String` local
     // `generated_invoke_id` (`defer_scxml_invoke_fn`), which it goes on to
     // start the child under, so the variable takes a copy, held to its bound
@@ -8989,6 +9121,13 @@ impl StaticTarget for RustTarget {
     // written draws for what it holds (rules 4 and 7, [`RUST_EMPTY_VALUE`]).
     fn map_write(&self, write: &MapWrite<'_>) -> Option<String> {
         let (map, key) = (write.map, write.key);
+        // docs/adr/0206, D4 and D5 item 1: a map whose values lie in stripes
+        // answers a put through `?`, a value past the open width written
+        // nowhere and failing the statement; no view reads one.
+        let striped = Striped::of(&write.place.ty);
+        if striped.is_some() && !write.feeds.is_empty() {
+            return None;
+        }
         let empty = |built: &str, holder: &str| {
             if write.empty {
                 format!("{built}({holder}.inner_seed())")
@@ -9044,6 +9183,13 @@ impl StaticTarget for RustTarget {
             (prelude, "sce_done".to_string())
         } else if write.path.is_empty() {
             let call = match write.op {
+                MapOp::Put { value: Some(value) } if striped.is_some() => {
+                    let put = match striped {
+                        Some(Striped::Text) => "put_text",
+                        Some(Striped::Bytes) | None => "put",
+                    };
+                    format!("{map}.{put}({key}, {value})?")
+                }
                 MapOp::Put { value: Some(value) } => {
                     format!("{map}.put({key}, {})", empty(value, map))
                 }
@@ -9511,7 +9657,11 @@ impl StaticTarget for RustTarget {
             (false, true) => format!("{walked}.{accessor}({at})"),
             (false, false) => format!("{walked}.{accessor}({at}).clone()"),
         };
-        let item_accessor = if walk.set { "key_at" } else { "value_at" };
+        let item_accessor = match (walk.set, walk.striped) {
+            (true, _) => "key_at",
+            (false, Some(Striped::Text)) => "text_at",
+            (false, Some(Striped::Bytes) | None) => "value_at",
+        };
         let mut prologue = vec![
             format!("{cursor} = {walked}.next_after({at});"),
             format!(
@@ -10996,6 +11146,28 @@ fn map_part(
                 into_unit(copy)
             })
         }
+        // docs/adr/0206, D4 and D5 item 1: a value of a map whose values lie
+        // in stripes is lent to the put, which holds it to the open width
+        // where it writes the stripe and writes nothing past it.
+        ValueType::Text { max } | ValueType::Bytes { max } if max.open.is_some() => {
+            let read = if matches!(ty, ValueType::Text { .. }) {
+                InferredType::Str
+            } else {
+                InferredType::Bytes
+            };
+            let value = lower_bounded(written, read)?;
+            let text = target.striped_value(&value.text).ok_or_else(|| {
+                GenerateError::unsupported(format!(
+                    "`{written}`: a value of `{ty}`, whose bound is an open value, has no {} \
+                     lowering ({STRIPED_LANDING})",
+                    target.name()
+                ))
+            })?;
+            Ok(Receiving {
+                text,
+                can_fail: value.can_fail,
+            })
+        }
         ValueType::Text { max } => {
             let value = lower_bounded(written, InferredType::Str)?;
             Ok(Receiving {
@@ -11420,6 +11592,7 @@ fn union_variable_field(
         starts_empty: false,
         starts_maps: None,
         parts: Vec::new(),
+        open: None,
     })
 }
 
@@ -11707,6 +11880,7 @@ fn composed_record_variable_field(
         starts_empty: false,
         starts_maps: None,
         parts,
+        open: None,
     })
 }
 
@@ -11782,7 +11956,7 @@ fn held_composed_record(
     Ok(composed.ty)
 }
 
-/// One value a deployment supplies as [`deployment_value`] lowers it, with the
+/// One value a deployment supplies as [`supplied_value`] lowers it, with the
 /// depth of its type's containers and the length of the longest pointer below
 /// it, which [`deployment_of`] folds into the configuration's.
 struct DeploymentPart {
@@ -11795,23 +11969,55 @@ struct DeploymentPart {
     functions: Vec<String>,
 }
 
-/// A value the deployment supplies (docs/adr/0109, D12) as the machine holds
-/// it: in the type a variable of its type is held in, declared with every
-/// record, enum and union it holds, and read by the reader a delivery's field
-/// of its type is read by. A target that reads no deployment value is refused
-/// by name, as is a type the walks hold no value of.
-fn deployment_value(
+/// Who gives a value the machine reads and never writes: its deployment
+/// (docs/adr/0109, D12), or whoever opens it (docs/adr/0206, D1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Supplier {
+    Deployment,
+    Open,
+}
+
+impl Supplier {
+    /// The `sce:from` the value is declared with.
+    fn attribute(self) -> &'static str {
+        match self {
+            Self::Deployment => "deployment",
+            Self::Open => "open",
+        }
+    }
+
+    /// The record that says how the machine is given it.
+    fn record(self) -> &'static str {
+        match self {
+            Self::Deployment => "docs/adr/0109, D12",
+            Self::Open => "docs/adr/0206, D3",
+        }
+    }
+}
+
+/// A value the deployment supplies (docs/adr/0109, D12), or the machine's
+/// opener gives (docs/adr/0206, D1), as the machine holds it: in the type a
+/// variable of its type is held in, declared with every record, enum and union
+/// it holds, and read by the reader a delivery's field of its type is read by.
+/// A target that reads no deployment value is refused by name, as is a type the
+/// walks hold no value of.
+fn supplied_value(
     var: &crate::model::Variable,
+    supplier: Supplier,
     model: &SCXMLModel,
     declarations: &mut TypeDeclarations<'_>,
 ) -> Result<DeploymentPart, GenerateError> {
     use crate::forge::composed_lowering as composed;
     let target = declarations.target;
     let machine = declarations.machine;
-    let what = format!("<data id=\"{}\" sce:from=\"deployment\">", var.id);
+    let what = format!(
+        "<data id=\"{}\" sce:from=\"{}\">",
+        var.id,
+        supplier.attribute()
+    );
     let refused =
-        |why: String| GenerateError::unsupported(format!("{what}: {why} (docs/adr/0109, D12)"));
-    if !target.reads_deployment_values() {
+        |why: String| GenerateError::unsupported(format!("{what}: {why} ({})", supplier.record()));
+    if supplier == Supplier::Deployment && !target.reads_deployment_values() {
         return Err(refused(format!(
             "a value a deployment supplies has no {} lowering yet; Rust, C++ and C11 read one",
             target.name()
@@ -11991,6 +12197,87 @@ fn deployment_of(parts: Vec<DeploymentPart>) -> Result<Option<DeploymentValues>,
         depth,
         path_bound,
         values: parts.into_iter().map(|part| part.value).collect(),
+    }))
+}
+
+/// One value a machine reads when it is opened as [`supplied_value`] lowers
+/// it, with the range it is held to ([`OpenValue`]).
+struct OpenPart {
+    part: DeploymentPart,
+    least: u32,
+    most: u32,
+    narrow: bool,
+}
+
+/// [`OpenPart`] of `var`, an open value (docs/adr/0206, D1): its range the one
+/// `sce:range-min` and `sce:range-max` declare, each end left out at its type's
+/// own, its type an unsigned integer of at most 32 bits, as the judge held it.
+fn open_part(
+    var: &crate::model::Variable,
+    part: DeploymentPart,
+) -> Result<OpenPart, GenerateError> {
+    use crate::forge::model::{AlgorithmValueType, SceType};
+    let what = format!("<data id=\"{}\" sce:from=\"open\">", var.id);
+    let refused = || {
+        GenerateError::unsupported_at(
+            format!(
+                "{what}: an open value is an unsigned integer of at most 32 bits, its range \
+                 within its type (docs/adr/0206, D1)"
+            ),
+            var.source_location.clone(),
+        )
+    };
+    let (most_of_type, narrow) = match var.value_type.as_ref().and_then(AlgorithmValueType::scalar)
+    {
+        Some(SceType::Uint8) => (u32::from(u8::MAX), true),
+        Some(SceType::Uint16) => (u32::from(u16::MAX), true),
+        Some(SceType::Uint32) => (u32::MAX, false),
+        _ => return Err(refused()),
+    };
+    let (least, most) = match var.open_range {
+        Some(range) => (
+            u32::try_from(range.min).map_err(|_| refused())?,
+            u32::try_from(range.max).map_err(|_| refused())?,
+        ),
+        None => (0, most_of_type),
+    };
+    Ok(OpenPart {
+        part,
+        least,
+        most,
+        narrow,
+    })
+}
+
+/// The values a machine reads when it is opened, as [`OpenValues`] states
+/// them: `None` for a machine that declares none. The depth and the longest
+/// pointer of the record they are read from as JSON are those
+/// [`deployment_of`] gives a deployment's configuration.
+fn open_of(parts: Vec<OpenPart>) -> Result<Option<OpenValues>, GenerateError> {
+    let (ranges, supplied): (Vec<_>, Vec<_>) = parts
+        .into_iter()
+        .map(|open| ((open.least, open.most, open.narrow), open.part))
+        .unzip();
+    let Some(read) = deployment_of(supplied)? else {
+        return Ok(None);
+    };
+    Ok(Some(OpenValues {
+        depth: read.depth,
+        path_bound: read.path_bound,
+        values: read
+            .values
+            .into_iter()
+            .zip(ranges)
+            .map(|(value, (least, most, narrow))| OpenValue {
+                id: value.id,
+                name: value.name,
+                ty: value.ty,
+                reader: value.reader,
+                least,
+                most,
+                narrow,
+            })
+            .collect(),
     }))
 }
 
@@ -12537,9 +12824,11 @@ pub fn lower(
     refuse_principal(model, target)?;
     // docs/adr/0206, D7: a machine with an open value is opened by a
     // constructor that takes the value and, with no heap, the storage the
-    // bounds that name it hold, which no target lowers yet: each refuses it by
+    // bounds that name it hold: a target that generates none refuses it by
     // name before it reads a variable, the Interpreter's ecmascript among them.
-    if let Some(value) = crate::forge::open_value_lanes::first_in_statechart(model) {
+    if let Some(value) = crate::forge::open_value_lanes::first_in_statechart(model)
+        .filter(|_| !target.opens_values())
+    {
         return Err(GenerateError::unsupported_at(
             format!(
                 "<data id=\"{}\" sce:from=\"open\">: {}",
@@ -12548,6 +12837,22 @@ pub fn lower(
                     "the {} lowering",
                     target.name()
                 ))
+            ),
+            value.source_location.clone(),
+        ));
+    }
+    // ... and a test component is started by the profile's runtime, which
+    // opens it with no value and lends it no run (docs/adr/0206, D1), so one
+    // that declares an open value is refused by name on every target.
+    if let Some(value) = crate::forge::open_value_lanes::first_in_statechart(model)
+        .filter(|_| model.test_component.is_some())
+    {
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "<data id=\"{}\" sce:from=\"open\">: a test component is started by the \
+                 profile's runtime, which gives it no open value and lends it no storage; \
+                 declare the value as a module parameter instead (docs/adr/0206, D1)",
+                value.id
             ),
             value.source_location.clone(),
         ));
@@ -12771,6 +13076,27 @@ pub fn lower(
     if !target.lends_maps() {
         lent_map_unlowered(&scope, lang)?;
     }
+    // docs/adr/0206, D4: a map whose values lie in stripes is held over the runs
+    // its opener lends, which no map an algorithm takes or returns is held in, so
+    // a document that holds one and calls an algorithm that takes or returns a
+    // map is refused by name, the map named.
+    if let Some(var) = scope.variables.iter().find(|var| {
+        var.value_type
+            .as_ref()
+            .is_some_and(|ty| !ty.open_values_named().is_empty())
+    }) {
+        if let Err(call) = lent_map_unlowered(&scope, lang) {
+            return Err(GenerateError::unsupported_at(
+                format!(
+                    "<data id=\"{}\">: a map whose values lie in stripes is held over the runs \
+                     its opener lends, which no map an algorithm takes or returns is held in, \
+                     and the document makes such a call: {call} ({STRIPED_LANDING})",
+                    var.id
+                ),
+                var.source_location.clone(),
+            ));
+        }
+    }
     // ... and a map walked in the order of a comparison, of a target that
     // lends a map and none in an order yet ([`lent_map_order_unlowered`]).
     if !target.lends_ordered_maps() {
@@ -12928,13 +13254,13 @@ pub fn lower(
     // The list variables, each with its element and bound — what an
     // `<sce:append>` and a `<foreach>` are rewritten against. A list the
     // deployment supplies is none of them (docs/adr/0109, D12): it is held in
-    // the type the walks over a composed value give it ([`deployment_value`])
+    // the type the walks over a composed value give it ([`supplied_value`])
     // and never written, so a `<foreach>` over it walks it as the place it is
     // ([`walked_place`]), as one over a delivery's list does, whatever its
     // element.
     let list_vars: ListVars = variables
         .iter()
-        .filter(|v| !v.from_deployment && !v.is_input())
+        .filter(|v| !v.from_deployment && !v.from_open && !v.is_input())
         .filter_map(|v| {
             let elem = v.value_type.as_ref()?.list_elem()?.clone();
             Some((v.id.clone(), (elem, v.capacity()?)))
@@ -13128,6 +13454,10 @@ pub fn lower(
     // docs/adr/0109, D12: the values the deployment supplies, which are fields
     // of the machine built from its `Deployment` and none of `fields`.
     let mut deployment_values = Vec::new();
+    // docs/adr/0206, D1 and D3: the values the machine reads when it is
+    // opened, fields of the machine opened with its `Open` and none of
+    // `fields`.
+    let mut open_values = Vec::new();
     // docs/adr/0172, D1 and D2: the inputs, held in the turn's sample and none of
     // `fields`.
     let mut inputs: Vec<StaticInput> = Vec::new();
@@ -13206,12 +13536,23 @@ pub fn lower(
             // A value the deployment supplies has no initial value of the
             // document's: the machine is built from it (docs/adr/0109, D12).
             if var.from_deployment {
-                let mut part = deployment_value(var, model, &mut declarations)?;
+                let mut part = supplied_value(var, Supplier::Deployment, model, &mut declarations)?;
                 rewrites
                     .composed_defs
                     .borrow_mut()
                     .extend(std::mem::take(&mut part.functions));
                 deployment_values.push(part);
+                continue;
+            }
+            // ... and a value the machine reads when it is opened has none
+            // either: the machine is opened with it (docs/adr/0206, D1 and D3).
+            if var.from_open {
+                let mut part = supplied_value(var, Supplier::Open, model, &mut declarations)?;
+                rewrites
+                    .composed_defs
+                    .borrow_mut()
+                    .extend(std::mem::take(&mut part.functions));
+                open_values.push(open_part(var, part)?);
                 continue;
             }
             // An input is no field of the machine: it is held in the turn's sample,
@@ -13223,6 +13564,29 @@ pub fn lower(
                 if let Some(element) = target.input_element(&var.id) {
                     rewrites.note_element(var.value_type_spelling.as_ref(), &element);
                 }
+                continue;
+            }
+            // docs/adr/0206, D4: a variable whose type names an open value is
+            // held over the runs its opener lends, in the one shape a target
+            // that opens a machine holds, and refused by name in any other.
+            if let Some(ty) = var
+                .value_type
+                .as_ref()
+                .filter(|ty| !ty.open_values_named().is_empty())
+            {
+                let field = striped_field(var, ty, model, &records, &map_units, &mut declarations)?;
+                if let Some(crate::forge::model::AlgorithmValueType::Record { alias }) =
+                    ty.map_key()
+                {
+                    if let Some(schema) = records.get(alias) {
+                        key_records.insert(schema.name.clone());
+                    }
+                }
+                rewrites
+                    .map_types
+                    .borrow_mut()
+                    .insert(var.id.clone(), field.ty.clone());
+                fields.push(field);
                 continue;
             }
             let published = var.is_published();
@@ -13356,6 +13720,7 @@ pub fn lower(
                     starts_empty: false,
                     starts_maps: None,
                     parts: Vec::new(),
+                    open: None,
                 });
                 continue;
             }
@@ -13465,6 +13830,7 @@ pub fn lower(
                     starts_empty: true,
                     starts_maps: None,
                     parts: Vec::new(),
+                    open: None,
                 });
                 continue;
             }
@@ -13600,6 +13966,7 @@ pub fn lower(
                     starts_empty: true,
                     starts_maps: None,
                     parts: Vec::new(),
+                    open: None,
                 });
                 continue;
             }
@@ -13651,6 +14018,7 @@ pub fn lower(
                     starts_empty: false,
                     starts_maps: None,
                     parts: Vec::new(),
+                    open: None,
                 });
                 continue;
             }
@@ -13722,6 +14090,7 @@ pub fn lower(
                     starts_empty: false,
                     starts_maps: None,
                     parts: Vec::new(),
+                    open: None,
                 });
                 continue;
             }
@@ -13779,6 +14148,7 @@ pub fn lower(
                     starts_empty: false,
                     starts_maps: None,
                     parts: Vec::new(),
+                    open: None,
                 });
                 continue;
             }
@@ -13852,6 +14222,7 @@ pub fn lower(
                 starts_empty: false,
                 starts_maps: None,
                 parts: Vec::new(),
+                open: None,
             });
         }
     }
@@ -14814,6 +15185,7 @@ pub fn lower(
     }
     let scratch = target.scratch(machine, &scratch_sites);
     let deployment = deployment_of(deployment_values)?;
+    let open = open_of(open_values)?;
     // docs/adr/0172, D2 and D3: what the machine samples as each turn opens.
     let turn_sample = (reads_instant || !inputs.is_empty()).then_some(TurnSample {
         reads_instant,
@@ -14834,6 +15206,7 @@ pub fn lower(
         principal,
         fields,
         deployment,
+        open,
         payload_events,
         type_defs,
         saved_defs,
@@ -15471,6 +15844,199 @@ fn map_variable_type(
         GenerateError::unsupported(format!("{element}: a map or a set states its bound"))
     })?;
     map_type_of(&element, ty, capacity, model, records, declarations)
+}
+
+/// The landing of a map whose count and whose values' bound are open values
+/// on the targets that open a machine (docs/adr/0206, "Order of work", step
+/// 3): the one shape of an open bound they hold, named in each refusal of any
+/// other.
+pub const STRIPED_LANDING: &str = "docs/adr/0206, D4 and the record of step 3";
+
+/// The lifetime a Rust machine that declares an open value carries, the life
+/// of the runs its opener lends (docs/adr/0206, D3): a name no generated
+/// method declares, so the policy's impls may carry it beside their own.
+pub const OPEN_LIFETIME: &str = "'sce_open";
+
+/// How a map holds values that lie in stripes of an open width
+/// (docs/adr/0206, D4): byte strings, or texts held as their UTF-8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Striped {
+    Bytes,
+    Text,
+}
+
+impl Striped {
+    /// The stripes of a map of the type `ty`, a map whose value is a byte
+    /// string or a text whose bound is an open value; `None` for any other
+    /// type.
+    pub fn of(ty: &crate::forge::value_type::ValueType) -> Option<Self> {
+        use crate::forge::value_type::ValueType;
+        let ValueType::Map { value, .. } = ty else {
+            return None;
+        };
+        match value.as_ref() {
+            ValueType::Bytes { max } if max.open.is_some() => Some(Self::Bytes),
+            ValueType::Text { max } if max.open.is_some() => Some(Self::Text),
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
+        }
+    }
+}
+
+/// The field `var` is held in, a variable whose type `ty` names an open value
+/// (docs/adr/0206, D4, [`StripedField`]): a map whose count and whose values'
+/// bound are open values, `map<K, bytes[@m]>[@n]` or `map<K, string[@m]>[@n]`,
+/// its key a key a map variable holds and no open bound, published to no host.
+/// It is the one shape of an open bound a target that opens a machine holds;
+/// every other is refused by name, naming that shape, and so is a target that
+/// spells no such map.
+fn striped_field(
+    var: &crate::model::Variable,
+    ty: &crate::forge::model::AlgorithmValueType,
+    model: &SCXMLModel,
+    records: &BTreeMap<String, EntrySchema>,
+    map_units: &crate::forge::types::MapUnits,
+    declarations: &mut TypeDeclarations<'_>,
+) -> Result<StaticField, GenerateError> {
+    use crate::forge::model::{AlgorithmValueType, SceType};
+    let target = declarations.target;
+    let element = format!("<data id=\"{}\">", var.id);
+    let refused = |why: String| {
+        GenerateError::unsupported_at(
+            format!("{element}: {why} ({STRIPED_LANDING})"),
+            var.source_location.clone(),
+        )
+    };
+    let unheld = || {
+        refused(format!(
+            "its type `{ty}` names an open value, and the {} lowering holds one only in a map \
+             whose count and whose values' bound are open values, `map<K, bytes[@m]>[@n]` or \
+             `map<K, string[@m]>[@n]`",
+            target.name()
+        ))
+    };
+    let AlgorithmValueType::Map {
+        key,
+        value,
+        max: Some(count),
+        ..
+    } = ty
+    else {
+        return Err(unheld());
+    };
+    let (text, width) = match value.as_ref() {
+        AlgorithmValueType::Bytes { max: Some(width) } => (false, width),
+        AlgorithmValueType::Text { max: Some(width) } => (true, width),
+        AlgorithmValueType::Scalar(_)
+        | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Bytes { .. }
+        | AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Record { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::List { .. }
+        | AlgorithmValueType::Map { .. }
+        | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Decimal(_)
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => return Err(unheld()),
+    };
+    let (Some(count_open), Some(width_open)) = (count.open.as_ref(), width.open.as_ref()) else {
+        return Err(unheld());
+    };
+    if !key.open_values_named().is_empty() {
+        return Err(unheld());
+    }
+    if var.is_published() {
+        return Err(refused(
+            "a map whose values lie in stripes is lent to no host: it is published by no \
+             snapshot yet, so it is declared without `sce:direction`"
+                .to_string(),
+        ));
+    }
+    // Each open value it names, by the field the machine holds it in, and
+    // whether its type is narrower than the `uint32` a run's length reads.
+    let opened = |name: &str| {
+        let narrow = model
+            .variables
+            .iter()
+            .find(|variable| variable.from_open && variable.id == name)
+            .and_then(|variable| variable.value_type.as_ref())
+            .and_then(AlgorithmValueType::scalar)
+            .map(|scalar| !matches!(scalar, SceType::Uint32))
+            .ok_or_else(|| refused(format!("`@{name}` names no open value of the document")))?;
+        Ok::<_, GenerateError>((target.field_name(name), narrow))
+    };
+    let (count_field, count_narrow) = opened(&count_open.name)?;
+    let (width_field, width_narrow) = opened(&width_open.name)?;
+    let key_held = declarations.map_part(key, true, records, &element)?;
+    let order = ty
+        .map_order()
+        .and_then(crate::forge::value_type::MapOrder::comparison)
+        .map(|alias| declarations.map_order(alias, &key_held, key, &element))
+        .transpose()?;
+    // A count past what the target's map numbers is past what any run of
+    // slots holds, and the open refuses it where it cuts the run.
+    let bound = count.max.min(u32::MAX - 2);
+    let held = target
+        .striped_map_type(&key_held, bound, order.as_deref())
+        .ok_or_else(|| {
+            refused(format!(
+                "the {} lowering holds no map whose values lie in stripes",
+                target.name()
+            ))
+        })?;
+    let name = target.field_name(&var.id);
+    let runs = filters::to_snake_case(var.id.clone());
+    Ok(StaticField {
+        id: var.id.clone(),
+        init: format!("sce_open_{name}"),
+        name,
+        ty: held,
+        published: false,
+        view: None,
+        read: None,
+        bound: Some(bound),
+        saved_kind: "striped",
+        saved_type: ty.as_attr(),
+        saved_elem: None,
+        saved_map: Some(saved_map_parts(ty, map_units)),
+        elem_ty: None,
+        elem_bound: None,
+        reader: None,
+        holds_bytes: false,
+        seeded: false,
+        module_parameter: false,
+        starts_empty: false,
+        starts_maps: None,
+        parts: Vec::new(),
+        start: None,
+        open: Some(StripedField {
+            key: key_held,
+            order,
+            bound,
+            width_bound: width.max,
+            text,
+            count_id: count_open.name.clone(),
+            count: count_field,
+            count_narrow,
+            width_id: width_open.name.clone(),
+            width: width_field,
+            width_narrow,
+            slots: format!("{runs}_slots"),
+            cells: format!("{runs}_cells"),
+            values: format!("{runs}_values"),
+        }),
+    })
 }
 
 /// The type the machine holds each map or set held at a key of the map
@@ -16500,11 +17066,12 @@ fn saved_shape(model: &SCXMLModel, scope: &StaticScope) -> Option<SavedShape> {
     // value, so it is no line of the shape that judges what a state holds.
     // An input is part of the machine's interface and not of its state either
     // (docs/adr/0172, D1): the host provides it again at the first turn after a
-    // restore.
+    // restore. So is a value the machine reads when it is opened
+    // (docs/adr/0206, D1 and D6): a restore opens the machine with its own.
     for var in scope
         .variables
         .iter()
-        .filter(|v| !v.from_deployment && !v.is_input())
+        .filter(|v| !v.from_deployment && !v.from_open && !v.is_input())
     {
         // A variable is named by its shape type, the type its present value is
         // (docs/adr/0055, section 6): an optional value by the type inside it,
@@ -32941,6 +33508,21 @@ fn lower_action(
                 let to = &to;
                 let location = action.location.trim();
                 let element = format!("<assign location=\"{location}\">");
+                // docs/adr/0206, D4: a map whose values lie in stripes is held over
+                // the runs its opener lends, which no copy of a map is: it is
+                // written by a put, a remove and a clear, and taken whole into or
+                // out of no other map.
+                let striped_from = rewrites
+                    .scope
+                    .map_variable(&action.expr)
+                    .is_some_and(|(_, from)| !from.open_values_named().is_empty());
+                if striped_from || !to.open_values_named().is_empty() {
+                    return Err(GenerateError::unsupported(format!(
+                        "{element}: a map whose values lie in stripes is held over the runs its \
+                         opener lends, so it is written by a put, a remove and a clear and \
+                         taken whole into or out of no other map ({STRIPED_LANDING})"
+                    )));
+                }
                 let name = match field {
                     Some((var, field)) => format!(
                         "{}.{}",
@@ -35871,6 +36453,18 @@ fn lower_map_foreach(
     let held_lent =
         nested.is_some_and(|(_, walked)| matches!(walked.opening, WalkOpening::Holder(_)));
     let copies = Writes::of_block(&action.actions).reaches(root) || (held_lent && !lends);
+    // docs/adr/0206, D4: a map whose values lie in stripes is walked where it
+    // stands, each value lent where its stripe holds it, which no copy of the
+    // map holds and no body that takes the machine whole may borrow.
+    let striped = Striped::of(&place.ty);
+    if striped.is_some() && (copies || !lends) {
+        return Err(GenerateError::unsupported(format!(
+            "{construct}: a map whose values lie in stripes is walked where it stands, each \
+             value lent where its stripe holds it, so a body that writes the map, or that \
+             holds a <send>, a host action, a <cancel>, a lift, a render or a <script>, has \
+             no {lang} lowering of a walk of it ({STRIPED_LANDING})"
+        )));
+    }
     // The copy a loop that writes its map walks is held where the copy of a
     // list a loop of the same depth walks is, for a target that holds those in
     // the machine (docs/adr/0082): of the map's own type, one per depth.
@@ -35900,6 +36494,7 @@ fn lower_map_foreach(
         copies,
         depth: rewrites.loop_depth.get(),
         lends,
+        striped,
     };
     let entry = match target.map_loop(&walk) {
         Some(walked) => {
@@ -39089,6 +39684,7 @@ mod tests {
             copies,
             depth: 1,
             lends: true,
+            striped: None,
         };
         let itself = target.map_loop(&walk(false)).expect("C11 walks a set");
         assert!(
@@ -39347,6 +39943,7 @@ mod tests {
             copies: false,
             depth: 0,
             lends: true,
+            striped: None,
         };
         let held = target.map_loop(&walk).expect("C11 walks a map of maps");
         assert!(
@@ -43777,5 +44374,126 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A statechart opened with `room` (a `uint16` of 4 to 64) and `sensors` (a
+    /// `uint32` of 1 to 8), whose map `frames` holds a frame of at most `room`
+    /// bytes for each of at most `sensors` keys (docs/adr/0206, D4).
+    const OPENED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="m">
+  <datamodel>
+    <data id="room" sce:type="uint16" sce:from="open" sce:range-min="4" sce:range-max="64"/>
+    <data id="sensors" sce:type="uint32" sce:from="open" sce:range-min="1" sce:range-max="8"/>
+    <data id="frames" sce:type="map&lt;uint8, bytes[@room]&gt;[@sensors]"/>
+  </datamodel>
+  <state id="s">
+    <transition event="put" type="internal">
+      <sce:put target="frames" key="3" expr="'ab'"/>
+    </transition>
+  </state>
+</scxml>"#;
+
+    /// [`OPENED`], read and analysed.
+    fn opened() -> SCXMLModel {
+        let mut model = SCXMLParser::new()
+            .parse_string(OPENED, "m")
+            .expect("parses");
+        crate::analyzer::analyze(&mut model, "m.scxml");
+        model
+    }
+
+    /// docs/adr/0206, D4: a map whose value is a byte string or a text of an
+    /// open bound lies in stripes of bytes or of texts; a map whose value's
+    /// bound is the build's, and a list of an open bound, lie in none.
+    #[test]
+    fn a_map_lies_in_stripes_only_where_its_values_bound_is_open() {
+        let read = |text: &str| {
+            crate::forge::model::AlgorithmValueType::read_admitting_open(text)
+                .expect("a type")
+                .bounded()
+                .expect("every bound stated")
+        };
+        assert_eq!(
+            Striped::of(&read("map<uint8, bytes[@room]>[@n]")),
+            Some(Striped::Bytes)
+        );
+        assert_eq!(
+            Striped::of(&read("map<uint8, string[@room]>[@n]")),
+            Some(Striped::Text)
+        );
+        assert_eq!(Striped::of(&read("map<uint8, bytes[8]>[@n]")), None);
+        assert_eq!(Striped::of(&read("list<uint8>[@n]")), None);
+    }
+
+    /// docs/adr/0206, D3 and D4: Rust reads each open value with its range, a
+    /// value narrower than `uint32` widened where a run's length reads it, and
+    /// holds the map over the three runs its opener lends, named for the map,
+    /// its bound the most its count admits and its width's the most `room` does.
+    #[test]
+    fn a_striped_map_is_held_over_the_runs_its_opener_lends() {
+        let mut model = opened();
+        let lowering = lower_rust(&mut model, "M").expect("lowers");
+        let open = lowering
+            .open
+            .as_ref()
+            .expect("the machine reads open values");
+        let values: Vec<(&str, u32, u32, bool)> = open
+            .values
+            .iter()
+            .map(|value| (value.id.as_str(), value.least, value.most, value.narrow))
+            .collect();
+        assert_eq!(values, [("room", 4, 64, true), ("sensors", 1, 8, false)]);
+        let frames = lowering
+            .fields
+            .iter()
+            .find(|field| field.id == "frames")
+            .expect("the map is a field");
+        assert_eq!(
+            frames.ty,
+            "::sce_rust_runtime::StripedMap<'sce_open, u8, u8, 8, \
+             ::sce_rust_runtime::LentIndexed<'sce_open>>"
+        );
+        assert_eq!(frames.init, "sce_open_frames");
+        assert_eq!(frames.saved_kind, "striped");
+        let striped = frames.open.as_ref().expect("its values lie in stripes");
+        assert_eq!(
+            (striped.bound, striped.width_bound, striped.text),
+            (8, 64, false)
+        );
+        assert_eq!(
+            (
+                striped.slots.as_str(),
+                striped.cells.as_str(),
+                striped.values.as_str()
+            ),
+            ("frames_slots", "frames_cells", "frames_values")
+        );
+        assert_eq!(
+            (
+                striped.count_id.as_str(),
+                striped.count_narrow,
+                striped.width_id.as_str(),
+                striped.width_narrow
+            ),
+            ("sensors", false, "room", true)
+        );
+    }
+
+    /// docs/adr/0206, D1: a test component is started by the profile's runtime,
+    /// which gives it no open value and lends it no run, so one that declares an
+    /// open value is refused by name, on Rust too.
+    #[test]
+    fn a_test_component_that_declares_an_open_value_is_refused_by_name() {
+        let mut model = opened();
+        model.test_component = Some(crate::test_component::TestComponentProfile::default());
+        let Err(refusal) = lower_rust(&mut model, "M") else {
+            panic!("a test component with an open value is refused");
+        };
+        let refusal = format!("{refusal:?}");
+        assert!(
+            refusal.contains("a test component is started by the profile's runtime")
+                && refusal.contains("docs/adr/0206, D1"),
+            "{refusal}"
+        );
     }
 }

@@ -1036,6 +1036,16 @@ impl<
 {{ static_adapter_defs }}
 
 {% endif %}
+{# docs/adr/0206, D4: the count and the width of the map whose values lie in
+   stripes, `field`, each the open value it is, read through `holder` (`self.`
+   of the machine's `Open`, or nothing for the local its `build_in_place`
+   declares), widened to the `uint32` a bound is where its type is narrower. #}
+{% macro open_count(field, holder) -%}
+{% set value = (holder ~ (field.open.count_id | to_snake_case)) if holder else field.open.count %}{% if field.open.count_narrow %}u32::from({{ value }}){% else %}{{ value }}{% endif %}
+{%- endmacro %}
+{% macro open_width(field, holder) -%}
+{% set value = (holder ~ (field.open.width_id | to_snake_case)) if holder else field.open.width %}{% if field.open.width_narrow %}u32::from({{ value }}){% else %}{{ value }}{% endif %}
+{%- endmacro %}
 {% if deployment %}
 // ── docs/adr/0109, D12: the values this machine's deployment supplies ──
 
@@ -1082,6 +1092,127 @@ impl {{ machine_name }}Deployment {
         )
     }
 }
+
+{% endif %}
+{% if open_values %}
+// ── docs/adr/0206, D1, D3 and D4: the values this machine reads when it is opened ──
+
+/// The values the machine reads when it is opened (`<data sce:from="open">`):
+/// whoever opens it gives them, once, and each is held to the range its
+/// declaration admits where it is opened. The machine reads them and never
+/// writes them, and no saved state holds them, so a restored machine is
+/// opened with its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct {{ machine_name }}Open {
+{% for value in open_values["values"] %}
+    /// The open value `{{ value.id }}`, at least {{ value.least }} and at most {{ value.most }}.
+    pub {{ value.id | to_snake_case }}: {{ value.ty }},
+{% endfor %}
+}
+
+impl {{ machine_name }}Open {
+{% if not no_std %}
+    /// Read the values out of `text`, the JSON object of them, each member by
+    /// the reader a delivery's field of its type is read by (docs/adr/0087,
+    /// section 2.3), as a deployment's configuration is read. A member the
+    /// machine declares no value of is stepped over.
+    ///
+    /// # Errors
+    ///
+    /// A text that is no such object, or a member that is missing or is no
+    /// value of its type, is refused with the lift's code, the strict RFC 6901
+    /// pointer to the first place refused and the bound it broke. The range of
+    /// each is held where the machine is opened ([`Self::needs`]).
+    pub fn read(text: &str) -> Result<Self, ::sce_rust_runtime::event_payload::PayloadRefusal> {
+        ::sce_rust_runtime::event_payload::lift_record(
+            text,
+            "{{ model.name | escape_rust }} open",
+            {{ open_values.depth }},
+            {{ open_values.path_bound }},
+            None,
+            |r| {
+                Ok(Self {
+{% for value in open_values["values"] %}
+                    {{ value.id | to_snake_case }}: r.field("{{ value.id | escape_rust }}").and_then(|v| {{ value.reader }})?,
+{% endfor %}
+                })
+            },
+        )
+    }
+
+{% endif %}
+    /// The length of each run a machine opened with these values is lent
+    /// (docs/adr/0206, D3), each value first held to its range.
+    ///
+    /// # Errors
+    ///
+    /// A value outside its range, and a run whose length is past what an index
+    /// counts, are refused by name, and nothing is opened.
+    pub fn needs(&self) -> Result<{{ machine_name }}Needs, ::sce_rust_runtime::OpenRefused> {
+{% for value in open_values["values"] %}
+        ::sce_rust_runtime::open::in_range("{{ value.id | escape_rust }}", {% if value.narrow %}u32::from(self.{{ value.id | to_snake_case }}){% else %}self.{{ value.id | to_snake_case }}{% endif %}, {{ value.least }}, {{ value.most }})?;
+{% endfor %}
+        Ok({{ machine_name }}Needs {
+{% for field in static_fields if field.open %}
+            {{ field.open.slots }}: ::sce_rust_runtime::open::length("{{ field.open.slots }}", &[{{ open_count(field, "self.") }}])?,
+            {{ field.open.cells }}: ::sce_rust_runtime::open::length("{{ field.open.cells }}", &[2, {{ open_count(field, "self.") }}])?,
+            {{ field.open.values }}: ::sce_rust_runtime::open::length("{{ field.open.values }}", &[{{ open_count(field, "self.") }}, {{ open_width(field, "self.") }}])?,
+{% endfor %}
+        })
+    }
+}
+
+/// The length of each run a machine opened with its values is lent
+/// ([`{{ machine_name }}Open::needs`]), by the name the machine's `Lent` gives
+/// it. A run lent longer is used to its need.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct {{ machine_name }}Needs {
+{% for field in static_fields if field.open %}
+    /// The slots of the map `{{ field.id }}`, one to each entry it holds.
+    pub {{ field.open.slots }}: usize,
+    /// The cells of the index of the map `{{ field.id }}`, twice its slots.
+    pub {{ field.open.cells }}: usize,
+    /// The bytes of the values of the map `{{ field.id }}`, a stripe of its
+    /// width to each slot.
+    pub {{ field.open.values }}: usize,
+{% endfor %}
+}
+{% if open_lifetime %}
+
+/// The runs a machine is opened over (docs/adr/0206, D3 and D4), each lent
+/// by its opener, which the machine borrows for as long as it is held: its
+/// maps' entries are written into them and nothing is taken from a heap. Each
+/// is held at least as long as [`{{ machine_name }}Needs`] says, once, where
+/// the machine is opened.
+pub struct {{ machine_name }}Lent<{{ open_lifetime }}> {
+{% for field in static_fields if field.open %}
+    /// The slots of the map `{{ field.id }}`.
+    pub {{ field.open.slots }}: &{{ open_lifetime }} mut [::sce_rust_runtime::LentIndexedSlot<{{ field.open.key }}, u32>],
+    /// The cells of the index of the map `{{ field.id }}`.
+    pub {{ field.open.cells }}: &{{ open_lifetime }} mut [::sce_rust_runtime::LentCell],
+    /// The bytes of the values of the map `{{ field.id }}`.
+    pub {{ field.open.values }}: &{{ open_lifetime }} mut [u8],
+{% endfor %}
+}
+{% if not no_std %}
+
+impl {{ machine_name }}Needs {
+    /// Runs of these lengths, made once, empty, for the program's life and
+    /// never given back: what a host lends a machine it opens once and keeps
+    /// until it exits. They are taken from the heap here, before the machine
+    /// is opened, and nothing is taken after.
+    pub fn for_life(&self) -> {{ machine_name }}Lent<'static> {
+        {{ machine_name }}Lent {
+{% for field in static_fields if field.open %}
+            {{ field.open.slots }}: ::sce_rust_runtime::open::for_life(self.{{ field.open.slots }}, || ::sce_rust_runtime::LentIndexedSlot::<{{ field.open.key }}, u32>::EMPTY),
+            {{ field.open.cells }}: ::sce_rust_runtime::open::for_life(self.{{ field.open.cells }}, || ::sce_rust_runtime::LentCell::EMPTY),
+            {{ field.open.values }}: ::sce_rust_runtime::open::for_life(self.{{ field.open.values }}, || 0u8),
+{% endfor %}
+        }
+    }
+}
+{% endif %}
+{% endif %}
 
 {% endif %}
 {% if static_datamodel %}
@@ -1335,6 +1466,19 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ enum.ty }} {
 ::sce_rust_runtime::saved_state::SavedValue::from_saved(saved.variable("{{ field.id }}")?, "{{ field.id }}")?
 {%- endif %}
 {%- endmacro %}
+{# docs/adr/0206, D4 and D6: a map whose values lie in stripes, `field`, as a
+   saved state holds it: the array of its entries a map variable's is, its key
+   written and read as any map's key is, and each value as a byte string of its
+   type is (its Latin-1 text) or as a text is. A restore reads it into the map
+   where it stands, within the runs the machine was opened with, and refuses an
+   entry past them by name (`StateRefusal::past_open`); a judge holds it to the
+   build's bounds, which hold every open. #}
+{% macro saved_striped_writer(field) -%}
+::sce_rust_runtime::saved_state::striped_map_to_saved(&self.{{ field.name }}, {{ saved_part_writer(field.saved_map.key_bytes, field.saved_map.key_crossing) }}, ::sce_rust_runtime::saved_state::{% if field.open.text %}text_bytes_to_saved{% else %}bytes_to_saved{% endif %})
+{%- endmacro %}
+{% macro saved_striped_value_reader(field) -%}
+::sce_rust_runtime::saved_state::{% if field.open.text %}text_bytes{% else %}latin1_bytes{% endif %}
+{%- endmacro %}
 {# docs/adr/0175, D4: the saved variable `field` as a restore and a judge read it,
    by the read `saved_read` spells. `into` writes it into the policy's field where
    it stands (`policy`, the restore's), a list, a map, a set and a record emptied
@@ -1346,7 +1490,11 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ enum.ty }} {
    held on any stack. A byte string held to its bound is read whole, in a call of
    its own (`place::try_assign`, `saved_state::judged`). #}
 {% macro saved_field(field, form) -%}
-{% if field.saved_map and form == "into" -%}
+{% if field.open and form == "into" -%}
+::sce_rust_runtime::saved_state::striped_map_read_into(&mut policy.{{ field.name }}, saved.variable("{{ field.id }}")?, "{{ field.id }}", {{ field.open.width_bound }}, {{ saved_part_reader(field.saved_map.key_bytes, field.saved_map.key_crossing) }}, {{ saved_striped_value_reader(field) }})?;
+{%- elif field.open -%}
+::sce_rust_runtime::saved_state::striped_map_judge::<{{ field.open.key }}, {{ field.open.bound }}>(saved.variable("{{ field.id }}")?, "{{ field.id }}", {{ field.open.width_bound }}, {{ saved_part_reader(field.saved_map.key_bytes, field.saved_map.key_crossing) }}, {{ saved_striped_value_reader(field) }})?;
+{%- elif field.saved_map and form == "into" -%}
 {{ saved_keyed_reader('saved.variable("' ~ field.id ~ '")?', '"' ~ field.id ~ '"', field.saved_map, "&mut policy." ~ field.name) }}?;
 {%- elif field.saved_map -%}
 {{ saved_keyed_reader('saved.variable("' ~ field.id ~ '")?', '"' ~ field.id ~ '"', field.saved_map, none, field.ty) }}?;
@@ -1636,7 +1784,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     fn saved_variables(&self) -> Vec<(String, ::sce_rust_runtime::json::Value)> {
         vec![
 {% for field in static_fields %}
-{% if field.saved_type == "bytes" and field.saved_kind == "optional" %}
+{% if field.open %}
+{# docs/adr/0206, D4 and D6: a map whose values lie in stripes, written as the
+   array of its entries a map variable's is, each value as a byte string or a
+   text of its type is. #}
+            ("{{ field.id }}".to_string(), {{ saved_striped_writer(field) }}),
+{% elif field.saved_type == "bytes" and field.saved_kind == "optional" %}
             ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::optional_to_saved(self.{{ field.name }}.as_deref(), ::sce_rust_runtime::saved_state::bytes_to_saved)),
 {% elif field.saved_type == "bytes" %}
             ("{{ field.id }}".to_string(), ::sce_rust_runtime::saved_state::bytes_to_saved(&self.{{ field.name }})),
@@ -2198,6 +2351,13 @@ pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
     {{ value.name }}: {{ value.ty }},
 {% endfor %}
 {% endif %}
+{% if open_values %}
+{% for value in open_values["values"] %}
+    /// docs/adr/0206, D1: the open value `{{ value.id }}`, which the machine is
+    /// opened with and never writes.
+    {{ value.name }}: {{ value.ty }},
+{% endfor %}
+{% endif %}
 {% if turn_sample and turn_sample.reads_instant %}
     /// docs/adr/0172, D3: the instant the turn opened at, which `_x.now_ms` reads.
     sce_now_ms: u64,
@@ -2320,7 +2480,7 @@ pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
    one, or a record variable a field of which is one (D13 item 2). #}
 {% set ns_maps = namespace(any=false) %}
 {% for field in static_fields %}
-{% if field.saved_kind in ["map", "set"] or field.parts | selectattr("empty_map") | list %}
+{% if field.saved_kind in ["map", "set"] or field.open or field.parts | selectattr("empty_map") | list %}
 {% set ns_maps.any = true %}
 {% endif %}
 {% endfor %}
@@ -2332,9 +2492,10 @@ pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
    `build`: the host of the `<sce:action>`s, then the script engine, then the
    seed of the machine's maps where its host gives it, then, for a machine
    whose deployment supplies values (docs/adr/0109, D12), the values it is
-   built from. #}
-{% set ctor_param_list = (["actions: A"] if has_native_actions else []) + (["script_engine: std::sync::Arc<dyn sce_rust_runtime::IScriptEngine>"] if model.needs_script_engine else []) + (["map_seed: ::sce_rust_runtime::MapSeed"] if map_seed_given else []) + (["deployment: " ~ machine_name ~ "Deployment"] if deployment else []) %}
-{% set ctor_arg_list = (["actions"] if has_native_actions else []) + (["script_engine"] if model.needs_script_engine else []) + (["map_seed"] if map_seed_given else []) + (["deployment"] if deployment else []) %}
+   built from, and for one that declares open values (docs/adr/0206, D3), the
+   values it is opened with and the runs its maps are held over. #}
+{% set ctor_param_list = (["actions: A"] if has_native_actions else []) + (["script_engine: std::sync::Arc<dyn sce_rust_runtime::IScriptEngine>"] if model.needs_script_engine else []) + (["map_seed: ::sce_rust_runtime::MapSeed"] if map_seed_given else []) + (["deployment: " ~ machine_name ~ "Deployment"] if deployment else []) + (["open: " ~ machine_name ~ "Open"] if open_values else []) + (["lent: " ~ machine_name ~ "Lent<" ~ open_lifetime ~ ">"] if open_lifetime else []) %}
+{% set ctor_arg_list = (["actions"] if has_native_actions else []) + (["script_engine"] if model.needs_script_engine else []) + (["map_seed"] if map_seed_given else []) + (["deployment"] if deployment else []) + (["open"] if open_values else []) + (["lent"] if open_lifetime else []) %}
 {% set ctor_params = ctor_param_list | join(", ") %}
 {% set ctor_args = ctor_arg_list | join(", ") %}
 {% set ctor_rest_params = (", " ~ ctor_params) if ctor_params else "" %}
@@ -2434,7 +2595,7 @@ Default::default()
    A typed event payload starts at its type's `Default` and a datamodel
    variable at its declared initial value, neither of which this decides is a
    constant, so a machine with either is built by `new_with_session_id`. #}
-{% set const_buildable = no_std and event_payload_type == '()' and not static_fields and not static_seeds_algorithms %}
+{% set const_buildable = no_std and event_payload_type == '()' and not static_fields and not static_seeds_algorithms and not open_values %}
 {#
     docs/adr/0175, D1: what a variable of the static datamodel starts at where the
     machine is built: the value its component fills for a module parameter, its
@@ -2492,6 +2653,10 @@ Default::default()
 {% if field.name in ns_read.later %}
 {{ static_field_declarations([field], enums, 'handed') }}
 {% elif field.module_parameter %}
+{% elif field.open %}
+{# docs/adr/0206, D4: a map whose values lie in stripes is emptied where it
+   stands, over the runs it was opened with. #}
+        self.{{ field.name }}.clear();
 {% elif field.seeded and field.saved_kind == 'optional' %}
         self.{{ field.name }} = if handed.{{ field.id | to_snake_case }}.is_some() { handed.{{ field.id | to_snake_case }} } else { {{ field.init }} };
 {% elif field.seeded %}
@@ -2605,6 +2770,11 @@ Default::default()
 {{ policy_field(form, value.name, value.name) }}
 {% endfor %}
 {% endif %}
+{% if open_values %}
+{% for value in open_values["values"] %}
+{{ policy_field(form, value.name, value.name) }}
+{% endfor %}
+{% endif %}
 {# docs/adr/0172, D2 and D3: no turn has opened yet, and nothing reads the
    sample before one does (no initial value reads it). #}
 {% if turn_sample and turn_sample.reads_instant %}
@@ -2715,17 +2885,44 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     }
 
 {% endif %}
+{% if open_values %}
+    fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ session_id_param_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
+{% else %}
     fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ session_id_param_type }}{{ ctor_rest_params }}) -> &'s mut Self {
+{% endif %}
 {# SCE Accepted Subset §2.15: each sce-static variable's initial value, in
    declaration order, after the values the deployment supplies (docs/adr/0109,
-   D12). #}
+   D12) and the values the machine is opened with (docs/adr/0206, D3). #}
 {% if deployment %}
 {{ deployment_declarations(deployment["values"], "deployment") }}
+{% endif %}
+{% if open_values %}
+        // docs/adr/0206, D3: each open value held to its range, and each run
+        // its maps need counted, before anything of the machine is written.
+        open.needs()?;
+{% for value in open_values["values"] %}
+        let {{ value.name }}: {{ value.ty }} = open.{{ value.id | to_snake_case }};
+{% endfor %}
 {% endif %}
 {% if ns_maps.any %}
         // docs/adr/0108, D8: the seeds the machine's maps hash their keys under,
         // one drawn for each from the seed {% if map_seed_given %}the host gave{% else %}drawn from the operating system{% endif %}.
         let mut sce_map_seeds = ::sce_rust_runtime::MapSeeds::new({% if map_seed_given %}map_seed{% else %}::sce_rust_runtime::map_seed(){% endif %});
+{% endif %}
+{% if open_lifetime %}
+        // docs/adr/0206, D3 and D4: each map whose values lie in stripes held
+        // over the runs lent for it, each cut to its need and refused short,
+        // before anything of the machine is written. Their seeds are drawn
+        // first, in declaration order, and every other map's after them.
+{% for field in static_fields if field.open %}
+        let {{ field.init }} = ::sce_rust_runtime::open::striped_map::<{{ field.open.key }}, u8, {{ field.open.bound }}, {{ field.open.order or "::sce_rust_runtime::PutOrder" }}>(
+            sce_map_seeds.draw(),
+            ["{{ field.open.slots }}", "{{ field.open.cells }}", "{{ field.open.values }}"],
+            (lent.{{ field.open.slots }}, lent.{{ field.open.cells }}, lent.{{ field.open.values }}),
+            {{ open_count(field, none) }},
+            {{ open_width(field, none) }},
+        )?;
+{% endfor %}
 {% endif %}
         let sce_policy = sce_slot.as_mut_ptr();
         // SAFETY: `sce_policy` is the slot's address, which is valid for writes of the
@@ -2777,9 +2974,11 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% for view in static_views %}
         sce_built.{{ view.rebuild }}();
 {% endfor %}
-        sce_built
+        {% if open_values %}Ok(sce_built){% else %}sce_built{% endif %}
+
 {% else %}
-        unsafe { sce_slot.assume_init_mut() }
+        {% if open_values %}Ok(unsafe { sce_slot.assume_init_mut() }){% else %}unsafe { sce_slot.assume_init_mut() }{% endif %}
+
 {% endif %}
     }
 {% if has_native_duties %}
@@ -2806,6 +3005,68 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     duty has a `_simulated` twin of each (docs/adr/0038). A parent builds its
     child under the id the tree gives it (`for_child`).
 #}
+{#
+    docs/adr/0206, D3: a machine that declares an open value is opened, never
+    built: its opener gives the values and, for a map whose values lie in
+    stripes, lends the runs it is held over, and a refused open leaves no
+    machine. It has no other constructor, so no machine of it stands without
+    its values, and none is a child its parent builds (D1).
+#}
+{% if open_values %}
+
+    /// Open the machine under the session id its host gives, already proven an
+    /// XML Nmtoken (docs/adr/0073), with `open`, the values it reads{% if open_lifetime %}, and
+    /// `lent`, the runs its maps are held over, which it borrows for as long as
+    /// it is held{% endif %} (docs/adr/0206, D3).
+{% if has_native_duties %}
+    /// A host whose `REALIZATION` is `Simulates` does not compile here.
+{% endif %}
+    ///
+    /// # Errors
+    ///
+    /// A value outside its range{% if open_lifetime %}, a run whose length is past what an index
+    /// counts, and a run lent shorter than the values need,{% endif %} is refused by
+    /// name ([`::sce_rust_runtime::OpenRefused`]), and no machine is opened.
+    pub fn open(session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::OpenRefused> {
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::open_in_place(slot, session_id{{ ctor_rest_args }}))
+    }
+
+    /// [`open`](Self::open), opened in `slot` with no copy of it on any stack
+    /// (docs/adr/0175): the policy an engine is built around in its own slot
+    /// (`Engine::new_in_place_with`, `Engine::new_boxed_with`).
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open): every value and every run is judged before
+    /// anything is written, and a refused open leaves the slot as it was.
+    pub fn open_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
+{% if has_native_duties %}
+        let () = Self::HOST_PERFORMS_DUTIES;
+{% endif %}
+        Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
+    }
+{% if has_native_duties %}
+
+    /// [`open`](Self::open) with a host that only simulates its duties — a
+    /// recorder, a test double — as the caller's statement that it means to.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_simulated(session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::OpenRefused> {
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::open_simulated_in_place(slot, session_id{{ ctor_rest_args }}))
+    }
+
+    /// [`open_simulated`](Self::open_simulated), opened in `slot`.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_simulated_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::OpenRefused> {
+        Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
+    }
+{% endif %}
+{% else %}
 {% if not no_std %}
 
     /// Build the machine under a session id drawn from the operating system's
@@ -3008,6 +3269,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
         Self::build_in_place(slot, session_id{{ ctor_rest_args }})
     }
 {% endif %}
+{% endif %}
 {% if has_native_actions %}
 
     /// W3C SCXML G.7: the host the `<sce:action>` operations are dispatched
@@ -3060,6 +3322,13 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% set redeclared = static_field_redeclarations(static_fields, static_enums) %}
 {% if deployment %}
 {{ deployment_declarations(deployment["values"], "self", redeclared) }}
+{% endif %}
+{% if open_values %}
+{% for value in open_values["values"] %}
+{% if redeclared | reads_name(value.name) %}
+        let {{ value.name }}: {{ value.ty }} = self.{{ value.name }};
+{% endif %}
+{% endfor %}
 {% endif %}
 {{ redeclared }}
 {% for view in static_views %}
@@ -3145,8 +3414,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% include 'invoke_methods.rs.jinja2' %}
 }
 
-{# A machine built from what its deployment supplies has no default (docs/adr/0109, D12). #}
-{% if not model.needs_script_engine and not has_native_actions and not no_std and not deployment %}
+{# A machine built from what its deployment supplies has no default (docs/adr/0109, D12),
+   and nor has one opened with values (docs/adr/0206, D3). #}
+{% if not model.needs_script_engine and not has_native_actions and not no_std and not deployment and not open_values %}
 // docs/adr/0045: a machine built with no arguments draws its session id, so it
 // has a default only where `new` can draw one.
 {{ draws_cfg }}

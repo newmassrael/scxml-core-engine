@@ -10318,6 +10318,13 @@ fn lower_keyed_reads_for_js(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<(
 /// `value_cloned`, each handed the map and the key lent.
 pub(crate) const RUST_MAP_READS: &str = "::sce_rust_runtime::portable::map";
 
+/// The runtime module whose functions read the value at a key of a Rust
+/// machine's map whose values lie in stripes (docs/adr/0206, D4): `value`, a
+/// byte string's bytes, and `text`, a text, each lent where its stripe holds
+/// it. Its count and whether it holds a key are read through
+/// [`RUST_MAP_READS`], as any map's are.
+pub(crate) const RUST_STRIPED_READS: &str = "::sce_rust_runtime::portable::stripes";
+
 /// Each read of a map or a set of `expr` (docs/adr/0108, D3), spelled for a
 /// Rust machine, which holds one in the runtime's `BoundedMap` or `BoundedSet`
 /// and reads it through [`RUST_MAP_READS`]'s functions, each handed the map and
@@ -10601,6 +10608,16 @@ fn rust_keyed_value(node: &mut TypedExpr, ctx: &TypeCtx<'_>, function: &str) -> 
     };
     let algorithm_reads = ctx.rust_algorithm_map_reads();
     let reads = algorithm_reads.unwrap_or(RUST_MAP_READS);
+    // docs/adr/0206, D4: a map whose values lie in stripes, which only a
+    // machine holds, is read where its stripe holds the value, lent and never
+    // copied: a byte string as its bytes, a text as the text it is.
+    let read = match crate::forge::static_lowering::Striped::of(&held.ty) {
+        Some(crate::forge::static_lowering::Striped::Bytes) => {
+            format!("{RUST_STRIPED_READS}::value")
+        }
+        Some(crate::forge::static_lowering::Striped::Text) => format!("{RUST_STRIPED_READS}::text"),
+        None => format!("{reads}::{through}{function}"),
+    };
     // An algorithm's body that hands on no failure reads the key the build
     // proved held ([`lower_keyed_reads_for_rust`]); a machine receives every
     // failure it runs into.
@@ -10622,9 +10639,7 @@ fn rust_keyed_value(node: &mut TypedExpr, ctx: &TypeCtx<'_>, function: &str) -> 
         return true;
     }
     let lookup = TypedExpr::new(ExprKind::Call {
-        callee: Box::new(TypedExpr::new(ExprKind::Raw(format!(
-            "{reads}::{through}{function}"
-        )))),
+        callee: Box::new(TypedExpr::new(ExprKind::Raw(read))),
         args: vec![map, key],
         params: Vec::new(),
         fails: false,
