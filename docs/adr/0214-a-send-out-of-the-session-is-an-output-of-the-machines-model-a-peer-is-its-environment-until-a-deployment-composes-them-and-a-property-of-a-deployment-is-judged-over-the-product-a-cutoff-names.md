@@ -235,6 +235,10 @@ outputs that has state is written (ADR 0156, D6).
 A property that reads only `sent(...)` reads the machine, so it is not refused as vacuous; taking the send out of
 the document makes the name refused, and making it conditional makes the property violated.
 
+What a macrostep sent is a sequence, the order its steps told the sends in, and a guarantee of the order its machine
+sends in reads it send by send (D15, the amendment of 2026-12-09); `sent` stays the set of that sequence's
+elements, which `sent()` reads.
+
 ### D5. A fact said into the journal is an output, and the event it raises
 
 `<send type="sce:journal" event="E">` does two things in the macrostep that runs it (ADR 0114, D1): it makes an
@@ -464,9 +468,11 @@ among those allowed; a wire that reorders, drops or repeats what it holds brings
 the implication over what was sent carries to what comes over every wire that forges nothing, the weakest channel
 of D6 among them, and the two bindings' promises are not read. A journal forges nothing either: an entry is a
 fact its session said. An assumption of the order in which events come
-would need `ordering: required` of the sender's binding, and is not written as an assumption yet, since an
-assumption reads one event: until it is, a guarantee that rests on it is judged over the product, which reads the
-promise (D6). One that an event keeps coming needs `receipt: durable` and the wire's fairness: over a wire that may
+compares what came of two events before the one now coming, and is discharged over a channel that keeps the order
+sent and loses nothing, by the sender's guarantee of the order it sends in, read at each send (D15, the amendment of
+2026-12-09): a wire whose binding declares `ordering: required` and `receipt: durable`, or the journal of a
+machine the receiver follows where its pool takes every entry. One that an event keeps coming needs
+`receipt: durable` and the wire's fairness: over a wire that may
 drop, *may not come* is part of what the receiver assumes, and D14 (the amendment of 2026-12-09) discharges it over
 the channel's promise.
 The events a member sends a machine are taken to come from the members alone, as the product takes them
@@ -487,7 +493,8 @@ that does not stand fails the judgement whether or not a guarantee rests on it.
 *Not built.* A guarantee over several machines by composition in another form than `<sce:always>`. (An
 assumption that reads what the machine sent, which a reply to a question needs, is built by counts of what crossed
 the interface: D12; an `<sce:always>` over several machines by what their guarantees say of those counts: D13;
-an assumption that an event keeps coming, over the channel's promise: D14; amendments of 2026-12-09.) The discharge
+an assumption that an event keeps coming, over the channel's promise: D14; an assumption of the order events come
+in, over a channel that keeps it: D15; amendments of 2026-12-09.) The discharge
 as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two documents and the binding: the
 judgement is run and reported, and not yet listed there.
 
@@ -610,17 +617,19 @@ of it, refused at that observation with why (ADR 0190, D4).
    receiver's assumption of the event that comes. *(landed)* A guarantee of several machines, an `<sce:always>`
    their guarantees imply over the counts of what crossed each interface (D13). *(landed)* An assumption that an
    event keeps coming, discharged by the sender's guarantee that it keeps sending one and by the channel's promise,
-   in no circle of discharges of progress (D14). *(landed)* Left of it: a guarantee of several machines in another
-   form (an assumption that reads what the machine sent is D12, step 11); an assumption of the order events come in
-   (D9, D14), which the product judges meanwhile; and the obligation as a kind of ADR 0169 D3 (`composition`),
-   keyed by the two documents and the binding.
+   in no circle of discharges of progress (D14). *(landed)* An assumption of the order events come in, discharged by
+   the sender's guarantee of the order it sends in, read at each send, over a channel that keeps the order sent and
+   loses nothing (D15). *(landed)* Left of it: a guarantee of several machines in another form (an assumption that
+   reads what the machine sent is D12, step 11); an order discharged over a causal group (D15); and the obligation
+   as a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
    deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
    group's as members of a product (D6) *(landed: `CausalGroup.tla`, refined by `CausalLayer.tla`, the group a
    member reads a change of another in, `<sce:group most>`)*. Left of it: a causal group by composition (D9),
-   which needs an assumption of the order changes come in discharged by the group's promise (step 5). The link's
-   model (`LinkChannel.tla`) *(landed: the receive side of a link a member imports, the amendment of 2026-12-09)*.
+   whose order D15 writes the premises of (the changes of one maker in the order made, and the past of a change).
+   The link's model (`LinkChannel.tla`) *(landed: the receive side of a link a member imports, the amendment of
+   2026-12-09)*.
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
    made out of the session (D2), observed by the properties module where the machine is at rest (D4). It changes
    `$pending` and `Due` of the semantics modules, and with them every committed model. *(landed)* No machine of
@@ -1072,9 +1081,9 @@ said by TLC's account alone, which names actions and variables and no line of a 
   is why no other form discharges: a negation, or a bound the other way, may hold at the end of a macrostep and not
   inside it.
 - Left: a guarantee over two machines by composition (D13 builds the `<sce:always>` of it), and an assumption of
-  the order events come in or that one comes (D9), which the product judges meanwhile.
+  the order events come in or that one comes (D9), which the product judges meanwhile (D15 and D14 build them).
 - Tests: `counts_of_what_crossed_the_interface_take_every_step` and
-  `a_count_is_read_compared_with_one_of_the_other_side_alone` (`formal/properties.rs`),
+  `an_order_is_compared_where_its_moment_reads_both_counts` (`formal/properties.rs`, as D15 names it),
   `an_assumption_over_counts_is_discharged_by_what_its_sender_sent_and_had_come`,
   `only_a_bound_of_what_was_sent_by_what_had_come_discharges_counts` and
   `what_came_of_an_event_is_bounded_by_its_one_sender` (`formal/properties/composition.rs`). The yard's contracts
@@ -1123,7 +1132,7 @@ said by TLC's account alone, which names actions and variables and no line of a 
   each moment at which each member it reads has made an observation. It holds within the bounds the members were
   judged alone within, since a premise is known of the behaviours those bounds reach.
 - Left: a guarantee of several machines in another form, and an assumption of the order events come in or that one
-  comes (D9), which the product judges meanwhile.
+  comes (D9), which the product judges meanwhile (D15 and D14 build them).
 - Tests: `a_guarantee_of_several_machines_is_stated_over_their_guarantees`,
   `a_premise_reads_only_what_a_statement_of_several_machines_ranges_over` and
   `what_a_guarantee_of_several_machines_cannot_read_is_refused_by_name` (`formal/properties/composition.rs`),
@@ -1179,13 +1188,8 @@ said by TLC's account alone, which names actions and variables and no line of a 
   each event sent over it, and `R` takes what comes, since every macrostep of it ends: an event that meets the
   assumption keeps coming to `R`. A guarantee that rests on such a discharge holds within the bounds the machines
   it rests on were judged within, which its verdict names (D9).
-- Left: an assumption of the order events come in. It reads two events, which D12's counts write as a comparison of
-  two counts of one side, refused; the guarantee that would discharge it bounds one count of what was sent by
-  another, which is read where a macrostep ends, while the wire carries each send as it is told inside the
-  macrostep, so the order the receiver is given is the order inside the macrostep, which no guarantee read at its
-  end states; and a count of what was sent is held at one past the most events that come (D12), so two such counts
-  do not compare as they would unheld. It needs a guarantee read at each send, a change of D4's observation. A
-  causal group by composition (step 6) rests on it. The product judges both meanwhile. The obligation as a kind of
+- Left: an assumption of the order events come in, which needs a guarantee read at each send, a change of D4's
+  observation (D15 builds it). A causal group by composition (step 6) rests on it. The obligation as a kind of
   ADR 0169 D3 (`composition`) is left as D9 leaves it: the binding's promise read here is the one D3's row names,
   and whether the connector keeps it is that row's obligation, not this judgement's.
 - Tests: `an_event_that_keeps_coming_is_discharged_over_a_channel_that_delivers_it`,
@@ -1198,3 +1202,108 @@ said by TLC's account alone, which names actions and variables and no line of a 
   that a check keeps coming is discharged, and over the one whose bindings declare none, where that discharge does
   not stand and neither guarantee of the deployment is judged.
 - Migration: none. An `<sce:recurs>` named as the assumption of a discharge was refused before.
+
+## Amendment, 2026-12-09: the order events come in, read send by send (D15)
+
+- Requested by: order step 5, and what D14 left. An assumption of safety speaks of what its machine observes, and
+  what the receiver of a channel that keeps order observes is the order its events come in. D12's counts could not
+  say it: a count was compared only with one of the other side; a guarantee over counts was read where a step of
+  its machine ended, while a wire takes each send as the step tells it; and a count of what was sent is held one
+  past the most events that come, so two such counts did not compare as they would unheld. The number D15 is this
+  record's own.
+- **D15. What crosses the interface is a sequence of sends, read at each send; an assumption may say the order the
+  events came in, a guarantee the order its machine sent in; and over a channel that keeps the order sent and loses
+  nothing, what came before an event is what was sent before it.**
+  - The observation (D4 amended). What a macrostep sent was observed as a set where the macrostep ended, and the
+    counts of D12 where each step ended. The sends of a macrostep are a sequence, the order its steps told them and
+    each step's in the order its statements made them, and that is the order a channel that keeps order gives them
+    in. A guarantee that compares two counts of what was sent reads that sequence send by send: after each send out
+    of the session, with the counts as the step that told it began and the sends of that step up to it (`SentAt`). The
+    macrostep's sequence is so read whole, each step's sends after the counts of those before, and at each send the
+    guarantee reads a finite prefix of the run's sends. No history holds the sequence of a macrostep: the sends one
+    step tells are a sequence its statements bound (the step's `told.called`), and the module keeps besides only
+    the counts as that step began (`sentBefore`). So no bound of the sends of a macrostep is needed, which would be
+    proven only where the microsteps of one are (docs/adr/0076), and a macrostep that does not end, which the judge
+    must report (`every macrostep ends`), grows no history. `sent()` still asks whether the macrostep told a send,
+    which the set of the sequence's elements answers, and `sent` stays that set.
+  - The assumption of order. In the condition of an `<sce:always>` assumption a `cameCount()` may be compared with
+    another: the events of two names that came before the event now coming, which is the order the machine was
+    given them in (`_event.name != 'b' || cameCount('b') < cameCount('a')`: a `b` comes only after more `a`).
+    What came is at most the most events that come, so the comparison reads as it would unheld. A `sentCount()`
+    compared with another in an assumption is refused: what the machine sent is no order it is given.
+  - The guarantee of order. In the condition of an `<sce:always>` guarantee a `sentCount()` may be compared with
+    another: the order the machine sends in. A condition that compares two is a guarantee of the order of sends; it
+    compares counts of what was sent and nothing else, and is read at each send out of the session. One that also
+    reads a `cameCount()`, a state, data or a send is refused by name: a guarantee is read where a step ends, and
+    an order of sends at each send, which are two moments. A `cameCount()` compared with another in a guarantee is
+    refused: what had come when a macrostep began is read in an assumption where each event comes.
+  - The hold. A count of what was sent is held one past the most events that come (D12), so that a machine that
+    keeps sending while nothing comes still has a finite search. A comparison of such a count with one of what came
+    reads as it would unheld, as D12 says. A guarantee of the order of sends is read where no count it compares has
+    passed the most events that come, and a run says whether one did (`SentCountsUnheld`): where one did, a verdict
+    that holds holds within *the most sends of an event an order of sends counts* (that most), and what lies past it
+    is not judged. No comparison reads a held count as one it is not: the hold bounds the search, and is named where
+    the search reaches it.
+  - The discharge. A channel keeps the order sent and loses nothing where it is a wire whose sender's binding
+    declares `ordering: required` and `receipt: durable`, or the journal of the sender the receiver follows where
+    the receiver's pool takes every entry (`JournalService.tla`: a session's entries are in the order it made
+    them, and a reader takes them in order, each once, and passes none). Over such a channel what came to the
+    receiver of an event the sender alone sends it over that channel, before an event that now comes over it, is
+    what the sender had sent of it before that event: `came + [the event] = sent`, the sender's counts taken where
+    it sent the event, where D12's `<=` held at any moment after. Where the discharge names a guarantee of the order
+    of sends, `Counted<n>x<k>` states, for the events that come over the channel its sends go by, that premise for
+    each event the receiver counts that the sender sends over that channel; `<=` for what comes from another
+    member, as before; nothing for what the sender sends over another of its channels, since no order holds between
+    two channels; and the guarantee read where the sender sent the event (`OrderKept<n>x<k>`). An event the sender
+    sends over another channel is stated as D12 states it, with no premise of the guarantee, and a discharge that
+    names a bound of what was sent by what had come (D12) is stated as D12 states it: such a bound already holds of
+    any moment after the send, and reads no order.
+  - What a guarantee of the order of sends discharges. One that compares counts of the sends over the one channel
+    to the receiver that keeps order and loses nothing; one that compares sends of another channel, or of two, is
+    refused by name. Over a channel that keeps no order the discharge does not stand, the key the binding lacks
+    named (`ordering: required`, `receipt: durable`), or the key of the pool that takes the entries of its own,
+    since the order the sender sends in is then not the order the receiver is given. The receiver's most is at most
+    the sender's: the receiver takes at most its most events, so at each send it takes the counts the guarantee
+    compares are at most that and within the sender's hold. A receiver whose exploration lets more come than its
+    sender's is a problem of the declaration, both mosts named.
+  - Why it is sound: D10 and D12, with the channel's promise read. Take the first arrival at a member `R` that
+    breaks an assumption over counts every discharge of which stands, of an event `e` a member `S` sent over a
+    channel that keeps order and loses nothing. Up to it every arrival met the discharged assumptions, so the prefix
+    of each member is a behaviour of it alone. The channel gives `R` what `S` sent over it in the order sent, none
+    lost and none repeated, so what came to `R` over it before `e` is what `S` sent over it before `e`, and what
+    came of an event the receiver counts and `S` alone sends it over that channel is what `S` had sent of it before
+    `e`. The guarantee of `S` holds where `S` sent `e`: it is read at each send, and within the hold, since `R` takes
+    at most its most and that is at most the most of `S`. What came to `R` from other members is bounded as D12
+    says. The counts at that moment meet the premise of `Counted<n>x<k>`, so the assumption lets `e` come: no first
+    such arrival exists. Each comparison is of two counts, or of a count and one more than another, and so is each
+    equality: values from 0 to the number of counts still find every order of them, since a count and one more than
+    another are consecutive among those values exactly where they are among the counts.
+  - The progress half (D14) on it. A discharge of progress reads of its sender whether an observation's sends meet a
+    condition (`sent()`), which the set of the sequence's elements answers; reading the sequence send by send
+    changes no set, and `Progress<n>x<k>` is stated over sets as before. Its channel reads no order: an event that
+    keeps coming comes whatever order the others come in. A discharge of an order is one of safety, so it may lie on
+    a circle of discharges as D9's do, and a circle of progress that passes through one is none (D14).
+  - The causal group on it. A causal group (D6, `CausalGroup.tla`) keeps the changes of each maker in the order made,
+    loses none, and gives a change to each member after every change its maker had delivered when it made it. An
+    order over a group is so discharged by the premises above and one more: of a change another member makes, what
+    came to the receiver before a change of the sender comes is at least what had come of it to the sender when the
+    macrostep that made the change began, its past being delivered first; the sender's guarantee bounds what it made
+    by what had come to it (D12). That is how an answer is discharged as coming after its question, and it rests on
+    nothing D15 does not give: a count read at each send, the equality over the changes of one maker, and the past.
+    It is left: composition still refuses a change in a group whose view names another member, and the product
+    judges it (D6, D9).
+  - Left: the discharge of an order over a causal group, with the premise of the past above; a guarantee of the order
+    of sends of several machines (D13 reads an order of sends of no member: it is read at each send of one machine,
+    and at no moment of another); and an order of sends read together with what came.
+- Tests: `an_order_of_sends_is_read_at_each_send_it_tells` and
+  `an_order_is_compared_where_its_moment_reads_both_counts` (`formal/properties.rs`),
+  `an_order_of_events_is_discharged_over_a_channel_that_keeps_it` and
+  `an_order_of_sends_discharges_nothing_over_a_channel_that_keeps_none` (`formal/properties/composition.rs`),
+  `a_verdict_names_the_hold_an_order_of_sends_reached` (`formal/verdicts.rs`), and the deployment of
+  `order_properties.scxml` in the formal models gate: judged by composition where the sender's binding keeps order
+  and loses nothing, the receiver's assumption that a second comes only after a first discharged by the sender's
+  guarantee of the order it sends in, and over the deployment whose binding promises neither
+  (`order_loose_properties.scxml`), where that discharge does not stand; and over the product of each, where the
+  receiver keeps its guarantee over the ordered wire and breaks it over the other.
+- Migration: none. A comparison of two counts of one side was refused before. A properties document that compares
+  none is written as it was, and the module of one that reads no order of sends is the text it was.
