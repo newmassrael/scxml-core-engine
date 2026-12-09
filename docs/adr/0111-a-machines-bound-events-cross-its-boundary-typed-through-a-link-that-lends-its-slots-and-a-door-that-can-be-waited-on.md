@@ -2136,6 +2136,8 @@ holds until then.
 The order of what the Bazel entry leaves, continued from the amendment before this one:
 
 4. A prefix of its own for one forge runtime's headers, which ends the collision and both builds' refusals.
+   Taken (2026-12-09), in CMake and in Bazel: the C forge runtime's headers are `sce/c/forge/*.h`, and the decisions
+   are the amendment of that date at the end of this record.
 
 ## Amendment, 2026-12-08: the C11 machine sends over a link
 
@@ -2709,7 +2711,8 @@ reason, the ten shared names, and is retired with it:
   source (`backends/c/tests/unit`), with the options CMake compiles it with, against `@sce//:sce_core` and
   `@sce//:sce_seam_runtime_c`. The two targets the smoke held to their refusals are gone with the refusals.
   `sce-build`'s `a_c_runtime_is_a_cc_target_of_the_bazel_channel` holds the aliases and the absence of the retired
-  names.
+  names, and `the_bazel_probe_of_both_forge_runtimes_is_the_cmake_unit` holds the probe to the CMake target: its one
+  source, the C++ standard and the options CMake states, and the runtimes CMake links, by the names of their aliases.
 
 A consumer's C written by hand against the runtime includes the new names, and a Bazel consumer of
 `sce_c11_library` writes a `cc_library` (docs/SCE_CODEC_CONSUMER_MIGRATION.md, "The C forge runtime's headers are
