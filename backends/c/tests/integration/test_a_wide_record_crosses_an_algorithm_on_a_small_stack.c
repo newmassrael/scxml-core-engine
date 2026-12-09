@@ -8,7 +8,9 @@
 // page; `page_relayed` hands the pointer it was lent and the place it was
 // handed on to `page_kept`, and answers whether it wrote the page, recording
 // its `precondition` failure where it did not; `page_counted` reads a field
-// through the pointer and writes the number it answers through the place.
+// through the pointer and writes the number it answers through the place;
+// `page_screened` calls `page_relayed` for nothing but its failure, handing it
+// no place, and `page_kept` handed no place writes none.
 // Before, each took the record by value and returned it by value or in a result
 // struct, a quarter of a megabyte in each frame of the chain.
 //
@@ -30,6 +32,7 @@
 #include "page_counted.h"
 #include "page_kept.h"
 #include "page_relayed.h"
+#include "page_screened.h"
 
 // The bound of the page's text.
 #define TEXT_BOUND ((size_t)262141u)
@@ -52,12 +55,19 @@ static bool counted_written;
 static uint32_t counted;
 static bool overflowed_written;
 static uint32_t past;
+static bool screened_written;
+static uint32_t screened;
+static bool screen_refused_written;
+static uint32_t screen_refused;
+static sce_forge_algorithm_error_t screen_refused_why;
 static bool overflowed_failed;
 static sce_forge_algorithm_error_t overflowed_why;
 
 static void *call_on_the_small_stack(void *unused) {
     (void)unused;
     page_kept(&given, &kept);
+    // A caller that keeps none of the page hands no place.
+    page_kept(&given, NULL);
 
     sce_forge_algorithm_failure_t failure = {false, SCE_FORGE_ALGORITHM_OVERFLOW};
     relayed_written = page_relayed(&given, &relayed, &failure);
@@ -73,8 +83,15 @@ static void *call_on_the_small_stack(void *unused) {
     overflowed_failed = overflow.failed;
     overflowed_why = overflow.error;
 
+    sce_forge_algorithm_failure_t screening = {false, SCE_FORGE_ALGORITHM_OVERFLOW};
+    screened_written = page_screened(&given, &screened, &screening);
+
     // A count the precondition refuses: the page is not written, the failure is.
     given.count = 100u;
+    sce_forge_algorithm_failure_t screen_refusal = {false, SCE_FORGE_ALGORITHM_OVERFLOW};
+    screen_refused = 55u;
+    screen_refused_written = page_screened(&given, &screen_refused, &screen_refusal);
+    screen_refused_why = screen_refusal.error;
     sce_forge_algorithm_failure_t refusal = {false, SCE_FORGE_ALGORITHM_OVERFLOW};
     refused_written = page_relayed(&given, &refused, &refusal);
     refused_why = refusal.error;
@@ -126,6 +143,15 @@ int main(void) {
     }
     if (past != 77u) {
         (void)fprintf(stderr, "FAIL - page_counted wrote %u into its place and failed\n", (unsigned)past);
+        ++failures;
+    }
+    if (!screened_written || screened != 7u) {
+        (void)fprintf(stderr, "FAIL - page_screened answered %d with %u, expected 7\n", (int)screened_written,
+                      (unsigned)screened);
+        ++failures;
+    }
+    if (screen_refused_written || screen_refused_why != SCE_FORGE_ALGORITHM_PRECONDITION || screen_refused != 55u) {
+        (void)fprintf(stderr, "FAIL - page_screened did not pass on the failure of the call it made\n");
         ++failures;
     }
     if (refused_written || refused_why != SCE_FORGE_ALGORITHM_PRECONDITION) {
