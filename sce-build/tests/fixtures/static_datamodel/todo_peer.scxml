@@ -614,8 +614,11 @@
       <sce:clear target="zoneOffsets4"/>
     </transition>
 
+    <!-- A refusal is counted by a sum that cannot fail: a handler of error.execution
+         that could raise error.execution again would take its own event for ever once
+         `refusals` held its largest value, and no macrostep would end. -->
     <transition event="error.execution" type="internal">
-      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
     </transition>
   </state>
 </scxml>
