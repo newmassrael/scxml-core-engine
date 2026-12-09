@@ -14,7 +14,7 @@
 # written by the statement before stays written, the one the call would have written does
 # not, and `error.execution` says so. The mutant takes one decision away:
 #
-#   the failure of a call is answered as a value of nothing.
+#   the failure of a call is recorded where the statement never reads it.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
 # INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -23,8 +23,8 @@ mutation_ctest --test-dir build -R '^c11_integration_static_scalars$'
 mutation_targets sce-build/src/forge/static_lowering.rs
 mutation_oracles backends/c/tests/integration/test_static_scalars.c sce-build/tests/fixtures/static_datamodel/scenarios/static_state_algorithm.json
 
-mutation_case "the failure of a call is answered as a value of nothing" <<'PY'
+mutation_case "the failure of a call is recorded where the statement never reads it" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "    if (!{}) {{\\n        return ({result_type}){{ .ok = false, .why = sce_f.error }};\\n    }}\\n    {}\\n}}",
-     "    if (!{}) {{\\n        return ({result_type}){{ .ok = true }};\\n    }}\\n    {}\\n}}")
+     "        let handed = written_out(Some(\"failure\"));",
+     "        let handed = written_out(Some(\"&(sce_forge_algorithm_failure_t){ false, SCE_FORGE_ALGORITHM_OVERFLOW }\"));")
 PY
