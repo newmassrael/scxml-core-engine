@@ -47,7 +47,7 @@ impl KeyGenerateInvoker for RecordingHost {
 fn each_use_reaches_the_host_as_the_variant_its_name_declares() {
     let requests: Arc<Mutex<Vec<GenerateRequest>>> = Arc::default();
     let mut engine = Engine::new(Policy::new());
-    engine.register_sce_host_key_generate_invoker(RecordingHost(Arc::clone(&requests)));
+    engine.register_invoker_of_sce_host_key_generate(RecordingHost(Arc::clone(&requests)));
     let Ok(()) = engine.initialize();
     engine.step();
     let uses = [
