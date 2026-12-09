@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D7: the product of the two machines of lend_deploy.yaml,
+     the holder built with `hasty`. A wire holds one event at most. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="lend_hasty_exploration">
+  <sce:deployment src="lend_deploy.yaml"/>
+  <sce:member machine="keeper" exploration="lend_keeper_exploration.scxml"/>
+  <sce:member machine="holder" exploration="lend_holder_hasty_exploration.scxml"/>
+  <sce:wire most="1"/>
+</scxml>

@@ -694,9 +694,10 @@ composes the verdicts; it holds the rest: that a contract is of a member and of 
 member's document, that a discharge names an assumption and a guarantee the two
 contracts state, that an event a member sends, or a fact it says into a journal
 another follows, is one the receiver's exploration gives (`formal/declaration`), and
-that a guarantee of the deployment reads one machine and is no `<sce:possible>`, an
-assumption discharged is an `<sce:always>`, and a guarantee that discharges one is an
-`<sce:always>` over `sent('<destination>', '<event>')` alone (`formal/no-translation`).
+that a guarantee of the deployment reads one machine and is no `<sce:possible>`, or reads
+several and is an `<sce:always>`, an assumption discharged is an `<sce:always>`, and a
+guarantee that discharges one is an `<sce:always>` over `sent('<destination>', '<event>')`
+alone (`formal/no-translation`).
 An assumption may tie what comes to what its machine sent by counts of what crossed the
 interface (docs/adr/0214, D12): `cameCount('<event>')` and
 `sentCount('<destination>', '<event>')` in an `<sce:always>`, each compared with a count
@@ -705,7 +706,12 @@ discharges such an assumption bounds what its machine sent by what had come to i
 part a `sentCount()` at most or below a `cameCount()`, joined by `&&` and `||`. A
 count in another form, under `<sce:arrival when="settled"/>` or compared otherwise, a
 guarantee of another shape discharging counts, and an event a count reads that comes
-from two members are refused by name (`formal/no-translation`).
+from two members are refused by name (`formal/no-translation`). A guarantee of the
+deployment that reads several machines (docs/adr/0214, D13) holds where what their
+`<sce:always>` guarantees admit, at every count the wires allow, meets it; it reads
+`<machine>.In()`, `<machine>.sent()` of a destination and an event, and a boolean
+`<data>` each machine publishes, and an integer `<data>` and the data a send carries
+are refused by name (`formal/no-translation`).
 
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one

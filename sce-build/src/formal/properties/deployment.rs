@@ -3832,14 +3832,14 @@ pub(super) const EVENT_OF_ONE_MACHINE: &str =
 /// One member as a condition reads it: its name, the record of the product
 /// that holds its last observation and the one that holds the observation
 /// before it, the words a refusal names it by, and what it holds.
-struct Reader<'a> {
-    name: &'a str,
+pub(super) struct Reader<'a> {
+    pub(super) name: &'a str,
     /// The record of each of the member's sessions, in the order of their
     /// indices: one, or one for each session of its family.
-    records: Vec<String>,
-    befores: Vec<String>,
-    whose: String,
-    world: World<'a>,
+    pub(super) records: Vec<String>,
+    pub(super) befores: Vec<String>,
+    pub(super) whose: String,
+    pub(super) world: World<'a>,
 }
 
 /// One condition of a guarantee of a deployment: the condition as a
@@ -3968,7 +3968,7 @@ fn choices(families: &[usize], sessions_of: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// last observations, or `None` with its refusal recorded; `read` is given
 /// each member it reads, by its place. `previous`: whether it may read the
 /// observation before a member's last (`<sce:step>`).
-fn condition(
+pub(super) fn condition(
     readers: &[Reader<'_>],
     chosen: &[usize],
     place: &str,

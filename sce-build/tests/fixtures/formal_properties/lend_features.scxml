@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D13 and ADR 0057: the features lend_holder.scxml is
+     written against. `hasty` builds the holder with a defect: it hands the
+     keeper back what it was lent and goes on holding it, so a property of
+     the deployment is judged of the machines that have it as well as of
+     those that do not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="lend_features">
+  <sce:feature name="hasty"/>
+</scxml>

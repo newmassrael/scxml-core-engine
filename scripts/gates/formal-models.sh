@@ -572,6 +572,33 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "$GUARD_UNREAD" \
         "GUARD-1 (<sce:always>): not judged: \`post\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD" \
         "GUARD-2 (<sce:always>): not judged: \`gate\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD"
+    # docs/adr/0214, D13: a keeper that lends one thing and the holder it lends
+    # it to, and a guarantee of the deployment that reads both: the keeper is
+    # never free while the holder holds the thing. Over the product it holds,
+    # and the holder built with its defect, which hands the thing back and
+    # goes on holding it, breaks it. By composition each machine is judged
+    # alone by its own guarantee over the counts of what crossed its
+    # interface, and the guarantee of the two follows from those at every
+    # count the wires allow, which forge and repeat nothing; it holds within
+    # the bounds each machine was judged alone within. The holder built with
+    # its defect breaks its own guarantee alone, so the guarantee of the two
+    # rests on what does not hold and is not judged.
+    judge_properties lend_properties.scxml lend_exploration.scxml 0 \
+        "every property holds as judged"
+    judge_properties lend_properties.scxml lend_hasty_exploration.scxml 1 \
+        "LEND-1 (<sce:always>): violated"
+    LEND_MOST="holds within: the most events from outside (3) reached"
+    judge_properties lend_properties.scxml lend_composed_exploration.scxml 0 \
+        "\`keeper\`: every macrostep ends: $LEND_MOST" \
+        "\`keeper\`: KEEPER-1 (<sce:always>): $LEND_MOST" \
+        "\`holder\`: every macrostep ends: $LEND_MOST" \
+        "\`holder\`: HOLDER-1 (<sce:always>): $LEND_MOST" \
+        "LEND-1 (<sce:always>): holds within: \`keeper\`: the most events from outside (3); \`holder\`: the most events from outside (3) reached" \
+        "LEND-1: holds of the deployment at every size of it, by composition: \`keeper\` keeps KEEPER-1 and \`holder\` keeps HOLDER-1 judged alone, which imply it at every count the wires allow" \
+        "every property holds as judged"
+    judge_properties lend_properties.scxml lend_composed_hasty_exploration.scxml 1 \
+        "\`holder\`: HOLDER-1 (<sce:always>): violated" \
+        "LEND-1 (<sce:always>): not judged: it rests on what does not hold: \`holder\`: HOLDER-1 (<sce:always>): violated"
     # docs/adr/0214, D6 and D8: the yard again, its post built with the defect,
     # judged for what comes of a revocation, each guarantee in a form of its
     # own over the product. That the post comes to be shut once the gate is

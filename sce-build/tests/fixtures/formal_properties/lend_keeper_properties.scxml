@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D12 and D13: the keeper's contract. It assumes nothing of
+     its environment, and guarantees that while it is free it has lent the
+     thing no more often than the thing came back (KEEPER-1), read of the
+     counts of what crossed its interface. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="lend_keeper_properties">
+  <sce:machine src="lend_keeper.scxml"/>
+  <sce:guarantee>
+    <sce:always req="KEEPER-1"
+                cond="!In('free') || sentCount('#holder', 'holder.grant') &lt;= cameCount('keeper.back')"/>
+  </sce:guarantee>
+</scxml>

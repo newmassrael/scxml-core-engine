@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3, D7 and D13: the keeper of lend_deploy.yaml, searched
+     with at most three events arriving: a request, and the thing handed back
+     at any moment. Judged alone, the thing handed back is an event from
+     outside like any other; in a product with the holder it comes off the
+     holder's wire. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="lend_keeper_exploration">
+  <sce:machine src="lend_keeper.scxml"/>
+  <sce:outside most="3">
+    <sce:event name="keeper.ask"/>
+    <sce:event name="keeper.back"/>
+  </sce:outside>
+</scxml>
