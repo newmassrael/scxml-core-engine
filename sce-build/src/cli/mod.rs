@@ -8160,10 +8160,15 @@ fn check_reached_documents(
         // child takes no parent type (`generate --as-child`): judged once for
         // each of the two renderings the run's backends ask for.
         let child = matches!(unit.role, crate::import_closure::Role::Child { .. });
+        // A seam a machine of the closure calls through another lane's
+        // interface is judged by that machine's own check, which reads it as
+        // the import it is, and by no check of its own on that lane
+        // ([`crate::import_closure::Unit::read_as_an_import_alone`]).
         let (templated, plain): (Vec<Language>, Vec<Language>) = flags
             .langs
             .iter()
             .copied()
+            .filter(|lang| !unit.read_as_an_import_alone(*lang))
             .partition(|lang| child && *lang != Language::C11);
         let mut reached: Vec<LanguageVerdict> = Vec::new();
         for (langs, as_child) in [(plain, false), (templated, true)] {
@@ -8838,6 +8843,13 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
         // docs/adr/0174, D1: a document whose unit the run names by its path
         // lives there already, and no copy of it is written.
         if crate::forge::extern_unit::written_elsewhere(&externs, unit) {
+            continue;
+        }
+        // docs/adr/0170, the amendment for a C++ machine that calls a seam,
+        // item 9: the seam's interface is another lane's, and the machine's
+        // generation reads the seam as the import it is and writes no file
+        // of it ([`crate::import_closure::Unit::read_as_an_import_alone`]).
+        if unit.read_as_an_import_alone(lang) {
             continue;
         }
         let directory = root.join(unit.directory(lang, args.kotlin_package_prefix.as_deref()));
