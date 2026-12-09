@@ -72,6 +72,9 @@ pub mod slot_order;
 // The count of the steps a map's operations take, in a build that measures
 // them (feature `count-steps`, docs/adr/0169, R4).
 pub mod steps;
+// A run its host lends cut into stripes of one length, and a map whose values
+// lie in one (docs/adr/0206, D4).
+pub mod stripes;
 // The one generational index of SCE: the name a slot of a map a host lends,
 // of a buffer pool, of a link table or of a door's table crosses an interface
 // by (docs/adr/0154, D2, and docs/adr/0111, D4, as amended 2026-12-05).
@@ -104,6 +107,7 @@ pub use map::{
 };
 pub use slot_index::SlotIndex;
 pub use slot_order::SlotOrder;
+pub use stripes::{StripedIter, StripedMap, Stripes, StripesRefused};
 
 pub use list_storage::Drain;
 use list_storage::ElementStore;
