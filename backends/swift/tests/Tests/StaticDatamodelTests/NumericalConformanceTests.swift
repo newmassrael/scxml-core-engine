@@ -16240,8 +16240,8 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
 
     // Count first: a vocabulary that gained or lost a variant without the manifest moving
     // would otherwise satisfy every assertion below.
-    #expect(variants.count == 19, "pattern_kind: oracle variant count")
-    guard variants.count == 19 else {
+    #expect(variants.count == 23, "pattern_kind: oracle variant count")
+    guard variants.count == 23 else {
         return
     }
 
@@ -16308,72 +16308,100 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.fieldNotify.declaredName == "fieldNotify", "pattern_kind.fieldNotify declared name")
-    #expect(try oracleText(variants[9].member("name")) == "invokeStart", "pattern_kind variant 9 name")
+    #expect(try oracleText(variants[9].member("name")) == "valueSubscribe", "pattern_kind variant 9 name")
     #expect(
-        try oracleNumberText(variants[9].member("value")) == String(PatternKind.invokeStart.rawValue),
+        try oracleNumberText(variants[9].member("value")) == String(PatternKind.valueSubscribe.rawValue),
+        "pattern_kind.valueSubscribe"
+    )
+    // The name the declaration answers is the one the document wrote.
+    #expect(PatternKind.valueSubscribe.declaredName == "valueSubscribe", "pattern_kind.valueSubscribe declared name")
+    #expect(try oracleText(variants[10].member("name")) == "valueReset", "pattern_kind variant 10 name")
+    #expect(
+        try oracleNumberText(variants[10].member("value")) == String(PatternKind.valueReset.rawValue),
+        "pattern_kind.valueReset"
+    )
+    // The name the declaration answers is the one the document wrote.
+    #expect(PatternKind.valueReset.declaredName == "valueReset", "pattern_kind.valueReset declared name")
+    #expect(try oracleText(variants[11].member("name")) == "valueChange", "pattern_kind variant 11 name")
+    #expect(
+        try oracleNumberText(variants[11].member("value")) == String(PatternKind.valueChange.rawValue),
+        "pattern_kind.valueChange"
+    )
+    // The name the declaration answers is the one the document wrote.
+    #expect(PatternKind.valueChange.declaredName == "valueChange", "pattern_kind.valueChange declared name")
+    #expect(try oracleText(variants[12].member("name")) == "valueEnd", "pattern_kind variant 12 name")
+    #expect(
+        try oracleNumberText(variants[12].member("value")) == String(PatternKind.valueEnd.rawValue),
+        "pattern_kind.valueEnd"
+    )
+    // The name the declaration answers is the one the document wrote.
+    #expect(PatternKind.valueEnd.declaredName == "valueEnd", "pattern_kind.valueEnd declared name")
+    #expect(try oracleText(variants[13].member("name")) == "invokeStart", "pattern_kind variant 13 name")
+    #expect(
+        try oracleNumberText(variants[13].member("value")) == String(PatternKind.invokeStart.rawValue),
         "pattern_kind.invokeStart"
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.invokeStart.declaredName == "invokeStart", "pattern_kind.invokeStart declared name")
-    #expect(try oracleText(variants[10].member("name")) == "invokeStarted", "pattern_kind variant 10 name")
+    #expect(try oracleText(variants[14].member("name")) == "invokeStarted", "pattern_kind variant 14 name")
     #expect(
-        try oracleNumberText(variants[10].member("value")) == String(PatternKind.invokeStarted.rawValue),
+        try oracleNumberText(variants[14].member("value")) == String(PatternKind.invokeStarted.rawValue),
         "pattern_kind.invokeStarted"
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.invokeStarted.declaredName == "invokeStarted", "pattern_kind.invokeStarted declared name")
-    #expect(try oracleText(variants[11].member("name")) == "childEvent", "pattern_kind variant 11 name")
+    #expect(try oracleText(variants[15].member("name")) == "childEvent", "pattern_kind variant 15 name")
     #expect(
-        try oracleNumberText(variants[11].member("value")) == String(PatternKind.childEvent.rawValue),
+        try oracleNumberText(variants[15].member("value")) == String(PatternKind.childEvent.rawValue),
         "pattern_kind.childEvent"
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.childEvent.declaredName == "childEvent", "pattern_kind.childEvent declared name")
-    #expect(try oracleText(variants[12].member("name")) == "parentEvent", "pattern_kind variant 12 name")
+    #expect(try oracleText(variants[16].member("name")) == "parentEvent", "pattern_kind variant 16 name")
     #expect(
-        try oracleNumberText(variants[12].member("value")) == String(PatternKind.parentEvent.rawValue),
+        try oracleNumberText(variants[16].member("value")) == String(PatternKind.parentEvent.rawValue),
         "pattern_kind.parentEvent"
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.parentEvent.declaredName == "parentEvent", "pattern_kind.parentEvent declared name")
-    #expect(try oracleText(variants[13].member("name")) == "invokeDone", "pattern_kind variant 13 name")
+    #expect(try oracleText(variants[17].member("name")) == "invokeDone", "pattern_kind variant 17 name")
     #expect(
-        try oracleNumberText(variants[13].member("value")) == String(PatternKind.invokeDone.rawValue),
+        try oracleNumberText(variants[17].member("value")) == String(PatternKind.invokeDone.rawValue),
         "pattern_kind.invokeDone"
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.invokeDone.declaredName == "invokeDone", "pattern_kind.invokeDone declared name")
-    #expect(try oracleText(variants[14].member("name")) == "invokeCancel", "pattern_kind variant 14 name")
+    #expect(try oracleText(variants[18].member("name")) == "invokeCancel", "pattern_kind variant 18 name")
     #expect(
-        try oracleNumberText(variants[14].member("value")) == String(PatternKind.invokeCancel.rawValue),
+        try oracleNumberText(variants[18].member("value")) == String(PatternKind.invokeCancel.rawValue),
         "pattern_kind.invokeCancel"
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.invokeCancel.declaredName == "invokeCancel", "pattern_kind.invokeCancel declared name")
-    #expect(try oracleText(variants[15].member("name")) == "invokeError", "pattern_kind variant 15 name")
+    #expect(try oracleText(variants[19].member("name")) == "invokeError", "pattern_kind variant 19 name")
     #expect(
-        try oracleNumberText(variants[15].member("value")) == String(PatternKind.invokeError.rawValue),
+        try oracleNumberText(variants[19].member("value")) == String(PatternKind.invokeError.rawValue),
         "pattern_kind.invokeError"
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.invokeError.declaredName == "invokeError", "pattern_kind.invokeError declared name")
-    #expect(try oracleText(variants[16].member("name")) == "parallelRegionDone", "pattern_kind variant 16 name")
+    #expect(try oracleText(variants[20].member("name")) == "parallelRegionDone", "pattern_kind variant 20 name")
     #expect(
-        try oracleNumberText(variants[16].member("value")) == String(PatternKind.parallelRegionDone.rawValue),
+        try oracleNumberText(variants[20].member("value")) == String(PatternKind.parallelRegionDone.rawValue),
         "pattern_kind.parallelRegionDone"
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.parallelRegionDone.declaredName == "parallelRegionDone", "pattern_kind.parallelRegionDone declared name")
-    #expect(try oracleText(variants[17].member("name")) == "durableReceipt", "pattern_kind variant 17 name")
+    #expect(try oracleText(variants[21].member("name")) == "durableReceipt", "pattern_kind variant 21 name")
     #expect(
-        try oracleNumberText(variants[17].member("value")) == String(PatternKind.durableReceipt.rawValue),
+        try oracleNumberText(variants[21].member("value")) == String(PatternKind.durableReceipt.rawValue),
         "pattern_kind.durableReceipt"
     )
     // The name the declaration answers is the one the document wrote.
     #expect(PatternKind.durableReceipt.declaredName == "durableReceipt", "pattern_kind.durableReceipt declared name")
-    #expect(try oracleText(variants[18].member("name")) == "causalVector", "pattern_kind variant 18 name")
+    #expect(try oracleText(variants[22].member("name")) == "causalVector", "pattern_kind variant 22 name")
     #expect(
-        try oracleNumberText(variants[18].member("value")) == String(PatternKind.causalVector.rawValue),
+        try oracleNumberText(variants[22].member("value")) == String(PatternKind.causalVector.rawValue),
         "pattern_kind.causalVector"
     )
     // The name the declaration answers is the one the document wrote.
