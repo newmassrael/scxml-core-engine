@@ -46,7 +46,7 @@ use crate::forge::model::{
     ForgeImport, ForgeKind, SceType,
 };
 use crate::forge::term::{Atom, Term};
-use crate::forge::value_type::{Bound, TypeOf};
+use crate::forge::value_type::{Bound, TypeOf, WrittenType};
 
 /// The budget of a call of an algorithm that declares none: 2^24 ticks
 /// (docs/adr/0169, the review's settlement of Open question 1).
@@ -300,6 +300,76 @@ impl<'a> OwnTicks<'a> {
     }
 }
 
+/// What the content of a statechart reads and writes costs, over the
+/// variables of its data model and what each algorithm it imports costs
+/// (docs/adr/0169, D2 item 5): the expressions and the stores of the
+/// microsteps of a macrostep, which [`crate::macrostep_cost`] sums by the rules
+/// a body's statements are summed by.
+pub struct ContentCost<'a> {
+    analysis: Analysis<'a>,
+}
+
+impl<'a> ContentCost<'a> {
+    /// No variable in scope, with `imports` what each import costs
+    /// ([`imports_cost`]).
+    pub fn of(imports: &'a [(String, ImportCost)]) -> Self {
+        Self {
+            analysis: Analysis {
+                imports,
+                scope: Vec::new(),
+                callees: true,
+            },
+        }
+    }
+
+    /// Put the variable `name`, of the type `ty` it is written with, in scope.
+    pub fn declare_typed(&mut self, name: &str, ty: &WrittenType) {
+        let shape = self.analysis.type_shape(ty, name);
+        self.analysis.declare(name, shape);
+    }
+
+    /// Put `name`, holding what `shape` says, in scope.
+    pub fn declare(&mut self, name: &str, shape: Shape) {
+        self.analysis.declare(name, shape);
+    }
+
+    /// How many names are in scope: what [`Self::release`] goes back to.
+    pub fn mark(&self) -> usize {
+        self.analysis.scope.len()
+    }
+
+    /// End every name declared since `mark`.
+    pub fn release(&mut self, mark: usize) {
+        self.analysis.scope.truncate(mark);
+    }
+
+    /// What the expression `text` costs, a call's callee among it.
+    pub fn expr(&self, text: &str) -> Term {
+        self.analysis.expr(text)
+    }
+
+    /// What the value of the expression `text` is.
+    pub fn shape(&self, text: &str) -> Shape {
+        self.analysis.tree_shape(text)
+    }
+
+    /// What a store into the place `target` costs, its own tick its base.
+    pub fn store(&self, target: &str) -> Term {
+        self.analysis.stored(&self.analysis.tree_shape(target))
+    }
+
+    /// The entries of the map or the set `target` names.
+    pub fn entries(&self, target: &str) -> Term {
+        self.analysis.entries(target)
+    }
+
+    /// How many rounds a walk of `source` makes at most, and what its item
+    /// and its key are.
+    pub fn walked(&self, source: &str) -> (Term, Shape, Shape) {
+        self.analysis.walked(source)
+    }
+}
+
 impl<'a> Analysis<'a> {
     /// The walk of the body of `m`, its parameters and its constants in
     /// scope.
@@ -369,6 +439,13 @@ fn document_cost_within(
         }
         _ => None,
     }
+}
+
+/// What each algorithm and event schema `imports` names costs, read relative to
+/// `base_dir`, by the alias it is imported under: what the content of a
+/// statechart that imports them is a term of.
+pub fn imports_cost(imports: &[ForgeImport], base_dir: &Path) -> Vec<(String, ImportCost)> {
+    imported_costs(imports, base_dir, &mut Vec::new())
 }
 
 /// What each algorithm and event schema of `imports` costs, read relative to
@@ -534,7 +611,7 @@ fn with_length(shape: Shape, length: Term) -> Shape {
 
 /// The outermost length of `shape`, for a text, a byte string, a list, a map
 /// or a set.
-fn length(shape: &Shape) -> Option<&Term> {
+pub fn length(shape: &Shape) -> Option<&Term> {
     match shape {
         Shape::Text(len) | Shape::Seq { len, .. } | Shape::Keyed { len, .. } => Some(len),
         Shape::Scalar | Shape::Record(_) | Shape::Unknown => None,
@@ -543,7 +620,7 @@ fn length(shape: &Shape) -> Option<&Term> {
 
 /// What `operation` costs over `units` of what it is measured by, its contract
 /// ([`operation_cost`]).
-fn contract(operation: Operation, units: &Term) -> Term {
+pub fn contract(operation: Operation, units: &Term) -> Term {
     let cost = operation_cost(operation);
     Term::constant(u128::from(cost.base))
         .plus(&Term::constant(u128::from(cost.per_unit)).times(units))

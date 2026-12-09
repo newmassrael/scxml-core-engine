@@ -53,6 +53,7 @@ fn deploy_with_plugin(path: std::path::PathBuf) -> DeployConfig {
         codec_storage: Default::default(),
         streams: std::collections::BTreeMap::new(),
         build: None,
+        reaction_budget_ticks: None,
         source: None,
         text: None,
     }
@@ -313,6 +314,7 @@ fn deploy_without_plugin_preserves_baseline_only_semantics() {
         codec_storage: Default::default(),
         streams: std::collections::BTreeMap::new(),
         build: None,
+        reaction_budget_ticks: None,
         source: None,
         text: None,
     };

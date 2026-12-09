@@ -3674,6 +3674,9 @@ fn render_statechart(
     if let Some(cap) = m.scheduler_capacity {
         clauses.push((Word::ClauseScheduler, cap.to_string()));
     }
+    if let Some(ticks) = m.budget {
+        clauses.push((Word::ClauseBudget, ticks.to_string()));
+    }
     // The clause list's parentheses and commas are this construct's
     // punctuation and stay text, the same call the algorithm signature
     // gets — see `page`'s module note. Its KEYS are words, so a lexicon

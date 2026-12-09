@@ -166,6 +166,16 @@ pub struct DeployConfig {
     #[serde(default)]
     pub build: Option<BuildConfig>,
 
+    /// `reaction_budget_ticks:` (docs/adr/0169, D2 item 5): the most ticks one
+    /// macrostep of any machine this deployment places may cost, the deadline
+    /// of a reaction under the synchronous hypothesis. A machine whose
+    /// macrostep's cost passes it is refused where it is generated
+    /// (`obligation/cost-over-budget`, at `generate`), beside the budget its
+    /// own document declares. A positive number; absent, only the document's
+    /// budget holds.
+    #[serde(default)]
+    pub reaction_budget_ticks: Option<std::num::NonZeroU64>,
+
     /// The path this deployment was read from, as its reader was given it:
     /// the `location.file` of every refusal of a fact this deployment states
     /// (SCE_ERROR_CONTRACT.md §2.2). Not a key of the file; set by
