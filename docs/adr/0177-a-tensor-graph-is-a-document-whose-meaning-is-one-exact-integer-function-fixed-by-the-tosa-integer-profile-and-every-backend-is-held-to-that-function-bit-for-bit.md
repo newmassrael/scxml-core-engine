@@ -14,8 +14,8 @@
 - Built 2026-12-09: step 6, the Rust lowering with D7's check at the function's entry, its fixture in the numerical
   harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6); since, the six other lanes and the rows of
   ADR 0169's manifest ("Order of work", step 6, "Built since").
-- Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions, CAST, TABLE, REVERSE and TRANSPOSE
-  ("Order of work", step 7).
+- Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions, CAST, TABLE, REVERSE, TRANSPOSE,
+  SLICE, PAD, TILE and CONCAT, with CONST_SHAPE ("Order of work", step 7).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -500,6 +500,26 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        transposition is the input's strides permuted; a reversal is a `Part` marked `reversed`, the index's
        distance from the axis's last index, kept apart from the dimensions that merge.
      - The numerical harness holds every lane to `tensor_graph_layout` (`tests/forge/resources/tensor_graph_layout.scxml`).
+   - Built 2026-12-09: SLICE, PAD, TILE and CONCAT, the data layout operators that read a `shape_t` argument or a
+     list of inputs, and CONST_SHAPE, which defines a `shape_t`.
+     - `shape_t` is a type of the graph's values, a list of `tensor_size_t` (the whole of `i64` at
+       `MAX_LOG2_SIZE` 63), written as a CONST_SHAPE's text. TOSA makes each `shape_t` argument a compile-time
+       constant, so a graph's input or output is never of `shape_t` (`sce:dtype` refused by its rule), and a
+       `start`, `size`, `padding` or `multiples` that names a value no CONST_SHAPE defines is
+       `tensor-graph/argument-not-constant`, whose message now names the operator that should define it.
+     - CONCAT's `input1`, a `tensor_list_t`, is written as a list of names, `input1="[x, y]"`, each defined above
+       it, and read as `TensorArgumentValue::Values`, an additive change of the forge AST (pre-release, D5).
+     - Each check states the specification's conditions in its order, the levels `MAX_RANK` and
+       `MAX_TENSOR_LIST_SIZE` among them; the interval analysis moves the intervals with the elements, PAD's
+       constant where it pads.
+     - The lowering's step for SLICE and TILE is `Compute::Rearrange`, a slice's `Read` carrying the offset of the
+       block's first element as its `base`, a tiling's coordinates taken modulo the input's extents. PAD is
+       `Compute::Pad`, the input read where each padded coordinate is of it (`Within`), and CONCAT is
+       `Compute::Concat`, the first input whose coordinates along the axis hold the element's; both move the read
+       back by what comes before the input. No `shape_t` is printed: each is read where the lowering is decided.
+     - RESHAPE still takes its output's shape from the output's declared shape, not from TOSA 1.1's `shape`
+       argument of `shape_t`; the two are the same function, and reading the argument is a later change.
+     - The numerical harness holds every lane to `tensor_graph_shape` (`tests/forge/resources/tensor_graph_shape.scxml`).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
 
