@@ -725,7 +725,7 @@ jobs:
       if: always()
       run: |
         df -h .
-        du -sh ~/.cache/sce-gate-containers/workspace-tests/target \
+        du -sh target/gate-containers/workspace-tests \
           ~/.cache/sce-gate-containers/workspace-tests/cargo/registry \
           ~/.cache/sce-gate-containers/workspace-tests/cargo/git 2>/dev/null || true
 

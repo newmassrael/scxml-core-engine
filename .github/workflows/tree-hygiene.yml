@@ -187,7 +187,7 @@ jobs:
       if: always()
       with:
         name: tree-hygiene-shard-${{ matrix.shard }}
-        path: ~/.cache/sce-gate-containers/tree-hygiene/target/tree-hygiene-shard/
+        path: target/gate-containers/tree-hygiene/tree-hygiene-shard/
         retention-days: 30
         if-no-files-found: warn
 

@@ -121,7 +121,7 @@ jobs:
     - name: Publish the summary
       if: always() && steps.base.outputs.base != ''
       run: |
-        summary=~/.cache/sce-gate-containers/generated-diff/target/generated-diff/summary.md
+        summary=target/gate-containers/generated-diff/generated-diff/summary.md
         if [ -f "$summary" ]; then
           cat "$summary" >> "$GITHUB_STEP_SUMMARY"
         fi
@@ -131,7 +131,7 @@ jobs:
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: generated-diff
-        path: ~/.cache/sce-gate-containers/generated-diff/target/generated-diff/
+        path: target/gate-containers/generated-diff/generated-diff/
         if-no-files-found: ignore
 
     # What the compile cache answered of this job, and what it could not

@@ -154,7 +154,7 @@ jobs:
         if: always()
         with:
           name: authoring-core-shard-${{ matrix.shard }}
-          path: ~/.cache/sce-gate-containers/authoring-core/target/authoring-core-shard/
+          path: target/gate-containers/authoring-core/authoring-core-shard/
           retention-days: 30
           if-no-files-found: warn
 
