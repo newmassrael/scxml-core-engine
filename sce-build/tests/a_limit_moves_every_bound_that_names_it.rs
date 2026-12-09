@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::forge::value_type::{Bound, WrittenType};
+use sce_build::generator::Language;
+use sce_build::{compile_forge_file, ForgeCompileOptions};
 use tempfile::{tempdir, TempDir};
 
 fn sce_codegen_bin() -> PathBuf {
@@ -945,6 +947,46 @@ fn an_algorithm_reads_a_bound_by_its_name() {
         "a read of a bound the algorithm does not name was taken:\n{out}"
     );
     assert!(out.contains("rooms"), "the refusal names the read:\n{out}");
+}
+
+/// A working list that holds what the list an algorithm returns holds names that
+/// list's bound and moves with it: `sce:std/merge/merkle_prune` reads its digest
+/// into two working lists of `merge_digest`, the bound of the digest it returns,
+/// so a build that holds a larger digest prunes one. A working list of a number of
+/// its own would stay at 2048 while the digest moved, and fail
+/// `capacity-exceeded` on the bounded backends for a digest the result holds.
+#[test]
+fn a_working_list_moves_with_the_bound_of_the_list_it_is_read_beside() {
+    let document = repo_root().join("stdlib/merge/merkle_prune.scxml");
+    let generated = |language: Language| -> String {
+        let limits = sce_build::limits::Limits::none()
+            .with("merge_digest", 4096)
+            .expect("a limit");
+        let _scope = sce_build::limits::scope(&limits);
+        let output = compile_forge_file(&document, language, &[], &ForgeCompileOptions::default())
+            .unwrap_or_else(|e| panic!("{} at merge_digest=4096: {e}", language.canonical_name()));
+        output
+            .files
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let c11 = generated(Language::C11);
+    for held in ["uint64_t items[4096];", "uint32_t items[4096];"] {
+        assert!(c11.contains(held), "the work holds `{held}`:\n{c11}");
+    }
+    assert!(
+        !c11.contains("items[2048]"),
+        "a list stayed at the bound the document writes:\n{c11}"
+    );
+    let rust = generated(Language::Rust);
+    for held in [
+        "BoundedList::<u64, 4096, SceStorage>::with_capacity(4096)",
+        "BoundedList::<u32, 4096, SceStorage>::with_capacity(4096)",
+    ] {
+        assert!(rust.contains(held), "the body holds `{held}`:\n{rust}");
+    }
 }
 
 /// A codec whose length is held in a `uint32` and whose payload's bound names the
