@@ -1589,6 +1589,12 @@ impl ClientCore {
             }
         };
         if let Some(membership) = self.membership.as_mut() {
+            // docs/formal/BrowserNode.tla, `PTake`: the store numbers the requests of each
+            // incarnation from one, so the low-water mark of one the core did not hold starts
+            // there too.
+            if kept.incarnation.is_some() && kept.incarnation != membership.incarnation {
+                membership.next = 1;
+            }
             membership.incarnation = kept.incarnation;
             membership.nonce = kept.nonce.clone();
         }
@@ -3507,8 +3513,10 @@ mod tests {
     /// incarnation its store holds; a fence of it tells what was not acknowledged and asks the
     /// store to let go of it, and the lane goes on under what the store holds then, an
     /// incarnation another page took among them, so that the fence of the other lane's exchange
-    /// under the one that ended changes nothing more. Red if `ClientCore::new` reads no
-    /// incarnation of the store, or `take_fence` goes on without the store.
+    /// under the one that ended changes nothing more; its low-water mark starts at one, as the
+    /// store numbers each incarnation's requests (`PTake`). Red if `ClientCore::new` reads no
+    /// incarnation of the store, `take_fence` goes on without the store, or `take_kept` keeps
+    /// the mark of the incarnation before.
     #[test]
     fn a_fence_lets_go_of_the_stores_incarnation_and_the_lanes_go_on_under_what_it_holds() {
         let mut core = ClientCore::new(kept_instance(Kept {
@@ -3548,8 +3556,8 @@ mod tests {
         );
         assert_eq!(
             core.step(answered(Lane::Poll, status(412, &[]))),
-            [fenced(), carry(Lane::Poll, under(8, 6, None, 500, &[]))],
-            "the poll goes on under the incarnation another page took"
+            [fenced(), carry(Lane::Poll, under(8, 1, None, 500, &[]))],
+            "the poll goes on under the incarnation another page took, whose numbers start at one"
         );
     }
 

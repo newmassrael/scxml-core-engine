@@ -210,8 +210,17 @@ Each step lands with a test that fails without it.
    (`Input::Kept`); and `node.mjs` makes each change in one transaction of the store, the nonce written only where it
    holds neither an incarnation nor a nonce, the offer only where it holds no incarnation and waits on the join of that
    nonce, a fence letting go of the incarnation, where the store still holds it, and deleting what was accepted under
-   it (D6). The kit holds two pages that both speak to one incarnation, and a fence to that deletion
-   (`docs/formal/BrowserNode.tla`: `PNonce`, `PJoin`, `PTake`, `PFenced`). The engines' versions the kit runs in
+   it (D6). The number of a request is the store's too, as the model has it: an instance's store accepts a request
+   only while it holds an incarnation (`PAccept`), so a request handed before the join, or after a fence, is refused
+   (`NodeRefused` `unjoined`), nothing of it is kept, and the page hands it again once the node publishes `joined`;
+   and it numbers each request within the incarnation, from one at the offer it takes (`PTake`), in the transaction
+   that accepts it, writing the number as the envelope's `sequence_no` (ADR 0113 D5; the module's `numbered`), so
+   the core's low-water mark of a new incarnation starts at one. The kit holds two pages that both speak to one
+   incarnation, a request refused before the join and numbered first once handed again, and a fence to that deletion
+   and to the numbering from one after it (`docs/formal/BrowserNode.tla`: `PNonce`, `PJoin`, `PTake`,
+   `PAccept`, `PFenced`). None of this is the C++ client core's (ADR 0181): it has a native shell and no browser
+   one, keeps its membership itself as the native Rust shell does, and so takes no `Task::Keep`; the browser shell is
+   this record's Rust module alone (D2). The engines' versions the kit runs in
    are the pins of `scripts/install_chrome.sh` and `scripts/install_firefox.sh`, which is where Ed25519 in WebCrypto
    is measured.
 5. The generated surface, with the test that must not compile. Landed 2026-11-28: `sce-codegen surface`

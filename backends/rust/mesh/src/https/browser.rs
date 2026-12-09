@@ -49,6 +49,10 @@
 //! What the script owes the core is what the native shell owes it (`client_core`): one input at a
 //! time, each lane's tasks one at a time in the order asked, and the input each names.
 //!
+//! The store of an instance accepts a request only while it holds an incarnation, and numbers it
+//! within that incarnation from one in the transaction that accepts it ([`numbered`] writes the
+//! number into the envelope): docs/formal/BrowserNode.tla's `PAccept` and `PTake`.
+//!
 //! A browser node's binding is `receipt: durable`: what the page accepted is kept in its store
 //! until its server's `200` says a durable checkpoint holds it (`{"tell": "carried"}`,
 //! docs/adr/0109, D10), which is the promise of docs/adr/0117, D6. Its credential is the `key`
@@ -80,10 +84,13 @@ use super::signature::{
 };
 use super::{is_path_segment, Credential, HttpsFailure, HttpsResponse, LinkEvent};
 use crate::frame;
+use crate::generated::envelope::Envelope;
+use crate::inbound::sequenced;
 use crate::outbound::Attempts;
 use crate::peers::is_instance_id;
 use crate::reconnect::Backoff;
 use crate::values::holding::Holding;
+use sce_forge_runtime::codec::SceCursor;
 
 /// Why a browser client was not made, or an input was not taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -754,6 +761,22 @@ fn read_pairs(text: &str) -> Result<Vec<(String, String)>, BrowserError> {
         .collect()
 }
 
+/// `envelope` with the number `number` the page's store gave it within the incarnation it holds,
+/// in the transaction that accepts it (docs/formal/BrowserNode.tla, `PAccept`; docs/adr/0113,
+/// D5: an instance numbers its requests within its incarnation): its `sequence_no`, as the router
+/// stamps one on a durable binding. `None` for an envelope of a pattern a durable binding does
+/// not number, which takes no number; refused when `envelope` is no envelope.
+pub fn numbered(envelope: &[u8], number: u64) -> Result<Option<Vec<u8>>, BrowserError> {
+    let mut read = Envelope::decode(&mut SceCursor::new(envelope)).map_err(|error| {
+        BrowserError::Input(alloc::format!("the envelope does not decode: {error:?}"))
+    })?;
+    if !sequenced(read.pattern, true) {
+        return Ok(None);
+    }
+    read.sequence_no = Some(number);
+    Ok(Some(read.encode_to_vec()))
+}
+
 fn lane_of(name: &str) -> Result<Lane, BrowserError> {
     match name {
         "poll" => Ok(Lane::Poll),
@@ -1281,6 +1304,44 @@ mod tests {
                 json!({ "subscribed": [{ "value": "board" }] })
             )),
             Some(BrowserError::Settings(_))
+        ));
+    }
+
+    /// docs/formal/BrowserNode.tla, `PAccept`, and docs/adr/0113, D5: the number the page's store
+    /// gives a request within its incarnation is the envelope's `sequence_no`; a pattern a
+    /// durable binding does not number takes none, and what is no envelope is refused. Red if
+    /// `numbered` leaves the number out, numbers a subscription's pattern, or takes bytes that
+    /// do not decode.
+    #[test]
+    fn the_number_the_store_gives_a_request_is_its_sequence() {
+        use crate::generated::pattern_kind::PatternKind;
+        use crate::router::within;
+        let note = Envelope {
+            id: (&[5u8; 16]).into(),
+            source: within("phone").unwrap(),
+            event_type: within("note").unwrap(),
+            pattern: PatternKind::FireForget,
+            ..Envelope::new()
+        }
+        .encode_to_vec();
+        let stamped = numbered(&note, 3)
+            .expect("an envelope")
+            .expect("a pattern a durable binding numbers");
+        let read = Envelope::decode(&mut SceCursor::new(&stamped)).expect("an envelope");
+        assert_eq!(read.sequence_no, Some(3));
+        assert_eq!(<[u8; 16]>::from(read.id), [5u8; 16]);
+        let subscribe = Envelope {
+            id: (&[6u8; 16]).into(),
+            source: within("phone").unwrap(),
+            event_type: within("board").unwrap(),
+            pattern: PatternKind::ValueSubscribe,
+            ..Envelope::new()
+        }
+        .encode_to_vec();
+        assert_eq!(numbered(&subscribe, 4), Ok(None));
+        assert!(matches!(
+            numbered(&[1, 2, 3], 1),
+            Err(BrowserError::Input(_))
         ));
     }
 }

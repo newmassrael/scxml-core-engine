@@ -5,7 +5,7 @@
 
 use std::sync::Once;
 
-use sce_rust_mesh::https::browser::{BrowserClient, BrowserError};
+use sce_rust_mesh::https::browser::{numbered, BrowserClient, BrowserError};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -41,6 +41,21 @@ impl Client {
         BrowserClient::start(settings, seed)
             .map(|inner| Client { inner })
             .map_err(refused)
+    }
+
+    /// `envelope` with the number `number` the page's store gave it within the incarnation it
+    /// holds (docs/formal/BrowserNode.tla, `PAccept`), or `undefined` for one of a pattern the
+    /// binding does not number. A number that is not a whole number from 1 to 2^53 - 1 is
+    /// refused, as is what is no envelope.
+    pub fn numbered(envelope: &[u8], number: f64) -> Result<Option<Vec<u8>>, JsError> {
+        const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+        if !(1.0..=MAX_SAFE).contains(&number) || number.fract() != 0.0 {
+            return Err(refused(BrowserError::Input(format!(
+                "the number {number} is not a whole number from 1 to 2^53 - 1"
+            ))));
+        }
+        // The check above holds the number to what a u64 holds exactly.
+        numbered(envelope, number as u64).map_err(refused)
     }
 
     /// The `keyid` the node's requests are signed under.
