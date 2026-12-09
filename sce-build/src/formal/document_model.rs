@@ -20390,11 +20390,11 @@ topology:
     /// `<invoke>` the composition does not hold is refused by name: a
     /// document named by no file beside the invoking one, an id not written,
     /// values handed, events forwarded, a `<finalize>`, and an id two
-    /// `<invoke>`s write. The parser refuses a value handed to a child it
-    /// did not read as a document of this data model, and an id two
-    /// `<invoke>`s write, first, so those two are made here on
-    /// a parsed document. A `<finalize>` holds content the parser keeps. Turns
-    /// red if any of them is held as a child.
+    /// `<invoke>`s write. The parser refuses first a value handed to a child
+    /// it did not read as a document of this data model, an id two
+    /// `<invoke>`s write, and any `<finalize>` of this data model, so those
+    /// three are made here on a parsed document. Turns red if any of them is
+    /// held as a child.
     #[test]
     fn each_part_of_an_invoke_the_composition_does_not_hold_is_refused_by_name() {
         let invoke = r#"<invoke id="kid" type="scxml" src="child.scxml"/>"#;
@@ -20408,13 +20408,9 @@ topology:
                 CHILD_UNNAMED,
             ),
             (
-                r#"<invoke id="kid" type="scxml" src="child.scxml" autoforward="true"/>"#.to_string(),
-                CHILD_FORWARDED,
-            ),
-            (
-                r#"<invoke id="kid" type="scxml" src="child.scxml"><finalize><log expr="'done'"/></finalize></invoke>"#
+                r#"<invoke id="kid" type="scxml" src="child.scxml" autoforward="true"/>"#
                     .to_string(),
-                CHILD_FINALIZED,
+                CHILD_FORWARDED,
             ),
         ] {
             let found = invoker_refusals(invoke, &written);
@@ -20452,6 +20448,20 @@ topology:
         assert!(
             refuses(&found, Construct::ChildInvoke(CHILD_TWICE)),
             "{CHILD_TWICE}: {found:#?}"
+        );
+        let mut finalized = static_fixture(INVOKER);
+        if let Invoke::Scxml(info) = &mut finalized
+            .states
+            .get_mut("busy")
+            .expect("the state busy")
+            .invokes[0]
+        {
+            info.finalize_content = "console.log('done');".to_string();
+        }
+        let found = refused(&finalized, composing());
+        assert!(
+            refuses(&found, Construct::ChildInvoke(CHILD_FINALIZED)),
+            "{CHILD_FINALIZED}: {found:#?}"
         );
     }
 
