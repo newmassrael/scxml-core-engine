@@ -6,7 +6,7 @@
 \* semantics reads beside the tables, instantiates it over them as the
 \* reference and as the promise, and checks that each step of the flat
 \* module is the reference's (Refines).
-\* sce-semantics-sha256: 5819df3f66afce772cf8f702a84d76860fa82cbfe4d857a04b4d18daa4ddd224
+\* sce-semantics-sha256: f2dcce13e882a6cd9746dd7d9149003fa9fe474748b6d7418a9f3f8f4512e61a
 EXTENDS HistoryChainBelowDomainFlat
 
 \* @type: $structure;
