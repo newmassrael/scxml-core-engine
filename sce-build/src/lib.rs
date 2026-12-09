@@ -11942,6 +11942,47 @@ fn extract_bounded_collection_element_field_sce_types(
     }
 }
 
+/// The bound an element document states of each of its byte and text fields,
+/// by id ([`forge::generator::CollectionElement::bounds`]). A codec field's is
+/// its protocol's ([`forge::model::CodecField::bound`]), named by the limit its
+/// `sce:max-size` names where that is what bounds it, and not the width of the
+/// field that carries its length; a procedure's byte field's is the slot it is
+/// stored in ([`forge::limits::resolve_bytes_max`]). A field its document
+/// bounds by nothing has none, a procedure's text among them.
+fn extract_bounded_collection_element_field_bounds(
+    element_doc: &forge::model::ForgeDocument,
+) -> std::collections::BTreeMap<String, forge::value_type::Bound> {
+    use forge::model::{ForgeDocument, SceType};
+    use forge::value_type::Bound;
+    match element_doc {
+        ForgeDocument::Codec(codec) => codec
+            .fields
+            .iter()
+            .filter(|f| matches!(f.sce_type, SceType::String | SceType::Bytes))
+            .filter_map(|f| {
+                let max = u32::try_from(f.bound(&codec.fields)?).ok()?;
+                let declared = f.declared_bound() == Some(u64::from(max));
+                let bound = match f.max_size_limit.as_deref() {
+                    Some(limit) if declared => Bound::named(limit, max),
+                    _ => Bound::of(max),
+                };
+                Some((f.id.clone(), bound))
+            })
+            .collect(),
+        ForgeDocument::Procedure(proc) => proc
+            .inputs
+            .iter()
+            .chain(proc.internals.iter())
+            .filter(|f| matches!(f.sce_type, SceType::Bytes))
+            .map(|f| {
+                let max = forge::limits::resolve_bytes_max(f.max_size);
+                (f.id.clone(), Bound::of(max))
+            })
+            .collect(),
+        _ => std::collections::BTreeMap::new(),
+    }
+}
+
 /// What the backend of a compile makes of a codec a document holds as its
 /// element: whether it prints the codec from its encode plan (docs/adr/0081),
 /// and on Go what a reader knows of the printed codec.
@@ -12050,6 +12091,7 @@ fn collection_element(
     }
     Ok(Some(forge::generator::CollectionElement {
         fields,
+        bounds: extract_bounded_collection_element_field_bounds(&parsed.document),
         by_accessor: printed.printed
             && matches!(
                 language,
