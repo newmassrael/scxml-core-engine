@@ -14,7 +14,7 @@
 - Built 2026-12-09: step 6, the Rust lowering with D7's check at the function's entry, its fixture in the numerical
   harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6); since, the six other lanes and the rows of
   ADR 0169's manifest ("Order of work", step 6, "Built since").
-- Built 2026-12-09: step 7's elementwise operators of PRO-INT ("Order of work", step 7).
+- Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions and CAST ("Order of work", step 7).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -464,6 +464,23 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        complement of the type.
      - The numerical harness holds every lane to `tensor_graph_elementwise`
        (`tests/forge/resources/tensor_graph_elementwise.scxml`), every operator of the family at least once.
+   - Built 2026-12-09: the reductions of PRO-INT (REDUCE_ALL, REDUCE_ANY, REDUCE_MAX, REDUCE_MIN, REDUCE_SUM) and
+     CAST between its integer types and `bool_t`. REDUCE_PRODUCT has no integer mode and is not of the profile.
+     - The reference evaluator computes a reduction as `sce_tensor_graph_reference::Reduction` names it, checked in
+       the order the specification states its conditions (the argument table, the rank, `axis`, the output's
+       extent 1 along it and the input's along every other, the size), and CAST as `cast`, the pairs of types its
+       table gives PRO-INT and `input_unsigned` only for an integer input.
+     - The interval analysis folds the intervals along the axis from the value the accumulator starts at, each fold
+       monotone in both arguments, so REDUCE_SUM's `apply_add_s` is held to the sums of the leasts and of the
+       mosts; CAST converts each interval, a truncation that crosses a window of the narrower type giving every value
+       of it.
+     - The lowering's step for a reduction is `Compute::Reduce`, a loop along the axis at `i` that folds from the
+       value the type starts at, a `Fill` of that value where the axis has no element; CAST is an elementwise step
+       of one argument whose `Conversion` is decided once (a truncation, a sign or a zero extension, to or from
+       `bool_t`).
+     - The numerical harness holds every lane to `tensor_graph_reduce_cast`
+       (`tests/forge/resources/tensor_graph_reduce_cast.scxml`), every reduction and every kind of conversion at
+       least once.
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
 
