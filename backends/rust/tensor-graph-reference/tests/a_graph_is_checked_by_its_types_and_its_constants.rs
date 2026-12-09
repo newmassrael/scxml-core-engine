@@ -328,6 +328,54 @@ fn the_compile_time_constants_of_an_operator_are_its_zero_points_multiplier_and_
 }
 
 #[test]
+fn a_mode_of_a_type_an_extension_introduces_requires_the_extension() {
+    assert_eq!(
+        admission::extension_of_mode(Operator::Matmul, DType::I8),
+        None
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Matmul, DType::I16),
+        Some("EXT-INT16")
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Clamp, DType::I16),
+        Some("EXT-INT16")
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Argmax, DType::I16),
+        Some("EXT-INT16")
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Rescale, DType::I16),
+        None
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Const, DType::I16),
+        None
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Rescale, DType::I48),
+        Some("EXT-INT16")
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Const, DType::I4),
+        Some("EXT-INT4")
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Const, DType::Bool),
+        None
+    );
+    assert_eq!(
+        admission::extension_of_rounding(RoundingMode::DoubleRound),
+        Some("EXT-DOUBLEROUND")
+    );
+    assert_eq!(
+        admission::extension_of_rounding(RoundingMode::SingleRound),
+        None
+    );
+}
+
+#[test]
 fn an_attribute_is_of_the_type_its_argument_table_states() {
     let of = |operator: Operator, name: &str| {
         operator
