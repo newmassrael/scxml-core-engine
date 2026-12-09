@@ -24,7 +24,10 @@
 //! named, and is vacuous where a part of it made stronger still follows.
 //! One of progress rests besides on the first guarantee of progress of a
 //! machine it reads through which the statement holds and that holds as its
-//! machine was judged alone (docs/adr/0214, D18).
+//! machine was judged alone (docs/adr/0214, D18). An `<sce:step>` of several
+//! machines rests on their guarantees as an `<sce:always>` does, its
+//! statement ranging over each one's observation before its last too
+//! (D19).
 //!
 //! A discharge stands where the guarantee implies the assumption of every
 //! event its machine sends, the guarantee holds as its machine was judged
@@ -790,7 +793,7 @@ fn together(
     match answered {
         Answered::Unjudged(why) => (Verdict::NotJudged { why }, None),
         // docs/adr/0214, D18.
-        Answered::Unmet if joined.form != "always" => (
+        Answered::Unmet if matches!(joined.form, "recurs" | "leads-to") => (
             Verdict::NotJudged {
                 why: format!(
                     "no guarantee of progress of the machines it reads ({}) implies it with the \
@@ -1737,6 +1740,41 @@ mod tests {
                 "GUARD-4: holds of the deployment at every size of it, by composition: what the \
                  wires allow implies it, with no guarantee of the machines it reads"
                     .to_string()
+            )
+        );
+    }
+
+    /// docs/adr/0214, D19: a step of several machines whose statement does
+    /// not hold is said as an `<sce:always>` of several machines is, with
+    /// the guarantees it rests on, and not as one of progress, which names
+    /// the guarantees of progress it might have rested on. Turns red if a
+    /// step is taken for a guarantee of progress.
+    #[test]
+    fn a_step_of_several_machines_is_said_as_an_always_of_them_is() {
+        let step = Joined {
+            form: "step",
+            ..joined()
+        };
+        let none: Vec<Vec<String>> = vec![Vec::new(); 3];
+        let reach = BTreeSet::from([0, 1]);
+        assert_eq!(
+            together(
+                &step,
+                &yard(),
+                &discharged(),
+                &none,
+                &reach,
+                Answered::Unmet
+            ),
+            (
+                Verdict::NotJudged {
+                    why: "the guarantees it rests on (`POST-1` of `post`, `GATE-1` of `gate`) \
+                          do not imply it at every count the wires allow, which a guarantee of \
+                          several machines holds by composition only where they do: the product \
+                          judges it at a cutoff (<sce:wire most>)"
+                        .to_string()
+                },
+                None
             )
         );
     }

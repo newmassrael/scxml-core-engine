@@ -758,6 +758,10 @@ pub(super) struct Contract {
     /// Each guarantee of progress, by its `sce:req`, with its conditions
     /// over the observation `obs` (docs/adr/0214, D18).
     pub(super) kept_progress: Vec<(String, Progress)>,
+    /// Each `<sce:step>` guarantee, by its `sce:req`, with its condition
+    /// over the observation `obs` and the one before it,
+    /// `before.observation` (docs/adr/0214, D19).
+    pub(super) kept_step: Vec<(String, String)>,
     /// The counts of what crossed the machine's interface its conditions
     /// read (docs/adr/0214, D12), numbered as the module holds them.
     pub(super) counted: Counted,
@@ -1692,6 +1696,11 @@ fn write_as(
             }
             PropertyForm::Always { .. } => {
                 contract.kept.push((property.req.clone(), texts[0].clone()));
+            }
+            PropertyForm::Step { .. } => {
+                contract
+                    .kept_step
+                    .push((property.req.clone(), texts[0].clone()));
             }
             PropertyForm::Recurs { unless, .. } => {
                 if unless.is_none() {
