@@ -109,8 +109,8 @@ PY
 
 mutation_case "a variable is not given its initial value" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "    sm->policy.{{ field.name }} = {{ field.init }};\n{% if field.starts_maps %}\n    /* docs/adr/0108, D13 item 2: each map the record holds starts empty where the record",
-     "    (void)sm;\n{% if field.starts_maps %}\n    /* docs/adr/0108, D13 item 2: each map the record holds starts empty where the record")
+     "    {{ field.start }}\n{% else %}\n    sm->policy.{{ field.name }} = {{ field.init }};\n{% endif %}\n{% if field.starts_maps %}\n    /* docs/adr/0108, D13 item 2: each map the record holds starts empty where the record",
+     "    (void)sm;\n{% else %}\n    (void)sm;\n{% endif %}\n{% if field.starts_maps %}\n    /* docs/adr/0108, D13 item 2: each map the record holds starts empty where the record")
 PY
 
 # ── A list holds what its capacity says and no more ────────────────
@@ -184,7 +184,7 @@ PY
 # (measured 2026-11-24).
 mutation_case "a record field is assigned its own value back" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        format!(\"{target}.{field} = {value};\")\n    }\n    // Through the log seams, as the machine's other `<log>` is",
+     "        self.write_whole(&format!(\"{target}.{field}\"), value)\n    }\n    // Through the log seams, as the machine's other `<log>` is",
      "        format!(\"{target}.{field} = {target}.{field}; (void)({value});\")\n    }\n    // Through the log seams, as the machine's other `<log>` is")
 PY
 
@@ -193,8 +193,8 @@ PY
 # `-Werror=missing-braces` refused `static_record_string` (measured 2026-11-24).
 mutation_case "a record starts with every field zero" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        let inits: Vec<String> = fields.iter().map(|(f, v)| format!(\".{f} = {v}\")).collect();",
-     "        let _ = fields;\n        let inits: Vec<String> = vec![\"0\".to_string()];")
+     "        let inits: Vec<String> = fields.iter().map(|(f, v)| format!(\".{f} = {v}\")).collect();\n        self.spelled(\n            format!(\"({ty}){{ {} }}\", inits.join(\", \")),\n            CWhole::Record {\n                ty: ty.to_string(),\n                fields: fields.to_vec(),",
+     "        let _ = fields;\n        let inits: Vec<String> = vec![\"0\".to_string()];\n        self.spelled(\n            format!(\"({ty}){{ {} }}\", inits.join(\", \")),\n            CWhole::Record {\n                ty: ty.to_string(),\n                fields: Vec::new(),")
 PY
 
 # ── A string holds no more than its bound, and holds what it was given ──

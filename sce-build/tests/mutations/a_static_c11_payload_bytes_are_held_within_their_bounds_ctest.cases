@@ -56,8 +56,8 @@ PY
 
 mutation_case "the field of a record taken whole from a payload is not the buffer of its bound" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        format!(\"{}({bytes})\", c_bytes_storage_of(bound))",
-     "        format!(\"({}){{ 0 }}\", c_bytes_storage_type(bound))")
+     "        self.bytes_made(bound, bytes)",
+     "        let _ = bytes;\n        format!(\"({}){{ 0 }}\", c_bytes_storage_type(bound))")
 PY
 
 mutation_case "a character written as itself is a byte of its UTF-8" <<'PY'
