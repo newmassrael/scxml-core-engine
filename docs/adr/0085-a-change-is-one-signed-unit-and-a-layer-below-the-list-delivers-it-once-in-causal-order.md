@@ -17,8 +17,11 @@
   transport of each core says how it reaches that one member. Amended again the same day, under the same rule:
   the WebSocket and HTTPS bindings gain version 2, whose messages are link frames that name the member a relay
   forwards an envelope to alone (`sce:std/mesh/link_frame`), so the answer reaches one member on every transport
-  and the relay's group send, which section 3.4 had kept as an exception, is gone.
-- Date: 2026-11-03; amended 2026-11-08, 2026-11-09 and 2026-11-29
+  and the relay's group send, which section 3.4 had kept as an exception, is gone. Amended again on 2026-12-09,
+  under the same rule: the stable cut is computed by indexing `known` once, each member a bit and each author one
+  walk, so no walk of `known` stands inside another and a call holds the default budget of ADR 0169 (section 3.5,
+  new); its answer is the one the body before it gave.
+- Date: 2026-11-03; amended 2026-11-08, 2026-11-09, 2026-11-29 and 2026-12-09
 - Amends:
   - ADR 0046 sections 1 to 4, 6 and 7: a change of several operations is no longer parts held until whole; it is one
     message, and the list keeps no tombstones and no held parts;
@@ -488,6 +491,80 @@ that every member is asked, and makes it a bound.
 - **The crowd.** In `backends/rust/world`, a change in a crowd of 16 costs at most 2(n - 1) copies in the schedule
   above, and a change one member lost is repaired by one copy that reaches that member alone. Red under section
   3.2's rule, whose answers there are (n - 2)(n - 1) copies.
+
+#### 3.5 Computing the stable cut
+
+(Amended 2026-12-09, under the rule of the decision: the structure that is correct longest and is the textbook one.
+The cut section 3 defines is unchanged; this section says how `sce:std/mesh/causal_cut` computes it, and why its
+answer is the one the body before it gave.)
+
+**What the body of 2026-11-29 costs.** That body judged each author once, at its first entry, by one walk of
+`known`, so a run of it is linear in `known` for each author judged. The walk that judges stands inside the walk
+of `known` that finds each author's first entry, and the cost of a call is computed over the body's structure, not
+over its runs (ADR 0169, D2 item 5): about `64 * 16 * |known|^2` ticks, 1.7e10 at `|known|` = 4096, the bound
+ADR 0169 D9 gives `known` (64 members of a view, each naming at most 64 authors), past the default budget of an
+algorithm call, 2^24, by three orders of magnitude.
+
+**The decision: `known` is indexed once.** The textbook structure is the matrix clock, keyed by member and by author,
+whose column minimum is the cut (Wuu and Bernstein 1984; Raynal, Schiper and Toueg 1991). An algorithm's nested
+map is not lowered on every backend the rule is generated for (`SCE_FORGE.md` section 4.12), and no algorithm
+writes a list at an index, so the index is two lists beside `known`, each written once, in order:
+
+1. **The members.** One walk of `known` gives each member a bit of its own, the i-th member to appear the bit
+   2^i, found by a walk of the members seen so far (at most 64); it writes each entry's member bit at the entry's
+   position (`bitOf`), gathers every member's bit (`everyone`), and lists the authors of the first member's
+   entries (`named`), in that member's order.
+2. **The judgement.** For each author `named` lists, one walk of `known`: the least number of the entries that
+   name it, the position of the first of them, and the union of their member bits. The author is in the cut when
+   that union is `everyone` and the least number is above 0.
+3. **The order.** The authors in the cut are written in the order of their first entries, by a selection over at
+   most 64.
+
+No walk of `known` stands inside another walk of `known`: a call is `O(K * V)` for K entries and a view of V
+members, in its structure as well as in its runs.
+
+**Why the answer is the same.** For every `known` within the bounds the document states (at most 64 members, at
+most 4096 entries, at most 64 entries of the first member), each part of the answer is the one the earlier body
+gave:
+
+- **The members** are taken in the order they first appear in both bodies, so the count compared with `members`
+  and the first member are the same.
+- **The authors judged** are the authors of the first member's entries in both. The earlier body listed each once;
+  this one lists an author the first member names twice two times, and judges it twice over the same entries, to
+  one verdict, which the selection writes once, since both judgements carry the same first entry.
+- **Every member names it.** The earlier body counted the distinct members among the entries that name an author
+  and compared the count with the number of members; this one joins their bits and compares the union with
+  `everyone`. Distinct members hold distinct bits, so the union is `everyone` exactly when every member is among
+  them, and an entry of a member counted twice adds the bit it already added.
+- **The least number** is the minimum over the same entries in both.
+- **The order.** The earlier body walked `known` and wrote an author at its first entry, so it wrote the cut in
+  the order of first entries; this one sorts by those same positions, and two authors' first entries are two
+  positions.
+
+Past those bounds (a 65th member, a 4097th entry, a first member with more than 64 entries) a call is outside its
+contract, as it was before: the bounded lanes refuse it with their capacity failure, as the earlier body refused a
+65th member, and the lanes whose lists grow give no promised answer.
+
+**What a call costs**, counted by the rules of ADR 0169, D2 item 5, at `|known|` = 4096 and the bounds the body's
+lists state:
+
+| Part | Ticks | Of which |
+|------|------:|----------|
+| The members | 4,689,922 | 4096 entries, 1145 each; 17 for each member a search walks |
+| The judgement | 9,701,698 | 64 authors, 151,589 each; 37 for each entry a judgement walks |
+| The order | 170,242 | 64 rounds of a selection over 64 |
+| The rest | 28 | the lists declared and the answer returned |
+| **A call** | **14,561,890** | 87 percent of 2^24 = 16,777,216 |
+
+The call holds the default budget of an algorithm call, and declares none. Its runs make about 5.2e5 innermost tests
+at those bounds (a member's search and a judgement's walk, `2 * 64 * 4096`), where the earlier body's structure
+counted about `64 * 4096^2`.
+
+**Tests.** A property test in the Rust core (`backends/rust/mesh/src/causal.rs`) holds the generated rule to the
+earlier body, written in the test as it was: the same cut on small random `known` of up to five members and six
+authors (vectors full, partial, malformed with an author twice or at 0, shuffled or row by row), and on full views
+of up to 64 members of up to 64 authors, shuffled. Red if the order, the minimum, the count of distinct members or
+the test against `members` differs from the earlier body's.
 
 ### 4. Compaction at causal stability
 
