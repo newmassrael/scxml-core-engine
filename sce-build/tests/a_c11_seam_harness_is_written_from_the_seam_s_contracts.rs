@@ -366,7 +366,7 @@ fn the_harness_holds_a_value_that_may_be_absent_and_a_list_of_a_count_to_their_t
             "(!(before.last).present || ((before.last).value == TX_RESULT_SENT || (before.last).value == TX_RESULT_DROPPED))",
             "__CPROVER_assume(((before.marks).len <= 4u));",
             "__CPROVER_assume(((((age).present) ? (((__int128)((age).value))) : (((__int128)60ULL))) >= ((__int128)1ULL)));",
-            "__CPROVER_assume((((__int128)(codes).len) > ((__int128)0ULL)) && (((__int128)((*({ size_t sce_seam_proof_at = (size_t)(((__int128)0ULL)); __CPROVER_assert(sce_seam_proof_at < (codes).len, \"an element of a list is read within its count\"); &(codes).items[sce_seam_proof_at]; })))) > ((__int128)0ULL))));",
+            "__CPROVER_assume(((((__int128)(codes).len) > ((__int128)0ULL)) && (((__int128)((*({ size_t sce_seam_proof_at = (size_t)(((__int128)0ULL)); __CPROVER_assert(sce_seam_proof_at < (codes).len, \"an element of a list is read within its count\"); &(codes).items[sce_seam_proof_at]; })))) > ((__int128)0ULL))));",
             "sce_optional_uint16_t result = inquiry_begin(&body, &world, age, &wanted, &codes);",
             // What it is held to.
             "__CPROVER_assert((((after.marks).len == (codes).len && ({ bool sce_seam_proof_same0 = true; for (size_t sce_seam_proof_i0 = 0; sce_seam_proof_i0 < (after.marks).len; ++sce_seam_proof_i0) { sce_seam_proof_same0 = sce_seam_proof_same0 && (((__int128)((after.marks).items[sce_seam_proof_i0])) == ((__int128)((codes).items[sce_seam_proof_i0]))); } sce_seam_proof_same0; })) && ((after.limit).present && (((__int128)((after.limit).value)) == ((__int128)3ULL)))), \"the operation `begin` ensures `marks === codes && limit === 3`\");",
