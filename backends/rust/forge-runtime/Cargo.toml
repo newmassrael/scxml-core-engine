@@ -57,6 +57,11 @@ grammar-text = ["regexp"]
 # `locked` module; the other rows need no lock and are in every build.
 std = []
 critical-section = ["dep:critical-section"]
+# Compile `ticks`, the count an algorithm generated to count its ticks adds to
+# (`count_ticks` in sce-build, docs/adr/0169, D2 item 5): a test's measurement
+# of a call against the term of its cost, never a product build's, since it is
+# a global count every call writes.
+ticks = []
 
 [dependencies]
 # Fixed-capacity storage, `#![no_std]` and heap-free: the slots of a

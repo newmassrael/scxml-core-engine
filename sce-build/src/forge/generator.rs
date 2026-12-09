@@ -50100,6 +50100,76 @@ fn c11_record_view_typedef(record_type: &str) -> String {
     )
 }
 
+/// The count of the ticks a Rust body spends, written where the build asks for
+/// it ([`crate::ForgeCompileOptions::count_ticks`], docs/adr/0169, D2 item 5):
+/// before each statement, the ticks it spends of its own
+/// ([`crate::forge::cost_term::OwnTicks`]) are added to the runtime's count, a
+/// length of a parameter read at the argument the call was handed and every
+/// other bound at its value. Each body counts its own, so a callee generated
+/// so counts its work where it runs, at the lengths it is handed.
+struct TickCount<'a> {
+    own: crate::forge::cost_term::OwnTicks<'a>,
+    /// Each parameter of a text, a byte string, a list, a map or a set: one
+    /// whose length a count reads where it runs.
+    lengths: std::collections::HashSet<String>,
+}
+
+impl<'a> TickCount<'a> {
+    fn of(
+        m: &AlgorithmModel,
+        imports: &'a [(String, crate::forge::cost_term::ImportCost)],
+    ) -> Self {
+        let lengths = m
+            .signature
+            .params
+            .iter()
+            .filter(|param| {
+                matches!(
+                    param.sce_type,
+                    AlgorithmValueType::Text { .. }
+                        | AlgorithmValueType::Bytes { .. }
+                        | AlgorithmValueType::List { .. }
+                        | AlgorithmValueType::Map { .. }
+                        | AlgorithmValueType::Set { .. }
+                )
+            })
+            .map(|param| param.name.clone())
+            .collect();
+        Self {
+            own: crate::forge::cost_term::OwnTicks::of(m, imports),
+            lengths,
+        }
+    }
+
+    /// The Rust statement that counts what `s` spends of its own, at `pad`.
+    /// A statement whose cost reads a length with no bound is refused: there
+    /// is no count to write for it.
+    fn line(&self, s: &AlgorithmStmt, l: &LangCtx, pad: &str) -> Result<String, ForgeError> {
+        use crate::forge::term::Atom;
+        let term = self.own.of_statement(s);
+        let written = term
+            .render(
+                &|atom: &Atom| match atom {
+                    Atom::Limit { value, .. } => Some(value.to_string()),
+                    Atom::Size { of, .. } if self.lengths.contains(of) => {
+                        Some(format!("{}.len() as u64", l.local_id(of)))
+                    }
+                    Atom::Size { bound, .. } => bound.map(|bound| bound.to_string()),
+                },
+                &|a: &str, b: &str| format!("::core::cmp::max({a}, {b})"),
+            )
+            .ok_or_else(|| {
+                ForgeError::from(GenerateError::unsupported(format!(
+                    "the ticks of a statement are counted only where its cost has a bound, \
+                     and `{term}` reads a length with none"
+                )))
+            })?;
+        Ok(format!(
+            "{pad}::sce_forge_runtime::ticks::add({written});\n"
+        ))
+    }
+}
+
 /// Lowering configuration for [`lower_algorithm_body`] — every invariant
 /// input except the statements and indent, grouped so the function stays
 /// within the argument budget. Mirrors the borrowed fields of
@@ -50119,6 +50189,10 @@ struct AlgorithmBodyCfg<'a> {
     channel: ReturnChannel<'a>,
     unions: &'a crate::forge::algorithm_union::AlgorithmUnions<'a>,
     maps: Option<HeldMaps<'a>>,
+    /// The ticks each statement counts where the build counts them
+    /// ([`crate::ForgeCompileOptions::count_ticks`]); `None` in every other
+    /// build.
+    ticks: Option<&'a TickCount<'a>>,
 }
 
 /// Lower an algorithm body into a multi-line code string in the target
@@ -50171,6 +50245,7 @@ fn lower_algorithm_body(
         unions: cfg.unions,
         searches: searches.as_ref().filter(|plan| !plan.is_empty()),
         maps: cfg.maps,
+        ticks: cfg.ticks,
     };
     lower_algorithm_block(
         stmts,
@@ -50199,6 +50274,11 @@ fn lower_algorithm_block(
 ) -> Result<(), ForgeError> {
     let mut proven = entry.clone();
     for s in block {
+        // docs/adr/0169, D2 item 5: the ticks the statement spends of its own,
+        // counted each time it runs, before it runs.
+        if let Some(ticks) = ctx.ticks {
+            out.push_str(&ticks.line(s, ctx.l, pad)?);
+        }
         lower_algorithm_stmt_and_check(s, ctx, pad, indent, &proven, out)?;
         proven = crate::forge::narrowing::after_algorithm_statement(&proven, s);
     }
@@ -50332,6 +50412,9 @@ struct AlgorithmLowerCtx<'a> {
     /// ([`HeldMaps`]); `None` in a body that holds none and calls no algorithm
     /// that takes a seed.
     maps: Option<HeldMaps<'a>>,
+    /// The ticks each statement counts where the build counts them
+    /// ([`AlgorithmBodyCfg::ticks`]).
+    ticks: Option<&'a TickCount<'a>>,
 }
 
 impl AlgorithmLowerCtx<'_> {
@@ -51637,6 +51720,7 @@ fn lower_algorithm_stmt(
         unions,
         searches: _,
         maps,
+        ticks: _,
     } = ctx;
     // The statement's expressions are read where `proven` holds: a `.value` the
     // narrowing admitted is a proven read here too.
@@ -57545,6 +57629,27 @@ fn render_algorithm(
     reject_map_order_in_unsupported_lang(m, lang)?;
     reject_enum_list_in_unsupported_lang(m, lang)?;
     reject_text_buffer_in_unsupported_lang(m, lang)?;
+    // docs/adr/0169, D2 item 5: a build that counts the ticks a call spends
+    // counts them in the Rust lane alone, against the term of the call.
+    let costs = if options.count_ticks {
+        crate::forge::cost_term::import_costs(imports)
+    } else {
+        Vec::new()
+    };
+    let ticks = if options.count_ticks {
+        if lang != Language::Rust {
+            return Err(GenerateError::unsupported(format!(
+                "algorithm '{}': the ticks a call spends are counted by the Rust backend \
+                 alone, not by {}",
+                m.name,
+                lang.canonical_name()
+            ))
+            .into());
+        }
+        Some(TickCount::of(m, &costs))
+    } else {
+        None
+    };
     let l = LangCtx::new(lang, imports);
     let mut ctx = l.base_context(&m.name);
     // docs/adr/0108, D4 "Storage" and D6 on C11: every map the algorithm holds
@@ -58734,6 +58839,7 @@ fn render_algorithm(
             channel,
             unions: &unions,
             maps: held_maps,
+            ticks: ticks.as_ref(),
         },
         body_indent,
     )?;

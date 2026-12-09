@@ -1,0 +1,64 @@
+# Mutation cases for "the term of a call's cost bounds the ticks a run of it
+# spends" (docs/adr/0169, D2 item 5).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_cost_term_bounds_its_ticks.cases`.
+#
+# The term of a call is built by syntax-directed rules over the body
+# (sce-build/src/forge/cost_term.rs); the Rust backend, asked to count, adds
+# the ticks each statement spends of its own where it runs, and
+# `a_call_costs_no_more_than_its_term` holds each run's count to the term at
+# the lengths of its arguments, exactly where every statement runs as often as
+# the term counts it. `an_algorithm_is_held_to_its_cost_budget` pins the terms
+# of the rules one by one. The mutants take one rule away each:
+#
+#   a walk's body is counted once, not once a round;
+#   a branch is read as its smaller arm;
+#   a loop's body is counted once, not once a pass;
+#   a callee's term is not read at the caller's argument;
+#   a walk's own tick of each round is dropped.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_call_costs_no_more_than_its_term --test an_algorithm_is_held_to_its_cost_budget
+mutation_targets sce-build/src/forge/cost_term.rs
+mutation_oracles sce-build/tests/a_call_costs_no_more_than_its_term.rs sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs
+
+# A walk of n bytes runs its body n times: counted once, the term of xor_all is
+# less than what a run of 5 bytes spends.
+mutation_case "a walk's body is counted once, not once a round" <<'PY'
+edit("sce-build/src/forge/cost_term.rs",
+     "rounds.times(&round)",
+     "round")
+PY
+
+# Every round of tally over bytes past 127 takes the larger branch.
+mutation_case "a branch is read as its smaller arm" <<'PY'
+edit("sce-build/src/forge/cost_term.rs",
+     "then_cost.max(&else_cost)",
+     "else_cost")
+PY
+
+# tally's loop makes its three passes.
+mutation_case "a loop's body is counted once, not once a pass" <<'PY'
+edit("sce-build/src/forge/cost_term.rs",
+     "most.times(&self.body(body))",
+     "self.body(body)")
+PY
+
+# xor_framed's term then reads xor_all's own parameter, a length no run of
+# xor_framed is handed, in place of the frame.
+mutation_case "a callee's term is not read at the caller's argument" <<'PY'
+edit("sce-build/src/forge/cost_term.rs",
+     "Some(size) if size.at_build().is_some() || bound.is_none() =>",
+     "Some(size) if false && (size.at_build().is_some() || bound.is_none()) =>")
+PY
+
+# The count and the term both read this rule, so a run alone cannot tell: the
+# terms pinned by name can.
+mutation_case "a walk's own tick of each round is dropped" <<'PY'
+edit("sce-build/src/forge/cost_term.rs",
+     "one.plus(&self.expr(source)).plus(&rounds)",
+     "one.plus(&self.expr(source))")
+PY
