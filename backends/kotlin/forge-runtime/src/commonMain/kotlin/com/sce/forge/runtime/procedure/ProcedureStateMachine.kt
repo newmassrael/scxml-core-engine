@@ -29,8 +29,16 @@ abstract class ProcedureStateMachine<S : Enum<S>, E : Enum<E>> {
     /** Done data collected from <donedata> in final states. */
     protected val doneData: MutableMap<String, String> = mutableMapOf()
 
-    /** W3C SCXML 5.10: _event.data binding — populated by entry actions. */
+    /**
+     * W3C SCXML 5.10: _event.data binding — populated by entry actions.
+     *
+     * Only this loop writes it, so its setter is private: a protected one is
+     * the JVM method `setPendingEventData(String)`, which the setter a host
+     * calls for an input `pendingEventData` of text would override by
+     * accident (docs/adr/0213, step 6d).
+     */
     protected var pendingEventData: String = ""
+        private set
 
     /** Set the service handler for <send sce:service> actions. */
     fun setServiceHandler(handler: ProcedureServiceHandler) {
