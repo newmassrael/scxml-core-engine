@@ -438,22 +438,30 @@ def runs_slug(body, slug):
 
 
 # What a gate's image is started with when its entry sets
-# `container_user_namespaces`: no seccomp filter. Docker's default profile
-# lets `unshare` and `setns`, and `clone` with a namespace flag, through
-# only for a process holding CAP_SYS_ADMIN, which the runner's unprivileged
-# uid inside never holds, so a gate whose cases make their own user and
-# network namespaces (tests/mesh/run_two_host_fixture.sh) could not run under
-# it. A narrower profile would be a copy of Docker's own, every rule but those,
-# kept in step with each Docker release by hand. The container's user, its
-# capabilities and its AppArmor profile stay what they are for every gate.
-USER_NAMESPACE_OPTIONS = ("--security-opt", "seccomp=unconfined")
+# `container_user_namespaces`: Docker's default seccomp profile and two rules
+# more. The default lets `unshare` and `setns` (and `clone` with a namespace
+# flag) through only for a process holding CAP_SYS_ADMIN, which the runner's
+# unprivileged uid inside never holds, so a gate whose cases make their own
+# user and network namespaces (tests/mesh/run_two_host_fixture.sh) could not
+# run under it. The profile below is that default, as the pinned release of
+# moby/profiles writes it (USER_NAMESPACE_SECCOMP_BASE in gate_registry.py,
+# kept beside it verbatim), with `unshare` allowed for flags that name no
+# namespace but a user and a network one, and `setns` for a network
+# namespace only. Nothing clones into a namespace: `unshare` and `nsenter`
+# are run without --fork, and `clone3` keeps the default's ENOSYS, on which
+# the C library falls back to `clone`. The container's user, its
+# capabilities and its AppArmor profile stay what they are for every gate;
+# `a-gate-image-lets-its-cases-make-namespaces-where-its-entry-asks` holds
+# the profile to the default and those two rules.
+USER_NAMESPACE_PROFILE = "tools/ci-images/seccomp/user-namespaces.json"
 
 
 def container_options(spec: Mapping) -> list[str]:
     """The arguments of `docker run` a gate's entry adds to every image's."""
     options: list[str] = []
     if spec.get("container_user_namespaces") is True:
-        options.extend(USER_NAMESPACE_OPTIONS)
+        profile = HERE.parent.parent / USER_NAMESPACE_PROFILE
+        options.extend(("--security-opt", f"seccomp={profile}"))
     return options
 
 
