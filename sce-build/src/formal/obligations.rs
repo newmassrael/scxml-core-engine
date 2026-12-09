@@ -110,6 +110,11 @@ pub const PROPERTY_DISCHARGERS: &[&str] = &["tlc"];
 /// The pinned archives a property's discharge runs on, by their names.
 const PROPERTY_TOOLS: [&str; 2] = ["tlc", "java"];
 
+/// The pinned archive a property's discharge runs on too where a run reads a
+/// standard module of Apalache's, which TLC is given from it
+/// ([`requires::Connector::reads_apalache`]).
+const PROPERTY_LIBRARY: &str = "apalache";
+
 /// What a document of the set is listed as where it is a deployment, which
 /// has no `sce:kind`.
 pub const DEPLOYMENT: &str = "deployment";
@@ -677,9 +682,10 @@ fn property_obligation(
     for read in connector.reads {
         key = key.field(&format!("reads:{}", read.name), read.text.as_bytes());
     }
+    let library = connector.reads_apalache();
     for (tool, sha256) in tools
         .iter()
-        .filter(|(tool, _)| PROPERTY_TOOLS.contains(tool))
+        .filter(|(tool, _)| PROPERTY_TOOLS.contains(tool) || (library && *tool == PROPERTY_LIBRARY))
     {
         key = key.field(tool, sha256.as_bytes());
     }
@@ -1878,6 +1884,47 @@ mod tests {
                  row of the table of docs/adr/0169, D3, holds"
             ]
         );
+    }
+
+    /// docs/adr/0169, D3: the runs of the pool's write read EventJournal.tla,
+    /// which extends Apalache's standard module, given to TLC from the pinned
+    /// Apalache, so the key of each of its obligations moves with that pin;
+    /// the durable receipt's runs read no module of Apalache's, so its keys
+    /// do not. Turns red if a property's key leaves out the pinned Apalache
+    /// where its runs read its modules, or takes it in where they do not.
+    #[test]
+    fn a_property_whose_runs_read_apalaches_modules_is_keyed_by_its_pin() {
+        let keys = |name: &str, apalache: &str| -> Vec<String> {
+            let deployment = guard(name);
+            let shown = deployment.to_string_lossy().into_owned();
+            let tools = [("apalache", apalache), ("tlc", "t"), ("java", "j")];
+            deployment_obligations(
+                &deployment,
+                &shown,
+                &"0".repeat(64),
+                &requires::ROWS,
+                &tools,
+            )
+            .unwrap_or_else(|_| panic!("{name} derives its obligations"))
+            .into_iter()
+            .map(|obligation| obligation.key)
+            .collect()
+        };
+        let (pooled, pooled_again) = (
+            keys("shelf_deploy.yaml", "a"),
+            keys("shelf_deploy.yaml", "b"),
+        );
+        assert_eq!(pooled.len(), 6);
+        assert!(
+            pooled
+                .iter()
+                .zip(&pooled_again)
+                .all(|(one, other)| one != other),
+            "{pooled:?}"
+        );
+        let durable = keys("guard_durable_deploy.yaml", "a");
+        assert!(!durable.is_empty());
+        assert_eq!(durable, keys("guard_durable_deploy.yaml", "b"));
     }
 
     /// docs/adr/0169, D3: a pool's write whose runs read a module the
