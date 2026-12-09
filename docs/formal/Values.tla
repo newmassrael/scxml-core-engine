@@ -198,7 +198,7 @@ DigitFed(len, order, d) ==
 \* @type: (Int, Int, Bool) => Bool;
 WithinLargestDelay(len, order, up) ==
     \/ len < Len(LargestDelayDigits)
-    \/ len = Len(LargestDelayDigits) /\ (order < 0 \/ order = 0 /\ ~up)
+    \/ len = Len(LargestDelayDigits) /\ (order < 0 \/ (order = 0 /\ ~up))
 
 \* The reading r of a text, the code point c after it: where the reading is
 \* (spaces before the number, its whole digits, a point after them or with
