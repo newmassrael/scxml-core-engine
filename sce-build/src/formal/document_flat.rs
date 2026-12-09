@@ -53,9 +53,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::document_index::Doc;
 use super::document_model::{
-    done_event, event_tag, event_tokens, event_value, state_field, tla_string, wrapped, Capacities,
-    ModelTables, QueueBound, DEPLOYED_QUEUE_CAPACITY, DOCUMENT_PREFIX, EXTENDED, PARTS,
-    SEAMS_KEEP_CONTRACTS,
+    done_event, event_tag, event_tokens, state_field, tla_string, wrapped, Capacities, ModelTables,
+    QueueBound, DEPLOYED_QUEUE_CAPACITY, DOCUMENT_PREFIX, EXTENDED, PARTS, SEAMS_KEEP_CONTRACTS,
 };
 use super::houdini::Houdini;
 use super::seam_model::{BYTE_VALUES, INT_VALUES, MAX_BYTES_LENGTH};
@@ -678,7 +677,10 @@ impl<'a> Flat<'a> {
 
     /// The done event of `s` (the table `Done`).
     fn done(&self, s: usize) -> String {
-        event_value(&done_event(&self.doc.ids[s]))
+        self.doc
+            .tables
+            .carriage
+            .event(&done_event(&self.doc.ids[s]))
     }
 
     /// The states the history `h` may hold: the children of its parent, and,

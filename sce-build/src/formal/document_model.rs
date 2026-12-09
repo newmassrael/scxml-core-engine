@@ -54,7 +54,7 @@ use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::delay_count::{DelayCount, DelayUnit};
 use crate::forge::error::{ForgeError, Located, SourceLocation};
-use crate::forge::model::{ExploredValues, RecordFieldInit, SceType};
+use crate::forge::model::{ExploredOrigins, ExploredValues, RecordFieldInit, SceType};
 use crate::forge::narrowing::{self, Writes};
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{
@@ -285,6 +285,11 @@ pub struct Options<'a> {
     /// data of its events from outside, the values the deployment supplies
     /// and the inputs of the host's (docs/adr/0115, D15).
     pub given: Given<'a>,
+    /// Whether the events carry their origin whatever the document reads: a
+    /// member of a product that holds an open machine, so that an event on a
+    /// wire is of one shape at both ends (docs/adr/0214, the amendment of
+    /// 2026-12-09, S13).
+    pub originated: bool,
 }
 
 /// The values an exploration names for what the environment gives
@@ -306,6 +311,9 @@ pub struct Given<'a> {
     pub payloads: &'a [ExploredValues],
     pub deployed: &'a [ExploredValues],
     pub sampled: &'a [ExploredValues],
+    /// The origins each event from outside may come with, by its name
+    /// (docs/adr/0214, the amendment of 2026-12-09, S14).
+    pub origins: &'a [ExploredOrigins],
 }
 
 /// The slots a document's flat module holds its queues in, each where it is
@@ -449,6 +457,10 @@ pub enum Construct {
     /// An event the environment gives whose schema declares a field of a
     /// kind the model holds no value of, by its name.
     OutsideUnheld(String),
+    /// An event the environment gives to a document that reads
+    /// `_event.origin`, by its name, whose origins the exploration does not
+    /// name (docs/adr/0214, the amendment of 2026-12-09, S14).
+    OutsideOrigin(String),
     /// A state id holding a `.`: Appendix D names a done event by the id as
     /// one token, and a descriptor of it would be split into several.
     DottedStateId(String),
@@ -582,6 +594,12 @@ impl fmt::Display for Construct {
                 f,
                 "the event `{event}` comes from outside carrying a field of a kind the model \
                  holds no value of (docs/adr/0156, D17)"
+            ),
+            Construct::OutsideOrigin(event) => write!(
+                f,
+                "an event from outside whose origin the exploration names none of: `{event}` \
+                 comes to a document that reads `_event.origin` (<sce:origin> under its \
+                 <sce:event>, docs/adr/0214, the amendment of 2026-12-09, S14)"
             ),
             Construct::DottedStateId(id) => write!(
                 f,
@@ -863,6 +881,17 @@ pub(super) fn write_with_facts(
     })?;
     let mut writer = Writer::new(model, &tables, Role::Machine, DOCUMENT_PREFIX);
     writer.given = options.given;
+    // docs/adr/0214, the amendment of 2026-12-09, S13: the events carry
+    // their origin where the document reads it, or where the product the
+    // machine is a member of holds an open machine. A document of another
+    // data model reads none the model holds.
+    writer.reads_origin = writer.statics.is_some() && reads_event_origin(model);
+    writer.carriage = if writer.reads_origin || options.originated {
+        Carriage::Originated
+    } else {
+        Carriage::Bare
+    };
+    writer.values.carriage = writer.carriage;
     writer.read_algorithms(document);
     let module = options.module.unwrap_or(&model.name);
     writer.module_name(module);
@@ -874,6 +903,25 @@ pub(super) fn write_with_facts(
     for name in options.wired {
         writer.named_event("the events a member of the product sends", name);
         writer.environment.insert(name.to_string());
+    }
+    for named in options.given.origins {
+        let at = named
+            .line
+            .map(|line| format!(" (line {line})"))
+            .unwrap_or_default();
+        if !options.events.contains(&named.name) {
+            writer.problems.push(format!(
+                "origins are named for the event `{}`{at}, which comes from outside in no run \
+                 of the exploration",
+                named.name
+            ));
+        } else if !writer.reads_origin {
+            writer.problems.push(format!(
+                "origins are named for the event `{}`{at}, and the document reads no event's \
+                 origin (`_event.origin`)",
+                named.name
+            ));
+        }
     }
     for given in options.given.payloads {
         if !options.events.contains(&given.name) {
@@ -937,11 +985,13 @@ pub(super) struct ObserverTables {
 /// translated by the same rules, but for one: it is read by nothing but the
 /// properties, so it sends nothing, and a `<send>` of it is refused. It takes
 /// each event the machine takes, so its table of names holds `taken`, the
-/// names of the machine's, beside its own.
+/// names of the machine's, beside its own, and its events carry their data
+/// as the machine's do (`carriage`).
 pub(super) fn observer_tables(
     model: &SCXMLModel,
     prefix: &str,
     taken: &[String],
+    carriage: Carriage,
 ) -> Result<ObserverTables, Vec<Refusal>> {
     let tables = DocumentTables::of(model).map_err(|why| {
         vec![Refusal {
@@ -950,6 +1000,7 @@ pub(super) fn observer_tables(
         }]
     })?;
     let mut writer = Writer::new(model, &tables, Role::Observer, prefix);
+    writer.carriage = carriage;
     writer.events.extend(taken.iter().cloned());
     writer.whole_document();
     writer.state_ids();
@@ -1924,6 +1975,84 @@ pub(super) fn is_model_own(field: &str) -> bool {
     field == SESSION_DATA || field == INSTANT_DATA || field.starts_with(LIFT_DATA_PREFIX)
 }
 
+/// The text of an event's origin that has none (docs/adr/0214, the amendment
+/// of 2026-12-09, S14): an event raised or given by the platform, or one a
+/// session sends out, whose origin the product gives it where it delivers it.
+pub const NO_ORIGIN: &str = "<<>>";
+
+/// How a model's events carry their data (docs/adr/0214, the amendment of
+/// 2026-12-09, S13): the variant of an event's name carries its data alone,
+/// or the record of its data and its origin, where the document reads
+/// `_event.origin` or is a member of a product that holds an open machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Carriage {
+    /// The variant carries the event's data, `UNIT` where it has none.
+    #[default]
+    Bare,
+    /// The variant carries `[data |-> D, origin |-> O]`, `O` the code
+    /// points of the event's origin, empty where it has none.
+    Originated,
+}
+
+impl Carriage {
+    /// The value a variant of an event carries whose data are `data` and
+    /// whose origin is `origin`, each a TLA+ value.
+    pub fn value(self, data: &str, origin: &str) -> String {
+        match self {
+            Carriage::Bare => data.to_string(),
+            Carriage::Originated => format!("[data |-> {data}, origin |-> {origin}]"),
+        }
+    }
+
+    /// The data of an event the variant's value `value` carries.
+    pub fn data(self, value: &str) -> String {
+        match self {
+            Carriage::Bare => value.to_string(),
+            Carriage::Originated => format!("{value}.data"),
+        }
+    }
+
+    /// The type of the value a variant of an event carries whose data are of
+    /// the type `data`, as Snowcat writes it.
+    pub fn snowcat(self, data: &str) -> String {
+        match self {
+            Carriage::Bare => data.to_string(),
+            Carriage::Originated => {
+                format!("{{data: {data}, origin: {}}}", static_terms::TEXT_TYPE)
+            }
+        }
+    }
+
+    /// The event `name` carrying no data and no origin, as a model writes it:
+    /// an event the document raises, or the platform gives.
+    pub fn event(self, name: &str) -> String {
+        format!(
+            "Variant({}, {})",
+            tla_string(&event_tag(name)),
+            self.value("UNIT", NO_ORIGIN)
+        )
+    }
+}
+
+/// `text` percent-encoded as the runtime writes a session's id into its
+/// location (RFC 3986): each unreserved character as it stands, and every
+/// other byte of its UTF-8 `%` and two upper-case hex digits
+/// (`url_encode`, `backends/rust/runtime/src/helpers/url_encoding.rs`).
+fn percent_encoded(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    encoded
+}
+
 /// Why a `sce-static` document's `<send>` is refused whose `targetexpr` may
 /// compute a peer of a deployment, or an instance of an open machine
 /// (docs/adr/0214, D2): no data model's judge takes a peer among
@@ -2115,6 +2244,9 @@ pub struct ModelTables {
     /// its host gives none, so a scenario of a behaviour in which the session
     /// has another is no run a lane replays.
     pub unnamed_session: Option<String>,
+    /// How the model's events carry their data: alone, or beside their
+    /// origin (docs/adr/0214, the amendment of 2026-12-09, S13).
+    pub carriage: Carriage,
 }
 
 /// What the build knows of the texts the lifts into one variable read
@@ -2510,17 +2642,18 @@ pub fn events_with_data(model: &SCXMLModel) -> Vec<String> {
 /// `fields`: the record the event carries where it is of that name, and a
 /// record of the same fields, read by no step, where it is not (Variants.tla's
 /// `VariantGetOrElse`), so a condition evaluated under another event is
-/// typed and total.
-fn payload_record(name: &str, fields: &[(String, Held)]) -> String {
+/// typed and total. Where the model's events carry their origin, the record
+/// is the data beside it (docs/adr/0214, the amendment of 2026-12-09, S13).
+fn payload_record(name: &str, fields: &[(String, Held)], carriage: Carriage) -> String {
     let otherwise: Vec<String> = fields
         .iter()
         .map(|(field, held)| format!("{field} |-> {}", held.start()))
         .collect();
-    format!(
-        "VariantGetOrElse({}, event, [{}])",
-        tla_string(&event_tag(name)),
-        otherwise.join(", ")
-    )
+    let otherwise = carriage.value(&format!("[{}]", otherwise.join(", ")), NO_ORIGIN);
+    carriage.data(&format!(
+        "VariantGetOrElse({}, event, {otherwise})",
+        tla_string(&event_tag(name))
+    ))
 }
 
 /// Every value of the kind `held`, or of the range `range` an input of an
@@ -3053,6 +3186,62 @@ fn session_ids(model: &SCXMLModel) -> BTreeSet<String> {
         );
     }
     ids
+}
+
+/// Whether an expression of `model` reads `_event.origin` (docs/adr/0214,
+/// the amendment of 2026-12-09, S13): a condition of a transition, of an
+/// `<if>` or of an `<elseif>`, or an expression or a location of a
+/// statement. `_event.origintype` is no read of it.
+fn reads_event_origin(model: &SCXMLModel) -> bool {
+    let conditions = model
+        .states
+        .values()
+        .flat_map(|state| &state.transitions)
+        .any(|transition| reads_origin_in(&transition.cond));
+    if conditions {
+        return true;
+    }
+    let mut found = false;
+    for block in model.content_blocks() {
+        for action in block.actions() {
+            action.walk(&mut |a| {
+                let params = a
+                    .params
+                    .iter()
+                    .flat_map(|param| [param.expr.as_str(), param.location.as_str()]);
+                let written = [
+                    a.expr.as_str(),
+                    a.location.as_str(),
+                    a.target.as_str(),
+                    a.targetexpr.as_str(),
+                    a.cond.as_str(),
+                    a.content.as_str(),
+                    a.contentexpr.as_str(),
+                    a.eventexpr.as_str(),
+                    a.namelist.as_str(),
+                    a.typeexpr.as_str(),
+                    a.idlocation.as_str(),
+                ];
+                found |= written.into_iter().chain(params).any(reads_origin_in)
+                    || a.elseif_branches
+                        .iter()
+                        .any(|branch| reads_origin_in(&branch.cond));
+            });
+        }
+    }
+    found
+}
+
+/// Whether the text `written` reads `_event.origin`: the path, followed by
+/// no character a name goes on with.
+fn reads_origin_in(written: &str) -> bool {
+    const PATH: &str = "_event.origin";
+    written.match_indices(PATH).any(|(at, _)| {
+        !written[at + PATH.len()..]
+            .chars()
+            .next()
+            .is_some_and(|next| next.is_alphanumeric() || next == '_')
+    })
 }
 
 /// The id of a session no target of a document names, among the non-empty
@@ -3627,6 +3816,14 @@ struct Writer<'m> {
     /// product sends it, by its name: one no send may carry one value of
     /// (docs/adr/0214, D2).
     environment: BTreeSet<String>,
+    /// How the module's events carry their data (docs/adr/0214, the
+    /// amendment of 2026-12-09, S13), the machine's for an observer, which
+    /// takes the machine's events.
+    carriage: Carriage,
+    /// Whether the document reads `_event.origin`: an event from outside
+    /// it takes comes with each origin the exploration names, and with none
+    /// the event is refused ([`Construct::OutsideOrigin`]).
+    reads_origin: bool,
 }
 
 impl<'m> Writer<'m> {
@@ -3668,6 +3865,8 @@ impl<'m> Writer<'m> {
             loop_records: Vec::new(),
             unit_made: BTreeSet::new(),
             environment: BTreeSet::new(),
+            carriage: Carriage::Bare,
+            reads_origin: false,
         }
     }
 
@@ -3711,7 +3910,7 @@ impl<'m> Writer<'m> {
     fn event(&mut self, place: &str, name: &str) -> String {
         self.named_event(place, name);
         self.unit_made.insert(name.to_string());
-        event_value(name)
+        self.carriage.event(name)
     }
 
     /// The descriptors of a transition's `event` attribute, as Appendix D's
@@ -4432,7 +4631,7 @@ impl<'m> Writer<'m> {
                     (None, Some(statics)) => statics.event_data(name),
                     (None, None) => "UNIT".to_string(),
                 };
-                format!("{}({data})", event_tag(name))
+                format!("{}({})", event_tag(name), self.carriage.snowcat(&data))
             })
             .collect();
         let mut calls: Vec<String> = self
@@ -4522,7 +4721,7 @@ impl<'m> Writer<'m> {
                 continue;
             }
             let name = done_event(id);
-            done.push((id.clone(), event_value(&name)));
+            done.push((id.clone(), self.carriage.event(&name)));
             self.events.insert(name);
         }
         self.events.insert(String::new());
@@ -4685,13 +4884,34 @@ impl<'m> Writer<'m> {
             "Str -> Seq(Str)",
             &function("t", &format!("{prefix}EventTags"), &names, "<<>>"),
         );
-        define(&mut text, "NoEvent", "$event", &event_value(""));
+        define(&mut text, "NoEvent", "$event", &self.carriage.event(""));
         define(
             &mut text,
             "Done",
             "Str -> $event",
             &function("s", &states, &done, &no_event),
         );
+        if self.carriage == Carriage::Originated {
+            // docs/adr/0214, the amendment of 2026-12-09, S15: the origin of
+            // an event, which `_event.origin` reads, of whatever name it is.
+            let arms: Vec<(String, String)> = self
+                .events
+                .iter()
+                .map(|name| {
+                    let tag = tla_string(&event_tag(name));
+                    (
+                        format!("VariantTag(e) = {tag}"),
+                        format!("VariantGetUnsafe({tag}, e).origin"),
+                    )
+                })
+                .collect();
+            define(
+                &mut text,
+                "OriginOf(e)",
+                &format!("$event => {}", static_terms::TEXT_TYPE),
+                &format!("{}\n      [] OTHER -> {NO_ORIGIN}", case_text(&arms)),
+            );
+        }
         if typed {
             // The document's part of the type invariant of its flat module
             // (docs/adr/0156, D4): an event is one of its table of names,
@@ -4713,7 +4933,7 @@ impl<'m> Writer<'m> {
                             alias: name.clone(),
                             fields: fields.clone(),
                         }
-                        .predicate(&format!("VariantGetUnsafe({event}, e)"));
+                        .predicate(&self.carriage.data(&format!("VariantGetUnsafe({event}, e)")));
                         event_ok.push(format!("({} = {event} => {carried})", tag("e")));
                     }
                 }
@@ -4727,7 +4947,8 @@ impl<'m> Writer<'m> {
                 .filter(|(name, _)| self.events.contains(name.as_str()))
             {
                 let event = tla_string(&event_tag(name));
-                let carried = held.predicate(&format!("VariantGetUnsafe({event}, e)"));
+                let carried =
+                    held.predicate(&self.carriage.data(&format!("VariantGetUnsafe({event}, e)")));
                 event_ok.push(format!("({} = {event} => {carried})", tag("e")));
             }
             define(
@@ -6193,7 +6414,10 @@ impl<'m> Writer<'m> {
     /// its schema declares (docs/adr/0115, D15): each record of its fields
     /// the exploration names, as a value of the module's events, its set a
     /// bound every run chooses from. Refused where the exploration names
-    /// none, or a field is of a kind the model holds no value of.
+    /// none, or a field is of a kind the model holds no value of. Where the
+    /// events carry their origin (docs/adr/0214, the amendment of 2026-12-09,
+    /// S14), every event from outside has its values here, each of its data
+    /// with each origin it may come with ([`Self::outside_origins`]).
     fn outside_data(&mut self, name: &str) {
         const PLACE: &str = "the events the environment gives";
         let payloads = self.given.payloads;
@@ -6202,45 +6426,106 @@ impl<'m> Writer<'m> {
             .statics
             .as_ref()
             .and_then(|statics| statics.payloads.get(name).cloned());
-        let Some(fields) = fields else {
-            if let Some(given) = given {
-                self.problems.push(format!(
-                    "values are named for the data of the event `{name}`{}, which carries none",
-                    given_at(given)
+        let data: Vec<String> = match fields {
+            None => {
+                if let Some(given) = given {
+                    self.problems.push(format!(
+                        "values are named for the data of the event `{name}`{}, which carries \
+                         none",
+                        given_at(given)
+                    ));
+                    return;
+                }
+                if self.carriage == Carriage::Bare {
+                    return;
+                }
+                vec!["UNIT".to_string()]
+            }
+            Some(None) => {
+                self.refuse(PLACE, Construct::OutsideUnheld(name.to_string()));
+                return;
+            }
+            Some(Some(fields)) => {
+                let Some(given) = given else {
+                    self.refuse(PLACE, Construct::OutsideData(name.to_string()));
+                    return;
+                };
+                let record = Held::Record {
+                    alias: name.to_string(),
+                    fields,
+                };
+                let mut terms = Vec::with_capacity(given.values.len());
+                for written in &given.values {
+                    match self.explored_value(&record, written) {
+                        Ok(term) => terms.push(term),
+                        Err(why) => self.problems.push(format!(
+                            "the data of the event `{name}`{}: {why}",
+                            given_at(given)
+                        )),
+                    }
+                }
+                terms.sort();
+                terms.dedup();
+                self.values.bounds.push(format!(
+                    "the data of the event `{name}` the exploration names ({})",
+                    terms.len()
                 ));
+                terms
             }
-            return;
         };
-        let Some(fields) = fields else {
-            self.refuse(PLACE, Construct::OutsideUnheld(name.to_string()));
-            return;
+        let origins = match self.carriage {
+            Carriage::Bare => vec![NO_ORIGIN.to_string()],
+            Carriage::Originated => match self.outside_origins(PLACE, name) {
+                Some(origins) => origins,
+                None => return,
+            },
         };
-        let Some(given) = given else {
-            self.refuse(PLACE, Construct::OutsideData(name.to_string()));
-            return;
-        };
-        let record = Held::Record {
-            alias: name.to_string(),
-            fields,
-        };
-        let tag = tla_string(&event_tag(name));
-        let mut values = Vec::with_capacity(given.values.len());
-        for written in &given.values {
-            match self.explored_value(&record, written) {
-                Ok(term) => values.push(format!("Variant({tag}, {term})")),
-                Err(why) => self.problems.push(format!(
-                    "the data of the event `{name}`{}: {why}",
-                    given_at(given)
-                )),
-            }
-        }
+        let tag_text = tla_string(&event_tag(name));
+        let tag = tag_text.as_str();
+        let carriage = self.carriage;
+        let mut values: Vec<String> = data
+            .iter()
+            .flat_map(|term| {
+                origins
+                    .iter()
+                    .map(move |origin| format!("Variant({tag}, {})", carriage.value(term, origin)))
+            })
+            .collect();
         values.sort();
         values.dedup();
-        self.values.bounds.push(format!(
-            "the data of the event `{name}` the exploration names ({})",
-            values.len()
-        ));
         self.values.outside.insert(name.to_string(), values);
+    }
+
+    /// The origins the event `name` from outside may come with
+    /// (docs/adr/0214, the amendment of 2026-12-09, S14), each as its code
+    /// points: each the exploration names, their set a bound every run
+    /// chooses from, and none but the empty one where it names none and the
+    /// document reads no origin. Refused where the document reads one and the
+    /// exploration names none ([`Construct::OutsideOrigin`]).
+    fn outside_origins(&mut self, place: &str, name: &str) -> Option<Vec<String>> {
+        let given = self.given.origins;
+        let named = given.iter().find(|named| named.name == name);
+        match named {
+            Some(named) => {
+                let mut origins: Vec<String> = named
+                    .origins
+                    .iter()
+                    .map(|origin| static_terms::code_points(origin))
+                    .collect();
+                origins.sort();
+                origins.dedup();
+                self.values.bounds.push(format!(
+                    "the origins of the event `{name}` the exploration names ({})",
+                    origins.len()
+                ));
+                Some(origins)
+            }
+            None if self.reads_origin => {
+                self.refuse(place, Construct::OutsideOrigin(name.to_string()));
+                None
+            }
+            None => Some(vec![NO_ORIGIN.to_string()]),
+        }
     }
 
     /// A problem for each set of values the exploration names for a value
@@ -6642,6 +6927,11 @@ impl<'m> Writer<'m> {
             ),
             None => crate::forge::expr::resolve(&rewrite.text, ctx),
         })?;
+        // docs/adr/0214, the amendment of 2026-12-09, S15: `_event.origin`
+        // reads the origin of the event being processed, where the events
+        // carry one.
+        let origin_read = format!("{}OriginOf(event)", self.prefix);
+        let origin = (self.carriage == Carriage::Originated).then_some(origin_read.as_str());
         // What the computation reads is borrowed from the document's scope
         // until the computation is made, and no longer.
         let outcome = {
@@ -6650,7 +6940,7 @@ impl<'m> Writer<'m> {
                 trigger.and_then(|event| match statics.payloads.get(event) {
                     Some(Some(fields)) => Some(EventData {
                         fields: fields.as_slice(),
-                        record: payload_record(event, fields),
+                        record: payload_record(event, fields, self.carriage),
                         schema: statics.scope.payload_schema(event).unwrap_or(event),
                     }),
                     _ => None,
@@ -6667,6 +6957,7 @@ impl<'m> Writer<'m> {
                             record: data.record.as_str(),
                             schema: data.schema,
                         }),
+                        origin,
                         states: &statics.states,
                         enums: &model.imported_enums,
                         algorithms: &statics.algorithms,
@@ -6757,7 +7048,7 @@ impl<'m> Writer<'m> {
     fn errors(&mut self) -> String {
         if self.model.events.contains(ERROR_EXECUTION) {
             self.events.insert(ERROR_EXECUTION.to_string());
-            format!("<<{}>>", event_value(ERROR_EXECUTION))
+            format!("<<{}>>", self.carriage.event(ERROR_EXECUTION))
         } else {
             "<<>>".to_string()
         }
@@ -8103,6 +8394,38 @@ impl<'m> Writer<'m> {
         ))
     }
 
+    /// The origin of an event the session sends its own external queue, over
+    /// the datamodel `d` (docs/adr/0214, the amendment of 2026-12-09, S14):
+    /// the session's location, `sce://scxml/` and its id percent-encoded, of
+    /// the id the model chose as the session started where it chooses one
+    /// (S10), and else of the id no target names, the one a lane's session
+    /// runs under when its host gives none.
+    fn own_origin(&self, d: &str) -> String {
+        let location = |id: &str| {
+            static_terms::code_points(&format!("{SESSION_LOCATION_PREFIX}{}", percent_encoded(id)))
+        };
+        let named = session_ids(self.model);
+        let unnamed = unnamed_session_id(&named);
+        if self.role == Role::Observer || named.is_empty() {
+            return location(&unnamed);
+        }
+        let arms: Vec<String> = named
+            .iter()
+            .map(|id| {
+                format!(
+                    "{d}.{SESSION_DATA} = {} -> {}",
+                    static_terms::code_points(id),
+                    location(id)
+                )
+            })
+            .collect();
+        format!(
+            "(CASE {} [] OTHER -> {})",
+            arms.join(" [] "),
+            location(&unnamed)
+        )
+    }
+
     /// What a send no target takes raises: the event error.communication on
     /// the internal queue where the document declares it, none where it does
     /// not; and the block ends, as it does at a statement that fails
@@ -8110,7 +8433,7 @@ impl<'m> Writer<'m> {
     fn unreached(&mut self) -> String {
         if self.model.events.contains(ERROR_COMMUNICATION) {
             self.events.insert(ERROR_COMMUNICATION.to_string());
-            format!("<<{}>>", event_value(ERROR_COMMUNICATION))
+            format!("<<{}>>", self.carriage.event(ERROR_COMMUNICATION))
         } else {
             "<<>>".to_string()
         }
@@ -8160,11 +8483,24 @@ impl<'m> Writer<'m> {
             .statics
             .as_ref()
             .and_then(|statics| statics.payloads.get(name).cloned());
+        // docs/adr/0214, the amendment of 2026-12-09, S14: an event the
+        // session sends its own external queue comes from the session's
+        // location, one on its internal queue from none, and one out of the
+        // session from where the product delivers it, which gives it its
+        // origin there.
+        let origin = match (self.carriage, destination) {
+            (Carriage::Originated, Destination::Own) => self.own_origin(d),
+            _ => NO_ORIGIN.to_string(),
+        };
+        let carriage = self.carriage;
         let record = match schema {
-            _ if one_value => self.one_value_record(place, making, name, &tag)?,
+            _ if one_value => self.one_value_record(place, making, name, &tag, &origin)?,
             None if pairs.is_empty() => {
                 self.unit_made.insert(name.to_string());
-                Printed::value(format!("Variant({tag}, UNIT)"))
+                Printed::value(format!(
+                    "Variant({tag}, {})",
+                    carriage.value("UNIT", &origin)
+                ))
             }
             None => {
                 self.refuse(place, Construct::Send(NO_SCHEMA_FIELD));
@@ -8233,7 +8569,11 @@ impl<'m> Writer<'m> {
                         .zip(written)
                         .map(|((field, _), value)| format!("{field} |-> {value}"))
                         .collect();
-                    Printed::value(format!("Variant({tag}, [{}])", fields.join(", ")))
+                    let data = format!("[{}]", fields.join(", "));
+                    Printed::value(format!(
+                        "Variant({tag}, {})",
+                        carriage.value(&data, &origin)
+                    ))
                 })
             }
         };
@@ -8277,6 +8617,7 @@ impl<'m> Writer<'m> {
         making: &Making<'_>,
         name: &str,
         tag: &str,
+        origin: &str,
     ) -> Option<Printed> {
         let (action, trigger, d) = (making.action, making.trigger, making.d);
         if self
@@ -8363,9 +8704,13 @@ impl<'m> Writer<'m> {
             }
         }
         let printed = self.print(&value, d);
+        let carriage = self.carriage;
         Some(
             Printer::new(&self.prefix, &mut self.fresh).sequence(vec![printed], |written| {
-                Printed::value(format!("Variant({tag}, {})", written.concat()))
+                Printed::value(format!(
+                    "Variant({tag}, {})",
+                    carriage.value(&written.concat(), origin)
+                ))
             }),
         )
     }
@@ -9900,9 +10245,10 @@ fn untagged(rest: &str) -> Option<String> {
 /// An event as a model writes its value: the variant of its tag, carrying no
 /// data (`Variant("Ev_session_2eopen", UNIT)` for `session.open`). The one
 /// printer of an event's value, which a module this generator writes and a
-/// module a judge writes beside it both use.
+/// module a judge writes beside it both use, of a model whose events carry
+/// no origin ([`Carriage::event`] writes it of either).
 pub(super) fn event_value(name: &str) -> String {
-    format!("Variant({}, UNIT)", tla_string(&event_tag(name)))
+    Carriage::Bare.event(name)
 }
 
 /// An event as TLC prints its value in a state: the function of its one tag,
@@ -11193,8 +11539,8 @@ topology:
     /// (docs/adr/0115, D15).
     #[test]
     fn an_observer_is_written_under_its_prefix_and_sends_nothing() {
-        let tables =
-            observer_tables(&model_of(BARE), "Obs1", &[]).expect("the tables of an observer");
+        let tables = observer_tables(&model_of(BARE), "Obs1", &[], Carriage::Bare)
+            .expect("the tables of an observer");
         for expected in [
             "Obs1States == {\"a\", \"pass\", \"fail\"}\n",
             "Obs1Kind == [s \\in Obs1States |->\n",
@@ -11218,8 +11564,8 @@ topology:
         let mut states = tables.facts.states.clone();
         states.sort();
         assert_eq!(states, ["a", "fail", "pass"]);
-        let refused =
-            observer_tables(&model_of(HISTORY), "Obs1", &[]).expect_err("a send is refused");
+        let refused = observer_tables(&model_of(HISTORY), "Obs1", &[], Carriage::Bare)
+            .expect_err("a send is refused");
         assert!(
             refused.iter().any(|r| r.to_string()
                 == "transition 0 of state `s0`: a <send>, and an observer sends nothing: it is \
@@ -11618,7 +11964,7 @@ topology:
             written(&duties, Options::default()),
             written(&notices, Options::default())
         );
-        let refused = observer_tables(&model_of(HOST_CALLS), "Obs1", &[])
+        let refused = observer_tables(&model_of(HOST_CALLS), "Obs1", &[], Carriage::Bare)
             .expect_err("an observer calls nothing");
         assert!(
             refused.iter().any(|r| r.to_string()
@@ -11864,8 +12210,8 @@ topology:
             text.contains("\n    Structure <- DocStructure,\n"),
             "each instance of Appendix D is given the structure by the module's definition:\n{text}"
         );
-        let observer =
-            observer_tables(&model_of(BARE), "Obs1", &[]).expect("the tables of an observer");
+        let observer = observer_tables(&model_of(BARE), "Obs1", &[], Carriage::Bare)
+            .expect("the tables of an observer");
         assert!(
             observer.text.contains(
                 "\nObs1Structure == StructureOf(Obs1States, Obs1Parent, Obs1Order, \
@@ -12830,6 +13176,232 @@ topology:
             let found = refusal(alter);
             assert_eq!(found, [named(part)], "{part}");
         }
+    }
+
+    /// A `sce-static` document that reads `_event.origin` (docs/adr/0214,
+    /// the amendment of 2026-12-09, S13 to S15).
+    const KNOCK: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="idle">
+        <datamodel><data id="from" sce:type="string[32]" expr="''"/></datamodel>
+        <state id="idle">
+            <transition event="knock" target="heard">
+                <assign location="from" expr="_event.origin"/>
+                <raise event="rung"/>
+                <send event="echo"/>
+            </transition>
+        </state>
+        <state id="heard">
+            <transition event="rung"/>
+            <transition event="echo" target="idle"/>
+        </state>
+    </scxml>"#;
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S13 to S15: where the
+    /// document reads `_event.origin`, every event carries the record of its
+    /// data and its origin: one from outside each origin the exploration
+    /// names, a bound every verdict names, one raised or of the platform
+    /// none, and one the session sends itself its location under the id no
+    /// target names; `_event.origin` reads it of whatever event. Turns red if
+    /// an event of such a model is carried bare, a named origin is dropped,
+    /// a raised event is given an origin, the session's location is written
+    /// otherwise than the runtime writes it, or the origin is read by any
+    /// operator but the one over every event of the table.
+    #[test]
+    fn an_event_carries_its_origin_where_the_document_reads_it() {
+        let origins = [ExploredOrigins {
+            name: "knock".to_string(),
+            origins: vec!["mesh://phone/1".to_string(), String::new()],
+            line: None,
+        }];
+        let written = write(
+            &static_fixture(KNOCK),
+            "doc.scxml",
+            Options {
+                events: &["knock".to_string()],
+                given: Given {
+                    manifest: "exploration.scxml",
+                    origins: &origins,
+                    ..Given::default()
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        assert_eq!(written.tables.carriage, Carriage::Originated);
+        let mut knocks = vec![
+            format!(
+                "Variant(\"Ev_knock\", [data |-> UNIT, origin |-> {}])",
+                static_terms::code_points("mesh://phone/1")
+            ),
+            format!("Variant(\"Ev_knock\", [data |-> UNIT, origin |-> {NO_ORIGIN}])"),
+        ];
+        knocks.sort();
+        assert_eq!(written.tables.outside.get("knock"), Some(&knocks));
+        assert!(
+            written.tables.bounds.contains(
+                &"the origins of the event `knock` the exploration names (2)".to_string()
+            ),
+            "{:?}",
+            written.tables.bounds
+        );
+        let text = format!("{}{}", written.text, written.flat);
+        let location =
+            static_terms::code_points("sce://scxml/00000000-0000-4000-8000-000000000000");
+        for expected in [
+            "Ev_knock({data: UNIT, origin: Seq(Int)})".to_string(),
+            "DocOriginOf(e) ==".to_string(),
+            "VariantTag(e) = \"Ev_knock\" -> VariantGetUnsafe(\"Ev_knock\", e).origin".to_string(),
+            "[] OTHER -> <<>>".to_string(),
+            "DocOriginOf(event)".to_string(),
+            format!("Variant(\"Ev_rung\", [data |-> UNIT, origin |-> {NO_ORIGIN}])"),
+            format!("Variant(\"Ev_echo\", [data |-> UNIT, origin |-> {location}])"),
+            format!("DocNoEvent == Variant(\"Ev_\", [data |-> UNIT, origin |-> {NO_ORIGIN}])"),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+
+        // An event from outside whose origins the exploration does not name
+        // is refused by name where the document reads them.
+        let found = refused(
+            &static_fixture(KNOCK),
+            Options {
+                events: &["knock".to_string()],
+                ..Options::default()
+            },
+        );
+        assert!(
+            found.contains(&format!(
+                "the events the environment gives: {}",
+                Construct::OutsideOrigin("knock".to_string())
+            )),
+            "{found:#?}"
+        );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S13 and S14: a document
+    /// that reads no origin is the model it was, but where a product it is a
+    /// member of carries origins, and then an event from outside comes with
+    /// the empty one; origins named for it are a problem of the exploration.
+    /// The session's location under an id the model chooses is the one of
+    /// that id. Turns red if an event of a model that reads no origin and is
+    /// carried by no product gains one, if a carried event from outside is
+    /// refused for an origin nothing reads, if named origins nothing reads
+    /// are taken, or if the location is of the wrong id.
+    #[test]
+    fn a_document_that_reads_no_origin_carries_one_only_in_a_product() {
+        let unread = KNOCK.replace("expr=\"_event.origin\"", "expr=\"'x'\"");
+        let bare = write(
+            &static_fixture(&unread),
+            "doc.scxml",
+            Options {
+                events: &["knock".to_string()],
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        assert_eq!(bare.tables.carriage, Carriage::Bare);
+        assert!(
+            !bare.text.contains("origin |->") && !bare.text.contains("OriginOf"),
+            "{}",
+            bare.text
+        );
+        assert!(bare.tables.outside.is_empty());
+        let carried = write(
+            &static_fixture(&unread),
+            "doc.scxml",
+            Options {
+                events: &["knock".to_string()],
+                originated: true,
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        assert_eq!(carried.tables.carriage, Carriage::Originated);
+        assert_eq!(
+            carried.tables.outside.get("knock"),
+            Some(&vec![format!(
+                "Variant(\"Ev_knock\", [data |-> UNIT, origin |-> {NO_ORIGIN}])"
+            )])
+        );
+        let origins = [ExploredOrigins {
+            name: "knock".to_string(),
+            origins: vec!["mesh://phone/1".to_string()],
+            line: Some(7),
+        }];
+        match write(
+            &static_fixture(&unread),
+            "doc.scxml",
+            Options {
+                events: &["knock".to_string()],
+                given: Given {
+                    manifest: "exploration.scxml",
+                    origins: &origins,
+                    ..Given::default()
+                },
+                ..Options::default()
+            },
+        ) {
+            Err(FormalError::Declaration { problems, .. }) => {
+                assert_eq!(
+                problems,
+                ["origins are named for the event `knock` (line 7), and the document reads no \
+                  event's origin (`_event.origin`)"]
+            )
+            }
+            other => panic!("expected a problem of the exploration, got {other:?}"),
+        }
+
+        // The session's own location under the id the model chose.
+        let mut model = static_fixture(KNOCK);
+        model.states.get_mut("idle").expect("the state").transitions[0].actions[2].target =
+            "#_scxml_door".to_string();
+        let origins = [ExploredOrigins {
+            name: "knock".to_string(),
+            origins: vec![String::new()],
+            line: None,
+        }];
+        let chosen = write(
+            &model,
+            "doc.scxml",
+            Options {
+                events: &["knock".to_string()],
+                given: Given {
+                    manifest: "exploration.scxml",
+                    origins: &origins,
+                    ..Given::default()
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        let text = format!("{}{}", chosen.text, chosen.flat);
+        for expected in [
+            format!(
+                ".{SESSION_DATA} = {} -> {} [] OTHER -> {})",
+                static_terms::code_points("door"),
+                static_terms::code_points("sce://scxml/door"),
+                static_terms::code_points("sce://scxml/00000000-0000-4000-8000-000000000000"),
+            ),
+            "origin |-> (CASE ".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S13 and S14: a text is
+    /// percent-encoded as the runtime writes a session's id into its
+    /// location, and `_event.origin` is read where it is written whole.
+    /// Turns red if an unreserved character is escaped, a byte is escaped
+    /// in lower case or as a code point, or `_event.origintype` counts.
+    #[test]
+    fn an_origin_is_read_and_a_location_encoded_as_the_runtime_does() {
+        assert_eq!(percent_encoded("a-b_c.d~e9Z"), "a-b_c.d~e9Z");
+        assert_eq!(percent_encoded("desk 1/\u{e9}"), "desk%201%2F%C3%A9");
+        assert!(reads_origin_in("_event.origin"));
+        assert!(reads_origin_in("from + _event.origin"));
+        assert!(!reads_origin_in("_event.origintype"));
+        assert!(!reads_origin_in("_event.origin_of"));
+        assert!(!reads_origin_in("_event.data"));
     }
 
     /// docs/adr/0214, S10 and S11: a target that names a session by its id
@@ -13964,6 +14536,7 @@ topology:
                     payloads: &payloads,
                     deployed: &deployed,
                     sampled: &[],
+                    origins: &[],
                 },
                 ..Options::default()
             },
@@ -14064,6 +14637,7 @@ topology:
                     payloads: &payloads,
                     deployed: &deployed,
                     sampled: &sampled,
+                    origins: &[],
                 },
                 ..Options::default()
             },
@@ -14127,6 +14701,7 @@ topology:
                     payloads: &[],
                     deployed: &[],
                     sampled: &sampled,
+                    origins: &[],
                 },
                 ..Options::default()
             },
@@ -14193,6 +14768,7 @@ topology:
                     payloads: &[],
                     deployed: &[],
                     sampled: &sampled,
+                    origins: &[],
                 },
                 ..Options::default()
             },
@@ -15273,6 +15849,7 @@ topology:
                 payloads: &[],
                 deployed: &[],
                 sampled,
+                origins: &[],
             },
             ..Options::default()
         }
@@ -16058,6 +16635,7 @@ topology:
             payloads: &payloads,
             deployed: &[],
             sampled: &sampled,
+            origins: &[],
         };
         let (mut writer, _) = lifting_given(&document, &tables, given);
         assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
@@ -16184,6 +16762,7 @@ topology:
             payloads: &[],
             deployed: &deployed,
             sampled: &sampled,
+            origins: &[],
         };
         let (mut writer, _) = lifting_given(&pinned, &tables, given);
         assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
@@ -16217,7 +16796,7 @@ topology:
     #[test]
     fn a_lift_of_an_observer_is_refused() {
         let document = static_file("static_lift.scxml");
-        let refusals = observer_tables(&document, "Seen", &[])
+        let refusals = observer_tables(&document, "Seen", &[], Carriage::Bare)
             .expect_err("an observer that lifts has no tables");
         let expected = Construct::Lift {
             location: "answer".to_string(),
@@ -16313,6 +16892,7 @@ topology:
                     payloads: &payloads,
                     deployed: &[],
                     sampled: &[],
+                    origins: &[],
                 },
                 ..Options::default()
             },
@@ -16892,6 +17472,7 @@ topology:
                     payloads: &[],
                     deployed: &[],
                     sampled: &sampled,
+                    origins: &[],
                 },
                 ..Options::default()
             },
@@ -16963,6 +17544,7 @@ topology:
                     payloads: &[],
                     deployed: &[],
                     sampled: &sampled,
+                    origins: &[],
                 },
                 ..Options::default()
             },
