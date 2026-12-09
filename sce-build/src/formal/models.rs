@@ -632,8 +632,12 @@ pub struct Labelled {
 /// shape, so where it is asked the steps are kept, each as the numbers of
 /// the two states it joins, and each state as one bit for each predicate
 /// asked so, never its values; where it is asked of none, no step is read.
+/// A line that is no state's and no step's, which does not open with a
+/// state's number, is passed over a buffer at a time and never held
+/// ([`pass_line`]): TLC ends the graph with a line for each level of its
+/// search that names every state of the level (`{rank = same; ...}`).
 pub fn labelled(
-    graph: impl BufRead,
+    mut graph: impl BufRead,
     variables: &[String],
     over: &[Over],
 ) -> Result<Labelled, String> {
@@ -659,9 +663,18 @@ pub fn labelled(
     let mut holds: Vec<Bits> = (0..asked_possible).map(|_| Bits::default()).collect();
     let mut steps: Vec<(u32, u32)> = Vec::new();
     let mut states = 0u64;
-    for line in graph.lines() {
-        let line = line.map_err(|e| format!("the graph TLC wrote is not read: {e}"))?;
-        if let Some(step) = GRAPH_STEP.captures(&line) {
+    let mut bytes = Vec::new();
+    while let Some(first) = next_byte(&mut graph)? {
+        if !(first.is_ascii_digit() || first == b'-') {
+            pass_line(&mut graph)?;
+            continue;
+        }
+        bytes.clear();
+        graph.read_until(b'\n', &mut bytes).map_err(unread)?;
+        let line = std::str::from_utf8(&bytes)
+            .map_err(|e| format!("the graph TLC wrote is not read: {e}"))?
+            .trim_end_matches(['\r', '\n']);
+        if let Some(step) = GRAPH_STEP.captures(line) {
             if shaped {
                 let origin = place(&mut places, &step[1])?;
                 let target = place(&mut places, &step[2])?;
@@ -669,7 +682,7 @@ pub fn labelled(
             }
             continue;
         }
-        let Some(state) = GRAPH_STATE.captures(&line) else {
+        let Some(state) = GRAPH_STATE.captures(line) else {
             continue;
         };
         states += 1;
@@ -682,7 +695,7 @@ pub fn labelled(
         };
         for (n, reader) in readers.iter().enumerate() {
             let Some(value) = reader.captures(&state[2]) else {
-                return Err(unsaid(&line));
+                return Err(unsaid(line));
             };
             let held = &value[1] == "TRUE";
             if !held {
@@ -703,6 +716,42 @@ pub fn labelled(
         })
         .collect();
     Ok(Labelled { states, held })
+}
+
+/// Why the graph TLC wrote could not be read on.
+fn unread(e: std::io::Error) -> String {
+    format!("the graph TLC wrote is not read: {e}")
+}
+
+/// The first byte `graph` has left, which it keeps, or none at its end.
+fn next_byte(graph: &mut impl BufRead) -> Result<Option<u8>, String> {
+    loop {
+        match graph.fill_buf() {
+            Ok(buffer) => return Ok(buffer.first().copied()),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(unread(e)),
+        }
+    }
+}
+
+/// Pass over the rest of the line `graph` is in, its end with it, a buffer
+/// at a time, holding none of it.
+fn pass_line(graph: &mut impl BufRead) -> Result<(), String> {
+    loop {
+        let (passed, ended) = match graph.fill_buf() {
+            Ok([]) => return Ok(()),
+            Ok(buffer) => match buffer.iter().position(|byte| *byte == b'\n') {
+                Some(at) => (at + 1, true),
+                None => (buffer.len(), false),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(unread(e)),
+        };
+        graph.consume(passed);
+        if ended {
+            return Ok(());
+        }
+    }
 }
 
 /// The number a state TLC numbered `id` is read by, the next where it is new
@@ -3749,6 +3798,48 @@ mod tests {
         let read = labelled(unread_steps.as_bytes(), &variables, &[Over::Every; 3])
             .expect("no step is read");
         assert_eq!(read.held, [true, false, false]);
+    }
+
+    /// Turns red if a line of the graph that is no state's and no step's is
+    /// read as one, or decoded at all, where it was read whole as text: TLC
+    /// ends the graph with a line for each level of its search that names
+    /// every state of the level, as long as the level is wide, and its last
+    /// line has no end. The line of the level here is longer than the buffer
+    /// many times over and carries a byte that is no text, so a reader that
+    /// held it to decode it refuses the graph.
+    #[test]
+    fn a_line_of_no_state_and_no_step_is_passed_over_unread() {
+        use std::io::BufReader;
+        let variables: Vec<String> = (1..=3).map(holds_variable).collect();
+        let held = [
+            [true, false, true],
+            [true, true, false],
+            [true, false, false],
+        ];
+        let round = dot_of(&held, &[("1", "-2"), ("-2", "3"), ("3", "1")]);
+        let mut ended = round
+            .strip_suffix("}\n")
+            .expect("the graph closes its subgraph")
+            .as_bytes()
+            .to_vec();
+        ended.extend_from_slice(b"{rank = same; ");
+        for _ in 0..20_000 {
+            ended.extend_from_slice(b"1;-2;3;");
+        }
+        ended.extend_from_slice(b"\xff}\n}\n}");
+        let read = labelled(
+            BufReader::with_capacity(64, ended.as_slice()),
+            &variables,
+            &[Over::Every, Over::Every, Over::Possible],
+        )
+        .expect("a graph");
+        assert_eq!(
+            read,
+            Labelled {
+                states: 3,
+                held: vec![true, false, true]
+            }
+        );
     }
 
     #[test]
