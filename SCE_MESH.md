@@ -3334,6 +3334,13 @@ streams:
   <stream_name>:
     schemas: [<path to an event schema>, ...]   # at least one, each once
 
+# The most ticks one macrostep of any machine this deployment places may cost,
+# the deadline of a reaction (docs/adr/0169, D2 item 5). Optional; a positive
+# number. A machine whose macrostep costs more is refused where it is
+# generated (`obligation/cost-over-budget`, at `generate`), beside the budget
+# its own document declares (`<sce:budget ticks="N"/>` under `<scxml>`).
+reaction_budget_ticks: <integer>
+
 events: <path to events.yaml>          # Event payload type definitions
 ```
 
