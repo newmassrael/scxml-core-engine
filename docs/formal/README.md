@@ -977,6 +977,22 @@ generator writes>` an entry the base's list does not have as `formal/grandfather
 no obligation of: the commit that introduces a kind's derivation may grandfather what fails of it, and no other. An
 entry whose obligation passes now is stale too; that is read from its discharge, by the judge.
 
+A discharge is evidence only in the integrator's namespace of the discharge cache (docs/adr/0169, D6): the judgment of
+one obligation (`schemas/sce-discharge-judgment.v1.schema.json`), kept under the obligation's key, as an in-toto
+statement in a DSSE envelope signed with Ed25519 by an executor whose public key `executors.json` names
+(`schemas/sce-formal-executors.v1.schema.json`). A record signed by any other key, a developer's machine's included,
+is refused as `formal/discharge-unattested`; one made by a tool whose digest `executors.json` revokes, or signed by an
+executor from the record its key is revoked from, is void. A timeout, a tool out of memory and a tool that could not
+run are never a record, and TLC's, Kani's and CBMC's verdicts name the bounds they hold within (D15). The judgment of a
+candidate is `sce-codegen formal judge <document>... --store <cache> --executors executors.json` (D7): every obligation
+the generator derives has a passing record there, or is refused as `formal/obligation-undischarged` naming each, but
+for one `--list grandfathered.json` holds, which is reported; with `--base-obligations <the manifest the base's generator
+writes>`, an obligation the base derives and the candidate does not is `formal/derivation-narrowed`, unless every commit
+of `--range <base>..<head>` that changes the deriver (`--deriver`) changes nothing else and says why in a bullet
+`- Spec: <why>`; `--models`, `--proofs` and `--traces` are held as `formal discharges` holds them, and `--base-list`
+as `formal grandfather` does. Every refusal is a diagnostic of its own. Running the discharges, signing them and
+recomputing one record in 32 is the integrator's.
+
 What a call of each algorithm and a macrostep of each statechart costs at most is listed by `sce-codegen formal costs
 <document>...` (docs/adr/0169, D2 item 5), at the build's limits and the variant `--features` selects, read as
 `generate` reads it (`-I/--include-dir`, `--host-processor`, `--host-invoker`, `--deploy`). Each cost is a term

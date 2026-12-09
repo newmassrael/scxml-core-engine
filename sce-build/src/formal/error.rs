@@ -331,6 +331,39 @@ pub enum FormalError {
         record: String,
         problems: Vec<String>,
     },
+
+    /// The base's generator derives, of the candidate's documents, an
+    /// obligation the candidate's generator does not, and no commit that
+    /// changes the deriver alone gives its reason (`formal/derivation-narrowed`;
+    /// docs/adr/0169, D7 item 2). `obligations` names each.
+    #[error(
+        "{base}: {} obligation(s) the base's generator derives and the candidate's does not: {}",
+        obligations.len(),
+        obligations.join("; ")
+    )]
+    DerivationNarrowed {
+        base: String,
+        obligations: Vec<String>,
+    },
+
+    /// An obligation the candidate's generator derives has no passing
+    /// discharge an executor of the integrator attests, under its key, and is
+    /// not grandfathered (`formal/obligation-undischarged`; docs/adr/0169, D7
+    /// item 1). `obligations` names each, with what its key holds.
+    #[error(
+        "{store}: {} obligation(s) with no passing discharge attested: {}",
+        obligations.len(),
+        obligations.join("; ")
+    )]
+    ObligationUndischarged {
+        store: String,
+        obligations: Vec<String>,
+    },
+
+    /// Every refusal of one judgment (docs/adr/0169, D7), so that no red is
+    /// hidden behind another: one diagnostic each, in the order judged.
+    #[error("{}", refusals.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))]
+    Judged { refusals: Vec<FormalError> },
 }
 
 /// The memory a judge gave a tool, as the tool was given it.
@@ -409,16 +442,29 @@ impl ToDiagnostics for FormalError {
             | FormalError::DischargeMismatch { .. }
             | FormalError::GrandfatherGrew { .. }
             | FormalError::GrandfatherStale { .. }
-            | FormalError::DischargeUnattested { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::DischargeUnattested { .. }
+            | FormalError::DerivationNarrowed { .. }
+            | FormalError::ObligationUndischarged { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. }
             | FormalError::OutOfMemory { .. }
             | FormalError::Undecided { .. } => Self::EXIT_TOOL_UNAVAILABLE,
+            FormalError::Judged { refusals } => refusals
+                .iter()
+                .map(ToDiagnostics::exit_code)
+                .max()
+                .unwrap_or(Self::EXIT_ANSWER_NO),
             FormalError::NoTranslation { .. } => Self::EXIT_NO_TRANSLATION,
         }
     }
 
     fn to_diagnostics(&self) -> Vec<Diagnostic> {
-        vec![self.to_single_diagnostic()]
+        match self {
+            FormalError::Judged { refusals } => refusals
+                .iter()
+                .flat_map(ToDiagnostics::to_diagnostics)
+                .collect(),
+            _ => vec![self.to_single_diagnostic()],
+        }
     }
 }
 
@@ -556,6 +602,26 @@ impl SingleDiagnostic for FormalError {
                 problems.clone(),
                 Some(record.clone()),
             ),
+            FormalError::DerivationNarrowed { base, obligations } => (
+                DiagnosticCode::FormalDerivationNarrowed,
+                obligations.clone(),
+                Some(base.clone()),
+            ),
+            FormalError::ObligationUndischarged { store, obligations } => (
+                DiagnosticCode::FormalObligationUndischarged,
+                obligations.clone(),
+                Some(store.clone()),
+            ),
+            // A judgment's single record is its first refusal's; every one
+            // is a record of its own in `to_diagnostics`.
+            FormalError::Judged { refusals } => match refusals.first() {
+                Some(first) => return first.diagnostic_payload(),
+                None => (
+                    DiagnosticCode::FormalObligationUndischarged,
+                    Vec::new(),
+                    None,
+                ),
+            },
         };
         DiagnosticPayload {
             code,

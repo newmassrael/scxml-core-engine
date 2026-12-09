@@ -18689,6 +18689,65 @@ enum FormalCommand {
         #[command(flatten)]
         reading: ReadingArgs,
     },
+    /// Judge a candidate's obligations (docs/adr/0169, D7): each obligation
+    /// the generator derives of the documents has a passing discharge under
+    /// its key in the integrator's namespace of the discharge cache that an
+    /// executor of `--executors` attests, or is refused as
+    /// `formal/obligation-undischarged` (an obligation `--list` grandfathers is
+    /// reported and does not block); with `--base-obligations`, the base's
+    /// generator derives nothing the candidate's does not, or
+    /// `formal/derivation-narrowed` unless every commit of `--range` that
+    /// changes the deriver changes nothing else and gives its reason
+    /// (`- Spec: <why>`); the hand-written manifests agree with the
+    /// derivation (`formal/discharge-mismatch`); and the grandfather list
+    /// only shrank. Every refusal is said, one diagnostic each.
+    Judge {
+        /// The documents, each by its path.
+        #[arg(required = true)]
+        documents: Vec<PathBuf>,
+        /// The obligation manifest the base's generator writes of the same
+        /// documents (`sce-codegen formal obligations` at the base).
+        #[arg(long)]
+        base_obligations: Option<PathBuf>,
+        /// The commits from the base to the candidate, `<base>..<head>`, read
+        /// in the work tree for a commit that narrows the derivation for a
+        /// reason.
+        #[arg(long, requires = "base_obligations")]
+        range: Option<String>,
+        /// A path of the deriver, or a directory of it, one flag per path
+        /// (this repository's `sce-build/src/formal/obligations.rs` where none
+        /// is given).
+        #[arg(long, requires = "range")]
+        deriver: Vec<String>,
+        /// The models manifest (`schemas/sce-formal-models.v1.schema.json`).
+        #[arg(long)]
+        models: Option<PathBuf>,
+        /// The proofs manifest (`schemas/sce-formal-proofs.v1.schema.json`).
+        #[arg(long)]
+        proofs: Option<PathBuf>,
+        /// The traces manifest (`schemas/sce-formal-traces.v1.schema.json`).
+        #[arg(long)]
+        traces: Option<PathBuf>,
+        /// The grandfather list (`schemas/sce-formal-grandfathered.v1.schema.json`).
+        #[arg(long)]
+        list: Option<PathBuf>,
+        /// The base's grandfather list.
+        #[arg(long, requires = "list")]
+        base_list: Option<PathBuf>,
+        /// The discharge cache whose integrator's namespace is read (the
+        /// directory `SCE_DISCHARGE_CACHE` names, or
+        /// `~/.cache/sce-formal/discharge`, where none is given).
+        #[arg(long)]
+        store: Option<PathBuf>,
+        /// The keys of the integrator's executors and what is revoked
+        /// (`schemas/sce-formal-executors.v1.schema.json`).
+        #[arg(long, default_value = "docs/formal/executors.json")]
+        executors: PathBuf,
+        #[command(flatten)]
+        limits: ObligationLimitsArgs,
+        #[command(flatten)]
+        reading: ReadingArgs,
+    },
     /// Print the tools the judges run, as `sce-build/src/formal/toolchain.json`
     /// pins them (`schemas/sce-formal-toolchain.v1.schema.json`).
     Toolchain,
@@ -19477,6 +19536,90 @@ fn cmd_formal(judge: FormalCommand) {
                     report,
                 )
             }) {
+                leave(err);
+            }
+        }
+        FormalCommand::Judge {
+            documents,
+            base_obligations,
+            range,
+            deriver,
+            models: models_path,
+            proofs,
+            traces,
+            list,
+            base_list,
+            store,
+            executors,
+            limits,
+            reading,
+        } => {
+            use crate::formal::{
+                attestation, derived as written, discharge, discharges, grandfather,
+                judge as judgment,
+            };
+            let manifest = derived(&documents, &limits, &reading);
+            let obligations = discharges::Derived::of(&manifest);
+            let base = base_obligations
+                .as_deref()
+                .map(written::read)
+                .transpose()
+                .unwrap_or_else(|err| leave(err));
+            let base_shown = base_obligations
+                .as_ref()
+                .map(|path| path.display().to_string());
+            let reasoned = match &range {
+                Some(range) => {
+                    let deriver: Vec<String> = if deriver.is_empty() {
+                        judgment::DERIVER
+                            .iter()
+                            .map(|path| path.to_string())
+                            .collect()
+                    } else {
+                        deriver
+                    };
+                    judgment::reasoned_narrowing(Path::new("."), range, &deriver)
+                        .unwrap_or_else(|err| leave(err))
+                }
+                None => None,
+            };
+            let candidate = list
+                .as_deref()
+                .map(grandfather::read)
+                .transpose()
+                .unwrap_or_else(|err| leave(err));
+            let base_list = base_list
+                .as_deref()
+                .map(grandfather::read)
+                .transpose()
+                .unwrap_or_else(|err| leave(err));
+            let list_shown = list.as_ref().map(|path| path.display().to_string());
+            let store = match store {
+                Some(root) => discharge::Store::at(root),
+                None => discharge::Store::local().unwrap_or_else(|err| leave(err)),
+            };
+            let trust = attestation::read_executors(&executors).unwrap_or_else(|err| leave(err));
+            let case = judgment::Case {
+                derived: &obligations,
+                base: base_shown.as_deref().zip(base.as_ref()),
+                reasoned: reasoned.as_deref(),
+                manifests: discharges::Manifests {
+                    models: models_path.as_deref(),
+                    proofs: proofs.as_deref(),
+                    traces: traces.as_deref(),
+                },
+                lists: list_shown
+                    .as_deref()
+                    .zip(candidate.as_ref())
+                    .map(|(shown, candidate)| judgment::Lists {
+                        shown,
+                        candidate,
+                        base: base_list.as_ref(),
+                    }),
+                store: &store,
+                trust: &trust,
+            };
+            if let Err(err) = judged(|report| judgment::judge(&case, report)) {
                 leave(err);
             }
         }

@@ -230,7 +230,7 @@ impl Repository {
     }
 
     /// The commits of `range`, oldest first, without merges.
-    fn commits(&self, range: &str) -> Result<Vec<String>, String> {
+    pub(crate) fn commits(&self, range: &str) -> Result<Vec<String>, String> {
         Ok(self
             .git(&["rev-list", "--reverse", "--no-merges", range])?
             .split_whitespace()
@@ -239,7 +239,7 @@ impl Repository {
     }
 
     /// The paths `commit` changes.
-    fn changed(&self, commit: &str) -> Result<Vec<String>, String> {
+    pub(crate) fn changed(&self, commit: &str) -> Result<Vec<String>, String> {
         let listed = self.git(&[
             "diff-tree",
             "--no-commit-id",
@@ -256,9 +256,14 @@ impl Repository {
             .collect())
     }
 
-    fn message(&self, commit: &str) -> Result<String, String> {
+    pub(crate) fn message(&self, commit: &str) -> Result<String, String> {
         self.git(&["log", "-1", "--format=%B", commit])
     }
+}
+
+/// Whether a commit's `message` names its reason in a bullet `- Spec: <why>`.
+pub(crate) fn names_its_reason(message: &str) -> bool {
+    REASON.is_match(message)
 }
 
 /// Parse a range: `<base>..<head>`, both ends named.

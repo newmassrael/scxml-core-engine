@@ -439,6 +439,7 @@ mod tests {
             .map(|&(name, kind)| Derived {
                 name,
                 kind,
+                key: "",
                 dischargers: &["apalache", "tlc"],
             })
             .collect()

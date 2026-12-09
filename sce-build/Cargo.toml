@@ -2570,6 +2570,14 @@ name = "a_discharge_is_found_by_the_hash_of_what_it_read"
 path = "tests/a_discharge_is_found_by_the_hash_of_what_it_read.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen formal obligations` and `formal judge` over a statechart,
+# a store it signs records into through `formal::attestation` (the `cli`
+# feature's) and a git repository it commits in, so it carries the `cli` gate.
+[[test]]
+name = "the_judge_names_every_undischarged_obligation"
+path = "tests/the_judge_names_every_undischarged_obligation.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen materialize` and `formal allowlist` in a downstream
 # checkout it builds and commits, so it carries the `cli` gate.
 [[test]]

@@ -106,6 +106,9 @@
 //! - `attestation` (the `cli` feature's): the integrator's namespace of that
 //!   cache, each record an in-toto statement of one obligation's judgment
 //!   signed by an executor, its revocation and its sampling (ADR 0169, D6).
+//! - `judge` (the `cli` feature's): what a judgment decides of a
+//!   candidate, every obligation discharged, the derivation monotone, the
+//!   manifests agreeing and the grandfather list shrinking (ADR 0169, D7).
 //! - [`obligations`]: the obligations the generator derives of a set of
 //!   documents, each by its name, its statement, its dischargers, its inputs
 //!   and its key: `sce-codegen formal obligations` (ADR 0169, D5).
@@ -150,6 +153,8 @@ pub mod houdini;
 pub mod imports;
 pub mod inductive;
 pub mod isolation;
+#[cfg(feature = "cli")]
+pub mod judge;
 pub mod kani;
 mod lift_text;
 pub mod models;

@@ -77,6 +77,8 @@ pub struct Entry {
 pub struct Derived<'a> {
     pub name: &'a str,
     pub kind: &'a str,
+    /// Its key, under which its discharge is kept (docs/adr/0169, D6).
+    pub key: &'a str,
     /// The dischargers the obligation manifest names for it.
     pub dischargers: &'a [&'a str],
 }
@@ -90,6 +92,7 @@ impl<'a> Derived<'a> {
             .map(|obligation| Derived {
                 name: &obligation.name,
                 kind: obligation.kind,
+                key: &obligation.key,
                 dischargers: obligation.dischargers,
             })
             .collect()
@@ -328,12 +331,14 @@ mod tests {
             Derived {
                 name: "inductive:lamp.scxml:/scxml:TypeOK:initial",
                 kind: "inductive",
+                key: "",
                 dischargers: INDUCTIVE,
             },
             Derived {
                 name:
                     "property:deploy.yaml:/topology/a/machines/m/bindings/t:CausalLayer:CausalLayer",
                 kind: "property",
+                key: "",
                 dischargers: TLC,
             },
         ]

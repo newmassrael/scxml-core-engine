@@ -6405,6 +6405,19 @@ def print_self_test_failures(failures: list[str]) -> int:
     return 1
 
 
+def obligation_gates_held_out(gates: dict[str, dict]) -> list[str]:
+    """The gates that discharge obligations and are held out of the push.
+
+    A gate whose entry says `"discharges_obligations": True` runs the
+    discharge of the obligations the generator derives (docs/adr/0169, D7).
+    A discharge is never `ci_only`: "fast set, CI later" is for tests (ADR
+    0160), and an obligation is what main must never be red in, so a gate
+    that discharges one runs where the landing is judged.
+    """
+    return sorted(slug for slug, spec in gates.items()
+                  if spec.get("discharges_obligations") and spec.get("ci_only"))
+
+
 def self_test(repo_root: Path) -> int:
     """Cases that pin the rules the registry must not break."""
     failures = []
@@ -6705,6 +6718,22 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             f"landing: --ci-owed does not name {witness} on an update to main, "
             f"which reaches it and leaves it to hosted CI: {owed_main!r}")
+
+    # an-obligation-gate-is-never-ci-only (docs/adr/0169, D7). Every gate of
+    # the table that discharges obligations runs where the landing is judged,
+    # and the rule refuses one that does not: a probe marked both is named.
+    cases += 1
+    for slug in obligation_gates_held_out(GATES):
+        failures.append(
+            f"obligation-gate: {slug} discharges obligations and is ci_only; a "
+            f"discharge is never left to hosted CI (docs/adr/0169, D7)")
+    probe = {"probe": {"discharges_obligations": True, "ci_only": True},
+             "tests": {"ci_only": True},
+             "judged": {"discharges_obligations": True}}
+    if obligation_gates_held_out(probe) != ["probe"]:
+        failures.append(
+            f"obligation-gate: the rule names {obligation_gates_held_out(probe)} "
+            f"of a probe whose one obligation gate is ci_only, not ['probe']")
 
     # a-landing-leaves-out-exactly-the-ci-only-gates. An unclassified path
     # reaches every gate (rule 1), so the landing's answer there is the table

@@ -542,6 +542,8 @@
         "formal/grandfather-grew",
         "formal/grandfather-stale",
         "formal/discharge-unattested",
+        "formal/derivation-narrowed",
+        "formal/obligation-undischarged",
         "type-param/kind-not-parametric",
         "type-param/unknown-parameter",
         "type-param/parameter-unused",
