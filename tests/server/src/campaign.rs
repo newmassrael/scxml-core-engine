@@ -140,6 +140,10 @@ pub struct Campaign {
     by_wire: HashMap<[u8; 16], usize>,
     owed: VecDeque<(Instant, usize)>,
     deliveries: BTreeMap<String, Vec<Delivery>>,
+    /// The events the server sends the client that answer no request and are no delayed send,
+    /// and what it sent of them, in the order read.
+    notice_events: &'static [&'static str],
+    notices: Vec<Seen>,
     strays: Vec<Seen>,
     halts: Vec<Halt>,
     errors: Vec<String>,
@@ -165,6 +169,8 @@ impl Campaign {
             by_wire: HashMap::new(),
             owed: VecDeque::new(),
             deliveries: BTreeMap::new(),
+            notice_events: &[],
+            notices: Vec::new(),
             strays: Vec::new(),
             halts: Vec::new(),
             errors: Vec::new(),
@@ -206,9 +212,31 @@ impl Campaign {
         &mut self.draw
     }
 
+    /// Draw each life's halt from `stages`, in turn, rather than from [`Stage::ALL`].
+    pub fn halts_from(&mut self, stages: &'static [Stage]) {
+        self.stages = stages;
+    }
+
+    /// Keep what the server sends the client of `events` as notices ([`Self::notices`]): sends
+    /// that answer no request, as a command answered later by a send of its own is (docs/adr/0182).
+    pub fn expect_notices(&mut self, events: &'static [&'static str]) {
+        self.notice_events = events;
+    }
+
+    /// What the server sent the client of the events [`Self::expect_notices`] named, every copy, in
+    /// the order read.
+    pub fn notices(&self) -> &[Seen] {
+        &self.notices
+    }
+
     /// Add a `take` request for the session `key` with `tag` and `data`, sent in the order added.
     pub fn ask(&mut self, key: &str, tag: &str, data: &str) {
-        let request = wire::request(&mut self.ids, TAKE, data);
+        self.ask_of(TAKE, key, tag, data);
+    }
+
+    /// Add a request `event` for the session `key` with `tag` and `data`, sent in the order added.
+    pub fn ask_of(&mut self, event: &str, key: &str, tag: &str, data: &str) {
+        let request = wire::request(&mut self.ids, event, data);
         self.by_wire.insert(request.wire_id, self.asked.len());
         self.asked.push(Asked {
             key: key.to_string(),
@@ -413,6 +441,10 @@ impl Campaign {
         };
         if seen.event == REMINDED {
             self.delivered(at_ms, seen);
+            return;
+        }
+        if self.notice_events.iter().any(|event| *event == seen.event) {
+            self.notices.push(seen);
             return;
         }
         let index = seen

@@ -10,10 +10,13 @@
 //!
 //! It is the host a deployment would write, in the smallest form: it hands the pool each envelope
 //! the client sends and runs the session it names, and between commands it wakes the sessions
-//! whose delayed sends came due ([`Pool::due`]), drops the idle ones ([`Pool::evict_idle`]) and
-//! renews its leases ([`Pool::renew_leases`]), sleeping no longer than [`Pool::next_wake_ms`]
-//! allows. Besides, it tells its parent every checkpoint the store took or refused, and stops at
-//! the halt it was given, so that the parent kills it there.
+//! whose delayed sends came due ([`Pool::due`]), hands each session what the machines it is bound
+//! to over the store queued for it ([`Pool::read_queues`]), drops the idle ones
+//! ([`Pool::evict_idle`]) and renews its leases ([`Pool::renew_leases`]), sleeping no longer than
+//! [`Pool::next_wake_ms`] allows. A build of two machines bound to each other over the store
+//! (docs/adr/0182) serves a pool of each from the one store, the client reaching one of them.
+//! Besides, it tells its parent every checkpoint the store took or refused, and stops at the halt
+//! it was given, so that the parent kills it there.
 
 #![forbid(unsafe_code)]
 
@@ -27,19 +30,21 @@ use std::time::{Duration, Instant};
 
 use sce_rust_mesh::endpoint::{Transport, TransportFailure};
 use sce_rust_mesh::peers::Machine;
-use sce_rust_mesh::pool::{Pool, PoolConfig, SessionFactory};
+use sce_rust_mesh::pool::{Pool, PoolConfig, SessionFactory, StopReport};
+use sce_rust_mesh::queues::Queues;
 use sce_rust_mesh::served::Served;
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Conflict, Decided, Due, Expiry,
-    Failure, JournalStore, Lease, LeaseError, Note, Outbox, SessionStore, SqliteStore, Stored,
-    Write, WriteError, Written,
+    Failure, JournalStore, Lease, LeaseError, Note, Outbox, Queue, QueueName, QueuePage,
+    QueueStore, SessionStore, SqliteStore, Stored, Write, WriteError, Written,
 };
 use sce_server_suite::clock::{wall_ms, WallClock};
 use sce_server_suite::journal::{self, Views};
-use sce_server_suite::ledger::{self, Ledgers, CLIENT, PIPE};
+use sce_server_suite::ledger::{self, Binding, Ledgers, CLIENT, PIPE};
 use sce_server_suite::machines::generated::server_upgrade_1_sm::ServerUpgrade1Policy;
 use sce_server_suite::machines::generated::server_upgrade_2_sm::ServerUpgrade2Policy;
 use sce_server_suite::protocol::{Build, Command, Halt, Refusal, Report, ServerOptions, Stage};
+use sce_server_suite::saga::{self, Orders, Shelves};
 use sce_server_suite::upgrade::{self, Notes, UpgradeHost};
 
 /// The longest the server waits for a command before it looks at what came due.
@@ -78,15 +83,14 @@ fn main() -> ExitCode {
     let inner = match options.build {
         Build::Journaled => store.of_machine(ledger::MACHINE_NAME),
         Build::View => store.of_machine(journal::VIEW),
-        Build::Ledger | Build::Upgrade1 | Build::Upgrade2 => store,
+        Build::Ledger | Build::Upgrade1 | Build::Upgrade2 | Build::Saga | Build::NarrowSaga => {
+            store
+        }
     };
     let store = Observed {
         inner,
         halt: options.halt,
-        loads: AtomicU64::new(0),
-        puts: AtomicU64::new(0),
-        acks: AtomicU64::new(0),
-        expiries: AtomicU64::new(0),
+        counts: Arc::default(),
     };
     match options.build {
         Build::Ledger => run(
@@ -132,6 +136,8 @@ fn main() -> ExitCode {
                 ExitCode::from(1)
             }
         },
+        Build::Saga => run_saga(binding, saga::WIDE, &options, &store),
+        Build::NarrowSaga => run_saga(binding, saga::NARROW, &options, &store),
     }
 }
 
@@ -171,7 +177,56 @@ fn run<F: SessionFactory<Lines, WallClock>>(
     };
     pool.peer_ready(CLIENT);
     report(&Report::Ready);
-    serve(&pool, &read_commands());
+    serve(&pool, &[], &read_commands());
+    ExitCode::SUCCESS
+}
+
+/// Serve the orders and the stock (`sce_server_suite::saga`) from `store`, bound to each other
+/// over it (docs/adr/0182, D1): the client reaches the orders over `binding`, and what the orders
+/// send the stock, their queue `window` envelopes wide, and the stock's answers are appended to
+/// the store's queues and read by the other pool, until the input ends.
+fn run_saga(binding: Binding, window: u32, options: &ServerOptions, store: &Observed) -> ExitCode {
+    let queues = Queues::new();
+    let config = PoolConfig {
+        owner: options.owner.clone(),
+        lease_ttl_ms: options.lease_ttl_ms,
+        renew_every_ms: options.renew_every_ms,
+    };
+    let lines = || Lines {
+        halt: options.halt,
+        sends: 0,
+    };
+    let orders = Pool::over_store(
+        saga::orders(binding, window, options.idle_ms),
+        config.clone(),
+        Orders,
+        Arc::new(store.of_machine(saga::ORDERS)),
+        Arc::clone(&queues),
+        lines(),
+        WallClock::default(),
+        sce_rust_metrics::none(),
+    );
+    let stock = Pool::over_store(
+        saga::stock(options.idle_ms),
+        config,
+        Shelves,
+        Arc::new(store.of_machine(saga::STOCK)),
+        queues,
+        lines(),
+        WallClock::default(),
+        sce_rust_metrics::none(),
+    );
+    let (orders, stock) = match (orders, stock) {
+        (Ok(orders), Ok(stock)) => (orders, stock),
+        (Err(error), _) | (_, Err(error)) => {
+            eprintln!("sce-suite-server: {error:?}");
+            return ExitCode::from(1);
+        }
+    };
+    orders.peer_ready(CLIENT);
+    report(&Report::Ready);
+    let beside: [&dyn Kept; 1] = [&stock];
+    serve(&orders, &beside, &read_commands());
     ExitCode::SUCCESS
 }
 
@@ -192,12 +247,77 @@ fn read_commands() -> Receiver<String> {
     commands
 }
 
-/// Serve until the input ends.
-fn serve<F: SessionFactory<Lines, WallClock>>(pool: &Serving<F>, commands: &Receiver<String>) {
+/// What the server does with a pool it serves between commands, and at its stop: the one its
+/// client reaches, and each it serves beside it.
+trait Kept {
+    /// Run every session that has something to do without a command: what came due, what expired
+    /// (docs/adr/0109, D10), what a followed journal (docs/adr/0114, D4) or a queue from a machine
+    /// bound over the store (docs/adr/0182, D3) handed it, and what a renewal found; drop the idle
+    /// sessions; and report what the pool told its host.
+    fn keep(&self);
+
+    /// When the pool next has something to do without a command, if it knows.
+    fn wakes_at(&self) -> Option<u64>;
+
+    /// Stop the pool in order by `deadline`.
+    fn stop_by(&self, deadline: Instant) -> StopReport;
+}
+
+impl<F: SessionFactory<Lines, WallClock>> Kept for Serving<F> {
+    fn keep(&self) {
+        for key in self.due() {
+            self.run(&key);
+        }
+        // docs/adr/0109, D10: what a durable client was kept longer than its binding's
+        // `retain_ms` expires, and each sender in memory is run to be told.
+        for key in self.expire() {
+            self.run(&key);
+        }
+        // docs/adr/0114, D4: a pool that follows a journal reads on in it, and runs each session
+        // it handed an entry to.
+        for key in self.follow() {
+            self.run(&key);
+        }
+        // docs/adr/0182, D3: a pool bound over the store reads on in the queues its peers append
+        // to, and runs each session it handed an envelope to.
+        for key in self.read_queues() {
+            self.run(&key);
+        }
+        self.evict_idle();
+        for key in self.renew_leases() {
+            self.run(&key);
+        }
+        for error in self.take_errors() {
+            report(&Report::Error(format!("{error:?}")));
+        }
+    }
+
+    fn wakes_at(&self) -> Option<u64> {
+        self.next_wake_ms()
+    }
+
+    fn stop_by(&self, deadline: Instant) -> StopReport {
+        self.stop(deadline)
+    }
+}
+
+/// Serve `pool`, which the client reaches, and the pools `beside` it, until the input ends.
+fn serve<F: SessionFactory<Lines, WallClock>>(
+    pool: &Serving<F>,
+    beside: &[&dyn Kept],
+    commands: &Receiver<String>,
+) {
+    let kept: Vec<&dyn Kept> = std::iter::once(pool as &dyn Kept)
+        .chain(beside.iter().copied())
+        .collect();
     loop {
-        let wait = pool.next_wake_ms().map_or(POLL, |at| {
-            Duration::from_millis(at.saturating_sub(wall_ms())).min(POLL)
-        });
+        let wait = kept
+            .iter()
+            .filter_map(|one| one.wakes_at())
+            .min()
+            .map_or(POLL, |at| {
+                Duration::from_millis(at.saturating_sub(wall_ms())).min(POLL)
+            });
         let first = match commands.recv_timeout(wait) {
             Ok(line) => Some(line),
             Err(RecvTimeoutError::Timeout) => None,
@@ -218,14 +338,17 @@ fn serve<F: SessionFactory<Lines, WallClock>>(pool: &Serving<F>, commands: &Rece
                 }
                 Some(Command::Poll { epoch, ack }) => poll(pool, epoch, ack),
                 Some(Command::Stop(ms)) => {
-                    let stopped = pool.stop(Instant::now() + Duration::from_millis(ms));
-                    for (key, reason) in &stopped.not_saved {
-                        report(&Report::Error(format!("not saved: {key}: {reason}")));
+                    let deadline = Instant::now() + Duration::from_millis(ms);
+                    let (mut saved, mut not_saved) = (0, 0);
+                    for one in &kept {
+                        let stopped = one.stop_by(deadline);
+                        for (key, reason) in &stopped.not_saved {
+                            report(&Report::Error(format!("not saved: {key}: {reason}")));
+                        }
+                        saved += stopped.saved.len() as u64;
+                        not_saved += stopped.not_saved.len() as u64;
                     }
-                    report(&Report::Stopped {
-                        saved: stopped.saved.len() as u64,
-                        not_saved: stopped.not_saved.len() as u64,
-                    });
+                    report(&Report::Stopped { saved, not_saved });
                     return;
                 }
                 None => report(&Report::Error(format!(
@@ -238,25 +361,8 @@ fn serve<F: SessionFactory<Lines, WallClock>>(pool: &Serving<F>, commands: &Rece
         if paused {
             continue;
         }
-        for key in pool.due() {
-            pool.run(&key);
-        }
-        // docs/adr/0109, D10: what a durable client was kept longer than its binding's
-        // `retain_ms` expires, and each sender in memory is run to be told.
-        for key in pool.expire() {
-            pool.run(&key);
-        }
-        // docs/adr/0114, D4: a pool that follows a journal reads on in it, and runs each session
-        // it handed an entry to.
-        for key in pool.follow() {
-            pool.run(&key);
-        }
-        pool.evict_idle();
-        for key in pool.renew_leases() {
-            pool.run(&key);
-        }
-        for error in pool.take_errors() {
-            report(&Report::Error(format!("{error:?}")));
+        for one in &kept {
+            one.keep();
         }
     }
 }
@@ -316,10 +422,18 @@ fn halt_at(halt: Option<Halt>, stage: Stage, at: u64) {
 }
 
 /// The reference store, watched: every checkpoint it takes or refuses is reported, and the
-/// server stops at its halt when a load or a checkpoint reaches it.
+/// server stops at its halt when a load, a checkpoint or a reader's mark reaches it.
 struct Observed {
     inner: SqliteStore,
     halt: Option<Halt>,
+    /// What the server's work on the store counts toward its halt, shared by every handle of it.
+    counts: Arc<Counts>,
+}
+
+/// What a server counts of its work on the store, whichever machine's handle did it, so that a
+/// halt counts the work of every pool it serves.
+#[derive(Default)]
+struct Counts {
     /// How many checkpoints were read: one for each session loaded.
     loads: AtomicU64,
     /// How many checkpoints were written.
@@ -328,16 +442,28 @@ struct Observed {
     /// (docs/adr/0109, D10).
     acks: AtomicU64,
     expiries: AtomicU64,
+    /// How many readers' marks of a queue were kept (docs/adr/0182, D3).
+    marks: AtomicU64,
 }
 
 impl Observed {
+    /// The handle of the sessions of `machine`, watched as this one is, its work counted with
+    /// this one's.
+    fn of_machine(&self, machine: &str) -> Observed {
+        Observed {
+            inner: self.inner.of_machine(machine),
+            halt: self.halt,
+            counts: Arc::clone(&self.counts),
+        }
+    }
+
     /// The number of the checkpoint `write` is, once the server did not halt before it; `None`
     /// for a removal, which is neither counted nor reported.
     fn checkpoint_before(&self, write: &Write<'_>) -> Option<u64> {
         if matches!(write.change, Change::Remove) {
             return None;
         }
-        let n = self.puts.fetch_add(1, Ordering::SeqCst) + 1;
+        let n = self.counts.puts.fetch_add(1, Ordering::SeqCst) + 1;
         halt_at(self.halt, Stage::CheckpointBefore, n);
         Some(n)
     }
@@ -370,7 +496,7 @@ impl Observed {
     /// The number of the acknowledgement about to be made, once the server did not halt before
     /// it.
     fn acknowledgement_before(&self) -> u64 {
-        let n = self.acks.fetch_add(1, Ordering::SeqCst) + 1;
+        let n = self.counts.acks.fetch_add(1, Ordering::SeqCst) + 1;
         halt_at(self.halt, Stage::AckBefore, n);
         n
     }
@@ -389,7 +515,7 @@ impl SessionStore for Observed {
     }
 
     fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
-        let n = self.loads.fetch_add(1, Ordering::SeqCst) + 1;
+        let n = self.counts.loads.fetch_add(1, Ordering::SeqCst) + 1;
         halt_at(self.halt, Stage::Load, n);
         self.inner.get(key)
     }
@@ -507,7 +633,7 @@ impl SessionStore for Observed {
 
     /// An expiry may halt before or after it ran, durably.
     fn expire(&self, client: &str, before_ms: u64, limit: usize) -> Result<Expiry, Failure> {
-        let n = self.expiries.fetch_add(1, Ordering::SeqCst) + 1;
+        let n = self.counts.expiries.fetch_add(1, Ordering::SeqCst) + 1;
         halt_at(self.halt, Stage::ExpireBefore, n);
         let expiry = self.inner.expire(client, before_ms, limit);
         if expiry.is_ok() {
@@ -518,6 +644,54 @@ impl SessionStore for Observed {
 
     fn notes(&self, key: &str) -> Result<Vec<Note>, Failure> {
         self.inner.notes(key)
+    }
+}
+
+/// The queues of the machines a server serves bound to each other over its store
+/// (docs/adr/0182): a reader's mark may halt before or after it is kept, durably.
+impl QueueStore for Observed {
+    fn identity(&self) -> Result<String, Failure> {
+        self.inner.identity()
+    }
+
+    fn queued(&self, queue: Queue<'_>, after: u64, limit: usize) -> Result<QueuePage, Failure> {
+        self.inner.queued(queue, after, limit)
+    }
+
+    fn queue_depth(&self, queue: Queue<'_>) -> Result<u64, Failure> {
+        self.inner.queue_depth(queue)
+    }
+
+    fn queue_read_through(&self, queue: Queue<'_>) -> Result<u64, Failure> {
+        self.inner.queue_read_through(queue)
+    }
+
+    fn keep_queue_read(&self, queue: Queue<'_>, position: u64) -> Result<u64, Failure> {
+        let n = self.counts.marks.fetch_add(1, Ordering::SeqCst) + 1;
+        halt_at(self.halt, Stage::MarkBefore, n);
+        let kept = self.inner.keep_queue_read(queue, position);
+        if kept.is_ok() {
+            halt_at(self.halt, Stage::MarkAfter, n);
+        }
+        kept
+    }
+
+    fn queues_after(
+        &self,
+        after: Option<Queue<'_>>,
+        limit: usize,
+    ) -> Result<Vec<QueueName>, Failure> {
+        self.inner.queues_after(after, limit)
+    }
+
+    fn reseal_queued(
+        &self,
+        queue: Queue<'_>,
+        position: u64,
+        held: &[u8],
+        envelope: &[u8],
+    ) -> Result<bool, Failure> {
+        self.inner.reseal_queued(queue, position, held, envelope)
     }
 }
 
