@@ -42,7 +42,7 @@
  * What is C's own: a value is read into storage the caller places, and a text
  * into the buffer of its bound, which ends at its first U+0000, so a text that
  * holds one is refused rather than cut. A text's UTF-8 is held to the one check
- * the forge runtime has (`sce_forge_is_valid_utf8`, sce/forge/codec.h), so a host
+ * the forge runtime has (`sce_forge_is_valid_utf8`, sce/c/forge/codec.h), so a host
  * of this header has `backends/c/forge-runtime/include` on its include path, as
  * every host of a generated record has. An object that names a member twice is
  * refused where its text is judged (`sce_json_parse`), before any reader sees
@@ -57,7 +57,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "sce/forge/codec.h"
+#include "sce/c/forge/codec.h"
 #include "sce/saved_json.h"
 
 #ifdef __cplusplus

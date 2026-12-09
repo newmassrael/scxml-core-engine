@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * The reader of a stream's frames (sce/forge/link_stream.h; docs/adr/0111,
+ * The reader of a stream's frames (sce/c/forge/link_stream.h; docs/adr/0111,
  * amendments of 2026-12-07 and 2026-12-08): asked what it asks its stream for
  * and told what it was given, as the tests of
  * backends/rust/link-runtime/src/stream.rs ask the Rust reader, and a piece
@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "sce/forge/link_stream.h"
+#include "sce/c/forge/link_stream.h"
 
 static int failures = 0;
 

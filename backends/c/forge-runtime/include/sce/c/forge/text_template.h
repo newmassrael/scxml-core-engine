@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * sce/forge/text_template.h — the writer a generated text-template unit renders
+ * sce/c/forge/text_template.h — the writer a generated text-template unit renders
  * into (docs/adr/0087, section 3.1): the caller's buffer, filled part by part
  * with no allocation, and the fence of an untrusted hole.
  *
@@ -22,14 +22,14 @@
  * Holds no state and does no I/O, as every forge runtime header.
  */
 
-#ifndef SCE_FORGE_TEXT_TEMPLATE_H
-#define SCE_FORGE_TEXT_TEMPLATE_H
+#ifndef SCE_C_FORGE_TEXT_TEMPLATE_H
+#define SCE_C_FORGE_TEXT_TEMPLATE_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/algorithm.h" /* sce_forge_algorithm_failure_t, which a rendering that did not fit records */
+#include "sce/c/forge/algorithm.h" /* sce_forge_algorithm_failure_t, which a rendering that did not fit records */
 #include "sce/text.h"
 
 /* A rendering in progress: the buffer, its capacity with the terminator, the
@@ -149,4 +149,4 @@ static inline const char *sce_forge_text_rendered(sce_forge_algorithm_failure_t 
     return rendered;
 }
 
-#endif /* SCE_FORGE_TEXT_TEMPLATE_H */
+#endif /* SCE_C_FORGE_TEXT_TEMPLATE_H */

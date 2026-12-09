@@ -28,14 +28,14 @@
  * every input too and call nothing from `<math.h>` (docs/adr/0110, D1).
  */
 
-#ifndef SCE_FORGE_ALGORITHM_H
-#define SCE_FORGE_ALGORITHM_H
+#ifndef SCE_C_FORGE_ALGORITHM_H
+#define SCE_C_FORGE_ALGORITHM_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/bytes.h"
+#include "sce/c/forge/bytes.h"
 #include "sce/text.h" /* sce_forge_bytes_view_t, which a byte string's bound is held on */
 
 /* Why a `may-fail` algorithm has no value to return. */
@@ -889,4 +889,4 @@ static inline int64_t sce_forge_real_round(double x) {
     return t;
 }
 
-#endif /* SCE_FORGE_ALGORITHM_H */
+#endif /* SCE_C_FORGE_ALGORITHM_H */

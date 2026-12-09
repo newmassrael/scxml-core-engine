@@ -381,7 +381,7 @@ pub use crate::project::{
 /// a decode reads through it reads its own frame whole before it says so, so
 /// the decode goes on from where that frame ends. The C11 backend reads each
 /// value through the same rule (`sce_forge_codec_note_capacity`,
-/// `backends/c/forge-runtime/include/sce/forge/codec.h`).
+/// `backends/c/forge-runtime/include/sce/c/forge/codec.h`).
 pub fn note_capacity(result: Result<(), CodecError>, over: &mut bool) -> Result<(), CodecError> {
     match result {
         Err(CodecError::CapacityExceeded) => {

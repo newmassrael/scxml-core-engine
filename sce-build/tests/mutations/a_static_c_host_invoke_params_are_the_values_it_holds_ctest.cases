@@ -33,7 +33,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_static_host_(invoke|send)$'
-mutation_targets tools/codegen/templates/c/invoke_methods.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 backends/c/forge-runtime/include/sce/forge/wire.h
+mutation_targets tools/codegen/templates/c/invoke_methods.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 backends/c/forge-runtime/include/sce/c/forge/wire.h
 mutation_oracles backends/c/tests/integration/test_static_host_invoke.c backends/c/tests/integration/test_static_host_send.c backends/c/tests/integration_resources/static_host_invoke_overflow/static_host_invoke_overflow.scxml sce-build/tests/fixtures/host_processor/statechart_static_host_invoke.scxml sce-build/tests/fixtures/host_processor/statechart_static_delayed_host_send.scxml
 
 # ── The request carries the value twice ────────────────────────────
@@ -66,7 +66,7 @@ PY
 # ── The text is the value, in full ─────────────────────────────────
 
 mutation_case "a bool crosses as text with a capital" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "        return sce_text_place(value.as.b ? \"true\" : \"false\", value.as.b ? 4u : 5u, buf, cap) != 0u;",
      "        return sce_text_place(value.as.b ? \"True\" : \"False\", value.as.b ? 4u : 5u, buf, cap) != 0u;")
 PY

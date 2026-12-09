@@ -12,7 +12,7 @@
 #define {{ guard }}
 
 #include <stdint.h>
-{% if uses_forge_algorithm %}#include "sce/forge/algorithm.h"
+{% if uses_forge_algorithm %}#include "sce/c/forge/algorithm.h"
 {% endif %}#include <stdbool.h>
 {% if all_imports %}
 {% for imp in all_imports %}

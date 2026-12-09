@@ -338,7 +338,7 @@ pub const fn template_ships(kind: ForgeKind, lang: Language) -> bool {
         // (`sce-forge-runtime/queue`: the same two) and Kotlin's
         // (`com.sce.forge.runtime.queue`: the same two) and Python's
         // (`sce_forge_runtime.queue`: one ring under one lock, `blocking`) and
-        // C11's (`sce/forge/queue.h`: the Lamport ring and SCQ over 64-bit and
+        // C11's (`sce/c/forge/queue.h`: the Lamport ring and SCQ over 64-bit and
         // 32-bit entries, and `queue_irq.h` for a target with no
         // read-modify-write atomic). Swift's (`SceForgeRuntime`: the same two and
         // the two segmented rows) writes a queue in part ([`ships_in_part`]): the

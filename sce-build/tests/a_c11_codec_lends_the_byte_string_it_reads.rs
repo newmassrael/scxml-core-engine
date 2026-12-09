@@ -139,7 +139,7 @@ fn assert_lacks(what: &str, text: &str, needles: &[&str]) {
 #[test]
 fn a_codec_that_ends_in_a_tail_declares_the_value_that_borrows() {
     let header = generated("codec_tail");
-    assert_has("the header", &header, &["#include \"sce/forge/bytes.h\""]);
+    assert_has("the header", &header, &["#include \"sce/c/forge/bytes.h\""]);
     assert_eq!(
         struct_of(&header, "codec_tail_borrowed_t"),
         "typedef struct {\n    \
@@ -324,7 +324,7 @@ fn a_codec_with_no_byte_string_to_lend_has_the_one_decode() {
             header.contains("_decode(sce_forge_cursor_t *cursor"),
             "{name} generates a codec:\n{header}"
         );
-        assert_lacks(name, &header, &["_borrowed", "sce/forge/bytes.h"]);
+        assert_lacks(name, &header, &["_borrowed", "sce/c/forge/bytes.h"]);
     }
 }
 

@@ -46,7 +46,7 @@
  * whose atomics do not reach 64 bits has no broadcast log.
  *
  * What differs from the languages with destructors and generics, as for the
- * queues (sce/forge/queue.h):
+ * queues (sce/c/forge/queue.h):
  *
  *   - The storage is the caller's: a control block and `slots * (1 + words)`
  *     64-bit words, laid out by the generated type for the document, so nothing
@@ -62,18 +62,18 @@
  *   - Layout is not part of the contract: the Rust row gives `head` a cache line
  *     of its own, and a target that wants that lays the control block out so.
  *
- * The atomics are the `sce_atomic_*` externs of sce/forge/atomics.h, which the
+ * The atomics are the `sce_atomic_*` externs of sce/c/forge/atomics.h, which the
  * platform implements; this header contains no compiler builtin and no
  * <stdatomic.h>.
  */
 
-#ifndef SCE_FORGE_BROADCAST_LOG_H
-#define SCE_FORGE_BROADCAST_LOG_H
+#ifndef SCE_C_FORGE_BROADCAST_LOG_H
+#define SCE_C_FORGE_BROADCAST_LOG_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/atomics.h>
+#include <sce/c/forge/atomics.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -385,4 +385,4 @@ static inline sce_blog_read_t sce_blog_read(const sce_blog_t *log, sce_blog_read
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_BROADCAST_LOG_H */
+#endif /* SCE_C_FORGE_BROADCAST_LOG_H */

@@ -296,7 +296,7 @@ fn c11_holds_an_absent_field_in_the_struct_of_its_element_and_includes_it() {
         let written = generated("c11", datamodel);
         let header = file(&written, "_sm.h");
         for needle in [
-            "#include <sce/forge/optional.h>",
+            "#include <sce/c/forge/optional.h>",
             "sce_optional_int64_t due;",
             "sce_optional_bool_t done;",
             "sce_optional_string_16_t note;",
@@ -314,7 +314,7 @@ fn c11_holds_an_absent_field_in_the_struct_of_its_element_and_includes_it() {
         }
         let source = file(&written, "_sm.c");
         for needle in [
-            "#include <sce/forge/wire.h>",
+            "#include <sce/c/forge/wire.h>",
             // An absent value is `null`, written through the wire writer, whose
             // key is written either way.
             "sce_forge_wire_null()",

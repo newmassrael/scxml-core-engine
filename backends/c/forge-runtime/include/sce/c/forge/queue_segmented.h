@@ -33,20 +33,20 @@
  *     compile-time check to make (RFC §synth-5-P, *Segment allocator progress is
  *     declared in the document*).
  *   - A pointer lives in a `size_t` word and is converted at the edges, because
- *     the atomics (sce/forge/atomics.h, the RFC §synth-5-I family) have no
+ *     the atomics (sce/c/forge/atomics.h, the RFC §synth-5-I family) have no
  *     pointer type. The word is the platform's `usize`.
  *   - A handle on a side is a place (a count) and, for the LSCQ, a slot of the
  *     hazard domain; the caller keeps the slot's index and passes it to each
  *     operation.
  */
 
-#ifndef SCE_FORGE_QUEUE_SEGMENTED_H
-#define SCE_FORGE_QUEUE_SEGMENTED_H
+#ifndef SCE_C_FORGE_QUEUE_SEGMENTED_H
+#define SCE_C_FORGE_QUEUE_SEGMENTED_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/queue.h>
+#include <sce/c/forge/queue.h>
 #include <sce/text.h>
 
 #ifdef __cplusplus
@@ -872,4 +872,4 @@ static inline int sce_queue_lscq_try_pop(sce_queue_lscq_t *q, uint32_t hazard, v
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_QUEUE_SEGMENTED_H */
+#endif /* SCE_C_FORGE_QUEUE_SEGMENTED_H */

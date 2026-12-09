@@ -12,7 +12,7 @@
  * directory, because both of its callers must be able to include it without the
  * other: the typed payload an event carries (`sce/event_payload.h`, which a
  * machine with no `sce-static` datamodel includes) and the `sce-static` wire
- * writer (`sce/forge/wire.h`). tests/json_text/real_text.json holds the cases.
+ * writer (`sce/c/forge/wire.h`). tests/json_text/real_text.json holds the cases.
  */
 #ifndef SCE_NUMBER_TEXT_H
 #define SCE_NUMBER_TEXT_H

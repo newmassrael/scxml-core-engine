@@ -50,8 +50,8 @@
  * asked for the same bytes and copies none.
  */
 
-#ifndef SCE_FORGE_LINK_STREAM_H
-#define SCE_FORGE_LINK_STREAM_H
+#ifndef SCE_C_FORGE_LINK_STREAM_H
+#define SCE_C_FORGE_LINK_STREAM_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -321,4 +321,4 @@ static inline void sce_link_deframe_feed(sce_link_deframe_t *stream, const sce_l
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_LINK_STREAM_H */
+#endif /* SCE_C_FORGE_LINK_STREAM_H */

@@ -550,7 +550,7 @@ fn the_rust_stream_link_reads_by_its_framer_s_header() {
 #[test]
 fn the_c11_stream_link_reads_by_its_framer_s_header() {
     let code = stream_link(Language::C11);
-    assert_has(&code, "#include \"sce/forge/link_stream.h\"");
+    assert_has(&code, "#include \"sce/c/forge/link_stream.h\"");
     assert_has(
         &code,
         "    length.header = 8u;\n    length.offset = 4u;\n    length.width = 4u;",

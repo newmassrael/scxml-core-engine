@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * The waiting order of ADR 0157 D3 in the C11 runtime (sce/forge/queue_wait.h):
+ * The waiting order of ADR 0157 D3 in the C11 runtime (sce/c/forge/queue_wait.h):
  * producers that wait for room and a consumer that waits for elements, each side
  * through its own waiting object, over the locked ring; a close that wakes every
  * waiting consumer; and a wait that ends at its deadline. The host's park and wake
@@ -21,8 +21,8 @@
 #include <stdio.h>
 #include <time.h>
 
-#include <sce/forge/queue_locked.h>
-#include <sce/forge/queue_wait.h>
+#include <sce/c/forge/queue_locked.h>
+#include <sce/c/forge/queue_wait.h>
 
 static unsigned g_failures = 0;
 static unsigned g_checks = 0;

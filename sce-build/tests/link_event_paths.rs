@@ -590,7 +590,7 @@ fn two_events_spelled_alike_in_generated_code_are_refused() {
 #[test]
 fn c11_receive_path_decodes_with_the_framer_and_injects_every_row_that_holds() {
     let body = generate(INBOUND, Language::C11).expect("c11 link with inbound rows");
-    assert_has(&body, "#include \"sce/forge/codec.h\"");
+    assert_has(&body, "#include \"sce/c/forge/codec.h\"");
     assert_has(&body, "#include \"scout_frame_codec.h\"");
     assert_has(&body, "UDP_SCOUT_INBOUND_SCOUT_HELLO_RECEIVED = 0,");
     assert_has(&body, "} udp_scout_inbound_t;");
@@ -797,7 +797,7 @@ fn c11_one_send_takes_the_value_of_whichever_row_it_names() {
 }
 
 /// docs/adr/0111, D3 and D4: a C11 link that declares its stages gives the
-/// runtime's channel (sce/forge/link_batch.h) the table of its pool's lending
+/// runtime's channel (sce/c/forge/link_batch.h) the table of its pool's lending
 /// operations, in the header of its sends into a pool of the lending type, and
 /// names the events it declares for its instances; a link that declares none
 /// includes none of it.
@@ -818,7 +818,7 @@ fn c11_batching_transmit_side_lends_its_pool_to_a_channel_of_instances() {
         "the link's own header includes nothing of the lending form; full source:\n{body}"
     );
     for needle in [
-        "#include \"sce/forge/link_batch.h\"",
+        "#include \"sce/c/forge/link_batch.h\"",
         "#define UDP_SCOUT_STAGES 2u",
         "#define UDP_SCOUT_HEADROOM 2u",
         "#define UDP_SCOUT_ARMED(places) ((places) * SCOUT_TX_POOL_SLOT_COUNT)",

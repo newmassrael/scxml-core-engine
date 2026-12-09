@@ -61,8 +61,8 @@
 
 #include "../conformance/sce_atomic_host.c"
 
-#include <sce/forge/queue.h>
-#include <sce/forge/queue_segmented.h>
+#include <sce/c/forge/queue.h>
+#include <sce/c/forge/queue_segmented.h>
 
 #include <genmc.h>
 

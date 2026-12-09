@@ -3,7 +3,7 @@
 
 /*
  * A value a generated codec holds that may be absent is held in the struct
- * `sce/forge/optional.h` declares for its element (docs/adr/0055, section 8): the
+ * `sce/c/forge/optional.h` declares for its element (docs/adr/0055, section 8): the
  * struct a statechart's variable of the same type is held in, so a value read
  * from a codec is taken whole by one. A variable of the runtime's own type
  * receives the member by assignment, which compiles only where the two are one

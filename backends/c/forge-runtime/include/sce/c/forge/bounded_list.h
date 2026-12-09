@@ -24,8 +24,8 @@
  *
  * Header-only, with no allocator: freestanding `<stdbool.h>` and `<stdint.h>` only.
  */
-#ifndef SCE_FORGE_BOUNDED_LIST_H
-#define SCE_FORGE_BOUNDED_LIST_H
+#ifndef SCE_C_FORGE_BOUNDED_LIST_H
+#define SCE_C_FORGE_BOUNDED_LIST_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -69,4 +69,4 @@ extern "C" {
 }
 #endif
 
-#endif /* SCE_FORGE_BOUNDED_LIST_H */
+#endif /* SCE_C_FORGE_BOUNDED_LIST_H */

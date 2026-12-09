@@ -82,9 +82,9 @@
    (`<name>_saved.h`, docs/adr/0110, D2), which includes the saved-state runtime;
    this header declares the types alone. #}
 {% if ns_maps.any %}
-{# docs/adr/0108, D8: a map or a set is the type `sce/forge/map.h` declares for its
+{# docs/adr/0108, D8: a map or a set is the type `sce/c/forge/map.h` declares for its
    key, its value and its bound, which the policy below holds. #}
-#include "sce/forge/map.h"
+#include "sce/c/forge/map.h"
 
 /* docs/adr/0108, D8: this machine holds a map or a set, calls an algorithm that builds
    one, or starts a child that does, and has no source of randomness of its own, so
@@ -104,14 +104,14 @@
    borrowed view of its elements, `{data, len}`, which the host cannot grow past
    the bound the machine keeps. A string is read as the text of its buffer,
    which is no such view. #}
-#include "sce/forge/list_view.h"
+#include "sce/c/forge/list_view.h"
 {% endif %}
 {% if (static_fields | selectattr('saved_type', 'equalto', 'bytes') | list) or (static_fields | selectattr('holds_bytes') | list) %}
 {# SCE Accepted Subset §2.15: a byte string is a buffer and the length it holds,
    which a host is lent as the library's `sce_forge_bytes_view_t` and which the
    buffer's `_of` is filled from; a record's field of one, alone or in a list of
    them, is the same buffer. #}
-#include "sce/forge/bytes.h"
+#include "sce/c/forge/bytes.h"
 {% endif %}
 {% if static_optional_include %}
 {# docs/adr/0055: a value that may be absent is the struct of a flag and a value

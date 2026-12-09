@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! A CBOR or content-line codec generated for C11 holds an entry or a parameter that
-//! may be absent in the struct `sce/forge/optional.h` declares for its element
+//! may be absent in the struct `sce/c/forge/optional.h` declares for its element
 //! (docs/adr/0055, section 8), the one a statechart's variable of the same
 //! type is held in, and no `<name>_present` member stands beside a value.
 //!
@@ -94,7 +94,7 @@ fn a_cbor_entry_that_may_be_absent_is_the_optional_struct_of_its_element() {
         "codec_cbor_map",
         &text,
         &[
-            "#include \"sce/forge/optional.h\"",
+            "#include \"sce/c/forge/optional.h\"",
             "sce_optional_uint64_t deadline;",
             "sce_optional_bool_t urgent;",
             "s = sce_forge_cbor_read_uint(&c, &v->deadline.value);",
@@ -181,7 +181,7 @@ fn a_content_line_entry_and_parameter_that_may_be_absent_are_the_optional_struct
         "codec_content_line_event",
         &text,
         &[
-            "#include \"sce/forge/optional.h\"",
+            "#include \"sce/c/forge/optional.h\"",
             "sce_optional_string_24_t summary;",
             "sce_optional_string_160_t description;",
             "sce_optional_string_40_t organizer;",

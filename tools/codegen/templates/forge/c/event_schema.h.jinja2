@@ -21,7 +21,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 {% if needs_optional %}
-#include "sce/forge/optional.h"  /* a field that may be absent, docs/adr/0055 */
+#include "sce/c/forge/optional.h"  /* a field that may be absent, docs/adr/0055 */
 {% endif %}
 {% for inc in type_includes %}
 {{ inc }}
@@ -39,7 +39,7 @@
 {% endif %}
 {% if c_bytes_defs %}
 #include <stddef.h>
-#include "sce/forge/bytes.h"  /* the view a byte string's buffer is filled from */
+#include "sce/c/forge/bytes.h"  /* the view a byte string's buffer is filled from */
 
 {# A `bytes` field is held in a buffer of its bound beside the length it holds,
    the type a `sce-static` statechart holds the same bytes in, declared under the

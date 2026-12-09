@@ -1341,7 +1341,7 @@ fn rust_refuses_by_name_an_order_whose_comparison_takes_its_callers_seed() {
 
 /// docs/adr/0207, D1, D4, D5 and "Order of work", step 5: the C11 machine
 /// holds a map whose type names its order in a type named by the comparison,
-/// which `sce/forge/map.h` declares by the macro that takes one, handed a
+/// which `sce/c/forge/map.h` declares by the macro that takes one, handed a
 /// function of the machine's header that calls the generated algorithm with
 /// the two keys as its parameters take them: a number by value, a text as its
 /// buffer's bytes, and a record by value in the type its unit declares, which

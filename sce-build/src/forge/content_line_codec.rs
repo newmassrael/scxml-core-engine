@@ -663,7 +663,7 @@ fn c11_held_keys(item: &mut serde_json::Value, e: &ContentLineEntry) {
 /// How a C11 codec holds `item`, the context of an entry `e` or of one of its
 /// parameters, by the member paths its template reads and writes it through. The
 /// value of one that may be absent (`optional`) is the `value` of the struct
-/// `sce/forge/optional.h` declares for its element, present when its `present`
+/// `sce/c/forge/optional.h` declares for its element, present when its `present`
 /// member is true (docs/adr/0055, section 8), and the declaration that struct needs
 /// first is added to `declarations` once:
 ///
@@ -716,7 +716,7 @@ fn render_c(
     crate::forge::generator::insert_c_codec_symbols(&mut ctx, &m.name);
     // A required string is a fixed array the size of its bound beside its
     // length, and a list an array of them beside a count. An entry or parameter
-    // that may be absent is the struct `sce/forge/optional.h` declares for its
+    // that may be absent is the struct `sce/c/forge/optional.h` declares for its
     // element (docs/adr/0055, section 5), the one a statechart's variable of the
     // same type is held in: no allocation, as the rest of the C11 runtime. An
     // entry with no bound is refused before this renders ([`refusal`]), so

@@ -16374,10 +16374,10 @@ topology:
             "header must declare the SCE_FORGE_UDP_SCOUT_H guard; full source:\n{body}",
         );
 
-        // `sce/forge/link.h` is the contract anchor — a drift here
+        // `sce/c/forge/link.h` is the contract anchor — a drift here
         // means the generated code lost its driver-handle surface.
         assert!(
-            body.contains("#include \"sce/forge/link.h\""),
+            body.contains("#include \"sce/c/forge/link.h\""),
             "generated link must include the contract header; full source:\n{body}",
         );
 
@@ -16602,7 +16602,7 @@ topology:
     /// cap-check raise path. C uses a stack-bounded
     /// sce_forge_bytes_t struct (no heap) and a
     /// (raised, event) tuple analogue from
-    /// sce/forge/procedure.h. RFC §8 commit 4a — codegen path
+    /// sce/c/forge/procedure.h. RFC §8 commit 4a — codegen path
     /// only; conformance harness wiring lands in commit 4b.
     #[test]
     fn forge_c11_procedure_emits_bytes_cap_check() {

@@ -13,8 +13,8 @@
  * is reported by `sce_forge_wire_end`, and the buffer then holds `{}`, never a
  * truncated object.
  */
-#ifndef SCE_FORGE_WIRE_H
-#define SCE_FORGE_WIRE_H
+#ifndef SCE_C_FORGE_WIRE_H
+#define SCE_C_FORGE_WIRE_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -29,7 +29,7 @@
  * `sce-static` datamodel writes one too. */
 #include <sce/real_text.h>
 
-#include "sce/forge/bytes.h"
+#include "sce/c/forge/bytes.h"
 
 typedef enum {
     SCE_FORGE_WIRE_BOOL,
@@ -136,7 +136,7 @@ static inline sce_forge_wire_value_t sce_forge_wire_bytes(sce_forge_bytes_view_t
 /* An absent value (docs/adr/0055), which crosses as `null`: a writer always
  * writes the key, so a reader never takes a sender that knows the field for one
  * whose revision does not have it. An optional value crosses as this when it is
- * absent and as the value of its type when it is present (`sce/forge/optional.h`). */
+ * absent and as the value of its type when it is present (`sce/c/forge/optional.h`). */
 static inline sce_forge_wire_value_t sce_forge_wire_null(void) {
     sce_forge_wire_value_t value;
     memset(&value, 0, sizeof(value));
@@ -697,4 +697,4 @@ static inline bool sce_forge_wire_end(sce_forge_wire_t *w) {
     return true;
 }
 
-#endif /* SCE_FORGE_WIRE_H */
+#endif /* SCE_C_FORGE_WIRE_H */

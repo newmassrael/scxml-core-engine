@@ -4,7 +4,7 @@
 // The C11 queue headers, consumed as C++ (SCE Protocol-Synthesis RFC §synth-5-P).
 //
 // Every generated C header opens `extern "C"` because a C++ consumer includes it,
-// and the runtime headers they include (sce/forge/queue.h, queue_irq.h,
+// and the runtime headers they include (sce/c/forge/queue.h, queue_irq.h,
 // atomics.h, and the rings' queue_ring.h and queue_locked.h) are written to be
 // valid C++ as well. `_Static_assert`, designated initialisers, a `void *`
 // converted without a cast: any of them would turn the header into a parse error

@@ -18,8 +18,8 @@
 // string with an escape in an array; and an object that does not fit, which is
 // `{}` and never a truncated array.
 
+#include <sce/c/forge/wire.h>
 #include <sce/event_payload.h>
-#include <sce/forge/wire.h>
 
 #include "shared_table.h"
 

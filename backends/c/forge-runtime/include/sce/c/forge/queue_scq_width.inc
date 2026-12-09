@@ -3,7 +3,7 @@
 
 /*
  * One SCQ queue (SCE Protocol-Synthesis RFC §synth-5-P) over an entry word of
- * one width. sce/forge/queue.h includes this file twice, once for 64-bit
+ * one width. sce/c/forge/queue.h includes this file twice, once for 64-bit
  * entries and once for 32-bit ones, and nothing else includes it: the
  * algorithm is written once and the width is a parameter, because the entry
  * is `cycle | IsSafe | index` in one atomic word and a word of `w` bits leaves

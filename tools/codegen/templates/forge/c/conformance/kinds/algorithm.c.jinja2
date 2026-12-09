@@ -46,7 +46,7 @@
    too. #}
 {% import "values.c.jinja2" as values %}
 {# A value that may be absent (docs/adr/0055) is the `sce_optional_<T>_t` the
-   generated algorithm's slot is (`sce/forge/optional.h`), baked absent where the
+   generated algorithm's slot is (`sce/c/forge/optional.h`), baked absent where the
    oracle writes `null`. An optional answer is compared by whether it is present
    and then by its value, so an absent answer equals only an absent one. #}
 {% macro c_optional(raw, ty) %}{% if raw is none %}{ .present = false, .value = 0 }{% else %}{ .present = true, .value = {{ raw | c_literal(ty) }} }{% endif %}{% endmacro %}

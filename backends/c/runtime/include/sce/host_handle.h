@@ -40,7 +40,7 @@
 // say, beside the entry's generation and the slot of the handle it was taken
 // in. The generation changes only while the word gives the entry to the party
 // that let it go (closing), and is read only by a holder, so it is a plain
-// `uint64_t` and the table needs atomics of 32 bits alone (sce/forge/atomics.h,
+// `uint64_t` and the table needs atomics of 32 bits alone (sce/c/forge/atomics.h,
 // which the platform supplies). An entry ended with its scope is told apart by
 // the scope's slot: a scope's slot is taken again only after every handle
 // taken in it ended, so no live handle names a slot whose scope is not the one
@@ -56,7 +56,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/atomics.h>
+#include <sce/c/forge/atomics.h>
 
 #include "sce/contract.h"
 #include "sce/portability.h"

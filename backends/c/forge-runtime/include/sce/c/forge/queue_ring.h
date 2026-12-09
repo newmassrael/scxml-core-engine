@@ -19,8 +19,8 @@
  *   - the sequential ring (`<sce:sharing>owner</sce:sharing>`) calls these
  *     functions as they are: one context runs every operation;
  *   - the locked ring calls them inside its lock: the deployment's critical
- *     section (sce/forge/queue_locked.h), or the interrupt-masked section of a
- *     target with no read-modify-write atomic (sce/forge/queue_irq.h).
+ *     section (sce/c/forge/queue_locked.h), or the interrupt-masked section of a
+ *     target with no read-modify-write atomic (sce/c/forge/queue_irq.h).
  *
  * Every outcome hands its value back (D1, "Hand-back, never disposal"): a push
  * that does not take its element leaves it with the caller, and an eviction copies
@@ -33,13 +33,13 @@
  * end goes to the drain's caller, which releases it.
  */
 
-#ifndef SCE_FORGE_QUEUE_RING_H
-#define SCE_FORGE_QUEUE_RING_H
+#ifndef SCE_C_FORGE_QUEUE_RING_H
+#define SCE_C_FORGE_QUEUE_RING_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/queue.h>
+#include <sce/c/forge/queue.h>
 #include <sce/text.h>
 
 #ifdef __cplusplus
@@ -202,4 +202,4 @@ static inline int sce_queue_ring_drain(sce_queue_ring_t *q, unsigned char *slots
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_QUEUE_RING_H */
+#endif /* SCE_C_FORGE_QUEUE_RING_H */

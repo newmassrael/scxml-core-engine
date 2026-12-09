@@ -231,9 +231,14 @@ pub fn cpp_used_in(source: &str) -> Vec<&'static str> {
 /// lattice (`max`, `min`) operations any body may name (§3.4.2,
 /// docs/adr/0063), the failure type
 /// they share, and, in C11, a real made an integer (`round`, `floor`), which
-/// calls nothing from `<math.h>` (docs/adr/0110, D1): `<sce/forge/algorithm.h>` in C++, `"sce/forge/algorithm.h"` in
-/// C11.
+/// calls nothing from `<math.h>` (docs/adr/0110, D1). This is the C++ spelling,
+/// `<sce/forge/algorithm.h>`.
 pub(crate) const FORGE_ALGORITHM_HEADER: &str = "sce/forge/algorithm.h";
+
+/// The C11 forge runtime's integer header, the C11 spelling of
+/// [`FORGE_ALGORITHM_HEADER`]: `"sce/c/forge/algorithm.h"`, under a prefix of
+/// its own so that a C++ unit includes it beside the C++ runtime's.
+pub(crate) const C11_FORGE_ALGORITHM_HEADER: &str = "sce/c/forge/algorithm.h";
 
 /// The members of `SCE::Forge` that [`FORGE_ALGORITHM_HEADER`] declares, by
 /// which a C++ text names it.
@@ -248,7 +253,7 @@ const CPP_FORGE_ALGORITHM_NAMES: &[&str] = &[
     "AlgorithmError",
 ];
 
-/// The prefixes of the C11 names [`FORGE_ALGORITHM_HEADER`] declares, by which
+/// The prefixes of the C11 names [`C11_FORGE_ALGORITHM_HEADER`] declares, by which
 /// a C text names it.
 const C_FORGE_ALGORITHM_PREFIXES: &[&str] = &[
     "sce_forge_checked_",
@@ -279,7 +284,7 @@ pub fn cpp_uses_forge_algorithm(source: &str) -> bool {
 }
 
 /// Whether a C11 `source` names a function or type the forge runtime's integer
-/// header declares ([`FORGE_ALGORITHM_HEADER`]), read as
+/// header declares ([`C11_FORGE_ALGORITHM_HEADER`]), read as
 /// [`cpp_uses_forge_algorithm`] reads a C++ one.
 pub fn c_uses_forge_algorithm(source: &str) -> bool {
     let mut used = false;

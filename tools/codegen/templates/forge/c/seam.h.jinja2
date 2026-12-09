@@ -16,15 +16,15 @@
 #include <stdint.h>
 {# docs/adr/0170, D2, the C11 row (forge::generator::seam_interface). A byte
    string is held in the buffer of its bound a `sce-static` machine holds one
-   in, whose fill function reads the runtime's view (`sce/forge/bytes.h`); each
+   in, whose fill function reads the runtime's view (`sce/c/forge/bytes.h`); each
    enumeration a type names through the header of its document, and only the
    enumerations the types name. A value that may be absent is held in the
-   struct the runtime gives every one (`sce/forge/optional.h`, docs/adr/0055;
+   struct the runtime gives every one (`sce/c/forge/optional.h`, docs/adr/0055;
    docs/adr/0170, the amendment for a value that may be absent, item 4). #}{% if holds_bytes %}
-#include "sce/forge/bytes.h"
+#include "sce/c/forge/bytes.h"
 {% endif %}
 {% if holds_optional %}
-#include "sce/forge/optional.h"
+#include "sce/c/forge/optional.h"
 {% endif %}
 {# The fault a checked call answers, the clock it is timed by and the reading
    of a clause at a call (the C11 runtime's `sce/seam_call.h`), which the

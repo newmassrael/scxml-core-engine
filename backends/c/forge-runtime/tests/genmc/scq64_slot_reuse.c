@@ -57,7 +57,7 @@ static void *genmc_copy(void *destination, const void *source, size_t bytes) {
 
 #define memcpy genmc_copy
 
-#include <sce/forge/queue.h>
+#include <sce/c/forge/queue.h>
 
 #include <genmc.h>
 

@@ -800,7 +800,10 @@ fn a_locked_ring_serves_an_interrupt_handler_only_where_its_lock_masks_interrupt
     );
     let code = compile_for_language(Language::C11, &scxml, &masked)
         .expect("the masked section serves an ISR on one core");
-    assert!(code.contains("#include <sce/forge/queue_irq.h>"), "{code}");
+    assert!(
+        code.contains("#include <sce/c/forge/queue_irq.h>"),
+        "{code}"
+    );
     assert!(code.contains("sce_queue_locked_irq_push("), "{code}");
     assert!(!code.contains("_sce_critical_enter"), "{code}");
     let with_atomics = platform_deploy_yaml(

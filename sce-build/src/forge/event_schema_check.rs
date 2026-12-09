@@ -491,7 +491,7 @@ impl ComposedLowering {
                 ..walks
             },
 
-            // ... and in the type `sce/forge/map.h` declares for its parts and
+            // ... and in the type `sce/c/forge/map.h` declares for its parts and
             // its bound, reserved in the machine (step 6), a map of a map, a
             // list or a record that holds a composition among them, each
             // written in place (docs/adr/0108, D12); a map walked in the order

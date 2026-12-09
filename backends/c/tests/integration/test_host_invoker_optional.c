@@ -13,7 +13,7 @@
 // link is the proof (this executable links without `sce_c_scripting` and `lua54`).
 //
 // The host answers through the generated typed interface, so the record it hands
-// in holds each field that may be absent as the struct `sce/forge/optional.h`
+// in holds each field that may be absent as the struct `sce/c/forge/optional.h`
 // declares for its element; the machine's completion writes the record as JSON, an
 // absent value as `null` with its key written all the same, and the machine reads
 // each field where a test proves it present. What these hold apart is the three

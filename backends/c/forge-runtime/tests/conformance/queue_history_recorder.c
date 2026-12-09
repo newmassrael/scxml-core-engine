@@ -25,7 +25,7 @@
  * reading); SCQ may also refuse while other participants' operations hold slots
  * (`while-slots-are-held`).
  *
- * The locked ring of ADR 0157 D3 (sce/forge/queue_locked.h, under the hosted
+ * The locked ring of ADR 0157 D3 (sce/c/forge/queue_locked.h, under the hosted
  * critical section) is recorded with its policy, its close, a reader of the loss
  * count and what a drain after the run handed back, which the checker judges
  * against the table of D1.
@@ -44,10 +44,10 @@
 #include <sys/stat.h>
 
 #include "host_irq.h"
-#include <sce/forge/queue.h>
-#include <sce/forge/queue_irq.h>
-#include <sce/forge/queue_locked.h>
-#include <sce/forge/queue_segmented.h>
+#include <sce/c/forge/queue.h>
+#include <sce/c/forge/queue_irq.h>
+#include <sce/c/forge/queue_locked.h>
+#include <sce/c/forge/queue_segmented.h>
 
 /* ---- Runs per shape ---- */
 

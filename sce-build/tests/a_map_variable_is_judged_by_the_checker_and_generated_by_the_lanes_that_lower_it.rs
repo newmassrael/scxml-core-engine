@@ -881,7 +881,7 @@ fn generate_c11(document: &str) -> (bool, String, String) {
 }
 
 /// docs/adr/0108, "Order of work", step 6: C11 generates the document, each map
-/// and set the type `sce/forge/map.h` declares for its parts and its bound,
+/// and set the type `sce/c/forge/map.h` declares for its parts and its bound,
 /// started under a seed drawn from the one every construction takes; each read a
 /// call of the header's over the map's address with a probe of the key, a record
 /// key and the payload taken whole each by the function that writes its
@@ -894,7 +894,7 @@ fn c11_holds_a_map_and_copies_one_only_for_a_loop_that_writes_it() {
     let (ok, printed, code) = generate_c11(&faces());
     assert!(ok, "C11 generates a map:\n{printed}");
     for held in [
-        "#include \"sce/forge/map.h\"",
+        "#include \"sce/c/forge/map.h\"",
         "SCE_MAP_DECLARE(sce_static_map_uint32_uint64_8, uint32_t, uint64_t, 8u, \
          sce_static_map_uint32_uint64_8_key_feed)",
         "SCE_MAP_DECLARE(sce_static_map_uint32_uint64_16, uint32_t, uint64_t, 16u, \
@@ -2214,7 +2214,7 @@ fn a_run_with_imports_writes_no_unit_of_a_schema_whose_record_holds_a_map() {
 }
 
 /// docs/adr/0108, D13 item 2, read off the generated C11 machine of
-/// `static_map_record_map`: the record's field is the type `sce/forge/map.h`
+/// `static_map_record_map`: the record's field is the type `sce/c/forge/map.h`
 /// declares for its key, its value and its bound, and the record's literal
 /// leaves it zero storage; one function of the record's type starts each map
 /// it holds under a seed drawn by the field's place in the schema; the record
@@ -2907,7 +2907,7 @@ fn c11_lends_an_algorithm_its_map_by_address_and_copies_none() {
         );
     }
     assert!(
-        code.contains("#include \"sce/forge/map.h\""),
+        code.contains("#include \"sce/c/forge/map.h\""),
         "the header of the map's functions is not included:\n{code}"
     );
     // A body that does not declare may-fail reads the value the lookup found,

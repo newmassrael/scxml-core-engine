@@ -5,14 +5,14 @@
 //!
 //! Single source of truth (Rust side) for the default `bytes` slot
 //! capacity. The C mirror lives at
-//! `backends/c/forge-runtime/include/sce/forge/limits.h`; the lockstep test
+//! `backends/c/forge-runtime/include/sce/c/forge/limits.h`; the lockstep test
 //! in this module reads the C header at compile time and asserts both
 //! constants resolve to the same value.
 
 /// Default capacity for `bytes`-typed Forge slots when the SCXML author
 /// has not declared a per-slot `sce:max-size` annotation. Aligned with
 /// `SCE_FORGE_BYTES_DEFAULT_MAX` in
-/// `backends/c/forge-runtime/include/sce/forge/limits.h`.
+/// `backends/c/forge-runtime/include/sce/c/forge/limits.h`.
 pub const BYTES_DEFAULT_MAX: u32 = 256;
 
 /// Resolve a per-slot cap: if the SCXML author declared
@@ -35,7 +35,7 @@ mod tests {
     #[test]
     fn c_header_matches_rust_constant() {
         const C_HEADER: &str =
-            include_str!("../../../backends/c/forge-runtime/include/sce/forge/limits.h");
+            include_str!("../../../backends/c/forge-runtime/include/sce/c/forge/limits.h");
 
         let line = C_HEADER
             .lines()

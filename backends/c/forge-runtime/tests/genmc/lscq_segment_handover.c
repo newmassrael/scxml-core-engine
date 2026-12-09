@@ -97,8 +97,8 @@ void *memcpy(void *destination, const void *source, size_t bytes) {
  * that is filled meanwhile and one that is not. */
 #define SCE_QUEUE_SCQ_SPINS 1u
 
-#include <sce/forge/queue.h>
-#include <sce/forge/queue_segmented.h>
+#include <sce/c/forge/queue.h>
+#include <sce/c/forge/queue_segmented.h>
 
 #include <genmc.h>
 

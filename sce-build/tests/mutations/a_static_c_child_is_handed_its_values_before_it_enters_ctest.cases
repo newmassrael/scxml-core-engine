@@ -26,7 +26,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_static_invoke$'
-mutation_targets tools/codegen/templates/c/invoke_methods.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 backends/c/forge-runtime/include/sce/forge/algorithm.h
+mutation_targets tools/codegen/templates/c/invoke_methods.jinja2 tools/codegen/templates/c/state_machine.c.jinja2 backends/c/forge-runtime/include/sce/c/forge/algorithm.h
 mutation_oracles backends/c/tests/integration/test_static_invoke.c tests/integration/static_invoke_entry.scxml sce-build/tests/fixtures/static_datamodel/static_invoke_string.scxml
 
 # ── The child's entry walk runs after it was handed its values ─────
@@ -64,7 +64,7 @@ PY
 # past the buffer is what the tests' sanitizer reports.
 
 mutation_case "a string handed to a child is not held to the child's bound" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/algorithm.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/algorithm.h",
      "    if (sce_text_length(value) > (size_t)capacity) {\n        sce_forge_algorithm_fail(f, SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED);",
      "    if (sce_text_length(value) > (size_t)capacity && capacity == 0u) {\n        sce_forge_algorithm_fail(f, SCE_FORGE_ALGORITHM_CAPACITY_EXCEEDED);")
 PY

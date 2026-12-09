@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * sce/forge/codec.h — the cursor's VLE readers on their own. The wire of a
+ * sce/c/forge/codec.h — the cursor's VLE readers on their own. The wire of a
  * `vle_u<N>` field is a ZInt64 at every width, as `zenoh` and `zenoh-pico`
  * read it, and the type bounds the value: a narrow read accepts every encoding
  * of a value it holds, the padded ones included, and refuses a value past its
@@ -12,7 +12,7 @@
  * writer that counts a VLE write and stores nothing is held here beside them.
  */
 
-#include "sce/forge/codec.h"
+#include "sce/c/forge/codec.h"
 
 #include <stddef.h>
 #include <stdint.h>
