@@ -807,7 +807,8 @@ The obligation manifest (D5, order step 4 in part):
    dischargers are `apalache`, the one-step check, and `tlc`, the exploration within the bounds that takes an
    obligation the one-step check refutes on a state no run reaches. The kinds of D2.1 to D2.5, D3 and D10 are listed
    apart (`underived`), each with the step that derives it, so that a manifest never reads as complete when it is
-   not. A document of another kind is listed with its source hash and derives none yet.
+   not. A document of another kind is listed with its source hash and derives none yet. (ADR 0214, D15, adds the
+   kind `composition`: the properties of a deployment with an exploration that composes it.)
 2. **The name** is `<kind>:<document>:<node>:<candidate>:<case>`, the node `/scxml` for an obligation of the whole
    machine: stable while the document keeps the node and the candidate. No `sce:req` token is part of it yet, since no
    property is derived.
