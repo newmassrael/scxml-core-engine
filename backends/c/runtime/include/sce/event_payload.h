@@ -261,28 +261,46 @@ SCE_C_UNUSED static inline uint8_t sce_payload_refusal_code(const char *refusal)
     return 0u;
 }
 
-/* The name the enum declares `code` by (`notJson`); "" for a number it does not declare. */
+/* The name the enum declares `code` by (`notJson`); "" for a number it does not declare.
+   A switch and not a table indexed by the code: an index designator is no C++, and a C++
+   unit includes this header (docs/adr/0111, order step 4). */
 SCE_C_UNUSED static inline const char *sce_payload_code_name(uint8_t code) {
-    /* Indexed by the code, so a number no code has (0, 15, 16 and 18) holds no name. */
-    static const char *const names[] = {
-        [SCE_PAYLOAD_CODE_NOT_JSON] = "notJson",
-        [SCE_PAYLOAD_CODE_NOT_OBJECT] = "notObject",
-        [SCE_PAYLOAD_CODE_TOO_DEEP] = "tooDeep",
-        [SCE_PAYLOAD_CODE_MISSING] = "missing",
-        [SCE_PAYLOAD_CODE_NULL_NOT_OPTIONAL] = "nullNotOptional",
-        [SCE_PAYLOAD_CODE_WRONG_KIND] = "wrongKind",
-        [SCE_PAYLOAD_CODE_BAD_NUMBER] = "badNumber",
-        [SCE_PAYLOAD_CODE_OUT_OF_RANGE] = "outOfRange",
-        [SCE_PAYLOAD_CODE_TOO_LONG] = "tooLong",
-        [SCE_PAYLOAD_CODE_TOO_MANY] = "tooMany",
-        [SCE_PAYLOAD_CODE_UNKNOWN_VARIANT] = "unknownVariant",
-        [SCE_PAYLOAD_CODE_NOT_BYTE_TEXT] = "notByteText",
-        [SCE_PAYLOAD_CODE_NUL_IN_TEXT] = "nulInText",
-        [SCE_PAYLOAD_CODE_TOO_FEW] = "tooFew",
-        [SCE_PAYLOAD_CODE_UNEXPECTED] = "unexpected",
-        [SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE] = "notInLanguage",
-    };
-    return code < sizeof(names) / sizeof(names[0]) && names[code] != NULL ? names[code] : "";
+    switch (code) {
+    case SCE_PAYLOAD_CODE_NOT_JSON:
+        return "notJson";
+    case SCE_PAYLOAD_CODE_NOT_OBJECT:
+        return "notObject";
+    case SCE_PAYLOAD_CODE_TOO_DEEP:
+        return "tooDeep";
+    case SCE_PAYLOAD_CODE_MISSING:
+        return "missing";
+    case SCE_PAYLOAD_CODE_NULL_NOT_OPTIONAL:
+        return "nullNotOptional";
+    case SCE_PAYLOAD_CODE_WRONG_KIND:
+        return "wrongKind";
+    case SCE_PAYLOAD_CODE_BAD_NUMBER:
+        return "badNumber";
+    case SCE_PAYLOAD_CODE_OUT_OF_RANGE:
+        return "outOfRange";
+    case SCE_PAYLOAD_CODE_TOO_LONG:
+        return "tooLong";
+    case SCE_PAYLOAD_CODE_TOO_MANY:
+        return "tooMany";
+    case SCE_PAYLOAD_CODE_UNKNOWN_VARIANT:
+        return "unknownVariant";
+    case SCE_PAYLOAD_CODE_NOT_BYTE_TEXT:
+        return "notByteText";
+    case SCE_PAYLOAD_CODE_NUL_IN_TEXT:
+        return "nulInText";
+    case SCE_PAYLOAD_CODE_TOO_FEW:
+        return "tooFew";
+    case SCE_PAYLOAD_CODE_UNEXPECTED:
+        return "unexpected";
+    case SCE_PAYLOAD_CODE_NOT_IN_LANGUAGE:
+        return "notInLanguage";
+    default:
+        return "";
+    }
 }
 
 /* Whether a refusal of class `code` names the bound the value broke: the bound the
