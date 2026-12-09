@@ -1,0 +1,28 @@
+# docs/adr/0214, D6 and D14: the yard of guard_deploy.yaml with one promise
+# more. The bell's binding for the gate declares a durable receipt, so what
+# the bell sends the gate is never lost and comes to be delivered, which both
+# machines keep a checkpoint for. No other binding promises a receipt.
+# guard_rung_durable_properties.scxml discharges the gate's assumption that a
+# check keeps coming by the bell's guarantee over this wire.
+version: "1.0"
+topology:
+  yard:
+    machines:
+      post:
+        source: guard_post.scxml
+        bindings:
+          "#gate":
+            transport: local
+      gate:
+        source: guard_gate.scxml
+        persistence: checkpoint
+        bindings:
+          "#post":
+            transport: local
+      bell:
+        source: guard_bell.scxml
+        persistence: checkpoint
+        bindings:
+          "#gate":
+            transport: local
+            receipt: durable

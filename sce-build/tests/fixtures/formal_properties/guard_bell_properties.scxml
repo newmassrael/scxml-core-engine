@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D14: the bell's contract. It assumes a ring keeps
+     coming (BELL-ENV-1), which is of its environment: no member rings it.
+     Under that it guarantees it keeps telling the gate it was checked
+     (BELL-1), read of what each macrostep sent: an observation that sent
+     `gate.checked` to `#gate` keeps coming. In the deployment,
+     guard_rung_properties.scxml names it to discharge the gate's assumption
+     that a check keeps coming, which holds only where the wire between them
+     delivers what it holds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="guard_bell_properties">
+  <sce:machine src="guard_bell.scxml"/>
+  <sce:assume>
+    <sce:recurs req="BELL-ENV-1" cond="_event.name == 'bell.rung'"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:recurs req="BELL-1" cond="sent('#gate', 'gate.checked')"/>
+  </sce:guarantee>
+</scxml>
