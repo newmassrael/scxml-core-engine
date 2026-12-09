@@ -146,6 +146,13 @@ observer calls no host: an `<sce:action>` of one is refused.
   (`slot.number`). A string compared with a text is read as a text, and elsewhere as an event's name; a map of a
   refinement (`<sce:map>`) that gives a text the machine holds writes a text it gives by `value` as code points as
   well. The fixture's `published_values.scxml` is judged so, one properties document of each kind.
+- `<sce:invariant id cond>` (ADR 0115, D16) is an invariant of the machine's own state: its condition is read by the
+  same translation, of the states and of every `<data>` the machine holds, published or not, and of nothing else
+  (`_event`, `sent()`, `previous()` and an observer are refused by name). It is judged as an `<sce:always>` is, each
+  part made stronger and each alteration of `--coverage` held to it, and its verdict is reported and recorded by its
+  id apart from the guarantees' (`invariants` of the record). It is no guarantee: no discharge rests on one, and the
+  properties of a deployment state none. The fixture's `published_values_invariant_properties.scxml` holds two of the
+  count the locker keeps to itself.
 - An assumption reads only the event that comes (`_event.name`): an `<sce:always>` of it is a condition each event that
   comes meets, an `<sce:recurs>` one that keeps coming. One that reads the machine is refused by name
   (`formal/property-refused`), as is a guarantee that reads nothing of it. An `<sce:always>` assumption may also tie

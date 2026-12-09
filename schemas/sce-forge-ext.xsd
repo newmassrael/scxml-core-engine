@@ -1175,6 +1175,19 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- docs/adr/0115, D16: an invariant of the machine's own state, a child
+       of a properties document beside its assumption and its guarantee:
+       `id` names it and `cond` is a condition of the machine's states and
+       of every <data> it holds. That both are required, what an id may be
+       and what a condition may read are the parser's and the judge's
+       rules. -->
+  <xs:element name="invariant">
+    <xs:complexType>
+      <xs:attribute name="id" type="xs:string"/>
+      <xs:attribute name="cond" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
   <!-- One property in one of the five forms of D15, each named by the
        sce:req token it states. The forms are declared here, local to the
        two blocks that hold them, because `step` names another element

@@ -9427,6 +9427,11 @@ pub struct PropertiesModel {
     /// guarantees while its assumptions hold. Empty only where the document
     /// declares a refinement, which is then all it guarantees.
     pub guarantees: Vec<Property>,
+    /// The `<sce:invariant>` elements in document order (docs/adr/0115, D16):
+    /// what the machine keeps true of its own state, judged with its
+    /// properties and no part of what it guarantees.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invariants: Vec<PropertyInvariant>,
     /// `<sce:refines>`: the promise module the machine refines, and the map
     /// of each of its constants and variables (docs/adr/0156, D6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9516,6 +9521,20 @@ pub struct PropertyObserver {
     pub id: String,
     /// The observer's document, relative to the properties document.
     pub src: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// One `<sce:invariant id cond>` of a [`PropertiesModel`] (docs/adr/0115,
+/// D16): a condition of the machine's states and of every `<data>` it holds,
+/// whether it publishes it or not, that holds of every observation.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PropertyInvariant {
+    /// The identifier that names it, taken by no `sce:req` of the document.
+    pub id: String,
+    /// The condition, as the document writes it.
+    pub cond: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
 }
