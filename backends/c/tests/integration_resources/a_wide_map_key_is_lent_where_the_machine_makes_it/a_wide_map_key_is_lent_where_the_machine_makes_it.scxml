@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "Map and set
+  variables"): a map of numbers by a text of 262140 bytes, and a step that puts
+  a number at a key of that bound, asks whether the map holds the key, reads the
+  number at it and removes it. Each statement makes the key where the machine's
+  scratch holds a key of the map's type and lends it to the map's functions by
+  its address (docs/adr/0175, D11), so the step runs on a thread whose stack is
+  half the key.
+
+  A document of the C11 channel alone, beside its driver
+  `integration/test_a_wide_map_key_is_lent_where_the_machine_makes_it.c`: it measures where a C11 machine
+  holds the key a map's statement hands the map, which no other lane builds
+  beside its place.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static"
+       name="a_wide_map_key_is_lent_where_the_machine_makes_it">
+  <datamodel>
+    <data id="ids" sce:type="map&lt;string[262140], uint32&gt;[2]"/>
+    <data id="title" sce:type="string[262140]" expr="'wide'"/>
+    <data id="held" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="id" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="count" sce:type="uint32" expr="9" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="put" type="internal">
+      <sce:put target="ids" key="title" expr="7"/>
+      <assign location="held" expr="has(ids, title)"/>
+      <assign location="id" expr="ids[title]"/>
+      <sce:remove target="ids" key="title"/>
+      <assign location="count" expr="len(ids)"/>
+    </transition>
+  </state>
+</scxml>

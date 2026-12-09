@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "Map and set
+  variables"): a map of records of a text of 262140 bytes by a number, and a
+  step that puts a record at a key and takes the record at it whole into a
+  variable of its schema. The map holds its records in the type their unit
+  declares, so each crosses between that type and the machine's: the crossing
+  writes the record it makes through a pointer to where the scratch or the
+  variable holds it and reads the record it crosses through a const pointer
+  (docs/adr/0175, D11), so the step runs on a thread whose stack is half the
+  text.
+
+  A document of the C11 channel alone, beside its driver
+  `integration/test_a_wide_record_crosses_into_a_map_where_it_is_held.c`: it measures where a C11 machine
+  holds a record it crosses into and out of a map, which no other lane builds
+  beside its place.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static"
+       name="a_wide_record_crosses_into_a_map_where_it_is_held">
+  <sce:import kind="event-schema" src="wide_entry.scxml" as="Entry"/>
+  <datamodel>
+    <data id="entries" sce:type="map&lt;uint32, record:Entry&gt;[2]"/>
+    <data id="entry" sce:type="record:Entry">
+      <sce:set name="text" expr="'wide'"/>
+      <sce:set name="count" expr="7"/>
+    </data>
+    <data id="last" sce:type="record:Entry">
+      <sce:set name="text" expr="''"/>
+      <sce:set name="count" expr="0"/>
+    </data>
+    <data id="copy" sce:type="string[262140]" expr="''" sce:direction="out"/>
+    <data id="count" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="put" type="internal">
+      <sce:put target="entries" key="1" expr="entry"/>
+      <assign location="last" expr="entries[1]"/>
+      <assign location="copy" expr="last.text"/>
+      <assign location="count" expr="last.count"/>
+    </transition>
+  </state>
+</scxml>
