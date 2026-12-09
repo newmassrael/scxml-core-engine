@@ -57,7 +57,8 @@
   stamped once, and turned into its operations (record_op): a write-over of every value
   the copy holds in a register the change names, then a write of every register it
   edits. A change that fails a test is refused whole, with nothing stamped, sent or taken
-  in. A change that passes is one message, `record_list.change` (record_change): its
+  in, and the copy rests in `refused` until the next command, which it takes in `open`
+  as every other. A change that passes is one message, `record_list.change` (record_change): its
   author, its stamp, which is the dot of every write in it, and its operations in that
   order. A copy that keeps no journal takes it in first, each operation by
   `record_list.take`, an event with no data that reads the next operation of `taking`,
@@ -208,7 +209,7 @@
   `values` and `adds` are what a run compares across copies.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       version="1.0" initial="open" datamodel="sce-static" name="record_list">
+       version="1.0" initial="copy" datamodel="sce-static" name="record_list">
   <!-- Every import names its document by its library name, sibling or not: the list is
        read from the library as `sce:std/shared/record_list.scxml`, and also from a file
        a build stands beside other documents, where a relative name would resolve against
@@ -451,7 +452,13 @@
       <sce:set name="nodeId" expr="0"/>
     </data>
   </datamodel>
-  <state id="open">
+  <!-- The copy takes every event in `copy`, whichever of its two states it rests in:
+       `open`, where a change is staged and closed, and `refused`, which the copy enters
+       when a change in hand is refused and leaves at the next command. The refusal is
+       told as `refused` is entered, and no microstep of the macrostep that told it
+       goes back to `open`: an error a send of the telling raises is counted in `copy`,
+       never taken as a failure of the change, and the change in hand is refused once. -->
+  <state id="copy" initial="open">
     <transition event="record_list.join" type="internal">
       <assign location="node" expr="_event.data.node"/>
       <assign location="journal" expr="_event.data.journal"/>
@@ -498,7 +505,7 @@
          refused stages nothing more, and is ended all the same. The host's name for the
          command is kept before anything can fail, so the one that ends the change is
          named in what is reported of it, refused or not. -->
-    <transition event="record_list.edit" type="internal">
+    <transition event="record_list.edit" target="open" type="internal">
       <assign location="closingCommand" expr="_event.data.command"/>
       <assign location="holding" expr="_event.data.more"/>
       <if cond="!spoiled">
@@ -524,7 +531,7 @@
     <!-- A person's word that a field is to hold nothing: a command of a change, staged as
          an edit is, which writes over every value the copy holds in the field when the
          change is taken in, and writes none. -->
-    <transition event="record_list.clear" type="internal">
+    <transition event="record_list.clear" target="open" type="internal">
       <assign location="closingCommand" expr="_event.data.command"/>
       <assign location="holding" expr="_event.data.more"/>
       <if cond="!spoiled">
@@ -550,7 +557,7 @@
     <!-- A person's word that a row is gone: a command of a change, staged as an edit is,
          which writes over every value the copy holds in any field of the row when the
          change is taken in, and writes none. -->
-    <transition event="record_list.retire" type="internal">
+    <transition event="record_list.retire" target="open" type="internal">
       <assign location="closingCommand" expr="_event.data.command"/>
       <assign location="holding" expr="_event.data.more"/>
       <if cond="!spoiled">
@@ -734,34 +741,15 @@
           <send target="#_internal" event="record_list.conclude"/>
         </if>
       </if>
-      <!-- A refused change is dropped whole and told to the statechart that invoked the
-           list, once, with the command at fault and why (record_refused); a list a host
-           started tells no one. A copy that keeps a journal reports it to its host as
-           well, as the outcome of the command that ended it, queued before the parent is
-           sent anything. -->
+      <!-- A refused change is dropped whole (record_list.drop), in `refused`. -->
       <if cond="spoiled">
-        <sce:clear target="staged"/>
-        <assign location="spoiled" expr="false"/>
-        <if cond="journal">
-          <assign location="closedOps" expr="0"/>
-          <assign location="closedFor" expr="spoiledFor"/>
-          <assign location="closedAt.wallTime" expr="0"/>
-          <assign location="closedAt.counter" expr="0"/>
-          <assign location="closedAt.nodeId" expr="0"/>
-          <send target="#_internal" event="record_list.conclude"/>
-        </if>
-        <if cond="announce">
-          <send event="record_list.refused" targetexpr="'#_parent'" sce:targets="#_parent">
-            <param name="id" expr="namedId"/>
-            <param name="field" expr="namedField"/>
-            <param name="kind" expr="namedKind"/>
-            <param name="reason" expr="spoiledFor"/>
-            <param name="command" expr="closingCommand"/>
-            <param name="withdrawn" expr="false"/>
-          </send>
-        </if>
+        <send target="#_internal" event="record_list.drop"/>
       </if>
     </transition>
+
+    <!-- The change in hand is refused: the copy rests in `refused`, whose entry drops
+         the change and tells it. -->
+    <transition event="record_list.drop" target="refused" type="internal"/>
 
     <!-- The change a copy that keeps a journal closed, offered to its host on the route
          `#journal` (record_made, docs/adr/0093, section 3.1): its author, its stamp, its
@@ -1360,33 +1348,63 @@
       <sce:clear target="moved"/>
     </transition>
 
-    <!-- Every failure is counted. One a command or the end of a change met while it was
-         staging the change or turning it into its operations (`probing`) refuses the
-         change: a change past the room of `staged` or of `taking`. A command whose
-         delivery is outside its type is refused where it is read, never reaches the
-         change, and is counted here all the same. The block it stood in has ended, so a
-         command that ended the change has its end raised here, where the change is
-         refused whole. The count is a sum that cannot fail, so the handler raises no
-         error.execution of its own once `refusals` holds its largest value.
-
-         A macrostep of the list still has no length the bound of its internal queue
-         proves: the record_list.close this handler queues is the transition that keeps
-         the cycle. Its staging fails by design (the clock's send refusing as
-         `clockExhausted`, an append past the room of `taking` as `changeTooLarge`),
-         so it raises error.execution, which this handler takes and answers with
-         record_list.close again. The bound reads events by name; the close queued here
-         finds `spoiled` set and takes only its refusal, so a run of the cycle ends after
-         one turn. -->
+    <!-- Every failure is counted, by a sum that cannot fail, so this raises no
+         error.execution of its own once `refusals` holds its largest value. A command
+         whose delivery is outside its type is refused where it is read, never reaches the
+         change, and is counted here all the same. One a command or the end of a change
+         met while it was staging the change or turning it into its operations
+         (`probing`) is taken in `open`, which counts it too. -->
     <transition event="error.execution" type="internal">
       <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
-      <if cond="probing">
+    </transition>
+
+    <!-- Where a change is staged and closed. -->
+    <state id="open">
+      <!-- A failure met while the change was staged or turned into its operations
+           (`probing`) refuses the change: a change past the room of `staged` or of
+           `taking`, a clock that cannot move. The block it stood in has ended, so a
+           command that ended the change has the change dropped here, and one that says
+           `more` leaves it to the command that ends it, whose close finds it refused. -->
+      <transition event="error.execution" cond="probing" type="internal">
+        <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
         <assign location="probing" expr="false"/>
         <assign location="spoiled" expr="true"/>
         <assign location="spoiledFor" expr="probe"/>
         <if cond="!holding">
-          <send target="#_internal" event="record_list.close"/>
+          <send target="#_internal" event="record_list.drop"/>
         </if>
-      </if>
-    </transition>
+      </transition>
+    </state>
+
+    <!-- Where the copy rests once the change in hand is refused, until the next command.
+         The refused change is dropped whole as the state is entered and told to the
+         statechart that invoked the list, once, with the command at fault and why
+         (record_refused); a list a host started tells no one. A copy that keeps a journal
+         reports it to its host as well, as the outcome of the command that ended it,
+         queued before the parent is sent anything. -->
+    <state id="refused">
+      <onentry>
+        <sce:clear target="staged"/>
+        <assign location="spoiled" expr="false"/>
+        <if cond="journal">
+          <assign location="closedOps" expr="0"/>
+          <assign location="closedFor" expr="spoiledFor"/>
+          <assign location="closedAt.wallTime" expr="0"/>
+          <assign location="closedAt.counter" expr="0"/>
+          <assign location="closedAt.nodeId" expr="0"/>
+          <send target="#_internal" event="record_list.conclude"/>
+        </if>
+        <if cond="announce">
+          <send event="record_list.refused" targetexpr="'#_parent'" sce:targets="#_parent">
+            <param name="id" expr="namedId"/>
+            <param name="field" expr="namedField"/>
+            <param name="kind" expr="namedKind"/>
+            <param name="reason" expr="spoiledFor"/>
+            <param name="command" expr="closingCommand"/>
+            <param name="withdrawn" expr="false"/>
+          </send>
+        </if>
+      </onentry>
+    </state>
   </state>
 </scxml>

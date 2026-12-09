@@ -7690,3 +7690,22 @@ Landing: the commits that add this section. Generated trees move for the last bu
   where it is called. Nothing stops compiling. A consumer that builds the generated code in another crate than its
   caller with no LTO now calls such a function where the hint let the compiler copy it; one that wants it copied
   there builds with LTO, which sees every call site.
+
+## The shared list rests in `refused` once a change is refused (ADR 0076)
+
+Landing: the commits that add this section. `sce:std/shared/record_list` takes every event in a parent state,
+`copy`, whose two states are `open`, where a change is staged and closed, and `refused`, which the list enters when
+the change in hand is refused and leaves at the next `record_list.edit`, `record_list.clear` or
+`record_list.retire`. Its handler of a failure no longer queues `record_list.close` again: the refusal is told as
+`refused` is entered, so no chain of internal events returns to the handler.
+
+- A saved state of the list, or a tree of sessions that holds one as a child, saved before this landing names the
+  list's old shape and is refused at restore: the restore compares the shape's digest, and the list's moved
+  (`sce-build/tests/fixtures/standard_saved_shapes.json`). A host that keeps such a state builds the copy again from
+  its journal (`record_list.restore`, `record_list.recall`), as it builds a copy it lost.
+- A host or a test that reads the list's current state reads `refused` after a refused change, until the next
+  command, where it read `open`; the configuration holds `copy` above either. A C11 caller that names the states
+  finds `RECORD_LIST_STATE_COPY` and `RECORD_LIST_STATE_REFUSED` beside `RECORD_LIST_STATE_OPEN`.
+- What the list sends, to its host, its parent and its peers, and in what order, is unchanged, and so is every
+  count. The list raises `record_list.drop` for itself where it raised `record_list.close` from its handler. A
+  generated tree's `source-hash` moves.

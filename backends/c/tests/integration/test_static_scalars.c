@@ -3982,6 +3982,7 @@ static const char *record_list_text(void *sm, const char *name) {
 
 static const name_value_t record_list_states[] = {
     {"open", RECORD_LIST_STATE_OPEN},
+    {"refused", RECORD_LIST_STATE_REFUSED},
 };
 static const variable_t record_list_variables[] = {
     {"refusals", record_list_read_refusals},

@@ -141,18 +141,17 @@ fn a_peers_macrostep_that_reads_no_limit_is_held_to_a_number() {
     assert_eq!(own.budget, teams.budget, "sheet_peer: the budget moves");
 }
 
-/// The shared list counts a refusal by a sum that cannot fail as the peers do,
-/// and its macrostep still has no length: the `record_list.close` its handler
-/// of `error.execution` queues stages a change, whose clock and room fail by
-/// design and raise `error.execution` again. The handler and the close are
-/// both written in `open`, the list's one state, which no microstep leaves, so
-/// the chain the bound follows from state to state returns to the handler
-/// whatever `spoiled` holds, though a run of it ends after one turn. Turns red
-/// when the cycle goes. A length is not what follows: an unwind alone can queue
-/// an announce for each of its 1024 entries and 512 undo records, past the
-/// 65535 events a queue counts.
+/// The shared list refuses a change in `refused`, the state its handler of a failure
+/// and its close enter and no microstep of the macrostep leaves, so the chain the bound
+/// follows from state to state ends there: no internal event leads back to itself,
+/// where the handler and the close both written in one state returned to each other.
+/// Its macrostep has no length all the same: a telling of the registers a change moved
+/// can send the parent one message for each of the 512 values of each of 64 registers,
+/// each a send that can fail onto the internal queue, past the 65535 events a queue
+/// counts. Turns red when the cycle comes back, and when the list's queue is bounded:
+/// hold it to a budget beside the peers then.
 #[test]
-fn the_shared_lists_close_keeps_the_cycle_its_handler_of_an_error_starts() {
+fn the_shared_lists_refusal_leads_back_to_nothing_and_its_queue_is_past_a_queues_count() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stdlib/shared/record_list.scxml");
     let cost = cost_at(&path);
     let why = match &cost.length {
@@ -163,13 +162,12 @@ fn the_shared_lists_close_keeps_the_cycle_its_handler_of_an_error_starts() {
         Err(why) => why,
     };
     assert!(
-        why.contains("leads back to it"),
-        "record_list: a macrostep has no length for another reason than the cycle: {why}"
+        !why.contains("leads back to it"),
+        "record_list: a chain of internal events still returns to itself: {why}"
     );
     assert!(
-        why.contains("`error.execution`") || why.contains("`record_list.close`"),
-        "record_list: the cycle runs through another event than the handler's and the \
-         close's: {why}"
+        why.contains("more than a queue counts (65535)"),
+        "record_list: a macrostep has no length for another reason than its queue: {why}"
     );
     assert!(
         cost.term().is_none(),
