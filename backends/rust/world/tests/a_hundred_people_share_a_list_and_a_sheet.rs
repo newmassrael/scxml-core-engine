@@ -12,6 +12,17 @@
 // sheet's is a hundred people on one hub, which passes every write on to all the others by a
 // topic (tests/common/crowd.rs).
 //
+// What makes the list's crowd end in time is the stable cut (`causal_cut`), which each copy
+// works out at every change and every vector it takes in, over the latest vector it knows of
+// each member: at most 64 vectors of 64 entries, 4096, the bound of the cut's parameter, which
+// this crowd comes near once most members have written. The cut indexes that list once
+// (docs/adr/0085, section 3.5), so a call costs at most 14,561,890 ticks at that bound
+// (docs/adr/0169, D2 item 5), within the 2^24 = 16,777,216 a call is given by default. The
+// body before it walked the list again for each entry of each author, about 1.7e10 ticks a
+// call, and this test did not end on it. The crowds are the size they were written at: the
+// list's has been as many as a view holds since it became a causal group, and no more can
+// join one; the sheet's is a hundred.
+//
 // The equalities are the small tests': every copy holds what the first holds, and that is
 // what an oracle says, which reads the changes the network carried and no copy.
 
