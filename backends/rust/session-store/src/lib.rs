@@ -191,6 +191,14 @@ pub use values::{
     ValueRow, ValueStore, ValueWrite, ValuesRefused,
 };
 
+/// A store that keeps the subscriptions of the members of open machines and the changelogs of the
+/// values its sessions publish (ADR 0152, D2 and D3), beside the members and sessions both belong
+/// to: what a pool whose sessions publish values, and the server that answers their subscribers,
+/// are given. Every store of this crate is one.
+pub trait PublishingStore: SubscriptionStore + ValueStore {}
+
+impl<S: SubscriptionStore + ValueStore + ?Sized> PublishingStore for S {}
+
 /// The latest moment a store holds, in milliseconds since the Unix epoch: the largest signed
 /// 64-bit number, since that is what SQLite's integers are, and what the saved state's own
 /// moments are clamped to. A due or an expiry later than this is kept as this; it is some 292

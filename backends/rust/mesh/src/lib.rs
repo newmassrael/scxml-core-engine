@@ -75,6 +75,7 @@ pub mod signal;
 mod testing;
 #[cfg(feature = "tls")]
 pub mod tls;
+pub mod values;
 #[cfg(feature = "wss")]
 pub mod wss;
 #[cfg(feature = "zenoh")]

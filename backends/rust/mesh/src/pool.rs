@@ -212,8 +212,8 @@ use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
 use sce_rust_runtime::Principal;
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure, Held,
-    Journal, JournalStore, LeaseError, MembershipStore, QueueStore, Read, SessionStore, Under,
-    Write, WriteError, LATEST_MOMENT,
+    Journal, JournalStore, LeaseError, MembershipStore, Published, PublishingStore, QueueStore,
+    Read, SessionStore, Under, ValueStore, Write, WriteError, LATEST_MOMENT,
 };
 
 use crate::checkpoint::{self, Checkpoint, EndpointSection, LoadError, Unreleased};
@@ -233,6 +233,7 @@ use crate::outbox::Outboxes;
 use crate::peers::{instance_of, Machine, PeerLink, Sessions};
 use crate::queues::Queues;
 use crate::router::{payload_text, within, RouterError, Standing};
+use crate::values::{self, Planned, PublishedValues, Writing};
 use slot::{Door, Full, KeyLease};
 
 mod follow;
@@ -349,6 +350,10 @@ pub enum PoolConfigError {
     /// The store the pool was given is not the one the pools of the process bound over the store
     /// joined, or did not answer its identity (docs/adr/0182, D1), for `reason`.
     StoreNotJoined { machine: String, reason: String },
+    /// The machine's sessions publish values to subscribers (docs/adr/0152, D1), whose
+    /// changelogs the pool keeps in its store beside its members' subscriptions: it is pooled by
+    /// [`Pool::publishing`].
+    NoValues { machine: String },
 }
 
 /// What went wrong that only the host can act on. None of it reaches a
@@ -755,6 +760,15 @@ impl<M, T, E> Slot<M, T, E> {
     }
 }
 
+/// The stores a pool is built over: the one its sessions are kept in, and the same store as the
+/// one that keeps members and as the one that keeps the changelogs of published values, when it
+/// does.
+type Stores = (
+    Arc<dyn SessionStore>,
+    Option<Arc<dyn MembershipStore>>,
+    Option<Arc<dyn PublishingStore>>,
+);
+
 /// A session in memory.
 struct Live<M, T, E> {
     machine: M,
@@ -802,6 +816,10 @@ struct Live<M, T, E> {
     /// A write of it was refused for an incarnation the store no longer holds: the session is
     /// let go and restored from what the store keeps (docs/adr/0113, D5).
     fenced: bool,
+    /// For each value its sessions publish (docs/adr/0152, D2), the row the last write of it this
+    /// process made kept: absent before its first, when only the store knows what the changelog
+    /// holds ([`values::writing`]).
+    published: BTreeMap<&'static str, Option<Vec<u8>>>,
 }
 
 /// What the pool answers a request with when it cannot serve its session.
@@ -932,6 +950,9 @@ where
     /// The members of the open machines the machine is bound to, kept in the pool's own store
     /// (docs/adr/0113, D4); `None` when it is bound to none.
     members: Option<Arc<dyn MembershipStore>>,
+    /// The changelogs of the values its sessions publish (docs/adr/0152, D2), kept in the pool's
+    /// own store; `None` when they publish none.
+    values: Option<Arc<PublishedValues>>,
     /// The instances the sessions hold (docs/adr/0113, D6).
     known: Mutex<Known>,
     /// Set by [`Pool::stop`] with the table held, and read with it held by
@@ -1014,7 +1035,7 @@ where
             machine,
             config,
             factory,
-            (store, None),
+            (store, None, None),
             transport,
             environment,
             metrics,
@@ -1060,7 +1081,54 @@ where
             machine,
             config,
             factory,
-            (sessions, Some(store)),
+            (sessions, Some(store), None),
+            transport,
+            environment,
+            metrics,
+        )
+    }
+
+    /// [`Self::with_members`] for a machine whose sessions publish values to the instances of
+    /// the open machines it is bound to (docs/adr/0152): each value's changelog is kept in
+    /// `store`, the one the sessions, their members and the members' subscriptions are kept in,
+    /// and written by the write that keeps the checkpoint that made it (D2). The server that
+    /// answers the subscribers reads them from [`Self::values`].
+    pub fn publishing(
+        machine: Machine,
+        config: PoolConfig,
+        factory: F,
+        store: Arc<dyn PublishingStore>,
+        transport: T,
+        environment: E,
+    ) -> Result<Self, PoolConfigError> {
+        Self::observed_publishing(
+            machine,
+            config,
+            factory,
+            store,
+            transport,
+            environment,
+            sce_rust_metrics::none(),
+        )
+    }
+
+    /// [`Self::publishing`], reporting to `metrics` as [`Self::observed`] does.
+    pub fn observed_publishing(
+        machine: Machine,
+        config: PoolConfig,
+        factory: F,
+        store: Arc<dyn PublishingStore>,
+        transport: T,
+        environment: E,
+        metrics: Arc<dyn Metrics>,
+    ) -> Result<Self, PoolConfigError> {
+        let sessions: Arc<dyn SessionStore> = store.clone();
+        let members: Arc<dyn MembershipStore> = store.clone();
+        Self::assemble(
+            machine,
+            config,
+            factory,
+            (sessions, Some(members), Some(store)),
             transport,
             environment,
             metrics,
@@ -1101,7 +1169,7 @@ where
             machine,
             config,
             factory,
-            (sessions, None),
+            (sessions, None, None),
             transport,
             environment,
             metrics,
@@ -1115,22 +1183,31 @@ where
     }
 
     /// The pool of `machine` over `stores`: the store its sessions are kept in, and the same
-    /// store as the one that keeps members, when it does.
+    /// store as the one that keeps members, and as the one that keeps the changelogs of the
+    /// values its sessions publish, when it does.
     fn assemble(
         machine: Machine,
         config: PoolConfig,
         factory: F,
-        stores: (Arc<dyn SessionStore>, Option<Arc<dyn MembershipStore>>),
+        stores: Stores,
         transport: T,
         environment: E,
         metrics: Arc<dyn Metrics>,
     ) -> Result<Self, PoolConfigError> {
-        let (store, members) = stores;
+        let (store, members, published) = stores;
         let Some(sessions) = machine.sessions else {
             return Err(PoolConfigError::NotPooled {
                 machine: machine.name.to_string(),
             });
         };
+        // docs/adr/0152, D2: a value's changelog is written with the checkpoint of its session,
+        // in a store that keeps both; one the pool cannot write would leave its subscribers
+        // owed nothing.
+        if !sessions.subscribable.is_empty() && published.is_none() {
+            return Err(PoolConfigError::NoValues {
+                machine: machine.name.to_string(),
+            });
+        }
         // docs/adr/0114, D2: a store whose handle keeps a named machine's
         // sessions keeps this machine's, or another's would be written.
         if !store.machine().is_empty() && store.machine() != machine.name {
@@ -1177,6 +1254,7 @@ where
             read_mark: AtomicU64::new(0),
             awaiting: Mutex::new(BTreeSet::new()),
             queue_side: None,
+            values: published.map(|store| Arc::new(PublishedValues::new(store))),
         })
     }
 
@@ -1211,6 +1289,13 @@ where
     /// (`HttpsServer::keep_outboxes`).
     pub fn outboxes(&self) -> Option<&Arc<Outboxes>> {
         self.outboxes.as_ref()
+    }
+
+    /// The changelogs of the values the sessions publish (docs/adr/0152, D2), which the server
+    /// that answers their subscribers reads and is woken by (`HttpsServer::keep_values`);
+    /// `None` for a pool that was not built by [`Self::publishing`].
+    pub fn values(&self) -> Option<&Arc<PublishedValues>> {
+        self.values.as_ref()
     }
 
     /// The committer the pool writes its sessions and its clients'
@@ -2527,6 +2612,7 @@ where
                 .unwrap_or_default(),
             under: BTreeSet::new(),
             fenced: false,
+            published: BTreeMap::new(),
         })
     }
 
@@ -2614,6 +2700,82 @@ where
     /// The incarnation a client's outbox numbers in when this pool's write is the one that opens
     /// it (SCE_MESH.md section 22.3): a fresh UUID of the environment, as 32 lowercase
     /// hexadecimal digits.
+    /// What a checkpoint of the session `key` whose machine saved `state` writes of each value
+    /// the sessions publish (docs/adr/0152, D2; [`values::writing`]); the reason the checkpoint
+    /// is not written when the state holds no value of one, or the store did not say whether it
+    /// holds a changelog.
+    fn plan_values(
+        &self,
+        key: &str,
+        session: &Live<F::Machine, T, E>,
+        state: &SavedState,
+    ) -> Result<Vec<Planned>, String> {
+        let Some(published) = &self.values else {
+            return Ok(Vec::new());
+        };
+        self.sessions
+            .subscribable
+            .iter()
+            .map(|value| {
+                let row = values::row_of(state, value)?;
+                let held = || {
+                    published
+                        .store()
+                        .changelog(
+                            key,
+                            Published {
+                                value: value.value,
+                                viewer: "",
+                            },
+                        )
+                        .map(|head| head.is_some())
+                };
+                let writing = values::writing(session.published.get(value.value), held, &row)
+                    .map_err(|failure| {
+                        alloc::format!(
+                            "the store did not say whether it holds the changelog of '{}': \
+                             {failure}",
+                            value.value
+                        )
+                    })?;
+                // docs/adr/0152, D2: a changelog started again has a generation never given
+                // before, so a version of the one it replaces means nothing in it.
+                let generation = if writing == Writing::Start {
+                    lock(&self.environment).envelope_id()
+                } else {
+                    [0; 16]
+                };
+                Ok(Planned {
+                    value: value.value,
+                    row,
+                    writing,
+                    generation,
+                    markers: value.markers(),
+                })
+            })
+            .collect()
+    }
+
+    /// The write that made the session `key`'s version `version` kept `planned`: the rows it
+    /// kept are the ones its next checkpoint is measured against, and the server is told of each
+    /// value it changed (docs/adr/0152, D5).
+    fn published(
+        &self,
+        key: &str,
+        session: &mut Live<F::Machine, T, E>,
+        planned: Vec<Planned>,
+        version: u64,
+    ) {
+        for plan in planned {
+            if plan.writing != Writing::Nothing {
+                if let Some(published) = &self.values {
+                    published.changed(key, plan.value, version);
+                }
+            }
+            session.published.insert(plan.value, plan.row);
+        }
+    }
+
     fn incarnation(&self) -> String {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let drawn = lock(&self.environment).envelope_id();
@@ -3032,6 +3194,12 @@ where
             Ok(state) => state,
             Err(reason) => return not_saved(reason),
         };
+        // docs/adr/0152, D2: what the write does to the changelog of each value the session
+        // publishes, read from the state it keeps.
+        let planned = match self.plan_values(key, session, &state) {
+            Ok(planned) => planned,
+            Err(reason) => return not_saved(reason),
+        };
         let sequence = session.sequence.saturating_add(1);
         let sealed = {
             let mut endpoint = lock(&session.endpoint);
@@ -3086,6 +3254,8 @@ where
             // write that keeps it, so both are durable or neither is.
             let facts = facts_of(&session.facts);
             let under = unders(&session.under);
+            let rows = values::rows_of(&planned);
+            let changelogs = values::writes_of(&planned, &rows);
             // docs/adr/0109, D15: handed to the committer, which writes it with
             // what other sessions handed meanwhile and answers once the
             // transaction that holds it is durable (step 2); step 3 follows.
@@ -3104,7 +3274,7 @@ where
                     now_ms: now,
                     sessions: &[],
                     under: &under,
-                    values: &[],
+                    values: &changelogs,
                     queue: &enqueues,
                 },
             )
@@ -3112,6 +3282,7 @@ where
         match written {
             Ok(written) => {
                 session.version = written.version;
+                self.published(key, session, planned, written.version);
                 session.facts.clear();
                 session.under.clear();
                 if let Some(outboxes) = &self.outboxes {
@@ -3260,6 +3431,13 @@ where
                 Ok(written) if sealed.is_some() => {
                     if written.is_some() {
                         self.appended(&outgoing);
+                    }
+                    // docs/adr/0152, D2: the removal dropped the session's changelogs, so a
+                    // subscriber of one is owed its end.
+                    if let (Some(written), Some(published)) = (&written, &self.values) {
+                        for value in self.sessions.subscribable {
+                            published.changed(key, value.value, written.version);
+                        }
                     }
                     if let (Some(written), Some(outboxes)) = (written, &self.outboxes) {
                         let envelopes: Vec<Vec<u8>> = outbound
@@ -4338,6 +4516,129 @@ mod tests {
         let key = pool.receive("client", bytes).expect("placed in a session");
         pool.run(&key);
         key
+    }
+
+    /// [`ROOMS`] whose sessions publish their `members` to the client (docs/adr/0152, D1), a
+    /// number of 32 bits.
+    const PUBLISHING: Machine = Machine {
+        sessions: Some(Sessions {
+            subscribable: &[crate::peers::Subscribable {
+                value: "members",
+                audience: &["client"],
+                tombstones: 4,
+                tombstone_retention_ms: 60_000,
+                record: r#"{"uint":32}"#,
+            }],
+            ..ROOMS_SESSIONS
+        }),
+        ..ROOMS
+    };
+
+    /// docs/adr/0152, D2: a machine whose sessions publish values is pooled only where their
+    /// changelogs are kept, and refused by name elsewhere. Red if `Pool::new` builds a pool that
+    /// would leave the values unwritten.
+    #[test]
+    fn a_pool_that_cannot_keep_its_values_is_refused() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        let built = Pool::new(
+            PUBLISHING,
+            PoolConfig {
+                owner: "p1".to_string(),
+                lease_ttl_ms: LEASE_TTL_MS,
+                renew_every_ms: 3_000,
+            },
+            Rooms {
+                probe: Arc::clone(&probe),
+            },
+            Arc::new(store),
+            Wire::default(),
+            clock,
+        );
+        match built {
+            Err(PoolConfigError::NoValues { machine }) => assert_eq!(machine, "rooms"),
+            Err(other) => panic!("expected NoValues, got {other:?}"),
+            Ok(_) => panic!("a publishing machine pooled where its values are not kept"),
+        }
+    }
+
+    /// docs/adr/0152, D2 and D5: a pool whose sessions publish a value writes the value's
+    /// changelog with the checkpoint that made it: the first starts it with the value's one row,
+    /// a later one changes the row when the value moved and writes nothing when it did not, and
+    /// each change is told to the server with the version of the write that kept it. Red if a
+    /// checkpoint leaves the changelog unwritten, starts it again, or tells of a value that did
+    /// not move.
+    #[test]
+    fn a_publishing_pool_writes_each_value_with_the_checkpoint_that_made_it() {
+        use sce_rust_session_store::{Cursor, Owed};
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        let pool = Pool::publishing(
+            PUBLISHING,
+            PoolConfig {
+                owner: "p1".to_string(),
+                lease_ttl_ms: LEASE_TTL_MS,
+                renew_every_ms: 3_000,
+            },
+            Rooms {
+                probe: Arc::clone(&probe),
+            },
+            Arc::new(store.clone()),
+            Wire::default(),
+            clock.clone(),
+        )
+        .unwrap_or_else(|error| panic!("a publishing pool: {error:?}"));
+        pool.peer_ready("client");
+        pool.peer_ready("other");
+        let told: Arc<Mutex<Vec<(String, String, u64)>>> = Arc::default();
+        let watched = Arc::clone(&told);
+        pool.values()
+            .expect("the pool keeps its values")
+            .watch(Arc::new(move |key: &str, value: &str, version: u64| {
+                lock(&watched).push((key.to_string(), value.to_string(), version));
+            }));
+        let of = Published {
+            value: "members",
+            viewer: "",
+        };
+        let row = |store: &MemoryStore| match store.owed("r1", of, Cursor::Nothing, 8) {
+            Ok(Some(Owed::Page {
+                rows, last: true, ..
+            })) => {
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                assert_eq!(rows[0].key, crate::values::ONE_ROW);
+                rows[0].bytes.clone()
+            }
+            other => panic!("expected the value's one page, got {other:?}"),
+        };
+
+        deliver(&pool, join("r1", 0));
+        let started = store
+            .changelog("r1", of)
+            .expect("read")
+            .expect("the first checkpoint starts the changelog");
+        assert_eq!(row(&store), [1], "one member");
+        assert_eq!(
+            *lock(&told),
+            [("r1".to_string(), "members".to_string(), started.changed)]
+        );
+
+        deliver(&pool, join("r1", 1));
+        let changed = store.changelog("r1", of).expect("read").expect("held");
+        assert_eq!(changed.generation, started.generation, "not started again");
+        assert!(changed.changed > started.changed);
+        assert_eq!(row(&store), [2], "two members");
+        assert_eq!(lock(&told).len(), 2);
+
+        // A reminder moves the session, not its members: nothing is written of the value.
+        deliver(
+            &pool,
+            from_client("remind", r#"{"room":"r1","after_ms":60000}"#, 2, false),
+        );
+        assert_eq!(
+            store.changelog("r1", of).expect("read").expect("held"),
+            changed
+        );
+        assert_eq!(lock(&told).len(), 2, "{:?}", lock(&told));
+        assert!(pool.take_errors().is_empty());
     }
 
     /// The requests of one key are taken one at a time, however many threads
