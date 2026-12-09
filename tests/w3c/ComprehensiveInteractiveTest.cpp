@@ -48,29 +48,7 @@ int testNumber(const std::string &fixtureId) {
     return std::stoi(fixtureId);
 }
 
-/**
- * @brief Why this build runs no case of a fixture, or nothing
- *
- * The only reason a case of this suite is not run, and it is the build's: a
- * fixture the conformance registry runs under its `http` harness needs the
- * BasicHTTP listener, which a ThreadSanitizer build cannot run
- * (BasicHttpFixtureListener::whyThisBuildServesNone, which the W3C runner
- * asks too).
- *
- * Every scenario compares a replay with the run it replays, and every
- * fixture's run is the same run each time: a delayed send comes due on the
- * scheduler's logical clock (SchedulerMode::MANUAL, which stepForward()
- * advances), not the wall clock, and the event a BasicHTTP post makes is in
- * the queue before the send that posted it returns
- * (BasicHttpFixtureListener). A fixture that cannot be loaded or started is
- * no reason either: loadFixture() fails the case, or passes it when the
- * refusal is the fixture's conformant outcome.
- */
-std::optional<std::string> whyThisBuildRunsNone(const std::string &fixtureId) {
-    if (W3CTestRegistry::needsHttpEndpoint(fixtureId)) {
-        return BasicHttpFixtureListener::whyThisBuildServesNone();
-    }
-    return std::nullopt;
+return std::nullopt;
 }
 
 // CMake-configured resources path (absolute path to project root)
@@ -252,6 +230,14 @@ protected:
      * its BasicHTTP listener (httpListener_) is started, the machine publishes
      * its location, and what it receives is raised on the machine's queue.
      *
+     * No fixture is left out: every scenario compares a replay with the run it
+     * replays, and every fixture's run is the same run each time. A delayed
+     * send comes due on the scheduler's logical clock (SchedulerMode::MANUAL,
+     * which stepForward() advances), not the wall clock, and the event a
+     * BasicHTTP post makes is in the queue before the send that posted it
+     * returns (BasicHttpFixtureListener). That holds under ThreadSanitizer as
+     * well, where the listener runs as it does anywhere else.
+     *
      * A refusal at load is judged rather than assumed to be a fault. Some
      * fixtures exist to be refused (test 301 names a `<script>` whose src cannot
      * be downloaded, and the platform must reject the document); their verdict
@@ -318,10 +304,6 @@ private:
  */
 TEST_P(ComprehensiveInteractiveTest, ForwardBackwardDeterminism) {
     const std::string testId = GetParam();
-
-    if (const auto why = whyThisBuildRunsNone(testId)) {
-        GTEST_SKIP() << "Test " << testId << ": " << *why;
-    }
 
     InteractiveTestRunner runner;
     FixtureLoad load = FixtureLoad::Started;
@@ -451,10 +433,6 @@ TEST_P(ComprehensiveInteractiveTest, ForwardBackwardDeterminism) {
 TEST_P(ComprehensiveInteractiveTest, ResetReplayConsistency) {
     const std::string testId = GetParam();
 
-    if (const auto why = whyThisBuildRunsNone(testId)) {
-        GTEST_SKIP() << "Test " << testId << ": " << *why;
-    }
-
     InteractiveTestRunner runner;
     FixtureLoad load = FixtureLoad::Started;
     ASSERT_TRUE(loadFixture(runner, testId, load));
@@ -532,10 +510,6 @@ TEST_P(ComprehensiveInteractiveTest, ResetReplayConsistency) {
  */
 TEST_P(ComprehensiveInteractiveTest, ComplexNavigationPattern) {
     const std::string testId = GetParam();
-
-    if (const auto why = whyThisBuildRunsNone(testId)) {
-        GTEST_SKIP() << "Test " << testId << ": " << *why;
-    }
 
     InteractiveTestRunner runner;
     FixtureLoad load = FixtureLoad::Started;
@@ -664,10 +638,6 @@ TEST_P(ComprehensiveInteractiveTest, ComplexNavigationPattern) {
 TEST_P(ComprehensiveInteractiveTest, MultipleResetConsistency) {
     const std::string testId = GetParam();
 
-    if (const auto why = whyThisBuildRunsNone(testId)) {
-        GTEST_SKIP() << "Test " << testId << ": " << *why;
-    }
-
     InteractiveTestRunner runner;
     FixtureLoad load = FixtureLoad::Started;
     ASSERT_TRUE(loadFixture(runner, testId, load));
@@ -739,10 +709,6 @@ TEST_P(ComprehensiveInteractiveTest, MultipleResetConsistency) {
  */
 TEST_P(ComprehensiveInteractiveTest, RandomNavigationStress) {
     const std::string testId = GetParam();
-
-    if (const auto why = whyThisBuildRunsNone(testId)) {
-        GTEST_SKIP() << "Test " << testId << ": " << *why;
-    }
 
     InteractiveTestRunner runner;
     FixtureLoad load = FixtureLoad::Started;

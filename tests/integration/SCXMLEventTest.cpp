@@ -251,11 +251,6 @@ TEST_F(SCXMLEventTest, SendActionValidationMissingEvent) {
  * @brief Test SendAction with external target (HTTP support available)
  */
 TEST_F(SCXMLEventTest, SendActionExternalTargetNotSupported) {
-    // Skip HTTP tests under ThreadSanitizer (cpp-httplib thread creation incompatible with TSAN)
-    if (Utils::isThreadSanitizerBuild()) {
-        GTEST_SKIP() << "Skipping HTTP test under ThreadSanitizer";
-    }
-
     // Create send action with external target
     auto sendAction = std::make_shared<SendAction>("external.event", "send5");
     sendAction->setTarget("http://example.com/webhook");

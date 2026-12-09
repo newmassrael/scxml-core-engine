@@ -9332,9 +9332,8 @@ if(SCE_TEST_FAMILY_W3C)
 # a kernel-assigned port and points SCE_W3C_HTTP_PORT at it, so it collides
 # with nothing else on the host. The fixture it runs is the first the registry
 # runs under its `http` harness (W3C_HTTP_TEST_IDS), in the program of its
-# test number. Not under ThreadSanitizer, where the HTTP tests are skipped on
-# both engines (W3CTestRunner::tsanSkipReport).
-if(Python3_FOUND AND NOT EMSCRIPTEN AND NOT ENABLE_TSAN AND W3C_HTTP_TEST_IDS)
+# test number.
+if(Python3_FOUND AND NOT EMSCRIPTEN AND W3C_HTTP_TEST_IDS)
     list(GET W3C_HTTP_TEST_IDS 0 _W3C_UNBINDABLE_LISTENER_FIXTURE)
     string(REGEX MATCH "^[0-9]+" _W3C_UNBINDABLE_LISTENER_NUMBER "${_W3C_UNBINDABLE_LISTENER_FIXTURE}")
     add_test(NAME W3CUnbindableListenerReportsErrors
