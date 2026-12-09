@@ -605,7 +605,8 @@ reductions REDUCE_ALL, REDUCE_ANY, REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, CAST b
 the integer types and `bool_t`, TABLE, REVERSE and TRANSPOSE (its `perms` written as a list,
 `perms="[1, 0]"`), SLICE, PAD, TILE, CONCAT (its `input1` written as a list of names,
 `input1="[x, y]"`), CONST_SHAPE, GATHER and SCATTER (their optional `row_count` 1 where it is
-left out)
+left out), AVG_POOL2D and MAX_POOL2D (their `kernel`, `stride` and `pad` written as lists,
+`kernel="[3, 3]"`)
 (`tensor-graph/operator-not-admitted`, with the admitted set as the fix's candidates). The extensions a graph needs, EXT-INT16, EXT-INT4 and
 EXT-DOUBLEROUND, are read from the types and the rounding modes its operators use; a type, an
 operator or a mode of an experimental extension is `tensor-graph/extension-not-admitted`. A

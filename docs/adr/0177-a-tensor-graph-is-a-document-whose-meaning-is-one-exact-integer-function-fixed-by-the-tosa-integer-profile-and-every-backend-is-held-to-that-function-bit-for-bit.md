@@ -15,7 +15,8 @@
   harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6); since, the six other lanes and the rows of
   ADR 0169's manifest ("Order of work", step 6, "Built since").
 - Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions, CAST, TABLE, REVERSE, TRANSPOSE,
-  SLICE, PAD, TILE and CONCAT, with CONST_SHAPE, GATHER and SCATTER ("Order of work", step 7).
+  SLICE, PAD, TILE and CONCAT, with CONST_SHAPE, GATHER, SCATTER, AVG_POOL2D and MAX_POOL2D ("Order of work",
+  step 7).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -534,6 +535,19 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        `values_in`, or of the one row of its batch whose index writes the element's row, which the check showed is
        at most one.
      - The numerical harness holds every lane to `tensor_graph_gather` (`tests/forge/resources/tensor_graph_gather.scxml`).
+   - Built 2026-12-09: AVG_POOL2D and MAX_POOL2D, the first operators that fold a window of their input.
+     - `kernel`, `stride` and `pad` are lists of `i32_t` attributes, read as TRANSPOSE's `perms` is; `acc_type` is
+       not an argument a graph writes, the accumulator of PRO-INT being `i32_t`.
+     - A window that reaches into the padding holds only the elements of the input it covers, at least one since no
+       padding reaches a kernel; AVG_POOL2D divides each window's sum by that number with `reciprocal_scale` and
+       `apply_scale_32`, so windows of one output may divide by different numbers.
+     - AVG_POOL2D's sum is a `REQUIRE` of `i32_t`; the interval analysis bounds it by the window's elements and
+       refuses a window whose sum may leave the type (`tensor-graph/unpredictable-reachable`). MAX_POOL2D states no
+       `REQUIRE`.
+     - The lowering's step is `Compute::Pool`: the window's rows and columns of the padded input, each kept where
+       it is of the input, and the fold, the greatest or the sum scaled by the multiplier, rounding term and shift
+       `reciprocal_scale` gives each window's number, picked by the window's place where they differ.
+     - The numerical harness holds every lane to `tensor_graph_pool` (`tests/forge/resources/tensor_graph_pool.scxml`).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
 
