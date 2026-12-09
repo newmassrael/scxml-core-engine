@@ -2865,7 +2865,6 @@ target_link_libraries(model_tests
 # ============================================================================
 add_executable(concurrency_tests
     concurrency/DeadlockReproductionTest.cpp
-    concurrency/EventQueueManagerThreadSafetyTest.cpp
     concurrency/StdThreadDispatcherTest.cpp
     concurrency/AsyncStateMachineTest.cpp
     mocks/MockEventRaiser.cpp
@@ -2986,6 +2985,38 @@ add_dependencies(txml_converter_tests sce_runtime)
 
 
 endif() # SCE_TEST_FAMILY_ENGINE
+
+# ============================================================================
+# The event queue built thread-safe (test family `thread_safe`)
+# ============================================================================
+# EventQueueManager (sce/include/core/EventQueueManager.h) takes its lock only
+# where SCE_THREAD_SAFE is defined, and a tree configured with
+# -DSCE_THREAD_SAFE=ON makes that definition PUBLIC on sce_base. The cases race
+# the queue from many threads, so they mean something only in such a tree: the
+# program is declared there alone, takes the definition from sce_base as any
+# program of that configuration does, and its source refuses to compile without
+# it. Every other tree configures the option OFF; `scripts/gate cpp-thread-safe`
+# configures it ON, under ThreadSanitizer, and runs this program.
+if(SCE_THREAD_SAFE AND SCE_TEST_FAMILY_THREAD_SAFE)
+    add_executable(event_queue_thread_safety_tests
+        concurrency/EventQueueManagerThreadSafetyTest.cpp
+    )
+
+    target_link_libraries(event_queue_thread_safety_tests
+        PRIVATE
+            sce_base
+            GTest::gtest_main
+            Threads::Threads
+    )
+
+    apply_sce_test_policies(event_queue_thread_safety_tests)
+
+    add_test(NAME EventQueueManagerThreadSafetyTests COMMAND event_queue_thread_safety_tests)
+    # Twenty threads raising and popping a thousand events each, under the
+    # ThreadSanitizer the gate builds the tree with, which runs a program
+    # several times slower.
+    set_tests_properties(EventQueueManagerThreadSafetyTests PROPERTIES TIMEOUT 300)
+endif()
 
 # ============================================================================
 # 9. W3C SCXML Compliance Tests - Native and WASM
