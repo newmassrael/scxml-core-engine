@@ -53,6 +53,7 @@ fn resource_dir() -> PathBuf {
 /// The graph of every operator the numerical harness holds to its oracle.
 const MLP: &str = "tensor_graph_mlp";
 const ELEMENTWISE: &str = "tensor_graph_elementwise";
+const REDUCE_CAST: &str = "tensor_graph_reduce_cast";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -378,6 +379,12 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
                     "EQUAL",
                     "GREATER",
                     "GREATER_EQUAL",
+                    "REDUCE_ALL",
+                    "REDUCE_ANY",
+                    "REDUCE_MAX",
+                    "REDUCE_MIN",
+                    "REDUCE_SUM",
+                    "CAST",
                 ]
             );
         }
@@ -1558,6 +1565,112 @@ fn every_lane_spells_each_elementwise_operator() {
     }
 }
 
+/// Every lane spells each reduction as a loop along the reduced axis that
+/// folds from the value its type starts at, and each conversion of CAST: a
+/// truncation as the low bits of the narrower type, a zero extension as the
+/// input's bits, a `bool_t` read as whether it is not 0 and written as 1 or 0.
+#[test]
+fn every_lane_spells_each_reduction_and_cast() {
+    let path = resource_dir().join(format!("{REDUCE_CAST}.scxml"));
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    let unit = |language: Language| -> String {
+        let output = sce_build::compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers the graph: {e}"));
+        output
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit")
+    };
+    let spelled: [(Language, &[&str]); 7] = [
+        (
+            Language::Rust,
+            &[
+                ".fold(-128, i64::max);",
+                ".fold(127, i64::min);",
+                "            .sum();\n",
+                "(0..3).all(|sce_i| ",
+                "(0..2).any(|sce_i| ",
+                "let sce_r: i64 = (((sce_a) & 255) ^ 128) - 128;",
+                "let sce_r: i64 = (((sce_a) & 65535) ^ 32768) - 32768;",
+                "let sce_r: i64 = sce_a & 255;",
+                "let sce_r: i64 = if sce_a { 1 } else { 0 };",
+                "        sce_a != 0\n",
+            ],
+        ),
+        (
+            Language::C11,
+            &[
+                "int64_t sce_acc = -128;",
+                "bool sce_acc = true;",
+                "sce_acc = sce_acc && sce_value;",
+                "sce_acc += sce_value;",
+                "if (sce_value < sce_acc) {",
+                "(sce_a & 255);",
+                "(sce_a ? 1 : 0);",
+                "(sce_a != 0);",
+            ],
+        ),
+        (
+            Language::Cpp,
+            &[
+                "std::int64_t sce_acc = 127;",
+                "bool sce_acc = false;",
+                "sce_acc = sce_acc || sce_value;",
+                "static_cast<std::int64_t>(",
+                "(sce_a ? 1 : 0);",
+            ],
+        ),
+        (
+            Language::Go,
+            &[
+                "\t\tsce_acc := int64(-128)\n",
+                "\t\t\tsce_acc += sce_value\n",
+                "\t\t\tsce_acc = sce_acc && sce_value\n",
+                "\t\tsce_r := sce_a & 255\n",
+                "\t\tsce_r := sce_a != 0\n",
+            ],
+        ),
+        (
+            Language::Kotlin,
+            &[
+                "var sce_acc = -128L",
+                "sce_acc = sce_acc || sce_value",
+                "(if (sce_a) 1L else 0L)",
+                "(sce_a and 255L)",
+            ],
+        ),
+        (
+            Language::Python,
+            &[
+                "sce_acc = True\n",
+                "sce_acc = sce_acc and sce_value",
+                "1 if sce_a else 0",
+                "sce_a & 255",
+            ],
+        ),
+        (
+            Language::Swift,
+            &[
+                "var sce_acc: Int64 = -128",
+                "var sce_acc = false",
+                "let sce_r: Int64 = sce_a ? 1 : 0",
+                "let sce_r: Int64 = sce_a & 255",
+            ],
+        ),
+    ];
+    for (language, lines) in spelled {
+        let unit = unit(language);
+        for line in lines {
+            assert!(unit.contains(line), "{language:?} spells {line:?}:\n{unit}");
+        }
+    }
+}
+
 /// The oracle of the numerical harness (`tensor_graphs` of
 /// tests/forge/conformance/numerical_reference.json), which every lane that
 /// lowers a tensor graph is held to bit for bit, is the reference evaluator's
@@ -1573,7 +1686,7 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
     // Each graph of the oracle and the least numbers of its cases that
     // compute outputs and that fail, a floor so an oracle that lost its
     // cases does not pass on none.
-    let floors = [(MLP, 20, 3), (ELEMENTWISE, 12, 4)];
+    let floors = [(MLP, 20, 3), (ELEMENTWISE, 12, 4), (REDUCE_CAST, 5, 2)];
     let mut graphs: Vec<&str> = oracle["tensor_graphs"]
         .as_object()
         .expect("the oracle states its graphs")

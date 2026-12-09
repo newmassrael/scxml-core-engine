@@ -39,8 +39,8 @@ pub enum Admission<T> {
 
 /// The operators the accepted set holds (docs/adr/0177, D4), in the order a
 /// refusal names them: the first set, then the elementwise operators in the
-/// order the specification states them.
-pub const ADMITTED_OPERATORS: [Operator; 31] = [
+/// order the specification states them, then the reductions and CAST.
+pub const ADMITTED_OPERATORS: [Operator; 37] = [
     Operator::Const,
     Operator::Identity,
     Operator::Reshape,
@@ -72,6 +72,12 @@ pub const ADMITTED_OPERATORS: [Operator; 31] = [
     Operator::Equal,
     Operator::Greater,
     Operator::GreaterEqual,
+    Operator::ReduceAll,
+    Operator::ReduceAny,
+    Operator::ReduceMax,
+    Operator::ReduceMin,
+    Operator::ReduceSum,
+    Operator::Cast,
 ];
 
 /// The data types of PRO-INT and its Complete extensions, in the order a
@@ -154,7 +160,7 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 25] = [
 
 /// Every other operator the specification defines, which the accepted set
 /// grows to hold one at a time (docs/adr/0177, D4).
-const OTHER_OPERATORS: [&str; 38] = [
+const OTHER_OPERATORS: [&str; 32] = [
     "AVG_POOL2D",
     "CONV2D",
     "CONV3D",
@@ -176,12 +182,7 @@ const OTHER_OPERATORS: [&str; 38] = [
     "RECIPROCAL",
     "RSQRT",
     "SIN",
-    "REDUCE_ALL",
-    "REDUCE_ANY",
-    "REDUCE_MAX",
-    "REDUCE_MIN",
     "REDUCE_PRODUCT",
-    "REDUCE_SUM",
     "CONCAT",
     "PAD",
     "REVERSE",
@@ -191,7 +192,6 @@ const OTHER_OPERATORS: [&str; 38] = [
     "GATHER",
     "SCATTER",
     "RESIZE",
-    "CAST",
     "CUSTOM",
 ];
 
@@ -272,9 +272,10 @@ pub fn extension(name: &str) -> Admission<&'static str> {
 /// first argument of role [`Role::Input`]), CONST's the type of its output:
 /// the type its Supported Data Types table names the mode by, `out_t`,
 /// `A_t`, `in_t` or `in_out_t`, except SELECT's, whose `bool_t` selector
-/// names none. CONST, IDENTITY, RESHAPE, RESCALE and every elementwise
-/// operator but ADD hold their 16-bit modes in PRO-INT; every other mode of a
-/// type an extension introduces requires the extension the type deduces.
+/// names none. CONST, IDENTITY, RESHAPE, RESCALE, every elementwise
+/// operator but ADD, the reductions and CAST hold their 16-bit modes in
+/// PRO-INT; every other mode of a type an extension introduces requires the
+/// extension the type deduces.
 /// Whether the operator's table holds the mode at all is its check's to say.
 pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'static str> {
     match mode {
@@ -310,7 +311,13 @@ pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'stat
             | Operator::Select
             | Operator::Equal
             | Operator::Greater
-            | Operator::GreaterEqual => None,
+            | Operator::GreaterEqual
+            | Operator::ReduceAll
+            | Operator::ReduceAny
+            | Operator::ReduceMax
+            | Operator::ReduceMin
+            | Operator::ReduceSum
+            | Operator::Cast => None,
         },
         DType::Bool | DType::I8 | DType::I32 => None,
     }
@@ -429,14 +436,18 @@ const RESCALE_ARGUMENTS: [Argument; 10] = [
     attribute("input_unsigned", AttributeType::Bool),
     attribute("output_unsigned", AttributeType::Bool),
 ];
-const ARGMAX_ARGUMENTS: [Argument; 2] = [input("input"), attribute("axis", AttributeType::I32)];
+const AXIS_ARGUMENTS: [Argument; 2] = [input("input"), attribute("axis", AttributeType::I32)];
+const CAST_ARGUMENTS: [Argument; 2] = [
+    input("input"),
+    attribute("input_unsigned", AttributeType::Bool),
+];
 
 impl Operator {
     /// The operator's arguments other than its output, in the order its
     /// argument table states them. CONST's `values` is its attribute; RESHAPE's
     /// `shape`, a `shape_t` compile time constant, is its output's shape; the
-    /// `nan_mode` of CLAMP, ARGMAX, MAXIMUM and MINIMUM, which no integer type
-    /// reads, is not one.
+    /// `nan_mode` of CLAMP, ARGMAX, MAXIMUM, MINIMUM, REDUCE_MAX and
+    /// REDUCE_MIN, which no integer type reads, is not one.
     pub const fn arguments(self) -> &'static [Argument] {
         match self {
             Operator::Const => &CONST_ARGUMENTS,
@@ -469,7 +480,13 @@ impl Operator {
             Operator::Clamp => &CLAMP_ARGUMENTS,
             Operator::Matmul => &MATMUL_ARGUMENTS,
             Operator::Rescale => &RESCALE_ARGUMENTS,
-            Operator::Argmax => &ARGMAX_ARGUMENTS,
+            Operator::Argmax
+            | Operator::ReduceAll
+            | Operator::ReduceAny
+            | Operator::ReduceMax
+            | Operator::ReduceMin
+            | Operator::ReduceSum => &AXIS_ARGUMENTS,
+            Operator::Cast => &CAST_ARGUMENTS,
         }
     }
 }

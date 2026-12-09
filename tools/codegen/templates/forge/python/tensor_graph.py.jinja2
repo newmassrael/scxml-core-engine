@@ -65,6 +65,7 @@
 {%- elif n == "logical-not" %}not sce_a
 {%- elif n == "negate" %}{{ clip("sce_value", o.least, o.most) }}
 {%- elif n == "select" %}sce_b if sce_a else sce_c
+{%- elif n == "cast" %}{% if o.conversion.name == "to-bool" %}sce_a != 0{% elif o.conversion.name == "from-bool" %}1 if sce_a else 0{% elif o.conversion.name == "wrap" %}{{ wrap(held, "sce_a") }}{% elif o.conversion.name == "zero-extend" %}sce_a & {{ o.conversion.mask }}{% else %}sce_a{% endif %}
 {%- endif %}{% endmacro %}
 {% if unit.params %}
 from collections.abc import Sequence
@@ -166,6 +167,23 @@ def {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: Sequence[{{ pyt
                 sce_at = sce_i
                 sce_most = sce_value
         {{ s.ident }}[sce_o] = sce_at
+{% elif c.kind == "reduce" %}
+{# A reduction: the elements along the reduced axis, at `sce_i`, folded
+   from the value the accumulator starts at. #}
+        sce_acc = {{ lit(s.held, c.initial) }}
+        for sce_i in range({{ c.length }}):
+            sce_value = {{ at(c.input) }}
+{% if c.fold == "all" %}
+            sce_acc = sce_acc and sce_value
+{% elif c.fold == "any" %}
+            sce_acc = sce_acc or sce_value
+{% elif c.fold == "sum" %}
+            sce_acc += sce_value
+{% else %}
+            if sce_value {{ ">" if c.fold == "max" else "<" }} sce_acc:
+                sce_acc = sce_value
+{% endif %}
+        {{ s.ident }}[sce_o] = sce_acc
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         sce_value = {% if r.mask is not none %}({{ at(r.input) }} & {{ r.mask }}){% else %}{{ at(r.input) }}{% endif %}{{ minus(r.input_zp) }}

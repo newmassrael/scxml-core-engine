@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sce_tensor_graph_reference::admission::Role;
 use sce_tensor_graph_reference::bounds::Interval;
-use sce_tensor_graph_reference::{tensor_size, DType, Operator, RoundingMode, Tensor};
+use sce_tensor_graph_reference::{tensor_size, DType, Operator, Reduction, RoundingMode, Tensor};
 use serde::Serialize;
 
 use super::{
@@ -460,8 +460,9 @@ pub(crate) struct Source {
 /// One term of an offset: `variable` divided by `divisor`, taken modulo
 /// `modulus` where there is one, times `step`. The variable is `o`, the
 /// offset of the element computed, or the variable of an operator's loop
-/// (`c` along MATMUL's inner dimension, `i` along ARGMAX's axis); each is at
-/// least 0, so its division and its modulus are the same in every language.
+/// (`c` along MATMUL's inner dimension, `i` along the axis of ARGMAX or of
+/// a reduction); each is at least 0, so its division and its modulus are the
+/// same in every language.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Part {
     pub variable: &'static str,
@@ -622,6 +623,80 @@ pub(crate) enum Compute {
         rescale: Box<Rescale>,
         reads_offset: bool,
     },
+    /// A reduction (REDUCE_ALL, REDUCE_ANY, REDUCE_MAX, REDUCE_MIN,
+    /// REDUCE_SUM): the `length` elements of `input` along the reduced
+    /// axis, at `i`, folded as `fold` says from `initial`, which is 1 or 0
+    /// for a `bool_t` one. No partial sum leaves `i32_t`, which the check
+    /// proved.
+    Reduce {
+        fold: Fold,
+        input: Read,
+        length: usize,
+        initial: i64,
+        reads_offset: bool,
+    },
+}
+
+/// How a reduction folds an element into its accumulator: AND, OR, the
+/// greater, the lesser, the sum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Fold {
+    All,
+    Any,
+    Max,
+    Min,
+    Sum,
+}
+
+impl Fold {
+    /// The fold of `reduction`.
+    fn of(reduction: Reduction) -> Fold {
+        match reduction {
+            Reduction::All => Fold::All,
+            Reduction::Any => Fold::Any,
+            Reduction::Max => Fold::Max,
+            Reduction::Min => Fold::Min,
+            Reduction::Sum => Fold::Sum,
+        }
+    }
+}
+
+/// How CAST converts an element between the types of PRO-INT, decided once
+/// from its pair of types and `input_unsigned`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "name", rename_all = "kebab-case")]
+pub(crate) enum Conversion {
+    /// An integer to `bool_t`: whether it is not 0.
+    ToBool,
+    /// A `bool_t` to an integer: 1 or 0.
+    FromBool,
+    /// An integer to a wider one, sign extended: the value itself.
+    Keep,
+    /// An integer to a narrower one: its low bits as the output's type.
+    Wrap,
+    /// An integer read unsigned, to a wider one: its bits, `mask` the
+    /// input's every bit.
+    ZeroExtend { mask: i64 },
+}
+
+impl Conversion {
+    /// The conversion of CAST from `in_t` to `out_t`, which differ.
+    fn of(in_t: DType, out_t: DType, input_unsigned: bool) -> Conversion {
+        if out_t == DType::Bool {
+            Conversion::ToBool
+        } else if in_t == DType::Bool {
+            Conversion::FromBool
+        } else if out_t.width() <= in_t.width() {
+            Conversion::Wrap
+        } else if input_unsigned {
+            Conversion::ZeroExtend {
+                mask: in_t.maximum_u(),
+            }
+        } else {
+            Conversion::Keep
+        }
+    }
 }
 
 /// What an elementwise step computes of its arguments' elements, as its
@@ -692,6 +767,10 @@ pub(crate) enum Operation {
     },
     /// `second` where the `bool` `first` holds, `third` otherwise.
     Select,
+    /// `first` converted as CAST converts it.
+    Cast {
+        conversion: Conversion,
+    },
 }
 
 /// MUL's shift of an `i32_t` product: `((product >> pre) + round) >>
@@ -1039,8 +1118,78 @@ fn lower<'m>(
                 BTreeSet::from([read]),
             ))
         }
+        Operator::Cast => {
+            let (read, input) = named("input");
+            let at = same(shape, size);
+            let conversion = Conversion::of(
+                input.dtype,
+                dtype_of(&op.dtype),
+                boolean(op, "input_unsigned"),
+            );
+            Ok((
+                Compute::Elementwise {
+                    operation: Operation::Cast { conversion },
+                    arguments: vec![input.read(&at)],
+                    reads_offset: at.reads_offset,
+                },
+                BTreeSet::from([read]),
+            ))
+        }
+        Operator::ReduceAll
+        | Operator::ReduceAny
+        | Operator::ReduceMax
+        | Operator::ReduceMin
+        | Operator::ReduceSum => reduce(op, operator, named("input"), size),
         elementwise => lower_elementwise(op, elementwise, values, constants, size),
     }
+}
+
+/// A reduction: each element the fold of the elements of the input along
+/// its axis, the input read at the element's index with the axis at `i`; the
+/// value the accumulator starts at where the axis has no element.
+fn reduce<'m>(
+    op: &'m TensorOp,
+    operator: Operator,
+    (read, input): (&'m str, &Value<'m>),
+    size: usize,
+) -> Result<Lowered<'m>, String> {
+    let reduction =
+        Reduction::of(operator).ok_or_else(|| format!("{} is no reduction", operator.name()))?;
+    let along = usize::try_from(axis(op))
+        .ok()
+        .filter(|&along| along < input.shape.len())
+        .ok_or_else(|| format!("{}'s axis is no dimension of its input", operator.name()))?;
+    let initial = reduction.initial(input.dtype);
+    let length = input.shape[along];
+    if length == 0 {
+        return Ok((Compute::Fill { value: initial }, BTreeSet::new()));
+    }
+    let shape = op.shape.as_slice();
+    let input_strides = strides(input.shape);
+    let at = offset(
+        size,
+        shape
+            .iter()
+            .zip(strides(shape))
+            .zip(&input_strides)
+            .map(|((&extent, stride), &step)| Dimension {
+                stride,
+                extent,
+                step,
+            })
+            .collect(),
+        &[("i", input_strides[along])],
+    );
+    Ok((
+        Compute::Reduce {
+            fold: Fold::of(reduction),
+            input: input.read(&at),
+            length,
+            initial,
+            reads_offset: at.reads_offset,
+        },
+        BTreeSet::from([read]),
+    ))
 }
 
 /// An elementwise operator: each element what its operation computes of the
@@ -1506,10 +1655,17 @@ mod tests {
     /// built.
     fn graph(name: &str) -> (TensorGraphModel, Constants) {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let text = std::fs::read_to_string(dir.join(format!("{name}.scxml"))).expect("reads");
+        graph_of(name, &text)
+    }
+
+    /// The graph `name` the document `text` writes, and the constants its
+    /// check built.
+    fn graph_of(name: &str, text: &str) -> (TensorGraphModel, Constants) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
         let label = format!("{name}.scxml");
-        let text = std::fs::read_to_string(dir.join(&label)).expect("reads");
         let parsed = crate::forge::parser::parse_forge_with_imports(
-            &text,
+            text,
             crate::DocumentLabel {
                 identifier: name,
                 diagnostic_label: &label,
@@ -1562,7 +1718,11 @@ mod tests {
     /// and only the names differ.
     #[test]
     fn every_lane_prints_one_lowering() {
-        for (model, constants) in [mlp(), graph("tensor_graph_elementwise")] {
+        for (model, constants) in [
+            mlp(),
+            graph("tensor_graph_elementwise"),
+            graph("tensor_graph_reduce_cast"),
+        ] {
             let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
             for &language in Language::ALL {
                 let unit = Unit::lower(&model, &constants, language)
@@ -1673,6 +1833,96 @@ mod tests {
         assert_eq!(json["operation"]["name"], "bitwise-and");
         // The mask of one element is read at offset 0 for every element.
         assert_eq!(json["arguments"][1]["offset"], serde_json::json!([]));
+    }
+
+    /// A reduction reads its input at the element's index with the reduced
+    /// axis at `i` and folds from the value its type starts at, the value
+    /// itself where the axis has no element; CAST decides its conversion once
+    /// from its pair of types and `input_unsigned`, as an elementwise step of
+    /// one argument.
+    #[test]
+    fn a_reduction_and_a_cast_decide_their_fold_and_conversion_once() {
+        let (model, constants) = graph("tensor_graph_reduce_cast");
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let compute = |name: &str| {
+            let step = unit
+                .steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("a step {name}"));
+            serde_json::to_value(&step.compute).expect("serializes")
+        };
+        let part = |variable: &str, step: usize| serde_json::json!({ "variable": variable, "divisor": 1, "modulus": null, "step": step });
+        let most = compute("most");
+        assert_eq!(most["kind"], "reduce");
+        assert_eq!(most["fold"], "max");
+        assert_eq!(most["length"], 3);
+        assert_eq!(most["initial"], -128);
+        assert_eq!(
+            most["input"]["offset"],
+            serde_json::json!([part("o", 3), part("i", 1)])
+        );
+        let least = compute("least");
+        assert_eq!(least["fold"], "min");
+        assert_eq!(least["length"], 2);
+        assert_eq!(least["initial"], 127);
+        assert_eq!(
+            least["input"]["offset"],
+            serde_json::json!([part("o", 1), part("i", 3)])
+        );
+        assert_eq!(compute("total")["fold"], "sum");
+        assert_eq!(compute("total")["initial"], 0);
+        assert_eq!(compute("all_p")["fold"], "all");
+        assert_eq!(compute("all_p")["initial"], 1);
+        assert_eq!(compute("any_p")["fold"], "any");
+        assert_eq!(compute("any_p")["initial"], 0);
+
+        let conversion = |name: &str| {
+            let computed = compute(name);
+            assert_eq!(computed["kind"], "elementwise", "{name}");
+            assert_eq!(computed["operation"]["name"], "cast", "{name}");
+            computed["operation"]["conversion"].clone()
+        };
+        assert_eq!(conversion("narrow"), serde_json::json!({ "name": "wrap" }));
+        assert_eq!(
+            conversion("narrow16"),
+            serde_json::json!({ "name": "wrap" })
+        );
+        assert_eq!(
+            conversion("flags"),
+            serde_json::json!({ "name": "to-bool" })
+        );
+        assert_eq!(conversion("widened"), serde_json::json!({ "name": "keep" }));
+        assert_eq!(
+            conversion("zero_extended"),
+            serde_json::json!({ "name": "zero-extend", "mask": 255 })
+        );
+        assert_eq!(
+            conversion("counted"),
+            serde_json::json!({ "name": "from-bool" })
+        );
+
+        let (model, constants) = graph_of(
+            "probe",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="probe" sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="e" sce:direction="in" sce:type="tensor" sce:dtype="i16_t" sce:shape="[2, 0]"/>
+    <data id="top" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[2, 1]"/>
+  </datamodel>
+  <sce:op operator="REDUCE_MAX" output="top" dtype="i16_t" shape="[2, 1]" input="e" axis="1"/>
+</scxml>"#,
+        );
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let step = unit
+            .steps
+            .iter()
+            .find(|step| step.name == "top")
+            .expect("a step top");
+        let json = serde_json::to_value(&step.compute).expect("serializes");
+        assert_eq!(json, serde_json::json!({ "kind": "fill", "value": -32768 }));
     }
 
     /// The lowering of the harness's graph decides each rule of the integer

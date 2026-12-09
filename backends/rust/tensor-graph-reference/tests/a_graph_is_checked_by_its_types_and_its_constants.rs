@@ -365,6 +365,15 @@ fn a_mode_of_a_type_an_extension_introduces_requires_the_extension() {
         admission::extension_of_mode(Operator::Add, DType::I16),
         Some("EXT-INT16")
     );
+    // So are those of the reductions and of CAST.
+    assert_eq!(
+        admission::extension_of_mode(Operator::ReduceMax, DType::I16),
+        None
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Cast, DType::I16),
+        None
+    );
     assert_eq!(
         admission::extension_of_mode(Operator::Const, DType::I16),
         None
@@ -407,6 +416,15 @@ fn an_attribute_is_of_the_type_its_argument_table_states() {
     assert_eq!(
         of(Operator::Argmax, "axis"),
         Some(Role::Attribute(AttributeType::I32))
+    );
+    assert_eq!(
+        of(Operator::ReduceSum, "axis"),
+        Some(Role::Attribute(AttributeType::I32))
+    );
+    assert_eq!(of(Operator::ReduceAll, "input"), Some(Role::Input));
+    assert_eq!(
+        of(Operator::Cast, "input_unsigned"),
+        Some(Role::Attribute(AttributeType::Bool))
     );
     assert_eq!(
         of(Operator::Rescale, "rounding_mode"),

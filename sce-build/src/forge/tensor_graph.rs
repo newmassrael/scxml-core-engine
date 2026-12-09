@@ -32,9 +32,9 @@ use sce_tensor_graph_reference as reference;
 use sce_tensor_graph_reference::admission::{self, Admission, Role};
 use sce_tensor_graph_reference::bounds::{self, Bounds, Interval};
 use sce_tensor_graph_reference::{
-    check_argmax, check_clamp, check_constant, check_elementwise, check_identity, check_matmul,
-    check_rescale, check_reshape, tensor_size, DType, Elementwise, Invalid, Operator, Rescale,
-    RoundingMode, Tensor, TensorType,
+    check_argmax, check_cast, check_clamp, check_constant, check_elementwise, check_identity,
+    check_matmul, check_reduce, check_rescale, check_reshape, tensor_size, DType, Elementwise,
+    Invalid, Operator, Reduction, Rescale, RoundingMode, Tensor, TensorType,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -333,7 +333,12 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::Select
         | Operator::Equal
         | Operator::Greater
-        | Operator::GreaterEqual => false,
+        | Operator::GreaterEqual
+        | Operator::ReduceAll
+        | Operator::ReduceAny
+        | Operator::ReduceMax
+        | Operator::ReduceMin
+        | Operator::Cast => false,
         Operator::Add
         | Operator::Clamp
         | Operator::Matmul
@@ -346,7 +351,8 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::Mul
         | Operator::Sub
         | Operator::Abs
-        | Operator::Negate => true,
+        | Operator::Negate
+        | Operator::ReduceSum => true,
     }
 }
 
@@ -413,6 +419,14 @@ fn check_graph<'a>(
                 check_rescale(input("input"), output, &rescale_arguments(op, &constants))
             }
             Operator::Argmax => check_argmax(input("input"), axis(op), output),
+            Operator::Cast => check_cast(input("input"), boolean(op, "input_unsigned"), output),
+            reduction @ (Operator::ReduceAll
+            | Operator::ReduceAny
+            | Operator::ReduceMax
+            | Operator::ReduceMin
+            | Operator::ReduceSum) => {
+                check_reduce(reduction_of(reduction), input("input"), axis(op), output)
+            }
             elementwise => {
                 let inputs: Vec<TensorType<'_>> = input_names(elementwise).map(input).collect();
                 check_elementwise(
@@ -474,6 +488,18 @@ fn bounds_of(
             &rescale_arguments(op, constants),
         ),
         Operator::Argmax => bounds::argmax(input("input"), axis(op), &op.shape),
+        Operator::Cast => bounds::cast(
+            input("input"),
+            dtype_of(&op.dtype),
+            boolean(op, "input_unsigned"),
+        ),
+        reduction @ (Operator::ReduceAll
+        | Operator::ReduceAny
+        | Operator::ReduceMax
+        | Operator::ReduceMin
+        | Operator::ReduceSum) => {
+            bounds::reduce(reduction_of(reduction), input("input"), axis(op), &op.shape)
+        }
         elementwise => {
             let inputs: Vec<&Bounds> = input_names(elementwise).map(input).collect();
             bounds::elementwise(
@@ -645,6 +671,18 @@ fn evaluate<'a>(
                 &rescale_arguments(op, constants),
             )?,
             Operator::Argmax => reference::argmax(value("input"), axis(op), &op.shape)?,
+            Operator::Cast => reference::cast(
+                value("input"),
+                dtype_of(&op.dtype),
+                boolean(op, "input_unsigned"),
+            )?,
+            reduction @ (Operator::ReduceAll
+            | Operator::ReduceAny
+            | Operator::ReduceMax
+            | Operator::ReduceMin
+            | Operator::ReduceSum) => {
+                reference::reduce(reduction_of(reduction), value("input"), axis(op), &op.shape)?
+            }
             elementwise => {
                 let inputs: Vec<&Tensor> = input_names(elementwise).map(value).collect();
                 reference::elementwise(
@@ -756,9 +794,15 @@ fn rescale_arguments<'a>(op: &TensorOp, constants: &'a BTreeMap<&str, Tensor>) -
     }
 }
 
-/// ARGMAX's `axis`, which the parser held to an `i32_t`.
+/// The `axis` of ARGMAX or of a reduction, which the parser held to an
+/// `i32_t`.
 fn axis(op: &TensorOp) -> i32 {
     i32::try_from(integer(op, "axis")).expect("the parser held axis to an i32_t")
+}
+
+/// The reduction `operator` is, which an arm of its kind alone asks for.
+fn reduction_of(operator: Operator) -> Reduction {
+    Reduction::of(operator).expect("a reduction operator")
 }
 
 /// The tensor a CONST holds: its written values, or its file's bytes, held to

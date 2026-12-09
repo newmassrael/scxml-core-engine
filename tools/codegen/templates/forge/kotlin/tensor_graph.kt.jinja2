@@ -64,6 +64,7 @@
 {%- elif n == "logical-not" %}!sce_a
 {%- elif n == "negate" %}{{ clip("sce_value", long(o.least), long(o.most)) }}
 {%- elif n == "select" %}if (sce_a) sce_b else sce_c
+{%- elif n == "cast" %}{% if o.conversion.name == "to-bool" %}sce_a != 0L{% elif o.conversion.name == "from-bool" %}if (sce_a) 1L else 0L{% elif o.conversion.name == "wrap" %}{{ wrap(held, "sce_a") }}{% elif o.conversion.name == "zero-extend" %}sce_a and {{ o.conversion.mask }}L{% else %}sce_a{% endif %}
 {%- endif %}{% endmacro %}
 {% set returned = "com.sce.forge.runtime.AlgorithmResult<" ~ unit.outputs_type ~ ">" if unit.fails else unit.outputs_type %}
 package {{ package | kotlin_forge_package }}
@@ -167,6 +168,27 @@ fun {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: {{ kttype(p.hel
             }
         }
         {{ s.ident }}[sce_o] = sce_at{{ to(s.held) }}
+{% elif c.kind == "reduce" %}
+{# A reduction: the elements along the reduced axis, at `sce_i`, folded
+   from the value the accumulator starts at. #}
+        var sce_acc = {% if s.held == "bool" %}{{ lit("bool", c.initial) }}{% else %}{{ long(c.initial) }}{% endif %}
+
+        for (sce_i in 0 until {{ c.length }}) {
+            val sce_value = {% if s.held == "bool" %}{{ at(c.input) }}{% else %}{{ wide(c.input) }}{% endif %}
+
+{% if c.fold == "all" %}
+            sce_acc = sce_acc && sce_value
+{% elif c.fold == "any" %}
+            sce_acc = sce_acc || sce_value
+{% elif c.fold == "sum" %}
+            sce_acc += sce_value
+{% else %}
+            if (sce_value {{ ">" if c.fold == "max" else "<" }} sce_acc) {
+                sce_acc = sce_value
+            }
+{% endif %}
+        }
+        {{ s.ident }}[sce_o] = sce_acc{{ to(s.held) }}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         val sce_value = {% if r.mask is not none %}({{ wide(r.input) }} and {{ long(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp, "L") }}
