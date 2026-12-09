@@ -1,0 +1,91 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# Tensor graph kind (docs/adr/0177, D9): one exact integer function, held
+   bit for bit to the oracle. A case gives each graph input's elements in
+   row-major order and either each graph output's, or the failure the
+   function reports for an input outside its domain. Every element is
+   written as the integer TOSA reads it, a bool_t as 0 or 1. #}
+{% set g = f.signature %}
+    let spec = &reference["{{ f.ref_section }}"]["{{ f.name }}"];
+    let cases = spec["cases"].as_array().expect("cases must be array");
+    assert!(!cases.is_empty(), "{{ f.name }}: the oracle states no case");
+    for (at, case) in cases.iter().enumerate() {
+{% for p in g.inputs %}
+        let given_{{ loop.index0 }} = case["inputs"]["{{ p.name }}"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{{ f.name }} case {at}: the input {{ p.name }} is an array"));
+        let input_{{ loop.index0 }} = ::core::array::from_fn(|element| {
+            let value = given_{{ loop.index0 }}
+                .get(element)
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or_else(|| panic!("{{ f.name }} case {at}: the input {{ p.name }} has an integer at {element}"));
+{% if p.element == "bool" %}
+            match value {
+                0 => false,
+                1 => true,
+                _ => panic!("{{ f.name }} case {at}: the bool_t input {{ p.name }} has {value} at {element}"),
+            }
+{% elif p.element == "i64" %}
+            value
+{% else %}
+            {{ p.element }}::try_from(value)
+                .unwrap_or_else(|_| panic!("{{ f.name }} case {at}: the input {{ p.name }} has {value} at {element}, no {{ p.element }}"))
+{% endif %}
+        });
+{% endfor %}
+        let outcome = fixtures::{{ f.name }}::{{ g.function }}({% for p in g.inputs %}&input_{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %});
+{% for p in g.inputs %}
+        assert_eq!(
+            input_{{ loop.index0 }}.len(),
+            given_{{ loop.index0 }}.len(),
+            "{{ f.name }} case {at}: the input {{ p.name }} is given as many elements as its shape holds"
+        );
+{% endfor %}
+        let fails = case.get("fails").and_then(serde_json::Value::as_str);
+{% if g.fails %}
+        let outputs = match (outcome, fails) {
+            (Err(failure), Some(expected)) => {
+                assert_eq!(
+                    failure.contract_name(),
+                    expected,
+                    "{{ f.name }} case {at}: the failure"
+                );
+                continue;
+            }
+            (Err(failure), None) => panic!(
+                "{{ f.name }} case {at}: failed with {} where the oracle states outputs",
+                failure.contract_name()
+            ),
+            (Ok(_), Some(expected)) => panic!(
+                "{{ f.name }} case {at}: computed outputs where the oracle states the failure {expected}"
+            ),
+            (Ok(outputs), None) => outputs,
+        };
+{% else %}
+        assert_eq!(
+            fails,
+            None,
+            "{{ f.name }} case {at}: the function checks no input, so no case fails"
+        );
+        let outputs = outcome;
+{% endif %}
+{% for p in g.outputs %}
+        let expected: Vec<i64> = case["outputs"]["{{ p.name }}"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{{ f.name }} case {at}: the output {{ p.name }} is an array"))
+            .iter()
+            .map(|value| {
+                value
+                    .as_i64()
+                    .unwrap_or_else(|| panic!("{{ f.name }} case {at}: the output {{ p.name }} holds integers"))
+            })
+            .collect();
+{% if p.element == "i64" %}
+        let actual: Vec<i64> = outputs.{{ p.ident }}.to_vec();
+{% else %}
+        let actual: Vec<i64> = outputs.{{ p.ident }}.iter().map(|&element| i64::from(element)).collect();
+{% endif %}
+        assert_eq!(actual, expected, "{{ f.name }} case {at}: the output {{ p.name }}");
+{% endfor %}
+    }

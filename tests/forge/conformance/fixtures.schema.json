@@ -739,6 +739,32 @@
               ]
             }
           }
+        },
+        {
+          "description": "A tensor graph (`sce:kind=\"tensor-graph\"`, docs/adr/0177, D9): one exact integer function, held bit for bit to the oracle, which states each graph input's elements and each graph output's, or the failure of an input outside the graph's domain.",
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "tensor-graph"
+              ]
+            },
+            "signature": {
+              "description": "Derived at harness-rendering time from the graph's document, as the rendering language's lane spells its function. Never present in fixtures.json.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/TensorGraphSignature"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
         }
       ],
       "required": [
@@ -1169,6 +1195,63 @@
           }
         }
       ]
+    },
+    "TensorGraphPortFixture": {
+      "description": "A graph input or output of a tensor graph fixture, as the oracle names it and the rendering language spells it.",
+      "type": "object",
+      "required": [
+        "element",
+        "ident",
+        "name"
+      ],
+      "properties": {
+        "element": {
+          "description": "The type its elements are held in.",
+          "type": "string"
+        },
+        "ident": {
+          "description": "The parameter or the field it is.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name in the document, which the oracle keys its elements by.",
+          "type": "string"
+        }
+      }
+    },
+    "TensorGraphSignature": {
+      "description": "The function a lane prints for a tensor graph, as a fragment calls it (docs/adr/0177, D9), read from the graph's document by the lane's own naming (`forge::tensor_graph::rust::signature`).",
+      "type": "object",
+      "required": [
+        "fails",
+        "function",
+        "inputs",
+        "outputs"
+      ],
+      "properties": {
+        "fails": {
+          "description": "Whether it checks its inputs at its entry and reports the failure of one outside the domain, which a case's `fails` names.",
+          "type": "boolean"
+        },
+        "function": {
+          "description": "The function, in the graph's unit.",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "Each graph input, in the order of the function's parameters.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TensorGraphPortFixture"
+          }
+        },
+        "outputs": {
+          "description": "Each graph output, in the order of the outputs' fields.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TensorGraphPortFixture"
+          }
+        }
+      }
     },
     "TransformHolderSymbols": {
       "description": "W1 symbol-name SSOT for a transform's HOLDER — the object that keeps the values `previous()` reads from one activation to the next. Two parties spell these names: `render_transform`, which defines the holder, and the conformance harness, which drives it. Neither restates a casing rule.\n\nThe call SHAPE still differs by language — a method on five backends, a free function taking the holder's address on C11 — and that is the fragment's to write. What each name is, is not.",

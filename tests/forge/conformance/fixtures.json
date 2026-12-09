@@ -4788,6 +4788,11 @@
         { "name": "reading", "value": -12345, "sce_type": "int32" },
         { "name": "status", "value": 200, "sce_type": "uint8" }
       ]
+    },
+    {
+      "name": "tensor_graph_mlp",
+      "kind": "tensor-graph",
+      "ref_section": "tensor_graphs"
     }
   ]
 }

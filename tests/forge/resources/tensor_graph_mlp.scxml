@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0177, D9: a quantized two-input layer held bit for bit to the
+     oracle of the numerical harness, whose every operator of the first set
+     the Rust lane lowers. MATMUL reads x less its zero point 3 against a
+     CONST of weights; ADD broadcasts a bias of one element and adds an
+     input whose domain is narrowed element by element (D7); RESCALE scales
+     each channel by its own multiplier and shift, two of them past 31 under
+     DOUBLE_ROUND; CLAMP narrows the scores, which IDENTITY gives out;
+     RESHAPE stands them in a column whose first greatest ARGMAX names; and a
+     second RESCALE, of a 16-bit multiplier, writes them unsigned. An input
+     outside its domain is refused at the function's entry. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="tensor_graph_mlp"
+       sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]">
+      <sce:requires least="-100" most="100"/>
+    </data>
+    <data id="offset" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 3]">
+      <sce:requires least="-1000 -2000 0" most="1000 2000 500"/>
+    </data>
+    <data id="cls" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1]"/>
+    <data id="scores" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3]"/>
+    <data id="level" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3]"/>
+  </datamodel>
+  <sce:op operator="CONST" output="w1" dtype="i8_t" shape="[4, 3]">
+    12  -3   7
+    -5  20   1
+     8   2 -14
+     0  -9  11
+  </sce:op>
+  <sce:op operator="CONST" output="x_zp" dtype="i8_t" shape="[1]">3</sce:op>
+  <sce:op operator="CONST" output="zero_i8" dtype="i8_t" shape="[1]">0</sce:op>
+  <sce:op operator="CONST" output="zero_i32" dtype="i32_t" shape="[1]">0</sce:op>
+  <sce:op operator="CONST" output="bias" dtype="i32_t" shape="[1, 1]">7</sce:op>
+  <sce:op operator="CONST" output="multiplier" dtype="i32_t" shape="[3]">67108864 1518500250 1610612736</sce:op>
+  <sce:op operator="CONST" output="shift" dtype="i8_t" shape="[3]">31 36 33</sce:op>
+  <sce:op operator="CONST" output="scores_zp" dtype="i8_t" shape="[1]">-5</sce:op>
+  <sce:op operator="CONST" output="level_multiplier" dtype="i16_t" shape="[1]">3</sce:op>
+  <sce:op operator="CONST" output="level_shift" dtype="i8_t" shape="[1]">2</sce:op>
+  <sce:op operator="CONST" output="level_zp" dtype="i8_t" shape="[1]">-128</sce:op>
+  <sce:op operator="MATMUL" output="h1" dtype="i32_t" shape="[1, 3]"
+          A="x" B="w1" A_zp="x_zp" B_zp="zero_i8"/>
+  <sce:op operator="ADD" output="h2" dtype="i32_t" shape="[1, 3]" input1="h1" input2="bias"/>
+  <sce:op operator="ADD" output="h3" dtype="i32_t" shape="[1, 3]" input1="h2" input2="offset"/>
+  <sce:op operator="RESCALE" output="q1" dtype="i8_t" shape="[1, 3]"
+          input="h3" multiplier="multiplier" shift="shift"
+          input_zp="zero_i32" output_zp="scores_zp" scale32="true"
+          rounding_mode="DOUBLE_ROUND" per_channel="true"
+          input_unsigned="false" output_unsigned="false"/>
+  <sce:op operator="CLAMP" output="c1" dtype="i8_t" shape="[1, 3]"
+          input="q1" min_val="-50" max_val="60"/>
+  <sce:op operator="IDENTITY" output="scores" dtype="i8_t" shape="[1, 3]" input1="c1"/>
+  <sce:op operator="RESHAPE" output="column" dtype="i8_t" shape="[3, 1]" input1="c1"/>
+  <sce:op operator="ARGMAX" output="cls" dtype="i32_t" shape="[1]" input="column" axis="0"/>
+  <sce:op operator="RESCALE" output="level" dtype="i8_t" shape="[1, 3]"
+          input="c1" multiplier="level_multiplier" shift="level_shift"
+          input_zp="zero_i8" output_zp="level_zp" scale32="false"
+          rounding_mode="SINGLE_ROUND" per_channel="false"
+          input_unsigned="false" output_unsigned="true"/>
+</scxml>

@@ -1413,6 +1413,48 @@ pub enum FixtureSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shape: Option<UnionShape>,
     },
+    /// A tensor graph (`sce:kind="tensor-graph"`, docs/adr/0177, D9): one
+    /// exact integer function, held bit for bit to the oracle, which states
+    /// each graph input's elements and each graph output's, or the failure of
+    /// an input outside the graph's domain.
+    #[serde(rename = "tensor-graph")]
+    TensorGraph {
+        /// Derived at harness-rendering time from the graph's document, as
+        /// the rendering language's lane spells its function. Never present in
+        /// fixtures.json.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signature: Option<TensorGraphSignature>,
+    },
+}
+
+/// The function a lane prints for a tensor graph, as a fragment calls it
+/// (docs/adr/0177, D9), read from the graph's document by the lane's own
+/// naming (`forge::tensor_graph::rust::signature`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TensorGraphSignature {
+    /// The function, in the graph's unit.
+    pub function: String,
+    /// Whether it checks its inputs at its entry and reports the failure of
+    /// one outside the domain, which a case's `fails` names.
+    pub fails: bool,
+    /// Each graph input, in the order of the function's parameters.
+    pub inputs: Vec<TensorGraphPortFixture>,
+    /// Each graph output, in the order of the outputs' fields.
+    pub outputs: Vec<TensorGraphPortFixture>,
+}
+
+/// A graph input or output of a tensor graph fixture, as the oracle names it
+/// and the rendering language spells it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TensorGraphPortFixture {
+    /// Its name in the document, which the oracle keys its elements by.
+    pub name: String,
+    /// The parameter or the field it is.
+    pub ident: String,
+    /// The type its elements are held in.
+    pub element: String,
 }
 
 impl FixtureSpec {
@@ -1441,6 +1483,7 @@ impl FixtureSpec {
             FixtureSpec::EventSchema { .. } => "event-schema",
             FixtureSpec::Algorithm { .. } => "algorithm",
             FixtureSpec::Union { .. } => "union",
+            FixtureSpec::TensorGraph { .. } => "tensor-graph",
         }
     }
 
@@ -2624,6 +2667,17 @@ impl Manifest {
                         ));
                     }
                 }
+                FixtureSpec::TensorGraph { signature } => {
+                    // The function is the lane's spelling of the document's
+                    // names, read when the harness renders.
+                    if signature.is_some() {
+                        return Err(format!(
+                            "fixture {}: tensor-graph `signature` is derived from the \
+                             graph's document; remove it from fixtures.json",
+                            f.name
+                        ));
+                    }
+                }
                 FixtureSpec::Interpolation { .. }
                 | FixtureSpec::Condition { .. }
                 | FixtureSpec::Filter { .. }
@@ -3021,6 +3075,9 @@ pub fn c11_supported_kind(spec: &FixtureSpec) -> bool {
         // `union` of the cases' records (docs/adr/0092, section 7), which the
         // fragment bakes each value of and reads the tag of.
         FixtureSpec::Union { .. } => true,
+        // A tensor graph is lowered by the Rust lane alone
+        // (`codegen_matrix::TENSOR_GRAPH_BACKENDS`, docs/adr/0177, D9).
+        FixtureSpec::TensorGraph { .. } => false,
     }
 }
 
@@ -4005,6 +4062,53 @@ fn read_enum_arg_variants(
             document.display()
         )),
     }
+}
+
+/// The function `language`'s lane prints for the tensor graph fixture
+/// `fixture_name` (docs/adr/0177, D9), read from its document by the lane's
+/// naming; a language whose lane does not lower a tensor graph has none.
+fn read_tensor_graph_signature(
+    document: &FixtureDocument,
+    fixture_name: &str,
+    language: Language,
+) -> Result<TensorGraphSignature, String> {
+    let text = document.expanded()?;
+    let model = match crate::forge::parser::parse_forge(
+        &text,
+        crate::DocumentLabel::symmetric(fixture_name),
+    )
+    .map_err(|e| format!("{}: {e}", document.display()))?
+    {
+        Some(crate::forge::model::ForgeDocument::TensorGraph(model)) => model,
+        _ => {
+            return Err(format!(
+                "fixture {fixture_name}: the manifest says `tensor-graph`, and {} is not a \
+                 tensor graph document",
+                document.display()
+            ))
+        }
+    };
+    let signature = match language {
+        Language::Rust => crate::forge::tensor_graph::rust::signature(&model)
+            .map_err(|why| format!("fixture {fixture_name}: {why}"))?,
+        other => {
+            return Err(format!(
+                "fixture {fixture_name}: the {} lane lowers no tensor graph",
+                other.canonical_name()
+            ))
+        }
+    };
+    let port = |port: crate::forge::tensor_graph::rust::Port| TensorGraphPortFixture {
+        name: port.name,
+        ident: port.ident,
+        element: port.element.to_string(),
+    };
+    Ok(TensorGraphSignature {
+        function: signature.function,
+        fails: signature.fails,
+        inputs: signature.inputs.into_iter().map(port).collect(),
+        outputs: signature.outputs.into_iter().map(port).collect(),
+    })
 }
 
 /// The union the union fixture `union_fixture` of `manifest` generates, as
@@ -5909,6 +6013,13 @@ pub fn render_harness(
                 *shape = Some(read_union_shape(
                     manifest,
                     resource_dir,
+                    &fixture_name,
+                    language,
+                )?);
+            }
+            FixtureSpec::TensorGraph { signature } => {
+                *signature = Some(read_tensor_graph_signature(
+                    &document,
                     &fixture_name,
                     language,
                 )?);

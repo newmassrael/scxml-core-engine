@@ -1323,8 +1323,10 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  element: an operator whose REQUIRE the bounds of what it reads do not show to \
                  hold, an accumulator that may leave its type, is refused \
                  (tensor-graph/unpredictable-reachable)",
-                "every backend reads and checks it and refuses to generate it by name until a \
-                 lane lowers it (docs/adr/0177, D9)",
+                "the Rust lane lowers it to one function of fixed-size arrays, which checks an \
+                 input its <sce:requires> narrows at its entry and reports one outside the \
+                 domain as a precondition failure; every other backend reads and checks it and \
+                 refuses to generate it by name (docs/adr/0177, D9)",
             ],
             example: Example::Document(include_str!("../../kind-examples/tensor-graph.scxml")),
         },
