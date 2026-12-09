@@ -1953,6 +1953,7 @@ fn empty_facts() -> Facts {
     Facts {
         states: Vec::new(),
         data: Vec::new(),
+        enums: BTreeMap::new(),
         rows: Vec::new(),
         events: Vec::new(),
     }
@@ -3504,6 +3505,30 @@ impl<'a> PropertyScope<'a> {
         self.observed().state(state)
     }
 
+    /// `Alias.name`, a variant of an enum the machine imports under `alias`
+    /// (docs/adr/0156, D17), written as the model writes a value of the enum,
+    /// its variant's name; none where `alias` names an observer or a
+    /// `<data>` of the machine, or no enum it imports.
+    fn variant(&self, alias: &str, name: &str) -> Option<Result<Typed<Tla>, String>> {
+        let facts = self.world.facts;
+        if self.observer(alias).is_some() || facts.data.iter().any(|(id, _)| id == alias) {
+            return None;
+        }
+        let held = facts.enums.get(alias)?;
+        let Held::Enum { variants, .. } = held else {
+            return None;
+        };
+        Some(if variants.iter().any(|(known, _)| known == name) {
+            written_value(&Computation::Variant {
+                alias: alias.to_string(),
+                name: name.to_string(),
+            })
+            .map(|tla| reads(tla, Ty::Value(held.clone())))
+        } else {
+            Err(format!("`{alias}.{name}` is no variant of the enum"))
+        })
+    }
+
     /// Whether `object` is the machine itself, by the name a deployment
     /// gives it (docs/adr/0214, D9).
     fn is_the_machine(&self, object: &Expr) -> bool {
@@ -3912,6 +3937,9 @@ impl Scope for PropertyScope<'_> {
             // a deployment gives it.
             (_, Some(field)) if self.is_the_machine(object) => self.ident(field),
             (id, Some(field)) => {
+                if let Some(variant) = self.variant(id, field) {
+                    return variant;
+                }
                 if self.of_the_machine(format!("{id}.{field}")) {
                     return Err(OF_THE_MACHINE.to_string());
                 }
@@ -5753,6 +5781,59 @@ mod tests {
             "`TEXT-3` (<sce:always>): `len()` of other than one value",
             "`TEXT-4` (<sce:always>): `len()` of a value that is no byte string, text, list, \
              map or set the model holds",
+        ] {
+            assert!(found.contains(expected), "missing {expected:?} in\n{found}");
+        }
+    }
+
+    /// docs/adr/0115, D15; docs/adr/0156, D17: a property reads the value of
+    /// an enum the machine publishes in the form its model holds one, its
+    /// variant's name: a variant named by the alias the machine imports the
+    /// enum under is that name, and an integer literal compared with it is
+    /// the variant carried as that integer, as the model compares a value of
+    /// the enum of the machine's own. Turns red if an enum `<data>` is no
+    /// data a property reads, `Mode.busy` is read as no variant (`Facts`
+    /// keeping no enums), or `0` is compared with the name as an integer.
+    #[test]
+    fn a_property_reads_a_value_of_an_enum_the_machine_publishes() {
+        let module = written_of(
+            "published_values_enum_properties.scxml",
+            "published_values_exploration.scxml",
+        );
+        for expected in ["(obs.data.mode = \"busy\")", "(obs.data.mode = \"idle\")"] {
+            assert!(
+                module.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                module.text
+            );
+        }
+    }
+
+    /// docs/adr/0156, D17: a value of an enum is compared by equality alone,
+    /// with a value of the same enum or a literal of the integer a variant
+    /// is carried as; a variant the enum does not declare and a string,
+    /// which is an event's name, are refused by name. Turns red if values of
+    /// an enum are ordered, compared with a text or with an event's name, or
+    /// a variant the enum does not declare is read.
+    #[test]
+    fn a_value_of_an_enum_is_compared_with_its_enum_by_equality_alone() {
+        let body = r#"<sce:guarantee>
+                <sce:always req="ENUM-1" cond="mode &lt; Mode.busy"/>
+                <sce:always req="ENUM-2" cond="mode === holder"/>
+                <sce:always req="ENUM-3" cond="mode === Mode.gone"/>
+                <sce:always req="ENUM-4" cond="mode === 'busy'"/>
+            </sce:guarantee>"#;
+        let (code, found) = refusals_of(write(&published_values_with(body)));
+        assert_eq!(code, "no-translation", "{found:?}");
+        let found = found.join("\n");
+        for expected in [
+            "`ENUM-1` (<sce:always>): orders values of the enum `Mode`, which the model \
+             compares by equality alone",
+            "`ENUM-2` (<sce:always>): compares a value of the enum `Mode` with a string[8], \
+             which are of no one type",
+            "`ENUM-3` (<sce:always>): `Mode.gone` is no variant of the enum",
+            "`ENUM-4` (<sce:always>): compares a value of the enum `Mode` with an event name, \
+             which are of no one type",
         ] {
             assert!(found.contains(expected), "missing {expected:?} in\n{found}");
         }

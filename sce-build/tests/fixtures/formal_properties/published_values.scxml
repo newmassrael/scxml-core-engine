@@ -1,20 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0115, D15; docs/adr/0156, D17: a locker that publishes the
-     name of whoever holds it. `take` stores the name and `give` clears
-     it, so the name is empty exactly where the locker is free. -->
+     name of whoever holds it and whether it is busy. `take` stores the
+     name and marks it busy, and `give` clears the name and marks it idle,
+     so the name is empty and the locker idle exactly where it is free. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static" name="published_values" initial="free">
+  <sce:import kind="enum" src="published_values_mode.scxml" as="Mode"/>
   <datamodel>
     <data id="holder" sce:type="string[8]" expr="''" sce:direction="out"/>
+    <data id="mode" sce:type="enum:Mode" expr="Mode.idle" sce:direction="out"/>
   </datamodel>
   <state id="free">
     <transition event="take" target="held">
       <assign location="holder" expr="'ann'"/>
+      <assign location="mode" expr="Mode.busy"/>
     </transition>
   </state>
   <state id="held">
     <transition event="give" target="free">
       <assign location="holder" expr="''"/>
+      <assign location="mode" expr="Mode.idle"/>
     </transition>
   </state>
 </scxml>

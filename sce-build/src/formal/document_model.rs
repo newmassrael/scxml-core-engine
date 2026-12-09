@@ -54,7 +54,9 @@ use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::delay_count::{DelayCount, DelayUnit};
 use crate::forge::error::{ForgeError, Located, SourceLocation};
-use crate::forge::model::{ExploredOrigins, ExploredValues, FieldStart, RecordFieldInit, SceType};
+use crate::forge::model::{
+    EnumModel, ExploredOrigins, ExploredValues, FieldStart, RecordFieldInit, SceType,
+};
 use crate::forge::narrowing::{self, Writes};
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{
@@ -853,6 +855,10 @@ pub(super) struct Facts {
     /// document every kind its model holds (docs/adr/0156, D17), each as
     /// [`Ty::of_held`] reads it.
     pub(super) data: Vec<(String, Ty)>,
+    /// Each enum a `sce-static` document imports, by the alias it imports it
+    /// under, as a value of it is held ([`Held::of_enum`]): what a property
+    /// names a variant by (`Alias.variant`). None of another data model.
+    pub(super) enums: BTreeMap<String, Held>,
     /// Each row of the transitions, in the tables' order: a written
     /// transition by its source state's id and its position among that
     /// state's own transitions, as a run trace names a transition it took
@@ -873,6 +879,16 @@ impl Facts {
                 writer.read_data.clone()
             } else {
                 writer.variables.clone()
+            },
+            enums: if writer.statics.is_some() {
+                writer
+                    .model
+                    .imported_enums
+                    .iter()
+                    .map(|(alias, model)| (alias.clone(), Held::of_enum(alias, model)))
+                    .collect()
+            } else {
+                BTreeMap::new()
             },
             rows: tables
                 .transitions
@@ -1430,6 +1446,19 @@ pub(super) fn record_type(fields: &[(String, Held)]) -> String {
 }
 
 impl Held {
+    /// A value of the enum `model` the import `alias` names: each variant
+    /// by its name and the integer it is carried as, in the declared order.
+    pub fn of_enum(alias: &str, model: &EnumModel) -> Self {
+        Held::Enum {
+            alias: alias.to_string(),
+            variants: model
+                .variants
+                .iter()
+                .map(|variant| (variant.name.clone(), variant.value))
+                .collect(),
+        }
+    }
+
     /// The longest sequence a value of this kind holds, 0 where it holds
     /// none: the code points of a text, the bytes of a byte string, the
     /// elements of a list, the entries of a map and the keys of a set, at any

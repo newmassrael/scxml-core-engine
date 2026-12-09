@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15; docs/adr/0156, D17: a property reads the value of
+     an enum the locker publishes in the form its model holds one, its
+     variant's name, compared with a variant named by the enum's alias or
+     with the integer a variant is carried as. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="published_values_enum_properties">
+  <sce:machine src="published_values.scxml"/>
+  <sce:guarantee>
+    <sce:always req="ENUM-1" cond="!In('held') || mode === Mode.busy"/>
+    <sce:always req="ENUM-2" cond="In('held') || mode === 0"/>
+  </sce:guarantee>
+</scxml>
