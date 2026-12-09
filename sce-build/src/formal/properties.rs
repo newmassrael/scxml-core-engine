@@ -66,8 +66,8 @@ use crate::run_trace::Fired;
 use super::document_flat::{capacity_constants, NO_OVERFLOW};
 use super::document_model::{
     self, event_tag, event_value, push_substitutions, table_substitutions, tla_string, Binding,
-    DocumentModel, Facts, Held, Scope, Sent, Term, Tla, Ty, Typed, CUT_TO_TLC, DOCUMENT_PREFIX,
-    PARTS, SEMANTICS, SEND_TAG, VALUE_PARTS,
+    Carriage, DocumentModel, Facts, Held, Scope, Sent, Term, Tla, Ty, Typed, CUT_TO_TLC,
+    DOCUMENT_PREFIX, NO_ORIGIN, PARTS, SEMANTICS, SEND_TAG, VALUE_PARTS,
 };
 use super::FormalError;
 
@@ -834,6 +834,7 @@ fn write_as(
                 payloads: &exploration.payloads,
                 deployed: &exploration.deployed,
                 sampled: &exploration.sampled,
+                origins: &exploration.origins,
             },
             ..document_model::Options::default()
         },
@@ -933,7 +934,12 @@ fn write_as(
     for (at, observer) in documents.observers.iter().enumerate() {
         let number = at + 1;
         let prefix = format!("Obs{number}");
-        match document_model::observer_tables(&observer.document.model, &prefix, &facts.events) {
+        match document_model::observer_tables(
+            &observer.document.model,
+            &prefix,
+            &facts.events,
+            machine.tables.carriage,
+        ) {
             Ok(tables) => {
                 writer.integers |= tables.integers;
                 observer_text.push_str(&format!(
@@ -987,6 +993,7 @@ fn write_as(
         observers: &observers,
         sends: &machine.tables.sends,
         payloads: &machine.tables.payloads,
+        carriage: machine.tables.carriage,
         named: documents.deployed_as.as_deref(),
     };
 
@@ -2095,6 +2102,9 @@ struct World<'a> {
     observers: &'a [(String, Facts)],
     sends: &'a BTreeSet<Sent>,
     payloads: &'a BTreeMap<String, Vec<(String, Held)>>,
+    /// How the machine's events carry their data (docs/adr/0214, the
+    /// amendment of 2026-12-09, S13).
+    carriage: Carriage,
     /// The name the machine has in a deployment whose properties are judged
     /// of it by composition (docs/adr/0214, D9), by which a condition may
     /// read it too: `post.In('s')` is then `In('s')`.
@@ -2207,7 +2217,10 @@ impl Observed<'_> {
                 ));
             }
             holds.push(format!(
-                "VariantGetUnsafe({tag}, {bound}.event).{field} = ({})",
+                "{}.{field} = ({})",
+                world
+                    .carriage
+                    .data(&format!("VariantGetUnsafe({tag}, {bound}.event)")),
                 given.term.written().text
             ));
         }
@@ -2271,21 +2284,26 @@ fn state_argument(args: &[Expr]) -> Result<&str, String> {
 /// name that carries nothing, which is what an event's name written in a
 /// condition is ([`event_name`]). An event that carries data is the variant
 /// of its name over that data, so it is read by its tag: read whole, it would
-/// equal no name, and a condition of its name would say nothing of it.
-fn named_alone(event: &str) -> Tla {
-    Tla::atom(format!("Variant(VariantTag({event}), UNIT)"))
+/// equal no name, and a condition of its name would say nothing of it. Where
+/// the events carry their origin, the value is of none (docs/adr/0214, the
+/// amendment of 2026-12-09, S13).
+fn named_alone(event: &str, carriage: Carriage) -> Tla {
+    Tla::atom(format!(
+        "Variant(VariantTag({event}), {})",
+        carriage.value("UNIT", NO_ORIGIN)
+    ))
 }
 
 /// The string literal `text` of a condition, an event's name, as the value
-/// of that event.
-fn event_name(text: &str) -> Result<Typed<Tla>, String> {
+/// of that event, carried as the machine's events are.
+fn event_name(text: &str, carriage: Carriage) -> Result<Typed<Tla>, String> {
     if text.split('.').any(str::is_empty) || !printable(text) || text.contains(' ') {
         return Err(format!(
             "'{text}' is no event name: tokens of printable characters separated by single \
              dots"
         ));
     }
-    Ok(reads(Tla::atom(event_value(text)), Ty::Name))
+    Ok(reads(Tla::atom(carriage.event(text)), Ty::Name))
 }
 
 /// Collects every refusal: a construct with no translation, and a property
@@ -2676,7 +2694,7 @@ impl Scope for PropertyScope<'_> {
         };
         match (name.as_str(), property) {
             ("_event", Some("name")) => match self.reading {
-                Reading::Arrival => Ok(reads(named_alone("e"), Ty::Name)),
+                Reading::Arrival => Ok(reads(named_alone("e", self.world.carriage), Ty::Name)),
                 Reading::Constant => {
                     self.about_machine.push("_event.name".to_string());
                     Err(OF_THE_MACHINE.to_string())
@@ -2684,7 +2702,7 @@ impl Scope for PropertyScope<'_> {
                 Reading::Observation { .. } | Reading::Mapping => {
                     let (observation, _) = self.records();
                     Ok(reads(
-                        named_alone(&format!("{observation}.event")),
+                        named_alone(&format!("{observation}.event"), self.world.carriage),
                         Ty::Name,
                     ))
                 }
@@ -2717,7 +2735,7 @@ impl Scope for PropertyScope<'_> {
     }
 
     fn string(&mut self, text: &str) -> Result<Typed<Tla>, String> {
-        event_name(text)
+        event_name(text, self.world.carriage)
     }
 
     fn needs_integers(&mut self) {

@@ -290,6 +290,7 @@ pub fn derive(
                 wired: &[],
                 slots: limits.slots,
                 given: document_model::Given::default(),
+                originated: false,
             },
         )
         .map_err(Unread::Formal)?;

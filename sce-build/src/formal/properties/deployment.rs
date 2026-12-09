@@ -1143,6 +1143,7 @@ pub(super) fn sends_of(member: &Member) -> Result<BTreeSet<Sent>, FormalError> {
                 payloads: &[],
                 deployed: &exploration.deployed,
                 sampled: &exploration.sampled,
+                origins: &[],
             },
             ..document_model::Options::default()
         },
@@ -1674,6 +1675,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 observers: &[],
                 sends: &member.written.machine.tables.sends,
                 payloads: &member.written.machine.tables.payloads,
+                carriage: member.written.machine.tables.carriage,
                 named: None,
             },
         })
