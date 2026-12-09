@@ -1053,6 +1053,66 @@ reading of a generic's parameter of a type parameter they imply. The tick table,
    C5 of `sce-build/tests/every_instance_of_an_accepted_generic_is_accepted.rs`, whose oracle writes an algorithm's
    parameter of `$T` as its argument whole.
 
+## Amended 2026-12-09: the cost of a call and of a macrostep, held to their budgets
+
+The cost half of order step 1, step 2, step 15 and step 16 land, with the listing of D2.5's terms a deployment sizes a
+reaction by. What each built, and what stays owed:
+
+1. **The term and the tick table** (step 1). The algebra is `sce-build/src/forge/term.rs`, the largest of at most 32
+   polynomials with natural coefficients over the named limits and the lengths a document states, read by ADR 0118 as
+   by this record (Open question 2). Each built-in operation's contract, its base ticks and its ticks per unit of the
+   length it walks, is its entry in `OPERATION_COSTS` (`sce-build/src/forge/intrinsic_registry.rs`). The rules of
+   D2.5 are `sce-build/src/forge/cost_term.rs`; a call reads the callee's term at the lengths of its arguments, the
+   callee read through the documents it imports. A length no bound states is an atom with no value at the build, so
+   its term is not judged: that the length is bounded is D2.4's obligation, refused on its own. The budget is
+   `<sce:budget ticks="N"/>` in a signature, a positive number that fits 64 bits; a term of named limits as a budget
+   is not read yet. A call past its budget is `obligation/cost-over-budget` at `validation` on every route that
+   writes or runs an algorithm, the interpreter among them, the term, its value and the budget in the message.
+   Thirteen algorithms of the standard library declare the budget their work needs, each with the bound expression
+   of its term beside it, from 2^25 to `sheet_settle`'s 2^42. `causal_cut`, indexed once per author since its
+   bound of 4096 (Open question 5), costs about 1.46e7 ticks and holds the default of a call, so it declares none.
+2. **Counted ticks** (step 2). A Rust build asked to count (`count_ticks`) adds each statement's own ticks to the
+   runtime's count (`backends/rust/forge-runtime/src/ticks.rs`); another backend asked to count is refused. The test
+   is `sce-build/tests/a_call_costs_no_more_than_its_term.rs`, which builds its fixtures with the Rust runtime the
+   tests of `sce-build` already link, in place of the conformance crate the step names, and holds each run to its
+   term at its arguments' lengths; the casefile `a_cost_term_bounds_its_ticks.cases` takes one rule of the term away
+   in each mutant. The measurement of R4 on the other lanes is owed.
+3. **The cost of a macrostep** (step 15). A macrostep costs its most microsteps times the most one costs. The
+   microsteps are `(1 + D) x (1 + E)`, `D` the longest chain of eventless transitions and `E` the most internal
+   events one macrostep takes, read from the proven bound of the internal queue
+   (`sce-build/src/internal_queue_bound.rs`); a microstep is every block of the exit and entry sets, the largest
+   transition content times the most transitions enabled at once, and two selections each testing every
+   transition of the configuration (`sce-build/src/macrostep_cost.rs`). The walk of a delayed send's queue is a
+   length of the pending sends, and the start of an `<invoke>` has no bound, so a machine that invokes has no
+   value and is not judged. A machine whose queue has no proven bound has no length and no term: step 14's
+   `obligation/state-unbounded` is what refuses it. A root declares `<sce:budget ticks="N"/>`, read as a
+   signature's is; else the default of a macrostep holds. A deployment declares `reaction_budget_ticks`, which every
+   machine it places holds beside its own. Both are judged where every lane writes a machine, the document's at
+   `validation` and the deployment's at `generate` (the review's settlement of Open question 3).
+4. **The listing.** `sce-codegen formal costs <document>...` lists what a call of each algorithm and a macrostep of
+   each statechart costs at most: the term, its value at the build's limits, each bound it reads, and each budget
+   it is held to with whether it is within it; for a statechart, the length of a macrostep or why it has none, the
+   cost of one microstep, and what each transition costs when it is tested and taken, by its state and its event.
+   It takes `--features` and the reading of every command that models a statechart, `--deploy` among them, which
+   adds the deployment's budget. It refuses nothing. Its wire form is `schemas/sce-costs.v1.schema.json`
+   (`pre-release`), a build output never committed. The obligation manifest of D5 keeps `within-budget` among the
+   kinds it does not list: the generator judges a cost itself, with no discharger, and the kind enters the manifest
+   when step 4 counts it.
+5. **The editor** (step 16). The authoring server's `scxml_obligations` runs `sce-codegen formal obligations` on a
+   document and answers with its manifest under `manifest`, in the shape every pack-free tool answers with
+   (`verdict`, the command's output, `diagnostics`); its test holds the answer, written compact, to the command's
+   bytes, so the editor and the judge read one derivation.
+6. **Owed.** Step 1a, the host's bounded view; a budget written as a term of named limits; the comparison of a
+   generic once, where its term is dominated by its budget coefficient by coefficient (each instance is judged as
+   the document it is generated as); the measurement of the tick table on every lane but Rust (R4).
+7. **Tests.** `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs` (one case per rule, the fixture of
+   2026-11-08 refused with its term, a declared budget that admits it, the interpreter, `causal_cut` within the
+   default); `sce-build/tests/a_call_costs_no_more_than_its_term.rs`;
+   `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` (a transition whose call passes the default of a
+   macrostep refused on every backend, a declared budget, a deployment's budget of a reaction);
+   `sce-build/tests/a_document_lists_what_it_costs.rs` and the tests of `sce-build/src/formal/costs.rs`;
+   `test_real_product_obligations_are_the_commands_bytes` in `tools/authoring/tests/test_pack_free_scxml_mcp.py`.
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The
