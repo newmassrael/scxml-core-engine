@@ -3646,8 +3646,9 @@ fn text_literal(text: &str, against: &Ty) -> Option<Typed<Tla>> {
 
 /// The kind of a value of type `ty` as the model's computation reads it
 /// (docs/adr/0156, D17), or none for an event name, which is no value of
-/// the data. An integer a condition computes is placed at no width, and a
-/// comparison reads no width of it.
+/// the data, and for `null`, which is of the kind it is compared with. An
+/// integer a condition computes is placed at no width, and a comparison
+/// reads no width of it.
 fn kind_of(ty: &Ty) -> Option<Held> {
     match ty {
         Ty::Int => Some(Held::Integer(Width {
@@ -3656,7 +3657,7 @@ fn kind_of(ty: &Ty) -> Option<Held> {
         })),
         Ty::Bool => Some(Held::Boolean),
         Ty::Value(held) => Some(held.clone()),
-        Ty::Name => None,
+        Ty::Name | Ty::Absent => None,
     }
 }
 
@@ -3740,15 +3741,29 @@ fn compared(op: Comparison, l: Typed<Tla>, r: Typed<Tla>) -> Result<Typed<Tla>, 
             r.ty.word()
         )
     };
-    let (Some(l_kind), Some(r_kind)) = (kind_of(&l.ty), kind_of(&r.ty)) else {
-        return Err(unlike());
+    let (l_value, r_value) = if l.ty == Ty::Absent || r.ty == Ty::Absent {
+        // docs/adr/0055: `null` is the absent value of the optional value
+        // it is compared with, and of no other.
+        let optional = |side: &Typed<Tla>| matches!(side.ty, Ty::Value(Held::Optional(_)));
+        if !(optional(&l) || optional(&r)) {
+            return Err(unlike());
+        }
+        let side = |typed: Typed<Tla>| match kind_of(&typed.ty) {
+            Some(kind) => computed(typed, kind),
+            None => Computation::Absent,
+        };
+        (side(l), side(r))
+    } else {
+        let (Some(l_kind), Some(r_kind)) = (kind_of(&l.ty), kind_of(&r.ty)) else {
+            return Err(unlike());
+        };
+        let literal = |side: &Typed<Tla>| matches!(side.term, Term::Int(_));
+        if !kinds_meet(&l_kind, literal(&l), &r_kind, literal(&r)) {
+            return Err(unlike());
+        }
+        (computed(l, l_kind), computed(r, r_kind))
     };
-    let literal = |side: &Typed<Tla>| matches!(side.term, Term::Int(_));
-    if !kinds_meet(&l_kind, literal(&l), &r_kind, literal(&r)) {
-        return Err(unlike());
-    }
-    let computation =
-        static_terms::compare_read(relation_of(op), computed(l, l_kind), computed(r, r_kind))?;
+    let computation = static_terms::compare_read(relation_of(op), l_value, r_value)?;
     written_value(&computation).map(|tla| reads(tla, Ty::Bool))
 }
 
@@ -4016,6 +4031,16 @@ impl Scope for PropertyScope<'_> {
         r: Typed<Tla>,
     ) -> Result<Typed<Tla>, String> {
         compared(op, l, r)
+    }
+
+    fn null(&mut self, against: &Ty) -> Result<Typed<Tla>, String> {
+        match against {
+            Ty::Value(Held::Optional(_)) => Ok(reads(Tla::atom("Absent".to_string()), Ty::Absent)),
+            other => Err(format!(
+                "compares {} with null, the absent value of an optional value alone",
+                other.word()
+            )),
+        }
     }
 
     fn needs_integers(&mut self) {
@@ -5923,6 +5948,63 @@ mod tests {
              a record alone",
             "`REC-3` (<sce:always>): compares a record `Slot` with an integer, which are of \
              no one type",
+        ] {
+            assert!(found.contains(expected), "missing {expected:?} in\n{found}");
+        }
+    }
+
+    /// docs/adr/0055; docs/adr/0156, D17: a property reads an optional value
+    /// the machine publishes as the model holds one: `null` compared with
+    /// it is whether it is absent, and a value compared with it is present
+    /// and equal, each written as the model compares an optional value of
+    /// the machine's own. Turns red if `null` is refused where an optional
+    /// value is compared with it, `!== null` is written as a negation of a
+    /// negation, or a present value is compared without `IsPresent`.
+    #[test]
+    fn a_property_reads_an_optional_value_the_machine_publishes() {
+        let module = written_of(
+            "published_values_optional_properties.scxml",
+            "published_values_exploration.scxml",
+        );
+        for expected in [
+            "(~IsPresent(obs.data.since))",
+            "IsPresent(obs.data.since)",
+            "(IsPresent(obs.data.since) /\\ (VariantGetUnsafe(\"Present\", obs.data.since) = \
+             obs.data.slot.number))",
+        ] {
+            assert!(
+                module.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                module.text
+            );
+        }
+        assert!(!module.text.contains("~(~IsPresent"), "{}", module.text);
+    }
+
+    /// docs/adr/0055: `null` is the absent value of an optional value alone,
+    /// and an optional value is compared by equality alone with a value of
+    /// the kind it holds. Turns red if an optional value is ordered or
+    /// compared with a text, or `null` is compared with what is no optional
+    /// value.
+    #[test]
+    fn null_is_compared_with_an_optional_value_alone() {
+        let body = r#"<sce:guarantee>
+                <sce:always req="OPT-1" cond="since &lt; 3"/>
+                <sce:always req="OPT-2" cond="holder === null"/>
+                <sce:always req="OPT-3" cond="since === holder"/>
+                <sce:always req="OPT-4" cond="null === null"/>
+            </sce:guarantee>"#;
+        let (code, found) = refusals_of(write(&published_values_with(body)));
+        assert_eq!(code, "no-translation", "{found:?}");
+        let found = found.join("\n");
+        for expected in [
+            "`OPT-1` (<sce:always>): orders an optional value, which the model compares by \
+             equality alone",
+            "`OPT-2` (<sce:always>): compares a string[8] with null, the absent value of an \
+             optional value alone",
+            "`OPT-3` (<sce:always>): compares an optional uint8 with a string[8], which are \
+             of no one type",
+            "`OPT-4` (<sce:always>): null or undefined, which the model's data do not hold",
         ] {
             assert!(found.contains(expected), "missing {expected:?} in\n{found}");
         }

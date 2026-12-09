@@ -1088,6 +1088,10 @@ pub enum Ty {
     /// [`translate`]: a `sce-static` document's are computed
     /// (`super::static_terms`).
     Value(Held),
+    /// `null`, the absent value of the optional value it is compared with
+    /// (docs/adr/0055): what a property compares such a `<data>` with, and
+    /// a translation of nothing else. No `<data>` holds one.
+    Absent,
 }
 
 impl Ty {
@@ -1106,7 +1110,7 @@ impl Ty {
     /// the names of events, so that only a scope that reads one compares it
     /// ([`Scope::compare`]).
     fn beyond(&self) -> bool {
-        matches!(self, Ty::Value(_))
+        matches!(self, Ty::Value(_) | Ty::Absent)
     }
 
     /// The type of a value of this type, as Apalache's type system (Snowcat)
@@ -1117,6 +1121,7 @@ impl Ty {
             Ty::Bool => "Bool".to_string(),
             Ty::Name => "$event".to_string(),
             Ty::Value(held) => held.snowcat(),
+            Ty::Absent => static_terms::ABSENT_TYPE.to_string(),
         }
     }
 
@@ -1130,6 +1135,7 @@ impl Ty {
                 let article = if word.starts_with('o') { "an" } else { "a" };
                 format!("{article} {word}")
             }
+            Ty::Absent => "null".to_string(),
         }
     }
 }
@@ -5443,6 +5449,7 @@ impl<'m> Writer<'m> {
                         Ty::Bool => format!("d.{id} \\in BOOLEAN"),
                         Ty::Name => format!("{prefix}EventOK(d.{id})"),
                         Ty::Value(held) => held.predicate(&format!("d.{id}")),
+                        Ty::Absent => format!("d.{id} = Absent"),
                     })
                     .collect();
                 let holds = if held.is_empty() {
@@ -9932,6 +9939,10 @@ impl<'m> Writer<'m> {
     }
 }
 
+/// Why `null` is refused where nothing gives it the optional value it is
+/// the absent value of.
+const NULLISH: &str = "null or undefined, which the model's data do not hold";
+
 /// What an expression reads, apart from its literals and its operators: the
 /// names, calls, members and strings it holds, which each context of
 /// translation answers for itself. A document's conditions read its data
@@ -9955,6 +9966,11 @@ pub(super) trait Scope {
     /// string as a value of that type.
     fn literal(&mut self, text: &str, _against: &Ty) -> Result<Typed<Self::Var>, String> {
         self.string(text)
+    }
+    /// `null` compared with a value of the type `against`: only a scope
+    /// that reads an optional value has one.
+    fn null(&mut self, _against: &Ty) -> Result<Typed<Self::Var>, String> {
+        Err(NULLISH.to_string())
     }
     /// `l` compared with `r` by `op`, where either is a value beyond the
     /// integers, the booleans and the names of events ([`Ty::Value`]): only
@@ -10067,6 +10083,17 @@ pub(super) fn translate<S: Scope + ?Sized>(
                     let r = scope.literal(text, &l.ty)?;
                     (l, r)
                 }
+                // `null` is read as the absent value of what it is compared
+                // with (`Scope::null`).
+                (ExprKind::Nullish, _) if compared => {
+                    let r = translate(right, scope)?;
+                    (scope.null(&r.ty)?, r)
+                }
+                (_, ExprKind::Nullish) if compared => {
+                    let l = translate(left, scope)?;
+                    let r = scope.null(&l.ty)?;
+                    (l, r)
+                }
                 _ => (translate(left, scope)?, translate(right, scope)?),
             };
             if let Operator::Compare(comparison) = &operator {
@@ -10121,9 +10148,7 @@ pub(super) fn translate<S: Scope + ?Sized>(
             ))
         }
         ExprKind::Str(text) => scope.string(text),
-        ExprKind::Nullish => {
-            Err("null or undefined, which the model's data do not hold".to_string())
-        }
+        ExprKind::Nullish => Err(NULLISH.to_string()),
         ExprKind::Call { callee, args } => scope.call(callee, args),
         ExprKind::Member { object, property } => scope.member(object, Some(&property.text)),
         ExprKind::Index { object, .. } => scope.member(object, None),

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0055; docs/adr/0115, D15; docs/adr/0156, D17: a property reads
+     the optional value the locker publishes in the form its model holds
+     one: whether it is absent, compared with null, and its value where it
+     is present, compared with a field of the slot. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="published_values_optional_properties">
+  <sce:machine src="published_values.scxml"/>
+  <sce:guarantee>
+    <sce:always req="OPT-1" cond="In('held') || since === null"/>
+    <sce:always req="OPT-2" cond="!In('held') || since !== null"/>
+    <sce:always req="OPT-3" cond="since === null || since === slot.number"/>
+  </sce:guarantee>
+</scxml>
