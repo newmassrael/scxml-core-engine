@@ -3707,7 +3707,7 @@ abstract class StateMachineEngine<S : State, E : Event>(
                 .map { (history, states) ->
                     historyIdOf(history) to states.sortedBy(::documentOrderOf).map(::stateIdOf)
                 }
-                .sortedBy { it.first }
+                .sortedWith { a, b -> Json.compareKeys(a.first, b.first) }
                 .toMap(LinkedHashMap()),
             pending = pending,
             invokes = SavedInvokes.Resumed(children),
@@ -3763,7 +3763,12 @@ abstract class StateMachineEngine<S : State, E : Event>(
             }
         }
         return running
-            .sortedWith(compareBy<Pair<HostInvokeRequest, Long?>>({ it.first.processorType }, { it.first.invokeId }))
+            // By type and then id, each by its code points (docs/adr/0151, D2): the
+            // order every backend writes them in, which `String.compareTo` is not.
+            .sortedWith { a, b ->
+                Json.compareKeys(a.first.processorType, b.first.processorType).takeIf { it != 0 }
+                    ?: Json.compareKeys(a.first.invokeId, b.first.invokeId)
+            }
             .map { (request, deadlineAt) ->
                 SavedHostInvoke(
                     processorType = request.processorType,

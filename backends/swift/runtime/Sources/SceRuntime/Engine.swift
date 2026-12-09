@@ -2815,7 +2815,16 @@ extension Engine {
             }
         }
         return running
-            .sorted { ($0.request.processorType, $0.request.invokeID) < ($1.request.processorType, $1.request.invokeID) }
+            // By type and then id, each by its UTF-8 bytes, which is the order of its code points (docs/adr/0151,
+            // D2): `String`'s `<` and `==` compare canonically equivalent texts as one.
+            .sorted { left, right in
+                let leftType = left.request.processorType.utf8
+                let rightType = right.request.processorType.utf8
+                if !leftType.elementsEqual(rightType) {
+                    return leftType.lexicographicallyPrecedes(rightType)
+                }
+                return left.request.invokeID.utf8.lexicographicallyPrecedes(right.request.invokeID.utf8)
+            }
             .map { run in
                 SavedHostInvoke(
                     processorType: run.request.processorType, invokeID: run.request.invokeID, src: run.request.src,

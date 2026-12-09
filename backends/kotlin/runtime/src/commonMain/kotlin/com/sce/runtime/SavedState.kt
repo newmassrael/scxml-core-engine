@@ -1212,9 +1212,14 @@ private fun readParams(members: Map<*, *>, what: String): Map<String, List<Strin
     return read
 }
 
-/** `params` as a saved state writes them: by name, so the text one machine writes is every backend's. */
+/**
+ * `params` as a saved state writes them: by name, each by its code points ([Json.compareKeys]), so the text one
+ * machine writes is every backend's.
+ */
 private fun paramsToJson(params: Map<String, List<String>>): Map<String, Any?> =
-    params.entries.sortedBy { it.key }.associateTo(LinkedHashMap()) { it.key to it.value }
+    params.entries
+        .sortedWith { a, b -> Json.compareKeys(a.key, b.key) }
+        .associateTo(LinkedHashMap()) { it.key to it.value }
 
 /**
  * An `<invoke>` a declared host invoker is running, as it is started again
