@@ -50719,6 +50719,9 @@ struct AlgorithmBodyCfg<'a> {
     /// The parameters the body reads through the const pointer a C11
     /// algorithm is lent each by ([`LangCtx::lent`]).
     lent: &'a std::collections::BTreeSet<String>,
+    /// The locals a C11 body builds where its caller's place stands
+    /// ([`LangCtx::in_place`]).
+    in_place: &'a std::collections::BTreeSet<String>,
 }
 
 /// Lower an algorithm body into a multi-line code string in the target
@@ -50734,7 +50737,9 @@ fn lower_algorithm_body(
 ) -> Result<String, ForgeError> {
     let mut out = String::new();
     let pad = "    ".repeat(indent);
-    let l = LangCtx::new(cfg.lang, cfg.imports).lending(cfg.lent.iter().cloned());
+    let l = LangCtx::new(cfg.lang, cfg.imports)
+        .lending(cfg.lent.iter().cloned())
+        .building_in_place(cfg.in_place.iter().cloned());
     // Pre-pass: collect every local that an `<sce:assign target>` targets
     // anywhere in the body so the Var arm can choose `let` vs `let mut`
     // on Rust without triggering `unused_mut` under `-D warnings`
@@ -60184,6 +60189,7 @@ fn render_algorithm(
             maps: held_maps,
             ticks: ticks.as_ref(),
             lent: &lent,
+            in_place: &in_place,
         },
         body_indent,
     )?;
