@@ -480,6 +480,11 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), Brows
         backoff,
         durable: true,
         instance: false,
+        own: own.clone(),
+        own_instance: None,
+        // docs/adr/0152, D9: an audience lists the instances of open machines, and a page's node
+        // is none (`instance: false`), so its binding carries no subscription.
+        subscribed: Vec::new(),
     };
     Ok((settings, RequestKey::new(&public_key), own))
 }

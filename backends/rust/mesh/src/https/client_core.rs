@@ -66,8 +66,13 @@ use super::{
 use crate::frame::{self, LinkVersion, Unframed};
 use crate::generated::envelope::Envelope;
 use crate::outbound::Attempts;
+use crate::peers::Subscribed;
 use crate::reconnect::Backoff;
+use crate::values::holding::{Holding, Taken};
+use crate::values::wire::{read_envelope, Cursor, Value, WireError};
+use crate::values::ONE_ROW;
 use sce_forge_runtime::codec::SceCursor;
+use sce_rust_runtime::record_cbor;
 
 /// Headers, in order, each a name and its value.
 pub(super) type Fields = Vec<(String, String)>;
@@ -100,6 +105,14 @@ pub(super) struct CoreSettings {
     /// the pair: it joins before it carries anything, and makes every other exchange under the
     /// incarnation its server offered it.
     pub(super) instance: bool,
+    /// The machine the client speaks as, and its instance when it is one: the sender each
+    /// `valueSubscribe` it sends names (docs/adr/0152, D4).
+    pub(super) own: String,
+    pub(super) own_instance: Option<String>,
+    /// The values of the server the client may subscribe to (docs/adr/0152, D1 and D6), each
+    /// with where its session's key is read and the record it is presented as. Empty for a
+    /// binding that carries no subscription.
+    pub(super) subscribed: Vec<Subscribed>,
 }
 
 /// One of the client's two lines of exchanges, each with at most one in flight.
@@ -129,6 +142,13 @@ pub(super) enum Input {
     Woken(Lane),
     /// The host reported what a durable checkpoint of its own holds (docs/adr/0109, D10).
     Held(Received),
+    /// The machine asked to subscribe to, or to end its subscription to, the value `value` of
+    /// the server, of the session `session_key` (docs/adr/0152, D6).
+    Subscribe {
+        value: String,
+        session_key: Option<String>,
+        ends: bool,
+    },
     /// The client stops.
     Stop,
 }
@@ -283,6 +303,9 @@ struct Sent {
     /// What the request asked of an instance's membership (docs/adr/0113, D4): nothing, for a
     /// client that is no instance.
     asked: Asked,
+    /// The cursor the request named of each subscription, by number (docs/adr/0152, D7): what
+    /// a page of its response is read against.
+    named: Vec<(u64, Cursor)>,
 }
 
 /// What an instance's request asked of its membership (docs/adr/0113, D4).
@@ -322,6 +345,12 @@ fn number_of(message: &[u8]) -> Option<u64> {
     Envelope::decode(&mut SceCursor::new(envelope))
         .ok()
         .and_then(|envelope| envelope.sequence_no)
+}
+
+/// The value a message of a response carries (docs/adr/0152, D4), read as its frame's envelope:
+/// `None` for a message of the mailbox.
+fn value_of(message: &[u8]) -> Option<Result<Value, WireError>> {
+    read_envelope(&frame::envelope_of(message)).map(|(_, value)| value)
 }
 
 /// What of a message an exchange carried the host is told back (unsent, carried, fenced): the
@@ -442,6 +471,10 @@ pub(super) struct ClientCore {
     send: LaneState,
     /// What the client holds of its membership, when it is an instance of an open machine.
     membership: Option<Membership>,
+    /// What the client holds of the values it subscribes to (docs/adr/0152, D3 and D7), and
+    /// whether a subscription was made or ended since a request last named them.
+    values: Holding,
+    values_moved: bool,
     /// The run of the trace this core's steps are recorded in, while its tests record one
     /// ([`super::client_core_trace`]).
     #[cfg(test)]
@@ -469,6 +502,8 @@ impl ClientCore {
             poll: LaneState::new(),
             send: LaneState::new(),
             membership,
+            values: Holding::new(),
+            values_moved: false,
             #[cfg(test)]
             run,
         }
@@ -500,6 +535,11 @@ impl ClientCore {
             Input::Answered(lane, outcome) => self.take_answer(lane, outcome, &mut effects),
             Input::Woken(lane) => self.wake(lane, &mut effects),
             Input::Held(received) => self.hold(&received),
+            Input::Subscribe {
+                value,
+                session_key,
+                ends,
+            } => self.subscribe(&value, session_key.as_deref(), ends, &mut effects),
             Input::Stop => self.stop(&mut effects),
         }
         #[cfg(test)]
@@ -526,6 +566,42 @@ impl ClientCore {
         self.outbox.push_back(transmission);
         if matches!(self.send.phase, Phase::Idle) {
             self.wait(Lane::Send, Wait::For(Duration::ZERO), effects);
+        }
+    }
+
+    /// The value the server publishes that this client may subscribe to by the name `value`
+    /// (docs/adr/0152, D6), when its binding lists it.
+    pub(super) fn subscribed(&self, value: &str) -> Option<Subscribed> {
+        self.settings
+            .subscribed
+            .iter()
+            .find(|subscribed| subscribed.value == value)
+            .copied()
+    }
+
+    /// Subscribe to the value `value` of the session `session_key`, or end the subscription
+    /// (docs/adr/0152, D6): the next request names it, and the send lane makes one now, so that
+    /// a held poll does not keep it waiting. A client that stopped makes no request any more.
+    fn subscribe(
+        &mut self,
+        value: &str,
+        session_key: Option<&str>,
+        ends: bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        if self.stopped {
+            return;
+        }
+        let moved = if ends {
+            self.values.unsubscribe(value, session_key)
+        } else {
+            self.values.subscribe(value, session_key)
+        };
+        if moved {
+            self.values_moved = true;
+            if matches!(self.send.phase, Phase::Idle) {
+                self.wait(Lane::Send, Wait::For(Duration::ZERO), effects);
+            }
         }
     }
 
@@ -590,7 +666,7 @@ impl ClientCore {
                 self.send.phase = Phase::Idle;
                 return;
             }
-            (Lane::Send, _) if self.outbox.is_empty() => {
+            (Lane::Send, _) if self.outbox.is_empty() && !self.values_moved => {
                 self.send.phase = Phase::Idle;
                 return;
             }
@@ -634,14 +710,28 @@ impl ClientCore {
         if let Some(authorization) = &self.settings.authorization {
             headers.push(("Authorization".to_string(), authorization.clone()));
         }
+        let mut body = join_sequence(
+            carried
+                .iter()
+                .map(|transmission| transmission.message.as_slice()),
+        );
+        // docs/adr/0152, D3 and D4: every request but a join, which carries nothing, names each
+        // subscription with the cursor the client holds of it, after what it carries.
+        let named = if asked == Asked::Join {
+            Vec::new()
+        } else {
+            self.values_moved = false;
+            for subscribe in self.values.subscribes() {
+                if let Some(message) = self.value_message(Value::Subscribe(subscribe)) {
+                    body.extend_from_slice(&message);
+                }
+            }
+            self.values.named()
+        };
         let request = HttpsRequest {
             url: self.settings.url.clone(),
             headers,
-            body: join_sequence(
-                carried
-                    .iter()
-                    .map(|transmission| transmission.message.as_slice()),
-            ),
+            body,
             timeout: hold.saturating_add(self.settings.exchange_timeout),
         };
         let exchange = Exchange {
@@ -651,6 +741,7 @@ impl ClientCore {
                 fresh,
                 answered: None,
                 asked,
+                named,
             },
         };
         // §mesh-22.9: a client that verifies or signs draws a nonce for each
@@ -664,6 +755,16 @@ impl ClientCore {
         } else {
             self.carry(lane, exchange, request, effects);
         }
+    }
+
+    /// `value` as a request carries it: an envelope from the machine the client speaks as, in a
+    /// link frame for the group (SCE_MESH.md section 22.2). `None` for one past the bounds of an
+    /// envelope, which no cursor of a deployment the build took is (docs/adr/0152, D4 and D9).
+    fn value_message(&self, value: Value) -> Option<Vec<u8>> {
+        let envelope = value
+            .envelope(&self.settings.own, self.settings.own_instance.as_deref())
+            .ok()?;
+        frame::frame(&envelope, None).ok()
     }
 
     /// The envelopes the next exchange carries, oldest first: as many as its bound holds, and at
@@ -937,7 +1038,62 @@ impl ClientCore {
             }
         }
         self.take_mailbox(&sent.mark, response, effects);
+        self.take_values(&sent.named, response, effects);
         Then::Continue
+    }
+
+    /// Take what a `200` owed the subscriptions its request named, `named`, by the rules of
+    /// D7 (docs/adr/0152; [`Holding::take`]), after its mailbox: tell the host of each value it
+    /// changed, whole, and of each end the client did not ask for.
+    fn take_values(
+        &mut self,
+        named: &[(u64, Cursor)],
+        response: &HttpsResponse,
+        effects: &mut Vec<Effect>,
+    ) {
+        if self.values.is_empty() {
+            return;
+        }
+        let values: Vec<Value> = split_sequence(&response.body)
+            .iter()
+            .filter_map(|message| value_of(message))
+            .filter_map(Result::ok)
+            .collect();
+        if values.is_empty() {
+            return;
+        }
+        for taken in self.values.take(named, values) {
+            let event = match taken {
+                Taken::Changed { value, rows, .. } => self.notified(value, &rows),
+                Taken::Ended { value, reason, .. } => LinkEvent::Unsubscribed(
+                    self.settings.server.clone(),
+                    value,
+                    reason.declared_name().to_string(),
+                ),
+            };
+            effects.push(Effect::Tell(event));
+        }
+    }
+
+    /// What the host is told of the value `value` whose rows are now `rows` (docs/adr/0152,
+    /// D6): its one row read under the record the binding presents it as, the data of
+    /// `field.notify.<value>`; or, when it cannot be read so, why, as an end.
+    fn notified(&self, value: String, rows: &[(Vec<u8>, Vec<u8>)]) -> LinkEvent {
+        let server = self.settings.server.clone();
+        let record = self.subscribed(&value).map(|subscribed| subscribed.record);
+        let bytes = rows
+            .iter()
+            .find(|(key, _)| key.as_slice() == ONE_ROW)
+            .map(|(_, bytes)| bytes.as_slice());
+        let why = match (record, bytes) {
+            (Some(record), Some(bytes)) => match record_cbor::decode(bytes, record) {
+                Ok(data) => return LinkEvent::Notified(server, value, data),
+                Err(refusal) => alloc::format!("its value does not decode: {refusal}"),
+            },
+            (None, _) => "the binding lists no such value".to_string(),
+            (_, None) => "its value holds no row".to_string(),
+        };
+        LinkEvent::Unsubscribed(server, value, why)
     }
 
     /// §mesh-22.4: load shed is neither a failure nor a lost server. What the request carried goes
@@ -1030,7 +1186,11 @@ impl ClientCore {
                 self.settings.server.clone(),
             )));
         }
-        let envelopes = split_sequence(&response.body);
+        // docs/adr/0152, D4: the value envelopes after the mailbox's are numbered by nothing.
+        let envelopes: Vec<Vec<u8>> = split_sequence(&response.body)
+            .into_iter()
+            .filter(|message| value_of(message).is_none())
+            .collect();
         let Some(first) = response
             .header(FIRST_HEADER)
             .and_then(|value| value.trim().parse::<u64>().ok())
@@ -1382,6 +1542,9 @@ mod tests {
             },
             durable: false,
             instance: false,
+            own: "phone".to_string(),
+            own_instance: None,
+            subscribed: Vec::new(),
         }
     }
 
@@ -3164,6 +3327,191 @@ mod tests {
             a_refused_credential_goes_again_once_counted_and_then_is_refused,
         ),
     ];
+
+    /// The record of the value `board` the tests subscribe to: one unsigned field `id`.
+    const BOARD_RECORD: &str = r#"{"record":[["id",false,{"uint":32},null]]}"#;
+
+    /// A client whose binding lists the value `board` of the server's one session.
+    fn subscribing() -> CoreSettings {
+        CoreSettings {
+            subscribed: alloc::vec![Subscribed {
+                value: "board",
+                key_from: crate::peers::KeyFrom::One,
+                record: BOARD_RECORD,
+            }],
+            ..settings()
+        }
+    }
+
+    /// `values` as the server writes them after a mailbox: each an envelope from `cloud` in a
+    /// link frame for the group.
+    fn value_body(values: &[Value]) -> Vec<u8> {
+        values
+            .iter()
+            .flat_map(|value| {
+                frame::frame(&value.envelope("cloud", None).expect("an envelope"), None)
+                    .expect("a frame")
+            })
+            .collect()
+    }
+
+    /// The value envelopes a body carries.
+    fn values_in(body: &[u8]) -> Vec<Value> {
+        split_sequence(body)
+            .iter()
+            .filter_map(|message| value_of(message))
+            .map(|value| value.expect("a value that decodes"))
+            .collect()
+    }
+
+    fn named(cursor: Cursor) -> Value {
+        Value::Subscribe(crate::values::wire::Subscribe {
+            number: 1,
+            asked: Some(crate::values::wire::Asked {
+                value: "board".to_string(),
+                session_key: None,
+                cursor,
+            }),
+        })
+    }
+
+    /// docs/adr/0152, D3, D6 and D7: a subscribe wakes the send lane, and every request after it
+    /// names the subscription with the cursor held; a reset's last page and its unit tell the
+    /// machine the value, whole, read under its record, once; a first page answering a request
+    /// that named another cursor is dropped. Red if `begin` leaves the subscribes out of a
+    /// request, if `take_values` is not called on a `200`, or if a value envelope is numbered
+    /// as the mailbox's.
+    #[test]
+    fn a_subscription_is_named_by_every_request_and_its_value_told_once_taken() {
+        use crate::values::wire::{Change, Move, Reset, Row};
+
+        let mut core = ready(subscribing());
+        assert_eq!(
+            core.step(Input::Subscribe {
+                value: "board".to_string(),
+                session_key: None,
+                ends: false,
+            }),
+            [wait_ms(Lane::Send, 0)]
+        );
+        let request = carried(&core.step(Input::Woken(Lane::Send)));
+        assert_eq!(values_in(&request.body), [named(Cursor::Nothing)]);
+        let row = record_cbor::encode(r#"{"id":5}"#, BOARD_RECORD).expect("a record");
+        let reset = |first: u64, last: bool| {
+            Value::Reset(Reset {
+                number: 1,
+                generation: [3; 16],
+                version: first,
+                first,
+                after: None,
+                through: Some(ONE_ROW.to_vec()),
+                rows: alloc::vec![Row {
+                    key: ONE_ROW.to_vec(),
+                    bytes: row.clone(),
+                }],
+                last,
+            })
+        };
+        let unit = Value::Change(Change {
+            version: 4,
+            moves: alloc::vec![Move {
+                number: 1,
+                from: 4,
+                rows: Vec::new(),
+                removed: Vec::new(),
+            }],
+        });
+        assert_eq!(
+            core.step(answered(
+                Lane::Send,
+                ok(None, &value_body(&[reset(4, true), unit.clone()]))
+            )),
+            [
+                counted(ExchangeOutcome::Ok),
+                told(LinkEvent::Notified(
+                    "cloud".to_string(),
+                    "board".to_string(),
+                    r#"{"id":5}"#.to_string(),
+                )),
+            ]
+        );
+        // The poll in flight was sent before the subscribe, and named no cursor: what answers it
+        // is of no read the client holds.
+        let effects = core.step(answered(
+            Lane::Poll,
+            ok(None, &value_body(&[reset(9, true), unit])),
+        ));
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Tell(LinkEvent::Notified(..)))),
+            "{effects:?}"
+        );
+        assert_eq!(
+            values_in(&carried(&effects).body),
+            [named(Cursor::Whole {
+                generation: [3; 16],
+                version: 4,
+            })]
+        );
+    }
+
+    /// docs/adr/0152, D4 and D6: the value envelopes after a mailbox are numbered by nothing, so
+    /// the mailbox before them is taken as it is numbered; an end the client did not ask for is
+    /// told with its reason; and an end asked for names the number alone until it arrives. Red if
+    /// `take_mailbox` counts the value envelopes, or an unasked end is not told.
+    #[test]
+    fn an_end_not_asked_for_is_told_after_the_mailbox_it_follows() {
+        use crate::values::wire::{End, ValueEndReason};
+
+        let mut core = ready(subscribing());
+        core.step(Input::Subscribe {
+            value: "board".to_string(),
+            session_key: None,
+            ends: false,
+        });
+        carried(&core.step(Input::Woken(Lane::Send)));
+        let ended = Value::End(End {
+            number: 1,
+            reason: ValueEndReason::NotInAudience,
+        });
+        let mut body = alloc::vec![0x01];
+        body.extend(value_body(&[ended]));
+        assert_eq!(
+            core.step(answered(Lane::Send, ok(Some(1), &body))),
+            [
+                counted(ExchangeOutcome::Ok),
+                arrived(&[0x01]),
+                told(LinkEvent::Unsubscribed(
+                    "cloud".to_string(),
+                    "board".to_string(),
+                    ValueEndReason::NotInAudience.declared_name().to_string(),
+                )),
+            ]
+        );
+        assert_eq!(core.received().number, 1, "the value envelope was numbered");
+
+        core.step(Input::Subscribe {
+            value: "board".to_string(),
+            session_key: None,
+            ends: false,
+        });
+        carried(&core.step(Input::Woken(Lane::Send)));
+        core.step(answered(Lane::Send, ok(None, &[])));
+        core.step(Input::Subscribe {
+            value: "board".to_string(),
+            session_key: None,
+            ends: true,
+        });
+        let request = carried(&core.step(Input::Woken(Lane::Send)));
+        assert_eq!(
+            values_in(&request.body),
+            [Value::Subscribe(crate::values::wire::Subscribe {
+                number: 2,
+                asked: None,
+            })]
+        );
+    }
 
     /// `tests/mesh_corpora/https_client_core_corpus.json` holds the runs of every scenario as the core
     /// takes them now, which the C++ core is held to (tests/mesh/HttpsClientCoreCorpusTest.cpp).
