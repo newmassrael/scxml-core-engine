@@ -36,7 +36,7 @@ use regex::Regex;
 
 use crate::ecmascript::parser::parse_expression;
 use crate::forge::model::{PropertyRefinement, RefinementValue};
-use crate::formal::document_model::{self, tla_string, Tla, Ty, Typed};
+use crate::formal::document_model::{self, tla_string, Held, Tla, Ty, Typed};
 use crate::formal::isolation::{uncommented, DEFINITION};
 
 use super::{
@@ -299,6 +299,14 @@ enum Valued {
 }
 
 impl Valued {
+    /// The type of a value of the model's domain; none of a text.
+    fn held(&self) -> Option<Ty> {
+        match self {
+            Valued::Typed(ty) => Some(ty.clone()),
+            Valued::Text => None,
+        }
+    }
+
     fn word(&self) -> String {
         match self {
             Valued::Typed(ty) => ty.word(),
@@ -522,7 +530,7 @@ pub(super) fn write(
                 (when, then) => failed.extend(when.err().into_iter().chain(then.err())),
             }
         }
-        let otherwise = match value_of(&mut read, &map.otherwise) {
+        let mut otherwise = match value_of(&mut read, &map.otherwise) {
             Ok((otherwise, ty)) => {
                 types.push(ty);
                 Some(otherwise)
@@ -556,6 +564,32 @@ pub(super) fn write(
             }
             whole = false;
             continue;
+        }
+        // docs/adr/0156, D17: a text a map gives by `value=` where it gives
+        // a text the machine holds as well is written as the model holds that
+        // text, its code points, so the map gives values of one encoding.
+        if let Some(held) = types.iter().find_map(Valued::held) {
+            let given = map
+                .cases
+                .iter()
+                .map(|case| &case.then)
+                .chain(std::iter::once(&map.otherwise));
+            let terms = arms
+                .iter_mut()
+                .map(|(_, then)| then)
+                .chain(otherwise.iter_mut());
+            for ((value, term), ty) in given.zip(terms).zip(types.iter_mut()) {
+                let RefinementValue::Text(text) = value else {
+                    continue;
+                };
+                if let Some(read) = super::text_literal(text, &held) {
+                    *term = read.term.written();
+                    *ty = Valued::Typed(match held {
+                        Ty::Value(Held::Text { .. }) => held.clone(),
+                        _ => read.ty,
+                    });
+                }
+            }
         }
         if let Some(other) = types.iter().find(|ty| **ty != types[0]) {
             writer.refusals.push(format!(
@@ -1134,6 +1168,30 @@ mod tests {
             text.find("Prophesy(p_observes) ==") < text.find("PInit =="),
             "Prophesy is defined before the steps that take it:\n{text}"
         );
+    }
+
+    /// docs/adr/0156, D6 and D17: a text a map gives by `value=` where the
+    /// map gives a text the machine holds as well is written as the model
+    /// writes that text, its code points, so the promise is given values of
+    /// one encoding and a case that gives the text the machine holds equals
+    /// it. Turns red if the text is written as a TLA+ string beside the
+    /// code points, or the map is refused as of two types.
+    #[test]
+    fn a_text_a_map_gives_is_written_as_the_text_the_machine_holds() {
+        let written = write_module(&documents_of(
+            "published_values_refines_properties.scxml",
+            "published_values_exploration.scxml",
+        ))
+        .expect("a module");
+        let expected =
+            "RefinementMap_who ==\n    IF (\"held\" \\in obs.conf) THEN <<97, 110, 110>>\n    \
+                        ELSE obs.data.holder\n\n";
+        assert!(
+            written.text.contains(expected),
+            "missing {expected:?} in\n{}",
+            written.text
+        );
+        assert!(!written.text.contains("\"ann\""), "{}", written.text);
     }
 
     /// docs/adr/0156, D6: a map gives values of one type, its cases are

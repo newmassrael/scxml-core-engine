@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D6 and D17: the locker refines the promise it is written
+     against, whose name is a text as the locker's model holds one. The map
+     gives the name by a text where the locker is held and by the text the
+     locker holds where it is free, so the text given by `value` is written
+     as the model writes the one the locker holds, its code points, and the
+     map gives values of one encoding. Each take is a step of Take and each
+     give one of Give, so the judge must find it holding and not vacuous. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="published_values_refines_properties">
+  <sce:machine src="published_values.scxml"/>
+  <sce:refines req="REF-TEXT-1" src="HeldService.tla" spec="Spec">
+    <sce:map name="who">
+      <sce:case when="In('held')" value="ann"/>
+      <sce:otherwise expr="holder"/>
+    </sce:map>
+    <sce:clause action="Take"/>
+    <sce:clause action="Give"/>
+  </sce:refines>
+</scxml>

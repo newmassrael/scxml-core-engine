@@ -280,6 +280,11 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties turnstile_refines_properties.scxml turnstile_exploration.scxml 0 \
         "REF-1 (<sce:refines>): holds within: the most events from outside (4) reached" \
         "every property holds as judged"
+    # docs/adr/0156, D17: a map gives a text by `value` and the text the
+    # locker holds, both as code points, so a text written as a TLA+ string
+    # never equals the promise's and the refinement fails.
+    judge_properties published_values_refines_properties.scxml published_values_exploration.scxml 0 \
+        "every property holds as judged"
     REFINED="$(mktemp -d)"
     PROPERTIES_FLAGS=(--scenarios "$REFINED")
     judge_properties turnstile_unpaid_refines_properties.scxml turnstile_unpaid_exploration.scxml 1 \
