@@ -3927,6 +3927,11 @@ pub enum DiagnosticCode {
     /// its sessions: it is no keyed pool (docs/adr/0152, D9).
     #[serde(rename = "mesh/deploy-subscribable-not-durable")]
     MeshDeploySubscribableNotDurable,
+    /// A binding that carries the subscriptions to a value does not sign them:
+    /// an authenticator other than `key`, no `sign:` on the server's side or
+    /// no `verify:` on the client's (docs/adr/0152, D3 and D9).
+    #[serde(rename = "mesh/deploy-subscribable-unsigned")]
+    MeshDeploySubscribableUnsigned,
     /// A machine's `receipt:` block cannot be kept: a field below 1, or no
     /// durable binding on the machine to read it.
     #[serde(rename = "mesh/deploy-invalid-receipt")]
@@ -4576,6 +4581,14 @@ pub enum DiagnosticCode {
     /// Mesh core serves no subscription (D9).
     #[serde(rename = "mesh/codegen-subscriptions-unsupported")]
     MeshCodegenSubscriptionsUnsupported,
+    /// A value of a machine's `subscribable:` that its document does not hold
+    /// as the entry says (docs/adr/0152, D1).
+    #[serde(rename = "mesh/codegen-subscribable-mismatch")]
+    MeshCodegenSubscribableMismatch,
+    /// The cursors of the subscriptions an instance holds do not fit, at their
+    /// largest, in the binding's `max_body_bytes` (docs/adr/0152, D4 and D9).
+    #[serde(rename = "mesh/codegen-subscribable-cursors-exceed-body")]
+    MeshCodegenSubscribableCursorsExceedBody,
     // Mesh I/O
     #[serde(rename = "mesh/io")]
     MeshIo,
@@ -5566,6 +5579,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployInvalidSubscribable,
         MeshDeploySubscribableAudienceNotOpen,
         MeshDeploySubscribableNotDurable,
+        MeshDeploySubscribableUnsigned,
         MeshDeploySessionsKeyNotInRequest,
         MeshDeployConfigMissing,
         MeshDeployConfigUnknown,
@@ -5725,6 +5739,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshCodegenPrincipalUnproved,
         // ADR 0152, D9: a subscription on a core that serves none
         MeshCodegenSubscriptionsUnsupported,
+        // ADR 0152, D1 and D4: a value the document does not hold as written, cursors past a body
+        MeshCodegenSubscribableMismatch,
+        MeshCodegenSubscribableCursorsExceedBody,
         // Mesh Io
         MeshIo,
         // Forge generated-source drift detection (SCE Protocol-Synthesis RFC §synth-6.2.6)
@@ -6629,9 +6646,11 @@ impl DiagnosticCode {
             MeshDeployInvalidJournal => Some("ADR 0114 D4"),
 
             // ── A value clients subscribe to (docs/adr/0152, D1 and D9) ──
-            MeshDeployInvalidSubscribable | MeshDeploySubscribableAudienceNotOpen => {
-                Some("ADR 0152 D1")
-            }
+            MeshDeployInvalidSubscribable
+            | MeshDeploySubscribableAudienceNotOpen
+            | MeshCodegenSubscribableMismatch => Some("ADR 0152 D1"),
+            MeshDeploySubscribableUnsigned => Some("ADR 0152 D3"),
+            MeshCodegenSubscribableCursorsExceedBody => Some("ADR 0152 D4"),
             MeshDeploySubscribableNotDurable | MeshCodegenSubscriptionsUnsupported => {
                 Some("ADR 0152 D9")
             }
@@ -7631,6 +7650,7 @@ impl DiagnosticCode {
             | MeshDeployInvalidSubscribable
             | MeshDeploySubscribableAudienceNotOpen
             | MeshDeploySubscribableNotDurable
+            | MeshDeploySubscribableUnsigned
             | MeshDeploySessionsKeyNotInRequest
             | MeshDeployConfigMissing
             | MeshDeployConfigUnknown
@@ -7766,6 +7786,8 @@ impl DiagnosticCode {
             | MeshCodegenJournalReadRefused
             | MeshCodegenPrincipalUnproved
             | MeshCodegenSubscriptionsUnsupported
+            | MeshCodegenSubscribableMismatch
+            | MeshCodegenSubscribableCursorsExceedBody
             | MeshIo
             | ForgeSourceHashMismatch
             | ForgeSourceHashInputUncovered
@@ -8475,6 +8497,7 @@ impl DiagnosticCode {
             MeshDeployInvalidSubscribable => "mesh/deploy-invalid-subscribable",
             MeshDeploySubscribableAudienceNotOpen => "mesh/deploy-subscribable-audience-not-open",
             MeshDeploySubscribableNotDurable => "mesh/deploy-subscribable-not-durable",
+            MeshDeploySubscribableUnsigned => "mesh/deploy-subscribable-unsigned",
             MeshDeployInvalidReceipt => "mesh/deploy-invalid-receipt",
             MeshDeployReceiptWithoutPersistence => "mesh/deploy-receipt-without-persistence",
             MeshDeployInvalidStoreBinding => "mesh/deploy-invalid-store-binding",
@@ -8686,6 +8709,10 @@ impl DiagnosticCode {
             MeshCodegenJournalReadRefused => "mesh/codegen-journal-read-refused",
             MeshCodegenPrincipalUnproved => "mesh/codegen-principal-unproved",
             MeshCodegenSubscriptionsUnsupported => "mesh/codegen-subscriptions-unsupported",
+            MeshCodegenSubscribableMismatch => "mesh/codegen-subscribable-mismatch",
+            MeshCodegenSubscribableCursorsExceedBody => {
+                "mesh/codegen-subscribable-cursors-exceed-body"
+            }
             MeshIo => "mesh/io",
             ForgeSourceHashMismatch => "forge/source-hash-mismatch",
             ForgeSourceHashInputUncovered => "forge/source-hash-input-uncovered",
@@ -24264,6 +24291,19 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:2324e5f55a839c2c","code":"mesh/deploy-subscribable-audience-not-open","stage":"mesh-deploy","spec":"ADR 0152 D1","message":"machine 'rooms': `subscribable:` entry 'board' names 'clock' in its audience, which is not an open machine (`instances: open`): a subscriber is an instance of an open machine, which the server knows only as it arrives (docs/adr/0152, D1).","actual":"clock"}"#,
             ),
             (
+                "mesh/deploy-subscribable-unsigned",
+                DeployError::SubscribableUnsigned {
+                    machine: "phone".into(),
+                    binding: "#rooms".into(),
+                    field: "verify",
+                    publisher: "rooms".into(),
+                    value: "board".into(),
+                    reason: "it names no `verify:`, the key the client verifies the server's responses by".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:56fc9790893d6862","code":"mesh/deploy-subscribable-unsigned","stage":"mesh-deploy","spec":"ADR 0152 D3","message":"machine 'phone': binding '#rooms' in deploy.yaml carries the subscriptions to `subscribable:` entry 'board' of machine 'rooms', and it names no `verify:`, the key the client verifies the server's responses by: a subscription's cursors travel in a request body the client signs, and what is owed to it in a response the server signs and the client verifies (docs/adr/0152, D3 and D9)."}"#,
+            ),
+            (
                 "mesh/deploy-subscribable-not-durable",
                 DeployError::SubscribableNotDurable {
                     machine: "rooms".into(),
@@ -25829,6 +25869,28 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:148c615074db06f6","code":"mesh/codegen-subscriptions-unsupported","stage":"mesh-codegen","spec":"ADR 0152 D9","message":"machine 'rooms' publishes values to subscribers (`subscribable:`), which the rust Mesh core does not serve: no host core carries a subscription's server or its client (docs/adr/0152, D9). Remove from deploy.yaml the `subscribable:` entries that declare or admit it.","actual":"rooms"}"#,
+            ),
+            (
+                "mesh/codegen-subscribable-mismatch",
+                CodegenError::SubscribableMismatch {
+                    machine: "rooms".into(),
+                    value: "board".into(),
+                    reason: "names no variable of the machine's document".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:6bed07615d25b95c","code":"mesh/codegen-subscribable-mismatch","stage":"mesh-codegen","spec":"ADR 0152 D1","message":"machine 'rooms': `subscribable:` entry 'board' in deploy.yaml names no variable of the machine's document (docs/adr/0152, D1).","actual":"board"}"#,
+            ),
+            (
+                "mesh/codegen-subscribable-cursors-exceed-body",
+                CodegenError::SubscribableCursorsExceedBody {
+                    machine: "rooms".into(),
+                    value: "board".into(),
+                    audience: "phone".into(),
+                    binding: "#phone".into(),
+                    reason: "its `max_subscriptions` (4) cursors of `subscribable:` entry 'board', each of 300 bytes at its largest, are 1200 bytes, past the binding's `max_body_bytes` (1000): raise `max_body_bytes`, or lower `max_subscriptions`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:63cba09fa4ee0dec","code":"mesh/codegen-subscribable-cursors-exceed-body","stage":"mesh-codegen","spec":"ADR 0152 D4","message":"machine 'rooms': binding '#phone' in deploy.yaml takes in one request body the cursors of the subscriptions an instance of 'phone' holds, and its `max_subscriptions` (4) cursors of `subscribable:` entry 'board', each of 300 bytes at its largest, are 1200 bytes, past the binding's `max_body_bytes` (1000): raise `max_body_bytes`, or lower `max_subscriptions` (docs/adr/0152, D4 and D9).","actual":"#phone"}"#,
             ),
             (
                 "mesh/codegen-journal-read-refused",
@@ -27776,6 +27838,7 @@ mod tests {
             | MeshDeployInvalidSubscribable
             | MeshDeploySubscribableAudienceNotOpen
             | MeshDeploySubscribableNotDurable
+            | MeshDeploySubscribableUnsigned
             | MeshDeploySessionsKeyNotInRequest
             | MeshDeployConfigMissing
             | MeshDeployConfigInvalid
@@ -27924,6 +27987,8 @@ mod tests {
             | MeshCodegenJournalReadRefused
             | MeshCodegenPrincipalUnproved
             | MeshCodegenSubscriptionsUnsupported
+            | MeshCodegenSubscribableMismatch
+            | MeshCodegenSubscribableCursorsExceedBody
             | MeshIo
             // ── §synth-6.2.6 generated-source drift (B9). Repair is the
             //    deterministic `sce-codegen <regen-command>` — no
@@ -28841,6 +28906,7 @@ mod tests {
                 | MeshDeployInvalidSubscribable
                 | MeshDeploySubscribableAudienceNotOpen
                 | MeshDeploySubscribableNotDurable
+                | MeshDeploySubscribableUnsigned
                 | MeshDeploySessionsKeyNotInRequest
                 | MeshDeployConfigMissing
                 | MeshDeployConfigUnknown
@@ -28966,6 +29032,8 @@ mod tests {
                 | MeshCodegenJournalReadRefused
                 | MeshCodegenPrincipalUnproved
                 | MeshCodegenSubscriptionsUnsupported
+                | MeshCodegenSubscribableMismatch
+                | MeshCodegenSubscribableCursorsExceedBody
                 | MeshIo
                 // B9 §synth-6.2.6 generated-source drift detection
                 | ForgeSourceHashMismatch
@@ -29103,9 +29171,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            733,
+            736,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 733 distinct variants to match the DiagnosticCode \
+             expected 736 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30185,6 +30253,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshDeployInvalidSubscribable
             | MeshDeploySubscribableAudienceNotOpen
             | MeshDeploySubscribableNotDurable
+            | MeshDeploySubscribableUnsigned
             | MeshDeploySessionsKeyNotInRequest
             | MeshDeployConfigMissing
             | MeshDeployConfigUnknown
@@ -30320,6 +30389,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshCodegenJournalReadRefused
             | MeshCodegenPrincipalUnproved
             | MeshCodegenSubscriptionsUnsupported
+            | MeshCodegenSubscribableMismatch
+            | MeshCodegenSubscribableCursorsExceedBody
             | MeshIo
             | ForgeSourceHashMismatch
             | ForgeSourceHashInputUncovered

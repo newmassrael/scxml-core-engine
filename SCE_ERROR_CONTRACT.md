@@ -1376,6 +1376,8 @@ references against a real document and drift silently.
 | `mesh/codegen-persistence-without-saved-state` | `mesh-codegen` | no | SCE Mesh §10.11 |
 | `mesh/codegen-pool-with-rpc-client-unsupported` | `mesh-codegen` | no |  |
 | `mesh/codegen-principal-unproved` | `mesh-codegen` | no | ADR 0116 D10 |
+| `mesh/codegen-subscribable-cursors-exceed-body` | `mesh-codegen` | no | ADR 0152 D4 |
+| `mesh/codegen-subscribable-mismatch` | `mesh-codegen` | no | ADR 0152 D1 |
 | `mesh/codegen-subscriptions-unsupported` | `mesh-codegen` | no | ADR 0152 D9 |
 | `mesh/codegen-template-read` | `mesh-codegen` | no |  |
 | `mesh/codegen-template-render` | `mesh-codegen` | no |  |
@@ -1453,6 +1455,7 @@ references against a real document and drift silently.
 | `mesh/deploy-stage-pool-wrong-kind` | `mesh-deploy` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.E |
 | `mesh/deploy-subscribable-audience-not-open` | `mesh-deploy` | no | ADR 0152 D1 |
 | `mesh/deploy-subscribable-not-durable` | `mesh-deploy` | no | ADR 0152 D9 |
+| `mesh/deploy-subscribable-unsigned` | `mesh-deploy` | no | ADR 0152 D3 |
 | `mesh/deploy-unknown-binding-field` | `mesh-deploy` | `replace_one_of` | SCE Mesh §14 |
 | `mesh/deploy-unsupported-version` | `mesh-deploy` | `replace_one_of` | SCE Mesh §14 |
 | `mesh/distributability-r1-shared-write` | `mesh-deploy` | no | SCE Mesh §16.3 |

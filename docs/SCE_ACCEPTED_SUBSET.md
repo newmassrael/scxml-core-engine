@@ -1956,12 +1956,16 @@ in full (`mesh/external-unresolved-names`).
   their codes (`mesh/deploy-invalid-instances`, `mesh/deploy-invalid-members`,
   `mesh/topology-open-machine-named-literally`,
   `mesh/codegen-open-instances-unsupported`) are in the appendix.
-- Amended by: ADR 0152 (D1, D8 and D9): `subscribable:` on a machine entry, the
-  values clients may subscribe to, their audiences and bounds, and
-  `members.max_subscriptions`, below; their codes
+- Amended by: ADR 0152 (D1, D3, D4, D8 and D9): `subscribable:` on a machine entry,
+  the values clients may subscribe to, their audiences and bounds,
+  `members.max_subscriptions`, the signing of their bindings and the fit of
+  their cursors, below; their codes
   (`mesh/deploy-invalid-subscribable`,
   `mesh/deploy-subscribable-audience-not-open`,
   `mesh/deploy-subscribable-not-durable`,
+  `mesh/deploy-subscribable-unsigned`,
+  `mesh/codegen-subscribable-mismatch`,
+  `mesh/codegen-subscribable-cursors-exceed-body`,
   `mesh/codegen-subscriptions-unsupported`) are in the appendix.
 - Amended by: ADR 0181 (D2, D8 and D10): an open machine itself is generated
   for C++ as well, an instance under `receipt: transport`; every other machine
@@ -2185,10 +2189,32 @@ beside an audience of machines are refused as `mesh/deploy-invalid-subscribable`
 An open machine an audience admits writes `max_subscriptions` in its `members:`,
 how many subscriptions one member holds at once; the field missing there, written
 on an open machine no audience admits, or 0, is refused as
-`mesh/deploy-invalid-members`. No backend's Mesh core
-serves a subscription yet: a machine that publishes values, and one an audience
-admits, are refused by name when they are generated, after every check of the
-deployment and of the document (`mesh/codegen-subscriptions-unsupported`).
+`mesh/deploy-invalid-members`. The bindings that join a machine to an open
+machine its audience admits sign the subscriptions (D3 and D9): both under
+`authenticator: key`, under which an instance signs the request whose body holds
+its cursors, the machine's naming `sign:` and the open machine's `verify:`; one
+that does not is refused as `mesh/deploy-subscribable-unsigned`. A binding to an
+open machine is on `https` already (`mesh/deploy-invalid-instances` otherwise),
+the one transport that carries a value's patterns.
+
+Where the machine is generated with its deployment, the document is read
+(`mesh/codegen-subscribable-mismatch`): the value names a variable of the
+document that is published (`sce:direction="out"`) and typed, or that holds a
+view; `audience: viewer` names a view with a viewer, and a list of machines a
+published variable or a view with none. The cursors of the subscriptions one
+instance holds travel in the body of each of its requests (D4), so
+`max_subscriptions` `ValueSubscribe` records, each at its largest (the value's
+name, a session key of 256 bytes, a generation, a version, and the key the next
+page starts after: the CBOR array of the columns of the value's key at their
+largest, a map's or a set's key, a view's result key, none for a value of one
+row), must fit the `max_body_bytes` of the machine's binding to the open
+machine; past it, or for a key of no largest size, the machine is refused as
+`mesh/codegen-subscribable-cursors-exceed-body`. Only the records' bytes are
+counted: what else a request carries is held to the binding's other bounds. No
+backend's Mesh core serves a subscription yet: a machine that publishes values,
+and one an audience admits, are refused by name when they are generated, after
+every check of the deployment and of the document
+(`mesh/codegen-subscriptions-unsupported`).
 
 #### §2.8.1 `variant_defaults:` (RFC variant-default-overlay Atomic A)
 
@@ -14256,7 +14282,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (733 codes)
+## Appendix — `DiagnosticCode` index (736 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14794,6 +14820,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/deploy-invalid-subscribable` | Mesh Deploy |
 | `mesh/deploy-subscribable-audience-not-open` | Mesh Deploy |
 | `mesh/deploy-subscribable-not-durable` | Mesh Deploy |
+| `mesh/deploy-subscribable-unsigned` | Mesh Deploy |
 | `mesh/deploy-sessions-key-not-in-request` | Mesh Deploy |
 | `mesh/deploy-config-missing` | Mesh Deploy |
 | `mesh/deploy-config-unknown` | Mesh Deploy |
@@ -14924,6 +14951,8 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/codegen-principal-unproved` | Mesh Codegen |
 | `mesh/codegen-journal-read-refused` | Mesh Codegen |
 | `mesh/codegen-subscriptions-unsupported` | Mesh Codegen |
+| `mesh/codegen-subscribable-mismatch` | Mesh Codegen |
+| `mesh/codegen-subscribable-cursors-exceed-body` | Mesh Codegen |
 | `formal/no-translation` | Formal |
 | `formal/property-refused` | Formal |
 | `type-param/kind-not-parametric` | Validation |

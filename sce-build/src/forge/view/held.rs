@@ -65,6 +65,10 @@ pub struct ResolvedView {
     pub row: String,
     /// Whether its value is one per viewer (D6).
     pub viewer: bool,
+    /// The columns of a row that key the view's rows, in the order the result
+    /// names them: what the cursor of a subscription to the value names a row
+    /// by (docs/adr/0152, D3).
+    pub key: Vec<String>,
     /// Each table of the view and of the views it reads, in the order the
     /// documents declare them, with the variable bound to it.
     pub tables: Vec<BoundTable>,
@@ -288,6 +292,7 @@ fn resolve_one(
             value,
             row: row.0,
             viewer: typed.plan.viewer.is_some(),
+            key: query.result.key.clone(),
             tables,
         },
         record,

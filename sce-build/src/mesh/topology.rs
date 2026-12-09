@@ -3673,6 +3673,19 @@ fn check_listen_endpoint(value: &serde_yaml_ng::Value) -> Result<(), String> {
     }
 }
 
+/// The largest request body the server side of an `https` binding takes in,
+/// as its keys `extra` write it: its `max_body_bytes`, or the default where
+/// it writes none. What [`https_state`] resolves, and what the cursors of a
+/// subscription are held to (docs/adr/0152, D4).
+pub(crate) fn https_max_body_bytes(
+    extra: &std::collections::HashMap<String, serde_yaml_ng::Value>,
+) -> u64 {
+    extra
+        .get("max_body_bytes")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(HTTPS_DEFAULT_MAX_BODY_BYTES)
+}
+
 /// The resolved state of an `https` binding whose fields
 /// [`validate_https_extras_partial`] proved, each default applied here.
 fn https_state(pt: &PartialTarget) -> TransportState {
@@ -3686,10 +3699,7 @@ fn https_state(pt: &PartialTarget) -> TransportState {
             .unwrap_or(default)
     };
     // §mesh-22: the defaults of the binding's key table, each applied once.
-    let max_body_bytes = extra
-        .get("max_body_bytes")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(HTTPS_DEFAULT_MAX_BODY_BYTES);
+    let max_body_bytes = https_max_body_bytes(extra);
     TransportState::Https {
         url: text("url"),
         listen: text("listen"),
