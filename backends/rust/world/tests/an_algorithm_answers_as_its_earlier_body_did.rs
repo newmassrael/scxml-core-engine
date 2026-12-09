@@ -12,14 +12,25 @@
 //!   now finds the order the cells are worked out in first, with the cells
 //!   each one reads as a set of bits, and works them out after, quadratic in
 //!   the cells.
+//! * `event_agenda` (the to-do list's fixtures): the earlier body walked
+//!   `values` for the day of each occurrence it showed, inside the scan of
+//!   40000 periods of 366 days, about 5.0e11 ticks at its bounds; the body now
+//!   gathers the days left out once, in the order of the days, and halves
+//!   that list for each occurrence.
 
 mod common;
 
+use common::event_agenda::event_agenda;
+use common::event_later::event_later;
+use common::event_occurrence::EventOccurrencePayload as Occurrence;
+use common::event_schedule::EventSchedulePayload as Schedule;
+use common::event_selects::event_selects;
 use common::lww_cell::LwwCellPayload as Cell;
+use common::mv_value::MvValuePayload;
 use common::rga_gone::RgaGonePayload as Gone;
 use common::rga_node::RgaNodePayload as Node;
 use common::sheet_settle::sheet_settle;
-use sce_forge_runtime::portable::{BoundedList, Heap};
+use sce_forge_runtime::portable::{BoundedList, Heap, SceString};
 use sce_rust_world::Rng;
 
 /// Whether a draw of `rng` falls in `percent` of a hundred.
@@ -444,4 +455,441 @@ fn sheet_settle_is_the_earlier_bodys_on_full_sheets() {
         }
         assert_eq!(sheet.trail(), earlier, "round {round}");
     }
+}
+
+/// A value of a register of the to-do list, held on the heap.
+type Value = MvValuePayload<Heap>;
+
+/// A day, in ms.
+const DAY: i64 = 86_400_000;
+
+/// The value `value` of field `field` of to-do `id`, written at the dot
+/// `(wall_time, counter, node_id)`.
+fn value_of(id: u64, field: u64, value: i64, wall_time: i64, counter: u32, node_id: u64) -> Value {
+    Value {
+        id,
+        field,
+        value,
+        text: SceString::new(),
+        wall_time,
+        counter,
+        node_id,
+    }
+}
+
+/// What `event_agenda` answers, or `None` where it fails.
+fn agenda_of(
+    s: Schedule,
+    values: &[Value],
+    id: u64,
+    window_start: i64,
+    window_end: i64,
+    skip: u32,
+) -> Option<Vec<Occurrence>> {
+    let mut out: BoundedList<Occurrence, 64, Heap> = BoundedList::new();
+    event_agenda(s, values, id, window_start, window_end, skip, &mut out).ok()?;
+    Some(out.as_slice().to_vec())
+}
+
+/// Whether the repetition `s` selects day `d` (`event_selects`), or `None`
+/// where the test fails.
+fn selects(s: Schedule, d: i64, start_day: i64) -> Option<bool> {
+    event_selects(s, d, start_day).ok()
+}
+
+/// The occurrences as the body before this one found them, written here as
+/// it was: the scan of the periods and their days, and for each occurrence it
+/// shows a walk of `values` for the field of its day, the value written last
+/// leaving it out when it is 1, and more than one value a conflict.
+fn agenda_by_the_earlier_body(
+    s: Schedule,
+    values: &[Value],
+    id: u64,
+    window_start: i64,
+    window_end: i64,
+    skip: u32,
+) -> Option<Vec<Occurrence>> {
+    let mut out = Vec::new();
+    let mut emitted: i64 = 0;
+    let skipped = i64::from(skip);
+    let start_at = s.start;
+    let freq = s.freq;
+    if start_at >= 0
+        && s.gone != 1
+        && (0..=4).contains(&freq)
+        && window_end > window_start
+        && window_end > 0
+    {
+        let every = if s.interval < 1 { 1 } else { s.interval };
+        let has_sp = (s.sp_pos | s.sp_neg) != 0;
+        let time_of_day = start_at % DAY;
+        let start_day = (start_at - time_of_day) / DAY;
+        let end_day = (window_end + DAY - 1) / DAY;
+        let start_weekday = (start_day % 7 + 11) % 7;
+        let wkst = if (0..=6).contains(&s.wkst) { s.wkst } else { 1 };
+        let week0_start = start_day - (start_weekday - wkst + 7) % 7;
+        let z = start_day + 719_468;
+        let era = z / 146_097;
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let m0 = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y0 = if m0 <= 2 {
+            yoe + era * 400 + 1
+        } else {
+            yoe + era * 400
+        };
+        let months0 = y0 * 12 + m0 - 1;
+        let mut p: i64 = 0;
+        let mut nth: i64 = 0;
+        let mut going = true;
+        while going {
+            let mut ps = start_day;
+            let mut plen: i64 = 1;
+            if freq == 1 {
+                ps = start_day + p * every;
+            }
+            if freq == 2 {
+                ps = week0_start + p * every * 7;
+                plen = 7;
+            }
+            if freq == 3 || freq == 4 {
+                let pty = if freq == 3 {
+                    (months0 + p * every) / 12
+                } else {
+                    y0 + p * every
+                };
+                let ptm = if freq == 3 {
+                    (months0 + p * every) % 12 + 1
+                } else {
+                    1
+                };
+                let pleap = (pty % 4 == 0 && pty % 100 != 0) || pty % 400 == 0;
+                let pcy = if ptm <= 2 { pty - 1 } else { pty };
+                let pcera = pcy / 400;
+                let pcyoe = pcy - pcera * 400;
+                let pcmp = if ptm > 2 { ptm - 3 } else { ptm + 9 };
+                let pcdoy = (153 * pcmp + 2) / 5;
+                ps = pcera * 146_097 + pcyoe * 365 + pcyoe / 4 - pcyoe / 100 + pcdoy - 719_468;
+                plen = match (freq, ptm) {
+                    (4, _) if pleap => 366,
+                    (4, _) => 365,
+                    (_, 2) if pleap => 29,
+                    (_, 2) => 28,
+                    (_, 4 | 6 | 9 | 11) => 30,
+                    _ => 31,
+                };
+            }
+            if ps >= end_day || (s.until > 0 && ps * DAY > s.until) {
+                going = false;
+            } else {
+                let mut n: i64 = 0;
+                for k in 0..plen {
+                    if selects(s, ps + k, start_day)? {
+                        n += 1;
+                    }
+                }
+                let mut i: i64 = 0;
+                let mut rank: i64 = 0;
+                while i < plen && going {
+                    let dd = ps + i;
+                    if selects(s, dd, start_day)? {
+                        rank += 1;
+                        let mut keep = true;
+                        if has_sp {
+                            keep = (rank <= 62 && ((s.sp_pos >> rank) & 1) == 1)
+                                || (n - rank + 1 <= 62 && ((s.sp_neg >> (n - rank + 1)) & 1) == 1);
+                        }
+                        if keep && dd >= start_day {
+                            let occ_start = dd * DAY + time_of_day;
+                            let occ_end = occ_start + s.length;
+                            if occ_start >= window_end
+                                || (s.until > 0 && occ_start > s.until)
+                                || (s.count > 0 && nth >= s.count)
+                            {
+                                going = false;
+                            } else {
+                                if (occ_end > window_start || occ_start >= window_start)
+                                    && emitted < 64
+                                    && nth >= skipped
+                                {
+                                    let mut excluded = false;
+                                    let mut mark = u8::try_from(s.flag).ok()?;
+                                    if (0..65472).contains(&dd) {
+                                        let xfield = (dd + 64) as u64;
+                                        let mut xfound = false;
+                                        let mut xheld = 0;
+                                        let (mut xw, mut xc, mut xn, mut xv) =
+                                            (0_i64, 0_u32, 0_u64, 0_i64);
+                                        for wx in values
+                                            .iter()
+                                            .filter(|wx| wx.id == id && wx.field == xfield)
+                                        {
+                                            xheld += 1;
+                                            if !xfound
+                                                || event_later(
+                                                    wx.wall_time,
+                                                    wx.counter,
+                                                    wx.node_id,
+                                                    xw,
+                                                    xc,
+                                                    xn,
+                                                )
+                                            {
+                                                xfound = true;
+                                                (xw, xc, xn, xv) = (
+                                                    wx.wall_time,
+                                                    wx.counter,
+                                                    wx.node_id,
+                                                    wx.value,
+                                                );
+                                            }
+                                        }
+                                        excluded = xfound && xv == 1;
+                                        if xheld > 1 {
+                                            mark = 1;
+                                        }
+                                    }
+                                    if !excluded {
+                                        out.push(Occurrence {
+                                            id,
+                                            start: occ_start,
+                                            end: occ_end,
+                                            nth: u32::try_from(nth).ok()?,
+                                            conflict: mark,
+                                        });
+                                        emitted += 1;
+                                    }
+                                }
+                                nth += 1;
+                            }
+                        }
+                    }
+                    if emitted >= 64 {
+                        going = false;
+                    }
+                    i += 1;
+                }
+                if freq == 0 {
+                    going = false;
+                }
+            }
+            p += 1;
+        }
+    }
+    Some(out)
+}
+
+/// A mask of `width` bits from bit `from` on, at random, with the chance
+/// `percent` of holding any, and 0 otherwise.
+fn mask(rng: &mut Rng, percent: u64, from: u32, width: u32) -> i64 {
+    if !chance(rng, percent) {
+        return 0;
+    }
+    let bits = rng.next_u64() & ((1_u64 << width) - 1);
+    (bits << from) as i64
+}
+
+/// A schedule at random: a start from 1970 to about 2079, each frequency and
+/// two that repeat nothing, an interval, a count and an end now and then, and
+/// each rule by day, week, month, day of the month or of the year and place
+/// in the period given at times and left out at others.
+fn schedule_of(rng: &mut Rng) -> Schedule {
+    let start_day = rng.below(40_000) as i64;
+    let mut s = Schedule {
+        zone: 0,
+        start: start_day * DAY + rng.below(DAY as u64) as i64,
+        length: rng.below(3) as i64 * 3_600_000,
+        freq: if chance(rng, 5) {
+            5
+        } else {
+            rng.below(5) as i64
+        },
+        interval: rng.below(4) as i64,
+        days: mask(rng, 40, 0, 7),
+        count: 0,
+        until: 0,
+        bymonth: mask(rng, 20, 1, 12),
+        md_pos: mask(rng, 15, 1, 31),
+        md_neg: mask(rng, 10, 1, 31),
+        invalid: rng.below(2) as i64,
+        op0: mask(rng, 8, 0, 5),
+        op1: mask(rng, 8, 0, 5),
+        op2: mask(rng, 8, 0, 5),
+        op3: mask(rng, 8, 0, 5),
+        op4: mask(rng, 8, 0, 5),
+        op5: mask(rng, 8, 0, 5),
+        op6: mask(rng, 8, 0, 5),
+        on0: mask(rng, 8, 0, 5),
+        on1: mask(rng, 8, 0, 5),
+        on2: mask(rng, 8, 0, 5),
+        on3: mask(rng, 8, 0, 5),
+        on4: mask(rng, 8, 0, 5),
+        on5: mask(rng, 8, 0, 5),
+        on6: mask(rng, 8, 0, 5),
+        sp_pos: mask(rng, 15, 1, 6),
+        sp_neg: mask(rng, 10, 1, 6),
+        wkst: rng.below(8) as i64,
+        wn_pos: mask(rng, 5, 1, 53),
+        wn_neg: mask(rng, 5, 1, 53),
+        yd0: mask(rng, 4, 0, 61),
+        yd1: mask(rng, 4, 0, 61),
+        yd2: mask(rng, 4, 0, 61),
+        yd3: mask(rng, 4, 0, 61),
+        yd4: mask(rng, 4, 0, 61),
+        yd5: mask(rng, 4, 0, 61),
+        ydn0: mask(rng, 4, 0, 61),
+        ydn1: mask(rng, 4, 0, 61),
+        ydn2: mask(rng, 4, 0, 61),
+        ydn3: mask(rng, 4, 0, 61),
+        ydn4: mask(rng, 4, 0, 61),
+        ydn5: mask(rng, 4, 0, 61),
+        gone: i64::from(chance(rng, 4)),
+        flag: rng.below(2) as i64,
+    };
+    if chance(rng, 30) {
+        s.count = 1 + rng.below(80) as i64;
+    }
+    if chance(rng, 20) {
+        s.until = s.start + rng.below(300) as i64 * DAY;
+    }
+    s
+}
+
+/// Values the scan reads no day from: the fields of the schedule, fields past
+/// the last day, and the days of another to-do.
+fn noise_of(rng: &mut Rng, id: u64) -> Vec<Value> {
+    (0..rng.below(12))
+        .map(|n| {
+            let field = match rng.below(3) {
+                0 => rng.below(64),
+                1 => 65_536 + rng.below(1000),
+                _ => 64 + rng.below(65_472),
+            };
+            let owner = if (64..65_536).contains(&field) {
+                id + 1
+            } else {
+                id
+            };
+            value_of(owner, field, 1, rng.below(5) as i64, 0, n)
+        })
+        .collect()
+}
+
+/// The values of the days the to-do leaves out or puts back: of the days
+/// `shown` holds, each with the chance `percent`, its value 1, 0 or 2, and
+/// now and then a second value of the same day, at a dot before, after or
+/// equal to the first; then `more` days at random about the start.
+fn left_out_of(
+    rng: &mut Rng,
+    id: u64,
+    shown: &[i64],
+    percent: u64,
+    more: u64,
+    start_day: i64,
+) -> Vec<Value> {
+    let mut values = Vec::new();
+    let mut node = 100;
+    let mut day_of = |rng: &mut Rng, day: i64, values: &mut Vec<Value>| {
+        let field = (day + 64) as u64;
+        let value = match rng.below(20) {
+            0..=12 => 1,
+            13..=17 => 0,
+            _ => 2,
+        };
+        let wall = 1_000 + rng.below(4) as i64;
+        node += 1;
+        values.push(value_of(id, field, value, wall, rng.below(2) as u32, node));
+        if chance(rng, 25) {
+            let again = if chance(rng, 30) { 1 - value } else { value };
+            let (wall, counter, nodes) = match rng.below(3) {
+                0 => (wall - 1, 0, node + 1),
+                1 => (wall + 1, 0, node + 1),
+                _ => (wall, values.last().map_or(0, |v| v.counter), node),
+            };
+            values.push(value_of(id, field, again, wall, counter, nodes));
+        }
+    };
+    for &day in shown {
+        if chance(rng, percent) {
+            day_of(rng, day, &mut values);
+        }
+    }
+    for _ in 0..more {
+        let day = start_day + rng.below(800) as i64 - 30;
+        if (0..65_472).contains(&day) {
+            day_of(rng, day, &mut values);
+        }
+    }
+    values
+}
+
+/// The occurrences against the earlier body's on random schedules, windows
+/// and days left out. Red if a day left out is looked up at another day, if
+/// the value written last is not the one that decides, if a conflict is
+/// marked where one value holds the day or missed where two do, or if the
+/// halving misses a day the list holds, at either end of it.
+#[test]
+fn event_agenda_is_the_earlier_bodys_on_random_schedules() {
+    let mut rng = Rng::new(0x5EED_A9E0_0001);
+    let (mut left, mut conflicts, mut full) = (0, 0, 0);
+    for round in 0..1500 {
+        let id = 7 + rng.below(3);
+        let s = schedule_of(&mut rng);
+        let window_start = s.start + (rng.below(90) as i64 - 30) * DAY;
+        let window_end = window_start + (rng.below(420) as i64 - 10) * DAY;
+        let skip = if chance(&mut rng, 80) {
+            0
+        } else {
+            rng.below(6) as u32
+        };
+        let mut values = noise_of(&mut rng, id);
+        let plain = agenda_by_the_earlier_body(s, &values, id, window_start, window_end, skip);
+        if let Some(plain) = &plain {
+            let shown: Vec<i64> = plain
+                .iter()
+                .map(|occurrence| occurrence.start / DAY)
+                .collect();
+            let (percent, more) = if round % 5 == 0 {
+                (85, 120)
+            } else {
+                (35, rng.below(6))
+            };
+            values.extend(left_out_of(
+                &mut rng,
+                id,
+                &shown,
+                percent,
+                more,
+                s.start / DAY,
+            ));
+        }
+        let earlier = agenda_by_the_earlier_body(s, &values, id, window_start, window_end, skip);
+        if let (Some(plain), Some(earlier)) = (&plain, &earlier) {
+            left += usize::from(earlier != plain);
+            conflicts += earlier
+                .iter()
+                .filter(|occurrence| occurrence.conflict == 1 && s.flag == 0)
+                .count();
+            full += usize::from(earlier.len() == 64);
+        }
+        assert_eq!(
+            agenda_of(s, &values, id, window_start, window_end, skip),
+            earlier,
+            "round {round}: {s:?}, window {window_start}..{window_end}, skip {skip}"
+        );
+    }
+    assert!(
+        left > 100,
+        "a day left out moves the agenda often enough to be judged: {left}"
+    );
+    assert!(
+        conflicts > 100,
+        "a conflict is met often enough to be judged: {conflicts}"
+    );
+    assert!(
+        full > 10,
+        "a full page is met often enough to be judged: {full}"
+    );
 }
