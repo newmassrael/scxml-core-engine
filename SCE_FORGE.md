@@ -229,6 +229,7 @@ Declared on the `<scxml>` root element. The entire file is a single kind. Produc
 <scxml sce:kind="properties">    <!-- What one machine promises (docs/adr/0115, D15) -->
 <scxml sce:kind="exploration">   <!-- The values a search of it is made over -->
 <scxml sce:kind="view">          <!-- A read model: a query over keyed tables, per viewer (docs/adr/0151) -->
+<scxml sce:kind="tensor-graph">  <!-- One exact integer function: TOSA's integer operator graph (docs/adr/0177) -->
 ```
 
 #### Inline Kind
@@ -246,8 +247,10 @@ A kind declared IN PLACE, on a `<data>` element inside a `sce:kind="statechart"`
 
 <!-- NOT inline-eligible: procedure, filter, validator, timer, observer,
      algorithm, link, worker, buffer-pool, bounded-collection, queue,
-     broadcast-log, enum, event-schema → declared as their own documents and imported. -->
+     broadcast-log, enum, event-schema, tensor-graph → declared as their own documents and imported. -->
 ```
+
+A `tensor-graph` keeps no state today, and is declared as a document of its own all the same: a graph without memory becomes inline-eligible when a graph's memory, `previous(x)`, is declared, which says which graphs keep it (docs/adr/0177, D6 and D8).
 
 **Inline transform example** — the body is exactly what the standalone document's `<datamodel>` would carry:
 
@@ -3461,7 +3464,7 @@ Integration with SCE Mesh distributed runtime and tooling.
 ## 8. Kind Summary
 
 For an author choosing a kind, the table below is not the place to look:
-it covers the first eleven kinds and the view, and describes their implementation. The
+it covers the first eleven kinds, the view and the tensor graph, and describes their implementation. The
 author-facing catalog of every kind — what each is for, the evidence a
 specification offers for it, what separates it from its neighbours, and an
 example document the product accepts — is `sce-codegen kinds`
@@ -3484,6 +3487,7 @@ MCP's `scxml_kinds`.
 | timer | Internal (timers) | `sce_forge_runtime::ITimer` HAL | Document | — (platform mock out of scope for numerical harness) | Done (product golden only) |
 | observer | Internal (hysteresis flags) | `sce_forge_runtime::observer` | Document | 1 fixture | Done |
 | view | Derived (each operator's integrated state, rebuilt on restore, never saved) | `sce_forge_runtime::view` | Document | — (the reference evaluator is a later step of ADR 0151) | Read and planned; refused by name on every backend until the Rust lane lands (ADR 0151 D11) |
+| tensor-graph | None (one function of its inputs) | None, or `sce_forge_runtime::algorithm::AlgorithmError` where an input's domain is narrower than the type that holds it and the function checks it at its entry | Document | 1 fixture (Rust; the oracle is the reference evaluator's, `sce-tensor-graph-reference`) | In development toward TOSA's whole integer profile (ADR 0177 D4): the Rust lane lowers the first operator set; every other backend refuses it by name (ADR 0177 D9) |
 
 Cross-language numerical conformance counts refer to the `tests/forge/conformance/fixtures.json` catalog; each fixture runs against every language harness via the shared oracle in `numerical_reference.json` (§6.6). Product-golden counts (§9) are larger because they include per-language exact-text comparisons and the cross-file composition fixtures not yet exposed to the numerical harness.
 
@@ -3539,7 +3543,7 @@ This domain excludes:
 | `buffer-pool` (SRAM-placed DMA slot table) | YES | Deterministic memory layout; lifecycle FSM is closed-form |
 | `worker` (inbox-based SPSC task) | YES | Deterministic concurrency primitive; semantics identical across backends |
 | GPU pipeline (Vulkan/Metal/DX12 render pass) | NO | Graphics resource lifecycle; driver-bound semantics; pixel parity is "within tolerance" not byte-exact |
-| ML inference operator graph | borderline | Computation is deterministic, but operator catalogs are vendor-dependent (cuDNN, Metal Performance Shaders) — would require closed-set guarantees |
+| ML inference operator graph, as `tensor-graph` | YES (since 2026-12-02) | Borderline until a closed set was named: the operator catalogs of cuDNN or Metal Performance Shaders are vendor-dependent. TOSA 1.1.0's integer profile is a closed, vendor-neutral operator set whose compliance is bit-exact, and is the meaning of the kind; its floating-point profile, a tolerance, stays excluded (ADR 0177 D1, D2) |
 
 ### Axis 2: Futamura projection compatibility
 
@@ -3658,6 +3662,18 @@ The request, from a downstream consumer, was ten seams of its own, each a driver
 | Cross-domain reuse | PASS | Network protocols (a link driver's transmit and receive), embedded telemetry and robotics control (a board's clock, counter or actuator driver), build and CI systems (a host function a build calls), GUI and scene state (an adapter to a platform's drawing library), game networking (a socket adapter a session sends through) |
 
 Passed 3-of-3 axes; admitted. No existing declaration could carry the contract: a host operation's signature is inferred from its call sites and a link driver is a kind name and a hand-written trait (ADR 0170, Context). Three alternatives were ruled out before admission (ADR 0170, "Alternatives rejected"): stubbing the world's functions, which needs the path and signature of functions the document does not state; a contract written beside the body in the implementation's language, which gives one contract a text on each lane; and the completeness condition as a review checklist, which is read once where a program that refuses a body keeps it. The interface is generated for Rust and C11, the languages of the checkers that prove a body (Kani, CBMC); every other backend reads and checks a seam and refuses to generate it by name (ADR 0170 D2).
+
+### Application: 2026-12-02 `tensor-graph` (one exact integer function, written as TOSA's operator graph)
+
+The request, the owner's, was to represent a trained neural network exactly, to read what it decides and to compress it mathematically, starting with the admission of the kind. The row of Axis 1 above had left an operator graph borderline for want of a closed set; ADR 0177 names one, TOSA 1.1.0's integer profile (PRO-INT), and fixes its semantics as the meaning of the document.
+
+| Axis | Pass/Fail | Reason |
+|---|---|---|
+| Domain alignment | PASS | The operator set is TOSA's, closed and vendor-neutral, and its semantics is PRO-INT's, whose compliance is bit-exact: nothing in the contract is "within tolerance" and nothing is per vendor. A vendor's accelerator is one more implementation held to the same function |
+| Futamura projection compatibility | PASS | The graph, every shape, every weight and every quantization parameter are build-time; only the input tensors are runtime. The whole computation is specialisable |
+| Cross-domain reuse | PASS | Sensor pipelines (anomaly and event detection), robotics control (a learned policy or controller), embedded telemetry (keyword spotting, classification at the sensor), game networking and simulation (agent policies), and signal processing that is not learned at all (a fixed integer convolution is a filter bank) |
+
+Passed 3-of-3 axes; admitted. Six alternatives were ruled out before admission (ADR 0177, "Alternatives rejected"): an operator set SCE writes itself, which would be a semantics with no external judge; ONNX and TensorFlow Lite as the semantics, neither of which states a bit-exact compliance condition for an integer graph; TOSA's floating-point profile, a tolerance by its own definition; `transform` extended with tensor types, one scalar expression per output where a graph needs shape rules and per-operator obligations; and a graph as a statechart of its activation patterns, which are exponential in its comparisons. A graph the build admits is total on its declared input domain (ADR 0177 D2, D7). The kind is in development: the Rust lane lowers the first operator set, every other backend refuses it by name, and it claims conformance to TOSA only when every operator and data type of PRO-INT and its Complete extensions passes TOSA's conformance tests (ADR 0177 D4).
 
 ### When admission is borderline
 
