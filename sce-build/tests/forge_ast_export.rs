@@ -449,6 +449,9 @@ const FIXTURE_PER_KIND: &[(&str, &str)] = &[
     // call, an abstract state, an init with a declared failure and an
     // operation with every element an operation holds.
     ("seam", "seam_ast_export_min.scxml"),
+    // docs/adr/0177, D5: a tensor graph of an argument of each form and the
+    // extension its rounding mode requires.
+    ("tensor-graph", "tensor_graph_ast_export_min.scxml"),
 ];
 
 #[test]

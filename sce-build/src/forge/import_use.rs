@@ -856,12 +856,15 @@ impl Names<'_> {
             // lists values and a feature model lists features: none of them
             // reads another document. The documents of a formal judgement name
             // the machine and the observers they are of by file, and no import.
+            // A tensor graph's constants are its own or files held to their
+            // digests (docs/adr/0177, D5).
             ForgeDocument::Timer(_)
             | ForgeDocument::BufferPool(_)
             | ForgeDocument::Enum(_)
             | ForgeDocument::FeatureModel(_)
             | ForgeDocument::Properties(_)
-            | ForgeDocument::Exploration(_) => Ok(()),
+            | ForgeDocument::Exploration(_)
+            | ForgeDocument::TensorGraph(_) => Ok(()),
             // The statechart pipeline owns a statechart's imports; forge
             // rendering never receives one (see `classify_document`).
             ForgeDocument::Statechart(_) => unreachable!(

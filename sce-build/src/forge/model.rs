@@ -276,6 +276,13 @@ pub enum ForgeKind {
     /// generate its interface (D2); every other backend reads and checks it and
     /// refuses to generate it by name (`generate/unsupported-feature`).
     Seam,
+    /// An exact integer function written as TOSA's operator graph over tensors
+    /// of static shapes — docs/adr/0177, D1 and D5: its inputs, its outputs and
+    /// its operators, whose meaning is the function TOSA 1.1.0's integer
+    /// profile defines (D2). Read and checked on every backend; no backend
+    /// lowers it yet, so generation refuses it by name
+    /// (`generate/unsupported-feature`).
+    TensorGraph,
 }
 
 impl ForgeKind {
@@ -355,6 +362,7 @@ impl ForgeKind {
         "view",
         "inductive",
         "seam",
+        "tensor-graph",
     ];
 
     /// This kind's `sce:kind` attribute value — the inverse of
@@ -404,6 +412,7 @@ impl ForgeKind {
             Self::View => "view",
             Self::Inductive => "inductive",
             Self::Seam => "seam",
+            Self::TensorGraph => "tensor-graph",
         }
     }
 
@@ -444,6 +453,7 @@ impl ForgeKind {
             "view" => Some(Self::View),
             "inductive" => Some(Self::Inductive),
             "seam" => Some(Self::Seam),
+            "tensor-graph" => Some(Self::TensorGraph),
             _ => None,
         }
     }
@@ -552,6 +562,9 @@ impl ForgeKind {
             // deployment's, held by whoever constructs it through `init`; the
             // document declares its interface and has no instance of its own.
             Self::Seam => false,
+            // docs/adr/0177, D2: a tensor graph is a function, and its document
+            // has no instance.
+            Self::TensorGraph => false,
         }
     }
 
@@ -667,6 +680,9 @@ impl ForgeKind {
             // call nothing; a byte string's buffer is the one a `sce-static`
             // machine holds, as an event schema's is.
             Self::Seam => RuntimeDep::None,
+            // docs/adr/0177: no backend lowers a tensor graph yet, so it emits
+            // nothing and depends on nothing.
+            Self::TensorGraph => RuntimeDep::None,
         }
     }
 
@@ -708,6 +724,7 @@ impl ForgeKind {
                 | Self::View
                 | Self::Inductive
                 | Self::Seam
+                | Self::TensorGraph
         )
     }
 }
@@ -749,6 +766,7 @@ impl std::fmt::Display for ForgeKind {
             Self::View => write!(f, "view"),
             Self::Inductive => write!(f, "inductive"),
             Self::Seam => write!(f, "seam"),
+            Self::TensorGraph => write!(f, "tensor-graph"),
         }
     }
 }
@@ -8907,6 +8925,10 @@ pub enum ForgeDocument {
     /// document, and its contracts. See [`SeamModel`].
     #[serde(rename = "seam")]
     Seam(SeamModel),
+    /// An exact integer function written as TOSA's operator graph. See
+    /// [`TensorGraphModel`].
+    #[serde(rename = "tensor-graph")]
+    TensorGraph(TensorGraphModel),
 }
 
 impl ForgeDocument {
@@ -8945,6 +8967,7 @@ impl ForgeDocument {
             Self::View(m) => &m.name,
             Self::Inductive(m) => &m.name,
             Self::Seam(m) => &m.name,
+            Self::TensorGraph(m) => &m.name,
         }
     }
 
@@ -8985,6 +9008,7 @@ impl ForgeDocument {
             Self::View(_) => ForgeKind::View,
             Self::Inductive(_) => ForgeKind::Inductive,
             Self::Seam(_) => ForgeKind::Seam,
+            Self::TensorGraph(_) => ForgeKind::TensorGraph,
         }
     }
 
@@ -9089,6 +9113,9 @@ impl ForgeDocument {
             // that call it (docs/adr/0170, D8); its alias is never read as a
             // record.
             Self::Seam(_) => return None,
+            // A tensor graph's values are tensors, read where its function is
+            // called (docs/adr/0177, D5), never through its alias as a record.
+            Self::TensorGraph(_) => return None,
         })
     }
 
@@ -9204,6 +9231,8 @@ impl ForgeDocument {
             // No backend lowers an inductive document yet (docs/adr/0164, D13).
             Self::Inductive(_) => RuntimeDep::None,
             Self::Seam(_) => self.kind().max_runtime_dep(),
+            // No backend lowers a tensor graph yet (docs/adr/0177).
+            Self::TensorGraph(_) => RuntimeDep::None,
         }
     }
 }
@@ -10791,6 +10820,137 @@ impl SeamModel {
         }
         all
     }
+}
+
+// ── Tensor-graph kind ──────────────────────────────────────────
+
+/// Tensor-graph document — docs/adr/0177, D5: one exact integer function,
+/// written as TOSA's operator graph over tensors of static shapes, whose
+/// meaning is the function TOSA 1.1.0's integer profile defines for it (D2).
+///
+/// Schema (per `<scxml sce:kind="tensor-graph" sce:tosa-profile="PRO-INT">`
+/// body): a `<datamodel>` of the graph's inputs and outputs, each a `<data
+/// id sce:direction sce:type="tensor" sce:dtype sce:shape>`, and one
+/// `<sce:op operator output dtype shape>` or more, in static single
+/// assignment form, each naming the values it reads and writing its attributes
+/// by their names in the specification; a CONST writes its values as its text
+/// or names the file of their bytes with its SHA-256. The parser holds the
+/// document to every rule it states alone (the admitted profile, data types,
+/// operators and rounding modes, one definition per value, every value read
+/// after it is defined, every compile time constant the output of a CONST, and
+/// each graph output of the type and shape of the value it names); what needs
+/// a constant's values, the digest of a constant's file and each operator's
+/// check, is asked where the document's directory is known
+/// ([`crate::forge::tensor_graph`]).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TensorGraphModel {
+    pub name: String,
+    /// The TOSA profile the document declares: `PRO-INT`, the one admitted
+    /// (D2).
+    pub profile: String,
+    /// The extensions of PRO-INT the graph's operators require, deduced from
+    /// the types of their modes and their rounding modes, in name order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<String>,
+    /// The graph's inputs, in document order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<TensorPort>,
+    /// The graph's outputs, in document order: at least one.
+    pub outputs: Vec<TensorPort>,
+    /// The operators, in document order, each reading only the inputs and the
+    /// outputs of the operators above it: at least one.
+    pub ops: Vec<TensorOp>,
+    /// Post-preprocessor source position of the
+    /// `<scxml sce:kind="tensor-graph">` root element, where a refusal of the
+    /// whole document anchors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<SourceLocation>,
+}
+
+/// An input or an output of a tensor graph: the value it is, its data type as
+/// TOSA names it and its static shape.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TensorPort {
+    pub name: String,
+    pub dtype: String,
+    pub shape: Vec<usize>,
+    /// Row of the `<data>` element, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// One operator of a tensor graph: the TOSA operator, the value it defines,
+/// that value's data type and shape, and its arguments, in the order the
+/// operator's argument table states them.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TensorOp {
+    /// The operator's name in the specification (`MATMUL`).
+    pub operator: String,
+    /// The value the operator defines.
+    pub output: String,
+    pub dtype: String,
+    pub shape: Vec<usize>,
+    /// Every argument but CONST's values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arguments: Vec<TensorArgument>,
+    /// A CONST's values; `None` for every other operator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constant: Option<TensorConstant>,
+    /// Row of the `<sce:op>` element, where a refusal of it anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+impl TensorOp {
+    /// The argument `name`, which the parser held every argument the
+    /// operator's table states to be written.
+    pub fn argument(&self, name: &str) -> Option<&TensorArgumentValue> {
+        self.arguments
+            .iter()
+            .find(|argument| argument.name == name)
+            .map(|argument| &argument.value)
+    }
+}
+
+/// An argument of an operator, by its name in the specification.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TensorArgument {
+    pub name: String,
+    pub value: TensorArgumentValue,
+}
+
+/// What an argument holds: the name of a value it reads, for an input, or the
+/// value of an attribute, of the type the operator's table states.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TensorArgumentValue {
+    /// An input, the name of the value it reads.
+    Value(String),
+    /// A `bool_t` attribute.
+    Bool(bool),
+    /// An attribute of an integer type (`i32_t`, or the operator's
+    /// `in_out_t`).
+    Integer(i64),
+    /// A `rounding_mode_t` attribute, as the specification names it.
+    RoundingMode(String),
+}
+
+/// The values of a CONST: written in the document, or the bytes of a file
+/// held to their digest (docs/adr/0177, D5).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "form", rename_all = "lowercase")]
+pub enum TensorConstant {
+    /// The elements in row-major order, as written.
+    Inline { values: Vec<i64> },
+    /// The file `src`, relative to the document, in TOSA's layout of the
+    /// declared type and shape, and the lowercase hex SHA-256 of its bytes.
+    File { src: String, sha256: String },
 }
 
 // ── Test profile kinds ─────────────────────────────────────────

@@ -49,6 +49,11 @@ sce-decimal = { path = "../backends/rust/decimal" }
 # plan's expressions are handed to it as its trees, and the build's check of a plan holds the rule
 # it proves T1 of (`lifted::admits`). It depends on nothing of this crate.
 sce-view-reference = { path = "../backends/rust/view-reference" }
+# The reference evaluator of a tensor graph (docs/adr/0177, D6): a document of the kind
+# `tensor-graph` is held to each operator's check by it, the one statement of what TOSA 1.1.0's
+# integer profile admits and refuses, which every lane's lowering is judged against. It depends
+# on nothing of this crate.
+sce-tensor-graph-reference = { path = "../backends/rust/tensor-graph-reference" }
 # A regular expression a document writes is compiled when the machine is built (docs/adr/0149,
 # D2): read and counted by the reader a machine reads a value of `regexp[N]` with, its classes
 # expanded from the pinned Unicode data, determinised and made minimal by the construction behind
