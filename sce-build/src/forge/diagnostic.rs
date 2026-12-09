@@ -3778,6 +3778,14 @@ pub enum DiagnosticCode {
     /// (docs/adr/0220, D3 and D4).
     #[serde(rename = "formal/import-changed")]
     FormalImportChanged,
+    /// The hand-written manifests (`docs/formal/proofs.json`, `models.json`,
+    /// `traces.json`) and the obligation manifest disagree, which
+    /// `sce-codegen formal discharges` refuses: an obligation a person's
+    /// proof or model discharges that no entry names, or an entry that
+    /// discharges what the generator does not derive, what its own
+    /// dischargers take, or that does not conclude (docs/adr/0169, D5).
+    #[serde(rename = "formal/discharge-mismatch")]
+    FormalDischargeMismatch,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -5574,6 +5582,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalImportClash,
         FormalImportCycle,
         FormalImportChanged,
+        FormalDischargeMismatch,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -6059,6 +6068,7 @@ impl DiagnosticCode {
             | FormalImportClash
             | FormalImportCycle
             | FormalImportChanged => Some("ADR 0220 D4"),
+            FormalDischargeMismatch => Some("ADR 0169 D5"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -7675,6 +7685,7 @@ impl DiagnosticCode {
             | FormalImportClash
             | FormalImportCycle
             | FormalImportChanged
+            | FormalDischargeMismatch
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -8530,6 +8541,7 @@ impl DiagnosticCode {
             FormalImportClash => "formal/import-clash",
             FormalImportCycle => "formal/import-cycle",
             FormalImportChanged => "formal/import-changed",
+            FormalDischargeMismatch => "formal/discharge-mismatch",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -26363,6 +26375,14 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:8f6d98ff6aec749f","code":"formal/import-changed","stage":"formal","spec":"ADR 0220 D4","message":"formal/models.json: 1 import(s) changed since their digest was recorded, so nothing this manifest records stands over them: ../../service/formal/models.json: sha256 0123456789ab recorded, and its modules now give 89abcdef0123","actual":"formal/models.json"}"#,
             ),
+            (
+                "formal/discharge-mismatch",
+                FormalError::DischargeMismatch {
+                    manifests: "docs/formal/models.json".into(),
+                    mismatches: vec!["docs/formal/models.json: CausalLayer.cfg of CausalLayer discharges property:deploy.yaml:/gone:CausalLayer:CausalLayer, which the generator does not derive".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:549dd44c89c96329","code":"formal/discharge-mismatch","stage":"formal","spec":"ADR 0169 D5","message":"docs/formal/models.json: 1 disagreement(s) between the hand-written manifests and the obligations derived: docs/formal/models.json: CausalLayer.cfg of CausalLayer discharges property:deploy.yaml:/gone:CausalLayer:CausalLayer, which the generator does not derive","actual":"docs/formal/models.json"}"#,
+            ),
         ]
     }
 
@@ -28007,6 +28027,10 @@ mod tests {
             | FormalImportClash
             | FormalImportCycle
             | FormalImportChanged
+            // The repair is the hand-written manifest's: name the obligation on
+            // the entry that discharges it, or take the name off: no candidate
+            // list.
+            | FormalDischargeMismatch
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -29103,6 +29127,7 @@ mod tests {
                 | FormalAllowlist
                 | FormalImportUnresolved | FormalImportUndeclared | FormalImportClash
                 | FormalImportCycle | FormalImportChanged
+                | FormalDischargeMismatch
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -29401,9 +29426,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            745,
+            746,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 745 distinct variants to match the DiagnosticCode \
+             expected 746 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30431,6 +30456,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | FormalImportClash
             | FormalImportCycle
             | FormalImportChanged
+            // A formal judge of manifests, obligations and records, no
+            // statechart this harness drives.
+            | FormalDischargeMismatch
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.

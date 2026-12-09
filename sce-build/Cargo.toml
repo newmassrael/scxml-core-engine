@@ -2541,6 +2541,13 @@ name = "a_document_lists_what_it_costs"
 path = "tests/a_document_lists_what_it_costs.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen formal obligations` and `formal discharges` on a
+# statechart and a models manifest it writes, so it carries the `cli` gate.
+[[test]]
+name = "a_hand_written_manifest_discharges_what_is_derived"
+path = "tests/a_hand_written_manifest_discharges_what_is_derived.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen materialize` and `formal allowlist` in a downstream
 # checkout it builds and commits, so it carries the `cli` gate.
 [[test]]

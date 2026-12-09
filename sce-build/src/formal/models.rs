@@ -123,6 +123,8 @@ const RUN_KEYS: &[&str] = &[
     "outside",
     "mutant",
     "unassigned",
+    // The obligations a holding run discharges, read by `super::discharges`.
+    "discharges",
 ];
 /// The keys of the mutant of an incomplete run, each a text.
 const MODULE_MUTANT_KEYS: &[&str] = &["breaks", "from", "to"];

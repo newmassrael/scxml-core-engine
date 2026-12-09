@@ -3,7 +3,7 @@
 //
 //! The formal judges of ADR 0115, as one command of the code generator
 //! (docs/adr/0146): `sce-codegen formal models`, `theorems`, `proofs`,
-//! `traces`, `properties`, `paths`, `schedules`, `obligations`, `allowlist`,
+//! `traces`, `properties`, `paths`, `schedules`, `obligations`, `discharges`, `allowlist`,
 //! `toolchain` and `install`, run by any
 //! repository on a manifest or the documents it is given, this one included.
 //!
@@ -106,6 +106,8 @@
 //! - [`obligations`]: the obligations the generator derives of a set of
 //!   documents, each by its name, its statement, its dischargers, its inputs
 //!   and its key: `sce-codegen formal obligations` (ADR 0169, D5).
+//! - [`discharges`]: the hand-written manifests held to the obligations
+//!   derived, both ways: `sce-codegen formal discharges` (ADR 0169, D5).
 //! - [`costs`]: what a call of each algorithm and a macrostep of each
 //!   statechart of a set of documents costs at most, its term and its value
 //!   at the build's limits beside its budgets: `sce-codegen formal costs`
@@ -125,6 +127,7 @@ pub mod cbmc;
 pub mod costs;
 pub mod coverage;
 pub mod discharge;
+pub mod discharges;
 mod document_flat;
 mod document_index;
 pub mod document_jani;

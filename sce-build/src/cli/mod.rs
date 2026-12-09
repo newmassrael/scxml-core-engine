@@ -2255,6 +2255,31 @@ impl ReadingArgs {
     }
 }
 
+/// The limits a set of documents' obligations are derived at
+/// (docs/adr/0169, D5), as every command that derives the obligation
+/// manifest takes them (`formal obligations`, `formal discharges`): one
+/// struct, so the commands derive one manifest of one command line.
+#[derive(clap::Args, Clone, Debug, Default)]
+struct ObligationLimitsArgs {
+    /// An event that may come from outside, one flag per event, as
+    /// `sce-codegen model --outside` takes it.
+    #[arg(long)]
+    outside: Vec<String>,
+    /// The variant these features denote, as `sce-codegen model
+    /// --features` takes them: comma-separated, `--features` alone for
+    /// the variant with no feature on.
+    #[arg(long, value_delimiter = ',', num_args = 0.., value_name = "FEATURE")]
+    features: Option<Vec<String>>,
+    /// The slots the flat module holds the external queue in, as
+    /// `sce-codegen model --queue-slots` takes them.
+    #[arg(long, value_name = "SLOTS")]
+    queue_slots: Option<usize>,
+    /// The slots the flat module holds the delayed sends in, as
+    /// `sce-codegen model --delayed-slots` takes them.
+    #[arg(long, value_name = "SLOTS")]
+    delayed_slots: Option<usize>,
+}
+
 /// CLI arguments for the `generate` subcommand. Extracted into a
 /// dedicated `Args` struct (rather than inline enum-variant fields) so
 /// the wide `Generate` surface does not dwarf the other `Commands`
@@ -18549,23 +18574,8 @@ enum FormalCommand {
         /// The documents and the deployments, each by its path.
         #[arg(required = true)]
         documents: Vec<PathBuf>,
-        /// An event that may come from outside, one flag per event, as
-        /// `sce-codegen model --outside` takes it.
-        #[arg(long)]
-        outside: Vec<String>,
-        /// The variant these features denote, as `sce-codegen model
-        /// --features` takes them: comma-separated, `--features` alone for
-        /// the variant with no feature on.
-        #[arg(long, value_delimiter = ',', num_args = 0.., value_name = "FEATURE")]
-        features: Option<Vec<String>>,
-        /// The slots the flat module holds the external queue in, as
-        /// `sce-codegen model --queue-slots` takes them.
-        #[arg(long, value_name = "SLOTS")]
-        queue_slots: Option<usize>,
-        /// The slots the flat module holds the delayed sends in, as
-        /// `sce-codegen model --delayed-slots` takes them.
-        #[arg(long, value_name = "SLOTS")]
-        delayed_slots: Option<usize>,
+        #[command(flatten)]
+        limits: ObligationLimitsArgs,
         #[command(flatten)]
         reading: ReadingArgs,
     },
@@ -18619,6 +18629,38 @@ enum FormalCommand {
         /// manifest there does not have is refused, as the list only shrinks.
         #[arg(long, value_name = "REV")]
         base: Option<String>,
+    },
+    /// Hold the hand-written manifests to the obligations the generator
+    /// derives of the documents, in both directions (docs/adr/0169, D5).
+    ///
+    /// An entry of the models, proofs or traces manifest that concludes (a
+    /// run that is to hold, a proof, a recorded run that is to be accepted)
+    /// names the obligations it discharges in `discharges`, by the names
+    /// `formal obligations` gives them. Every obligation of a kind a person's
+    /// proof or model discharges (a property a construct requires,
+    /// docs/adr/0169 D3) is named by such an entry, and every name an entry
+    /// gives is one; anything else is `formal/discharge-mismatch` (exit 1),
+    /// naming each disagreement and, for an obligation no entry names, the
+    /// line to write. A manifest that cannot be read, or whose `discharges`
+    /// is no list of names, is `formal/declaration` (exit 1). Whether the
+    /// proof or the run holds is its own judge's. No tool is run.
+    Discharges {
+        /// The documents, each by its path.
+        #[arg(required = true)]
+        documents: Vec<PathBuf>,
+        /// The models manifest (`schemas/sce-formal-models.v1.schema.json`).
+        #[arg(long)]
+        models: Option<PathBuf>,
+        /// The proofs manifest (`schemas/sce-formal-proofs.v1.schema.json`).
+        #[arg(long)]
+        proofs: Option<PathBuf>,
+        /// The traces manifest (`schemas/sce-formal-traces.v1.schema.json`).
+        #[arg(long)]
+        traces: Option<PathBuf>,
+        #[command(flatten)]
+        limits: ObligationLimitsArgs,
+        #[command(flatten)]
+        reading: ReadingArgs,
     },
     /// Print the tools the judges run, as `sce-build/src/formal/toolchain.json`
     /// pins them (`schemas/sce-formal-toolchain.v1.schema.json`).
@@ -18852,6 +18894,32 @@ fn cmd_formal(judge: FormalCommand) {
 
     fn leave(err: FormalError) -> ! {
         current_error_format().emit_and_exit(&err, "")
+    }
+
+    /// The obligation manifest of `documents` at `limits`, read as
+    /// `reading` says (docs/adr/0169, D5); a document its parser refuses
+    /// leaves with its own diagnostic, and one with no model as
+    /// `formal/no-translation`.
+    fn derived(
+        documents: &[PathBuf],
+        limits: &ObligationLimitsArgs,
+        reading: &ReadingArgs,
+    ) -> crate::formal::obligations::Manifest {
+        use crate::formal::{obligations, properties::Unread};
+        let features = selected_features(limits.features.clone());
+        let at = obligations::Limits {
+            outside: &limits.outside,
+            features: features.as_deref(),
+            slots: crate::formal::document_model::Slots {
+                events: limits.queue_slots,
+                delayed: limits.delayed_slots,
+            },
+        };
+        match obligations::derive(documents, at, reading.reading()) {
+            Ok(manifest) => manifest,
+            Err(Unread::Document(refused)) => current_error_format().emit_and_exit(&*refused, ""),
+            Err(Unread::Formal(err)) => leave(err),
+        }
     }
 
     /// Run a judge with the one report every judge of `formal` is given:
@@ -19272,29 +19340,11 @@ fn cmd_formal(judge: FormalCommand) {
         }
         FormalCommand::Obligations {
             documents,
-            outside,
-            features,
-            queue_slots,
-            delayed_slots,
+            limits,
             reading,
         } => {
-            use crate::formal::{obligations, properties::Unread};
-            let features = selected_features(features);
-            let limits = obligations::Limits {
-                outside: &outside,
-                features: features.as_deref(),
-                slots: crate::formal::document_model::Slots {
-                    events: queue_slots,
-                    delayed: delayed_slots,
-                },
-            };
-            let manifest = match obligations::derive(&documents, limits, reading.reading()) {
-                Ok(manifest) => manifest,
-                Err(Unread::Document(refused)) => {
-                    current_error_format().emit_and_exit(&*refused, "")
-                }
-                Err(Unread::Formal(err)) => leave(err),
-            };
+            use crate::formal::obligations;
+            let manifest = derived(&documents, &limits, &reading);
             match current_error_format() {
                 ErrorFormat::Human => {
                     for line in obligations::listing(&manifest) {
@@ -19339,6 +19389,26 @@ fn cmd_formal(judge: FormalCommand) {
                 base: base.as_deref(),
             };
             if let Err(err) = judged(|report| allowlist::check(&manifest, &options, report)) {
+                leave(err);
+            }
+        }
+        FormalCommand::Discharges {
+            documents,
+            models: models_path,
+            proofs,
+            traces,
+            limits,
+            reading,
+        } => {
+            use crate::formal::discharges;
+            let manifest = derived(&documents, &limits, &reading);
+            let manifests = discharges::Manifests {
+                models: models_path.as_deref(),
+                proofs: proofs.as_deref(),
+                traces: traces.as_deref(),
+            };
+            let obligations = discharges::Derived::of(&manifest);
+            if let Err(err) = judged(|report| discharges::check(&obligations, &manifests, report)) {
                 leave(err);
             }
         }

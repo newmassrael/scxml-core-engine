@@ -66,6 +66,9 @@ const DOOR_KEYS: &[&str] = &[
     "invariants",
     "altered",
     "refused_at",
+    // The obligations an accepted run discharges, read by
+    // `crate::formal::discharges`.
+    "discharges",
 ];
 const ALTERED_DOOR_KEYS: &[&str] = &["step", "op", "field", "value"];
 

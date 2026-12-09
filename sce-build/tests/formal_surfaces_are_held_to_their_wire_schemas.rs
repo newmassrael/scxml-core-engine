@@ -1002,3 +1002,67 @@ fn the_event_runs_of_the_fixture_validate_a_line_at_a_time() {
         }
     }
 }
+
+/// Turns red if a schema refuses `discharges` on an entry that concludes
+/// (docs/adr/0169, D5), or accepts one that is no list of names, each once:
+/// an empty list, a name twice, a text that is no obligation's name, or a
+/// `discharges` of a model rather than of one of its runs.
+#[test]
+fn an_entry_names_what_it_discharges_as_a_list_of_names() {
+    const NAME: &str =
+        "property:deploy.yaml:/topology/a/machines/m/bindings/t:CausalLayer:CausalLayer";
+    let cases: [(&str, &str, &[&str]); 7] = [
+        (
+            MODELS_SCHEMA,
+            "docs/formal/models.json",
+            &["models", "0", "runs", "0"],
+        ),
+        (PROOFS_SCHEMA, "docs/formal/proofs.json", &["proofs", "0"]),
+        (TRACES_SCHEMA, "docs/formal/traces.json", &["traces", "0"]),
+        (TRACES_SCHEMA, "docs/formal/traces.json", &["observed", "0"]),
+        (TRACES_SCHEMA, "docs/formal/traces.json", &["doors", "0"]),
+        (TRACES_SCHEMA, "docs/formal/traces.json", &["links", "0"]),
+        (TRACES_SCHEMA, EVENTS_MANIFEST, &["events", "0"]),
+    ];
+    for (schema_path, manifest, at) in cases {
+        let schema = compile(schema_path);
+        let whole = instance(manifest);
+        let with = |discharges: serde_json::Value| {
+            let mut value = whole.clone();
+            let mut entry = &mut value;
+            for step in at {
+                entry = match step.parse::<usize>() {
+                    Ok(index) => &mut entry[index],
+                    Err(_) => &mut entry[*step],
+                };
+            }
+            assert!(entry.is_object(), "{manifest} has an entry at {at:?}");
+            entry["discharges"] = discharges;
+            value
+        };
+        let found = errors(&schema, &with(serde_json::json!([NAME])));
+        assert!(
+            found.is_empty(),
+            "{manifest}: the schema refuses an entry at {at:?} that names what it discharges:\n{}",
+            found.join("\n")
+        );
+        for bad in [
+            serde_json::json!([]),
+            serde_json::json!([NAME, NAME]),
+            serde_json::json!(["CausalLayer"]),
+            serde_json::json!(NAME),
+        ] {
+            assert!(
+                !errors(&schema, &with(bad.clone())).is_empty(),
+                "{manifest}: the schema accepts discharges {bad} at {at:?}"
+            );
+        }
+    }
+    let schema = compile(MODELS_SCHEMA);
+    let mut of_a_model = instance("docs/formal/models.json");
+    of_a_model["models"][0]["discharges"] = serde_json::json!([NAME]);
+    assert!(
+        !errors(&schema, &of_a_model).is_empty(),
+        "a model discharges nothing of its own: its runs do"
+    );
+}

@@ -278,6 +278,22 @@ pub enum FormalError {
         manifest: String,
         findings: Vec<String>,
     },
+
+    /// The hand-written manifests and the obligation manifest disagree
+    /// (`formal/discharge-mismatch`; docs/adr/0169, D5): an obligation a
+    /// person's proof or model discharges that no entry names, or an entry
+    /// that discharges what the generator does not derive, what its own
+    /// dischargers take, or that does not conclude. `manifests` names the
+    /// manifests read, and `mismatches` each disagreement, in the order found.
+    #[error(
+        "{manifests}: {} disagreement(s) between the hand-written manifests and the obligations derived: {}",
+        mismatches.len(),
+        mismatches.join("; ")
+    )]
+    DischargeMismatch {
+        manifests: String,
+        mismatches: Vec<String>,
+    },
 }
 
 /// The memory a judge gave a tool, as the tool was given it.
@@ -352,7 +368,8 @@ impl ToDiagnostics for FormalError {
             | FormalError::ImportUndeclared { .. }
             | FormalError::ImportClash { .. }
             | FormalError::ImportCycle { .. }
-            | FormalError::ImportChanged { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::ImportChanged { .. }
+            | FormalError::DischargeMismatch { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. }
             | FormalError::OutOfMemory { .. }
             | FormalError::Undecided { .. } => Self::EXIT_TOOL_UNAVAILABLE,
@@ -475,6 +492,14 @@ impl SingleDiagnostic for FormalError {
                 DiagnosticCode::FormalImportChanged,
                 findings.clone(),
                 Some(manifest.clone()),
+            ),
+            FormalError::DischargeMismatch {
+                manifests,
+                mismatches,
+            } => (
+                DiagnosticCode::FormalDischargeMismatch,
+                mismatches.clone(),
+                Some(manifests.clone()),
             ),
         };
         DiagnosticPayload {

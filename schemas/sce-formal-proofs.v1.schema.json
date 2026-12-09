@@ -23,6 +23,16 @@
     }
   },
   "definitions": {
+    "discharges": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z-]*:."
+      },
+      "description": "The obligations this entry discharges, each by the name the obligation manifest gives it (`sce-codegen formal obligations`, schemas/sce-obligations.v1.schema.json), at least one and each once (docs/adr/0169, D5). `sce-codegen formal discharges` holds the manifests to the obligations derived both ways: every obligation of a kind a person's proof or model discharges is named by an entry that concludes, and every name an entry gives is such an obligation, refused otherwise as `formal/discharge-mismatch`."
+    },
     "proof": {
       "type": "object",
       "required": [
@@ -68,6 +78,9 @@
           "items": {
             "$ref": "#/definitions/mutant"
           }
+        },
+        "discharges": {
+          "$ref": "#/definitions/discharges"
         }
       }
     },

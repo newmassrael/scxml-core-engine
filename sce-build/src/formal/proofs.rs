@@ -46,8 +46,10 @@ use super::{FormalError, WorkDir};
 pub const PROOFS_SCHEMA_STATUS: &str = "pre-release";
 
 const PROOF_KEYS: &[&str] = &["file", "compiled_by", "decision", "verified", "mutants"];
-/// What an entry may name besides: the specification files its file includes.
-const OPTIONAL_PROOF_KEYS: &[&str] = &["includes"];
+/// What an entry may name besides: the specification files its file
+/// includes, and the obligations it discharges (read by
+/// `super::discharges`).
+const OPTIONAL_PROOF_KEYS: &[&str] = &["includes", "discharges"];
 const MUTANT_KEYS: &[&str] = &["breaks", "from", "to"];
 /// What a mutant may name besides: the included file it is made in.
 const OPTIONAL_MUTANT_KEYS: &[&str] = &["in"];

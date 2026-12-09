@@ -62,6 +62,9 @@ const LINK_KEYS: &[&str] = &[
     "invariants",
     "altered",
     "refused_at",
+    // The obligations an accepted run discharges, read by
+    // `crate::formal::discharges`.
+    "discharges",
 ];
 
 const LINK_MODEL: HandlesModel<'static> = HandlesModel {

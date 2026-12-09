@@ -65,6 +65,9 @@ const EVENTS_KEYS: &[&str] = &[
     "altered",
     "unaltered",
     "refused_at",
+    // The obligations an accepted run discharges, read by
+    // `crate::formal::discharges`.
+    "discharges",
 ];
 const MAP_KEYS: &[&str] = &["init", "step", "hidden", "next", "vars", "events"];
 const PROJECT_KEYS: &[&str] = &["field", "constant"];

@@ -181,6 +181,9 @@ const TRACE_KEYS: &[&str] = &[
     "altered",
     "without",
     "refused_at",
+    // The obligations an accepted run discharges, read by
+    // `super::discharges`, as the other kinds of run name them.
+    "discharges",
 ];
 const SYMBOLIC_KEYS: &[&str] = &["module", "config"];
 const ALTERED_KEYS: &[&str] = &["step", "kind", "field", "value"];
@@ -192,6 +195,7 @@ const OBSERVED_KEYS: &[&str] = &[
     "symbolic",
     "altered",
     "refused_at",
+    "discharges",
 ];
 const ALTERED_OBSERVATION_KEYS: &[&str] = &["observation", "kind", "field", "value"];
 

@@ -958,6 +958,16 @@ line per obligation; under `--error-format=json` the manifest is one line of JSO
 (`schemas/sce-obligations.v1.schema.json`), a build output that is never committed. No tool is run. A statechart
 with no model is `formal/no-translation` (exit 7).
 
+The hand-written manifests are held to that manifest in both directions by `sce-codegen formal discharges
+<document>... --models <models.json> --proofs <proofs.json> --traces <traces.json>` (docs/adr/0169, D5), at the same
+limits. An entry that concludes (a run of `models.json` that is to hold, a proof of `proofs.json`, a run of
+`traces.json` that is to be accepted) names the obligations it discharges, `"discharges": ["<name>", ...]`. Every
+obligation of a kind a person's proof or model discharges, a property a construct requires (docs/adr/0169, D3), is
+named by such an entry, and every name an entry gives is one: an obligation no entry names is refused with the line to
+write, and an entry that names what the generator does not derive, an obligation the generator's own dischargers take
+(a statechart's inductive obligations), or that is a run to be refused is refused too, each as
+`formal/discharge-mismatch` (exit 1). Whether the proof or the run holds is its own judge's; no tool is run.
+
 What a call of each algorithm and a macrostep of each statechart costs at most is listed by `sce-codegen formal costs
 <document>...` (docs/adr/0169, D2 item 5), at the build's limits and the variant `--features` selects, read as
 `generate` reads it (`-I/--include-dir`, `--host-processor`, `--host-invoker`, `--deploy`). Each cost is a term
