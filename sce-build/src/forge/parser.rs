@@ -4629,7 +4629,7 @@ fn read_product_count(
 }
 
 /// The `most` of the one `<sce:{element}>` of an exploration of a
-/// deployment, read as [`read_product_most`] reads it under `rule`, or none
+/// deployment, read as [`read_product_count`] reads it under `rule`, or none
 /// where the exploration writes none. A second is refused: `one` says why
 /// the product has one such bound.
 fn read_one_product_most(
@@ -4654,7 +4654,7 @@ fn read_one_product_most(
     }
     written
         .first()
-        .map(|node| read_product_most(node, element, rule, doc))
+        .map(|node| read_product_count(node, (element, "most"), rule, doc))
         .transpose()
 }
 
