@@ -357,6 +357,12 @@ pub fn at_ref<T, I: TryInto<usize>>(xs: &[T], i: I) -> Result<&T, AlgorithmError
 /// end as the index panics, from one cold site for every read of every
 /// algorithm: a broken proof stops the program, as it did, and never reads
 /// past the end.
+///
+/// That stop is the answer of a body that has no failure to return. A body
+/// that declares `may-fail` has one, so the generator reads each index there,
+/// proven or not, through the checked `algorithm::at` and `at_ref`, whose
+/// out-of-range failure `?` hands on: a program whose every algorithm that
+/// reads an index declares `may-fail` holds no stop for a read.
 pub mod proven {
     use super::CheckedInt;
 

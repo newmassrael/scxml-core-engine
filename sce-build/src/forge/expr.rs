@@ -5142,7 +5142,10 @@ pub(crate) enum Discharge {
     /// ([`discharge_proven_arithmetic`]). Rust prints it through the
     /// forge runtime's `algorithm::proven`, so the crate a generated file is
     /// compiled in holds no operator and no index of its own; every other
-    /// backend prints the operator, and is never handed this node.
+    /// backend prints the operator, and is never handed this node. A Rust
+    /// index read in a body that declares `may-fail` is never marked so: it
+    /// stays the checked read, whose failure the body hands on
+    /// ([`discharge_proven_reads`]).
     ///
     /// A shift ([`CheckedOp::Shl`], [`CheckedOp::Shr`], [`CheckedOp::UShr`]) is
     /// marked so only where its count is proven at least 0 and below the width
@@ -5425,11 +5428,18 @@ pub(crate) fn discharge_proven_arithmetic(
 /// that `proven` holds ([`Proof::Index`], [`Proof::Fits`]): in the body of an
 /// algorithm that declares `may-fail`, a read the interval analysis proved
 /// inside its collection and a value it proved within the narrower place it is
-/// stored in ([`TypeCtx::proven_in_body`]). Each takes the form it has in a
-/// body that declares no failure: Rust reads the index through the forge
-/// runtime's `algorithm::proven` ([`Discharge::AtBuild`]) and every other
-/// target reads it as written, and a store is the value itself, which every
-/// target converts to its place as it does there. Runs after
+/// stored in ([`TypeCtx::proven_in_body`]). Each but a Rust read takes the
+/// form it has in a body that declares no failure: every target but Rust reads
+/// the index as written, and a store is the value itself, which every target
+/// converts to its place as it does there.
+///
+/// A Rust read stays the checked read of the runtime's `algorithm::at` and
+/// `at_ref`, its failure handed on by `?` ([`Discharge::AtRun`]). Its proven
+/// form, `algorithm::proven::at`, tests the same bound and stops the program
+/// where the proof is broken, the one answer a body that has no failure to
+/// return has; a body that declares `may-fail` has one, so a broken proof is
+/// the caller's `out-of-range` there, and a crate whose every algorithm that
+/// reads an index declares `may-fail` holds no stop for a read. Runs after
 /// [`check_integer_indexing`] and [`check_integer_narrowing`], whose checked
 /// node it either keeps or turns back into what the author wrote.
 ///
@@ -5452,7 +5462,7 @@ fn discharge_proven_reads(
             op: CheckedOp::Index,
             discharge: Discharge::AtRun,
             ..
-        } => Some(Proof::Index),
+        } if !matches!(target, ExprTarget::Rust) => Some(Proof::Index),
         ExprKind::Checked {
             op: CheckedOp::Narrow,
             discharge: Discharge::AtRun,
@@ -5471,18 +5481,9 @@ fn discharge_proven_reads(
             right: Some(right),
             ..
         } => {
-            node.kind = if matches!(target, ExprTarget::Rust) {
-                ExprKind::Checked {
-                    op: CheckedOp::Index,
-                    left,
-                    right: Some(right),
-                    discharge: Discharge::AtBuild,
-                }
-            } else {
-                ExprKind::Index {
-                    object: left,
-                    index: right,
-                }
+            node.kind = ExprKind::Index {
+                object: left,
+                index: right,
             };
         }
         ExprKind::Checked {
