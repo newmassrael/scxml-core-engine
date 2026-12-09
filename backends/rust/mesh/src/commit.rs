@@ -40,9 +40,9 @@ use std::time::{Duration, Instant};
 
 use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_session_store::{
-    ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Fact, FactData, Failure,
-    Generation, Journal, Markers, Published, Read, Row, SessionStore, Under, ValueWrite, Write,
-    WriteError, Written,
+    ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Enqueue, Fact, FactData,
+    Failure, Generation, Journal, Markers, Published, Read, Row, SessionStore, Under, ValueWrite,
+    Write, WriteError, Written,
 };
 
 /// The committer of one store. See the module documentation.
@@ -102,6 +102,32 @@ struct HeldWrite {
     under: Vec<(String, u64)>,
     /// What it does to the changelogs of the session's values (docs/adr/0152, D2).
     values: Vec<HeldValue>,
+    /// The envelopes it queues over store bindings (docs/adr/0182, D2).
+    queue: Vec<HeldEnqueue>,
+}
+
+/// An [`Enqueue`] as the committer holds it.
+struct HeldEnqueue {
+    receiver: String,
+    key: String,
+    envelope: Vec<u8>,
+}
+
+impl HeldEnqueue {
+    /// Refused for an envelope whose bytes are made at its position, as a fact is
+    /// ([`HeldJournal::of`]): the committer holds bytes alone.
+    fn of(enqueue: &Enqueue<'_>) -> Result<Self, Failure> {
+        match enqueue.envelope {
+            FactData::Bytes(envelope) => Ok(HeldEnqueue {
+                receiver: enqueue.receiver.to_string(),
+                key: enqueue.key.to_string(),
+                envelope: envelope.to_vec(),
+            }),
+            FactData::AtPosition(_) => Err(Failure::new(
+                "an envelope handed to the committer gives its bytes, not what makes them",
+            )),
+        }
+    }
 }
 
 /// A [`ValueWrite`] as the committer holds it.
@@ -266,7 +292,24 @@ impl HeldWrite {
                 .map(|under| (under.member.to_string(), under.incarnation))
                 .collect(),
             values: write.values.iter().map(HeldValue::of).collect(),
+            queue: write
+                .queue
+                .iter()
+                .map(HeldEnqueue::of)
+                .collect::<Result<Vec<HeldEnqueue>, Failure>>()?,
         })
+    }
+
+    /// Its envelopes, as a [`Write`] names them.
+    fn enqueued(&self) -> Vec<Enqueue<'_>> {
+        self.queue
+            .iter()
+            .map(|held| Enqueue {
+                receiver: &held.receiver,
+                key: &held.key,
+                envelope: FactData::Bytes(&held.envelope),
+            })
+            .collect()
     }
 
     /// Its appends, as a [`Write`] names them.
@@ -369,9 +412,9 @@ impl HeldWrite {
             .collect()
     }
 
-    /// The [`Write`] it is, with `appends`, `facts`, `ended`, `under` and `values` as
-    /// [`Self::appends`], [`Self::facts`], [`Self::ended`], [`Self::unders`] and [`Self::values`]
-    /// gave them.
+    /// The [`Write`] it is, with `appends`, `facts`, `ended`, `under`, `values` and `queue` as
+    /// [`Self::appends`], [`Self::facts`], [`Self::ended`], [`Self::unders`], [`Self::values`]
+    /// and [`Self::enqueued`] gave them.
     fn written<'a>(
         &'a self,
         appends: &'a [Append<'a>],
@@ -379,6 +422,7 @@ impl HeldWrite {
         ended: &'a [&'a str],
         under: &'a [Under<'a>],
         values: &'a [ValueWrite<'a>],
+        queue: &'a [Enqueue<'a>],
     ) -> Write<'a> {
         Write {
             change: match &self.keep {
@@ -400,6 +444,7 @@ impl HeldWrite {
             sessions: ended,
             under,
             values,
+            queue,
         }
     }
 }
@@ -622,6 +667,13 @@ impl Committer {
                 Item::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let queues: Vec<Vec<Enqueue<'_>>> = batch
+            .iter()
+            .map(|(_, item)| match item {
+                Item::Write { write, .. } => write.enqueued(),
+                Item::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let given: Vec<Batched<'_>> = batch
             .iter()
             .zip(
@@ -630,13 +682,14 @@ impl Committer {
                     .zip(&facts)
                     .zip(&ended)
                     .zip(&unders)
-                    .zip(&values),
+                    .zip(&values)
+                    .zip(&queues),
             )
             .map(
-                |((_, item), ((((appends, facts), ended), under), values))| match item {
+                |((_, item), (((((appends, facts), ended), under), values), queue))| match item {
                     Item::Write { key, write } => Batched::Write {
                         key: key.as_str(),
-                        write: write.written(appends, facts, ended, under, values),
+                        write: write.written(appends, facts, ended, under, values, queue),
                     },
                     Item::Acknowledge {
                         client,
@@ -1013,6 +1066,91 @@ mod tests {
         assert_eq!(
             entries[0].read, read,
             "the committer dropped what the fact was decided having read"
+        );
+    }
+
+    /// docs/adr/0182, D2: the envelopes a write gives the committer are queued with it, as it gave
+    /// them, in their order, through the batch that commits it, and answered where each was kept;
+    /// an envelope whose bytes are made at its position is refused, and its write with it. Red if
+    /// the committer drops a write's queue, which loses what a kept checkpoint sent.
+    #[test]
+    fn a_write_handed_to_the_committer_keeps_its_envelopes() {
+        use sce_rust_session_store::{AtPosition, Queue, QueueStore};
+
+        struct Made;
+        impl AtPosition for Made {
+            fn bytes(&self, _: u64) -> Result<Vec<u8>, Failure> {
+                Ok(Vec::new())
+            }
+        }
+
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let k = lease(&store, "k");
+        let made = [Enqueue {
+            receiver: "view",
+            key: "r",
+            envelope: FactData::AtPosition(&Made),
+        }];
+        let kept = [
+            Enqueue {
+                receiver: "view",
+                key: "r1",
+                envelope: FactData::Bytes(b"one"),
+            },
+            Enqueue {
+                receiver: "view",
+                key: "r2",
+                envelope: FactData::Bytes(b"two"),
+            },
+        ];
+        let given = |queue| Write {
+            queue,
+            now_ms: 1_000,
+            ..Write::put(b"k", None, 0, k.fence)
+        };
+        assert!(
+            matches!(
+                committer.write("k", &given(&made)),
+                Err(WriteError::Failed(_))
+            ),
+            "an envelope whose bytes are made at its position is refused"
+        );
+        assert_eq!(SessionStore::get(&store, "k").expect("a read"), None);
+        let written = committer
+            .write("k", &given(&kept))
+            .expect("a write that queues");
+        let rows = store
+            .queued(
+                Queue {
+                    sender: "",
+                    receiver: "view",
+                },
+                0,
+                10,
+            )
+            .expect("its queue")
+            .entries;
+        assert_eq!(
+            rows.iter()
+                .map(|row| (
+                    row.sender.as_str(),
+                    row.key.as_str(),
+                    row.envelope.as_slice()
+                ))
+                .collect::<Vec<_>>(),
+            [("k", "r1", &b"one"[..]), ("k", "r2", &b"two"[..])],
+            "the committer dropped or reordered the write's envelopes"
+        );
+        assert_eq!(
+            written
+                .queued
+                .iter()
+                .map(|queued| queued.position)
+                .collect::<Vec<_>>(),
+            rows.iter().map(|row| row.position).collect::<Vec<_>>()
         );
     }
 

@@ -106,9 +106,9 @@ opens what it sealed. A store given the new keys writes under the new one, and a
 writes every row sealed under any other key again through the store's ordinary write: a session's versioned and
 fenced put, under a lease the pass takes and gives back (a session another process holds is left for a later pass;
 `Sealed::reseal_sessions`); a pin's, a token's, a value's, an outbox envelope's, a note's, an audit entry's, a
-checkpoint signature's, a journal entry's or a person's replacement from the bytes it read, every other column kept, so
-a row another process changed in between is left (`reseal_credentials`, `reseal_values`, `reseal_outboxes`,
-`reseal_audit`, `reseal_journal`, `reseal_members`); a key's rewrap (`reseal_keys`). An audit row keeps its chain, which is over the entry the record holds and not over the record, so a
+checkpoint signature's, a journal entry's, a queued envelope's or a person's replacement from the bytes it read, every
+other column kept, so a row another process changed in between is left (`reseal_credentials`, `reseal_values`,
+`reseal_outboxes`, `reseal_audit`, `reseal_journal`, `reseal_members`, `reseal_queues`); a key's rewrap (`reseal_keys`). An audit row keeps its chain, which is over the entry the record holds and not over the record, so a
 re-sealed stream verifies as before. Once every pass leaves nothing and refuses nothing, no row names the retired
 key, and it may be destroyed.
 
