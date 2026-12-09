@@ -77,7 +77,7 @@ use super::document_model::{self, Options, Slots, SEMANTICS_MODULES};
 use super::properties::composition::{self, By, Kept, SPEC};
 use super::properties::deployment::{self, Member};
 use super::properties::{self, read_composition, Unread};
-use super::requires::{self, Connector, Row, Stated};
+use super::requires::{self, Connector, Row};
 use super::theorems::Action;
 use super::toolchain;
 use super::FormalError;
@@ -876,7 +876,7 @@ fn property_obligation(
     node: &str,
     source_hash: &str,
     connector: &Connector,
-    stated: &Stated,
+    stated: &requires::Stated,
     tools: &[(&'static str, &str); 3],
 ) -> Obligation {
     let run = stated.run;

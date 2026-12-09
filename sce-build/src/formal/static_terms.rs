@@ -1130,13 +1130,13 @@ pub fn logged(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computation, Un
         return computation(expr, reading);
     }
     let mut parts = Vec::new();
-    joined(expr, reading, &mut parts)?;
+    logged_parts(expr, reading, &mut parts)?;
     Ok(Computation::Evaluated(parts))
 }
 
 /// Each operand of the join `expr`, in the order it is computed, onto
 /// `into`: a join among them taken apart in turn ([`logged`]).
-fn joined(
+fn logged_parts(
     expr: &TypedExpr,
     reading: &Reading<'_>,
     into: &mut Vec<Computation>,
@@ -1151,7 +1151,7 @@ fn joined(
         return Ok(());
     };
     for operand in operands {
-        joined(operand, reading, into)?;
+        logged_parts(operand, reading, into)?;
     }
     Ok(())
 }
