@@ -202,6 +202,29 @@ fn a_call_is_held_to_the_bound_its_parameter_states() {
     }
 }
 
+/// A text lent from a parameter whose bound a name carries is refused naming
+/// the limit, the number a build gives the name being what it is held to
+/// (docs/adr/0050). Red where `text_bound::place_limit` reads the bound a
+/// parameter states without its name (`TypeCtx::stated_lengths`).
+#[test]
+fn a_text_lent_under_a_named_bound_is_refused_naming_its_limit() {
+    for body in CALLS {
+        let (_dir, path) = call("string[8]", "string[title=16]", body);
+        let (code, why) = refused_on(&path, Language::Rust);
+        assert!(
+            matches!(code, DiagnosticCode::ExpressionTypeMismatch),
+            "{code:?}: {why}\n{body}"
+        );
+        assert!(
+            why.contains(
+                "`name`, a string[title=16] as this build bounds `title` (`--limit title=N` \
+                 gives it another number),"
+            ),
+            "{why}"
+        );
+    }
+}
+
 /// A parameter that states no bound is refused at its type, on every backend
 /// alike, before any call of it is judged: the bound is the precondition of
 /// every call (docs/adr/0169, D2.4). Turns red if `parse_algorithm_signature`
