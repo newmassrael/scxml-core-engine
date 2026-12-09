@@ -11,7 +11,11 @@
   holds an array of the bound, so the machine's every event is a few words
   and the machine runs on a stack far smaller than the bound. The two rows
   that carry the header alone are counted, and the length the header stated
-  is kept of the last one asked.
+  is kept of the last one asked. The user data is kept, too, in a variable of
+  the whole bound, which the machine holds in place (docs/adr/0175,
+  amendment of 2026-12-09): the assignment writes it where the variable
+  stands, building no byte string of the bound beside it, and a duty hands
+  the host what it kept.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -22,6 +26,7 @@
     <data id="alive" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="asked" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="stated" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="kept" sce:type="bytes[262140]" expr="''"/>
   </datamodel>
   <state id="copying">
     <transition event="copied.alive">
@@ -42,6 +47,10 @@
         <sce:arg name="source" expr="_event.data.source"/>
         <sce:arg name="target" expr="_event.data.target"/>
         <sce:arg name="user_data" expr="_event.data.user_data"/>
+      </sce:action>
+      <assign location="kept" expr="_event.data.user_data"/>
+      <sce:action name="keep" effect="duty">
+        <sce:arg name="kept" expr="kept"/>
       </sce:action>
     </transition>
     <transition event="stop" target="stopped"/>
