@@ -1265,6 +1265,51 @@ either:
    `apalaches_answer_is_the_outcome_of_the_run`, `the_list_written_holds_what_fails_of_the_kinds_introduced` and
    `an_inductive_obligation_is_discharged_at_every_constant_its_modules_declare`.
 
+## Amended 2026-12-09: R4, what holds it, and what a reading of the tree finds
+
+R4 reads: the tick table's worst case over the lanes is checked by a test per lane that runs each intrinsic at its
+bounds and asserts the measured operation count is at most the declared term. Stated whole:
+
+1. **What is held.** The table is `OPERATION_COSTS` (`sce-build/src/forge/intrinsic_registry.rs`): each built-in
+   operation's `base` ticks and its `per_unit` ticks for each unit of what it grows with. A lane is each backend that
+   lowers an algorithm or a machine: Rust, C11, C++, Kotlin, Go, Python, Swift and the Interpreter's lowering.
+2. **What is measured.** On a lane an operation is performed by code the lane owns, its runtime or what its generator
+   writes, or by a primitive of its platform: a comparison or a copy of bytes by the C library, a string of the JVM, of
+   Go, of Python, of Swift or of the JavaScript engine. Code the lane owns is measured: a build that measures counts a
+   step for each unit the contract names where the code takes it (a byte compared or copied, a cell of an index probed,
+   a key compared, a pending send passed over, a byte of a frame read or written), and the lane's test runs the
+   operation at its bound on the input that makes it take the most steps (two texts equal up to their last byte, a key
+   absent from a full map whose index holds the most tombstones it can, a send due after every pending one), and holds
+   the count to `base + per_unit * bound`. A primitive is not measured, since its steps are not the lane's to count:
+   the lane's test names it with the bound its platform states, an assumption of the trusted base (D8, "what lies
+   below"), as a worst-case analysis takes the bound of code it does not analyse from an annotation (Wilhelm et al.
+   2008). An operation a lane neither measures nor names fails the lane's test by its name, so none is left unchecked
+   by silence.
+3. **The test of order step 2 holds the rules, not the table.** `sce-build/tests/a_call_costs_no_more_than_its_term.rs`
+   adds before each statement the ticks the statement spends of its own, each operation's contract among them as the
+   table declares it, so it shows that the rules of D2.5 count every statement a run takes, and it cannot show an
+   operation that spends more than its contract. R4 is owed on Rust too, where the amendments of the cost above read it
+   as owed on every lane but Rust.
+4. **What a reading of the tree finds** (read, not run). `KeyedAccess` declares `1 + n` ticks for a map of bound
+   `n`, "the worst case of a lane that keeps them in a list". A map with no index meets it: a lookup compares the key
+   with each key the map holds, `n` at most. The open-addressing index of ADR 0108 D8 does not: it has `2n` cells,
+   with tombstones that a rebuild clears once they outnumber the live entries
+   (`backends/rust/portable-bytes/src/map.rs`, `backends/c/forge-runtime/include/sce/forge/map.h`). With `n` live
+   entries and `n - 1` tombstones a lookup of an absent key probes up to `2n` cells; and the remove whose tombstone
+   outnumbers the live entries rebuilds the index, each entry probing on from the cell its hash starts at, so that keys
+   whose hashes start at one cell cost about `n^2 / 2` probes in that remove. The keyed hash makes such keys
+   improbable, and D2.5 bounds the worst case, never the expected one. What hashing and comparing a key costs, which
+   grows with a text key's length, is in no contract either.
+5. **Decided by the record's owner before R4 holds on a lane that keeps the index**, since every keyed term and the
+   budgets of the standard library read the contract: (a) the contract raised to the index's worst case, a lookup
+   `1 + 2n` and the rebuild of a remove a term of its own; (b) a map whose calls are judged against a budget kept with
+   no index, which meets `1 + n`; or (c) an index whose remove leaves no tombstone, the cells after the key moved
+   back instead (Knuth 1998, section 6.4, Algorithm R), which bounds a lookup by `1 + n` and needs no rebuild, for a
+   remove that also walks the run of cells after the key. A lane's test of the keyed operations lands with that
+   decision; it is not written to pass before it.
+6. **Owed.** The build that measures on every lane (Rust's `ticks` feature counts the rules' ticks and no
+   operation's steps), each lane's list of the primitives it names, and the test of each lane.
+
 ## Amended 2026-12-09: a machine's state with no bound is refused
 
 The `obligation/state-unbounded` part of order step 14 lands. What it built, and what stays owed:
@@ -1359,7 +1404,7 @@ problems", PODC); Raynal, Schiper and Toueg 1991 ("The causal ordering abstracti
 Information Processing Letters 39(6)); Shapiro, Preguica, Baquero and Zawirski 2011 ("Conflict-free replicated data
 types", SSS); Gomes, Kleppmann, Mulligan and Beresford 2017 ("Verifying strong eventual consistency in distributed
 systems", OOPSLA); Herlihy and Wing 1990 ("Linearizability: a correctness condition for concurrent objects", TOPLAS
-12(3)).
+12(3)); Knuth 1998 (*The Art of Computer Programming*, vol. 3, *Sorting and Searching*, 2nd ed.).
 
 What was checked, and what was not:
 
