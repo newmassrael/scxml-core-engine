@@ -7343,3 +7343,36 @@ input is text. It is the generator's function, and is named in the generator's s
   the C++ policy shape of `run_procedure` itself writes the new name; a call of the old name is a compile error on
   each. A Kotlin subclass written by hand that assigned `pendingEventData` no longer compiles: the base's run loop is
   its only writer, and a subclass reads it.
+
+## A typed invoker is registered behind a half of its own, and C11's table behind `invoker_of_` (ADR 0213, step 8c)
+
+Landing: the commit that adds this section. Every generated machine with a typed host-run `<invoke>` changes text
+on Rust, Kotlin and C11; a consumer that commits one generates it again. No diagnostic code is added and no
+document changes.
+
+The registration of a typed invoker was `register_<type>_invoker` on Rust and `register<Type>Invoker` on Kotlin,
+the shape of the engine's own `register_mesh_rpc_invoker`: an `<invoke type="mesh-rpc">` the host serves was
+given the engine's function. On C11 the table, its adapter and the registration began with the type
+(`<machine>_<type>_invoker_t`), so a type could spell the completion of another invoke or the registration of a
+link's sender. And a fold made `camera-v1`, `camera_v1` and `camera.v1` one name on every backend. For
+`<invoke type="x-sce-host">` in a machine `statechart_host_invoker` (`StatechartHostInvoker`), a host writes:
+
+| Backend | Before | Now |
+|---|---|---|
+| Rust | `engine.register_x_sce_host_invoker(host)` | `engine.register_invoker_of_x_sce_host(host)` |
+| Kotlin | `sm.registerXSceHostInvoker(host)` | `sm.registerInvokerOfXSceHost(host)` |
+| C11 | `statechart_host_invoker_x_sce_host_invoker_t table;` | `statechart_host_invoker_invoker_of_x_sce_host_t table;` |
+| C11 | `statechart_host_invoker_register_x_sce_host_invoker(&registry, &table)` | `statechart_host_invoker_register_invoker_of_x_sce_host(&registry, &table)` |
+| C++ | `sm.registerXSceHostInvoker(host)` | unchanged |
+| Python | `register_x_sce_host_invoker(engine, host)` (a function of the module) | unchanged |
+| Go | `RegisterStatechartHostInvokerXSceHostInvoker(engine, host)` | unchanged |
+| Swift | `registerStatechartHostInvokerXSceHostInvoker(on: engine, invoker: host)` | unchanged |
+
+- **What a host implements does not change**: the invoker interface (`<Machine><Type>Invoker`, `<Type>Invoker`),
+  its `start_<id>` and `cancel_<id>`, the fallback, the records and the completions keep their names, and the
+  host's registry is keyed by the type as written.
+- **A type outside lower kebab case is spelled apart from every other** on every backend: `camera.v1` gives
+  `z0zcameraz2ezv1` (`Z0zcameraz2ezv1` where the backend writes Pascal case), so its invoker and its
+  registration change name everywhere. No tracked document types such an invoke.
+- **The rename is mechanical**: no name a host wrote before is another's now.
+
