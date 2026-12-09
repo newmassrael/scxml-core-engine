@@ -65,8 +65,8 @@ impl Interval {
     }
 
     /// Whether `value` is in the interval.
-    pub const fn contains(self, value: i64) -> bool {
-        self.least <= value && value <= self.most
+    pub fn contains(self, value: i64) -> bool {
+        (self.least..=self.most).contains(&value)
     }
 
     /// The least interval that holds both.
