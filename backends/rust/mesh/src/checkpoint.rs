@@ -112,6 +112,11 @@ pub struct EndpointSection {
     pub(crate) retries: Vec<RetryState>,
     /// What the endpoint released for its machine that the host has not yet applied.
     pub(crate) calls: Vec<Told>,
+    /// What the machine holds of its subscriptions to the values each peer publishes, by peer
+    /// (docs/adr/0152, D7): kept with what it did with them, so that a link started again from
+    /// the restore is owed only the change since. Empty for a machine that subscribes to none,
+    /// and then not written.
+    pub(crate) values: Vec<(String, crate::values::holding::Holding)>,
 }
 
 /// The router's part of an endpoint section.
@@ -663,7 +668,7 @@ pub struct Append {
 
 impl EndpointSection {
     fn to_value(&self) -> Value {
-        object(alloc::vec![
+        let mut members = alloc::vec![
             ("machine", text(&self.machine)),
             (
                 "peers",
@@ -697,7 +702,23 @@ impl EndpointSection {
                 "calls",
                 Value::Array(self.calls.iter().map(told_value).collect()),
             ),
-        ])
+        ];
+        // docs/adr/0152, D7: written only by a machine that subscribes to a value, so the
+        // checkpoint of every other is what it was.
+        if !self.values.is_empty() {
+            members.push((
+                "values",
+                Value::Array(
+                    self.values
+                        .iter()
+                        .map(|(peer, held)| {
+                            object(alloc::vec![("peer", text(peer)), ("held", held.to_value())])
+                        })
+                        .collect(),
+                ),
+            ));
+        }
+        object(members)
     }
 
     fn from_value(value: &Value, at: &str) -> Result<Self, CheckpointError> {
@@ -710,6 +731,23 @@ impl EndpointSection {
             },
             retries: read_list(value, "retries", at, RetryState::from_value)?,
             calls: read_list(value, "calls", at, told_from_value)?,
+            values: match value.member("values") {
+                None => Vec::new(),
+                Some(values) => as_items(values, &format!("{at}.values"))?
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let at = format!("{at}.values[{i}]");
+                        let peer = as_text(member(item, "peer", &at)?, &at)?.to_string();
+                        let held =
+                            crate::values::holding::Holding::from_value(member(item, "held", &at)?)
+                                .map_err(|why| {
+                                    CheckpointError::Malformed(format!("{at}: {why}"))
+                                })?;
+                        Ok((peer, held))
+                    })
+                    .collect::<Result<_, CheckpointError>>()?,
+            },
         })
     }
 }
@@ -2502,6 +2540,11 @@ mod tests {
                         source: None,
                     },
                 ],
+                values: vec![("cloud".to_string(), {
+                    let mut held = crate::values::holding::Holding::new();
+                    held.subscribe("board", Some("r1"));
+                    held
+                })],
             }],
         };
         let text = checkpoint.to_json();
@@ -2594,6 +2637,50 @@ mod tests {
             sent(&mut restored).is_empty(),
             "nothing is sent under the next incarnation"
         );
+    }
+
+    /// docs/adr/0152, D7: what a link told of the subscriptions its machine holds is written by
+    /// the next checkpoint and given back by the restore, an instance's recovery included, for
+    /// the link the host starts again. Red if `Endpoint::seal` leaves the holding out, or
+    /// `Endpoint::restore` does not put it back.
+    #[test]
+    fn what_a_machine_holds_of_its_subscriptions_is_restored_with_it() {
+        let instance = |incarnation: u8| -> Host {
+            let mut router = Router::new("phone", 8, 50).unwrap();
+            router.speak_as_instance("a1").unwrap();
+            router.add_peer("cloud", config("cloud", &[]));
+            router.enable_checkpoints();
+            Endpoint::new(
+                router,
+                Recorder::default(),
+                Fixed {
+                    now: 0,
+                    ids: 0,
+                    incarnation,
+                },
+            )
+        };
+        let mut held = crate::values::holding::Holding::new();
+        held.subscribe("board", None);
+        let mut phone = instance(0);
+        crate::link::deliver(
+            &mut phone,
+            crate::link::LinkEvent::ValuesHeld("cloud".to_string(), held.clone()),
+        );
+        let checkpoint = phone.checkpoint(1, saved(&[], Vec::new()), false).unwrap();
+        assert_eq!(
+            checkpoint.endpoints[0].values,
+            vec![("cloud".to_string(), held.clone())]
+        );
+        drop(phone);
+
+        let mut restored = instance(1);
+        assert_eq!(restored.values_held("cloud"), None);
+        restored
+            .restore(&Checkpoint::from_json(&checkpoint.to_json()).unwrap())
+            .unwrap();
+        assert_eq!(restored.values_held("cloud"), Some(&held));
+        assert_eq!(restored.values_held("hmi"), None);
     }
 
     /// The shared instance of the surface, which `sce-build` holds to the

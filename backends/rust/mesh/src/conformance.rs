@@ -651,7 +651,8 @@ impl Watched {
             | LinkEvent::Carried(named, _)
             | LinkEvent::Fenced(named, _)
             | LinkEvent::Notified(named, _, _)
-            | LinkEvent::Unsubscribed(named, _, _) => named == peer,
+            | LinkEvent::Unsubscribed(named, _, _)
+            | LinkEvent::ValuesHeld(named, _) => named == peer,
         })
     }
 

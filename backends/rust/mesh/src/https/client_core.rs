@@ -113,6 +113,11 @@ pub(super) struct CoreSettings {
     /// with where its session's key is read and the record it is presented as. Empty for a
     /// binding that carries no subscription.
     pub(super) subscribed: Vec<Subscribed>,
+    /// What the client held of its subscriptions when its host last kept it (docs/adr/0152,
+    /// D7): the subscriptions the machine made and their cursors, which the client names again
+    /// from its first request, so that it is owed the change since them and the machine, which
+    /// holds the values it was told, is told nothing twice. Empty for a client that holds none.
+    pub(super) values: Holding,
 }
 
 /// One of the client's two lines of exchanges, each with at most one in flight.
@@ -482,7 +487,7 @@ pub(super) struct ClientCore {
 }
 
 impl ClientCore {
-    pub(super) fn new(settings: CoreSettings) -> Self {
+    pub(super) fn new(mut settings: CoreSettings) -> Self {
         let mailbox = Mailbox::new(settings.durable);
         let membership = settings.instance.then(|| Membership {
             next: 1,
@@ -490,6 +495,7 @@ impl ClientCore {
         });
         #[cfg(test)]
         let run = super::client_core_trace::begin(&settings);
+        let values = core::mem::take(&mut settings.values);
         ClientCore {
             settings,
             outbox: VecDeque::new(),
@@ -502,7 +508,7 @@ impl ClientCore {
             poll: LaneState::new(),
             send: LaneState::new(),
             membership,
-            values: Holding::new(),
+            values,
             values_moved: false,
             #[cfg(test)]
             run,
@@ -599,10 +605,21 @@ impl ClientCore {
         };
         if moved {
             self.values_moved = true;
+            self.tell_held(effects);
             if matches!(self.send.phase, Phase::Idle) {
                 self.wait(Lane::Send, Wait::For(Duration::ZERO), effects);
             }
         }
+    }
+
+    /// Tell the host what the client holds of its subscriptions now (docs/adr/0152, D7), after
+    /// what it told of the values that moved it: the host keeps it with the checkpoint that holds
+    /// what the machine did with them, as one write.
+    fn tell_held(&self, effects: &mut Vec<Effect>) {
+        effects.push(Effect::Tell(LinkEvent::ValuesHeld(
+            self.settings.server.clone(),
+            self.values.clone(),
+        )));
     }
 
     fn wake(&mut self, lane: Lane, effects: &mut Vec<Effect>) {
@@ -1065,6 +1082,7 @@ impl ClientCore {
         if values.is_empty() {
             return;
         }
+        let before = self.values.clone();
         for taken in self.values.take(named, values) {
             let event = match taken {
                 Taken::Changed { value, rows, .. } => self.notified(value, &rows),
@@ -1075,6 +1093,9 @@ impl ClientCore {
                 ),
             };
             effects.push(Effect::Tell(event));
+        }
+        if self.values != before {
+            self.tell_held(effects);
         }
     }
 
@@ -1548,6 +1569,7 @@ mod tests {
             own: "phone".to_string(),
             own_instance: None,
             subscribed: Vec::new(),
+            values: Holding::new(),
         }
     }
 
@@ -3392,13 +3414,18 @@ mod tests {
         use crate::values::wire::{Change, Move, Reset, Row};
 
         let mut core = ready(subscribing());
+        let mut subscribed = Holding::new();
+        subscribed.subscribe("board", None);
         assert_eq!(
             core.step(Input::Subscribe {
                 value: "board".to_string(),
                 session_key: None,
                 ends: false,
             }),
-            [wait_ms(Lane::Send, 0)]
+            [
+                told(LinkEvent::ValuesHeld("cloud".to_string(), subscribed)),
+                wait_ms(Lane::Send, 0),
+            ]
         );
         let request = carried(&core.step(Input::Woken(Lane::Send)));
         assert_eq!(values_in(&request.body), [named(Cursor::Nothing)]);
@@ -3427,17 +3454,22 @@ mod tests {
                 removed: Vec::new(),
             }],
         });
+        let effects = core.step(answered(
+            Lane::Send,
+            ok(None, &value_body(&[reset(4, true), unit.clone()])),
+        ));
         assert_eq!(
-            core.step(answered(
-                Lane::Send,
-                ok(None, &value_body(&[reset(4, true), unit.clone()]))
-            )),
+            effects,
             [
                 counted(ExchangeOutcome::Ok),
                 told(LinkEvent::Notified(
                     "cloud".to_string(),
                     "board".to_string(),
                     r#"{"id":5}"#.to_string(),
+                )),
+                told(LinkEvent::ValuesHeld(
+                    "cloud".to_string(),
+                    core.values.clone()
                 )),
             ]
         );
@@ -3483,8 +3515,10 @@ mod tests {
         });
         let mut body = alloc::vec![0x01];
         body.extend(value_body(&[ended]));
+        let effects = core.step(answered(Lane::Send, ok(Some(1), &body)));
+        assert!(core.values.is_empty(), "an ended subscription is held");
         assert_eq!(
-            core.step(answered(Lane::Send, ok(Some(1), &body))),
+            effects,
             [
                 counted(ExchangeOutcome::Ok),
                 arrived(&[0x01]),
@@ -3492,6 +3526,10 @@ mod tests {
                     "cloud".to_string(),
                     "board".to_string(),
                     ValueEndReason::NotInAudience.declared_name().to_string(),
+                )),
+                told(LinkEvent::ValuesHeld(
+                    "cloud".to_string(),
+                    core.values.clone()
                 )),
             ]
         );
@@ -3517,6 +3555,53 @@ mod tests {
                 asked: None,
             })]
         );
+    }
+
+    /// docs/adr/0152, D7: a client given what it held when its host last kept it names those
+    /// subscriptions and their cursors from its first poll, so that it is owed the change since
+    /// them and not a reset, and a repeat of what it took before is told to nothing. Red if
+    /// `ClientCore::new` starts from an empty holding in place of `CoreSettings::values`.
+    #[test]
+    fn a_client_started_again_names_the_cursors_it_held() {
+        use crate::values::wire::{Change, Move};
+
+        let held = Holding::restored(concat!(
+            r#"{"next":"2","held":[{"number":"1","value":"board","session":null,"#,
+            r#""cursor":{"generation":"03030303030303030303030303030303","version":"4"},"#,
+            r#""rows":[],"pending":false,"ending":false}]}"#,
+        ))
+        .expect("a holding");
+        let mut core = ClientCore::new(CoreSettings {
+            values: held.clone(),
+            ..subscribing()
+        });
+        core.step(Input::Started);
+        let request = carried(&core.step(Input::Woken(Lane::Poll)));
+        assert_eq!(
+            values_in(&request.body),
+            [named(Cursor::Whole {
+                generation: [3; 16],
+                version: 4,
+            })]
+        );
+        let repeat = Value::Change(Change {
+            version: 4,
+            moves: alloc::vec![Move {
+                number: 1,
+                from: 3,
+                rows: Vec::new(),
+                removed: Vec::new(),
+            }],
+        });
+        let effects = core.step(answered(Lane::Poll, ok(None, &value_body(&[repeat]))));
+        assert!(
+            !effects.iter().any(|effect| matches!(
+                effect,
+                Effect::Tell(LinkEvent::Notified(..) | LinkEvent::ValuesHeld(..))
+            )),
+            "{effects:?}"
+        );
+        assert_eq!(core.values, held);
     }
 
     /// `tests/mesh_corpora/https_client_core_corpus.json` holds the runs of every scenario as the core

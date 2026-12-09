@@ -155,8 +155,9 @@ impl ServerHost for PoolHost {
                 // The accepting side hands back nothing it could not write: what the pool sends
                 // waits in the client's mailbox. Nor does it tell an interruption, a restart, an
                 // answer that did not verify, an exchange that carried what the client sent or a
-                // fence, which are what a client observes of its server. A pool binds no causal
-                // group, so no client of it frames an envelope for one member of one.
+                // fence, or what a subscription delivered and what the client holds of it, which
+                // are what a client observes of its server. A pool binds no causal group, so no
+                // client of it frames an envelope for one member of one.
                 LinkEvent::Addressed(..)
                 | LinkEvent::Unsent(..)
                 | LinkEvent::Refused(..)
@@ -164,7 +165,10 @@ impl ServerHost for PoolHost {
                 | LinkEvent::Restarted(_)
                 | LinkEvent::Unauthenticated(..)
                 | LinkEvent::Carried(..)
-                | LinkEvent::Fenced(..) => Vec::new(),
+                | LinkEvent::Fenced(..)
+                | LinkEvent::Notified(..)
+                | LinkEvent::Unsubscribed(..)
+                | LinkEvent::ValuesHeld(..) => Vec::new(),
             };
             for key in run {
                 pool.run(&key);

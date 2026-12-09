@@ -104,6 +104,76 @@
           "description": "What the endpoint released for its machine that the host had not yet applied, in order.",
           "type": "array",
           "items": { "oneOf": [{ "$ref": "#/definitions/eventCall" }, { "$ref": "#/definitions/endCall" }] }
+        },
+        "values": {
+          "description": "What the machine holds of its subscriptions to the values each peer publishes, by peer (docs/adr/0152, D7), kept with what it did with them. Written only by a machine that subscribes to a value.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["peer", "held"],
+            "additionalProperties": false,
+            "properties": {
+              "peer": { "type": "string", "minLength": 1 },
+              "held": { "$ref": "#/definitions/holding" }
+            }
+          }
+        }
+      }
+    },
+    "holding": {
+      "description": "The subscriptions a client holds (docs/adr/0152, D3 and D7): the number its next subscription takes, and each subscription with its cursor and the rows of the value at it.",
+      "type": "object",
+      "required": ["next", "held"],
+      "additionalProperties": false,
+      "properties": {
+        "next": { "$ref": "#/definitions/count" },
+        "held": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["number", "value", "session", "cursor", "rows", "pending", "ending"],
+            "additionalProperties": false,
+            "properties": {
+              "number": { "description": "Below next, and named once.", "$ref": "#/definitions/count" },
+              "value": { "type": "string", "minLength": 1 },
+              "session": { "description": "The key of the session the value is of, or null where the publisher reads none.", "oneOf": [{ "type": "string" }, { "type": "null" }] },
+              "cursor": {
+                "description": "null: nothing held; the value whole at a version; or a reset read from its first page's version up to a key.",
+                "oneOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "required": ["generation", "version"],
+                    "additionalProperties": false,
+                    "properties": { "generation": { "$ref": "#/definitions/id" }, "version": { "$ref": "#/definitions/count" } }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["generation", "first", "after"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "generation": { "$ref": "#/definitions/id" },
+                      "first": { "$ref": "#/definitions/count" },
+                      "after": { "$ref": "#/definitions/bytes" }
+                    }
+                  }
+                ]
+              },
+              "rows": {
+                "description": "The rows of the value at the cursor, in key order.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["key", "bytes"],
+                  "additionalProperties": false,
+                  "properties": { "key": { "$ref": "#/definitions/bytes" }, "bytes": { "$ref": "#/definitions/bytes" } }
+                }
+              },
+              "pending": { "description": "The rows are a reset whose pages are all in, presented to nothing until a unit moves them.", "type": "boolean" },
+              "ending": { "description": "The client asked to end it.", "type": "boolean" }
+            }
+          }
         }
       }
     },

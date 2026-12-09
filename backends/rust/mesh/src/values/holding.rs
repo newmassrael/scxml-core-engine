@@ -23,10 +23,20 @@
 //!
 //! A step of it is one change of plain data: what a response moves, its values and their cursors
 //! together, is taken whole or not at all.
+//!
+//! **What a client holds is kept as a follower keeps its position** (D7): with what the machine
+//! was told of it, in one stored write. The client tells its host the whole of what it holds
+//! after each step that moved it (`LinkEvent::ValuesHeld`), the endpoint keeps the last one in
+//! its section of the machine's checkpoint, and a client started again from a restore is given it
+//! ([`Holding::to_value`], [`Holding::from_value`]), so it names the cursors it held and is owed
+//! the change since them, not a reset. The browser shell keeps it in IndexedDB under the
+//! incarnation ([`Holding::saved`], [`Holding::restored`]).
 
 use alloc::collections::BTreeMap;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+
+use sce_rust_runtime::json::{self, Value as Json};
 
 use crate::values::wire::{Asked, Change, Cursor, End, Reset, Subscribe, Value, ValueEndReason};
 
@@ -281,6 +291,96 @@ impl Holding {
         }
     }
 
+    /// What the client holds, as the JSON a checkpoint keeps it in (D7): every 64-bit number the
+    /// text of its digits and every key, row and generation the lowercase hexadecimal of its
+    /// bytes, as the rest of the checkpoint writes them (`schemas/sce-mesh-checkpoint.v1.schema.json`,
+    /// `values`).
+    pub fn to_value(&self) -> Json {
+        let held = self
+            .held
+            .iter()
+            .map(|held| {
+                Json::Object(alloc::vec![
+                    ("number".to_string(), count(held.number)),
+                    ("value".to_string(), Json::Text(held.value.clone())),
+                    (
+                        "session".to_string(),
+                        held.session_key.clone().map_or(Json::Null, Json::Text),
+                    ),
+                    ("cursor".to_string(), cursor_value(&held.cursor)),
+                    (
+                        "rows".to_string(),
+                        Json::Array(
+                            held.rows
+                                .iter()
+                                .map(|(key, bytes)| {
+                                    Json::Object(alloc::vec![
+                                        ("key".to_string(), hex(key)),
+                                        ("bytes".to_string(), hex(bytes)),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    ("pending".to_string(), Json::Bool(held.pending)),
+                    ("ending".to_string(), Json::Bool(held.ending)),
+                ])
+            })
+            .collect();
+        Json::Object(alloc::vec![
+            ("next".to_string(), count(self.next)),
+            ("held".to_string(), Json::Array(held)),
+        ])
+    }
+
+    /// What [`Self::to_value`] wrote, or why `value` is no holding: a member missing or of
+    /// another kind, a number at or above `next` or named twice, a cursor of no form of D3.
+    pub fn from_value(value: &Json) -> Result<Holding, String> {
+        let next = as_count(member(value, "next")?, "next")?;
+        let mut held: Vec<Held> = Vec::new();
+        for (index, item) in as_items(member(value, "held")?, "held")?.iter().enumerate() {
+            let at = |name: &str| alloc::format!("held[{index}].{name}");
+            let number = as_count(member(item, "number")?, &at("number"))?;
+            if number >= next || held.iter().any(|other| other.number == number) {
+                return Err(alloc::format!(
+                    "{} is a number at or above next, or one named twice",
+                    at("number")
+                ));
+            }
+            let mut rows = BTreeMap::new();
+            for row in as_items(member(item, "rows")?, &at("rows"))? {
+                rows.insert(
+                    as_bytes(member(row, "key")?, &at("rows"))?,
+                    as_bytes(member(row, "bytes")?, &at("rows"))?,
+                );
+            }
+            held.push(Held {
+                number,
+                value: as_text(member(item, "value")?, &at("value"))?.to_string(),
+                session_key: match member(item, "session")? {
+                    Json::Null => None,
+                    other => Some(as_text(other, &at("session"))?.to_string()),
+                },
+                cursor: cursor_from(member(item, "cursor")?, &at("cursor"))?,
+                rows,
+                pending: as_flag(member(item, "pending")?, &at("pending"))?,
+                ending: as_flag(member(item, "ending")?, &at("ending"))?,
+            });
+        }
+        Ok(Holding { held, next })
+    }
+
+    /// [`Self::to_value`] as JSON text: what the browser shell keeps under the incarnation.
+    pub fn saved(&self) -> String {
+        json::write(&self.to_value())
+    }
+
+    /// What [`Self::saved`] wrote, or why `text` is no holding.
+    pub fn restored(text: &str) -> Result<Holding, String> {
+        let value = json::parse(text).map_err(|error| alloc::format!("the text is {error}"))?;
+        Self::from_value(&value)
+    }
+
     fn take_end(&mut self, end: End, taken: &mut Vec<Taken>) {
         let Some(index) = self.index_of(end.number) else {
             return;
@@ -294,6 +394,127 @@ impl Holding {
             });
         }
     }
+}
+
+/// A 64-bit number as the text of its digits.
+fn count(number: u64) -> Json {
+    Json::Text(number.to_string())
+}
+
+/// Bytes as their lowercase hexadecimal.
+fn hex(bytes: &[u8]) -> Json {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        text.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    Json::Text(text)
+}
+
+fn cursor_value(cursor: &Cursor) -> Json {
+    match cursor {
+        Cursor::Nothing => Json::Null,
+        Cursor::Whole {
+            generation,
+            version,
+        } => Json::Object(alloc::vec![
+            ("generation".to_string(), hex(generation)),
+            ("version".to_string(), count(*version)),
+        ]),
+        Cursor::Reading {
+            generation,
+            first,
+            after,
+        } => Json::Object(alloc::vec![
+            ("generation".to_string(), hex(generation)),
+            ("first".to_string(), count(*first)),
+            ("after".to_string(), hex(after)),
+        ]),
+    }
+}
+
+fn cursor_from(value: &Json, at: &str) -> Result<Cursor, String> {
+    if *value == Json::Null {
+        return Ok(Cursor::Nothing);
+    }
+    let bytes = as_bytes(member(value, "generation")?, at)?;
+    let generation: [u8; 16] = bytes
+        .try_into()
+        .map_err(|_| alloc::format!("{at}.generation is not 16 bytes"))?;
+    match (value.member("version"), value.member("first")) {
+        (Some(version), None) => Ok(Cursor::Whole {
+            generation,
+            version: as_count(version, at)?,
+        }),
+        (None, Some(first)) => Ok(Cursor::Reading {
+            generation,
+            first: as_count(first, at)?,
+            after: as_bytes(member(value, "after")?, at)?,
+        }),
+        _ => Err(alloc::format!("{at} is of no form of a cursor")),
+    }
+}
+
+fn member<'a>(value: &'a Json, name: &str) -> Result<&'a Json, String> {
+    value
+        .member(name)
+        .ok_or_else(|| alloc::format!("'{name}' is missing"))
+}
+
+fn as_count(value: &Json, at: &str) -> Result<u64, String> {
+    match value {
+        Json::Text(digits)
+            if !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && (digits.len() == 1 || !digits.starts_with('0')) =>
+        {
+            digits
+                .parse()
+                .map_err(|_| alloc::format!("{at} is past 64 bits"))
+        }
+        _ => Err(alloc::format!("{at} is not the text of a number's digits")),
+    }
+}
+
+fn as_text<'a>(value: &'a Json, at: &str) -> Result<&'a str, String> {
+    match value {
+        Json::Text(text) => Ok(text),
+        _ => Err(alloc::format!("{at} is not a text")),
+    }
+}
+
+fn as_flag(value: &Json, at: &str) -> Result<bool, String> {
+    match value {
+        Json::Bool(flag) => Ok(*flag),
+        _ => Err(alloc::format!("{at} is not true or false")),
+    }
+}
+
+fn as_items<'a>(value: &'a Json, at: &str) -> Result<&'a [Json], String> {
+    match value {
+        Json::Array(items) => Ok(items),
+        _ => Err(alloc::format!("{at} is not an array")),
+    }
+}
+
+fn as_bytes(value: &Json, at: &str) -> Result<Vec<u8>, String> {
+    let text = as_text(value, at)?;
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    let pairs = text.as_bytes().chunks_exact(2);
+    if !pairs.remainder().is_empty() {
+        return Err(alloc::format!("{at} is not lowercase hexadecimal"));
+    }
+    pairs
+        .map(|pair| match (digit(pair[0]), digit(pair[1])) {
+            (Some(high), Some(low)) => Ok((high << 4) | low),
+            _ => Err(alloc::format!("{at} is not lowercase hexadecimal")),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -526,5 +747,51 @@ mod tests {
         assert!(holding.is_empty());
         assert!(holding.subscribe("board", None));
         assert_eq!(holding.named()[0].0, 3, "a number was made again");
+    }
+
+    /// D7: what a client holds is kept whole and read back as it was: a value held whole, one
+    /// being read in pages, one ending, and the next number; and text that is not a holding is
+    /// refused, saying why. Red if `to_value` leaves out a cursor's part, the rows, or `pending`,
+    /// or if `from_value` takes a number at or above `next`.
+    #[test]
+    fn what_a_client_holds_is_kept_and_read_back_whole() {
+        let mut holding = Holding::new();
+        holding.subscribe("board", None);
+        holding.subscribe("tasks", Some("r1"));
+        holding.subscribe("gone", None);
+        let named = holding.named();
+        holding.take(&named, vec![page(None, 5, vec![row(b"a", b"1")], true)]);
+        holding.take(
+            &named,
+            vec![Value::Reset(Reset {
+                number: 2,
+                generation: G,
+                version: 6,
+                first: 6,
+                after: None,
+                through: Some(b"k".to_vec()),
+                rows: vec![row(b"k", b"2")],
+                last: false,
+            })],
+        );
+        holding.unsubscribe("gone", None);
+        let saved = holding.saved();
+        assert_eq!(Holding::restored(&saved), Ok(holding.clone()));
+        assert_eq!(
+            Holding::from_value(&holding.to_value()),
+            Ok(holding.clone())
+        );
+        assert!(
+            saved.contains(
+                r#""cursor":{"generation":"07070707070707070707070707070707","version":"5"}"#
+            ),
+            "{saved}"
+        );
+        assert!(saved.contains(r#""pending":true"#), "{saved}");
+
+        let past_next = saved.replacen(r#""next":"4""#, r#""next":"3""#, 1);
+        assert!(Holding::restored(&past_next).is_err(), "{past_next}");
+        assert!(Holding::restored("[]").is_err());
+        assert!(Holding::restored(&saved.replacen("0707", "07zz", 1)).is_err());
     }
 }

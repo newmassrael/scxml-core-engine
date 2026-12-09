@@ -100,7 +100,7 @@ type Breakage = (&'static str, fn(&mut serde_json::Value));
 fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
     let checkpoint = checkpoint_schema();
     let (_, valid) = instances().remove(0);
-    let broken: [Breakage; 8] = [
+    let broken: [Breakage; 10] = [
         ("another format", |v| v["format"] = serde_json::json!(2)),
         ("a number as a JSON number", |v| {
             v["checkpoint"] = serde_json::json!(7)
@@ -126,6 +126,21 @@ fn the_checkpoint_schema_rejects_what_the_core_does_not_write() {
         ("a waiting request named by no 16-byte id", |v| {
             v["endpoints"][0]["peers"][0]["waiting"][0] = serde_json::json!("0505")
         }),
+        ("a subscription's cursor of no form", |v| {
+            v["endpoints"][0]["values"][0]["held"]["held"][0]["cursor"] = serde_json::json!({
+                "generation": "07070707070707070707070707070707",
+                "first": "5"
+            })
+        }),
+        (
+            "what a machine holds of a peer's values with no peer",
+            |v| {
+                v["endpoints"][0]["values"][0]
+                    .as_object_mut()
+                    .expect("a holding is an object")
+                    .remove("peer");
+            },
+        ),
     ];
     for (what, breaks) in broken {
         let mut instance = valid.clone();

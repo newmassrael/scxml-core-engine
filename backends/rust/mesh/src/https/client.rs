@@ -59,6 +59,7 @@ use crate::peers::{
     is_instance_id, HttpsAuthenticator, KeyFrom, Peer, PeerLink, Receipt, Subscribed,
 };
 use crate::reconnect::Backoff;
+use crate::values::holding::Holding;
 
 /// How a client reaches its server.
 #[derive(Debug, Clone)]
@@ -105,6 +106,12 @@ pub struct ClientSettings {
     /// subscription delivers it tells as [`LinkEvent::Notified`] and
     /// [`LinkEvent::Unsubscribed`]. Empty for a binding that carries no subscription.
     pub subscribed: Vec<Subscribed>,
+    /// What the client held of its subscriptions when its host last kept it (docs/adr/0152, D7):
+    /// what the endpoint's section of the restored checkpoint holds of this binding
+    /// (`Endpoint::values_held`). The client names those subscriptions and their cursors from its
+    /// first request, and tells each move of them as [`LinkEvent::ValuesHeld`], which the endpoint
+    /// keeps for the next checkpoint. Empty for a client that holds none.
+    pub values: Holding,
 }
 
 impl ClientSettings {
@@ -128,6 +135,7 @@ impl ClientSettings {
             durable: false,
             instance: None,
             subscribed: Vec::new(),
+            values: Holding::new(),
         }
     }
 
@@ -463,6 +471,7 @@ impl HttpsClient {
             own: settings.own.clone(),
             own_instance: settings.instance.clone(),
             subscribed: settings.subscribed,
+            values: settings.values,
         });
         let shared = Arc::new(Shared {
             server: settings.server,

@@ -357,6 +357,7 @@ fn event_of(event: &LinkEvent) -> Value {
         LinkEvent::Unsubscribed(_, value, why) => {
             json!({ "kind": "unsubscribed", "value": value, "words": why })
         }
+        LinkEvent::ValuesHeld(_, held) => json!({ "kind": "held", "held": held.saved() }),
     }
 }
 

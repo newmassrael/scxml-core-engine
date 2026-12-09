@@ -85,6 +85,12 @@ pub enum LinkEvent {
     /// end, or what it sent of the value could not be read (docs/adr/0152, D6): the value's name
     /// and why, which the machine is told as `error.communication`.
     Unsubscribed(String, String, String),
+    /// What this machine holds now of its subscriptions to values `peer` publishes, after what
+    /// the link told of them before (docs/adr/0152, D7): their numbers, cursors and rows. The
+    /// endpoint keeps the last one in its section of the machine's checkpoint, with what the
+    /// machine did with the values, so that a link started again from a restore names the
+    /// cursors the machine held and is owed only the change since them.
+    ValuesHeld(String, crate::values::holding::Holding),
 }
 
 /// Hand a link's event to the endpoint it concerns.
@@ -118,6 +124,7 @@ pub fn deliver<T: Transport, E: Environment>(endpoint: &mut Endpoint<T, E>, even
         LinkEvent::Unsubscribed(peer, value, why) => {
             endpoint.peer_unsubscribed(&peer, &value, &why);
         }
+        LinkEvent::ValuesHeld(peer, held) => endpoint.peer_values_held(&peer, held),
     }
 }
 
