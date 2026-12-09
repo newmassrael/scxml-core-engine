@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: bb79893ae8ff05aa98d88701952b9689dfd413403f164f7a9bab8d73d125746f
+// source-hash: 8a8d51f66972f20c8b3224f811f7202348cf6401f57604c855442187ac1784ba
 // source: algorithm_slot_titled.scxml
 // SCE-MAP: algorithm_slot_titled.scxml:9 :: _forge_body
 
@@ -19,7 +19,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0xbb79893ae8ff05aa
+const SceDocumentDigest uint64 = 0x8a8d51f66972f20c
 
 func SlotTitled(title string, slots []sce_text_slot.TextSlotPayload) bool {
     var found bool = false

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ccc8e0fafb229cb285f809ae6f673953a6b07b436f495cd9dcc97d774ff43e5d
+// source-hash: c524f4240313c74a3c9aef6a3effcc8b90cf3b80d6b5a932ece528a4a15e1a8a
 // source: causal_raise.scxml
 // SCE-MAP: causal_raise.scxml:21 :: _forge_body
 
@@ -17,7 +17,7 @@
 
 // The digest of the document this unit is generated from (docs/adr/0174): a unit
 // that names this header by its path is held to it where the two are compiled.
-#define SCE_DOCUMENT_DIGEST_CAUSAL_RAISE 0xccc8e0fafb229cb2ULL
+#define SCE_DOCUMENT_DIGEST_CAUSAL_RAISE 0xc524f4240313c74aULL
 
 #include "causal_entry.h"
 #include <cstddef>

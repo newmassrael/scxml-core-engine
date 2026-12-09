@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_PROCEDURE_DIAMOND_H
-#define SCE_FORGE_PROCEDURE_DIAMOND_H
+#ifndef SCE_C_GENERATED_PROCEDURE_DIAMOND_H
+#define SCE_C_GENERATED_PROCEDURE_DIAMOND_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -64,4 +64,4 @@ static inline procedure_diamond_result_t procedure_diamond_execute(uint16_t v_se
     return (procedure_diamond_result_t){false, ""};
 }
 
-#endif  /* SCE_FORGE_PROCEDURE_DIAMOND_H */
+#endif  /* SCE_C_GENERATED_PROCEDURE_DIAMOND_H */

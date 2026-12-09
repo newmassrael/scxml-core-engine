@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_PRESENT_IF_VLE_H
-#define SCE_FORGE_CODEC_PRESENT_IF_VLE_H
+#ifndef SCE_C_GENERATED_CODEC_PRESENT_IF_VLE_H
+#define SCE_C_GENERATED_CODEC_PRESENT_IF_VLE_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 
 #define CODEC_PRESENT_IF_VLE_MIN_BYTES 1
 #define CODEC_PRESENT_IF_VLE_MAX_BYTES 10
@@ -176,4 +176,4 @@ static inline void codec_present_if_vle_set_has_id(codec_present_if_vle_t *self,
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_PRESENT_IF_VLE_H */
+#endif  /* SCE_C_GENERATED_CODEC_PRESENT_IF_VLE_H */

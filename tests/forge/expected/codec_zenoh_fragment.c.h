@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_ZENOH_FRAGMENT_H
-#define SCE_FORGE_CODEC_ZENOH_FRAGMENT_H
+#ifndef SCE_C_GENERATED_CODEC_ZENOH_FRAGMENT_H
+#define SCE_C_GENERATED_CODEC_ZENOH_FRAGMENT_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_ZENOH_FRAGMENT_MIN_BYTES 0
 #define CODEC_ZENOH_FRAGMENT_MAX_BYTES 65545
@@ -180,4 +180,4 @@ static inline sce_forge_codec_status_t codec_zenoh_fragment_encode_to_buf(const 
     return _st;
 }
 
-#endif  /* SCE_FORGE_CODEC_ZENOH_FRAGMENT_H */
+#endif  /* SCE_C_GENERATED_CODEC_ZENOH_FRAGMENT_H */

@@ -358,11 +358,11 @@ public final class StaticForeachPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticForeachState {
-        preconditionFailure("StaticForeachPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticForeachPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticForeachTarget] {
-        preconditionFailure("StaticForeachPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticForeachPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticForeachState]? { nil }

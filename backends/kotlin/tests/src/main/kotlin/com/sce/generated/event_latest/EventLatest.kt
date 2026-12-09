@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0e353a5de660b6ba8ffb94ccb0bee588ba57d684cd863696945ccb7706e808d8
+// source-hash: 57bc7fadb8250cf57b5ecd0bf8a0d076f8f3ddefafccacb56e2a126a1efd76de
 // source: event_latest.scxml
 // SCE-MAP: event_latest.scxml:10 :: _forge_body
 
@@ -21,9 +21,9 @@ import com.sce.generated.mv_value.*
 import com.sce.generated.event_later.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x0e353a5de660b6bauL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x57bc7fadb8250cf5uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_0e353a5de660b6ba: ULong = 0x0e353a5de660b6bauL
+const val SCE_DOCUMENT_DIGEST_57bc7fadb8250cf5: ULong = 0x57bc7fadb8250cf5uL
 
 fun eventLatest(values: List<MvValuePayload>, id: ULong, field: ULong, none: Long): Long {
     var found: Boolean = false

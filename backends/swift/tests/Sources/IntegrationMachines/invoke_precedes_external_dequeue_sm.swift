@@ -227,11 +227,11 @@ public final class InvokePrecedesExternalDequeuePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> InvokePrecedesExternalDequeueState {
-        preconditionFailure("InvokePrecedesExternalDequeuePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("InvokePrecedesExternalDequeuePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [InvokePrecedesExternalDequeueTarget] {
-        preconditionFailure("InvokePrecedesExternalDequeuePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("InvokePrecedesExternalDequeuePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [InvokePrecedesExternalDequeueState]? { nil }
@@ -475,7 +475,7 @@ public final class InvokePrecedesExternalDequeuePolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneInvWatch, let due = sceInvokeChildInvWatch?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

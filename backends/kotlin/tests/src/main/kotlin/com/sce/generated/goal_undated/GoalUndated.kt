@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 317e558783c3c10324d6a94f1eb4512ec6fbca3e91fd7334e94e2a5cb2087658
+// source-hash: 51df8b36b905dbf287e54bd63d6fd36d378d4039eada503e63188d5eefa0c1ac
 // source: algorithm_goal_undated.scxml
 // SCE-MAP: algorithm_goal_undated.scxml:6 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.goal_undated
 import com.sce.generated.schema_goal.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x317e558783c3c103uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x51df8b36b905dbf2uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_317e558783c3c103: ULong = 0x317e558783c3c103uL
+const val SCE_DOCUMENT_DIGEST_51df8b36b905dbf2: ULong = 0x51df8b36b905dbf2uL
 
 fun goalUndated(goals: List<SchemaGoalPayload>): com.sce.forge.runtime.AlgorithmResult<UInt> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

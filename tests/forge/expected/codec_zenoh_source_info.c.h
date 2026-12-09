@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_ZENOH_SOURCE_INFO_H
-#define SCE_FORGE_CODEC_ZENOH_SOURCE_INFO_H
+#ifndef SCE_C_GENERATED_CODEC_ZENOH_SOURCE_INFO_H
+#define SCE_C_GENERATED_CODEC_ZENOH_SOURCE_INFO_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_ZENOH_SOURCE_INFO_MIN_BYTES 1
 #define CODEC_ZENOH_SOURCE_INFO_MAX_BYTES 27
@@ -231,4 +231,4 @@ static inline void codec_zenoh_source_info_set_zidlen_m1(codec_zenoh_source_info
 }
 
 
-#endif  /* SCE_FORGE_CODEC_ZENOH_SOURCE_INFO_H */
+#endif  /* SCE_C_GENERATED_CODEC_ZENOH_SOURCE_INFO_H */

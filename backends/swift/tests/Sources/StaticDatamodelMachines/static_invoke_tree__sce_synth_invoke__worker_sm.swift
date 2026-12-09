@@ -373,11 +373,11 @@ public final class StaticInvokeTreeSceSynthInvokeWorkerPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeTreeSceSynthInvokeWorkerState {
-        preconditionFailure("StaticInvokeTreeSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeTreeSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeTreeSceSynthInvokeWorkerTarget] {
-        preconditionFailure("StaticInvokeTreeSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeTreeSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeTreeSceSynthInvokeWorkerState]? { nil }
@@ -708,7 +708,7 @@ public final class StaticInvokeTreeSceSynthInvokeWorkerPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneInvoke0, let due = sceInvokeChildInvoke0?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

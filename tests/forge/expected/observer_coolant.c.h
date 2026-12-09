@@ -4,8 +4,8 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_OBSERVER_COOLANT_H
-#define SCE_FORGE_OBSERVER_COOLANT_H
+#ifndef SCE_C_GENERATED_OBSERVER_COOLANT_H
+#define SCE_C_GENERATED_OBSERVER_COOLANT_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -63,4 +63,4 @@ static inline observer_coolant_queue_t observer_coolant_update(observer_coolant_
     return sce_events;
 }
 
-#endif  /* SCE_FORGE_OBSERVER_COOLANT_H */
+#endif  /* SCE_C_GENERATED_OBSERVER_COOLANT_H */

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 22ed7322149e57b49df5258ecc6b93932c9b4e044bb75d053cfa327e74023de5
+// source-hash: 3f051f601295e945b49e518b77f1b73317fd58328d3c4c03853603fd9def008b
 // source: event_conflict.scxml
 // SCE-MAP: event_conflict.scxml:10 :: _forge_body
 
@@ -19,7 +19,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x22ed7322149e57b4
+const SceDocumentDigest uint64 = 0x3f051f601295e945
 
 func EventConflict(values []sce_mv_value.MvValuePayload, id uint64) bool {
     var twice bool = false

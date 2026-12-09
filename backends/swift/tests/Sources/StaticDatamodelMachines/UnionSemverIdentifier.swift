@@ -43,7 +43,7 @@ public enum UnionSemverIdentifier: Equatable, Sendable {
     /// The record of the case `numeric`, read where a test of the tag proved the value is in it.
     public var provenNumeric: SemverNumericPayload {
         guard case .numeric(let value) = self else {
-            preconditionFailure("a union_semver_identifier read as numeric is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_semver_identifier read as numeric is in \(kind.declaredName)")
         }
         return value
     }
@@ -51,7 +51,7 @@ public enum UnionSemverIdentifier: Equatable, Sendable {
     /// The record of the case `alphanumeric`, read where a test of the tag proved the value is in it.
     public var provenAlphanumeric: SemverAlphanumericPayload {
         guard case .alphanumeric(let value) = self else {
-            preconditionFailure("a union_semver_identifier read as alphanumeric is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_semver_identifier read as alphanumeric is in \(kind.declaredName)")
         }
         return value
     }

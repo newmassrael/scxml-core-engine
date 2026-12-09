@@ -48,7 +48,7 @@ public enum UnionTakeResult: Equatable, Sendable {
     /// The record of the case `duplicate`, read where a test of the tag proved the value is in it.
     public var provenDuplicate: SchemaTakeDuplicatePayload {
         guard case .duplicate(let value) = self else {
-            preconditionFailure("a union_take_result read as duplicate is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_take_result read as duplicate is in \(kind.declaredName)")
         }
         return value
     }

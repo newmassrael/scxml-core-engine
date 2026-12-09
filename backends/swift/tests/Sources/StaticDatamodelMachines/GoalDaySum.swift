@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b16744d0912b7100dc6711c5146cef046c18a63781489e59626a440916ec336d
+// source-hash: 1b03418a818ec7b7c984dee97402bc521e39b47a483cb5a0d51ecc26416bd339
 // source: algorithm_goal_day_sum.scxml
 // SCE-MAP: algorithm_goal_day_sum.scxml:8 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_GoalDaySum_b16744d0912b7100 {}
+public enum SceDocumentDigest_GoalDaySum_1b03418a818ec7b7 {}
 
 public enum GoalDaySum {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xb16744d0912b7100
+    public static let sceDocumentDigest: UInt64 = 0x1b03418a818ec7b7
 
     public static func goalDaySum(_ goals: [SchemaGoalPayload], _ instead: Int64) throws(AlgorithmError) -> Int64 {
         var sum: Int64 = 0

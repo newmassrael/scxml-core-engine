@@ -313,11 +313,11 @@ public final class StaticInvokeOptionalPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeOptionalState {
-        preconditionFailure("StaticInvokeOptionalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeOptionalPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeOptionalTarget] {
-        preconditionFailure("StaticInvokeOptionalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeOptionalPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeOptionalState]? { nil }
@@ -1050,22 +1050,22 @@ public final class StaticInvokeOptionalPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneGiven, let due = sceInvokeChildGiven?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneLifted, let due = sceInvokeChildLifted?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneAbsent, let due = sceInvokeChildAbsent?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneReplaced, let due = sceInvokeChildReplaced?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneOver, let due = sceInvokeChildOver?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneFits, let due = sceInvokeChildFits?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

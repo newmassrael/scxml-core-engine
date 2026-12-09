@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_QOS_BYTE_H
-#define SCE_FORGE_CODEC_QOS_BYTE_H
+#ifndef SCE_C_GENERATED_CODEC_QOS_BYTE_H
+#define SCE_C_GENERATED_CODEC_QOS_BYTE_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_QOS_BYTE_MIN_BYTES 1
 #define CODEC_QOS_BYTE_MAX_BYTES 1
@@ -221,4 +221,4 @@ static inline void codec_qos_byte_set_reserved(codec_qos_byte_t *self, bool v) {
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_QOS_BYTE_H */
+#endif  /* SCE_C_GENERATED_CODEC_QOS_BYTE_H */

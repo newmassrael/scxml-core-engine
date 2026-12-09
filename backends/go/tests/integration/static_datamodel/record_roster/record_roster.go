@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c708339acb338a1bc607c23d50861e8c6e791144004eb13013939d9a3efcd580
+// source-hash: 7876a4340b8b0b4833e170b0f8af45c29d73533398897063183dcc5fc7579991
 // source: sce:std/shared/record_roster.scxml
 // SCE-MAP: record_roster.scxml:14 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0xc708339acb338a1b
+const SceDocumentDigest uint64 = 0x7876a4340b8b0b48
 
 func RecordRoster(roster []sce_record_member.RecordMemberPayload, node uint64, role uint8) (sceValue []sce_record_member.RecordMemberPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

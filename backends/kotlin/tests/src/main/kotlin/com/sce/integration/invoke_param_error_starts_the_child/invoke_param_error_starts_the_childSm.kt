@@ -319,8 +319,10 @@ class InvokeParamErrorStartsTheChildStateMachine(
     // wrapper composed around one of them only would build a `ScriptSource`
     // whose two strings no longer say the same thing, and the diagnostic that
     // reads `source` would name an expression the engine never ran. `JSON` is
-    // a §scxml-B-2-9 name both engines carry, so the wrapper is the same eight
-    // characters on either arm — what differs is what it wraps.
+    // a §scxml-B-2-9 name both engines carry. The Lua arm reads it where the
+    // Lua runtime holds it, `_sce_engine.JSON`, since a document's variable is
+    // a Lua global of its id and may be named `JSON`; the ECMAScript arm names
+    // it as the author would, and the frontend lowers that to the same table.
     private fun evaluateSendContent(source: com.sce.runtime.ScriptSource): String {
         assertScriptSession()
         val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
@@ -330,7 +332,7 @@ class InvokeParamErrorStartsTheChildStateMachine(
                 com.sce.runtime.ScriptSource.ecmascript("JSON.stringify((" + source.source + "))")
             com.sce.runtime.ScriptLanguage.Lua ->
                 com.sce.runtime.ScriptSource.lua(
-                    "JSON.stringify((" + source.text + "))",
+                    "_sce_engine.JSON.stringify((" + source.text + "))",
                     "JSON.stringify((" + source.source + "))",
                 )
         }

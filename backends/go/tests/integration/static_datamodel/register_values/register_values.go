@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c049f9e40916e16b06b717a8e9b8fc796be1c39444464936659498869422faa9
+// source-hash: ff56427c09e31cc24c05f307ce003d139da1a8bd26eda4454bc64ed0510d78ff
 // source: sce:std/shared/register_values.scxml
-// SCE-MAP: register_values.scxml:21 :: _forge_body
+// SCE-MAP: register_values.scxml:22 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0xc049f9e40916e16b
+const SceDocumentDigest uint64 = 0xff56427c09e31cc2
 
 func RegisterValues(values []sce_mv_value.MvValuePayload, id uint64, field uint64) (sceValue []sce_mv_value.MvValuePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
@@ -46,17 +46,31 @@ func RegisterValues(values []sce_mv_value.MvValuePayload, id uint64, field uint6
     if sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     }
-    var more bool = true
+    var remaining uint32 = 0
     if sceFailure.Failed() {
         return sceValue, sceFailure.Err()
     }
+    for _, counted := range values {
+        if sceCond2 := counted.Id == id && counted.Field == field; sceFailure.Failed() {
+            return sceValue, sceFailure.Err()
+        } else if sceCond2 {
+            remaining = scealgorithm.AddUint32(&sceFailure, remaining, 1);
+            if sceFailure.Failed() {
+                return sceValue, sceFailure.Err()
+            }
+        }
+    }
     for {
-        sceCond1 := more
+        sceCond1 := remaining > 0
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
         }
         if !sceCond1 {
             break
+        }
+        remaining = remaining - 1;
+        if sceFailure.Failed() {
+            return sceValue, sceFailure.Err()
         }
         var chosen bool = false
         if sceFailure.Failed() {
@@ -126,7 +140,7 @@ func RegisterValues(values []sce_mv_value.MvValuePayload, id uint64, field uint6
                 return sceValue, sceFailure.Err()
             }
         } else {
-            more = false;
+            remaining = 0;
             if sceFailure.Failed() {
                 return sceValue, sceFailure.Err()
             }

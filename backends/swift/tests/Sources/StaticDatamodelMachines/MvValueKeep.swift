@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8a6652fee47941d9a4ac4aff1a6bc59b23e3817c2d8d910ea2466b155698d736
+// source-hash: 43ab6c1cb725b01dc77c9d0daa4646326988434ad71d90c09e1821aab68bc2d3
 // source: sce:std/merge/mv_value_keep.scxml
 // SCE-MAP: mv_value_keep.scxml:22 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_MvValueKeep_8a6652fee47941d9 {}
+public enum SceDocumentDigest_MvValueKeep_43ab6c1cb725b01d {}
 
 public enum MvValueKeep {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x8a6652fee47941d9
+    public static let sceDocumentDigest: UInt64 = 0x43ab6c1cb725b01d
 
     public static func mvValueKeep(_ values: [MvValuePayload], _ held: MvValuePayload) throws(AlgorithmError) -> [MvValuePayload] {
         var out: [MvValuePayload] = []

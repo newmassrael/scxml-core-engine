@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_ZENOH_PUSH_H
-#define SCE_FORGE_CODEC_ZENOH_PUSH_H
+#ifndef SCE_C_GENERATED_CODEC_ZENOH_PUSH_H
+#define SCE_C_GENERATED_CODEC_ZENOH_PUSH_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 #include "codec_zenoh_push_body.h"
 
 #define CODEC_ZENOH_PUSH_MIN_BYTES 1
@@ -274,4 +274,4 @@ static inline void codec_zenoh_push_set_rest(codec_zenoh_push_t *self, uint8_t v
 }
 
 
-#endif  /* SCE_FORGE_CODEC_ZENOH_PUSH_H */
+#endif  /* SCE_C_GENERATED_CODEC_ZENOH_PUSH_H */

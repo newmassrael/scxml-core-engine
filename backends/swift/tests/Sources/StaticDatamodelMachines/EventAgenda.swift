@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ea50e41aa70e5755026c1deed740bc864632b6c7ef821e77531f2a3ee7dd5f06
+// source-hash: c78f2590bc23ad5cbf13e0a4af1496945046e61e1cb2ed601954d5f85109cef3
 // source: event_agenda.scxml
-// SCE-MAP: event_agenda.scxml:71 :: _forge_body
+// SCE-MAP: event_agenda.scxml:73 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_EventAgenda_ea50e41aa70e5755 {}
+public enum SceDocumentDigest_EventAgenda_c78f2590bc23ad5c {}
 
 public enum EventAgenda {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xea50e41aa70e5755
+    public static let sceDocumentDigest: UInt64 = 0xc78f2590bc23ad5c
 
     public static func eventAgenda(_ s: EventSchedulePayload, _ values: [MvValuePayload], _ id: UInt64, _ windowStart: Int64, _ windowEnd: Int64, _ skip: UInt32) throws(AlgorithmError) -> [EventOccurrencePayload] {
         var out: [EventOccurrencePayload] = []
@@ -56,6 +56,58 @@ public enum EventAgenda {
             let m0: Int64 = mp < 10 ? mp + 3 : mp - 9
             let y0: Int64 = m0 <= 2 ? yoe + era * 400 + 1 : yoe + era * 400
             let months0: Int64 = y0 * 12 + m0 - 1
+            var leftDays: [Int64] = []
+            leftDays.reserveCapacity(512)
+            var leftOut: [Bool] = []
+            leftOut.reserveCapacity(512)
+            var leftTwice: [Bool] = []
+            leftTwice.reserveCapacity(512)
+            var leftCount: UInt32 = 0
+            for ev in values {
+                if ev.id == id && ev.field >= 64 && ev.field < 65536 {
+                    leftCount = (try Checked.add(leftCount, 1))
+                }
+            }
+            var leftStarted: Bool = false
+            var leftLast: UInt64 = 0
+            while leftCount > 0 {
+                leftCount = leftCount - 1
+                var leftChosen: Bool = false
+                var leftBest: UInt64 = 0
+                for ew in values {
+                    if ew.id == id && ew.field >= 64 && ew.field < 65536 && (!leftStarted || ew.field > leftLast) && (!leftChosen || ew.field < leftBest) {
+                        leftChosen = true
+                        leftBest = ew.field
+                    }
+                }
+                if leftChosen {
+                    var xfound: Bool = false
+                    var xheld: Int64 = 0
+                    var xw: Int64 = 0
+                    var xc: UInt32 = 0
+                    var xn: UInt64 = 0
+                    var xv: Int64 = 0
+                    for wx in values {
+                        if wx.id == id && wx.field == leftBest {
+                            xheld = (try Checked.add(xheld, 1))
+                            if !xfound || EventLater.eventLater(wx.wallTime, wx.counter, wx.nodeId, xw, xc, xn) {
+                                xfound = true
+                                xw = wx.wallTime
+                                xc = wx.counter
+                                xn = wx.nodeId
+                                xv = wx.value
+                            }
+                        }
+                    }
+                    leftDays.append((try Checked.narrow(try Checked.sub(leftBest, 64), to: Int64.self)))
+                    leftOut.append(xfound && xv == 1)
+                    leftTwice.append(xheld > 1)
+                    leftStarted = true
+                    leftLast = leftBest
+                } else {
+                    leftCount = 0
+                }
+            }
             var p: Int64 = 0
             var nth: Int64 = 0
             var going: Bool = true
@@ -115,28 +167,23 @@ public enum EventAgenda {
                                             var excluded: Bool = false
                                             var mark: UInt8 = (try Checked.narrow(s.flag, to: UInt8.self))
                                             if dd >= 0 && dd < 65472 {
-                                                let xfield: UInt64 = UInt64(truncatingIfNeeded: dd + 64)
-                                                var xfound: Bool = false
-                                                var xheld: Int64 = 0
-                                                var xw: Int64 = 0
-                                                var xc: UInt32 = 0
-                                                var xn: UInt64 = 0
-                                                var xv: Int64 = 0
-                                                for wx in values {
-                                                    if wx.id == id && wx.field == xfield {
-                                                        xheld = (try Checked.add(xheld, 1))
-                                                        if !xfound || EventLater.eventLater(wx.wallTime, wx.counter, wx.nodeId, xw, xc, xn) {
-                                                            xfound = true
-                                                            xw = wx.wallTime
-                                                            xc = wx.counter
-                                                            xn = wx.nodeId
-                                                            xv = wx.value
-                                                        }
+                                                var lo: Int64 = 0
+                                                var hi: Int64 = Int64(truncatingIfNeeded: leftDays.count)
+                                                while lo < hi {
+                                                    let mid: Int64 = (try Checked.add(lo, hi)) / 2
+                                                    if (try Checked.at(leftDays, mid)) < dd {
+                                                        lo = mid + 1
+                                                    } else {
+                                                        hi = mid
                                                     }
                                                 }
-                                                excluded = xfound && xv == 1
-                                                if xheld > 1 {
-                                                    mark = 1
+                                                if lo < Int64(truncatingIfNeeded: leftDays.count) {
+                                                    if (try Checked.at(leftDays, lo)) == dd {
+                                                        excluded = (try Checked.at(leftOut, lo))
+                                                        if (try Checked.at(leftTwice, lo)) {
+                                                            mark = 1
+                                                        }
+                                                    }
                                                 }
                                             }
                                             if !excluded {

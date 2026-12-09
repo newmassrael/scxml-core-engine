@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ea50e41aa70e5755026c1deed740bc864632b6c7ef821e77531f2a3ee7dd5f06
+// source-hash: c78f2590bc23ad5cbf13e0a4af1496945046e61e1cb2ed601954d5f85109cef3
 // source: event_agenda.scxml
-// SCE-MAP: event_agenda.scxml:71 :: _forge_body
+// SCE-MAP: event_agenda.scxml:73 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -17,6 +17,7 @@
 
 package com.sce.generated.event_agenda
 
+import com.sce.forge.runtime.SceListBuf
 import com.sce.generated.mv_value.*
 import com.sce.generated.event_occurrence.*
 import com.sce.generated.event_schedule.*
@@ -24,9 +25,9 @@ import com.sce.generated.event_later.*
 import com.sce.generated.event_selects.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0xea50e41aa70e5755uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0xc78f2590bc23ad5cuL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_ea50e41aa70e5755: ULong = 0xea50e41aa70e5755uL
+const val SCE_DOCUMENT_DIGEST_c78f2590bc23ad5c: ULong = 0xc78f2590bc23ad5cuL
 
 fun eventAgenda(s: EventSchedulePayload, values: List<MvValuePayload>, id: ULong, windowStart: Long, windowEnd: Long, skip: UInt): com.sce.forge.runtime.AlgorithmResult<List<EventOccurrencePayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
@@ -60,6 +61,55 @@ fun eventAgenda(s: EventSchedulePayload, values: List<MvValuePayload>, id: ULong
             var m0: Long = if (mp < 10) mp + 3 else mp - 9
             var y0: Long = if (m0 <= 2) yoe + era * 400 + 1 else yoe + era * 400
             var months0: Long = y0 * 12 + m0 - 1
+            val leftDays = SceListBuf(512)
+            val leftOut = SceListBuf(512)
+            val leftTwice = SceListBuf(512)
+            var leftCount: UInt = 0.toUInt()
+            for (ev in values) {
+                if (ev.id == id && ev.field >= 64.toULong() && ev.field < 65536.toULong()) {
+                    leftCount = com.sce.forge.runtime.SceChecked.add(leftCount, 1.toUInt())
+                }
+            }
+            var leftStarted: Boolean = false
+            var leftLast: ULong = 0.toULong()
+            while (leftCount > 0.toUInt()) {
+                leftCount = leftCount - 1.toUInt()
+                var leftChosen: Boolean = false
+                var leftBest: ULong = 0.toULong()
+                for (ew in values) {
+                    if (ew.id == id && ew.field >= 64.toULong() && ew.field < 65536.toULong() && (!leftStarted || ew.field > leftLast) && (!leftChosen || ew.field < leftBest)) {
+                        leftChosen = true
+                        leftBest = ew.field
+                    }
+                }
+                if (leftChosen) {
+                    var xfound: Boolean = false
+                    var xheld: Long = 0
+                    var xw: Long = 0
+                    var xc: UInt = 0.toUInt()
+                    var xn: ULong = 0.toULong()
+                    var xv: Long = 0
+                    for (wx in values) {
+                        if (wx.id == id && wx.field == leftBest) {
+                            xheld = com.sce.forge.runtime.SceChecked.add(xheld, 1)
+                            if (!xfound || eventLater(wx.wallTime, wx.counter, wx.nodeId, xw, xc, xn)) {
+                                xfound = true
+                                xw = wx.wallTime
+                                xc = wx.counter
+                                xn = wx.nodeId
+                                xv = wx.value
+                            }
+                        }
+                    }
+                    leftDays.add(com.sce.forge.runtime.SceChecked.narrowToLong(com.sce.forge.runtime.SceChecked.sub(leftBest, 64.toULong())))
+                    leftOut.add(xfound && xv == 1L)
+                    leftTwice.add(xheld > 1)
+                    leftStarted = true
+                    leftLast = leftBest
+                } else {
+                    leftCount = 0.toUInt()
+                }
+            }
             var p: Long = 0
             var nth: Long = 0
             var going: Boolean = true
@@ -119,28 +169,23 @@ fun eventAgenda(s: EventSchedulePayload, values: List<MvValuePayload>, id: ULong
                                             var excluded: Boolean = false
                                             var mark: UByte = com.sce.forge.runtime.SceChecked.narrowToUByte(s.flag)
                                             if (dd >= 0 && dd < 65472) {
-                                                var xfield: ULong = (dd + 64).toULong()
-                                                var xfound: Boolean = false
-                                                var xheld: Long = 0
-                                                var xw: Long = 0
-                                                var xc: UInt = 0.toUInt()
-                                                var xn: ULong = 0.toULong()
-                                                var xv: Long = 0
-                                                for (wx in values) {
-                                                    if (wx.id == id && wx.field == xfield) {
-                                                        xheld = com.sce.forge.runtime.SceChecked.add(xheld, 1)
-                                                        if (!xfound || eventLater(wx.wallTime, wx.counter, wx.nodeId, xw, xc, xn)) {
-                                                            xfound = true
-                                                            xw = wx.wallTime
-                                                            xc = wx.counter
-                                                            xn = wx.nodeId
-                                                            xv = wx.value
-                                                        }
+                                                var lo: Long = 0
+                                                var hi: Long = leftDays.size
+                                                while (lo < hi) {
+                                                    var mid: Long = com.sce.forge.runtime.SceChecked.add(lo, hi) / 2
+                                                    if (leftDays.getLong(com.sce.forge.runtime.SceChecked.index(mid.toLong(), leftDays.size)) < dd) {
+                                                        lo = mid + 1
+                                                    } else {
+                                                        hi = mid
                                                     }
                                                 }
-                                                excluded = xfound && xv == 1L
-                                                if (xheld > 1) {
-                                                    mark = 1.toUByte()
+                                                if (lo < leftDays.size) {
+                                                    if (leftDays.getLong(com.sce.forge.runtime.SceChecked.index(lo.toLong(), leftDays.size)) == dd) {
+                                                        excluded = leftOut.getBoolean(com.sce.forge.runtime.SceChecked.index(lo.toLong(), leftOut.size))
+                                                        if (leftTwice.getBoolean(com.sce.forge.runtime.SceChecked.index(lo.toLong(), leftTwice.size))) {
+                                                            mark = 1.toUByte()
+                                                        }
+                                                    }
                                                 }
                                             }
                                             if (!excluded) {

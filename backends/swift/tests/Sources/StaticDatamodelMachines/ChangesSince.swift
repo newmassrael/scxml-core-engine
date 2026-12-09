@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b9c9966f48f39db943ad57d27154ee82c45b2de36a8734a58476e0250dd9c5f8
+// source-hash: 3c5be86fd87f1922f960d3f0c12d990efac6572f0c54099edeca529f2094faa1
 // source: sce:std/sync/changes_since.scxml
 // SCE-MAP: changes_since.scxml:37 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_ChangesSince_b9c9966f48f39db9 {}
+public enum SceDocumentDigest_ChangesSince_3c5be86fd87f1922 {}
 
 public enum ChangesSince {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xb9c9966f48f39db9
+    public static let sceDocumentDigest: UInt64 = 0x3c5be86fd87f1922
 
     public static func changesSince(_ log: [ChangeEntryPayload], _ since: UInt64, _ current: UInt64, _ lowWater: UInt64, _ limit: UInt32) throws(AlgorithmError) -> [ChangeEntryPayload] {
         if !(since >= lowWater && since <= current) {

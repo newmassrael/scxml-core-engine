@@ -227,11 +227,11 @@ public final class LateTickHonoursCancelPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> LateTickHonoursCancelState {
-        preconditionFailure("LateTickHonoursCancelPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("LateTickHonoursCancelPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [LateTickHonoursCancelTarget] {
-        preconditionFailure("LateTickHonoursCancelPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("LateTickHonoursCancelPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [LateTickHonoursCancelState]? { nil }

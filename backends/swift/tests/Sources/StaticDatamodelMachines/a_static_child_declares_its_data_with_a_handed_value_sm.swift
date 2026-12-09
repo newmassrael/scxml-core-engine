@@ -246,11 +246,11 @@ public final class AStaticChildDeclaresItsDataWithAHandedValuePolicy: InvocableP
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AStaticChildDeclaresItsDataWithAHandedValueState {
-        preconditionFailure("AStaticChildDeclaresItsDataWithAHandedValuePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AStaticChildDeclaresItsDataWithAHandedValuePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AStaticChildDeclaresItsDataWithAHandedValueTarget] {
-        preconditionFailure("AStaticChildDeclaresItsDataWithAHandedValuePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AStaticChildDeclaresItsDataWithAHandedValuePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AStaticChildDeclaresItsDataWithAHandedValueState]? { nil }
@@ -473,7 +473,7 @@ public final class AStaticChildDeclaresItsDataWithAHandedValuePolicy: InvocableP
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneWorker, let due = sceInvokeChildWorker?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

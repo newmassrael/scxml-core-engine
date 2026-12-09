@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 05ecd0407c7c206a5ea7b7ab82b428f069d9cdea39aa3309ab2e090966011758
+// source-hash: 397894f5558fb551b85afc2f3cbb0f8c20ae5d35db55d70704d77b9ccbfc1859
 // source: algorithm_goal_earliest.scxml
 // SCE-MAP: algorithm_goal_earliest.scxml:11 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.goal_earliest
 import com.sce.generated.schema_goal.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x05ecd0407c7c206auL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x397894f5558fb551uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_05ecd0407c7c206a: ULong = 0x05ecd0407c7c206auL
+const val SCE_DOCUMENT_DIGEST_397894f5558fb551: ULong = 0x397894f5558fb551uL
 
 fun goalEarliest(goals: List<SchemaGoalPayload>): Long? {
     var best: Long? = null

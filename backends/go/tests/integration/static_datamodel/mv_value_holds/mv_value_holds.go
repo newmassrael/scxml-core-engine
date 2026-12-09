@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: d139efb45351acfb5bdcfc11b51988976c69dea447aeeb3f94896d79c1ce8a34
+// source-hash: 6233c32af3a9f0c7f1b63a5f1820beb53457efd61082e6be65e8c1541346ef0c
 // source: sce:std/merge/mv_value_holds.scxml
 // SCE-MAP: mv_value_holds.scxml:13 :: _forge_body
 
@@ -19,7 +19,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0xd139efb45351acfb
+const SceDocumentDigest uint64 = 0x6233c32af3a9f0c7
 
 func MvValueHolds(values []sce_mv_value.MvValuePayload, probe sce_mv_value.MvValuePayload) bool {
     var found bool = false

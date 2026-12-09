@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c708339acb338a1bc607c23d50861e8c6e791144004eb13013939d9a3efcd580
+// source-hash: 7876a4340b8b0b4833e170b0f8af45c29d73533398897063183dcc5fc7579991
 // source: sce:std/shared/record_roster.scxml
 // SCE-MAP: record_roster.scxml:14 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_RecordRoster_c708339acb338a1b {}
+public enum SceDocumentDigest_RecordRoster_7876a4340b8b0b48 {}
 
 public enum RecordRoster {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xc708339acb338a1b
+    public static let sceDocumentDigest: UInt64 = 0x7876a4340b8b0b48
 
     public static func recordRoster(_ roster: [RecordMemberPayload], _ node: UInt64, _ role: UInt8) throws(AlgorithmError) -> [RecordMemberPayload] {
         var out: [RecordMemberPayload] = []

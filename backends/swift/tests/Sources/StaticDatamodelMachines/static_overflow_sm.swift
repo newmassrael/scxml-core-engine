@@ -266,11 +266,11 @@ public final class StaticOverflowPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticOverflowState {
-        preconditionFailure("StaticOverflowPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticOverflowPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticOverflowTarget] {
-        preconditionFailure("StaticOverflowPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticOverflowPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticOverflowState]? { nil }

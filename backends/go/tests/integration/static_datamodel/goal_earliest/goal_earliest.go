@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 05ecd0407c7c206a5ea7b7ab82b428f069d9cdea39aa3309ab2e090966011758
+// source-hash: 397894f5558fb551b85afc2f3cbb0f8c20ae5d35db55d70704d77b9ccbfc1859
 // source: algorithm_goal_earliest.scxml
 // SCE-MAP: algorithm_goal_earliest.scxml:11 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x05ecd0407c7c206a
+const SceDocumentDigest uint64 = 0x397894f5558fb551
 
 func GoalEarliest(goals []sce_schema_goal.SchemaGoalPayload) optional.Of[int64] {
     var best optional.Of[int64] = optional.None[int64]()

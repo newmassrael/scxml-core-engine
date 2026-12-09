@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_ZENOH_EXT_ENTRY_H
-#define SCE_FORGE_CODEC_ZENOH_EXT_ENTRY_H
+#ifndef SCE_C_GENERATED_CODEC_ZENOH_EXT_ENTRY_H
+#define SCE_C_GENERATED_CODEC_ZENOH_EXT_ENTRY_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 #include "codec_zenoh_ext_unit.h"
 #include "codec_zenoh_ext_zint.h"
 #include "codec_zenoh_ext_zbuf.h"
@@ -378,4 +378,4 @@ static inline void codec_zenoh_ext_entry_set_z(codec_zenoh_ext_entry_t *self, bo
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_ZENOH_EXT_ENTRY_H */
+#endif  /* SCE_C_GENERATED_CODEC_ZENOH_EXT_ENTRY_H */

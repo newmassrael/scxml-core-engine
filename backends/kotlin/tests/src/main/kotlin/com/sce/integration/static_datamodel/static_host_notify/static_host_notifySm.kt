@@ -179,7 +179,7 @@ data class StaticHostNotifyCancelResult(
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-notify-cancel">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostNotifyCancelInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostNotifyCancel`.
  */
 interface StaticHostNotifySceHostNotifyCancelInvoker {
     /**
@@ -195,7 +195,7 @@ interface StaticHostNotifySceHostNotifyCancelInvoker {
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-notify-permission">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostNotifyPermissionInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostNotifyPermission`.
  */
 interface StaticHostNotifySceHostNotifyPermissionInvoker {
     /**
@@ -211,7 +211,7 @@ interface StaticHostNotifySceHostNotifyPermissionInvoker {
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-notify-post">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostNotifyPostInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostNotifyPost`.
  */
 interface StaticHostNotifySceHostNotifyPostInvoker {
     /**
@@ -236,7 +236,7 @@ interface StaticHostNotifySceHostNotifyPostInvoker {
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-notify-request-permission">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostNotifyRequestPermissionInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostNotifyRequestPermission`.
  */
 interface StaticHostNotifySceHostNotifyRequestPermissionInvoker {
     /**
@@ -668,7 +668,7 @@ class StaticHostNotifyStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-notify-cancel"`.
      */
-    fun registerSceHostNotifyCancelInvoker(invoker: StaticHostNotifySceHostNotifyCancelInvoker) {
+    fun registerInvokerOfSceHostNotifyCancel(invoker: StaticHostNotifySceHostNotifyCancelInvoker) {
         registerInvoker("sce-host-notify-cancel") { event ->
             val start = event.start
             val cancel = event.cancel
@@ -726,7 +726,7 @@ class StaticHostNotifyStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-notify-permission"`.
      */
-    fun registerSceHostNotifyPermissionInvoker(invoker: StaticHostNotifySceHostNotifyPermissionInvoker) {
+    fun registerInvokerOfSceHostNotifyPermission(invoker: StaticHostNotifySceHostNotifyPermissionInvoker) {
         registerInvoker("sce-host-notify-permission") { event ->
             val start = event.start
             val cancel = event.cancel
@@ -808,7 +808,7 @@ class StaticHostNotifyStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-notify-post"`.
      */
-    fun registerSceHostNotifyPostInvoker(invoker: StaticHostNotifySceHostNotifyPostInvoker) {
+    fun registerInvokerOfSceHostNotifyPost(invoker: StaticHostNotifySceHostNotifyPostInvoker) {
         registerInvoker("sce-host-notify-post") { event ->
             val start = event.start
             val cancel = event.cancel
@@ -882,7 +882,7 @@ class StaticHostNotifyStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-notify-request-permission"`.
      */
-    fun registerSceHostNotifyRequestPermissionInvoker(invoker: StaticHostNotifySceHostNotifyRequestPermissionInvoker) {
+    fun registerInvokerOfSceHostNotifyRequestPermission(invoker: StaticHostNotifySceHostNotifyRequestPermissionInvoker) {
         registerInvoker("sce-host-notify-request-permission") { event ->
             val start = event.start
             val cancel = event.cancel

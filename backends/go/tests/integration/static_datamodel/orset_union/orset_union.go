@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 24dcea9de13c4f3bbe7ea15cff8a22925693c0d82841f930c9da9dae1f7b5825
+// source-hash: 9f7500381a5ea9deac7a363ec6b618f5a06d3b6e4d6a2a95281f6d72d6f292cf
 // source: sce:std/merge/orset_union.scxml
 // SCE-MAP: orset_union.scxml:23 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x24dcea9de13c4f3b
+const SceDocumentDigest uint64 = 0x9f7500381a5ea9de
 
 func OrsetUnion(a []sce_orset_entry.OrsetEntryPayload, b []sce_orset_entry.OrsetEntryPayload) (sceValue []sce_orset_entry.OrsetEntryPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

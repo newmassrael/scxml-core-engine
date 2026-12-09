@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: f3fbe26a1302f5a21836ea9580d04309430bc79a581b66d968be31d62e35dbb2
+// source-hash: b6033221b91ba863403346dcada4dfbe7d9dccc4242d508aef03a3fd0da29dd8
 // source: sce:std/mesh/dedup_admit.scxml
 // SCE-MAP: dedup_admit.scxml:26 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_DedupAdmit_f3fbe26a1302f5a2 {}
+public enum SceDocumentDigest_DedupAdmit_b6033221b91ba863 {}
 
 public enum DedupAdmit {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xf3fbe26a1302f5a2
+    public static let sceDocumentDigest: UInt64 = 0xb6033221b91ba863
 
     public static func dedupAdmit(_ window: [EnvelopeIdPayload], _ id: EnvelopeIdPayload, _ capacity: UInt32) throws(AlgorithmError) -> [EnvelopeIdPayload] {
         if !(capacity > 0 && UInt32(truncatingIfNeeded: window.count) <= capacity) {

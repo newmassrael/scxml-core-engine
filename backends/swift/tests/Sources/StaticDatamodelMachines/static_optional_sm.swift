@@ -705,11 +705,11 @@ public final class StaticOptionalPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticOptionalState {
-        preconditionFailure("StaticOptionalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticOptionalPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticOptionalTarget] {
-        preconditionFailure("StaticOptionalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticOptionalPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticOptionalState]? { nil }
@@ -1227,11 +1227,11 @@ public final class StaticOptionalPolicy: InvocablePolicy {
 
 
 
-                print("due" + String(describing: self.vDue))
+                Swift.print("due" + String(describing: self.vDue))
 
 
 
-                print("status" + String(describing: self.vStatus))
+                Swift.print("status" + String(describing: self.vStatus))
 
                 }
             case 3:

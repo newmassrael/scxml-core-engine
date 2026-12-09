@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 03769a5d9a6225f114abfa8054295302256ea54732f9c1321e81c947d7e4efa2
+// source-hash: 498b4307d534f7e80dfda5e974dc76a91c7b1a940bcb2d7a0520640fee676a01
 // source: algorithm_ledger_has.scxml
 // SCE-MAP: algorithm_ledger_has.scxml:7 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_LedgerHas_03769a5d9a6225f1 {}
+public enum SceDocumentDigest_LedgerHas_498b4307d534f7e8 {}
 
 public enum LedgerHas {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x03769a5d9a6225f1
+    public static let sceDocumentDigest: UInt64 = 0x498b4307d534f7e8
 
     public static func ledgerHas(_ entries: [SchemaEntryPayload], _ id: UInt32) -> Bool {
         var found: Bool = false

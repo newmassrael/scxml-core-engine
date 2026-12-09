@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ccc8e0fafb229cb285f809ae6f673953a6b07b436f495cd9dcc97d774ff43e5d
+// source-hash: c524f4240313c74a3c9aef6a3effcc8b90cf3b80d6b5a932ece528a4a15e1a8a
 // source: causal_raise.scxml
 // SCE-MAP: causal_raise.scxml:21 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.causal_raise
 import com.sce.generated.causal_entry.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0xccc8e0fafb229cb2uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0xc524f4240313c74auL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_ccc8e0fafb229cb2: ULong = 0xccc8e0fafb229cb2uL
+const val SCE_DOCUMENT_DIGEST_c524f4240313c74a: ULong = 0xc524f4240313c74auL
 
 fun causalRaise(vector: List<CausalEntryPayload>, other: List<CausalEntryPayload>): List<CausalEntryPayload> {
     val out = ArrayList<CausalEntryPayload>(64)

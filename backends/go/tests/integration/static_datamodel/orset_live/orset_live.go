@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1e710ad1353cf753e67da908175f477a46c6242ca3975d6ca23e544304ac7d48
+// source-hash: 5bde8e8e8074ad7056159ea117badc6e1c3663a0275a473acbf0b12a9059f307
 // source: sce:std/merge/orset_live.scxml
 // SCE-MAP: orset_live.scxml:31 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x1e710ad1353cf753
+const SceDocumentDigest uint64 = 0x5bde8e8e8074ad70
 
 func OrsetLive(adds []sce_orset_entry.OrsetEntryPayload, tombstones []sce_orset_entry.OrsetEntryPayload) (sceValue []sce_orset_entry.OrsetEntryPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

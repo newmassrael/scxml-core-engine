@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: eb6c62381db72b88f86990ca657b3a8a71db2353a7229b01b0e65e0a23cb9a93
+// source-hash: 9b535f0c1c2bde906291c5c1d13ee756612030bf065b3c76763410c984988d5a
 // source: sce:std/sync/mailbox_insert.scxml
 // SCE-MAP: mailbox_insert.scxml:20 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_MailboxInsert_eb6c62381db72b88 {}
+public enum SceDocumentDigest_MailboxInsert_9b535f0c1c2bde90 {}
 
 public enum MailboxInsert {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xeb6c62381db72b88
+    public static let sceDocumentDigest: UInt64 = 0x9b535f0c1c2bde90
 
     public static func mailboxInsert(_ queue: [MailboxSlotPayload], _ counter: Int64, _ hi: UInt64, _ lo: UInt64) throws(AlgorithmError) -> [MailboxSlotPayload] {
         if !(counter >= 0 && counter < 9223372036854775807) {

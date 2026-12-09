@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6a36d2762ffe9f8e6667e1fc0fa2419fa35f96f5100d2d0994988176d6a9ff7b
+// source-hash: f333d10440fa091c77845113d8f1b0a9ae608eada1ac44c2703c04dba10aa15b
 // source: dedup_admit.scxml
 #![doc = "SCE-MAP: dedup_admit.scxml:26 :: _forge_body"]
 // SCE-MAP: dedup_admit.scxml:26 :: _forge_body
@@ -19,7 +19,7 @@ use super::envelope_id;
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x6a36d2762ffe9f8e;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0xf333d10440fa091c;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]

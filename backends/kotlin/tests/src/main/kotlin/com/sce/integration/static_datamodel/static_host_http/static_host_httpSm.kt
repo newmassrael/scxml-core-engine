@@ -85,7 +85,7 @@ data class StaticHostHttpFetchResult(
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-http-fetch">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostHttpFetchInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostHttpFetch`.
  */
 interface StaticHostHttpSceHostHttpFetchInvoker {
     /**
@@ -462,7 +462,7 @@ class StaticHostHttpStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-http-fetch"`.
      */
-    fun registerSceHostHttpFetchInvoker(invoker: StaticHostHttpSceHostHttpFetchInvoker) {
+    fun registerInvokerOfSceHostHttpFetch(invoker: StaticHostHttpSceHostHttpFetchInvoker) {
         registerInvoker("sce-host-http-fetch") { event ->
             val start = event.start
             val cancel = event.cancel

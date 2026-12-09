@@ -275,11 +275,11 @@ public final class ParallelCompletionRaisesDoneStatePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> ParallelCompletionRaisesDoneStateState {
-        preconditionFailure("ParallelCompletionRaisesDoneStatePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ParallelCompletionRaisesDoneStatePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [ParallelCompletionRaisesDoneStateTarget] {
-        preconditionFailure("ParallelCompletionRaisesDoneStatePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ParallelCompletionRaisesDoneStatePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [ParallelCompletionRaisesDoneStateState]? { nil }

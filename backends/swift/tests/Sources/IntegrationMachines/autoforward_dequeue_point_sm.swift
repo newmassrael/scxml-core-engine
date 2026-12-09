@@ -228,11 +228,11 @@ public final class AutoforwardDequeuePointPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AutoforwardDequeuePointState {
-        preconditionFailure("AutoforwardDequeuePointPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardDequeuePointPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AutoforwardDequeuePointTarget] {
-        preconditionFailure("AutoforwardDequeuePointPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardDequeuePointPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AutoforwardDequeuePointState]? { nil }
@@ -480,7 +480,7 @@ public final class AutoforwardDequeuePointPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneInvProbe, let due = sceInvokeChildInvProbe?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

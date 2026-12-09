@@ -320,11 +320,11 @@ public final class StaticChildHostHybridPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticChildHostHybridState {
-        preconditionFailure("StaticChildHostHybridPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticChildHostHybridPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticChildHostHybridTarget] {
-        preconditionFailure("StaticChildHostHybridPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticChildHostHybridPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticChildHostHybridState]? { nil }
@@ -570,7 +570,7 @@ public final class StaticChildHostHybridPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneWork, let due = sceInvokeChildWork?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

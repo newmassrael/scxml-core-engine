@@ -356,11 +356,11 @@ public final class StaticHostClockPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticHostClockState {
-        preconditionFailure("StaticHostClockPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHostClockPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticHostClockTarget] {
-        preconditionFailure("StaticHostClockPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHostClockPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticHostClockState]? { nil }

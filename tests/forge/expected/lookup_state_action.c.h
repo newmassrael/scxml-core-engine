@@ -4,8 +4,8 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_LOOKUP_STATE_ACTION_H
-#define SCE_FORGE_LOOKUP_STATE_ACTION_H
+#ifndef SCE_C_GENERATED_LOOKUP_STATE_ACTION_H
+#define SCE_C_GENERATED_LOOKUP_STATE_ACTION_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -24,4 +24,4 @@ static inline bool lookup_state_action_action(int32_t state, int32_t *sce_out) {
     return false;
 }
 
-#endif  /* SCE_FORGE_LOOKUP_STATE_ACTION_H */
+#endif  /* SCE_C_GENERATED_LOOKUP_STATE_ACTION_H */

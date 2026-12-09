@@ -63,7 +63,7 @@ data class StatechartHostInvokerOptionalLookupResult(
 
 /**
  * The host side of this document's typed `<invoke type="x-sce-host">`s
- * (SCE Accepted Subset §2.12). Register it with `registerXSceHostInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfXSceHost`.
  */
 interface StatechartHostInvokerOptionalXSceHostInvoker {
     /**
@@ -470,7 +470,7 @@ class StatechartHostInvokerOptionalStateMachine(
     /**
      * Register [invoker] as the handler for `type="x-sce-host"`.
      */
-    fun registerXSceHostInvoker(invoker: StatechartHostInvokerOptionalXSceHostInvoker) {
+    fun registerInvokerOfXSceHost(invoker: StatechartHostInvokerOptionalXSceHostInvoker) {
         registerInvoker("x-sce-host") { event ->
             val start = event.start
             val cancel = event.cancel

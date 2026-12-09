@@ -8,13 +8,13 @@
 /* RFC §synth-5-J-5 emitter table: `static T <snake>(...)` with `bytes` */
 /* lowered to the borrowed `sce_forge_bytes_view_t` (zero-copy). */
 
-#ifndef SCE_FORGE_BYTES_EQUAL_H
-#define SCE_FORGE_BYTES_EQUAL_H
+#ifndef SCE_C_GENERATED_BYTES_EQUAL_H
+#define SCE_C_GENERATED_BYTES_EQUAL_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "sce/forge/bytes.h"  /* sce_forge_bytes_view_t */
+#include "sce/c/forge/bytes.h"  /* sce_forge_bytes_view_t */
 static inline bool bytes_equal(sce_forge_bytes_view_t a, sce_forge_bytes_view_t b) {
     if (a.len != b.len) {
         return false;
@@ -29,4 +29,4 @@ static inline bool bytes_equal(sce_forge_bytes_view_t a, sce_forge_bytes_view_t 
     return true;
 }
 
-#endif  /* SCE_FORGE_BYTES_EQUAL_H */
+#endif  /* SCE_C_GENERATED_BYTES_EQUAL_H */

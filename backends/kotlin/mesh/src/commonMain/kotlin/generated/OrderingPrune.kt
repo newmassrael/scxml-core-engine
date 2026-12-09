@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 84ff81b033009528cb45ea402416f0964c32998c99c764e4cae0b42faa8f879e
+// source-hash: f429fd9510de172f0572b435bdf6ccf2a0c618b4fc0fd6fb809d6220d512a7a1
 // source: ordering_prune.scxml
 // SCE-MAP: ordering_prune.scxml:11 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.ordering_prune
 import com.sce.generated.ordering_slot.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x84ff81b033009528uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0xf429fd9510de172fuL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_84ff81b033009528: ULong = 0x84ff81b033009528uL
+const val SCE_DOCUMENT_DIGEST_f429fd9510de172f: ULong = 0xf429fd9510de172fuL
 
 fun orderingPrune(pending: List<OrderingSlotPayload>, next: ULong): List<OrderingSlotPayload> {
     val out = ArrayList<OrderingSlotPayload>(256)

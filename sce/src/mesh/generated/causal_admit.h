@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2f8adebf1d7b3f79a1a8bee13480447e5622e9d2e4b4c9afd5b49bba58210f36
+// source-hash: 99d53753314d063b2c9a889c8079ccbc5ed76bbdef5b803aac359e94eddad2c1
 // source: causal_admit.scxml
 // SCE-MAP: causal_admit.scxml:25 :: _forge_body
 
@@ -17,7 +17,7 @@
 
 // The digest of the document this unit is generated from (docs/adr/0174): a unit
 // that names this header by its path is held to it where the two are compiled.
-#define SCE_DOCUMENT_DIGEST_CAUSAL_ADMIT 0x2f8adebf1d7b3f79ULL
+#define SCE_DOCUMENT_DIGEST_CAUSAL_ADMIT 0x99d53753314d063bULL
 
 #include "causal_admission.h"
 #include "causal_entry.h"

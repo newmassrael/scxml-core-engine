@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 877621f37229fecc457ee8a018ed01bc608e1a8e4c0614dec2a1a4502368fff1
+// source-hash: 609d987036f15287e49ca74a1276af0d23dd2ec4f6ed976f61acb37cb9289945
 // source: pattern_kind.scxml
-#![doc = "SCE-MAP: pattern_kind.scxml:18 :: _forge_body"]
-// SCE-MAP: pattern_kind.scxml:18 :: _forge_body
+#![doc = "SCE-MAP: pattern_kind.scxml:24 :: _forge_body"]
+// SCE-MAP: pattern_kind.scxml:24 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -11,7 +11,7 @@
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x877621f37229fecc;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x609d987036f15287;
 
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -26,6 +26,10 @@ pub enum PatternKind {
     FieldRead = 7,
     FieldWrite = 8,
     FieldNotify = 9,
+    ValueSubscribe = 10,
+    ValueReset = 11,
+    ValueChange = 12,
+    ValueEnd = 13,
     InvokeStart = 14,
     InvokeStarted = 15,
     ChildEvent = 16,
@@ -58,6 +62,10 @@ impl PatternKind {
             7 => Some(Self::FieldRead),
             8 => Some(Self::FieldWrite),
             9 => Some(Self::FieldNotify),
+            10 => Some(Self::ValueSubscribe),
+            11 => Some(Self::ValueReset),
+            12 => Some(Self::ValueChange),
+            13 => Some(Self::ValueEnd),
             14 => Some(Self::InvokeStart),
             15 => Some(Self::InvokeStarted),
             16 => Some(Self::ChildEvent),
@@ -84,6 +92,10 @@ impl PatternKind {
             Self::FieldRead => "fieldRead",
             Self::FieldWrite => "fieldWrite",
             Self::FieldNotify => "fieldNotify",
+            Self::ValueSubscribe => "valueSubscribe",
+            Self::ValueReset => "valueReset",
+            Self::ValueChange => "valueChange",
+            Self::ValueEnd => "valueEnd",
             Self::InvokeStart => "invokeStart",
             Self::InvokeStarted => "invokeStarted",
             Self::ChildEvent => "childEvent",

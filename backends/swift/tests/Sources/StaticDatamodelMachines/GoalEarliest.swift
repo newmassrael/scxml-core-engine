@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 05ecd0407c7c206a5ea7b7ab82b428f069d9cdea39aa3309ab2e090966011758
+// source-hash: 397894f5558fb551b85afc2f3cbb0f8c20ae5d35db55d70704d77b9ccbfc1859
 // source: algorithm_goal_earliest.scxml
 // SCE-MAP: algorithm_goal_earliest.scxml:11 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_GoalEarliest_05ecd0407c7c206a {}
+public enum SceDocumentDigest_GoalEarliest_397894f5558fb551 {}
 
 public enum GoalEarliest {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x05ecd0407c7c206a
+    public static let sceDocumentDigest: UInt64 = 0x397894f5558fb551
 
     public static func goalEarliest(_ goals: [SchemaGoalPayload]) -> Int64? {
         var best: Int64? = nil

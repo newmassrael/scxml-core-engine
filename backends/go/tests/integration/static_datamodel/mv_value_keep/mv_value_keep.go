@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8a6652fee47941d9a4ac4aff1a6bc59b23e3817c2d8d910ea2466b155698d736
+// source-hash: 43ab6c1cb725b01dc77c9d0daa4646326988434ad71d90c09e1821aab68bc2d3
 // source: sce:std/merge/mv_value_keep.scxml
 // SCE-MAP: mv_value_keep.scxml:22 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x8a6652fee47941d9
+const SceDocumentDigest uint64 = 0x43ab6c1cb725b01d
 
 func MvValueKeep(values []sce_mv_value.MvValuePayload, held sce_mv_value.MvValuePayload) (sceValue []sce_mv_value.MvValuePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

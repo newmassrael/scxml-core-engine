@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 317e558783c3c10324d6a94f1eb4512ec6fbca3e91fd7334e94e2a5cb2087658
+// source-hash: 51df8b36b905dbf287e54bd63d6fd36d378d4039eada503e63188d5eefa0c1ac
 // source: algorithm_goal_undated.scxml
 // SCE-MAP: algorithm_goal_undated.scxml:6 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x317e558783c3c103
+const SceDocumentDigest uint64 = 0x51df8b36b905dbf2
 
 func GoalUndated(goals []sce_schema_goal.SchemaGoalPayload) (sceValue uint32, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

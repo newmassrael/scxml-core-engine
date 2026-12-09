@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ccc8e0fafb229cb285f809ae6f673953a6b07b436f495cd9dcc97d774ff43e5d
+// source-hash: c524f4240313c74a3c9aef6a3effcc8b90cf3b80d6b5a932ece528a4a15e1a8a
 // source: causal_raise.scxml
 #![doc = "SCE-MAP: causal_raise.scxml:21 :: _forge_body"]
 // SCE-MAP: causal_raise.scxml:21 :: _forge_body
@@ -19,7 +19,7 @@ use super::causal_entry;
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0xccc8e0fafb229cb2;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0xc524f4240313c74a;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]

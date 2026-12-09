@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: d658c7be084c5409fa57902dd9bbe9fca08cc6bcdd6487859a51388fb456b8fe
+// source-hash: 09c343cbd7ae051eebbdd1aca6065a22e229dd85e15173c90d6a11fcee8b4cf0
 // source: sce:std/mesh/causal_partner.scxml
 // SCE-MAP: causal_partner.scxml:31 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_CausalPartner_d658c7be084c5409 {}
+public enum SceDocumentDigest_CausalPartner_09c343cbd7ae051e {}
 
 public enum CausalPartner {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xd658c7be084c5409
+    public static let sceDocumentDigest: UInt64 = 0x09c343cbd7ae051e
 
     public static func causalPartner(_ members: [EnvelopeIdPayload], _ own: EnvelopeIdPayload, _ last: EnvelopeIdPayload) -> [EnvelopeIdPayload] {
         var hasAfter: Bool = false

@@ -357,11 +357,11 @@ public final class StaticWireWidePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticWireWideState {
-        preconditionFailure("StaticWireWidePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticWireWidePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticWireWideTarget] {
-        preconditionFailure("StaticWireWidePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticWireWidePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticWireWideState]? { nil }

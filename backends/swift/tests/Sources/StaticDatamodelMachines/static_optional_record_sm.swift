@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 275360878bbe15f632239cf851f16be7b81951989f91ed231e84069fb5207723
+// source-hash: d486c94fb82e5aba55730885159bb714d8a9905e05f692cebabde264a9d22195
 // source: static_optional_record.scxml
 
 
@@ -437,11 +437,11 @@ public final class StaticOptionalRecordPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticOptionalRecordState {
-        preconditionFailure("StaticOptionalRecordPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticOptionalRecordPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticOptionalRecordTarget] {
-        preconditionFailure("StaticOptionalRecordPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticOptionalRecordPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticOptionalRecordState]? { nil }

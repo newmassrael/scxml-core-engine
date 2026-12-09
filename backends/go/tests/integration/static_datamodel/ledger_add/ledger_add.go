@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: a6185feec05e169357ee1fd35faa04f86d959153c41d1eb6424537ee925168cb
+// source-hash: a1cee9c136ae26771959ba2cbbd305cdf8dd701a47d24b9c6aff4bb43ce53561
 // source: algorithm_ledger_add.scxml
 // SCE-MAP: algorithm_ledger_add.scxml:8 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0xa6185feec05e1693
+const SceDocumentDigest uint64 = 0xa1cee9c136ae2677
 
 func LedgerAdd(entries []sce_schema_entry.SchemaEntryPayload, id uint32, amount int32) (sceValue []sce_schema_entry.SchemaEntryPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

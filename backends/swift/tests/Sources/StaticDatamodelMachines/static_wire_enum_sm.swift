@@ -375,11 +375,11 @@ public final class StaticWireEnumPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticWireEnumState {
-        preconditionFailure("StaticWireEnumPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticWireEnumPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticWireEnumTarget] {
-        preconditionFailure("StaticWireEnumPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticWireEnumPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticWireEnumState]? { nil }

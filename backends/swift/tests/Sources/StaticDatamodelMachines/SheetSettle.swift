@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: bc976fb2e5b6e7eea87903ab68fb232149e3e5563add84d0073282ceef049475
+// source-hash: 37a3c17174863523717017462b82717ab7f01d0c8ad200b0aa517d9f07194c76
 // source: sce:std/merge/sheet_settle.scxml
-// SCE-MAP: sheet_settle.scxml:63 :: _forge_body
+// SCE-MAP: sheet_settle.scxml:69 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -19,224 +19,315 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_SheetSettle_bc976fb2e5b6e7ee {}
+public enum SceDocumentDigest_SheetSettle_37a3c17174863523 {}
 
 public enum SheetSettle {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xbc976fb2e5b6e7ee
+    public static let sceDocumentDigest: UInt64 = 0x37a3c17174863523
 
     public static func sheetSettle(_ cells: [LwwCellPayload], _ rows: [RgaNodePayload], _ gone: [RgaGonePayload], _ cols: [RgaNodePayload], _ goneCols: [RgaGonePayload]) throws(AlgorithmError) -> [Int64] {
-        var trail: [Int64] = []
-        trail.reserveCapacity(768)
+        var rowAt: [Int64] = []
+        rowAt.reserveCapacity(256)
+        var colAt: [Int64] = []
+        colAt.reserveCapacity(256)
+        var hidden: [Bool] = []
+        hidden.reserveCapacity(256)
+        for q in cells {
+            var qr: Int64 = 0
+            var qc: Int64 = 0
+            var qs: Int64 = 0
+            for rq in rows {
+                qs = (try Checked.add(qs, 1))
+                if rq.key == q.row {
+                    qr = qs
+                }
+            }
+            qs = 0
+            for cq in cols {
+                qs = (try Checked.add(qs, 1))
+                if cq.key == q.col {
+                    qc = qs
+                }
+            }
+            var qgone: Bool = false
+            for gq in gone {
+                if gq.key == q.row {
+                    qgone = true
+                }
+            }
+            for hq in goneCols {
+                if hq.key == q.col {
+                    qgone = true
+                }
+            }
+            rowAt.append(qr)
+            colAt.append(qc)
+            hidden.append(qgone)
+        }
+        var opOf: [UInt8] = []
+        opOf.reserveCapacity(256)
+        var litA: [Int64] = []
+        litA.reserveCapacity(256)
+        var litB: [Int64] = []
+        litB.reserveCapacity(256)
+        var readA: [Int64] = []
+        readA.reserveCapacity(256)
+        var readB: [Int64] = []
+        readB.reserveCapacity(256)
+        var fixed: [UInt8] = []
+        fixed.reserveCapacity(256)
+        var need0: [UInt64] = []
+        need0.reserveCapacity(256)
+        var need1: [UInt64] = []
+        need1.reserveCapacity(256)
+        var need2: [UInt64] = []
+        need2.reserveCapacity(256)
+        var need3: [UInt64] = []
+        need3.reserveCapacity(256)
+        for c in cells {
+            var w0: UInt64 = 0
+            var w1: UInt64 = 0
+            var w2: UInt64 = 0
+            var w3: UInt64 = 0
+            let sides: Int64 = c.op >= 1 && c.op <= 5 ? c.op == 1 ? 1 : 2 : 0
+            var holdA: Int64 = sides >= 1 && c.aRef ? -1 : -2
+            var holdB: Int64 = sides >= 2 && c.bRef ? -1 : -2
+            var fault: UInt8 = c.op > 6 ? 5 : 0
+            if sides > 0 {
+                if holdA == -1 || holdB == -1 {
+                    var j: Int64 = 0
+                    for probe in cells {
+                        if holdA == -1 && probe.row == c.aRow && probe.col == c.aCol {
+                            holdA = j
+                        }
+                        if holdB == -1 && probe.row == c.bRow && probe.col == c.bCol {
+                            holdB = j
+                        }
+                        j = (try Checked.add(j, 1))
+                    }
+                }
+                var side: Int64 = 0
+                while side < 2 {
+                    let hold: Int64 = side == 0 ? holdA : holdB
+                    if hold >= 0 {
+                        let holdBit: UInt64 = UInt64(1) << (hold % 64)
+                        if hold < 64 {
+                            w0 = w0 | holdBit
+                        } else {
+                            if hold < 128 {
+                                w1 = w1 | holdBit
+                            } else {
+                                if hold < 192 {
+                                    w2 = w2 | holdBit
+                                } else {
+                                    w3 = w3 | holdBit
+                                }
+                            }
+                        }
+                    }
+                    side = side + 1
+                }
+            } else {
+                if c.op == 6 {
+                    var ra: Int64 = 0
+                    var rb: Int64 = 0
+                    var ca: Int64 = 0
+                    var cb: Int64 = 0
+                    var spin: Int64 = 0
+                    for rw in rows {
+                        spin = (try Checked.add(spin, 1))
+                        if rw.key == c.aRow {
+                            ra = spin
+                        }
+                        if rw.key == c.bRow {
+                            rb = spin
+                        }
+                    }
+                    spin = 0
+                    for cl in cols {
+                        spin = (try Checked.add(spin, 1))
+                        if cl.key == c.aCol {
+                            ca = spin
+                        }
+                        if cl.key == c.bCol {
+                            cb = spin
+                        }
+                    }
+                    if !c.aRef || !c.bRef || ra == 0 || rb == 0 || ca == 0 || cb == 0 {
+                        fault = 4
+                    } else {
+                        let rowLow: Int64 = ra < rb ? ra : rb
+                        let rowHigh: Int64 = ra < rb ? rb : ra
+                        let colLow: Int64 = ca < cb ? ca : cb
+                        let colHigh: Int64 = ca < cb ? cb : ca
+                        var t: Int64 = 0
+                        for tr in rowAt {
+                            if (try Checked.and(try Checked.and(try Checked.and(tr >= rowLow && tr <= rowHigh, { () throws(AlgorithmError) -> Bool in (try Checked.at(colAt, t)) >= colLow }), { () throws(AlgorithmError) -> Bool in (try Checked.at(colAt, t)) <= colHigh }), { () throws(AlgorithmError) -> Bool in !(try Checked.at(hidden, t)) })) {
+                                let takenBit: UInt64 = (try Checked.shl(UInt64(1), t % 64))
+                                if t < 64 {
+                                    w0 = w0 | takenBit
+                                } else {
+                                    if t < 128 {
+                                        w1 = w1 | takenBit
+                                    } else {
+                                        if t < 192 {
+                                            w2 = w2 | takenBit
+                                        } else {
+                                            w3 = w3 | takenBit
+                                        }
+                                    }
+                                }
+                            }
+                            t = (try Checked.add(t, 1))
+                        }
+                    }
+                }
+            }
+            opOf.append(c.op)
+            litA.append(c.op == 0 ? c.value : c.aVal)
+            litB.append(c.bVal)
+            readA.append(holdA)
+            readB.append(holdB)
+            fixed.append(fault)
+            need0.append(w0)
+            need1.append(w1)
+            need2.append(w2)
+            need3.append(w3)
+        }
+        var done0: UInt64 = 0
+        var done1: UInt64 = 0
+        var done2: UInt64 = 0
+        var done3: UInt64 = 0
+        var order: [Int64] = []
+        order.reserveCapacity(256)
         var moving: Bool = true
         var passes: Int64 = 0
         while moving && passes <= Int64(truncatingIfNeeded: cells.count) {
             moving = false
             passes = passes + 1
             var at: Int64 = 0
-            for c in cells {
-                var settled: Bool = false
-                var d: Int64 = 0
-                while d < Int64(truncatingIfNeeded: trail.count) {
-                    if trail[Int(d)] == at {
-                        settled = true
-                    }
-                    d = d + 3
-                }
-                if !settled {
-                    var ready: Bool = true
-                    var v: Int64 = 0
-                    var f: Int64 = 0
-                    var va: Int64 = 0
-                    var fa: Int64 = 0
-                    var vb: Int64 = 0
-                    var fb: Int64 = 0
-                    let sides: Int64 = c.op >= 1 && c.op <= 5 ? c.op == 1 ? 1 : 2 : 0
-                    var side: Int64 = 0
-                    while side < sides {
-                        let isRef: Bool = side == 0 ? c.aRef : c.bRef
-                        let wantRow: UInt64 = side == 0 ? c.aRow : c.bRow
-                        let wantCol: UInt64 = side == 0 ? c.aCol : c.bCol
-                        var xv: Int64 = side == 0 ? c.aVal : c.bVal
-                        var xf: Int64 = 0
-                        if isRef {
-                            xv = 0
-                            var found: Bool = false
-                            var holder: Int64 = 0
-                            var j: Int64 = 0
-                            for probe in cells {
-                                if !found && probe.row == wantRow && probe.col == wantCol {
-                                    found = true
-                                    holder = j
-                                }
-                                j = (try Checked.add(j, 1))
-                            }
-                            if found {
-                                var hit: Bool = false
-                                var m: Int64 = 0
-                                while m < Int64(truncatingIfNeeded: trail.count) {
-                                    if trail[Int(m)] == holder {
-                                        hit = true
-                                        xv = (try Checked.at(trail, m + 1))
-                                        xf = (try Checked.at(trail, m + 2))
-                                    }
-                                    m = m + 3
-                                }
-                                if !hit {
-                                    ready = false
-                                }
-                            }
-                        }
-                        if side == 0 {
-                            va = xv
-                            fa = xf
+            for n0 in need0 {
+                let own: UInt64 = (try Checked.shl(UInt64(1), at % 64))
+                let mine: UInt64 = at < 64 ? done0 : at < 128 ? done1 : at < 192 ? done2 : done3
+                if (try Checked.and(try Checked.and(try Checked.and(mine & own == 0 && n0 & done0 == n0, { () throws(AlgorithmError) -> Bool in (try Checked.at(need1, at)) & done1 == (try Checked.at(need1, at)) }), { () throws(AlgorithmError) -> Bool in (try Checked.at(need2, at)) & done2 == (try Checked.at(need2, at)) }), { () throws(AlgorithmError) -> Bool in (try Checked.at(need3, at)) & done3 == (try Checked.at(need3, at)) })) {
+                    order.append(at)
+                    if at < 64 {
+                        done0 = done0 | own
+                    } else {
+                        if at < 128 {
+                            done1 = done1 | own
                         } else {
-                            vb = xv
-                            fb = xf
-                        }
-                        side = side + 1
-                    }
-                    if c.op == 0 {
-                        v = c.value
-                    }
-                    if c.op == 1 {
-                        v = va
-                        f = fa
-                    }
-                    if c.op >= 2 && c.op <= 5 {
-                        if fa != 0 || fb != 0 {
-                            f = fa == 0 ? fb : fb == 0 ? fa : fa < fb ? fa : fb
-                        } else {
-                            let applied: SheetValuePayload = (try SheetApply.sheetApply(c.op, va, vb))
-                            v = applied.value
-                            f = Int64(applied.fault)
-                        }
-                    }
-                    if c.op > 6 {
-                        f = 5
-                    }
-                    if c.op == 6 {
-                        var ra: Int64 = 0
-                        var rb: Int64 = 0
-                        var ca: Int64 = 0
-                        var cb: Int64 = 0
-                        var spin: Int64 = 0
-                        for rw in rows {
-                            spin = (try Checked.add(spin, 1))
-                            if rw.key == c.aRow {
-                                ra = spin
-                            }
-                            if rw.key == c.bRow {
-                                rb = spin
-                            }
-                        }
-                        spin = 0
-                        for cl in cols {
-                            spin = (try Checked.add(spin, 1))
-                            if cl.key == c.aCol {
-                                ca = spin
-                            }
-                            if cl.key == c.bCol {
-                                cb = spin
-                            }
-                        }
-                        if !c.aRef || !c.bRef || ra == 0 || rb == 0 || ca == 0 || cb == 0 {
-                            f = 4
-                        } else {
-                            let rowLow: Int64 = ra < rb ? ra : rb
-                            let rowHigh: Int64 = ra < rb ? rb : ra
-                            let colLow: Int64 = ca < cb ? ca : cb
-                            let colHigh: Int64 = ca < cb ? cb : ca
-                            var above: Int64 = 0
-                            var below: Int64 = 0
-                            var spilled: Bool = false
-                            var worst: Int64 = 0
-                            var walked: Int64 = 0
-                            for q in cells {
-                                var qr: Int64 = 0
-                                var qc: Int64 = 0
-                                var qs: Int64 = 0
-                                for rq in rows {
-                                    qs = (try Checked.add(qs, 1))
-                                    if rq.key == q.row {
-                                        qr = qs
-                                    }
-                                }
-                                qs = 0
-                                for cq in cols {
-                                    qs = (try Checked.add(qs, 1))
-                                    if cq.key == q.col {
-                                        qc = qs
-                                    }
-                                }
-                                var qgone: Bool = false
-                                for gq in gone {
-                                    if gq.key == q.row {
-                                        qgone = true
-                                    }
-                                }
-                                for hq in goneCols {
-                                    if hq.key == q.col {
-                                        qgone = true
-                                    }
-                                }
-                                if !qgone && qr >= rowLow && qr <= rowHigh && qc >= colLow && qc <= colHigh {
-                                    var seen: Bool = false
-                                    var w: Int64 = 0
-                                    while w < Int64(truncatingIfNeeded: trail.count) {
-                                        if trail[Int(w)] == walked {
-                                            seen = true
-                                            let mv: Int64 = (try Checked.at(trail, w + 1))
-                                            let mf: Int64 = (try Checked.at(trail, w + 2))
-                                            if mf != 0 {
-                                                worst = worst == 0 ? mf : mf < worst ? mf : worst
-                                            }
-                                            if mf == 0 && mv > 0 {
-                                                let grown: SheetValuePayload = (try SheetApply.sheetApply(2, above, mv))
-                                                if grown.fault != 0 {
-                                                    spilled = true
-                                                } else {
-                                                    above = grown.value
-                                                }
-                                            }
-                                            if mf == 0 && mv < 0 {
-                                                let shrunk: SheetValuePayload = (try SheetApply.sheetApply(2, below, mv))
-                                                if shrunk.fault != 0 {
-                                                    spilled = true
-                                                } else {
-                                                    below = shrunk.value
-                                                }
-                                            }
-                                        }
-                                        w = w + 3
-                                    }
-                                    if !seen {
-                                        ready = false
-                                    }
-                                }
-                                walked = (try Checked.add(walked, 1))
-                            }
-                            if worst != 0 {
-                                f = worst
+                            if at < 192 {
+                                done2 = done2 | own
                             } else {
-                                if spilled {
-                                    f = 3
-                                } else {
-                                    v = (try Checked.add(above, below))
-                                }
+                                done3 = done3 | own
                             }
                         }
                     }
-                    if ready {
-                        trail.append(at)
-                        trail.append(v)
-                        trail.append(f)
-                        moving = true
-                    }
+                    moving = true
                 }
                 at = (try Checked.add(at, 1))
             }
+        }
+        var trail: [Int64] = []
+        trail.reserveCapacity(768)
+        let top: Int64 = 9223372036854775807
+        let bottom: Int64 = -top - 1
+        for k in order {
+            let kop: UInt8 = (try Checked.at(opOf, k))
+            let ka: Int64 = (try Checked.at(readA, k))
+            let kb: Int64 = (try Checked.at(readB, k))
+            var va: Int64 = ka == -2 ? try Checked.at(litA, k) : 0
+            var fa: Int64 = 0
+            var vb: Int64 = kb == -2 ? try Checked.at(litB, k) : 0
+            var fb: Int64 = 0
+            var f: Int64 = Int64(try Checked.at(fixed, k))
+            var v: Int64 = 0
+            let summing: Bool = kop == 6 && f == 0
+            let m0: UInt64 = (try Checked.at(need0, k))
+            let m1: UInt64 = (try Checked.at(need1, k))
+            let m2: UInt64 = (try Checked.at(need2, k))
+            let m3: UInt64 = (try Checked.at(need3, k))
+            var above: Int64 = 0
+            var below: Int64 = 0
+            var spilled: Bool = false
+            var worst: Int64 = 0
+            if summing {
+                var w: Int64 = 0
+                while w < Int64(truncatingIfNeeded: trail.count) {
+                    let held: Int64 = trail[Int(w)]
+                    let hv: Int64 = (try Checked.at(trail, w + 1))
+                    let hf: Int64 = (try Checked.at(trail, w + 2))
+                    let word: UInt64 = held < 64 ? m0 : held < 128 ? m1 : held < 192 ? m2 : m3
+                    if word & (try Checked.shl(UInt64(1), held % 64)) != 0 {
+                        if hf != 0 {
+                            worst = worst == 0 ? hf : hf < worst ? hf : worst
+                        } else {
+                            if hv > 0 {
+                                if above > top - hv {
+                                    spilled = true
+                                } else {
+                                    above = (try Checked.add(above, hv))
+                                }
+                            } else {
+                                if hv < 0 {
+                                    if below < bottom - hv {
+                                        spilled = true
+                                    } else {
+                                        below = (try Checked.add(below, hv))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    w = w + 3
+                }
+            } else {
+                var u: Int64 = 0
+                while u < Int64(truncatingIfNeeded: trail.count) {
+                    let took: Int64 = trail[Int(u)]
+                    if took == ka {
+                        va = (try Checked.at(trail, u + 1))
+                        fa = (try Checked.at(trail, u + 2))
+                    }
+                    if took == kb {
+                        vb = (try Checked.at(trail, u + 1))
+                        fb = (try Checked.at(trail, u + 2))
+                    }
+                    u = u + 3
+                }
+            }
+            if kop == 0 {
+                v = (try Checked.at(litA, k))
+            }
+            if kop == 1 {
+                v = va
+                f = fa
+            }
+            if kop >= 2 && kop <= 5 {
+                if fa != 0 || fb != 0 {
+                    f = fa == 0 ? fb : fb == 0 ? fa : fa < fb ? fa : fb
+                } else {
+                    let applied: SheetValuePayload = (try SheetApply.sheetApply(kop, va, vb))
+                    v = applied.value
+                    f = Int64(applied.fault)
+                }
+            }
+            if summing {
+                if worst != 0 {
+                    f = worst
+                } else {
+                    if spilled {
+                        f = 3
+                    } else {
+                        v = above + below
+                    }
+                }
+            }
+            trail.append(k)
+            trail.append(v)
+            trail.append(f)
         }
         return trail
     }

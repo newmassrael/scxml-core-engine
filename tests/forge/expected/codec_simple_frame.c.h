@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_SIMPLE_FRAME_H
-#define SCE_FORGE_CODEC_SIMPLE_FRAME_H
+#ifndef SCE_C_GENERATED_CODEC_SIMPLE_FRAME_H
+#define SCE_C_GENERATED_CODEC_SIMPLE_FRAME_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_SIMPLE_FRAME_MIN_BYTES 4
 #define CODEC_SIMPLE_FRAME_MAX_BYTES 4
@@ -139,4 +139,4 @@ static inline sce_forge_codec_status_t codec_simple_frame_encode_to_buf(const co
     return _st;
 }
 
-#endif  /* SCE_FORGE_CODEC_SIMPLE_FRAME_H */
+#endif  /* SCE_C_GENERATED_CODEC_SIMPLE_FRAME_H */

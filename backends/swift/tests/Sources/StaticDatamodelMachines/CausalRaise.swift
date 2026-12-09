@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 4785b01f3932cac124c1f72efd1eb84931267b7b95baaefe74efaafef2147756
+// source-hash: b4577c4bab2c52097d2509b2fc857cc3f71dd1a908ba9100082d0bf0b1ef2421
 // source: sce:std/mesh/causal_raise.scxml
 // SCE-MAP: causal_raise.scxml:21 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_CausalRaise_4785b01f3932cac1 {}
+public enum SceDocumentDigest_CausalRaise_b4577c4bab2c5209 {}
 
 public enum CausalRaise {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x4785b01f3932cac1
+    public static let sceDocumentDigest: UInt64 = 0xb4577c4bab2c5209
 
     public static func causalRaise(_ vector: [CausalEntryPayload], _ other: [CausalEntryPayload]) -> [CausalEntryPayload] {
         var out: [CausalEntryPayload] = []

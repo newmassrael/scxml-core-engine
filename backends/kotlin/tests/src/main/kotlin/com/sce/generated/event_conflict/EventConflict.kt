@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 22ed7322149e57b49df5258ecc6b93932c9b4e044bb75d053cfa327e74023de5
+// source-hash: 3f051f601295e945b49e518b77f1b73317fd58328d3c4c03853603fd9def008b
 // source: event_conflict.scxml
 // SCE-MAP: event_conflict.scxml:10 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.event_conflict
 import com.sce.generated.mv_value.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x22ed7322149e57b4uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x3f051f601295e945uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_22ed7322149e57b4: ULong = 0x22ed7322149e57b4uL
+const val SCE_DOCUMENT_DIGEST_3f051f601295e945: ULong = 0x3f051f601295e945uL
 
 fun eventConflict(values: List<MvValuePayload>, id: ULong): Boolean {
     var twice: Boolean = false

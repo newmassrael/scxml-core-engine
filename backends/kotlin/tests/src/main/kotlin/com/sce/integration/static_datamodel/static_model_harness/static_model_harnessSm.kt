@@ -361,7 +361,7 @@ data class StaticModelHarnessGenResult(
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-model-generate">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostModelGenerateInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostModelGenerate`.
  */
 interface StaticModelHarnessSceHostModelGenerateInvoker {
     /**
@@ -859,7 +859,7 @@ class StaticModelHarnessStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-model-generate"`.
      */
-    fun registerSceHostModelGenerateInvoker(invoker: StaticModelHarnessSceHostModelGenerateInvoker) {
+    fun registerInvokerOfSceHostModelGenerate(invoker: StaticModelHarnessSceHostModelGenerateInvoker) {
         registerInvoker("sce-host-model-generate") { event ->
             val start = event.start
             val cancel = event.cancel

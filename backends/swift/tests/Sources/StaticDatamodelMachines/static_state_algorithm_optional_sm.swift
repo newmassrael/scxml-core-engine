@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c8491f0c97c2c5989e07db087c59b285b7f234dabedb59f9eac8ef1f02f4c5d5
+// source-hash: f140654a9ec96cf0cc7e5ddf6b01ef4654cde8ff23a291fe37b575ccd5c498de
 // source: static_state_algorithm_optional.scxml
 
 
@@ -416,11 +416,11 @@ public final class StaticStateAlgorithmOptionalPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticStateAlgorithmOptionalState {
-        preconditionFailure("StaticStateAlgorithmOptionalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStateAlgorithmOptionalPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticStateAlgorithmOptionalTarget] {
-        preconditionFailure("StaticStateAlgorithmOptionalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStateAlgorithmOptionalPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticStateAlgorithmOptionalState]? { nil }

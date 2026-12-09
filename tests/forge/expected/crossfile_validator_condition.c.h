@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CROSSFILE_VALIDATOR_CONDITION_H
-#define SCE_FORGE_CROSSFILE_VALIDATOR_CONDITION_H
+#ifndef SCE_C_GENERATED_CROSSFILE_VALIDATOR_CONDITION_H
+#define SCE_C_GENERATED_CROSSFILE_VALIDATOR_CONDITION_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -23,4 +23,4 @@ static inline crossfile_validator_condition_result_t crossfile_validator_conditi
     return (crossfile_validator_condition_result_t){true, ""};
 }
 
-#endif  /* SCE_FORGE_CROSSFILE_VALIDATOR_CONDITION_H */
+#endif  /* SCE_C_GENERATED_CROSSFILE_VALIDATOR_CONDITION_H */

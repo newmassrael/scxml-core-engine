@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c7ee42da6176b0cd400502d911b8db2229fc680d0549798f0d081bb82057ede6
+// source-hash: 7ed23792bb56566dc0e3cc540def6563c1302f00324e49b4dd9aa148bb2c0a7e
 // source: algorithm_frame_padded.scxml
 // SCE-MAP: algorithm_frame_padded.scxml:18 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_AlgorithmFramePadded_c7ee42da6176b0cd {}
+public enum SceDocumentDigest_AlgorithmFramePadded_7ed23792bb56566d {}
 
 public enum AlgorithmFramePadded {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xc7ee42da6176b0cd
+    public static let sceDocumentDigest: UInt64 = 0x7ed23792bb56566d
 
     public static func algorithmFramePadded(_ status: UInt8, _ block: UInt8, _ gap: UInt8) -> [UInt8] {
         var out: [UInt8] = []

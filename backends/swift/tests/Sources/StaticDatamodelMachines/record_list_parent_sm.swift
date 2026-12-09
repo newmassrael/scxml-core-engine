@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 82b82910c187283c177dc6dc842504e00bc5b0ae5edc5a6d46c665765716f060
+// source-hash: 73f45c60c544ba27172233b74a8b0aef051df92d005f01c65e1250b66ecbc20d
 // source: record_list_parent.scxml
 
 
@@ -863,11 +863,11 @@ public final class RecordListParentPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> RecordListParentState {
-        preconditionFailure("RecordListParentPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("RecordListParentPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [RecordListParentTarget] {
-        preconditionFailure("RecordListParentPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("RecordListParentPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [RecordListParentState]? { nil }
@@ -1349,7 +1349,7 @@ public final class RecordListParentPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneList, let due = sceInvokeChildList?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

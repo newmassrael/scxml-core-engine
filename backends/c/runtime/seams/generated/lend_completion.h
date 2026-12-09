@@ -8,8 +8,8 @@
 /* Event name: link.lend-completion */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_LEND_COMPLETION_H
-#define SCE_FORGE_LEND_COMPLETION_H
+#ifndef SCE_C_GENERATED_LEND_COMPLETION_H
+#define SCE_C_GENERATED_LEND_COMPLETION_H
 
 /* The digest of the document this unit is generated from (docs/adr/0174): a unit
  * that names this header by its path is held to it where the two are compiled. */
@@ -100,4 +100,4 @@ typedef struct {
     uint64_t generation;
 } LendCompletionPayload_t;
 
-#endif  /* SCE_FORGE_LEND_COMPLETION_H */
+#endif  /* SCE_C_GENERATED_LEND_COMPLETION_H */

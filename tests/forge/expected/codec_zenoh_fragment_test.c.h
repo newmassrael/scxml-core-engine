@@ -1,12 +1,12 @@
 /* SCE Forge: Auto-generated codec test-vector sidecar (RFC §synth-5-B) */
 /* Companion to codec_zenoh_fragment.h — do not edit; regenerate from the source SCXML. */
 
-#ifndef SCE_FORGE_CODEC_ZENOH_FRAGMENT_TEST_H
-#define SCE_FORGE_CODEC_ZENOH_FRAGMENT_TEST_H
+#ifndef SCE_C_GENERATED_CODEC_ZENOH_FRAGMENT_TEST_H
+#define SCE_C_GENERATED_CODEC_ZENOH_FRAGMENT_TEST_H
 
 #include <stdint.h>
 #include "sce/text.h"
-#include "sce/forge/test_vector.h"
+#include "sce/c/forge/test_vector.h"
 #include "codec_zenoh_fragment.h"
 
 static inline int test_vector_codec_zenoh_fragment(void) {
@@ -258,4 +258,4 @@ static inline int test_vector_codec_zenoh_fragment(void) {
     return failures;
 }
 
-#endif  /* SCE_FORGE_CODEC_ZENOH_FRAGMENT_TEST_H */
+#endif  /* SCE_C_GENERATED_CODEC_ZENOH_FRAGMENT_TEST_H */
