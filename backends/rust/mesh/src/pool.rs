@@ -115,7 +115,10 @@
 //! What concerns one instance reaches only the sessions whose routers bind it
 //! (D6): its readiness, the store's latest answer for its member
 //! ([`Pool::stand`]), and the end of its membership ([`Pool::end_members`]),
-//! which unbinds it and drops what each session kept of it.
+//! which unbinds it and drops what each session kept of it. A session is
+//! loaded holding only the instances whose members the store still holds: one
+//! its checkpoint binds whose member ended is unbound there, as the end
+//! unbinds it (docs/adr/0113, D4 and D6, amended 2026-12-09).
 //!
 //! [`Pool::stop`] stops the pool in order: it admits nothing, runs what each
 //! inbox holds, and saves every session as a clean checkpoint, so a start
@@ -1556,7 +1559,10 @@ where
     /// `retain_ms` lets an entry go and told to the session that sent it (SCE_MESH.md section
     /// 16.7 row 15). The keys answered are the sessions to run. The host calls this on its clock
     /// loop's schedule, as it calls [`Self::expire`]. A stopping pool ends no member: the store
-    /// keeps each, and its outbox, for a process that serves the sessions binding it.
+    /// keeps each, and its outbox, for a process that serves the sessions binding it. A session
+    /// told nothing of an end, being out of memory or saved by a stop that came between the
+    /// store's end and the tell, unbinds the instance when it is next loaded (docs/adr/0113, D4
+    /// and D6, amended 2026-12-09).
     pub fn end_members(&self) -> Vec<String> {
         let Some(members) = &self.members else {
             return Vec::new();
@@ -1594,15 +1600,9 @@ where
                 (instance, holders)
             };
             lock(&self.ready).remove(&instance);
-            {
-                let table = hold(&self.table);
-                for key in holders {
-                    if let Some(slot) = table.get(&key) {
-                        hold(&slot.inbox).tell(Input::EndMember(instance.clone()));
-                        keys.insert(key);
-                    }
-                }
-            }
+            // A stop that came after the store's end tells no holder, and saves each still
+            // binding the instance; its next load unbinds it (`Self::unbind_ended`).
+            keys.extend(self.tell_sessions(holders, || Input::EndMember(instance.clone())));
             self.end_outbox(&instance, &mut senders);
         }
         keys.extend(self.tell_notes(senders));
@@ -1638,6 +1638,16 @@ where
             .get(peer)
             .map(|keys| keys.iter().cloned().collect())
             .unwrap_or_default();
+        self.tell_sessions(holders, input)
+    }
+
+    /// Put an input made by `input` in the inbox of each of the sessions `keys` the table holds,
+    /// and answer the keys it was put in for.
+    fn tell_sessions(
+        &self,
+        keys: impl IntoIterator<Item = String>,
+        input: impl Fn() -> Input,
+    ) -> Vec<String> {
         let table = hold(&self.table);
         // A stopping pool admits no tell, as it admits no envelope. Read with the table held, as
         // `Self::stop` sets it: a tell that found the pool running is in its session's inbox
@@ -1645,20 +1655,31 @@ where
         if self.stopping.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        let mut keys = Vec::new();
-        for key in holders {
+        let mut told = Vec::new();
+        for key in keys {
             if let Some(slot) = table.get(&key) {
                 hold(&slot.inbox).tell(input());
-                keys.push(key);
+                told.push(key);
             }
         }
-        keys
+        told
     }
 
-    /// The session `key`'s router bound the instances `bound` (docs/adr/0113, D6): it holds
-    /// them from now on, and is told the readiness of each that is ready.
+    /// The session `key`'s router bound instances since it was last asked (docs/adr/0113, D6):
+    /// it holds them from now on ([`Self::hold_bound`]).
     fn learn(&self, key: &str, endpoint: &mut Endpoint<SessionTransport<T>, E>) {
         let bound = endpoint.take_bound();
+        self.hold_bound(key, endpoint, bound);
+    }
+
+    /// The session `key`'s router binds the instances `bound` (docs/adr/0113, D6): it holds
+    /// them from now on, and is told the readiness of each that is ready.
+    fn hold_bound(
+        &self,
+        key: &str,
+        endpoint: &mut Endpoint<SessionTransport<T>, E>,
+        bound: Vec<String>,
+    ) {
         if bound.is_empty() {
             return;
         }
@@ -2342,17 +2363,10 @@ where
     }
 
     /// Queue the reading of their notes for each of `senders` in memory, and answer their keys,
-    /// the sessions to run; one out of memory was made due by the store.
+    /// the sessions to run; one out of memory was made due by the store. A stopping pool tells
+    /// none: the store keeps each note, which the session reads when it is next loaded.
     fn tell_notes(&self, senders: BTreeSet<String>) -> Vec<String> {
-        let table = hold(&self.table);
-        let mut keys = Vec::new();
-        for sender in senders {
-            if let Some(slot) = table.get(&sender) {
-                hold(&slot.inbox).tell(Input::Notes);
-                keys.push(sender);
-            }
-        }
-        keys
+        self.tell_sessions(senders, || Input::Notes)
     }
 
     /// End the outbox of the instance `client`, whose membership ended (docs/adr/0113, D4;
@@ -2516,14 +2530,7 @@ where
                 });
                 return Err(Refusal::unavailable(reason));
             }
-            Err(AcquireError::Failed(failure)) => {
-                let reason = failure.to_string();
-                self.error(PoolError::Store {
-                    key: Some(key.to_string()),
-                    failure,
-                });
-                return Err(Refusal::unavailable(reason));
-            }
+            Err(AcquireError::Failed(failure)) => return Err(self.store_failed(key, failure)),
         };
         lock(&self.deferred).remove(&slot.indexed);
         hold(&slot.lease).granted(lease.fence, now);
@@ -2549,14 +2556,7 @@ where
             }
         };
         let loaded = checkpoint::load(&*self.store, key).map_err(|error| match error {
-            LoadError::Store(failure) => {
-                let reason = failure.to_string();
-                self.error(PoolError::Store {
-                    key: Some(key.to_string()),
-                    failure,
-                });
-                Refusal::unavailable(reason)
-            }
+            LoadError::Store(failure) => self.store_failed(key, failure),
             unreadable @ LoadError::Unreadable { .. } => not_built(unreadable.to_string()),
         })?;
         let endpoint = self.endpoint_for(key)?;
@@ -2578,6 +2578,9 @@ where
             };
             self.metrics().count(Counter::Restores { checkpoint }, 1);
         }
+        // docs/adr/0113, D4 and D6, amended 2026-12-09: what the checkpoint binds is checked
+        // against the store before the session takes anything in.
+        let unbound = self.unbind_ended(key, &mut lock(&endpoint), now)?;
         let (version, sequence, earliest_due) = loaded.as_ref().map_or((0, 0, None), |loaded| {
             (
                 loaded.version,
@@ -2598,8 +2601,8 @@ where
             last_active_ms: now,
             // A machine just started ran its initial macrostep, which no
             // checkpoint holds yet; one told of notes is to be saved with them
-            // taken.
-            dirty: loaded.is_none() || notes_through > 0,
+            // taken; one that unbound an ended instance, without it.
+            dirty: loaded.is_none() || notes_through > 0 || unbound,
             unsaved: Vec::new(),
             provisional: loaded.is_none(),
             notes_through,
@@ -2655,15 +2658,49 @@ where
                 outboxes.committed(&appended, &envelopes, now, false);
                 Ok(())
             }
-            Err(failure) => {
-                let reason = failure.to_string();
-                self.error(PoolError::Store {
-                    key: Some(key.to_string()),
-                    failure,
-                });
-                Err(Refusal::unavailable(reason))
+            Err(failure) => Err(self.store_failed(key, failure)),
+        }
+    }
+
+    /// The refusal of a load of the session `key` the store failed, told to the host.
+    fn store_failed(&self, key: &str, failure: Failure) -> Refusal {
+        let reason = failure.to_string();
+        self.error(PoolError::Store {
+            key: Some(key.to_string()),
+            failure,
+        });
+        Refusal::unavailable(reason)
+    }
+
+    /// Unbind each instance the restored router of the session `key` binds whose member the store
+    /// no longer holds at `now` (docs/adr/0113, D4 and D6, amended 2026-12-09): one the store
+    /// holds no member of, or holds one whose end is at or before `now`, is unbound as
+    /// [`Input::EndMember`] unbinds it, and the session holds each other ([`Self::hold_bound`]).
+    /// True when one was unbound, which the session's next write keeps.
+    fn unbind_ended(
+        &self,
+        key: &str,
+        endpoint: &mut Endpoint<SessionTransport<T>, E>,
+        now: u64,
+    ) -> Result<bool, Refusal> {
+        let Some(members) = &self.members else {
+            return Ok(false);
+        };
+        let mut standing = Vec::new();
+        let mut unbound = false;
+        for instance in endpoint.take_bound() {
+            let held = members
+                .membership(&instance)
+                .map_err(|failure| self.store_failed(key, failure))?;
+            if held.member.is_some_and(|member| member.ends_ms() > now) {
+                standing.push(instance);
+            } else {
+                endpoint.remove_peer(&instance);
+                unbound = true;
             }
         }
+        self.hold_bound(key, endpoint, standing);
+        Ok(unbound)
     }
 
     /// Tell the machine of the session `key`, through `endpoint`, each note an expiry wrote for
@@ -7126,6 +7163,388 @@ mod tests {
         );
     }
 
+    /// Whether the last durable checkpoint of the session `key` binds `peer`.
+    fn binds(store: &MemoryStore, key: &str, peer: &str) -> bool {
+        checkpoint::load(store, key)
+            .expect("read")
+            .expect("saved")
+            .checkpoint
+            .endpoints
+            .iter()
+            .any(|section| section.router.peers.iter().any(|bound| bound.peer == peer))
+    }
+
+    /// r1, a session of a pool over `store`, binds the instance phone/a1, whose member joined at
+    /// the clock's moment, and is saved by the pool's stop: the process that served it serves
+    /// nothing more, and the next one keeps no session in memory.
+    fn bound_and_saved(store: &MemoryStore, clock: &Clock, probe: &Arc<Probe>) {
+        let (pool, _wire) = open_pool(store, clock, probe);
+        let a1 = joined(store, "phone/a1", "n1", clock);
+        pool.peer_ready("phone/a1");
+        let (key, taken) = pool.receive_member(
+            "phone/a1",
+            a1,
+            Standing {
+                incarnation: a1,
+                mark: 1,
+            },
+            from_instance("a1", "r1", 1),
+        );
+        pool.run(key.as_deref().expect("placed"));
+        assert_eq!(taken.fate(), Fate::Settled, "{:?}", pool.take_errors());
+        assert_eq!(
+            pool.stop(Instant::now() + Duration::from_secs(5)).saved,
+            ["r1"]
+        );
+        assert!(
+            binds(store, "r1", "phone/a1"),
+            "the saved session binds the instance"
+        );
+    }
+
+    /// The request of the instance phone/b2, which joins now, to join r1 in `pool`, run: settled
+    /// only when r1 binds no other instance, since the deployment allows one.
+    fn b2_joins_r1(pool: &Pool<Rooms, Wire, Clock>, store: &MemoryStore, clock: &Clock) -> Fate {
+        let b2 = joined(store, "phone/b2", "n1", clock);
+        let (_, taken) = pool.receive_member(
+            "phone/b2",
+            b2,
+            Standing {
+                incarnation: b2,
+                mark: 1,
+            },
+            from_instance("b2", "r1", 1),
+        );
+        pool.run("r1");
+        taken.fate()
+    }
+
+    /// docs/adr/0113, D4 and D6, amended 2026-12-09: the end of a membership the store made while
+    /// no session in memory bound its instance reaches the session that binds it when it is
+    /// loaded, which unbinds it there, so the next instance takes its place among the
+    /// deployment's `max_instances`. Red if `Pool::build` leaves what the restored router binds
+    /// as it is (`Pool::unbind_ended` not called): the next instance's request is then shed.
+    #[test]
+    fn an_end_made_while_its_session_was_out_of_memory_unbinds_the_instance_at_its_load() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        bound_and_saved(&store, &clock, &probe);
+        let (pool, _wire) = open_pool(&store, &clock, &probe);
+        clock.advance(PHONE.members.lease_ms + 1);
+        assert!(
+            pool.end_members().is_empty(),
+            "no session in memory binds the instance"
+        );
+        assert_eq!(
+            store.membership("phone/a1").expect("read").member,
+            None,
+            "the store ended the member"
+        );
+        assert!(
+            binds(&store, "r1", "phone/a1"),
+            "nothing told the saved session"
+        );
+        assert_eq!(
+            b2_joins_r1(&pool, &store, &clock),
+            Fate::Settled,
+            "{:?}",
+            pool.take_errors()
+        );
+        assert!(
+            !binds(&store, "r1", "phone/a1"),
+            "the load unbound the ended instance, and the write kept it"
+        );
+        assert_eq!(stored_members(&store, "r1"), 2);
+    }
+
+    /// docs/adr/0113, D4 and D6, amended 2026-12-09: a session saved by a stop while it bound an
+    /// instance whose lease then ran out unbinds it when it is loaded, though no pool removed the
+    /// member: a member whose end is past is no member, swept or not. Red if the load reads only
+    /// whether the store holds a member (`member.ends_ms() > now` dropped): the next instance's
+    /// request is then shed.
+    #[test]
+    fn a_member_that_ran_out_and_was_not_swept_is_unbound_at_its_sessions_load() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        bound_and_saved(&store, &clock, &probe);
+        clock.advance(PHONE.members.lease_ms + 1);
+        assert!(
+            store.membership("phone/a1").expect("read").member.is_some(),
+            "no pool removed the member"
+        );
+        let (pool, _wire) = open_pool(&store, &clock, &probe);
+        assert_eq!(
+            b2_joins_r1(&pool, &store, &clock),
+            Fate::Settled,
+            "{:?}",
+            pool.take_errors()
+        );
+        assert!(!binds(&store, "r1", "phone/a1"));
+    }
+
+    /// docs/adr/0113, D4 and D6, amended 2026-12-09: an instance whose member stands stays bound
+    /// when its session is loaded, and the session holds it, so that its readiness reaches the
+    /// session. Red if the load unbinds every instance it reads, or holds none of those it keeps
+    /// (`Pool::hold_bound` not called from `Pool::unbind_ended`): readiness then reaches no
+    /// session.
+    #[test]
+    fn a_member_that_stands_stays_bound_and_held_at_its_sessions_load() {
+        let (store, clock, probe) = (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+        bound_and_saved(&store, &clock, &probe);
+        let (pool, _wire) = open_pool(&store, &clock, &probe);
+        deliver(&pool, join("r1", 1));
+        assert!(pool.is_live("r1"));
+        assert!(
+            binds(&store, "r1", "phone/a1"),
+            "the instance whose member stands is bound"
+        );
+        assert_eq!(pool.peer_ready("phone/a1"), vec!["r1".to_string()]);
+    }
+
+    /// docs/adr/0113, D4 and D6, amended 2026-12-09: a load whose store cannot answer for the
+    /// members of the instances the checkpoint binds is refused, as every read of the store a load
+    /// makes is, and told to the host.
+    mod members_unread {
+        use super::*;
+        use sce_rust_session_store::{
+            Admission, Appended, Delegation, Ended, Joining, Membership, Note, Offered, Outbox,
+            PersonKey, Renewal, Revocation, Terms,
+        };
+
+        /// A store that answers every call as `inner` does but the reading of a membership,
+        /// which fails, as a medium that is down fails it.
+        struct MembersUnread {
+            inner: MemoryStore,
+        }
+
+        impl SessionStore for MembersUnread {
+            fn machine(&self) -> &str {
+                self.inner.machine()
+            }
+
+            fn get(&self, key: &str) -> Result<Option<Stored>, Failure> {
+                self.inner.get(key)
+            }
+
+            fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError> {
+                self.inner.write(key, write)
+            }
+
+            fn due_before(&self, ms: u64, limit: usize) -> Result<Vec<Due>, Failure> {
+                self.inner.due_before(ms, limit)
+            }
+
+            fn indexed(&self, key: &str) -> String {
+                self.inner.indexed(key)
+            }
+
+            fn key_of(&self, indexed: &str) -> Result<Option<String>, Failure> {
+                self.inner.key_of(indexed)
+            }
+
+            fn indexed_after(
+                &self,
+                after: Option<&str>,
+                limit: usize,
+            ) -> Result<Vec<String>, Failure> {
+                self.inner.indexed_after(after, limit)
+            }
+
+            fn acquire(
+                &self,
+                key: &str,
+                owner: &str,
+                ttl_ms: u64,
+                now_ms: u64,
+            ) -> Result<Lease, AcquireError> {
+                self.inner.acquire(key, owner, ttl_ms, now_ms)
+            }
+
+            fn renew(
+                &self,
+                key: &str,
+                fence: u64,
+                ttl_ms: u64,
+                now_ms: u64,
+            ) -> Result<Lease, LeaseError> {
+                self.inner.renew(key, fence, ttl_ms, now_ms)
+            }
+
+            fn release(&self, key: &str, fence: u64) -> Result<(), LeaseError> {
+                self.inner.release(key, fence)
+            }
+
+            fn append(
+                &self,
+                appends: &[Append<'_>],
+                now_ms: u64,
+            ) -> Result<Vec<Appended>, Failure> {
+                self.inner.append(appends, now_ms)
+            }
+
+            fn outbox(&self, client: &str) -> Result<Option<Outbox>, Failure> {
+                self.inner.outbox(client)
+            }
+
+            fn open_outbox(
+                &self,
+                client: &str,
+                incarnation: &str,
+                now_ms: u64,
+            ) -> Result<Outbox, Failure> {
+                self.inner.open_outbox(client, incarnation, now_ms)
+            }
+
+            fn acknowledge(
+                &self,
+                client: &str,
+                incarnation: &str,
+                through: u64,
+                now_ms: u64,
+            ) -> Result<u64, Failure> {
+                self.inner.acknowledge(client, incarnation, through, now_ms)
+            }
+
+            fn expire(
+                &self,
+                client: &str,
+                before_ms: u64,
+                limit: usize,
+            ) -> Result<Expiry, Failure> {
+                self.inner.expire(client, before_ms, limit)
+            }
+
+            fn notes(&self, key: &str) -> Result<Vec<Note>, Failure> {
+                self.inner.notes(key)
+            }
+
+            fn outbox_clients_after(
+                &self,
+                after: Option<&str>,
+                limit: usize,
+            ) -> Result<Vec<String>, Failure> {
+                self.inner.outbox_clients_after(after, limit)
+            }
+        }
+
+        impl MembershipStore for MembersUnread {
+            fn offer_as(
+                &self,
+                member: &str,
+                nonce: &str,
+                joining: Joining,
+                ttl_ms: u64,
+                now_ms: u64,
+            ) -> Result<Offered, Failure> {
+                self.inner.offer_as(member, nonce, joining, ttl_ms, now_ms)
+            }
+
+            fn admit_as(
+                &self,
+                member: &str,
+                incarnation: u64,
+                mark: u64,
+                delegation: Option<&Delegation>,
+                terms: Terms,
+                now_ms: u64,
+            ) -> Result<Admission, Failure> {
+                self.inner
+                    .admit_as(member, incarnation, mark, delegation, terms, now_ms)
+            }
+
+            fn membership(&self, _member: &str) -> Result<Membership, Failure> {
+                Err(Failure::new("the medium is down"))
+            }
+
+            fn end_expired(&self, before_ms: u64, limit: usize) -> Result<Vec<Ended>, Failure> {
+                self.inner.end_expired(before_ms, limit)
+            }
+
+            fn end_revoked(&self, revocation: Revocation<'_>) -> Result<Vec<Ended>, Failure> {
+                self.inner.end_revoked(revocation)
+            }
+
+            fn renew_delegation(
+                &self,
+                member: &str,
+                incarnation: u64,
+                person: PersonKey<'_>,
+                until_ms: u64,
+                now_ms: u64,
+            ) -> Result<Renewal, Failure> {
+                self.inner
+                    .renew_delegation(member, incarnation, person, until_ms, now_ms)
+            }
+
+            fn delegated_after(
+                &self,
+                after: Option<&str>,
+                limit: usize,
+            ) -> Result<Vec<String>, Failure> {
+                self.inner.delegated_after(after, limit)
+            }
+
+            fn reseal_delegation(
+                &self,
+                member: &str,
+                incarnation: u64,
+                held: &[u8],
+                sealed: &[u8],
+            ) -> Result<bool, Failure> {
+                self.inner
+                    .reseal_delegation(member, incarnation, held, sealed)
+            }
+
+            fn member_entry(&self, member: &str) -> String {
+                self.inner.member_entry(member)
+            }
+        }
+
+        /// Red if `Pool::unbind_ended` takes a failed read for a member that stands, or for one
+        /// that ended: the session is then loaded with its bindings unchecked.
+        #[test]
+        fn a_load_whose_bindings_cannot_be_checked_is_refused() {
+            let (inner, clock, probe) =
+                (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+            bound_and_saved(&inner, &clock, &probe);
+            let pool = Pool::with_members(
+                OPEN_ROOMS,
+                PoolConfig {
+                    owner: "p1".to_string(),
+                    lease_ttl_ms: LEASE_TTL_MS,
+                    renew_every_ms: 3_000,
+                },
+                Rooms {
+                    probe: Arc::clone(&probe),
+                },
+                Arc::new(MembersUnread {
+                    inner: inner.clone(),
+                }),
+                Wire::default(),
+                clock.clone(),
+            )
+            .unwrap_or_else(|error| panic!("a pooled machine: {error:?}"));
+            pool.peer_ready("client");
+            let key = pool
+                .receive("client", join("r1", 1))
+                .expect("placed in a session");
+            pool.run(&key);
+            assert!(
+                !pool.is_live("r1"),
+                "a session whose bindings were not checked was loaded"
+            );
+            let errors = pool.take_errors();
+            assert!(
+                errors.iter().any(
+                    |error| matches!(error, PoolError::Store { key: Some(key), .. } if key == "r1")
+                ),
+                "the failed read is told: {errors:?}"
+            );
+            assert!(
+                binds(&inner, "r1", "phone/a1"),
+                "nothing of the refused load is kept"
+            );
+        }
+    }
+
     /// docs/adr/0113, D4: a pool keeps the members of the open machines its machine is bound to,
     /// so one built without a store of members is refused. Red if `Pool::observed` builds it.
     #[test]
@@ -7446,17 +7865,6 @@ mod tests {
             Input::EndMember("phone/a1".to_string())
         }
 
-        /// Whether the last durable checkpoint of the session `key` binds `peer`.
-        fn binds(store: &MemoryStore, key: &str, peer: &str) -> bool {
-            checkpoint::load(store, key)
-                .expect("read")
-                .expect("saved")
-                .checkpoint
-                .endpoints
-                .iter()
-                .any(|section| section.router.peers.iter().any(|bound| bound.peer == peer))
-        }
-
         /// r1 binds the instance phone/a1, and a tell of the end of its membership to the
         /// sessions that bind it (`Pool::tell_holders`, the path of `Pool::end_members`) races a
         /// stop. Told before the stop, it is applied, by the teller's run or the stop's drain,
@@ -7506,6 +7914,72 @@ mod tests {
                     bound,
                     told.is_empty(),
                     "the tell answered {told:?}, and the saved session binds the instance: {bound}"
+                );
+            });
+        }
+
+        /// r1 binds the instance phone/a1, whose lease ran out, and `Pool::end_members` races a
+        /// stop. An end the store made before the stop is told r1, and applied by the ender's run
+        /// or the stop's drain before the stop saves r1; a stop that came first ends nothing, and
+        /// one that came between the store's end and the tell is told to no session, so r1 is
+        /// saved binding a1. Either way the process that loads r1 next unbinds a1, and the next
+        /// instance takes its place. Fails if `Pool::end_members` tells without the stop read
+        /// with the table held (the tell then waits in r1's inbox after the stop drained it), or
+        /// if a load keeps an ended instance bound (docs/adr/0113, D4 and D6, amended 2026-12-09).
+        #[test]
+        fn an_end_of_a_membership_racing_a_stop_is_applied_before_it_or_at_the_next_load() {
+            model(|| {
+                let (store, clock, probe) =
+                    (MemoryStore::new(), Clock::new(), Arc::new(Probe::default()));
+                let (pool, _wire) = open_pool(&store, &clock, &probe);
+                let a1 = joined(&store, "phone/a1", "n1", &clock);
+                pool.peer_ready("phone/a1");
+                let (key, _) = pool.receive_member(
+                    "phone/a1",
+                    a1,
+                    Standing {
+                        incarnation: a1,
+                        mark: 1,
+                    },
+                    from_instance("a1", "r1", 1),
+                );
+                pool.run(key.as_deref().expect("placed"));
+                assert!(binds(&store, "r1", "phone/a1"), "r1 binds the instance");
+                clock.advance(PHONE.members.lease_ms + 1);
+                let pool = loom::sync::Arc::new(pool);
+                let ender = {
+                    let pool = loom::sync::Arc::clone(&pool);
+                    thread::spawn(move || {
+                        let told = pool.end_members();
+                        for key in &told {
+                            pool.run(key);
+                        }
+                        told
+                    })
+                };
+                pool.stop(Instant::now() + Duration::from_secs(30));
+                assert!(
+                    pool.end_members().is_empty(),
+                    "an end was told after the stop returned"
+                );
+                let told = ender.join().expect("the ender");
+                assert_nothing_left(&pool, "r1");
+                assert_eq!(
+                    binds(&store, "r1", "phone/a1"),
+                    told.is_empty(),
+                    "the end was told {told:?}: the saved session binds the instance unless it was"
+                );
+                // The process that serves r1 next.
+                let (next, _wire) = open_pool(&store, &clock, &probe);
+                assert_eq!(
+                    b2_joins_r1(&next, &store, &clock),
+                    Fate::Settled,
+                    "{:?}",
+                    next.take_errors()
+                );
+                assert!(
+                    !binds(&store, "r1", "phone/a1"),
+                    "the next load left the ended instance bound"
                 );
             });
         }

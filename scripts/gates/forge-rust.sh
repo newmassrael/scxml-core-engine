@@ -92,7 +92,7 @@ sce_gate_tested -- cargo test --release -p sce-rust-runtime --target-dir target/
     || sce_gate_fail "Rust bounded inbox queue loom models"
 
 # The session pool's locks, stop flags and reader's mark under loom (docs/adr/0115,
-# D13; docs/adr/0116, D5): the models `loom_models` of
+# D13; docs/adr/0116, D5; docs/adr/0113, D4 and D6): the models `loom_models` of
 # `backends/rust/mesh/src/pool.rs`, which are among the crate's unit tests,
 # since the pool is no file of its own, and are run by name
 # under the same cfg and in the same target directory as the ring's above: the
@@ -105,8 +105,8 @@ sce_gate_tested --log "$pool_loom_log" -- cargo test --release -p sce-rust-mesh 
     --config 'build.rustflags=["--cfg","loom"]' \
     --lib pool::tests::loom_models \
     || sce_gate_fail "Rust session pool loom models"
-grep -q "test result: ok. 5 passed" "$pool_loom_log" \
-    || sce_gate_fail "Rust session pool loom models: the five models did not all run"
+grep -q "test result: ok. 6 passed" "$pool_loom_log" \
+    || sce_gate_fail "Rust session pool loom models: the six models did not all run"
 
 # The queue runtime under Miri and ThreadSanitizer (RFC §synth-5-P,
 # verification layer 5). Both need a nightly, and a floating `nightly` would

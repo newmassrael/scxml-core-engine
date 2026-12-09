@@ -9,7 +9,7 @@
 # The oracle is the loom models of `backends/rust/mesh/src/pool.rs` (module
 # `pool::tests::loom_models`), which run a stop against a post, against the
 # wake of a session that came due, against a tell to the sessions that bind an
-# instance, and against an entry of a followed journal handed to its session,
+# instance and the end of its membership, and against an entry of a followed journal handed to its session,
 # under every interleaving within three preemptions of the table, the slots'
 # `Arc` and locks, the journals' reader's lock and the stop's flags. The
 # property is also the model `SessionPool`'s `StoppedClean`, whose part
@@ -21,9 +21,10 @@
 #   after the stop drained and saved its sessions;
 #   a call of `Pool::due` reads the stop only before it reads the store, so a
 #   wake named there is admitted after the stop returned;
-#   a tell to the sessions that bind an instance reads the stop before it takes
-#   the table, so a tell that read the pool running reaches an inbox after the
-#   stop drained it, and the stop saves its session without it.
+#   a tell to the sessions that bind an instance, the end of its membership
+#   among them, reads the stop before it takes the table, so a tell that read
+#   the pool running reaches an inbox after the stop drained it, and the stop
+#   saves its session without it.
 #
 # The first two fail a model by the session they load after the stop returned,
 # the third by the session the stop saved without what it was told. The
@@ -70,12 +71,16 @@ PY
 
 mutation_case "a tell reads the stop before it holds the table" <<'PY'
 edit("backends/rust/mesh/src/pool.rs",
-     r'''    fn tell_holders(&self, peer: &str, input: impl Fn() -> Input) -> Vec<String> {
+     r'''        input: impl Fn() -> Input,
+    ) -> Vec<String> {
+        let table = hold(&self.table);
 ''',
-     r'''    fn tell_holders(&self, peer: &str, input: impl Fn() -> Input) -> Vec<String> {
+     r'''        input: impl Fn() -> Input,
+    ) -> Vec<String> {
         if self.stopping.load(Ordering::SeqCst) {
             return Vec::new();
         }
+        let table = hold(&self.table);
 ''')
 edit("backends/rust/mesh/src/pool.rs",
      r'''        let table = hold(&self.table);
@@ -85,7 +90,7 @@ edit("backends/rust/mesh/src/pool.rs",
         if self.stopping.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        let mut keys = Vec::new();''',
+        let mut told = Vec::new();''',
      r'''        let table = hold(&self.table);
-        let mut keys = Vec::new();''')
+        let mut told = Vec::new();''')
 PY
