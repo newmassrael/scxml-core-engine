@@ -415,6 +415,23 @@ pub fn promise_only(config_text: &str, promise: &str) -> String {
 /// The variable a module of [`possible_module`] carries its predicate in.
 const HOLDS: &str = "sce_holds";
 
+/// The operator of a module of [`carrying`] that is the state as its graph is
+/// labelled (TLC's `ALIAS`): the predicates the state carries, and nothing of
+/// the model. The graph is read for those values alone ([`labelled`]); a
+/// label of the whole state is every value of the model, which TLC writes
+/// again in the line's tooltip (`tlc::DotState`). TLC prints the states of a
+/// behaviour it reports by the alias as well, so a run of the graph that
+/// breaks an invariant of its configuration shows the predicates alone
+/// ([`unwritten`]); the run of the same configuration without the carrying
+/// module, which checks that invariant, shows the whole states.
+const ALIAS: &str = "PossibleAlias";
+
+/// `config_text` with the carrying module's [`ALIAS`] named, so the graph a
+/// run of it writes labels each state with the predicates it carries alone.
+pub(crate) fn with_alias(config_text: &str) -> String {
+    format!("{}\nALIAS {ALIAS}\n", config_text.trim_end())
+}
+
 /// The variable a module of [`carrying_module_each`] carries the predicate
 /// numbered `number`, from 1, in.
 fn holds_variable(number: usize) -> String {
@@ -459,7 +476,7 @@ pub fn carrying_module_each(
 
 /// The module named `name` that extends `module`, whose specification
 /// `(init, next, vars)` names, and carries each predicate of `carried` in the
-/// variable beside it.
+/// variable beside it; its [`ALIAS`] is the record of those variables.
 fn carrying(
     name: &str,
     module: &str,
@@ -479,11 +496,17 @@ fn carrying(
         .iter()
         .map(|(variable, predicate)| format!(" /\\ {variable}' = ({predicate})'"))
         .collect();
+    let fields = carried
+        .iter()
+        .map(|(variable, _)| format!("{variable} |-> {variable}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
         "---- MODULE {name} ----\nEXTENDS {module}\nVARIABLE {variables}\n\
          PossibleInit == {init}{at_start}\n\
          PossibleNext == {next}{after}\n\
-         PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<{vars}, {variables}>>\n====\n"
+         PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<{vars}, {variables}>>\n\
+         {ALIAS} == [{fields}]\n====\n"
     )
 }
 
@@ -1953,7 +1976,7 @@ fn decided_over(
             sources,
             module: carried,
             config_name: &format!("{carried}.cfg"),
-            config_text,
+            config_text: &with_alias(config_text),
             extra: &extra,
             resources,
             write_graph: true,
@@ -3683,6 +3706,7 @@ mod tests {
              PossibleInit == I /\\ sce_holds_1 = (P) /\\ sce_holds_2 = (Q)\n\
              PossibleNext == N /\\ sce_holds_1' = (P)' /\\ sce_holds_2' = (Q)'\n\
              PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<v, sce_holds_1, sce_holds_2>>\n\
+             PossibleAlias == [sce_holds_1 |-> sce_holds_1, sce_holds_2 |-> sce_holds_2]\n\
              ====\n"
         );
         assert_eq!(
@@ -3690,7 +3714,12 @@ mod tests {
             "---- MODULE MPossible ----\nEXTENDS M\nVARIABLE sce_holds\n\
              PossibleInit == Init /\\ sce_holds = (P)\n\
              PossibleNext == Next /\\ sce_holds' = (P)'\n\
-             PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<vars, sce_holds>>\n====\n"
+             PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<vars, sce_holds>>\n\
+             PossibleAlias == [sce_holds |-> sce_holds]\n====\n"
+        );
+        assert_eq!(
+            with_alias("SPECIFICATION PossibleSpec\nCONSTANTS\n    A = 1\n"),
+            "SPECIFICATION PossibleSpec\nCONSTANTS\n    A = 1\nALIAS PossibleAlias\n"
         );
         let variables = ["sce_holds_1".to_string(), "sce_holds_2".to_string()];
         let dot = "strict digraph {\n\
@@ -3719,6 +3748,55 @@ mod tests {
             &[Over::Every, Over::Every]
         )
         .is_err());
+    }
+
+    /// Turns red if a state's line is read past its label, where TLC writes
+    /// the whole state after it as the node's tooltip: a predicate the label
+    /// does not say is read from the tooltip, or a value of the tooltip is
+    /// taken for the label's. The labels are the carrying module's `ALIAS`
+    /// as TLC prints a record: one field as `sce_holds = v`, several as a
+    /// line `/\ sce_holds_n = v` each.
+    #[test]
+    fn a_state_is_read_by_its_label_and_never_by_the_whole_state_after_it() {
+        let one = "digraph DiskGraph {\nnode [shape=box,style=rounded]\n\
+                   1 [label=\"sce_holds = FALSE\",style = filled]\n\
+                   1 -> 2;\n\
+                   2 [label=\"sce_holds = TRUE\",tooltip=\"/\\\\ x = \\\"a\\\"\\n/\\\\ sce_holds = FALSE\"];\n\
+                   2 -> 1;\n{rank = same; 1;}\n{rank = same; 2;}\n}\n";
+        let (holds, steps) = graph_of(one).expect("a graph");
+        let expected: BTreeMap<String, bool> = [("1".to_string(), false), ("2".to_string(), true)]
+            .into_iter()
+            .collect();
+        assert_eq!(holds, expected);
+        assert!(always_possible(&holds, &steps));
+        assert!(graph_of("1 [label=\"x = 1\",tooltip=\"sce_holds = TRUE\"];").is_err());
+
+        let variables = ["sce_holds_1".to_string(), "sce_holds_2".to_string()];
+        let several = "digraph DiskGraph {\nnode [shape=box,style=rounded]\n\
+                       1 [label=\"/\\\\ sce_holds_1 = FALSE\\n/\\\\ sce_holds_2 = TRUE\",style = filled]\n\
+                       1 -> -2;\n\
+                       -2 [label=\"/\\\\ sce_holds_1 = TRUE\\n/\\\\ sce_holds_2 = TRUE\",\
+                       tooltip=\"/\\\\ x = 1\\n/\\\\ sce_holds_1 = FALSE\\n/\\\\ sce_holds_2 = FALSE\"];\n\
+                       -2 -> -2;\n}\n";
+        let read = labelled(
+            several.as_bytes(),
+            &variables,
+            &[Over::Possible, Over::Every],
+        )
+        .expect("a graph");
+        assert_eq!(
+            read,
+            Labelled {
+                states: 2,
+                held: vec![true, true]
+            }
+        );
+        let unsaid = "1 [label=\"/\\\\ sce_holds_1 = TRUE\",\
+                      tooltip=\"/\\\\ sce_holds_1 = TRUE\\n/\\\\ sce_holds_2 = TRUE\"];\n";
+        assert!(
+            labelled(unsaid.as_bytes(), &variables, &[Over::Every, Over::Every]).is_err(),
+            "a predicate the label does not say is not read from the tooltip"
+        );
     }
 
     /// A graph TLC writes of three states, each line as it writes one: the

@@ -839,9 +839,10 @@ fi
 # means, the one graph of the turnstile's states, which decides each check
 # as a run of TLC that makes it alone does, the deployment verdicts' run
 # without discarding stale frames, whose lines come back as the documents',
-# and the graph TLC writes into the pipe the judge reads, which decides each
-# check of a module as the file TLC wrote did. The fixture of event runs is
-# formal-traces' (its test is run there).
+# the graph TLC writes into the pipe the judge reads, which decides each
+# check of a module as the file TLC wrote did, and the graph labelled by the
+# carrying module's ALIAS, which decides each as the whole states did. The
+# fixture of event runs is formal-traces' (its test is run there).
 if [[ "$FIRST_PART" == 1 ]]; then
     source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
     sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
@@ -851,5 +852,6 @@ if [[ "$FIRST_PART" == 1 ]]; then
     sce_gate_ignored_tests -p sce-build --features cli --lib -- \
         formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
         formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines \
-        formal::tlc::tests::a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did
+        formal::tlc::tests::a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did \
+        formal::tlc::tests::the_graph_labelled_by_the_alias_decides_as_the_whole_states_did
 fi
