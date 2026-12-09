@@ -654,10 +654,11 @@ that machine is judged alone with, and `sessions`, where it is written, how many
 sessions of a machine the deployment runs as a keyed pool or an open machine the
 product holds as a family, a count above 0 (the amendment of 2026-12-09, S1); at most one `<sce:wire most>`, the most events a
 wire of the product holds at once, a count above 0; at most one `<sce:journal most>`,
-the most entries a journal a member follows holds, a count above 0 (D5); and no
-`<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, which each member's own
-exploration writes. A `<sce:member>`, a `<sce:wire>` or a `<sce:journal>` in an
-exploration of one machine is refused. The
+the most entries a journal a member follows holds, a count above 0 (D5); at most one
+`<sce:group most>`, the most changes a causal group of the product holds, a count
+above 0 (D6); and no `<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, which each
+member's own exploration writes. A `<sce:member>`, a `<sce:wire>`, a `<sce:journal>`
+or a `<sce:group>` in an exploration of one machine is refused. The
 judge holds the rest, each `formal/declaration`: that the two documents are of the
 same deployment, that the deployment declares each member, that a member's exploration
 is of that machine's document, that a member which sends another has a binding for it
@@ -687,7 +688,8 @@ document; and any number of `<sce:discharge assume of by from>`, the assumption
 `assume` of the machine `of` discharged by the guarantee `by` of the machine `from`,
 where `of` and `from` are two machines a contract names and one machine discharges an
 assumption once. An `exploration` of a deployment may write one `<sce:composed/>`
-where `<sce:wire most>` and `<sce:journal most>` would stand, and not beside either.
+where `<sce:wire most>`, `<sce:journal most>` and `<sce:group most>` would stand, and
+not beside any of them.
 A contract or a discharge in the properties of one machine, and a `<sce:composed/>` in
 an exploration of one, are refused by the parser. The judge then judges each member alone by its contract and
 composes the verdicts; it holds the rest: that a contract is of a member and of that
