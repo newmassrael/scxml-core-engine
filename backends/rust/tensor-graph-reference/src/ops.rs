@@ -90,14 +90,38 @@ fn output_is(
 }
 
 /// §tosa-2.14.1: CONST's check: the output is of the type and the shape of
-/// its `values`, of any admitted type.
+/// its `values`, of any admitted type of a tensor, which `shape_t` is not.
 pub fn check_constant(values: TensorType<'_>, output: TensorType<'_>) -> Result<(), Invalid> {
+    if values.dtype == DType::Shape {
+        return Err(signature(
+            Operator::Const,
+            "out_t is a data type of a tensor, not shape_t",
+        ));
+    }
     output_is(
         Operator::Const,
         output,
         values.dtype,
         values.shape,
         "output is of out_t and the shape of values",
+    )
+}
+
+/// §tosa-2.18.4: CONST_SHAPE's check: its `values` and its output are
+/// `shape_t`, a list (a tensor of rank 1), the output of the values' length.
+pub fn check_const_shape(values: TensorType<'_>, output: TensorType<'_>) -> Result<(), Invalid> {
+    if values.dtype != DType::Shape || values.shape.len() != 1 {
+        return Err(signature(
+            Operator::ConstShape,
+            "values and output are shape_t, a list of tensor_size_t",
+        ));
+    }
+    output_is(
+        Operator::ConstShape,
+        output,
+        DType::Shape,
+        values.shape,
+        "output is the shape_t of values",
     )
 }
 
@@ -108,8 +132,14 @@ pub fn constant(values: &Tensor) -> Tensor {
 }
 
 /// §tosa-2.14.2: IDENTITY's check: the output is of the type and the shape of
-/// `input1`, of any admitted type.
+/// `input1`, of any admitted type of a tensor, which `shape_t` is not.
 pub fn check_identity(input1: TensorType<'_>, output: TensorType<'_>) -> Result<(), Invalid> {
+    if input1.dtype == DType::Shape {
+        return Err(signature(
+            Operator::Identity,
+            "in_out_t is a data type of a tensor, not shape_t",
+        ));
+    }
     output_is(
         Operator::Identity,
         output,

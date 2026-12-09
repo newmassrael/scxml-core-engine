@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0177, step 7: SLICE, PAD, TILE and CONCAT of PRO-INT, held bit
+     for bit to the oracle of the numerical harness in every lane. Each
+     shape_t argument is the output of a CONST_SHAPE. SLICE takes a block of
+     the i8_t input and one of the i32_t input; PAD pads the i8_t input before
+     its first axis and after its last, the bool_t input on both sides, and
+     the i32_t input along two of its axes, each with a CONST of its type;
+     TILE repeats the i16_t input along both axes and the i8_t one along its
+     last; CONCAT joins three inputs along the last axis, two along the first
+     and two of bool_t. An input outside its domain is refused at the
+     function's entry. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="tensor_graph_shape"
+       sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[2, 3]">
+      <sce:requires least="-100" most="100"/>
+    </data>
+    <data id="p" sce:direction="in" sce:type="tensor" sce:dtype="bool_t" sce:shape="[3]"/>
+    <data id="w" sce:direction="in" sce:type="tensor" sce:dtype="i16_t" sce:shape="[2, 2]"/>
+    <data id="d" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 3, 2]"/>
+    <data id="sliced" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[2, 2]"/>
+    <data id="d_slice" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 3, 1]"/>
+    <data id="padded" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[3, 5]"/>
+    <data id="padded_p" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[6]"/>
+    <data id="padded_d" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 5, 3]"/>
+    <data id="tiled" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[4, 6]"/>
+    <data id="tiled_x" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[2, 6]"/>
+    <data id="joined" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[2, 8]"/>
+    <data id="stacked" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[4, 2]"/>
+    <data id="joined_p" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[6]"/>
+  </datamodel>
+  <sce:op operator="CONST_SHAPE" output="x_start" dtype="shape_t" shape="[2]">0 1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="x_size" dtype="shape_t" shape="[2]">2 2</sce:op>
+  <sce:op operator="CONST_SHAPE" output="d_start" dtype="shape_t" shape="[3]">1 0 1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="d_size" dtype="shape_t" shape="[3]">1 3 1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="x_padding" dtype="shape_t" shape="[4]">1 0 0 2</sce:op>
+  <sce:op operator="CONST_SHAPE" output="p_padding" dtype="shape_t" shape="[2]">2 1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="d_padding" dtype="shape_t" shape="[6]">0 0 1 1 0 1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="w_multiples" dtype="shape_t" shape="[2]">2 3</sce:op>
+  <sce:op operator="CONST_SHAPE" output="x_multiples" dtype="shape_t" shape="[2]">1 2</sce:op>
+  <sce:op operator="CONST" output="x_pad" dtype="i8_t" shape="[1]">-7</sce:op>
+  <sce:op operator="CONST" output="p_pad" dtype="bool_t" shape="[1]">1</sce:op>
+  <sce:op operator="CONST" output="d_pad" dtype="i32_t" shape="[1]">42</sce:op>
+  <sce:op operator="SLICE" output="sliced" dtype="i8_t" shape="[2, 2]" input1="x" start="x_start" size="x_size"/>
+  <sce:op operator="SLICE" output="d_slice" dtype="i32_t" shape="[1, 3, 1]" input1="d" start="d_start" size="d_size"/>
+  <sce:op operator="PAD" output="padded" dtype="i8_t" shape="[3, 5]" input1="x" padding="x_padding" pad_const="x_pad"/>
+  <sce:op operator="PAD" output="padded_p" dtype="bool_t" shape="[6]" input1="p" padding="p_padding" pad_const="p_pad"/>
+  <sce:op operator="PAD" output="padded_d" dtype="i32_t" shape="[2, 5, 3]" input1="d" padding="d_padding" pad_const="d_pad"/>
+  <sce:op operator="TILE" output="tiled" dtype="i16_t" shape="[4, 6]" input1="w" multiples="w_multiples"/>
+  <sce:op operator="TILE" output="tiled_x" dtype="i8_t" shape="[2, 6]" input1="x" multiples="x_multiples"/>
+  <sce:op operator="CONCAT" output="joined" dtype="i8_t" shape="[2, 8]" input1="[x, sliced, x]" axis="1"/>
+  <sce:op operator="CONCAT" output="stacked" dtype="i16_t" shape="[4, 2]" input1="[w, w]" axis="0"/>
+  <sce:op operator="CONCAT" output="joined_p" dtype="bool_t" shape="[6]" input1="[p, p]" axis="0"/>
+</scxml>

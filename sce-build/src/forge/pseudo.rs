@@ -3224,6 +3224,11 @@ fn tensor_op_line(op: &TensorOp) -> String {
                 }
                 TensorArgumentValue::Bool(value) => value.to_string(),
                 TensorArgumentValue::Integer(value) => value.to_string(),
+                TensorArgumentValue::Values(names) => {
+                    let names: Vec<String> =
+                        names.iter().map(|name| text(name).into_owned()).collect();
+                    format!("[{}]", names.join(", "))
+                }
                 TensorArgumentValue::Integers(values) => {
                     let values: Vec<String> = values.iter().map(i64::to_string).collect();
                     format!("[{}]", values.join(", "))

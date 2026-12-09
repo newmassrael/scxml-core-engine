@@ -11204,6 +11204,9 @@ pub struct TensorArgument {
 pub enum TensorArgumentValue {
     /// An input, the name of the value it reads.
     Value(String),
+    /// A list of inputs (`tensor_list_t`), the names of the values it reads,
+    /// in order.
+    Values(Vec<String>),
     /// A `bool_t` attribute.
     Bool(bool),
     /// An attribute of an integer type (`i32_t`, or the operator's

@@ -138,7 +138,12 @@ impl<'a> Elementwise<'a> {
             | Operator::Cast
             | Operator::Table
             | Operator::Reverse
-            | Operator::Transpose => return None,
+            | Operator::Transpose
+            | Operator::ConstShape
+            | Operator::Concat
+            | Operator::Pad
+            | Operator::Slice
+            | Operator::Tile => return None,
         })
     }
 

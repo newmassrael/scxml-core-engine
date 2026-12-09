@@ -8,7 +8,8 @@
 //! What the document alone decides is asked of it by its reader
 //! (`forge::parser`): the admitted profile, data types, operators and
 //! rounding modes, one definition per value, every value read after it is
-//! defined, every compile time constant the output of a CONST and each graph
+//! defined, every compile time constant the output of a CONST (a `shape_t`
+//! one of a CONST_SHAPE) and each graph
 //! output of its value's type and shape. What needs the document's directory
 //! is asked here ([`check`]): each constant built from its text or from the
 //! bytes of its file, held to the file's digest, and each operator held to its
@@ -32,10 +33,11 @@ use sce_tensor_graph_reference as reference;
 use sce_tensor_graph_reference::admission::{self, Admission, Role};
 use sce_tensor_graph_reference::bounds::{self, Bounds, Interval};
 use sce_tensor_graph_reference::{
-    check_argmax, check_cast, check_clamp, check_constant, check_elementwise, check_identity,
-    check_matmul, check_reduce, check_rescale, check_reshape, check_reverse, check_table,
-    check_transpose, tensor_size, DType, Elementwise, Invalid, Operator, Reduction, Rescale,
-    RoundingMode, Tensor, TensorType,
+    check_argmax, check_cast, check_clamp, check_concat, check_const_shape, check_constant,
+    check_elementwise, check_identity, check_matmul, check_pad, check_reduce, check_rescale,
+    check_reshape, check_reverse, check_slice, check_table, check_tile, check_transpose,
+    tensor_size, DType, Elementwise, Invalid, Operator, Reduction, Rescale, RoundingMode, Tensor,
+    TensorType,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -194,7 +196,9 @@ fn held_in(dtype: DType) -> Interval {
             least: i64::MIN,
             most: i64::MAX,
         },
-        DType::Bool | DType::I8 | DType::I16 | DType::I32 => Interval::of_type(dtype),
+        DType::Bool | DType::I8 | DType::I16 | DType::I32 | DType::Shape => {
+            Interval::of_type(dtype)
+        }
     }
 }
 
@@ -341,7 +345,12 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::ReduceMin
         | Operator::Cast
         | Operator::Reverse
-        | Operator::Transpose => false,
+        | Operator::Transpose
+        | Operator::ConstShape
+        | Operator::Concat
+        | Operator::Pad
+        | Operator::Slice
+        | Operator::Tile => false,
         Operator::Add
         | Operator::Clamp
         | Operator::Matmul
@@ -403,6 +412,34 @@ fn check_graph<'a>(
                 let checked = check_constant(tensor.tensor_type(), output);
                 constants.insert(op.output.as_str(), tensor);
                 checked
+            }
+            Operator::ConstShape => {
+                let tensor = constant_of(op, &element, base_dir).map_err(at)?;
+                let checked = check_const_shape(tensor.tensor_type(), output);
+                constants.insert(op.output.as_str(), tensor);
+                checked
+            }
+            Operator::Slice => check_slice(
+                input("input1"),
+                constant(op, &constants, "start"),
+                constant(op, &constants, "size"),
+                output,
+            ),
+            Operator::Pad => check_pad(
+                input("input1"),
+                constant(op, &constants, "padding"),
+                constant(op, &constants, "pad_const"),
+                output,
+            ),
+            Operator::Tile => check_tile(
+                input("input1"),
+                constant(op, &constants, "multiples"),
+                output,
+            ),
+            Operator::Concat => {
+                let inputs: Vec<TensorType<'_>> =
+                    values_named(op, "input1").map(|name| types[name]).collect();
+                check_concat(&inputs, axis(op), output)
             }
             Operator::Identity => check_identity(input("input1"), output),
             Operator::Reshape => check_reshape(input("input1"), output),
@@ -476,7 +513,32 @@ fn bounds_of(
 ) -> Result<Bounds, Invalid> {
     let input = |name: &str| &bounded[value_named(op, name)];
     match operator {
-        Operator::Const => Ok(Bounds::of_tensor(&constants[op.output.as_str()])),
+        Operator::Const | Operator::ConstShape => {
+            Ok(Bounds::of_tensor(&constants[op.output.as_str()]))
+        }
+        Operator::Slice => bounds::slice(
+            input("input1"),
+            constant(op, constants, "start"),
+            constant(op, constants, "size"),
+            &op.shape,
+        ),
+        Operator::Pad => bounds::pad(
+            input("input1"),
+            constant(op, constants, "padding"),
+            constant(op, constants, "pad_const"),
+            &op.shape,
+        ),
+        Operator::Tile => bounds::tile(
+            input("input1"),
+            constant(op, constants, "multiples"),
+            &op.shape,
+        ),
+        Operator::Concat => {
+            let inputs: Vec<&Bounds> = values_named(op, "input1")
+                .map(|name| &bounded[name])
+                .collect();
+            bounds::concat(&inputs, axis(op), &op.shape)
+        }
         Operator::Identity => Ok(bounds::identity(input("input1"))),
         Operator::Reshape => bounds::reshape(input("input1"), &op.shape),
         Operator::Clamp => bounds::clamp(
@@ -662,7 +724,23 @@ fn evaluate<'a>(
     for op in &model.ops[..=through] {
         let value = |name: &str| &values[value_named(op, name)];
         let computed = match operator_of(&op.operator) {
-            Operator::Const => constants[op.output.as_str()].clone(),
+            Operator::Const | Operator::ConstShape => constants[op.output.as_str()].clone(),
+            Operator::Slice => {
+                reference::slice(value("input1"), value("start"), value("size"), &op.shape)?
+            }
+            Operator::Pad => reference::pad(
+                value("input1"),
+                value("padding"),
+                value("pad_const"),
+                &op.shape,
+            )?,
+            Operator::Tile => reference::tile(value("input1"), value("multiples"), &op.shape)?,
+            Operator::Concat => {
+                let inputs: Vec<&Tensor> = values_named(op, "input1")
+                    .map(|name| &values[name])
+                    .collect();
+                reference::concat(&inputs, axis(op), &op.shape)?
+            }
             Operator::Identity => reference::identity(value("input1")),
             Operator::Reshape => reference::reshape(value("input1"), &op.shape)?,
             Operator::Clamp => reference::clamp(
@@ -757,6 +835,17 @@ fn value_named<'a>(op: &'a TensorOp, name: &str) -> &'a str {
     }
 }
 
+/// The values the list of inputs `name` of `op` reads, in order.
+fn values_named<'a>(op: &'a TensorOp, name: &str) -> impl Iterator<Item = &'a str> {
+    match op.argument(name) {
+        Some(TensorArgumentValue::Values(values)) => values.iter().map(String::as_str),
+        _ => unreachable!(
+            "the parser held {name} of {} to a list of values",
+            op.operator
+        ),
+    }
+}
+
 /// The names of the inputs of `operator`, its arguments of role
 /// [`Role::Input`], in the order its argument table states them.
 fn input_names(operator: Operator) -> impl Iterator<Item = &'static str> {
@@ -788,7 +877,8 @@ fn elementwise_of<'a>(
     })
 }
 
-/// The tensor of the CONST the compile time constant `name` of `op` reads.
+/// The tensor of the CONST, or of the CONST_SHAPE, the compile time constant
+/// `name` of `op` reads.
 fn constant<'a>(op: &TensorOp, constants: &'a BTreeMap<&str, Tensor>, name: &str) -> &'a Tensor {
     &constants[value_named(op, name)]
 }
@@ -809,8 +899,8 @@ fn rescale_arguments<'a>(op: &TensorOp, constants: &'a BTreeMap<&str, Tensor>) -
     }
 }
 
-/// The `axis` of ARGMAX, of a reduction or of REVERSE, which the parser held
-/// to an `i32_t`.
+/// The `axis` of ARGMAX, of a reduction, of REVERSE or of CONCAT, which the
+/// parser held to an `i32_t`.
 fn axis(op: &TensorOp) -> i32 {
     i32::try_from(integer(op, "axis")).expect("the parser held axis to an i32_t")
 }

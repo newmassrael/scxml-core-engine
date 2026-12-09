@@ -15,9 +15,11 @@ use core::fmt;
 /// The most dimensions a tensor has at the level "No level" (`MAX_RANK`).
 pub const MAX_RANK: usize = 32;
 
-/// A data type the admitted operators read or write: `bool_t`, and the
+/// A data type the admitted operators read or write: `bool_t`, the
 /// signless integers `i4_t` (EXT-INT4), `i8_t`, `i16_t`, `i32_t` and `i48_t`
-/// (EXT-INT16).
+/// (EXT-INT16), and `shape_t`, a list of `tensor_size_t`, a shape or the
+/// coordinates of an element (§tosa-1.12.1), held as a tensor of rank 1 whose
+/// elements are the list's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DType {
     Bool,
@@ -26,6 +28,7 @@ pub enum DType {
     I16,
     I32,
     I48,
+    Shape,
 }
 
 impl DType {
@@ -39,6 +42,7 @@ impl DType {
             DType::I16 => 16,
             DType::I32 => 32,
             DType::I48 => 48,
+            DType::Shape => 64,
         }
     }
 
@@ -52,6 +56,7 @@ impl DType {
             DType::I16 => -32768,
             DType::I32 => i32::MIN as i64,
             DType::I48 => -(1 << 47),
+            DType::Shape => i64::MIN,
         }
     }
 
@@ -64,13 +69,19 @@ impl DType {
             DType::I16 => 32767,
             DType::I32 => i32::MAX as i64,
             DType::I48 => (1 << 47) - 1,
+            DType::Shape => i64::MAX,
         }
     }
 
     /// The most value of the type read unsigned (`maximum_u`), all of its
-    /// bits set.
+    /// bits set. `tensor_size_t`, the element of a `shape_t`, is signed and
+    /// of 64 bits, whose every bit set no `i64` holds; no operator reads it
+    /// unsigned, and its most value read signed is given.
     pub const fn maximum_u(self) -> i64 {
-        (1i64 << self.width()) - 1
+        match self {
+            DType::Shape => i64::MAX,
+            _ => (1i64 << self.width()) - 1,
+        }
     }
 
     /// Whether `value` is a value of the type read signed.
@@ -87,6 +98,7 @@ impl DType {
             DType::I16 => "i16_t",
             DType::I32 => "i32_t",
             DType::I48 => "i48_t",
+            DType::Shape => "shape_t",
         }
     }
 
@@ -98,6 +110,7 @@ impl DType {
             DType::I16 => 2,
             DType::I32 => 4,
             DType::I48 => 6,
+            DType::Shape => 8,
         }
     }
 }
@@ -160,6 +173,11 @@ pub enum Operator {
     Table,
     Reverse,
     Transpose,
+    ConstShape,
+    Concat,
+    Pad,
+    Slice,
+    Tile,
 }
 
 impl Operator {
@@ -206,6 +224,11 @@ impl Operator {
             Operator::Table => "TABLE",
             Operator::Reverse => "REVERSE",
             Operator::Transpose => "TRANSPOSE",
+            Operator::ConstShape => "CONST_SHAPE",
+            Operator::Concat => "CONCAT",
+            Operator::Pad => "PAD",
+            Operator::Slice => "SLICE",
+            Operator::Tile => "TILE",
         }
     }
 }

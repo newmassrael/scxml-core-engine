@@ -56,6 +56,7 @@ const ELEMENTWISE: &str = "tensor_graph_elementwise";
 const REDUCE_CAST: &str = "tensor_graph_reduce_cast";
 const TABLE: &str = "tensor_graph_table";
 const LAYOUT: &str = "tensor_graph_layout";
+const SHAPE: &str = "tensor_graph_shape";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -390,6 +391,11 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
                     "TABLE",
                     "REVERSE",
                     "TRANSPOSE",
+                    "CONST_SHAPE",
+                    "CONCAT",
+                    "PAD",
+                    "SLICE",
+                    "TILE",
                 ]
             );
         }
@@ -1839,6 +1845,143 @@ fn every_lane_spells_a_reversal_and_a_transposition() {
     }
 }
 
+/// Every lane reads a block, a tiling and a concatenation at the offsets
+/// their `shape_t` constants give, the element before an input's first
+/// subtracted where a padding or an earlier input of a list comes before it,
+/// and pads or picks an input by the element's coordinate.
+#[test]
+fn every_lane_spells_a_slice_a_pad_a_tile_and_a_concatenation() {
+    let path = resource_dir().join(format!("{SHAPE}.scxml"));
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    for &language in Language::ALL {
+        let unit = sce_build::compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers the graph: {e}"))
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit");
+        let div = if language == Language::Python {
+            "//"
+        } else {
+            "/"
+        };
+        for line in [
+            // SLICE of [2, 3] from [0, 1]: the block's first element at 1.
+            format!("[sce_o {div} 2 * 3 + sce_o % 2 + 1]"),
+            // PAD of [2, 3] by one row before and two columns after.
+            format!("[sce_o {div} 5 * 3 + sce_o % 5 - 3]"),
+            "sce_o % 5 < 3".to_string(),
+            // TILE of [2, 2] twice and three times.
+            format!("[sce_o {div} 6 % 2 * 2 + sce_o % 2]"),
+            // CONCAT of [2, 3], [2, 2] and [2, 3] along 1: the second from 3.
+            format!("[sce_o {div} 8 * 2 + sce_o % 8 - 3]"),
+            "sce_o % 8 < 5".to_string(),
+        ] {
+            assert!(
+                unit.contains(&line),
+                "{language:?} spells {line:?}:\n{unit}"
+            );
+        }
+    }
+}
+
+/// A `shape_t` argument is the output of a CONST_SHAPE, written as its text;
+/// one read from another value is refused by name, and a graph input or
+/// output of `shape_t` by its rule. A list of inputs names values defined
+/// above it, written `[a, b]`.
+#[test]
+fn a_shape_is_a_constant_and_a_list_names_values_above_it() {
+    let sliced = |start: &str| {
+        graph_of(
+            "PRO-INT",
+            &[
+                port("x", "in", "i8_t", "[2, 3]"),
+                port("y", "out", "i8_t", "[2, 2]"),
+            ]
+            .join("\n"),
+            &format!(
+                r#"  <sce:op operator="CONST_SHAPE" output="at" dtype="shape_t" shape="[2]">0 1</sce:op>
+  <sce:op operator="CONST" output="c" dtype="i32_t" shape="[2]">0 1</sce:op>
+  <sce:op operator="CONST_SHAPE" output="extent" dtype="shape_t" shape="[2]">2 2</sce:op>
+  <sce:op operator="SLICE" output="y" dtype="i8_t" shape="[2, 2]" input1="x" start="{start}" size="extent"/>"#
+            ),
+        )
+    };
+    checked(&sliced("at")).expect("a SLICE of CONST_SHAPE start and size holds");
+    let error = refused(&sliced("c")).error;
+    assert_eq!(
+        code_of(&error),
+        DiagnosticCode::TensorGraphArgumentNotConstant
+    );
+    match validation(error) {
+        ValidationError::TensorGraphArgumentNotConstant {
+            argument,
+            value,
+            definer,
+            ..
+        } => {
+            assert_eq!(argument, "start");
+            assert_eq!(value, "c");
+            assert_eq!(definer, "CONST_SHAPE");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let shaped_port = graph_of(
+        "PRO-INT",
+        &[
+            port("x", "in", "shape_t", "[2]"),
+            port("y", "out", "i8_t", "[1, 4]"),
+        ]
+        .join("\n"),
+        "",
+    );
+    let (attr, rule) = rule_refused(&shaped_port);
+    assert_eq!(attr, "sce:dtype");
+    assert!(rule.contains("never of shape_t"), "{rule}");
+
+    let joined = |list: &str| {
+        graph_of(
+            "PRO-INT",
+            &[
+                port("x", "in", "i8_t", "[1, 4]"),
+                port("y", "out", "i8_t", "[2, 4]"),
+            ]
+            .join("\n"),
+            &format!(
+                r#"  <sce:op operator="CONCAT" output="y" dtype="i8_t" shape="[2, 4]" input1="{list}" axis="0"/>"#
+            ),
+        )
+    };
+    let read = parsed(&joined("[x, x]"));
+    assert_eq!(
+        model(&read).ops[0].argument("input1"),
+        Some(&TensorArgumentValue::Values(vec!["x".into(), "x".into()]))
+    );
+    checked(&joined("[x, x]")).expect("two [1, 4] joined along 0 are [2, 4]");
+    match validation(refused(&joined("[x, later]")).error) {
+        ValidationError::TensorGraphNotAcyclic { value, .. } => assert_eq!(value, "later"),
+        other => panic!("{other:?}"),
+    }
+    let (attr, rule) = rule_refused(&joined("x x"));
+    assert_eq!(attr, "input1");
+    assert!(rule.contains("a list of the names of values"), "{rule}");
+    match validation(
+        checked(&joined("[x]"))
+            .expect_err("one input of [1, 4] is no [2, 4]")
+            .error,
+    ) {
+        ValidationError::TensorGraphShapeMismatch { condition, .. } => {
+            assert_eq!(condition, "CONCAT: ERROR_IF: axis_sum != shape[axis]");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// The oracle of the numerical harness (`tensor_graphs` of
 /// tests/forge/conformance/numerical_reference.json), which every lane that
 /// lowers a tensor graph is held to bit for bit, is the reference evaluator's
@@ -1860,6 +2003,7 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
         (REDUCE_CAST, 5, 2),
         (TABLE, 5, 2),
         (LAYOUT, 5, 2),
+        (SHAPE, 5, 2),
     ];
     let mut graphs: Vec<&str> = oracle["tensor_graphs"]
         .as_object()
