@@ -23742,10 +23742,11 @@ fn c11_record_crossed(
                     direction,
                     str::to_string,
                 )
-                .map(|value| format!(".{field} = {value}"))
+                .map(|value| (field, value))
         })
-        .collect::<Option<Vec<String>>>()?;
-    Some(format!("({ty}){{ {} }}", fields.join(", ")))
+        .collect::<Option<Vec<(String, String)>>>()?;
+    // docs/adr/0175, D11: kept as a whole, so a place takes it where it stands.
+    Some(target.record_value(ty, &fields))
 }
 
 /// The value `value` a key or a value of a map's statement is lowered to, as
@@ -24411,6 +24412,31 @@ pub(crate) enum CWhole {
         data: String,
         len: String,
     },
+    /// `(cond ? then : otherwise)`: one of two whole values, as `cond` holds.
+    Choice {
+        ty: String,
+        cond: String,
+        then: String,
+        otherwise: String,
+    },
+    /// `<stem>_case_<case>(record)`: a value of a machine's union in the case
+    /// whose member of `as` is `member`, which `start` (the case's
+    /// constructor, `<stem>_case_<case>`) zeroes and tags where the value
+    /// stands, and then the record of a case that holds one in that member.
+    Case {
+        ty: String,
+        start: String,
+        member: String,
+        record: Option<String>,
+    },
+    /// `<function>(from)`: a value of the machine made from `from`, a place
+    /// of a value as a unit declares it, by a function of the machine that
+    /// writes it where it stands (`<function>(&made, &from)`).
+    Made {
+        ty: String,
+        function: String,
+        from: String,
+    },
 }
 
 /// docs/adr/0175, D11: the whole values a C11 machine's code spelled, by their
@@ -24421,7 +24447,7 @@ pub(crate) type CWholes = std::sync::Arc<std::sync::Mutex<BTreeMap<String, CWhol
 /// `text`, the spelling of the whole value `whole`, kept by `wholes` where a
 /// machine's code is spelled.
 pub(crate) fn c11_spelled(wholes: Option<&CWholes>, text: String, whole: CWhole) -> String {
-    if let Some(wholes) = wholes {
+    if let Some(wholes) = wholes.filter(|_| whole.puts()) {
         wholes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -24430,7 +24456,126 @@ pub(crate) fn c11_spelled(wholes: Option<&CWholes>, text: String, whole: CWhole)
     text
 }
 
+/// The whole value `value` spells, where `wholes` kept it.
+pub(crate) fn c11_whole_of(wholes: Option<&CWholes>, value: &str) -> Option<CWhole> {
+    wholes?
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(value.trim())
+        .cloned()
+}
+
+/// The statements that write `value` into the place `dest` where it stands
+/// (docs/adr/0175, D11): a whole value `wholes` kept ([`CWhole`]) part by
+/// part, its bytes first zeroed as the expression of it zeroes them, and any
+/// other value by assignment. A part is read after the parts before it are
+/// written, so `dest` is a place no part reads ([`CTarget::write_whole`]).
+pub(crate) fn c11_put(wholes: Option<&CWholes>, dest: &str, value: &str) -> String {
+    use crate::forge::composed_lowering::C11_UNION_CASES;
+    let put = |dest: &str, value: &str| c11_put(wholes, dest, value);
+    let zeroed = format!("memset(&({dest}), 0, sizeof({dest}));");
+    match c11_whole_of(wholes, value) {
+        // A part spelled as an initializer of a member, which no assignment
+        // takes: a map's zero storage ([`StaticTarget::map_empty`]) is its
+        // bytes zeroed. No other initializer is kept as a part
+        // ([`CWhole::puts`]).
+        None if c11_zero_initializer(value) => zeroed,
+        None => format!("{dest} = {value};"),
+        Some(CWhole::Zero { .. }) => zeroed,
+        Some(CWhole::Record { fields, .. }) => {
+            let mut statements = zeroed;
+            for (field, part) in &fields {
+                statements.push(' ');
+                statements.push_str(&put(&format!("({dest}).{field}"), part));
+            }
+            statements
+        }
+        // As an initializer fills the array: the literal's bytes, its
+        // terminator among them, up to the array's size.
+        Some(CWhole::TextLiteral { literal, .. }) => format!(
+            "{zeroed} memcpy(({dest}).{C_BUFFER_TEXT}, {literal}, sizeof({literal}) < \
+             sizeof(({dest}).{C_BUFFER_TEXT}) ? sizeof({literal}) : sizeof(({dest}).{C_BUFFER_TEXT}));"
+        ),
+        // As `<T>_of` fills the buffer: the text up to the bound, the rest
+        // zero.
+        Some(CWhole::Text { capacity, text, .. }) => format!(
+            "{{ const char *const sce_text_ = {text}; size_t sce_at_ = 0u; \
+             for (; sce_at_ < {capacity}u && sce_text_[sce_at_] != '\\0'; ++sce_at_) {{ \
+             ({dest}).{C_BUFFER_TEXT}[sce_at_] = sce_text_[sce_at_]; }} \
+             memset(&({dest}).{C_BUFFER_TEXT}[sce_at_], 0, sizeof(({dest}).{C_BUFFER_TEXT}) - sce_at_); }}"
+        ),
+        // As `<T>_of` fills the buffer: the bytes up to the bound, the rest
+        // zero, and their count.
+        Some(CWhole::Bytes { capacity, view, .. }) => format!(
+            "{{ const sce_forge_bytes_view_t sce_bytes_ = {view}; \
+             const size_t sce_held_ = sce_bytes_.len < {capacity}u ? sce_bytes_.len : {capacity}u; \
+             for (size_t sce_at_ = 0u; sce_at_ < sce_held_; ++sce_at_) {{ \
+             ({dest}).data[sce_at_] = sce_bytes_.data[sce_at_]; }} \
+             memset(&({dest}).data[sce_held_], 0, sizeof(({dest}).data) - sce_held_); \
+             ({dest}).len = sce_held_; }}"
+        ),
+        Some(CWhole::Present { value: present, .. }) => format!(
+            "{zeroed} {} ({dest}).present = true;",
+            put(&format!("({dest}).value"), &present)
+        ),
+        // As `<list>_of` fills the list: the elements up to the bound, the
+        // rest zero, and their count. The count is read before the list is
+        // zeroed.
+        Some(CWhole::List { data, len, .. }) => {
+            let bound = format!("(sizeof(({dest}).data) / sizeof(({dest}).data[0]))");
+            format!(
+                "{{ const size_t sce_len_ = {len}; {zeroed} \
+                 for (size_t sce_at_ = 0u; sce_at_ < sce_len_ && sce_at_ < {bound}; ++sce_at_) {{ \
+                 ({dest}).data[sce_at_] = ({data})[sce_at_]; }} \
+                 ({dest}).len = sce_len_ < {bound} ? sce_len_ : {bound}; }}"
+            )
+        }
+        // The condition is read once, before either value is written.
+        Some(CWhole::Choice {
+            cond,
+            then,
+            otherwise,
+            ..
+        }) => format!(
+            "if ({cond}) {{ {} }} else {{ {} }}",
+            put(dest, &then),
+            put(dest, &otherwise)
+        ),
+        // The case's constructor zeroes the value and writes its tag, and the
+        // record is then written into its member where it stands.
+        Some(CWhole::Case {
+            start,
+            member,
+            record,
+            ..
+        }) => {
+            let started = format!("{start}(&({dest}));");
+            match record {
+                Some(record) => format!(
+                    "{started} {}",
+                    put(&format!("({dest}).{C11_UNION_CASES}.{member}"), &record)
+                ),
+                None => started,
+            }
+        }
+        Some(CWhole::Made { function, from, .. }) => format!("{function}(&({dest}), &{from});"),
+    }
+}
+
 impl CWhole {
+    /// Whether a place takes each part of the value as [`c11_put`] writes it
+    /// ([`c11_puts_part`]): a value one part of which no place takes is not
+    /// kept, and stays the one expression it was spelled as. A case of a union
+    /// and a value a function of the machine makes are always kept: neither is
+    /// an expression, and a place takes each only where it stands.
+    fn puts(&self) -> bool {
+        match self {
+            Self::Record { fields, .. } => fields.iter().all(|(_, part)| c11_puts_part(part)),
+            Self::Present { value, .. } => c11_puts_part(value),
+            _ => true,
+        }
+    }
+
     /// The C type of the value.
     fn ty(&self) -> &str {
         match self {
@@ -24440,7 +24585,10 @@ impl CWhole {
             | Self::Text { ty, .. }
             | Self::Bytes { ty, .. }
             | Self::Present { ty, .. }
-            | Self::List { ty, .. } => ty,
+            | Self::List { ty, .. }
+            | Self::Choice { ty, .. }
+            | Self::Case { ty, .. }
+            | Self::Made { ty, .. } => ty,
         }
     }
 }
@@ -24463,14 +24611,35 @@ fn c11_place_root(place: &str) -> &str {
 }
 
 /// Whether the C11 text `text` is an initializer of braces that zeroes what it
-/// initializes (`{ 0 }`, `{ { 0 }, 0 }`): only zeros between its braces.
+/// initializes (`{ 0 }`, `{ { 0 }, 0 }`, `{ .len = 0u }`): between its braces
+/// only zeros, each perhaps after the designator of a member.
 fn c11_zero_initializer(text: &str) -> bool {
     let text = text.trim();
+    let tokens: Vec<&str> = text
+        .split(|c: char| matches!(c, '{' | '}' | ',' | '=') || c.is_whitespace())
+        .filter(|token| !token.is_empty())
+        .collect();
+    let zero = |token: &str| token.trim_end_matches(|c| c == 'u' || c == 'U') == "0";
+    let designator = |token: &str| {
+        token.strip_prefix('.').is_some_and(|member| {
+            member.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && member
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    };
     text.starts_with('{')
-        && text.contains('0')
-        && text
-            .chars()
-            .all(|c| matches!(c, '{' | '}' | ',' | '0') || c.is_whitespace())
+        && tokens.iter().any(|token| zero(token))
+        && tokens.iter().all(|token| zero(token) || designator(token))
+}
+
+/// Whether a place takes the C11 text `text`, a part of a whole value, as
+/// [`CTarget::put`] writes one: by assignment, or as the zero it is. An
+/// initializer of braces of any other value is no expression an assignment
+/// takes, and the type of the member it initializes is not known where the
+/// part is spelled.
+fn c11_puts_part(text: &str) -> bool {
+    !text.trim_start().starts_with('{') || c11_zero_initializer(text)
 }
 
 /// Whether the C11 text `text` reads the variable `root`
@@ -24670,80 +24839,13 @@ impl CTarget {
 
     /// The whole value `value` spells, where this target spelled it.
     fn whole_of(&self, value: &str) -> Option<CWhole> {
-        self.wholes
-            .as_ref()?
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(value.trim())
-            .cloned()
+        c11_whole_of(self.wholes.as_ref(), value)
     }
 
     /// The statements that write `value` into the place `dest` where it stands
-    /// (docs/adr/0175, D11): a whole value this target spelled ([`CWhole`]) part
-    /// by part, its bytes first zeroed as the expression of it zeroes them, and
-    /// any other value by assignment. A part is read after the parts before it
-    /// are written, so `dest` is a place no part reads ([`Self::write_whole`]).
+    /// ([`c11_put`]), as this target kept it.
     fn put(&self, dest: &str, value: &str) -> String {
-        let zeroed = format!("memset(&({dest}), 0, sizeof({dest}));");
-        match self.whole_of(value) {
-            // A part spelled as an initializer of a member, which no
-            // assignment takes: a map's zero storage ([`Self::map_empty`]) is
-            // its bytes zeroed, and any other one a value of the member's type.
-            None if c11_zero_initializer(value) => zeroed,
-            None if value.trim_start().starts_with('{') => {
-                format!("{dest} = (__typeof__({dest})){value};")
-            }
-            None => format!("{dest} = {value};"),
-            Some(CWhole::Zero { .. }) => zeroed,
-            Some(CWhole::Record { fields, .. }) => {
-                let mut statements = zeroed;
-                for (field, part) in &fields {
-                    statements.push(' ');
-                    statements.push_str(&self.put(&format!("({dest}).{field}"), part));
-                }
-                statements
-            }
-            // As an initializer fills the array: the literal's bytes, its
-            // terminator among them, up to the array's size.
-            Some(CWhole::TextLiteral { literal, .. }) => format!(
-                "{zeroed} memcpy(({dest}).{C_BUFFER_TEXT}, {literal}, sizeof({literal}) < \
-                 sizeof(({dest}).{C_BUFFER_TEXT}) ? sizeof({literal}) : sizeof(({dest}).{C_BUFFER_TEXT}));"
-            ),
-            // As `<T>_of` fills the buffer: the text up to the bound, the rest
-            // zero.
-            Some(CWhole::Text { capacity, text, .. }) => format!(
-                "{{ const char *const sce_text_ = {text}; size_t sce_at_ = 0u; \
-                 for (; sce_at_ < {capacity}u && sce_text_[sce_at_] != '\\0'; ++sce_at_) {{ \
-                 ({dest}).{C_BUFFER_TEXT}[sce_at_] = sce_text_[sce_at_]; }} \
-                 memset(&({dest}).{C_BUFFER_TEXT}[sce_at_], 0, sizeof(({dest}).{C_BUFFER_TEXT}) - sce_at_); }}"
-            ),
-            // As `<T>_of` fills the buffer: the bytes up to the bound, the rest
-            // zero, and their count.
-            Some(CWhole::Bytes { capacity, view, .. }) => format!(
-                "{{ const sce_forge_bytes_view_t sce_bytes_ = {view}; \
-                 const size_t sce_held_ = sce_bytes_.len < {capacity}u ? sce_bytes_.len : {capacity}u; \
-                 for (size_t sce_at_ = 0u; sce_at_ < sce_held_; ++sce_at_) {{ \
-                 ({dest}).data[sce_at_] = sce_bytes_.data[sce_at_]; }} \
-                 memset(&({dest}).data[sce_held_], 0, sizeof(({dest}).data) - sce_held_); \
-                 ({dest}).len = sce_held_; }}"
-            ),
-            Some(CWhole::Present { value: present, .. }) => format!(
-                "{zeroed} {} ({dest}).present = true;",
-                self.put(&format!("({dest}).value"), &present)
-            ),
-            // As `<list>_of` fills the list: the elements up to the bound, the
-            // rest zero, and their count. The count is read before the list is
-            // zeroed.
-            Some(CWhole::List { data, len, .. }) => {
-                let bound = format!("(sizeof(({dest}).data) / sizeof(({dest}).data[0]))");
-                format!(
-                    "{{ const size_t sce_len_ = {len}; {zeroed} \
-                     for (size_t sce_at_ = 0u; sce_at_ < sce_len_ && sce_at_ < {bound}; ++sce_at_) {{ \
-                     ({dest}).data[sce_at_] = ({data})[sce_at_]; }} \
-                     ({dest}).len = sce_len_ < {bound} ? sce_len_ : {bound}; }}"
-                )
-            }
-        }
+        c11_put(self.wholes.as_ref(), dest, value)
     }
 
     /// Whether a part of `whole` reads the variable `root` ([`c11_place_root`]).
@@ -24759,6 +24861,14 @@ impl CTarget {
             CWhole::Bytes { view, .. } => part(view),
             CWhole::Present { value, .. } => part(value),
             CWhole::List { data, len, .. } => part(data) || part(len),
+            CWhole::Choice {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => part(cond) || part(then) || part(otherwise),
+            CWhole::Case { record, .. } => record.as_deref().is_some_and(part),
+            CWhole::Made { from, .. } => part(from),
         }
     }
 
@@ -25224,7 +25334,7 @@ impl StaticTarget for CTarget {
                         self,
                         union,
                         Crossing::ToAlgorithm,
-                        C11_CROSSED_CASE,
+                        &format!("(*{C11_CROSSED_CASE})"),
                         &|alias, from| {
                             record_of(alias, algorithm_record(alias)?, from, Crossing::ToAlgorithm)
                         },
@@ -25234,13 +25344,17 @@ impl StaticTarget for CTarget {
                     let map = format!("{name}_union_in{index}");
                     helpers.push(c11_call_union_crossing(
                         &map,
-                        &machine,
-                        &unit,
-                        &union.document,
+                        (&machine, &unit),
+                        union,
                         &cases,
-                    ));
+                        &|alias| Some(machine_record(alias)),
+                        &|dest, value| self.put(dest, value),
+                    )?);
                     declarations.push(format!("{machine} {p}"));
-                    arguments.push(format!("{map}({p})"));
+                    prelude.push_str(&format!(
+                        "    {unit} {p}_crossed;\n    {map}(&{p}_crossed, &{p});\n"
+                    ));
+                    arguments.push(format!("{p}_crossed"));
                 }
                 AdapterParam::Scalar(SceType::Enum(reference)) => {
                     declarations.push(format!(
@@ -25490,7 +25604,7 @@ impl StaticTarget for CTarget {
                     self,
                     union,
                     Crossing::FromAlgorithm,
-                    C11_CROSSED_CASE,
+                    &format!("(*{C11_CROSSED_CASE})"),
                     &|alias, held| {
                         record_of(alias, machine_record(alias), held, Crossing::FromAlgorithm)
                     },
@@ -25499,11 +25613,12 @@ impl StaticTarget for CTarget {
                 let map = format!("{name}_union_out");
                 helpers.push(c11_call_union_crossing(
                     &map,
-                    &unit,
-                    &machine,
-                    &union.document,
+                    (&unit, &machine),
+                    union,
                     &cases,
-                ));
+                    &algorithm_record,
+                    &|dest, value| self.put(dest, value),
+                )?);
                 Some(map)
             }
             _ => None,
@@ -25515,7 +25630,21 @@ impl StaticTarget for CTarget {
                 StaticSlot::Scalar(SceType::Enum(reference)) => {
                     spec.enum_crossing(self, &reference.alias, from, Crossing::FromAlgorithm)?
                 }
-                StaticSlot::Union(_) => format!("{}({from})", union_out.as_deref()?),
+                // Written where the place the adapter answers stands
+                // ([`c11_call_union_crossing`]), never handed back by value.
+                StaticSlot::Union(_) => {
+                    let Shape::Value(ty) = &shape else {
+                        return None;
+                    };
+                    self.spelled(
+                        format!("{}({from})", union_out.as_deref()?),
+                        CWhole::Made {
+                            ty: ty.clone(),
+                            function: union_out.clone()?,
+                            from: format!("({from})"),
+                        },
+                    )
+                }
                 StaticSlot::Scalar(_) | StaticSlot::Optional(_) => from.to_string(),
                 // The optional value of the algorithm's record is the optional value
                 // of the machine's, its record copied field by field where it is
@@ -25553,6 +25682,10 @@ impl StaticTarget for CTarget {
             _ => String::new(),
         };
         let scalar_or_record_value = |from: &str| converted(from);
+        // A union the adapter answers is written where the place it answers
+        // stands, as the crossing writes it, never handed back by value
+        // (docs/adr/0175, D11).
+        let returns_union = matches!(value.ret.as_ref(), Some(StaticSlot::Union(_)));
         // The algorithm's own result struct.
         let call_result = format!("{}_result_t", spec.call);
         // A list the algorithm returns is written into the destination `r` the machine
@@ -25577,9 +25710,19 @@ impl StaticTarget for CTarget {
             (true, Shape::Value(ty)) => format!(
                 "typedef struct {{\n    {ty} value;\n    bool ok;\n    sce_forge_algorithm_error_t why;\n}} {result_type};\n\n\
                  static inline {ty} {name}_take(sce_forge_algorithm_failure_t *failure, {result_type} result) {{\n    if (!result.ok) {{\n        sce_forge_algorithm_fail(failure, result.why);\n        return ({ty}){{0}};\n    }}\n    return result.value;\n}}\n\n\
-                 static inline {result_type} {name}({}) {{\n{prelude}    {call_result} r = {call};\n    if (!r.ok) {{\n        return ({result_type}){{ .ok = false, .why = r.why }};\n    }}\n    return ({result_type}){{ .value = {}, .ok = true }};\n}}",
+                 static inline {result_type} {name}({}) {{\n{prelude}    {call_result} r = {call};\n    if (!r.ok) {{\n        return ({result_type}){{ .ok = false, .why = r.why }};\n    }}\n    {}\n}}",
                 declarations.join(", "),
-                scalar_or_record_value("r.value")?,
+                if returns_union {
+                    format!(
+                        "{result_type} sce_result = {{ .ok = true }};\n    {}\n    return sce_result;",
+                        self.put("sce_result.value", &scalar_or_record_value("r.value")?)
+                    )
+                } else {
+                    format!(
+                        "return ({result_type}){{ .value = {}, .ok = true }};",
+                        scalar_or_record_value("r.value")?
+                    )
+                },
             ),
             // The call writes the storage and answers whether it did, as the algorithm
             // does; the statement holds the list to the variable's bound and then has
@@ -25630,10 +25773,17 @@ impl StaticTarget for CTarget {
                     }
                     _ => ty.clone(),
                 };
+                let answered = if returns_union {
+                    format!(
+                        "{ty} sce_made;\n    {}\n    return sce_made;",
+                        self.put("sce_made", &scalar_or_record_value("r")?)
+                    )
+                } else {
+                    format!("return {};", scalar_or_record_value("r")?)
+                };
                 format!(
-                    "static inline {ty} {name}({}) {{\n{prelude}    {returned} r = {call};\n    return {};\n}}",
+                    "static inline {ty} {name}({}) {{\n{prelude}    {returned} r = {call};\n    {answered}\n}}",
                     declarations.join(", "),
-                    scalar_or_record_value("r")?
                 )
             }
             (false, Shape::List(..) | Shape::Map(..)) => return None,
@@ -28049,12 +28199,21 @@ impl StaticTarget for CTarget {
         present: &str,
         map: &dyn Fn(&str) -> String,
     ) -> Option<String> {
-        let name = c11_optional_elem(present)?;
         let held = format!("({value})");
         let read = crate::forge::expr::c_present_read(&held, c11_present_kind(present));
-        Some(format!(
-            "({held}.present ? sce_optional_{name}_some({}) : sce_optional_{name}_none())",
-            map(&read)
+        let then = self.optional_some(present, &map(&read))?;
+        let otherwise = self.optional_none(present)?;
+        let cond = format!("{held}.present");
+        // docs/adr/0175, D11: a place takes the one of the two values the flag
+        // chooses where it stands ([`Self::put`]).
+        Some(self.spelled(
+            format!("({cond} ? {then} : {otherwise})"),
+            CWhole::Choice {
+                ty: c11_optional_type(present)?,
+                cond,
+                then,
+                otherwise,
+            },
         ))
     }
     // `null` where the value is absent, and the wire value of its present value
@@ -28219,10 +28378,13 @@ impl StaticTarget for CTarget {
                 },
                 Some(ReceivedMessage::Composed(members)),
             ) => {
+                // Each member written where it stands (docs/adr/0175, D11): a
+                // value a function of the machine makes from the unit's is
+                // made there, never handed back by value.
                 let accessor = Self::payload_slot(&template.event);
                 let copies: String = members
                     .iter()
-                    .map(|(id, value)| format!(" {accessor}.{id} = {value};"))
+                    .map(|(id, value)| format!(" {}", self.put(&format!("{accessor}.{id}"), value)))
                     .collect();
                 Self::received_record(
                     port,
@@ -28647,44 +28809,56 @@ fn c11_adapter_storage_type(machine: &str, adapter: &str) -> String {
     format!("{machine}_{adapter}_storage_t")
 }
 
-/// The record of the case a C11 adapter's arm is handed while it maps a union
-/// across a call ([`c11_call_union_crossing`]), which each case's record is copied
-/// from.
+/// The pointer to the record of the case a C11 adapter's arm is handed while it
+/// maps a union across a call ([`c11_call_union_crossing`]), which each case's
+/// record is copied from.
 const C11_CROSSED_CASE: &str = "sce_case";
 
 /// The C11 function `name` that maps a value of the union `from_ty` across a
 /// call into a value of `to_ty` (docs/adr/0092, section 6.1 item 7), the
 /// machine's own struct and the one the union's unit declares, by
-/// [`crate::forge::composed_lowering::c11_union_crossing`]: one arm per case,
-/// which binds the case's record of the leaving value to [`C11_CROSSED_CASE`]
-/// where the case holds one and answers the case the value arrives as, its
-/// record copied as a record argument is.
+/// [`crate::forge::composed_lowering::c11_union_crossing`]: one arm per case of
+/// `union`, which binds a pointer to the case's record of the leaving value,
+/// of the type `record_ty` names for the case's record, to
+/// [`C11_CROSSED_CASE`] where the case holds one, and writes the case the value
+/// arrives as where the place stands by `put`, its record copied as a record
+/// argument is. `None` where a case's record has no type.
 fn c11_call_union_crossing(
     name: &str,
-    from_ty: &str,
-    to_ty: &str,
-    document: &str,
+    (from_ty, to_ty): (&str, &str),
+    union: &crate::forge::type_ctx::UnionSlot,
     cases: &[CrossedCase],
-) -> String {
-    use crate::forge::composed_lowering::{Held, UnitUnionArm};
-    let arms: Vec<UnitUnionArm> = cases
+    record_ty: &dyn Fn(&str) -> Option<String>,
+    put: &dyn Fn(&str, &str) -> String,
+) -> Option<String> {
+    use crate::forge::composed_lowering::UnitUnionArm;
+    let arms = cases
         .iter()
-        .map(|case| UnitUnionArm {
-            variant: case.variant.clone(),
-            holds_record: case.holds_record,
-            value: case.to.clone(),
+        .zip(&union.cases)
+        .map(|(case, slot)| {
+            Some(UnitUnionArm {
+                variant: case.variant.clone(),
+                holds_record: case.holds_record,
+                value: case.to.clone(),
+                record_ty: match slot.record.as_deref() {
+                    Some(alias) => Some(record_ty(alias)?),
+                    None => None,
+                },
+            })
         })
-        .collect();
+        .collect::<Option<Vec<_>>>()?;
     crate::forge::composed_lowering::c11_union_crossing(
         name,
         from_ty,
         to_ty,
         &format!(
-            "docs/adr/0092, section 6.1 item 7: a value of `{document}` mapped across the call \
-             case by case."
+            "docs/adr/0092, section 6.1 item 7: a value of `{}` mapped across the call \
+             case by case, where it stands.",
+            union.document
         ),
-        &Held::place(C11_CROSSED_CASE),
+        C11_CROSSED_CASE,
         &arms,
+        put,
     )
 }
 
@@ -38390,8 +38564,10 @@ mod tests {
         ] {
             assert!(taken.contains(&part), "`{part}` in {taken}");
         }
-        // A part spelled as an initializer: a map's zero storage is its bytes
-        // zeroed, and any other one a value of the member's type.
+        // A part spelled as an initializer of zeros, a map's zero storage, is
+        // its bytes zeroed; a record a part of which initializes a member to
+        // any other value stays its compound literal, with no type named for
+        // the part (no `__typeof__`, a GNU extension).
         let keyed = c.record_value(
             "m_record_keyed_t",
             &[
@@ -38403,7 +38579,35 @@ mod tests {
             c.assign("sm->policy.v_keyed", &keyed),
             "{ memset(&(sm->policy.v_keyed), 0, sizeof(sm->policy.v_keyed)); \
              memset(&((sm->policy.v_keyed).faces), 0, sizeof((sm->policy.v_keyed).faces)); \
-             (sm->policy.v_keyed).rows = (__typeof__((sm->policy.v_keyed).rows)){ .len = 0u }; }"
+             memset(&((sm->policy.v_keyed).rows), 0, sizeof((sm->policy.v_keyed).rows)); }"
+        );
+        let raw = c.record_value(
+            "m_record_raw_t",
+            &[("pair".to_string(), "{ 1, 2 }".to_string())],
+        );
+        assert_eq!(
+            c.assign("sm->policy.v_raw", &raw),
+            "sm->policy.v_raw = (m_record_raw_t){ .pair = { 1, 2 } };"
+        );
+        assert!(!c
+            .assign("sm->policy.v_keyed", &keyed)
+            .contains("__typeof__"));
+        // A choice between two whole values: the place takes the one the flag
+        // chooses, the flag read before either is written.
+        let mapped = c
+            .optional_map("p.due", "int64_t", &|v| format!("{v} + 1"))
+            .expect("an optional number");
+        assert_eq!(
+            mapped,
+            "((p.due).present ? sce_optional_int64_some((p.due).value + 1) : \
+             sce_optional_int64_none())"
+        );
+        assert_eq!(
+            c.assign("sm->policy.v_due", &mapped),
+            "{ if ((p.due).present) { \
+             memset(&(sm->policy.v_due), 0, sizeof(sm->policy.v_due)); \
+             (sm->policy.v_due).value = (p.due).value + 1; (sm->policy.v_due).present = true; } \
+             else { memset(&(sm->policy.v_due), 0, sizeof(sm->policy.v_due)); } }"
         );
         // The empty list is its bytes zeroed.
         let empty = c.bounded_list(&SceType::Uint8, Some(4)).empty;

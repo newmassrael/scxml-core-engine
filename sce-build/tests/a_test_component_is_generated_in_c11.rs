@@ -1183,9 +1183,12 @@ fn a_composed_message_its_content_reads_is_bound_in_the_machines_types_on_c11() 
 #[test]
 fn a_message_of_every_part_its_content_reads_is_made_by_functions_on_c11() {
     let code = text_at(&profile_dir().join("received/parts_reader.scxml"));
+    // docs/adr/0175, D11: each made where the member stands, the unit's value
+    // handed by a pointer, none handed back by value.
     let member = |id: &str, made: &str| {
         format!(
-            " sm->pending_payload.as.received_parts.{id} = {made}(((*sce_test_received_).{id}));"
+            " {made}(&(sm->pending_payload.as.received_parts.{id}), \
+             &((*sce_test_received_).{id}));"
         )
     };
     for needle in [
@@ -1210,11 +1213,14 @@ fn a_message_of_every_part_its_content_reads_is_made_by_functions_on_c11() {
             "lines",
             "parts_reader_record_line_list_2_from_sce_list_2_record_OrderLinePayload",
         ),
-        " sm->pending_payload.as.received_parts.customer = (parts_reader_record_customer_t){ \
-         .full_name = (((*sce_test_received_).customer).full_name), \
-         .vip = (((*sce_test_received_).customer).vip) };"
+        " memset(&(sm->pending_payload.as.received_parts.customer), 0, \
+         sizeof(sm->pending_payload.as.received_parts.customer)); \
+         (sm->pending_payload.as.received_parts.customer).full_name = \
+         (((*sce_test_received_).customer).full_name); \
+         (sm->pending_payload.as.received_parts.customer).vip = \
+         (((*sce_test_received_).customer).vip);"
             .to_string(),
-        "        made.data[i] = sce_optional_uint16_from_sce_opt_uint16((*sce_copied));\n"
+        "        sce_optional_uint16_from_sce_opt_uint16(&(made->data[i]), &(*sce_copied));\n"
             .to_string(),
     ] {
         assert!(code.contains(&needle), "`{needle}` in:\n{code}");
@@ -1326,15 +1332,16 @@ fn a_message_holding_a_union_its_content_reads_is_made_by_functions_on_c11() {
     let defined = at(
         &code,
         &format!(
-            "static inline payment_reader_union_order_payment_t {crossing}(order_payment_t value) \
-             {{\n    const char *const variant = order_payment_variant(&value);\n"
+            "static inline void {crossing}(payment_reader_union_order_payment_t *made, \
+             const order_payment_t *value) {{\n    \
+             const char *const variant = order_payment_variant(value);\n"
         ),
     );
     let called = at(
         &code,
         &format!(
-            " sm->pending_payload.as.order_placed.payment = \
-             {crossing}(((*sce_test_received_).payment));"
+            " {crossing}(&(sm->pending_payload.as.order_placed.payment), \
+             &((*sce_test_received_).payment));"
         ),
     );
     assert!(defined < called, "{code}");
@@ -1344,30 +1351,43 @@ fn a_message_holding_a_union_its_content_reads_is_made_by_functions_on_c11() {
     );
     for arm in [
         "    if (sce_text_compare(variant, \"card\") == 0) {\n        \
-         const __typeof__(value.as.card) *const sce_copied = &value.as.card;\n        \
-         return payment_reader_union_order_payment_case_card((payment_reader_record_card_t){ \
-         .last4 = ((*sce_copied).last4), .amount = ((*sce_copied).amount) });\n    }\n",
+         const CardPaymentPayload_t *const sce_copied = &value->as.card;\n        \
+         payment_reader_union_order_payment_case_card(&((*made))); \
+         memset(&(((*made)).as.card), 0, sizeof(((*made)).as.card)); \
+         (((*made)).as.card).last4 = ((*sce_copied).last4); \
+         (((*made)).as.card).amount = ((*sce_copied).amount);\n        return;\n    }\n",
         "    if (sce_text_compare(variant, \"cash\") == 0) {\n        \
-         return payment_reader_union_order_payment_case_cash();\n    }\n",
+         payment_reader_union_order_payment_case_cash(&((*made)));\n        return;\n    }\n",
         "    if (sce_text_compare(variant, \"voucher\") == 0) {\n        \
-         const __typeof__(value.as.voucher) *const sce_copied = &value.as.voucher;\n        \
-         return payment_reader_union_order_payment_case_voucher(\
-         (payment_reader_record_voucher_t){ .voucher_code = sce_static_bytes_4_of(\
-         (sce_forge_bytes_view_t){ ((*sce_copied).voucher_code).data, \
-         ((*sce_copied).voucher_code).len }) });\n    }\n",
+         const VoucherPaymentPayload_t *const sce_copied = &value->as.voucher;\n        \
+         payment_reader_union_order_payment_case_voucher(&((*made))); \
+         memset(&(((*made)).as.voucher), 0, sizeof(((*made)).as.voucher)); \
+         { const sce_forge_bytes_view_t sce_bytes_ = (sce_forge_bytes_view_t){ \
+         ((*sce_copied).voucher_code).data, ((*sce_copied).voucher_code).len }; ",
     ] {
         assert!(code.contains(arm), "`{arm}` in:\n{code}");
     }
     for made in [
-        " sm->pending_payload.as.order_placed.lines = \
-         payment_reader_record_line_list_4_from_sce_list_4_record_OrderLinePayload(\
-         ((*sce_test_received_).lines));",
-        "made.data[i] = (payment_reader_record_line_t){ .sku = ((*sce_copied).sku), \
-         .quantity = ((*sce_copied).quantity), .color = ((*sce_copied).color) };",
-        " sm->pending_payload.as.order_placed.customer = (payment_reader_record_customer_t){ \
-         .full_name = (((*sce_test_received_).customer).full_name), \
-         .vip = (((*sce_test_received_).customer).vip) };",
+        " payment_reader_record_line_list_4_from_sce_list_4_record_OrderLinePayload(\
+         &(sm->pending_payload.as.order_placed.lines), &((*sce_test_received_).lines));",
+        "const OrderLinePayload_t *const sce_copied = &value->items[i];",
+        "memset(&(made->data[i]), 0, sizeof(made->data[i])); \
+         (made->data[i]).sku = ((*sce_copied).sku); \
+         (made->data[i]).quantity = ((*sce_copied).quantity); \
+         (made->data[i]).color = ((*sce_copied).color);",
+        " memset(&(sm->pending_payload.as.order_placed.customer), 0, \
+         sizeof(sm->pending_payload.as.order_placed.customer)); \
+         (sm->pending_payload.as.order_placed.customer).full_name = \
+         (((*sce_test_received_).customer).full_name); \
+         (sm->pending_payload.as.order_placed.customer).vip = \
+         (((*sce_test_received_).customer).vip);",
     ] {
         assert!(code.contains(made), "`{made}` in:\n{code}");
     }
+    // docs/adr/0175, D11: no union, list or record of the message is handed
+    // back by value, and no binding is typed by `__typeof__`.
+    assert!(
+        !code.contains("return made;") && !code.contains("const __typeof__(value."),
+        "{code}"
+    );
 }

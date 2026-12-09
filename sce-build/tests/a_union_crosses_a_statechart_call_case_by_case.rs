@@ -237,9 +237,12 @@ fn swift_maps_the_machines_union_into_the_units_and_back() {
 /// Pinned by `CTarget::state_adapter`, `AdapterSpec::union_crossing` and
 /// `c11_union_crossing` (`sce-build/src/forge/static_lowering.rs`): a function
 /// beside the adapter maps the machine's struct into the unit's by the declared
-/// name of the case each answers, the record bound to `sce_case` and copied as
-/// a record argument is, and another maps what the algorithm returns back; a
-/// value in no case ends the process.
+/// name of the case each answers, a pointer to the record bound to `sce_case`
+/// and copied as a record argument is, and another maps what the algorithm
+/// returns back; a value in no case ends the process. Each writes the union
+/// where its place stands, handed a pointer to the leaving value, and the
+/// machine's case is started by its constructor and its record written into
+/// it field by field (docs/adr/0175, D11).
 #[test]
 fn c11_maps_the_machines_union_into_the_units_and_back() {
     let code = machine(Language::C11, &|name| {
@@ -251,26 +254,37 @@ fn c11_maps_the_machines_union_into_the_units_and_back() {
         &code,
         &[
             // The union handed over.
-            &format!("static inline {unit} call_Extent__v_union_in0({machine_union} value) {{\n"),
+            &format!(
+                "static inline void call_Extent__v_union_in0({unit} *made, \
+                 const {machine_union} *value) {{\n"
+            ),
             "    const char *const variant = \
-             statechart_shape_crossing_union_union_shape_minimal_variant(&value);\n    if (variant \
+             statechart_shape_crossing_union_union_shape_minimal_variant(value);\n    if (variant \
              == NULL) {\n        SCE_UNREACHED();\n    }\n",
-            "    if (sce_text_compare(variant, \"dot\") == 0) {\n        return \
-             union_shape_minimal_case_dot();\n    }\n",
-            "    if (sce_text_compare(variant, \"circle\") == 0) {\n        const __typeof__(value.as.circle) \
-             sce_case = value.as.circle;\n        return \
-             union_shape_minimal_case_circle((ShapeRadiusMinimalPayload_t){ .radius = \
-             sce_case.radius });\n    }\n",
-            "call_Extent__v_union_in0(p0)",
+            "    if (sce_text_compare(variant, \"dot\") == 0) {\n        \
+             (*made) = union_shape_minimal_case_dot();\n        return;\n    }\n",
+            "    if (sce_text_compare(variant, \"circle\") == 0) {\n        \
+             const statechart_shape_crossing_record_radius_t *const sce_case = \
+             &value->as.circle;\n        \
+             (*made) = union_shape_minimal_case_circle((ShapeRadiusMinimalPayload_t){ .radius = \
+             (*sce_case).radius });\n        return;\n    }\n",
+            "    union_shape_minimal_t p0_crossed;\n    call_Extent__v_union_in0(&p0_crossed, &p0);\n",
             // The union taken back.
             &format!(
-                "static inline {machine_union} call_Grown__v_union_out({unit} value) {{\n"
+                "static inline void call_Grown__v_union_out({machine_union} *made, \
+                 const {unit} *value) {{\n"
             ),
-            "return statechart_shape_crossing_union_union_shape_minimal_case_circle(\
-             (statechart_shape_crossing_record_radius_t){ .radius = sce_case.radius });",
-            "return call_Grown__v_union_out(r);",
+            "        const ShapeRadiusMinimalPayload_t *const sce_case = &value->as.circle;\n        \
+             statechart_shape_crossing_union_union_shape_minimal_case_circle(&((*made))); \
+             memset(&(((*made)).as.circle), 0, sizeof(((*made)).as.circle)); \
+             (((*made)).as.circle).radius = (*sce_case).radius;\n        return;\n",
+            &format!(
+                "    {machine_union} sce_made;\n    call_Grown__v_union_out(&(sce_made), &(r));\n    \
+                 return sce_made;\n"
+            ),
         ],
     );
+    assert!(!code.contains("__typeof__(value.as."), "{code}");
 }
 
 /// The module path a Go machine imports the generated packages under.
