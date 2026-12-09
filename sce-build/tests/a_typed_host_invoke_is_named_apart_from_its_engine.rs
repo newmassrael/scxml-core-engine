@@ -17,6 +17,12 @@
 //! while the id came first in a record's name, `complete_x`'s request and
 //! `x_request_t`'s completion, and `probe`, which the shape of each name is
 //! read off.
+//!
+//! Step 8c holds the names built from an invoke's `type` (the invoker a host
+//! implements, its registration, and on C11 its table and adapter) apart from
+//! the names of every other kind in the namespace they are written to. The
+//! types are read off the same way: every registration an engine or a machine
+//! has gives the type a registration once spelled it as.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -24,8 +30,9 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 use sce_build::filters::to_pascal_case;
 use sce_build::forge::host_invoker_interface::{
-    c11_record_stem, render_c11, render_cpp, render_kotlin, render_rust, COMPLETION_HALF,
-    COMPLETION_HALF_CAMEL, POSTED_COMPLETION_HALF,
+    c11_invoker_stem, c11_record_stem, render_c11, render_cpp, render_kotlin, render_rust,
+    type_identifier, COMPLETION_HALF, COMPLETION_HALF_CAMEL, POSTED_COMPLETION_HALF,
+    REGISTRATION_HALF,
 };
 use sce_build::generator::Language;
 use sce_build::model::{Invoke, SCXMLModel};
@@ -39,6 +46,17 @@ const MACHINE_PASCAL: &str = "TypedNames";
 
 /// The id each name's shape is read off: a word no fixed name holds.
 const PROBE: &str = "probe";
+
+/// The type each name built from an invoke's `type` is read off, as [`PROBE`]
+/// is for an id: a word no fixed name and no id of these documents holds.
+const TYPE_PROBE: &str = "sample";
+
+/// The type of every invoke the tests of step 8b type.
+const HOST_TYPE: &str = "x-app-host";
+
+/// A typed invoke of a test document: its type, its id, and whether it names
+/// a request and whether a result.
+type TypedInvoke = (String, String, bool, bool);
 
 const REQUEST_SCHEMA: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -186,13 +204,23 @@ fn invokes_read_off_the_engines(
     ids
 }
 
-/// The document that types every invoke of `ids`, written beside its two
+/// The document that types every invoke of `ids`, each of [`HOST_TYPE`]
+/// ([`model_with`]).
+fn model_of(case: &str, ids: &BTreeMap<String, (bool, bool)>) -> SCXMLModel {
+    let invokes: Vec<TypedInvoke> = ids
+        .iter()
+        .map(|(id, (request, result))| (HOST_TYPE.to_string(), id.clone(), *request, *result))
+        .collect();
+    model_with(case, &invokes)
+}
+
+/// The document that types every invoke of `typed`, written beside its two
 /// schemas in a directory of its own for `case` and read as the generator reads
 /// it, each invoke served by the host.
-fn model_of(case: &str, ids: &BTreeMap<String, (bool, bool)>) -> SCXMLModel {
-    let invokes: String = ids
+fn model_with(case: &str, typed: &[TypedInvoke]) -> SCXMLModel {
+    let invokes: String = typed
         .iter()
-        .map(|(id, (request, result))| {
+        .map(|(invoke_type, id, request, result)| {
             let request_attr = if *request {
                 r#" sce:request="AskRequest""#
             } else {
@@ -209,7 +237,7 @@ fn model_of(case: &str, ids: &BTreeMap<String, (bool, bool)>) -> SCXMLModel {
                 ""
             };
             format!(
-                "    <invoke type=\"x-app-host\" id=\"{id}\"{request_attr}{result_attr}>{param}</invoke>\n"
+                "    <invoke type=\"{invoke_type}\" id=\"{id}\"{request_attr}{result_attr}>{param}</invoke>\n"
             )
         })
         .collect();
@@ -522,4 +550,250 @@ fn a_c11_machine_holds_every_name_of_its_typed_interface_once() {
         "the probe's request, result, writer and completion: {shapes:?}"
     );
     holds_apart("c11", &shapes, fixed, false);
+}
+
+/// The typed invokes the tests of step 8c write, each with a type of its own.
+/// The types are read off the engines and the machines, as the ids are: every
+/// function or member named as a registration once was
+/// (`register_<type>_invoker`, `register<Type>Invoker`) gives its type, and
+/// every name C11 builds behind `register_` from another kind of name
+/// (`register_link_sender_<link>`) gives a type that goes on as that name
+/// does. Beside them stand `complete-invoke-q`, whose adapter was the
+/// completion of the invoke `q_invoker_adapter`; three spellings of one type
+/// that a fold made one; and [`TYPE_PROBE`], typed with both records under
+/// the id [`PROBE`].
+fn types_read_off_the_engines(rust_functions: &BTreeSet<String>) -> Vec<TypedInvoke> {
+    let c11 = reserved(Language::C11);
+    let mut types: BTreeSet<String> = BTreeSet::new();
+    for name in rust_functions.iter().chain(&c11.names) {
+        let rest = name
+            .strip_prefix("register_")
+            .and_then(|rest| rest.strip_suffix("_invoker"));
+        if let Some(rest) = rest {
+            types.insert(rest.replace('_', "-"));
+        }
+    }
+    for language in [Language::Cpp, Language::Kotlin] {
+        for name in &machine_members(language).names {
+            let rest = name
+                .strip_prefix("register")
+                .and_then(|rest| rest.strip_suffix("Invoker"))
+                .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
+            if let Some(rest) = rest {
+                types.insert(snake_of(rest).replace('_', "-"));
+            }
+        }
+    }
+    for prefix in &c11.prefixes {
+        if let Some(rest) = prefix.strip_prefix("register_") {
+            types.insert(format!("{rest}x").replace('_', "-"));
+        }
+    }
+    types.retain(|invoke_type| is_lower_snake(&invoke_type.replace('-', "_")));
+    // Without these the engines were not read: the Rust engine and a C11
+    // machine register a Mesh request's invoker through
+    // `register_mesh_rpc_invoker`, and a C11 machine a link's sender through
+    // `<machine>_register_link_sender_<link>`.
+    for read in ["mesh-rpc", "link-sender-x"] {
+        assert!(types.contains(read), "`{read}` is read: {types:?}");
+    }
+    let mut typed: Vec<TypedInvoke> = types
+        .into_iter()
+        .enumerate()
+        .map(|(n, invoke_type)| (invoke_type, format!("t{n}"), false, true))
+        .collect();
+    typed.push((
+        "complete-invoke-q".to_string(),
+        "q_invoker_adapter".to_string(),
+        false,
+        true,
+    ));
+    for (n, folded) in ["camera-v1", "camera_v1", "camera.v1"]
+        .into_iter()
+        .enumerate()
+    {
+        typed.push((folded.to_string(), format!("c{n}"), false, true));
+    }
+    typed.push((TYPE_PROBE.to_string(), PROBE.to_string(), true, true));
+    typed
+}
+
+/// docs/adr/0213, step 8c: C11 writes the names built from an invoke's type
+/// (the invoker table, its tag, its adapter and its registration) in the one
+/// namespace that holds the names built from an invoke's id, those built from
+/// a link's name and those every machine fixes. Written with the type first
+/// (`<machine>_<type>_invoker_t`, `<machine>_register_<type>_invoker`), the
+/// adapter of `complete-invoke-q` was the completion of the invoke
+/// `q_invoker_adapter`, the registration of `link-sender-x` was the
+/// registration of a link's sender, the registration of `mesh-rpc` was the
+/// machine's own, and the three spellings of `camera-v1` were one table. Turns
+/// red where two names of the interface are one, where a name built from a
+/// type is one every C11 machine has, and where a shape the names of a type
+/// are built in meets a shape of an id's, a fixed name or a name built from
+/// another kind.
+#[test]
+fn a_c11_machine_holds_the_names_built_from_an_invokes_type_apart() {
+    let typed = types_read_off_the_engines(&rust_runtime_functions());
+    let model = model_with("c11_types", &typed);
+    let Ok(interface) = render_c11(&model, MACHINE, "TYPED_NAMES_DATA_LEN") else {
+        panic!("the C11 interface is written");
+    };
+    let declared = found(r"(?m)^\} ([A-Za-z_][A-Za-z0-9_]*);", &interface.decls)
+        .into_iter()
+        .chain(found(
+            r"(?m)^typedef struct ([A-Za-z_][A-Za-z0-9_]*) \{",
+            &interface.decls,
+        ))
+        .chain(found(
+            r"(?m)^(?:static )?(?:bool|void) ([A-Za-z_][A-Za-z0-9_]*)\(",
+            &interface.defs,
+        ));
+    let mut every: BTreeMap<String, usize> = BTreeMap::new();
+    for name in declared {
+        *every.entry(name).or_default() += 1;
+    }
+    for (name, count) in &every {
+        assert_eq!(*count, 1, "`{name}` is declared {count} times");
+    }
+    let symbols = format!("{MACHINE}_");
+    let fixed = reserved(Language::C11);
+    let mut shapes: BTreeSet<(String, String)> = BTreeSet::new();
+    for (invoke_type, id, request, result) in &typed {
+        let stem = c11_invoker_stem(MACHINE, invoke_type);
+        let built = [
+            format!("{stem}_t"),
+            format!("{stem}_s"),
+            format!("{stem}_adapter"),
+            format!(
+                "{symbols}{REGISTRATION_HALF}{}",
+                type_identifier(invoke_type)
+            ),
+        ];
+        for name in &built {
+            assert_eq!(
+                every.get(name),
+                Some(&1),
+                "`<invoke type=\"{invoke_type}\">` is given `{name}` once: {every:?}"
+            );
+            let own = name
+                .strip_prefix(symbols.as_str())
+                .unwrap_or_else(|| panic!("`{name}` is a symbol of the machine"));
+            assert!(
+                !fixed.covers(own, MACHINE),
+                "`{name}` is a name every C11 machine has"
+            );
+        }
+        if id == PROBE {
+            assert!(*request && *result, "the probe is typed with both records");
+            let request_t = format!("{}_t", c11_record_stem(MACHINE, id, "Request"));
+            let result_stem = c11_record_stem(MACHINE, id, "Result");
+            for name in [
+                request_t,
+                format!("{result_stem}_t"),
+                format!("{result_stem}_wire"),
+                format!("{symbols}{COMPLETION_HALF}{id}"),
+            ] {
+                let own = name.strip_prefix(symbols.as_str()).unwrap_or(&name);
+                let (half, tail) = around(own, PROBE);
+                shapes.insert((half.to_string(), tail.to_string()));
+            }
+        }
+        if invoke_type == TYPE_PROBE {
+            for name in &built {
+                let own = name.strip_prefix(symbols.as_str()).unwrap_or(name);
+                let (half, tail) = around(own, TYPE_PROBE);
+                shapes.insert((half.to_string(), tail.to_string()));
+            }
+        }
+    }
+    assert_eq!(
+        shapes.len(),
+        8,
+        "the probe's request, result, writer and completion, and the probe type's \
+         table, tag, adapter and registration: {shapes:?}"
+    );
+    holds_apart("c11", &shapes, fixed, false);
+}
+
+/// docs/adr/0213, step 8c: a host registers a typed invoker through a function
+/// of the engine on Rust, and through a member of the machine, which extends
+/// its engine, on Kotlin and C++. Written `register_<type>_invoker` and
+/// `register<Type>Invoker`, the registration of an `<invoke type="mesh-rpc">`
+/// was the Rust and Kotlin engines' own `register_mesh_rpc_invoker`, and the
+/// three spellings of `camera-v1` registered under one name. Rust and Kotlin
+/// write it behind `register_invoker_of_` and `registerInvokerOf`, which no
+/// function of either engine begins with; C++, whose static engine registers
+/// through `registerInvoker` alone, keeps `register<Type>Invoker`. Turns red
+/// where a registration is a function the engine or the machine has, where two
+/// types register under one name, and where the shape of a registration spells
+/// a name the engine or the machine fixes.
+#[test]
+fn no_registration_of_a_typed_invoker_is_a_function_its_engine_has() {
+    let functions = rust_runtime_functions();
+    let typed = types_read_off_the_engines(&functions);
+    let model = model_with("registrations", &typed);
+    let rust = Reserved {
+        names: functions,
+        ..Reserved::default()
+    };
+    let probe_pascal = to_pascal_case(TYPE_PROBE.to_string());
+    for (backend, fixed, written, pattern, probe, pascal) in [
+        (
+            "rust",
+            rust,
+            render_rust(&model, MACHINE_PASCAL, "", "", false, &[]),
+            r"\bfn\s+([a-z_][a-z0-9_]*)<I\b[^>]*>\(&mut self, invoker: I",
+            TYPE_PROBE,
+            false,
+        ),
+        (
+            "kotlin",
+            machine_members(Language::Kotlin),
+            render_kotlin(&model, MACHINE_PASCAL).members,
+            r"(?m)^    fun ([A-Za-z_][A-Za-z0-9_]*)\(invoker: ",
+            probe_pascal.as_str(),
+            true,
+        ),
+        (
+            "cpp",
+            machine_members(Language::Cpp),
+            render_cpp(&model, &[]).members,
+            r"(?m)^    void ([A-Za-z_][A-Za-z0-9_]*)\(std::shared_ptr<",
+            probe_pascal.as_str(),
+            true,
+        ),
+    ] {
+        let registrations = found(pattern, &written);
+        let distinct: BTreeSet<&String> = registrations.iter().collect();
+        assert_eq!(
+            distinct.len(),
+            registrations.len(),
+            "{backend}: two types register under one name: {registrations:?}"
+        );
+        assert_eq!(
+            registrations.len(),
+            typed.len(),
+            "{backend}: each type is registered once: {registrations:?}"
+        );
+        for name in &registrations {
+            assert!(
+                !fixed.names.contains(name),
+                "{backend}: `{name}` is a function its engine or its machine has"
+            );
+        }
+        let shapes: BTreeSet<(String, String)> = registrations
+            .iter()
+            .filter(|name| name.contains(probe))
+            .map(|name| {
+                let (half, tail) = around(name, probe);
+                (half.to_string(), tail.to_string())
+            })
+            .collect();
+        assert_eq!(
+            shapes.len(),
+            1,
+            "{backend}: the probe type is registered once: {shapes:?}"
+        );
+        holds_apart(backend, &shapes, &fixed, pascal);
+    }
 }

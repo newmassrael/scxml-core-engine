@@ -87,7 +87,7 @@ class AHostResultMayHoldAValueThatIsAbsentTest {
         // machine with no script engine at all.
         val sm = StatechartHostInvokerOptionalStateMachine()
         try {
-            sm.registerXSceHostInvoker(host)
+            sm.registerInvokerOfXSceHost(host)
             sm.initialize()
             sm.send(StatechartHostInvokerOptionalEvent.Ask)
             sm.tick()
