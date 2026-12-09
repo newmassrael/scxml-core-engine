@@ -2622,7 +2622,7 @@ fn render_properties(m: &PropertiesModel) -> Vec<Node> {
         // apart from the guarantees, its condition the last value of its line.
         for invariant in &m.invariants {
             out.line(&format!(
-                "invariant {} {}",
+                "invariant {} cond {}",
                 text(&invariant.id),
                 text(&invariant.cond)
             ));
@@ -6254,7 +6254,8 @@ mod block_heads_carry_their_words_tests {
     }
 
     /// docs/adr/0115, D16: an invariant is a line of its own, by its id and
-    /// with its condition last, after the guarantees. Turns red if
+    /// with its condition last under the word a guarantee's is written
+    /// under, after the guarantees. Turns red if
     /// `render_properties` writes no invariant.
     #[test]
     fn an_invariant_is_a_line_of_its_own() {
@@ -6272,7 +6273,7 @@ mod block_heads_carry_their_words_tests {
         let page = canonical(&nodes);
         assert!(
             page.lines()
-                .any(|l| l == "  invariant paid_while_open coins >= 0"),
+                .any(|l| l == "  invariant paid_while_open cond coins >= 0"),
             "the invariant is not on the page:\n{page}"
         );
     }
