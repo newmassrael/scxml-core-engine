@@ -606,7 +606,7 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "$RUNG_LOSSY" \
         "GUARD-1 (<sce:always>): not judged: \`post\` keeps it under what it assumes of its peers, and what it rests on does not stand: $RUNG_LOSSY" \
         "GUARD-2 (<sce:always>): not judged: \`gate\` keeps it under what it assumes of its peers, and what it rests on does not stand: $RUNG_LOSSY"
-    # docs/adr/0214, D15: a sender that tells a receiver a first and then a
+    # docs/adr/0214, D16: a sender that tells a receiver a first and then a
     # second, and a receiver that breaks where a second comes while no first
     # is open. By composition the receiver assumes the order it is given, that
     # a second comes only after more firsts than seconds came, and the sender
@@ -627,7 +627,7 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "ORDER-1 (<sce:always>): holds within: \`sender\`: the most events from outside (2); \`receiver\`: the most events from outside (2) reached" \
         "ORDER-1: holds of the deployment at every size of it, by composition: \`receiver\` keeps it judged alone; $ORDER_DISCHARGED" \
         "every property holds as judged"
-    ORDER_LOOSE="not discharged: \`RECEIVER-ENV-1\` of \`receiver\` by \`SENDER-1\` of \`sender\`: the binding of \`sender\` for \`#receiver\` declares neither \`ordering: required\` nor \`receipt: durable\`: a wire that may reorder or drop what it holds gives \`receiver\` what \`sender\` sent in another order, so the order \`sender\` sends in is not the order \`receiver\` is given (docs/adr/0214, D6 and D15)"
+    ORDER_LOOSE="not discharged: \`RECEIVER-ENV-1\` of \`receiver\` by \`SENDER-1\` of \`sender\`: the binding of \`sender\` for \`#receiver\` declares neither \`ordering: required\` nor \`receipt: durable\`: a wire that may reorder or drop what it holds gives \`receiver\` what \`sender\` sent in another order, so the order \`sender\` sends in is not the order \`receiver\` is given (docs/adr/0214, D6 and D16)"
     judge_properties order_loose_properties.scxml order_loose_composed_exploration.scxml 1 \
         "$ORDER_LOOSE" \
         "ORDER-1 (<sce:always>): not judged: \`receiver\` keeps it under what it assumes of its peers, and what it rests on does not stand: $ORDER_LOOSE"

@@ -719,7 +719,7 @@ discharges such an assumption bounds what its machine sent by what had come to i
 part a `sentCount()` at most or below a `cameCount()`, joined by `&&` and `||`. An
 assumption may compare two `cameCount()`s, the order its machine is given events in,
 and a guarantee two `sentCount()`s, the order its machine sends in, read at each send
-out of the session and reading nothing else (docs/adr/0214, D15); such a guarantee
+out of the session and reading nothing else (docs/adr/0214, D16); such a guarantee
 discharges an assumption of the order events come in over a way that keeps the order
 sent and loses nothing, a wire whose binding declares `ordering: required` and
 `receipt: durable` or a journal the receiver follows where its pool takes every entry,

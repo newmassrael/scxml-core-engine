@@ -90,7 +90,7 @@
 //!
 //! - **Each order.** An assumption may compare what came of two events, the
 //!   order they came in, and a guarantee the sends of two events, the order
-//!   its machine sends in, which is read at each send (docs/adr/0214, D15).
+//!   its machine sends in, which is read at each send (docs/adr/0214, D16).
 //!   Over a channel that keeps the order sent and loses nothing, a wire whose
 //!   binding declares `ordering: required` and `receipt: durable` or the
 //!   journal of a machine the receiver follows where its pool takes every
@@ -172,7 +172,7 @@ pub enum By {
     /// that is owed no delivery of what it holds, so that the sender keeps
     /// sending an event is not that it keeps coming (docs/adr/0214, D14);
     /// or one that may reorder or drop what it holds, so that the order the
-    /// sender sends in is not the order the receiver is given (D15).
+    /// sender sends in is not the order the receiver is given (D16).
     Unpromised { by: String, why: String },
 }
 
@@ -1017,7 +1017,7 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                         named.assume, names[of], names[sender]
                     ),
                 };
-                // docs/adr/0214, D15: each way the sender's events come to the
+                // docs/adr/0214, D16: each way the sender's events come to the
                 // receiver by, and whether it keeps the order they were sent in.
                 let ways = [
                     (target.clone(), sent_to(sender, of)),
@@ -1408,7 +1408,7 @@ fn kept_of<'a>(sender: &'a Composed, by: &str) -> Result<&'a str, Undischarged> 
             Err(Undischarged::Untranslated(format!(
                 "`{by}` is a guarantee of the order of sends, read at each send, and it \
                  discharges an assumption that compares counts of what came alone, of the events \
-                 that come by the way its sends go (docs/adr/0214, D15)"
+                 that come by the way its sends go (docs/adr/0214, D16)"
             )))
         }
         None => Err(
@@ -1642,7 +1642,7 @@ fn counts_alone(expr: &Expr) -> Result<(), String> {
 }
 
 /// What a guarantee that discharges an assumption over counts says of the
-/// sender's counts (docs/adr/0214, D12 and D15).
+/// sender's counts (docs/adr/0214, D12 and D16).
 enum Bounding<'a> {
     /// A bound of what was sent by what had come, its condition over
     /// `sentSoFar` and `cameBefore`, which holds at every moment once it
@@ -1650,7 +1650,7 @@ enum Bounding<'a> {
     Count(&'a str),
     /// The order of sends, its condition over the counts at a send
     /// (`p_sent`), read at each send, and the one destination the sends it
-    /// compares name (D15).
+    /// compares name (D16).
     Order { kept: &'a str, way: String },
 }
 
@@ -1658,11 +1658,11 @@ enum Bounding<'a> {
 /// discharges nothing.
 const ORDER_ONE_WAY: &str = "a guarantee of the order of sends that discharges an assumption \
      compares sends that go by one way, a wire or a journal, since no order holds between two \
-     channels (docs/adr/0214, D15)";
+     channels (docs/adr/0214, D16)";
 
 /// The condition of the guarantee `by` of `sender` over counts, as its
 /// module states it, where it may discharge an assumption over counts
-/// (docs/adr/0214, D12 and D15); or why it may not.
+/// (docs/adr/0214, D12 and D16); or why it may not.
 fn counted_guarantee<'a>(sender: &'a Composed, by: &str) -> Result<Bounding<'a>, Undischarged> {
     let cond = written_condition(sender, by);
     if let Some((_, kept)) = sender
@@ -1825,7 +1825,7 @@ type Sources<'a> = dyn Fn(usize, &str) -> Vec<(usize, String)> + 'a;
 /// What a discharge over counts is of: the receiver, the counts its
 /// assumption reads and the most events that come to it, the sender, and
 /// each way the sender's sends bring the receiver events by
-/// (docs/adr/0214, D12 and D15).
+/// (docs/adr/0214, D12 and D16).
 struct Counting<'a> {
     names: &'a [&'a str],
     of: usize,
@@ -1838,7 +1838,7 @@ struct Counting<'a> {
 }
 
 /// One way the sends of a member bring another events by
-/// (docs/adr/0214, D15): the destination those sends name, the events they
+/// (docs/adr/0214, D16): the destination those sends name, the events they
 /// bring, and why it does not keep the order sent and lose nothing, or
 /// none where it does.
 struct Way<'a> {
@@ -1849,7 +1849,7 @@ struct Way<'a> {
 
 /// Why the way `destination` by which the sends of the member at `sender`
 /// come to the member at `of` does not keep the order sent and lose
-/// nothing, or none where it does (docs/adr/0214, D15): a wire whose
+/// nothing, or none where it does (docs/adr/0214, D16): a wire whose
 /// binding declares `ordering: required` and `receipt: durable` keeps it,
 /// and so does the sender's journal where the receiver's pool takes every
 /// entry (`JournalService.tla`: a reader takes a session's entries in the
@@ -1863,7 +1863,7 @@ fn unordered(documents: &Documents, of: usize, sender: usize, destination: &str)
                 "`{to}` follows the journal of `{from}` as a pool whose sessions each take the \
                  entries of their own key (`sessions.key_from: data.{field}`), so the order \
                  `{from}` says its facts in is not the order any one session takes them in \
-                 (docs/adr/0214, D5 and D15)"
+                 (docs/adr/0214, D5 and D16)"
             )
         });
     }
@@ -1879,7 +1879,7 @@ fn unordered(documents: &Documents, of: usize, sender: usize, destination: &str)
     Some(format!(
         "the binding of `{from}` for `#{to}` declares {lacks}: a wire that may reorder or \
          drop what it holds gives `{to}` what `{from}` sent in another order, so the order \
-         `{from}` sends in is not the order `{to}` is given (docs/adr/0214, D6 and D15)"
+         `{from}` sends in is not the order `{to}` is given (docs/adr/0214, D6 and D16)"
     ))
 }
 
@@ -1916,7 +1916,7 @@ fn one_source(
 }
 
 /// The premises of what came to the receiver of a discharge over counts
-/// (docs/adr/0214, D12 and D15), each of a count `came` names of the events
+/// (docs/adr/0214, D12 and D16), each of a count `came` names of the events
 /// `receiver` counts: what came of an event, the event `p_e` that comes now
 /// with it, is at most what its one sender sent, since a wire forges and
 /// repeats nothing (D6). Where `exact` names the sender and the way that
@@ -1971,7 +1971,7 @@ fn came_premises(
 /// sent; what came to the sender likewise; and the guarantee holds of the
 /// sender's counts at that moment (D10).
 ///
-/// Where `by` is a guarantee of the order of sends (D15), it is read where
+/// Where `by` is a guarantee of the order of sends (D16), it is read where
 /// the sender sent the event that comes, of the events that come by the way
 /// its sends go: that way keeps the order sent and loses nothing, or the
 /// discharge does not stand, and the receiver lets no more events come than
@@ -2008,7 +2008,7 @@ fn counted_by(
                 return Err(Undischarged::Untranslated(format!(
                     "`{by}` compares sends to `{way}`, by which no event of `{}` comes to \
                      `{}`: a guarantee of the order of sends discharges an assumption of the \
-                     events that come by the way its sends go (docs/adr/0214, D15)",
+                     events that come by the way its sends go (docs/adr/0214, D16)",
                     names[counting.sender], names[of]
                 )));
             };
@@ -2018,7 +2018,7 @@ fn counted_by(
                      is read where the counts it compares are at most the most events that come \
                      to its machine, and the receiver takes as many sends as its own most, so \
                      the most events that come to the receiver is at most the sender's \
-                     (docs/adr/0214, D15)",
+                     (docs/adr/0214, D16)",
                     names[of], counting.most, names[counting.sender], sender.written.most
                 )));
             }
@@ -2044,7 +2044,7 @@ fn counted_by(
             over = format!(
                 "\\* By `{way}`, which keeps the order sent and loses nothing, what came\n\
                  \\* before the event is what was sent before it, where it was sent\n\
-                 \\* (docs/adr/0214, D15).\n"
+                 \\* (docs/adr/0214, D16).\n"
             );
             parts.push((ordered.events.clone(), holds));
             let rest: BTreeSet<&str> = counting
@@ -4017,7 +4017,7 @@ mod tests {
         }
     }
 
-    /// docs/adr/0214, D15: an assumption of the order events come in is
+    /// docs/adr/0214, D16: an assumption of the order events come in is
     /// discharged by the sender's guarantee of the order it sends in, over a
     /// wire that keeps the order sent and loses nothing: the module states
     /// the assumption at the sender's counts where it sent the event that
@@ -4051,7 +4051,7 @@ mod tests {
             "Assumed1(e, sentSoFar, cameSoFar) == ",
             "\\* By `#receiver`, which keeps the order sent and loses nothing, what came\n\
              \\* before the event is what was sent before it, where it was sent\n\
-             \\* (docs/adr/0214, D15).\n\
+             \\* (docs/adr/0214, D16).\n\
              \\* p_n1: the events `receiver.second` that came to `receiver`.\n\
              \\* p_n2: the events `receiver.first` that came to `receiver`.\n\
              \\* p_n3: the sends `sender` made of `receiver.second` to `#receiver`.\n\
@@ -4074,7 +4074,7 @@ mod tests {
         assert!(!kept.contains("sentSoFar"), "{kept}");
     }
 
-    /// docs/adr/0214, D15: a guarantee of the order of sends discharges
+    /// docs/adr/0214, D16: a guarantee of the order of sends discharges
     /// nothing over a channel that may reorder or drop what it holds, the
     /// keys the binding lacks named, and the receiver may let no more events
     /// come than its sender, since the guarantee is read where the counts it
@@ -4095,7 +4095,7 @@ mod tests {
                         "the binding of `sender` for `#receiver` declares {why}: a wire that \
                          may reorder or drop what it holds gives `receiver` what `sender` sent \
                          in another order, so the order `sender` sends in is not the order \
-                         `receiver` is given (docs/adr/0214, D6 and D15)"
+                         `receiver` is given (docs/adr/0214, D6 and D16)"
                     ),
                 },
             }]
@@ -4142,7 +4142,7 @@ mod tests {
                  sends is read where the counts it compares are at most the most events that \
                  come to its machine, and the receiver takes as many sends as its own most, so \
                  the most events that come to the receiver is at most the sender's \
-                 (docs/adr/0214, D15)"
+                 (docs/adr/0214, D16)"
             ]
         );
     }

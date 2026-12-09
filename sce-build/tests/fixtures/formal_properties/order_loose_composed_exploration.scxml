@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0214, D9 and D15: the two machines of order_loose_deploy.yaml
+<!-- docs/adr/0214, D9 and D16: the two machines of order_loose_deploy.yaml
      judged by composition, as order_composed_exploration.scxml judges those
      of order_deploy.yaml. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"

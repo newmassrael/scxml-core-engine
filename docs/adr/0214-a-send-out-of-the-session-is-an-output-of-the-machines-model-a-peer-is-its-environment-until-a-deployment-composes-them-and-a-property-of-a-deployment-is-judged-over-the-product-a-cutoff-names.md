@@ -236,7 +236,7 @@ A property that reads only `sent(...)` reads the machine, so it is not refused a
 the document makes the name refused, and making it conditional makes the property violated.
 
 What a macrostep sent is a sequence, the order its steps told the sends in, and a guarantee of the order its machine
-sends in reads it send by send (D15, the amendment of 2026-12-09); `sent` stays the set of that sequence's
+sends in reads it send by send (D16, the amendment of 2026-12-09); `sent` stays the set of that sequence's
 elements, which `sent()` reads.
 
 ### D5. A fact said into the journal is an output, and the event it raises
@@ -469,7 +469,7 @@ the implication over what was sent carries to what comes over every wire that fo
 of D6 among them, and the two bindings' promises are not read. A journal forges nothing either: an entry is a
 fact its session said. An assumption of the order in which events come
 compares what came of two events before the one now coming, and is discharged over a channel that keeps the order
-sent and loses nothing, by the sender's guarantee of the order it sends in, read at each send (D15, the amendment of
+sent and loses nothing, by the sender's guarantee of the order it sends in, read at each send (D16, the amendment of
 2026-12-09): a wire whose binding declares `ordering: required` and `receipt: durable`, or the journal of a
 machine the receiver follows where its pool takes every entry. One that an event keeps coming needs
 `receipt: durable` and the wire's fairness: over a wire that may
@@ -494,7 +494,7 @@ that does not stand fails the judgement whether or not a guarantee rests on it.
 assumption that reads what the machine sent, which a reply to a question needs, is built by counts of what crossed
 the interface: D12; an `<sce:always>` over several machines by what their guarantees say of those counts: D13;
 an assumption that an event keeps coming, over the channel's promise: D14; an assumption of the order events come
-in, over a channel that keeps it: D15; amendments of 2026-12-09.) The discharge
+in, over a channel that keeps it: D16; amendments of 2026-12-09.) The discharge
 as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two documents and the binding: the
 judgement is run and reported, and not yet listed there.
 
@@ -619,15 +619,15 @@ of it, refused at that observation with why (ADR 0190, D4).
    event keeps coming, discharged by the sender's guarantee that it keeps sending one and by the channel's promise,
    in no circle of discharges of progress (D14). *(landed)* An assumption of the order events come in, discharged by
    the sender's guarantee of the order it sends in, read at each send, over a channel that keeps the order sent and
-   loses nothing (D15). *(landed)* Left of it: a guarantee of several machines in another form (an assumption that
-   reads what the machine sent is D12, step 11); an order discharged over a causal group (D15); and the obligation
+   loses nothing (D16). *(landed)* Left of it: a guarantee of several machines in another form (an assumption that
+   reads what the machine sent is D12, step 11); an order discharged over a causal group (D16); and the obligation
    as a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
    deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
    group's as members of a product (D6) *(landed: `CausalGroup.tla`, refined by `CausalLayer.tla`, the group a
    member reads a change of another in, `<sce:group most>`)*. Left of it: a causal group by composition (D9),
-   whose order D15 writes the premises of (the changes of one maker in the order made, and the past of a change).
+   whose order D16 writes the premises of (the changes of one maker in the order made, and the past of a change).
    The link's model (`LinkChannel.tla`) *(landed: the receive side of a link a member imports, the amendment of
    2026-12-09)*.
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
@@ -1081,9 +1081,9 @@ said by TLC's account alone, which names actions and variables and no line of a 
   is why no other form discharges: a negation, or a bound the other way, may hold at the end of a macrostep and not
   inside it.
 - Left: a guarantee over two machines by composition (D13 builds the `<sce:always>` of it), and an assumption of
-  the order events come in or that one comes (D9), which the product judges meanwhile (D15 and D14 build them).
+  the order events come in or that one comes (D9), which the product judges meanwhile (D16 and D14 build them).
 - Tests: `counts_of_what_crossed_the_interface_take_every_step` and
-  `an_order_is_compared_where_its_moment_reads_both_counts` (`formal/properties.rs`, as D15 names it),
+  `an_order_is_compared_where_its_moment_reads_both_counts` (`formal/properties.rs`, as D16 names it),
   `an_assumption_over_counts_is_discharged_by_what_its_sender_sent_and_had_come`,
   `only_a_bound_of_what_was_sent_by_what_had_come_discharges_counts` and
   `what_came_of_an_event_is_bounded_by_its_one_sender` (`formal/properties/composition.rs`). The yard's contracts
@@ -1132,7 +1132,7 @@ said by TLC's account alone, which names actions and variables and no line of a 
   each moment at which each member it reads has made an observation. It holds within the bounds the members were
   judged alone within, since a premise is known of the behaviours those bounds reach.
 - Left: a guarantee of several machines in another form, and an assumption of the order events come in or that one
-  comes (D9), which the product judges meanwhile (D15 and D14 build them).
+  comes (D9), which the product judges meanwhile (D16 and D14 build them).
 - Tests: `a_guarantee_of_several_machines_is_stated_over_their_guarantees`,
   `a_premise_reads_only_what_a_statement_of_several_machines_ranges_over` and
   `what_a_guarantee_of_several_machines_cannot_read_is_refused_by_name` (`formal/properties/composition.rs`),
@@ -1189,7 +1189,7 @@ said by TLC's account alone, which names actions and variables and no line of a 
   assumption keeps coming to `R`. A guarantee that rests on such a discharge holds within the bounds the machines
   it rests on were judged within, which its verdict names (D9).
 - Left: an assumption of the order events come in, which needs a guarantee read at each send, a change of D4's
-  observation (D15 builds it). A causal group by composition (step 6) rests on it. The obligation as a kind of
+  observation (D16 builds it). A causal group by composition (step 6) rests on it. The obligation as a kind of
   ADR 0169 D3 (`composition`) is left as D9 leaves it: the binding's promise read here is the one D3's row names,
   and whether the connector keeps it is that row's obligation, not this judgement's.
 - Tests: `an_event_that_keeps_coming_is_discharged_over_a_channel_that_delivers_it`,
@@ -1203,15 +1203,15 @@ said by TLC's account alone, which names actions and variables and no line of a 
   not stand and neither guarantee of the deployment is judged.
 - Migration: none. An `<sce:recurs>` named as the assumption of a discharge was refused before.
 
-## Amendment, 2026-12-09: the order events come in, read send by send (D15)
+## Amendment, 2026-12-09: the order events come in, read send by send (D16)
 
 - Requested by: order step 5, and what D14 left. An assumption of safety speaks of what its machine observes, and
   what the receiver of a channel that keeps order observes is the order its events come in. D12's counts could not
   say it: a count was compared only with one of the other side; a guarantee over counts was read where a step of
   its machine ended, while a wire takes each send as the step tells it; and a count of what was sent is held one
-  past the most events that come, so two such counts did not compare as they would unheld. The number D15 is this
+  past the most events that come, so two such counts did not compare as they would unheld. The number D16 is this
   record's own.
-- **D15. What crosses the interface is a sequence of sends, read at each send; an assumption may say the order the
+- **D16. What crosses the interface is a sequence of sends, read at each send; an assumption may say the order the
   events came in, a guarantee the order its machine sent in; and over a channel that keeps the order sent and loses
   nothing, what came before an event is what was sent before it.**
   - The observation (D4 amended). What a macrostep sent was observed as a set where the macrostep ended, and the
@@ -1289,7 +1289,7 @@ said by TLC's account alone, which names actions and variables and no line of a 
     came to the receiver before a change of the sender comes is at least what had come of it to the sender when the
     macrostep that made the change began, its past being delivered first; the sender's guarantee bounds what it made
     by what had come to it (D12). That is how an answer is discharged as coming after its question, and it rests on
-    nothing D15 does not give: a count read at each send, the equality over the changes of one maker, and the past.
+    nothing D16 does not give: a count read at each send, the equality over the changes of one maker, and the past.
     It is left: composition still refuses a change in a group whose view names another member, and the product
     judges it (D6, D9).
   - Left: the discharge of an order over a causal group, with the premise of the past above; a guarantee of the order
