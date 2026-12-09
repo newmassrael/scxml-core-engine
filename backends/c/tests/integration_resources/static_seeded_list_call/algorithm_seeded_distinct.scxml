@@ -13,7 +13,7 @@
        name="seeded_distinct"
        version="1.0">
   <sce:signature>
-    <sce:param name="given" type="list&lt;uint32&gt;"/>
+    <sce:param name="given" type="list&lt;uint32&gt;[8]"/>
     <sce:return type="list&lt;uint32&gt;[8]" may-fail="true"/>
   </sce:signature>
   <sce:body>

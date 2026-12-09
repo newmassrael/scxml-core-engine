@@ -13,6 +13,8 @@
   call of `algorithm_list_below` (a limit at or below -1000) is the caller's.
   The callees are `algorithm_list_below` and `algorithm_list_param_sum`,
   each a conformance fixture of its own, so the harness builds all three.
+  `xs` states the bound `algorithm_list_below` takes, eight elements, and
+  `kept`, of four, fits it too (docs/adr/0169, D2.4).
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -23,7 +25,7 @@
   <sce:import kind="algorithm" src="algorithm_list_below.scxml" as="below"/>
   <sce:import kind="algorithm" src="algorithm_list_param_sum.scxml" as="sum"/>
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[8]"/>
     <sce:param name="limit" type="int32"/>
     <sce:return type="list&lt;int32&gt;[4]" may-fail="true"/>
   </sce:signature>
