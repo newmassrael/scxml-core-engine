@@ -1140,9 +1140,16 @@ fn a_c11_post_of_a_row_that_views_its_frame_holds_the_slot_of_the_receive_pool()
         1,
         "the message alone holds a slot:\n{writer}"
     );
+    // The keepalive's row is not framed, so the slot keeps its bytes and
+    // `_link_aim_kept` aims its view there; the message has neither.
+    let aim = c11_function(
+        &c11,
+        "SCE_SM_FN static void link_events_holder_link_aim_kept(",
+    );
     assert!(
-        !c11.contains("link_events_holder_link_row_keep_")
-            && !c11.contains("link_events_holder_link_aim_kept(")
+        !c11.contains("link_events_holder_link_row_keep_gathered_message(")
+            && aim.contains("case LINK_EVENTS_HOLDER_PAYLOAD_GATHERED_KEEPALIVE:")
+            && !aim.contains("GATHERED_MESSAGE")
             && !writer.contains("_wire_gathered_message"),
         "no byte of the body is copied into the entry's slot, and none is aimed at there:\n{c11}"
     );
