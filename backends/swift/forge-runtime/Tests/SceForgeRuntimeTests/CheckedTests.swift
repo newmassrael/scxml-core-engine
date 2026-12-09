@@ -155,6 +155,17 @@ private func aStringIsHeldToItsBytes(c: BoundCase) {
     #expect(outcome { () throws(AlgorithmError) in try Checked.within([1, 2, 3, 4], capacity: 3) } == .failure(.capacityExceeded))
 }
 
+@Test func anAppendIsHeldToItsListsBound() throws {
+    var list: [UInt8] = []
+    try Checked.append(&list, 2, 7)
+    try Checked.append(&list, 2, 8)
+    #expect(list == [7, 8])
+    #expect(throws: AlgorithmError.capacityExceeded) {
+        try Checked.append(&list, 2, 9)
+    }
+    #expect(list == [7, 8])
+}
+
 @Test func anIndexOutsideTheCollectionIsAFailureAndNeverATrap() {
     let xs: [UInt8] = [10, 20, 30]
     #expect(outcome { () throws(AlgorithmError) in try Checked.at(xs, Int64(2)) } == .success(30))

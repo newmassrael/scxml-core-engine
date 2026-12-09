@@ -37,10 +37,9 @@ class AlgorithmError(enum.Enum):
 
     OVERFLOW = "overflow"
     DIVIDE_BY_ZERO = "divide-by-zero"
-    # A buffer append past its declared capacity, or a string past the bound its
-    # variable declares (``bounded``). This backend's buffers grow past their
-    # capacity (SCE_FORGE.md §4.12), so a buffer never reports one; the failure
-    # has one name on every backend.
+    # An append to a list past its declared bound (``append``), or a string
+    # past the bound its variable declares (``bounded``). The failure has one
+    # name on every backend (SCE_FORGE.md §4.12).
     CAPACITY_EXCEEDED = "capacity-exceeded"
     # A `<sce:require>` precondition that does not hold: an input outside the
     # algorithm's domain.
@@ -230,6 +229,19 @@ def append_scalar(text: bytearray, code_point: int) -> None:
     if not is_scalar(code_point):
         raise AlgorithmFailure(AlgorithmError.OUT_OF_RANGE)
     append_code_point(text, code_point)
+
+
+def append(items: list, capacity: int, value) -> None:
+    """``value`` appended to ``items``, an algorithm's list of at most
+    ``capacity`` elements, where it has room for it; a capacity failure raised
+    with nothing appended where it holds ``capacity`` already (SCE_FORGE.md
+    §4.12). The list's bound is part of its type, so the append fails here where
+    a bounded backend's would, though a Python list could grow. The element is
+    computed before it is handed here, so an element that fails is the failure
+    the append reports."""
+    if len(items) >= capacity:
+        raise AlgorithmFailure(AlgorithmError.CAPACITY_EXCEEDED)
+    items.append(value)
 
 
 def holds_at_least(held: int, least: int, written):

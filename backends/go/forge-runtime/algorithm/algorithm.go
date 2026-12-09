@@ -29,10 +29,10 @@ const (
 	Overflow Error = iota
 	// DivideByZero is an integer `/` or `%` by zero.
 	DivideByZero
-	// CapacityExceeded is a buffer append past its declared capacity. This
-	// backend's buffers grow past their capacity (SCE_FORGE.md §4.12), so it
-	// never reports one; the case exists because the failure has one name on
-	// every backend.
+	// CapacityExceeded is an append to a list past its declared bound
+	// (Append), or a text, a byte string or a list past the bound of the place
+	// it is written to (Bounded, Within). The failure has one name on every
+	// backend (SCE_FORGE.md §4.12).
 	CapacityExceeded
 	// Precondition is a `<sce:require>` precondition that does not hold: an
 	// input outside the algorithm's domain.
@@ -144,15 +144,33 @@ func BoundedBytes(f *Failure, value []byte, capacity uint32) []byte {
 
 // Within is `items` when it holds no more than capacity elements — the bound a
 // list variable of a sce-static machine declares — and nil with a capacity
-// failure recorded in f otherwise. A list an algorithm returns may hold more
-// than the bound it declared on a backend whose lists grow, and a machine holds
-// the same list wherever it runs, so the list it takes is held to its own.
+// failure recorded in f otherwise. A list an algorithm returns is held to the
+// bound the algorithm declared, which need not be the variable's, and a machine
+// holds the same list wherever it runs, so the list it takes is held to its own.
 func Within[T any](f *Failure, items []T, capacity uint32) []T {
 	if uint64(len(items)) > uint64(capacity) {
 		f.Fail(CapacityExceeded)
 		return nil
 	}
 	return items
+}
+
+// Append is list with value appended, where the list, an algorithm's list of
+// at most capacity elements, has room for it; and list as it was, with a
+// capacity failure recorded in f, where it holds capacity elements already
+// (SCE_FORGE.md §4.12). The list's bound is part of its type, so the append
+// fails here where a bounded backend's would, though a Go slice could grow.
+// Nothing is appended past a failure already recorded: the element's own,
+// which the statement around it returns first.
+func Append[T any](f *Failure, list []T, capacity uint32, value T) []T {
+	if f.Failed() {
+		return list
+	}
+	if uint64(len(list)) >= uint64(capacity) {
+		f.Fail(CapacityExceeded)
+		return list
+	}
+	return append(list, value)
 }
 
 // Take passes a call to another may-fail algorithm through the calling

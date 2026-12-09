@@ -89,6 +89,22 @@ class SmokeTests {
         assertEquals(AlertTag.LOW, q[1])
     }
 
+    /**
+     * An append to an algorithm's list takes the element while the list holds
+     * fewer than its bound, and at the bound fails capacity-exceeded, whatever
+     * the list it is added to could hold.
+     */
+    @Test
+    fun anAppendIsHeldToItsListsBound() {
+        val list = SceListBuf(1)
+        list.add(SceChecked.roomFor(list.size, 2, 7L))
+        list.add(SceChecked.roomFor(list.size, 2, 8L))
+        assertEquals(2, list.size)
+        val past = assertFailsWith<AlgorithmFailure> { list.add(SceChecked.roomFor(list.size, 2, 9L)) }
+        assertEquals(AlgorithmError.CapacityExceeded, past.error)
+        assertEquals(2, list.size)
+    }
+
     @Test
     fun byteBufAppendsForwardOnly() {
         val b = SceByteBuf(4)

@@ -29,7 +29,8 @@ public enum AlgorithmError: Error, Sendable, Equatable, CustomStringConvertible 
     /// An integer `/` or `%` by zero.
     case divideByZero
 
-    /// A buffer append past its declared capacity.
+    /// An append to a list past its declared bound (`Checked.append`), or a
+    /// buffer append past its declared capacity.
     case capacityExceeded
 
     /// A `<sce:require>` precondition that does not hold: an input outside the
@@ -188,14 +189,27 @@ public enum Checked {
 
     /// `items` when it holds no more than `capacity` elements (the bound a list
     /// variable of a sce-static machine declares), and a capacity failure otherwise.
-    /// A list an algorithm returns may hold more than the bound it declared on a
-    /// backend whose lists grow, and a machine holds the same list wherever it runs,
+    /// A list an algorithm returns is held to the bound the algorithm declared, which
+    /// need not be the variable's, and a machine holds the same list wherever it runs,
     /// so the list it takes is held to its own.
     public static func within<T>(_ items: [T], capacity: UInt32) throws(AlgorithmError) -> [T] {
         if UInt64(items.count) > UInt64(capacity) {
             throw .capacityExceeded
         }
         return items
+    }
+
+    /// Appends `value` to `list`, an algorithm's list of at most `capacity`
+    /// elements, where it has room for it; a capacity failure with nothing appended
+    /// where it holds `capacity` already (SCE_FORGE.md §4.12). The list's bound is
+    /// part of its type, so the append fails here where a bounded backend's would,
+    /// though an `Array` could grow. The element is computed before it is handed
+    /// here, so an element that fails is the failure the append reports.
+    public static func append<T>(_ list: inout [T], _ capacity: Int, _ value: T) throws(AlgorithmError) {
+        if list.count >= capacity {
+            throw .capacityExceeded
+        }
+        list.append(value)
     }
 
     /// The element of `xs` at `i`, or an out-of-range failure when `i` is below 0 or

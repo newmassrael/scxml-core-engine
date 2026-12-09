@@ -219,6 +219,29 @@ void a_held_place_is_written_only_within_its_bound() {
     CHECK(listPast.failed() && long_list.empty(), "one past the bound is refused whole");
 }
 
+// An append to an algorithm's list takes the element while the list holds
+// fewer than its bound, and at the bound records capacity-exceeded and leaves
+// the list as it was, though a vector could grow (SCE_FORGE.md §4.12); past a
+// failure already recorded it appends nothing and keeps that failure.
+void an_append_is_held_to_its_lists_bound() {
+    ::SCE::Forge::AlgorithmFailure f;
+    std::vector<std::uint8_t> list;
+    ::SCE::Forge::Checked::append(f, list, 2u, std::uint8_t{1});
+    ::SCE::Forge::Checked::append(f, list, 2u, std::uint8_t{2});
+    CHECK(!f.failed() && list.size() == 2 && list[1] == 2, "an append up to the bound is taken");
+    ::SCE::Forge::Checked::append(f, list, 2u, std::uint8_t{3});
+    CHECK(f.failed() && f.error() == ::SCE::Forge::AlgorithmError::CapacityExceeded,
+          "one past the bound is a capacity failure");
+    CHECK(list.size() == 2, "and nothing of it is appended");
+
+    ::SCE::Forge::AlgorithmFailure earlier;
+    earlier.fail(::SCE::Forge::AlgorithmError::Overflow);
+    std::vector<std::uint8_t> kept;
+    ::SCE::Forge::Checked::append(earlier, kept, 2u, std::uint8_t{1});
+    CHECK(kept.empty() && earlier.error() == ::SCE::Forge::AlgorithmError::Overflow,
+          "past a failure nothing is appended and the failure is kept");
+}
+
 // Two lists of one count convert as each list does, which keeps each count:
 // owning lists are viewed without a copy, and views are held by an explicit
 // copy. Two bare lists are no `Aligned`; the only door is `make`.
@@ -323,6 +346,7 @@ int main() {
     a_held_place_starts_at_a_literal_the_compiler_judges();
     a_held_list_grows_only_within_its_bound();
     a_held_place_is_written_only_within_its_bound();
+    an_append_is_held_to_its_lists_bound();
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

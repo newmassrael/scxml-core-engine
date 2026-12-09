@@ -48,6 +48,30 @@ func TestEachFailureIsNamedAndEveryValuePasses(t *testing.T) {
 	}
 }
 
+// An append to an algorithm's list takes the element while the list holds
+// fewer than its bound, and at the bound records capacity-exceeded and leaves
+// the list as it was; past a failure the element recorded it appends nothing
+// and keeps that failure.
+func TestAnAppendIsHeldToItsListsBound(t *testing.T) {
+	var f Failure
+	list := make([]uint8, 0, 2)
+	list = Append(&f, list, 2, 1)
+	list = Append(&f, list, 2, 2)
+	if f.Failed() || len(list) != 2 || list[1] != 2 {
+		t.Fatalf("up to the bound: got %v (err %v), want [1 2]", list, f.Err())
+	}
+	list = Append(&f, list, 2, 3)
+	if !f.Failed() || f.Err().Error() != "capacity-exceeded" || len(list) != 2 {
+		t.Fatalf("one past the bound: got %v (err %v), want [1 2] and capacity-exceeded", list, f.Err())
+	}
+	var earlier Failure
+	earlier.Fail(Overflow)
+	kept := Append(&earlier, []uint8{}, 2, 1)
+	if len(kept) != 0 || earlier.Err().Error() != "overflow" {
+		t.Fatalf("after a failure: got %v (err %v), want [] and overflow", kept, earlier.Err())
+	}
+}
+
 // A call to another may-fail algorithm is its value, or its failure recorded
 // in the caller's Failure under the callee's own name.
 func TestTakePassesACalleeFailureOn(t *testing.T) {
