@@ -49416,8 +49416,13 @@ struct AppendBufferDecl {
     /// The buffer the algorithm returns ([`AlgorithmModel::output_buffer`]):
     /// on Rust and C11 the caller's destination, a parameter of its name
     /// (docs/adr/0082). Every other buffer is a working one, held in the
-    /// body's own storage on every backend (SCE_FORGE.md §4.12, v2).
+    /// body's own storage on every backend but C11 (SCE_FORGE.md §4.12, v2).
     output: bool,
+    /// Where a C11 body holds the buffer, in the storage its caller holds for
+    /// the call ([`c11_held_buffers`]): the output the destination behind its
+    /// pointer, a working list a member of the destination's `work`. `None` on
+    /// every other backend, whose body names a buffer by its local.
+    held: Option<String>,
 }
 
 impl AppendBufferDecl {
@@ -49426,6 +49431,12 @@ impl AppendBufferDecl {
     fn is_destination(&self, lang: crate::generator::Language) -> bool {
         use crate::generator::Language;
         self.output && matches!(lang, Language::Rust | Language::C11)
+    }
+
+    /// How the body names the buffer `name`: on C11 the place its caller's
+    /// storage holds it at ([`Self::held`]), on every other backend its local.
+    fn named(&self, l: &LangCtx, name: &str) -> String {
+        self.held.clone().unwrap_or_else(|| l.local_id(name))
     }
 
     /// Where `lang` holds the buffer, `appended` saying whether the body
@@ -49446,8 +49457,9 @@ enum BufferStorage {
     /// on Rust and C11 (docs/adr/0082).
     Destination,
     /// The body's own local: every buffer on the growable backends, and a
-    /// working buffer on Rust and C11. `appended` is whether the body appends
-    /// to it, which Rust's `mut` follows.
+    /// working buffer on Rust. C11 holds a working list in its caller's storage
+    /// as it holds the output ([`AppendBufferDecl::held`]). `appended` is
+    /// whether the body appends to it, which Rust's `mut` follows.
     Working { appended: bool },
 }
 
@@ -49472,6 +49484,100 @@ fn algorithm_buffers(m: &AlgorithmModel) -> std::collections::HashMap<String, Ap
         decl.output = true;
     }
     buffers
+}
+
+/// What a C11 destination names the struct of the working lists its body holds
+/// in it ([`c11_work_member`]).
+const C11_WORK: &str = "work";
+
+/// The working lists of `m`'s body among `buffers`, every buffer but the
+/// output, each by its name, in the order the body declares them.
+fn working_lists<'a>(
+    m: &'a AlgorithmModel,
+    buffers: &'a std::collections::HashMap<String, AppendBufferDecl>,
+) -> Vec<(&'a str, &'a AppendBufferDecl)> {
+    let mut working: Vec<(&'a str, &'a AppendBufferDecl)> = Vec::new();
+    each_algorithm_statement(&m.body, &mut |s| {
+        if let AlgorithmStmt::Var { name, .. } = s {
+            if let Some(decl) = buffers.get(name.as_str()).filter(|decl| !decl.output) {
+                if working.iter().all(|(seen, _)| *seen != name.as_str()) {
+                    working.push((name.as_str(), decl));
+                }
+            }
+        }
+    });
+    working
+}
+
+/// The member `work` of a C11 destination (docs/adr/0082, section 2): each
+/// working list of `m`'s body, `buffers`, as a list of its own bound, its
+/// elements in `items` and their count in `len` as the destination's own list
+/// has them; empty where the body holds none, so the destination is what it
+/// was. Anonymous structs, so the header declares no type a caller could name,
+/// and one a C++ program including it compiles.
+fn c11_work_member(
+    m: &AlgorithmModel,
+    buffers: &std::collections::HashMap<String, AppendBufferDecl>,
+    l: &LangCtx,
+    imports: &[ImportContext],
+) -> Result<String, ForgeError> {
+    let working = working_lists(m, buffers);
+    if working.is_empty() {
+        return Ok(String::new());
+    }
+    let mut member = String::from("    struct {\n");
+    for (name, decl) in working {
+        let listed = decl.ty.list_elem().ok_or_else(|| {
+            GenerateError::InvalidConfig(format!(
+                "algorithm '{}' buffer '{name}' beside its output is no list: the parser holds \
+                 every buffer but the output to a list",
+                m.name
+            ))
+        })?;
+        let elem = ListSpelling::new(l, listed, imports)?.elem_name;
+        let cap = decl.cap;
+        let local = l.local_id(name);
+        member.push_str(&format!(
+            "        struct {{\n            {elem} items[{cap}];\n            size_t len;\n        }} {local};\n"
+        ));
+    }
+    member.push_str(&format!("    }} {C11_WORK};\n"));
+    Ok(member)
+}
+
+/// Where a C11 body holds each of its buffers (docs/adr/0082, section 2;
+/// [`AppendBufferDecl::held`]): in the storage its caller holds for the call,
+/// so that no frame of the function holds a list. The output, `destination`,
+/// is the destination behind its pointer, and a working list a member of the
+/// destination's `work` ([`c11_work_member`]). A body that builds a buffer
+/// returns one (SCE_FORGE.md §4.12, v2), so a body with no destination holds
+/// no buffer.
+fn c11_held_buffers(
+    m: &AlgorithmModel,
+    buffers: &mut std::collections::HashMap<String, AppendBufferDecl>,
+    l: &LangCtx,
+    destination: Option<&str>,
+) -> Result<(), ForgeError> {
+    let Some(destination) = destination else {
+        if let Some(name) = buffers.keys().next() {
+            return Err(GenerateError::InvalidConfig(format!(
+                "algorithm '{}' builds the buffer '{name}' and returns into no destination: the \
+                 parser refuses a body that builds a buffer and does not return one",
+                m.name
+            ))
+            .into());
+        }
+        return Ok(());
+    };
+    let output = c11_destination(&l.local_id(destination));
+    for (name, decl) in buffers.iter_mut() {
+        decl.held = Some(if decl.output {
+            output.clone()
+        } else {
+            format!("{output}.{C11_WORK}.{}", l.local_id(name))
+        });
+    }
+    Ok(())
 }
 
 /// SCE byte-buffer-build (§4.12): collect every `<sce:var type="bytes">` or
@@ -49500,6 +49606,7 @@ fn collect_append_buffers(
                                 cap: bound.max,
                                 ty: sce_type.clone(),
                                 output: false,
+                                held: None,
                             },
                         );
                     }
@@ -49705,20 +49812,20 @@ impl<'a> ListSpelling<'a> {
     }
 
     /// The C11 destination a list-returning function writes into, which its
-    /// caller holds where it chooses (docs/adr/0082): `<symbol>_list_t`.
-    fn c11_destination_typedef(&self, cap: u32, primary_symbol: &str) -> String {
+    /// caller holds where it chooses (docs/adr/0082): `<symbol>_list_t`, with
+    /// `work`, the working lists the body holds there ([`c11_work_member`]).
+    fn c11_destination_typedef(&self, cap: u32, primary_symbol: &str, work: &str) -> String {
         format!(
-            "typedef struct {{\n    {} items[{cap}];\n    size_t len;\n}} {};\n\n",
+            "typedef struct {{\n    {} items[{cap}];\n    size_t len;\n{work}}} {};\n\n",
             self.elem_name,
             c11_list_destination_type(primary_symbol)
         )
     }
 
     /// Declaration of an empty buffer local of capacity `cap`, held where
-    /// `storage` says.
+    /// `storage` says, named `local` by the body ([`AppendBufferDecl::named`]).
     fn declare(&self, pad: &str, local: &str, cap: u32, storage: BufferStorage) -> String {
         use crate::generator::Language;
-        let t = &self.elem_name;
         match (self.lang, storage) {
             // The buffer is the caller's destination, a parameter of its name
             // (docs/adr/0082): it is emptied where the body declares it, and its
@@ -49728,9 +49835,12 @@ impl<'a> ListSpelling<'a> {
             (Language::Rust, BufferStorage::Destination) => {
                 format!("{pad}{local}.clear();\n{pad}{local}.reserve({cap});\n")
             }
-            (Language::C11, BufferStorage::Destination) => {
-                format!("{pad}{}.len = 0u;\n", c11_destination(local))
-            }
+            // Every buffer is in the storage its caller holds for the call, the
+            // output the destination and a working list a member of its `work`
+            // (docs/adr/0082, section 2; [`c11_held_buffers`]), which `local`
+            // names: it is emptied where the body declares it, and the frame of
+            // the function holds none of it.
+            (Language::C11, _) => format!("{pad}{local}.len = 0u;\n"),
             // A working buffer is the body's own: the destination's type, with its
             // bound reserved as the destination's is. `mut` only where the body
             // appends to it, as a scalar local's (`unused_mut` under `-D warnings`).
@@ -49738,14 +49848,6 @@ impl<'a> ListSpelling<'a> {
                 "{pad}let {}{local} = {}::with_capacity({cap});\n",
                 if appended { "mut " } else { "" },
                 self.rust_working(cap)
-            ),
-            // The destination's fields, in the body's frame: the bound is the
-            // array's, and `len` counts what was appended, as it does in a
-            // destination. An anonymous struct, so the header declares no type
-            // a caller could name, and one a C++ program including it compiles.
-            (Language::C11, BufferStorage::Working { .. }) => format!(
-                "{pad}struct {{\n{pad}    {t} items[{cap}];\n{pad}    size_t len;\n{pad}}} {local};\n\
-                 {pad}{local}.len = 0u;\n"
             ),
             (
                 Language::Cpp
@@ -51541,23 +51643,26 @@ fn lower_algorithm_stmt(
                             sce_type.as_attr()
                         ))
                     })?;
-                // A `list<T>` takes the list spelling, held in the caller's
-                // destination when it is the output on a bounded backend and in
-                // the body's own storage otherwise (§4.12, v2); a `bytes` buffer,
-                // which is only ever the output, keeps the byte containers below,
-                // byte-for-byte as before.
+                // A `list<T>` takes the list spelling, held where the body names
+                // it ([`AppendBufferDecl::named`]): on C11 in the storage its
+                // caller holds, the output and a working list alike; on Rust the
+                // output in the caller's destination and a working list in the
+                // body's own storage, as every buffer is on the growable backends
+                // (§4.12, v2). A `bytes` buffer, which is only ever the output,
+                // keeps the byte containers below, byte-for-byte as before.
                 if let Some(elem) = sce_type.list_elem() {
-                    let storage = append_buffers
-                        .get(name.as_str())
-                        .map(|decl| decl.storage(lang, assigned.contains(name.as_str())))
-                        .ok_or_else(|| {
-                            GenerateError::InvalidConfig(format!(
-                                "algorithm buffer '{name}' was not collected as a buffer"
-                            ))
-                        })?;
-                    out.push_str(
-                        &ListSpelling::new(l, elem, imports)?.declare(pad, &local, cap, storage),
-                    );
+                    let decl = append_buffers.get(name.as_str()).ok_or_else(|| {
+                        GenerateError::InvalidConfig(format!(
+                            "algorithm buffer '{name}' was not collected as a buffer"
+                        ))
+                    })?;
+                    let storage = decl.storage(lang, assigned.contains(name.as_str()));
+                    out.push_str(&ListSpelling::new(l, elem, imports)?.declare(
+                        pad,
+                        &decl.named(l, name),
+                        cap,
+                        storage,
+                    ));
                     return Ok(());
                 }
                 out.push_str(&byte_buffer_declared(lang, pad, &local, cap));
@@ -52332,14 +52437,11 @@ fn lower_algorithm_stmt(
                 }
             };
             let cap_n = buffer.cap;
-            // C11's output is the caller's destination, behind the pointer of its
-            // name (docs/adr/0082); a working buffer is a local of the body, as
-            // every buffer is on the other backends.
-            let local = if lang == Language::C11 && buffer.is_destination(lang) {
-                c11_destination(&l.local_id(target_key))
-            } else {
-                l.local_id(target_key)
-            };
+            // C11's buffer is in the storage its caller holds (docs/adr/0082): the
+            // output the destination, behind the pointer of its name, and a working
+            // list a member of it; every buffer is a local of the body on the other
+            // backends ([`AppendBufferDecl::named`]).
+            let local = buffer.named(l, target_key);
             // The text or the byte string an imported algorithm returns, appended
             // whole, is written by the callee into the room the buffer has left
             // (docs/adr/0210, D8): no value stands between the two.
@@ -53247,15 +53349,12 @@ fn lower_algorithm_stmt(
                         .locate(Some(0..source.trim().len()))
                         .place(refusal));
                 };
-                // A buffer is the body's storage and no value an expression
-                // yields, so it is named as its append names it: C11's output
-                // behind the destination's pointer, every other buffer by its
-                // local.
+                // A buffer is storage and no value an expression yields, so it is
+                // named as its append names it: on C11 where its caller's storage
+                // holds it, on every other backend by its local
+                // ([`AppendBufferDecl::named`]).
                 let src_lowered = match walked_buffer {
-                    Some(decl) if lang == Language::C11 && decl.is_destination(lang) => {
-                        c11_destination(&l.local_id(source.trim()))
-                    }
-                    Some(_) => l.local_id(source.trim()),
+                    Some(decl) => decl.named(l, source.trim()),
                     None => expr::transpile_typed(
                         source,
                         l.expr_target(),
@@ -57773,11 +57872,12 @@ fn render_algorithm(
     // type, the output marked — what the append lowering picks its operation
     // by, C11 bounds each append by, and Rust and C11 hold the output in the
     // caller's destination by. Empty for an algorithm that declares no buffer.
-    let append_buffers = algorithm_buffers(m);
+    let mut append_buffers = algorithm_buffers(m);
     // Rust and C11 write a returned list or bytes into a destination their caller
     // holds (docs/adr/0082), a parameter after the declared ones: the body's
     // output buffer, which is the value it returns (§4.12, v2), under the
-    // buffer's own name. A working buffer stays in the body's own frame. A
+    // buffer's own name. A working buffer stays in the body's own storage on
+    // Rust; C11 holds it in the destination too ([`c11_held_buffers`]). A
     // `may-fail` C11 algorithm also takes the caller's failure record, last. The
     // output's bound is then the caller's storage and never a frame of this
     // function, so no bound is refused here.
@@ -57895,6 +57995,14 @@ fn render_algorithm(
             format!("{params_str}, {parameter}")
         };
     }
+    // docs/adr/0082, section 2: a C11 body holds every buffer in the storage its
+    // caller holds for the call, each working list in the destination's `work`.
+    let c11_work = if lang == Language::C11 {
+        c11_held_buffers(m, &mut append_buffers, &l, destination_buffer.as_deref())?;
+        c11_work_member(m, &append_buffers, &l, imports)?
+    } else {
+        String::new()
+    };
     let rust_text_buffer = text_buffer.as_ref().filter(|_| lang == Language::Rust);
     // docs/adr/0184, D1: a Rust algorithm that returns a text writes it into
     // the caller's `SceString<M, SceStorage>`, a parameter after the declared
@@ -58251,22 +58359,25 @@ fn render_algorithm(
         (_, Language::C11, Some(list)) => list.c11_destination_typedef(
             list_return_cap.expect("checked when building return_type"),
             &primary_symbol,
+            &c11_work,
         ),
-        // The destination the caller holds and the function writes (docs/adr/0082).
+        // The destination the caller holds and the function writes (docs/adr/0082),
+        // and the working lists the body holds in it (section 2).
         (Some(SceType::Bytes), Language::C11, _) => {
             let n = bytes_return_cap.expect("checked when building return_type");
             format!(
-                "typedef struct {{\n    uint8_t bytes[{n}];\n    size_t len;\n}} {};\n\n",
+                "typedef struct {{\n    uint8_t bytes[{n}];\n    size_t len;\n{c11_work}}} {};\n\n",
                 c11_bytes_destination_type(&primary_symbol)
             )
         }
         // The destination the caller holds and the function builds its text in
         // (docs/adr/0184, D3): its bytes, the terminator after them, and how many
-        // are written.
+        // are written; and the working lists the body holds in it (docs/adr/0082,
+        // section 2).
         (Some(SceType::String), Language::C11, _) if text_buffer.is_some() => {
             let (_, bound) = text_buffer.as_ref().expect("guarded by the arm");
             format!(
-                "typedef struct {{\n    char text[{bound} + 1];\n    size_t len;\n}} {};\n\n",
+                "typedef struct {{\n    char text[{bound} + 1];\n    size_t len;\n{c11_work}}} {};\n\n",
                 c11_text_destination_type(&primary_symbol)
             )
         }
@@ -58382,11 +58493,14 @@ fn render_algorithm(
         }
     }
     const_renames_owned.extend(record_renames.iter().cloned());
-    // C11 reads its buffer through the caller's destination, the pointer of the
-    // buffer's name (docs/adr/0082): `len(out)` is `(*out).len`, `out[i]`
-    // `(*out).items[i]`.
-    if let (Language::C11, Some(name)) = (lang, destination_buffer.as_ref()) {
-        const_renames_owned.push((name.clone(), c11_destination(&l.local_id(name))));
+    // C11 reads each buffer where its caller's storage holds it (docs/adr/0082,
+    // [`AppendBufferDecl::held`]): the output through the destination, the
+    // pointer of the buffer's name, so `len(out)` is `(*out).len` and `out[i]`
+    // `(*out).items[i]`, and a working list `seen` as `(*out).work.seen`.
+    for (name, decl) in &append_buffers {
+        if let Some(place) = &decl.held {
+            const_renames_owned.push((name.clone(), place.clone()));
+        }
     }
     // ... and each map through where the body holds it ([`HeldMaps::renames`]).
     if let Some(maps) = held_maps {
