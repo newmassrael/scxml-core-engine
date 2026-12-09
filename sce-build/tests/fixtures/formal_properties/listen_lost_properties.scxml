@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: what the deployment
+     listen_lost_deploy.yaml promises of its server, as listen_properties.scxml
+     promises it of listen_deploy.yaml's. The server never takes a note after
+     its instance closed (LOST-1). Its link's refused header says the instance
+     closes, which the product holds as a refusal after which the link hands on
+     nothing more of the instance, and the host closes it; over the product it
+     holds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="listen_lost_properties">
+  <sce:deployment src="listen_lost_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="LOST-1" cond="!server.In('stale')"/>
+  </sce:guarantee>
+</scxml>

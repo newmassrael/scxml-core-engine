@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: the server of
+     listen_lost_server.scxml, searched with at most three events arriving,
+     each an event its link posts, as listen_server_exploration.scxml searches
+     listen_server.scxml. The refusal the link posts no transition takes, so
+     no value of it is named. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="listen_lost_server_exploration">
+  <sce:machine src="listen_lost_server.scxml"/>
+  <sce:outside most="3">
+    <sce:event name="peer.opened">
+      <sce:value>{"link": {"slot": 0, "generation": 0}, "slot_length": 64, "frame_limit": 1, "streamed": true, "reliable": true}</sce:value>
+    </sce:event>
+    <sce:event name="peer.note">
+      <sce:value>{"link": {"slot": 0, "generation": 0}, "kind": 1, "length": 2}</sce:value>
+    </sce:event>
+    <sce:event name="peer.closed">
+      <sce:value>{"reason": "peer", "unsent": 0}</sce:value>
+    </sce:event>
+  </sce:outside>
+</scxml>
