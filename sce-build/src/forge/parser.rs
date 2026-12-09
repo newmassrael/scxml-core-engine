@@ -4462,6 +4462,7 @@ fn parse_exploration(
         members,
         wire,
         journal,
+        group,
         composed,
     } = read_explored_product(root, doc, kind, deployment.is_some())?;
     let features = read_explored_features(root, doc, kind)?;
@@ -4578,6 +4579,7 @@ fn parse_exploration(
         members,
         wire,
         journal,
+        group,
         composed,
         features,
         host_processors,
@@ -4597,6 +4599,7 @@ struct ExploredProduct {
     members: Vec<ExploredMember>,
     wire: Option<u32>,
     journal: Option<u32>,
+    group: Option<u32>,
     composed: bool,
 }
 
@@ -4625,19 +4628,50 @@ fn read_product_count(
     }
 }
 
+/// The `most` of the one `<sce:{element}>` of an exploration of a
+/// deployment, read as [`read_product_most`] reads it under `rule`, or none
+/// where the exploration writes none. A second is refused: `one` says why
+/// the product has one such bound.
+fn read_one_product_most(
+    root: &roxmltree::Node,
+    element: &'static str,
+    one: &str,
+    rule: &str,
+    doc: &str,
+) -> Result<Option<u32>, Located<ForgeError>> {
+    let written: Vec<roxmltree::Node> = sce_children(root, element).collect();
+    if let Some(second) = written.get(1) {
+        return Err(located(
+            second,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: format!("<sce:{element}>"),
+                attr: "(element)".into(),
+                value: String::new(),
+                rule: format!("at most one <sce:{element}> per exploration document: {one}"),
+            },
+        ));
+    }
+    written
+        .first()
+        .map(|node| read_product_most(node, element, rule, doc))
+        .transpose()
+}
+
 /// The members and the bounds of an exploration (docs/adr/0214, D7). Of a
 /// deployment (`of_deployment`): one `<sce:member machine exploration>` for
 /// each machine of the product, at least one, each machine named once, with
 /// the count of its `sessions` where the product holds a family of them
-/// (the amendment of 2026-12-09, S1); the
-/// `most` of at most one `<sce:wire>` and of at most one `<sce:journal>`
-/// (D5), each a count above 0, or in their place one `<sce:composed/>`,
-/// which searches no product (D9); and no `<sce:outside>`, `<sce:deployed>`
-/// or `<sce:sampled>`, since each member's own exploration names what the
-/// environment gives that member. Of one machine: no member, no wire, no
-/// journal and no composition. Whether the deployment declares each machine
-/// named, and whether each exploration is of that machine's document, are
-/// the properties judge's to hold, which reads them.
+/// (the amendment of 2026-12-09, S1); the `most` of at most one
+/// `<sce:wire>`, of at most one `<sce:journal>` (D5) and of at most one
+/// `<sce:group>` (D6), each a count above 0, or in their place one
+/// `<sce:composed/>`, which searches no product (D9); and no
+/// `<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, since each
+/// member's own exploration names what the environment gives that member. Of
+/// one machine: no member, no wire, no journal, no causal group and no
+/// composition. Whether the deployment declares each machine named, and
+/// whether each exploration is of that machine's document, are the
+/// properties judge's to hold, which reads them.
 fn read_explored_product(
     root: &roxmltree::Node,
     doc: &str,
@@ -4657,13 +4691,14 @@ fn read_explored_product(
         )
     };
     if !of_deployment {
-        for element in ["member", "wire", "journal", "composed"] {
+        for element in ["member", "wire", "journal", "group", "composed"] {
             if let Some(node) = sce_children(root, element).next() {
                 return Err(refused(
                     &node,
                     element,
                     "written in an exploration of a deployment (<sce:deployment>) alone: an \
-                     exploration of one machine has no member, no wire and no journal",
+                     exploration of one machine has no member, no wire, no journal and no causal \
+                     group",
                 ));
             }
         }
@@ -4671,6 +4706,7 @@ fn read_explored_product(
             members: Vec::new(),
             wire: None,
             journal: None,
+            group: None,
             composed: false,
         });
     }
@@ -4729,46 +4765,33 @@ fn read_explored_product(
             },
         ));
     }
-    let wires: Vec<roxmltree::Node> = sce_children(root, "wire").collect();
-    if let Some(second) = wires.get(1) {
-        return Err(refused(
-            second,
-            "wire",
-            "at most one <sce:wire> per exploration document: every wire of the product holds \
-             at most as many events",
-        ));
-    }
-    let wire = match wires.first() {
-        Some(node) => Some(read_product_count(
-            node,
-            ("wire", "most"),
-            "the most events a wire holds at once, an integer from 1 to 4294967295",
-            doc,
-        )?),
-        None => None,
-    };
-    // docs/adr/0214, D5: the journal a member of the product follows is the
-    // model of what a reader of one may rely on, whose entries are counted.
-    let journals: Vec<roxmltree::Node> = sce_children(root, "journal").collect();
-    if let Some(second) = journals.get(1) {
-        return Err(refused(
-            second,
-            "journal",
-            "at most one <sce:journal> per exploration document: every journal of the product \
-             holds at most as many entries",
-        ));
-    }
-    let journal = match journals.first() {
-        Some(node) => Some(read_product_count(
-            node,
-            ("journal", "most"),
-            "the most entries a journal holds, an integer from 1 to 4294967295",
-            doc,
-        )?),
-        None => None,
-    };
+    // docs/adr/0214, D5 to D7: each bound of the product the exploration
+    // names, at most one of each: the most events a wire holds, the most
+    // entries a journal a member follows holds, and the most changes a causal
+    // group of the product holds, each the model of that channel's bound.
+    let wire = read_one_product_most(
+        root,
+        "wire",
+        "every wire of the product holds at most as many events",
+        "the most events a wire holds at once, an integer from 1 to 4294967295",
+        doc,
+    )?;
+    let journal = read_one_product_most(
+        root,
+        "journal",
+        "every journal of the product holds at most as many entries",
+        "the most entries a journal holds, an integer from 1 to 4294967295",
+        doc,
+    )?;
+    let group = read_one_product_most(
+        root,
+        "group",
+        "every causal group of the product holds at most as many changes",
+        "the most changes a causal group holds, an integer from 1 to 4294967295",
+        doc,
+    )?;
     // docs/adr/0214, D9: composed, the deployment is searched as no product,
-    // so the exploration names no wire's bound.
+    // so the exploration names no bound of one.
     let composing: Vec<roxmltree::Node> = sce_children(root, "composed").collect();
     if let Some(second) = composing.get(1) {
         return Err(refused(
@@ -4777,28 +4800,30 @@ fn read_explored_product(
             "at most one <sce:composed> per exploration document",
         ));
     }
-    if let (Some(node), Some(_)) = (composing.first(), wire) {
-        return Err(refused(
-            node,
-            "composed",
-            "written with no <sce:wire>: composed, each machine is judged alone and no product \
-             is searched, so no wire holds a most; the product at a cutoff is another \
-             exploration's",
-        ));
-    }
-    if let (Some(node), Some(_)) = (composing.first(), journal) {
-        return Err(refused(
-            node,
-            "composed",
-            "written with no <sce:journal>: composed, each machine is judged alone and no \
-             product is searched, so no journal holds a most; the product at a cutoff is \
-             another exploration's",
-        ));
+    if let Some(node) = composing.first() {
+        for (element, what, most) in [
+            ("wire", "wire", wire),
+            ("journal", "journal", journal),
+            ("group", "causal group", group),
+        ] {
+            if most.is_some() {
+                return Err(refused(
+                    node,
+                    "composed",
+                    &format!(
+                        "written with no <sce:{element}>: composed, each machine is judged alone \
+                         and no product is searched, so no {what} holds a most; the product at a \
+                         cutoff is another exploration's"
+                    ),
+                ));
+            }
+        }
     }
     Ok(ExploredProduct {
         members,
         wire,
         journal,
+        group,
         composed: !composing.is_empty(),
     })
 }

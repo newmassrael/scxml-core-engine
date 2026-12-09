@@ -1112,10 +1112,14 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  where a member follows the journal of another (follows: of the deployment): \
                  the follower takes each fact the other says in the order said, each once \
                  (docs/adr/0214, D5)",
-                "of a deployment, one <sce:composed/> may stand where <sce:wire most> and \
-                 <sce:journal most> would: no product is searched, each member is judged alone \
-                 by the contract the properties name for it, and the discharges written there \
-                 compose the verdicts (docs/adr/0214, D9)",
+                "of a deployment, one <sce:group most>, the most changes a causal group holds, \
+                 where a member sends by a binding of delivery: causal and another member is of \
+                 its group's view: each change comes to every other member of the view once, \
+                 after each change its maker had delivered (docs/adr/0214, D6)",
+                "of a deployment, one <sce:composed/> may stand where <sce:wire most>, \
+                 <sce:journal most> and <sce:group most> would: no product is searched, each \
+                 member is judged alone by the contract the properties name for it, and the \
+                 discharges written there compose the verdicts (docs/adr/0214, D9)",
                 "a declaration: it emits nothing, and a build never reads it",
             ],
             example: Example::Document(include_str!("../../kind-examples/exploration.scxml")),

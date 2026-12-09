@@ -2675,9 +2675,9 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 /// line under it per value its data may be, and the values each `<data>` the
 /// deployment supplies or the host samples may hold. An exploration of a
 /// deployment (docs/adr/0214, D7) says in their place each member with the
-/// exploration it is judged alone with, and the most events a wire holds
-/// and the most entries a journal holds (D5) where it names them, or that
-/// it is composed (D9).
+/// exploration it is judged alone with, and the most events a wire holds,
+/// the most entries a journal holds (D5) and the most changes a causal
+/// group holds (D6) where it names them, or that it is composed (D9).
 fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line_of(vec![
@@ -2698,6 +2698,9 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
             }
             if let Some(most) = m.journal {
                 out.line(&format!("journal most {most}"));
+            }
+            if let Some(most) = m.group {
+                out.line(&format!("group most {most}"));
             }
             if m.composed {
                 out.line("composed");
@@ -6220,5 +6223,42 @@ mod block_heads_carry_their_words_tests {
             !lines.iter().any(|l| l.starts_with("content")),
             "an assign with no content writes no content line:\n{page}"
         );
+    }
+}
+
+#[cfg(test)]
+mod exploration_of_a_deployment_tests {
+    use super::*;
+
+    /// docs/adr/0214, D5 to D7: the page of an exploration of a deployment
+    /// says each bound of the product it names, one line each. Turns red if
+    /// the most of a wire, of a journal or of a causal group is left off the
+    /// page, or said of another.
+    #[test]
+    fn each_bound_of_the_product_is_a_line_of_its_page() {
+        let src = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="hall_exploration">
+  <sce:deployment src="hall.yaml"/>
+  <sce:member machine="first" exploration="first_exploration.scxml"/>
+  <sce:wire most="1"/>
+  <sce:journal most="2"/>
+  <sce:group most="3"/>
+</scxml>"#;
+        let parsed = crate::forge::parser::parse_forge_with_imports(
+            src,
+            crate::DocumentLabel {
+                identifier: "hall_exploration",
+                diagnostic_label: "hall_exploration.scxml",
+            },
+        )
+        .expect("the probe document parses")
+        .expect("an exploration is a forge document");
+        let page = render(&parsed.document).expect("renders");
+        let lines: Vec<&str> = page.lines().map(str::trim).collect();
+        for bound in ["wire most 1", "journal most 2", "group most 3"] {
+            assert!(lines.contains(&bound), "missing {bound:?} in\n{page}");
+        }
     }
 }
