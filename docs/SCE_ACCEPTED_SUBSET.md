@@ -2255,10 +2255,10 @@ largest, a map's or a set's key, a view's result key, none for a value of one
 row), must fit the `max_body_bytes` of the machine's binding to the open
 machine; past it, or for a key of no largest size, the machine is refused as
 `mesh/codegen-subscribable-cursors-exceed-body`. Only the records' bytes are
-counted: what else a request carries is held to the binding's other bounds. No
-backend's Mesh core serves a subscription yet: a machine that publishes values,
-and one an audience admits, are refused by name when they are generated, after
-every check of the deployment and of the document
+counted: what else a request carries is held to the binding's other bounds. Only
+the Rust host core serves a subscription: a machine that publishes values, and
+one an audience admits, are refused by name when they are generated for any
+other backend, after every check of the deployment and of the document
 (`mesh/codegen-subscriptions-unsupported`).
 
 #### §2.8.1 `variant_defaults:` (RFC variant-default-overlay Atomic A)

@@ -98,6 +98,7 @@ says of "the program" is what such a program must do.
 | The members of an open machine: a join offered an incarnation, confirmed by the next exchange, leased, and an exchange under an incarnation the store does not hold fenced `412`; a run kept only under the incarnations it was made under; the person an incarnation acts for | `MembershipStore` of `sce-rust-session-store` (`SqliteStore`, sealed under `Sealed`); `HttpsServer::keep_members` and `keep_principals`, `Listening::admits`; `Pool::with_members`, `Pool::receive_member_for`, `Pool::stand`, `Pool::end_members` | ADR 0113, D3 to D6; ADR 0116; SCE_MESH.md sections 10.9 (invariant 11), 10.11 and 22.3 |
 | An outbox per instance of a durable open binding, with its window, ended with its membership | `sce_rust_mesh::outbox::Outboxes` (`Outboxes::end`), kept by the pool and answered from by the server (`HttpsServer::keep_outboxes`) | ADR 0113, D4; SCE_MESH.md sections 10.11 and 22.3 |
 | The queues of store bindings: what a session sends a keyed pool of the same store, appended by the write that keeps the session's checkpoint and taken in once by the session its row names, each queue bounded by its window; the store's identity, which a pool bound over the store checks | `QueueStore` of `sce-rust-session-store` (`SqliteStore` from layout 16, sealed under `Sealed`), appended to by `Write::queue`; `sce_rust_mesh::queues::Queues` and the pool's `Pool::over_store` and `Pool::read_queues` | ADR 0182, D1 to D8; SCE_MESH.md sections 10.11 and 14.4 |
+| The subscriptions of instances to the values a pool's sessions publish: each subscribe judged in the store under the instance's incarnation and its audience, what each is owed carried after the mailbox, a held exchange woken by a change; the client's cursors, named in every request, and the value told to its machine whole | `Pool::publishing` and `Pool::values`; `HttpsServer::keep_subscriptions`; `ValueStore` and `SubscriptionStore` of `sce-rust-session-store` (`SqliteStore` from layouts 15 and 17); the client's `Transport::subscribe`, `ClientSettings::subscribed`, `LinkEvent::Notified` and `Unsubscribed` | ADR 0152, D2 to D7 and D9; SCE_MESH.md sections 8.1 and 22.3 |
 | The dialing side of an instance: joins, makes every exchange under its incarnation with its low-water mark, and on a fence tells its machine an unknown outcome and joins anew | Rust: `ClientSettings::instance`, `Router::speak_as_instance`, `LinkEvent::Fenced`, `Endpoint::peer_fenced`. C++, under `receipt: transport`: `ClientHost::instance` (`isInstanceId`, `drawInstanceId`), `Credentials` keyed by `CredentialFor`, `ClientEvents::fenced`, and the generated `TransportRouter` of the open machine | ADR 0113, D4, D5 and D7; ADR 0181, D1 to D9; SCE_MESH.md sections 16.7 row 20 and 22.3 |
 
 The suite of ADR 0107 D10 holds these parts together, under `tests/server`: sessions killed at random points and
@@ -411,14 +412,21 @@ What the program does for it:
 - **The server.** It builds the pool of the machine bound to the open one with the store that keeps its sessions
   (`Pool::with_members`), gives the server the same store (`HttpsServer::keep_members`) and the pool's outboxes
   (`HttpsServer::keep_outboxes`), and takes `Listening::admits` as the server's `is_bound`, so no list of
-  instances is written. Its `ServerHost::deliver_member` hands each envelope to the pool with the edge's judgement
+  instances is written. A machine whose sessions publish values (`subscribable:`) is pooled with
+  `Pool::publishing` in place of `Pool::with_members`, and the server is given its values before it serves
+  (`server.keep_subscriptions(Arc::clone(pool.values().expect("a publishing pool")), machine)`), under the `key`
+  authenticator with its `signer`: a server that signs nothing answers every subscribe `notSigned`. Its
+  `ServerHost::deliver_member` hands each envelope to the pool with the edge's judgement
   and the person it read (`Pool::receive_member_for`), tells the pool a confirmation (`Pool::stand`), and answers
   `Durability::Fenced` when a session found an envelope fenced. Its clock loop calls `Pool::end_members`, which lets
   go of each member whose lease ended, with its records and its outbox.
 - **An instance.** Its host draws the instance id once and keeps it, as it keeps a credential; it builds its router
   speaking as the instance (`Router::speak_as_instance`) and its client with `ClientSettings::instance`. The client
   joins, makes every exchange under its incarnation, and on a fence (`412`) tells the machine an unknown outcome
-  for each request that left (SCE_MESH.md section 16.7 row 20); the document decides whether to ask again.
+  for each request that left (SCE_MESH.md section 16.7 row 20); the document decides whether to ask again. A client
+  built from its peer table (`ClientSettings::from_peer`) takes the values its binding lists (`subscribed`): the
+  router hands it the machine's `event.subscribe.<value>`, and it tells the machine `field.notify.<value>`. Its
+  cursors are kept in memory, so a client started again is given each value whole once more.
 - **What a restart does.** The membership, the completion records and the outboxes are in the store, so a server
   started again on it answers a request asked again under a standing incarnation from its record, once; an
   incarnation whose lease ran out while the server was down is fenced.

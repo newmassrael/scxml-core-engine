@@ -1292,7 +1292,7 @@ where
     }
 
     /// The changelogs of the values the sessions publish (docs/adr/0152, D2), which the server
-    /// that answers their subscribers reads and is woken by (`HttpsServer::keep_values`);
+    /// that answers their subscribers reads and is woken by (`HttpsServer::keep_subscriptions`);
     /// `None` for a pool that was not built by [`Self::publishing`].
     pub fn values(&self) -> Option<&Arc<PublishedValues>> {
         self.values.as_ref()
