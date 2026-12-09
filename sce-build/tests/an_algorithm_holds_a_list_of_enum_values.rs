@@ -152,7 +152,8 @@ fn status_kept() -> String {
 
 /// The elements of `xs` that are not `low`, over the open enum. `xs` states
 /// the bound of the list it takes, 4, the output's, so every append is proven
-/// within the output's bound and the body declares no `may-fail`.
+/// within the output's bound and the body declares no `may-fail`: its function
+/// answers nothing, the list written into the caller's destination.
 fn levels_kept() -> String {
     algorithm(
         "levels_kept",
@@ -250,7 +251,11 @@ fn rust_holds_each_list_of_enum_values_in_the_enums_own_type() {
     let levels = rust_unit("levels_kept", &levels_kept());
     holds(&levels, "xs: &[probe_level::ProbeLevel]");
     holds(&levels, "for &l in xs.iter() {");
-    holds(&levels, "out.push(l)?;");
+    // Every append is proven, so the list answers nothing (SCE_FORGE.md §4.12).
+    holds(
+        &levels,
+        "sce_forge_runtime::algorithm::proven::appended(out.push(l));",
+    );
 }
 
 /// What the four algorithms answer, each asked of the generated function.
@@ -283,7 +288,7 @@ fn main() {
     let mut levels = <Inline as ListStorage>::empty_list();
     let unnamed = ProbeLevel::from_underlying(4);
     let given = [ProbeLevel::Low, unnamed, ProbeLevel::High];
-    assert!(levels_kept::levels_kept(&given, &mut levels).is_ok());
+    levels_kept::levels_kept(&given, &mut levels);
     assert_eq!(levels.as_slice(), [unnamed, ProbeLevel::High]);
 }
 "#;

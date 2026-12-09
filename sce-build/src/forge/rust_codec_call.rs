@@ -25,6 +25,9 @@
 //! does, into the failure type the function returns
 //! (`sce_forge_runtime::algorithm::AlgorithmError`, or `CapacityExceeded` for
 //! a body that declares no `may-fail` and writes a codec that refuses none).
+//! An encode is an append, and is written as every append of the body is
+//! (the generator's `rust_appended`), which a body whose appends are all
+//! proven reads through the runtime's `proven::appended` instead.
 
 /// The runtime module the lowering calls.
 const RUNTIME: &str = "sce_forge_runtime::algorithm";
@@ -39,13 +42,14 @@ pub(crate) fn decoded(ty: &str, bytes: &str) -> String {
 /// The frame of `value`, the name of a parameter or a local that holds a
 /// codec's value, appended to `buffer`, the name of the byte buffer the
 /// algorithm returns, which is the destination its caller hands the body, a
-/// `&mut Destination` (docs/adr/0210, D8): the statement, without its `;`.
-/// `may_fail` says whether the codec's encode can refuse a value.
+/// `&mut Destination` (docs/adr/0210, D8): the call, whose `Result` the
+/// append statement that makes it reads. `may_fail` says whether the codec's
+/// encode can refuse a value.
 pub(crate) fn encoded(value: &str, buffer: &str, may_fail: bool) -> String {
     if may_fail {
-        format!("{RUNTIME}::append_encoded(&mut *{buffer}, |sce_sink| {value}.encode(sce_sink))?")
+        format!("{RUNTIME}::append_encoded(&mut *{buffer}, |sce_sink| {value}.encode(sce_sink))")
     } else {
-        format!("{value}.encode(&mut {RUNTIME}::BufferSink::new(&mut *{buffer}))?")
+        format!("{value}.encode(&mut {RUNTIME}::BufferSink::new(&mut *{buffer}))")
     }
 }
 
@@ -70,12 +74,12 @@ mod tests {
     fn an_encode_is_written_into_the_buffer_by_what_it_can_refuse() {
         assert_eq!(
             encoded("frame", "out", false),
-            "frame.encode(&mut sce_forge_runtime::algorithm::BufferSink::new(&mut *out))?"
+            "frame.encode(&mut sce_forge_runtime::algorithm::BufferSink::new(&mut *out))"
         );
         assert_eq!(
             encoded("frame", "out", true),
             "sce_forge_runtime::algorithm::append_encoded(&mut *out, |sce_sink| \
-             frame.encode(sce_sink))?"
+             frame.encode(sce_sink))"
         );
     }
 }

@@ -7709,3 +7709,30 @@ the change in hand is refused and leaves at the next `record_list.edit`, `record
 - What the list sends, to its host, its parent and its peers, and in what order, is unchanged, and so is every
   count. The list raises `record_list.drop` for itself where it raised `record_list.close` from its handler. A
   generated tree's `source-hash` moves.
+## A list an algorithm returns is held to its bound on every backend, and without `may-fail` answers no failure
+
+Landing: the commits that add this section. The generated trees of `sce:std/mesh/causal_partner`,
+`sce:std/mesh/ordering_prune` and `sce:std/sync/mailbox_ack`, of every algorithm that returns or builds a list, and
+the conformance harnesses change. A consumer regenerates its forge code.
+
+- **A Rust algorithm that returns `list<T>[N]` and declares no `may-fail` returns `()`**, where it returned
+  `Result<(), CapacityExceeded>`: the build proves every append of its body within its bound, and the body reads
+  each through `sce_forge_runtime::algorithm::proven::appended`, which stops only where the proof is broken. The
+  three standard rules above are such algorithms. A call that hands on or unwraps the old `Result`
+  (`ordering_prune(&pending, next, &mut out)?`, `.map_err(..)`) no longer compiles; call it as a statement,
+  `ordering_prune(&pending, next, &mut out);`. The unit imports `BoundedList` alone, without `CapacityExceeded`.
+- **The Rust mesh's `CausalLayer::next_partner` returns `Option<Replica>`**, where it returned
+  `Result<Option<Replica>, AlgorithmError>`: the rule it steps cannot fail. Drop the `?` or the `.expect(..)`.
+- **A C11 one returns `void`**, where it returned `bool`; a call tested in an `if` no longer compiles, so call it
+  as a statement. The branch past the bound is `SCE_UNREACHED()`, and the file includes `sce/portability.h`.
+- **Such a document is held to what a byte string's is.** An append of its body to a byte or a text buffer that the
+  build cannot prove within the buffer's bound is refused (`algorithm/append-past-capacity`), as it is in an
+  algorithm that returns a byte string: guard the append, widen the buffer, or declare `may-fail`.
+- **A list append in a body that declares no `may-fail`, whatever the algorithm returns, is refused where the build
+  cannot prove it within the list's bound** (`algorithm/append-past-capacity`), the output and each working list
+  alike. Guard it by the list's length, state the bound of the list a parameter takes
+  (`type="list<record:Slot>[256]"`), from which a walk over it is bounded, or declare `may-fail`.
+- **A `may-fail` algorithm fails `capacity-exceeded` at the append one past a list's bound on C++, Go, Kotlin,
+  Python and Swift**, where the list grew past it; Rust and C11 failed there already. A case that read a longer list
+  on those backends now reads the failure, the same answer every backend gives. Their signatures do not change:
+  each returns the list as it did, in its failure channel when the algorithm declares `may-fail`.

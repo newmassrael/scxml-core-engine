@@ -13,10 +13,11 @@
    args copy into the case struct directly.
 
    A `list<T>` return (SCE_FORGE.md §4.12) is written into the caller's
-   `<fn>_list_t { items[N], len }` and the call answers whether it was
-   (docs/adr/0082). Its expected elements are baked into an array as long as
-   the longest case (at least one slot, since C11 has no empty array), and
-   compared by that answer, then length, then element.
+   `<fn>_list_t { items[N], len }` (docs/adr/0082), and the call of a
+   `may-fail` one answers whether it was. Its expected elements are baked
+   into an array as long as the longest case (at least one slot, since C11
+   has no empty array), and compared by that answer, then length, then
+   element.
 
    A record argument or output (SCE_FORGE.md §4.12) is the event-schema's
    `<Pascal>Payload_t`, baked into the case table with a designated
@@ -35,9 +36,10 @@
    its value in: the destination of a list, bytes or a text, and the value the
    harness holds as `actual` for any other (docs/adr/0175, D11). A record and
    a union are written so whatever the algorithm declares, and taken lent by
-   their address, as every record and union argument is. A `bytes` return with no `may-fail` has every
-   append proven within its capacity (SCE_FORGE.md §4.12): its call returns
-   `void` and its answer is judged by length, then byte. A case that
+   their address, as every record and union argument is. A `bytes` or a list
+   return with no `may-fail` has every append proven within its capacity
+   (SCE_FORGE.md §4.12): its call returns `void` and its answer is judged by
+   length, then byte or element. A case that
    names a failure (`"fails": "overflow"`) is baked with `fails` set and no
    `expected`, and is judged by the failure's contract name before anything
    reads `expected`. #}
@@ -53,7 +55,7 @@
    and then by its value, so an absent answer equals only an absent one. #}
 {% macro c_optional(raw, ty) %}{% if raw is none %}{ .present = false, .value = 0 }{% else %}{ .present = true, .value = {{ raw | c_literal(ty) }} }{% endif %}{% endmacro %}
 {% set destination = f.output.list_of is defined or f.output.type == "bytes" or f.builds_text %}
-{% set written_always = f.output.type == "bytes" and not f.may_fail %}
+{% set written_always = (f.output.type == "bytes" or f.output.list_of is defined) and not f.may_fail %}
 {# docs/adr/0175, D11: a value the algorithm writes through the pointer the
    harness hands it after the arguments, the place `actual` is: a record, a
    union and an optional record, and any value of a `may-fail` one. #}
@@ -378,6 +380,15 @@ static void test_{{ f.name }}(void) {
 {% endif %}
 {% endfor %}
 {% elif f.output.list_of is defined %}
+{% if written_always %}
+        if (actual.len != cases[i].expected_len) {
+            fprintf(stderr,
+                "FAIL: {{ label }} case %zu: len=%zu expected_len=%zu\n",
+                i, (size_t)actual.len, cases[i].expected_len);
+            ++g_failures;
+            continue;
+        }
+{% else %}
         if (!ok || actual.len != cases[i].expected_len) {
             fprintf(stderr,
                 "FAIL: {{ label }} case %zu: ok=%d len=%zu expected_len=%zu\n",
@@ -385,6 +396,7 @@ static void test_{{ f.name }}(void) {
             ++g_failures;
             continue;
         }
+{% endif %}
         for (size_t k = 0; k < actual.len; ++k) {
 {% if f.output.list_of.record is defined %}
 {# A list of records: compared field by field. #}

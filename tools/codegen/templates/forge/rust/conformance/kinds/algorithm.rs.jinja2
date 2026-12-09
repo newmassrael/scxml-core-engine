@@ -13,12 +13,11 @@
 
    A `list<T>` return (SCE_FORGE.md §4.12) is written into the caller's
    `BoundedList<T, N, S>`, which the harness holds in its `SceStorage`
-   (docs/adr/0086, section 16.3), and the call answers `Result<(), CapacityExceeded>`;
-   the oracle's cases stay within N, so the harness unwraps it and compares
-   the slice element by element. A `bytes` return is the same bounded storage
-   (`SceBytes<N, S>`), its `expected` a JSON array of byte values; an
-   algorithm that returns one and declares no `may-fail` has every append
-   proven within N (SCE_FORGE.md §4.12), so its call answers nothing.
+   (docs/adr/0086, section 16.3), and compared slice element by element. A
+   `bytes` return is the same bounded storage (`SceBytes<N, S>`), its
+   `expected` a JSON array of byte values. An algorithm that returns either
+   and declares no `may-fail` has every append proven within N (SCE_FORGE.md
+   §4.12), so its call answers nothing.
 
    A record argument or output (SCE_FORGE.md §4.12) is the event-schema's
    payload struct, built from and compared against a JSON object keyed by
@@ -62,7 +61,7 @@
    same answers whatever storage its caller keeps the map in, and builds its
    own maps and copies in the owned storage of the one it is lent (D3). #}
 {% set arguments %}{% for arg_ty in f.args %}{% if arg_ty == "bytes" or arg_ty.list_of is defined %}&arg{{ loop.index0 }}{% elif arg_ty.map is defined %}&{% if arg_ty.inout %}mut {% endif %}arg{{ loop.index0 }}{% else %}arg{{ loop.index0 }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endset %}
-{% if f.output.type == "bytes" and not f.may_fail %}
+{% if (f.output.type == "bytes" or f.output.list_of is defined) and not f.may_fail %}
 {% set call %}{ let mut sce_out = <SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list(); fixtures::{{ f.name }}::{{ f.function }}({{ arguments }}{% if f.args %}, {% endif %}&mut sce_out); sce_out }{% endset %}
 {% elif f.output.list_of is defined or f.output.type == "bytes" %}
 {% set call %}{ let mut sce_out = <SceStorage as ::sce_forge_runtime::portable::ListStorage>::empty_list(); let written = fixtures::{{ f.name }}::{{ f.function }}({{ arguments }}{% if f.args %}, {% endif %}&mut sce_out); written.map(|()| sce_out) }{% endset %}
@@ -188,8 +187,7 @@
 {% elif f.output.list_of is defined and f.output.list_of.record is defined %}
         let expected = case["expected"].as_array().expect("expected must be array");
 {% if not f.may_fail %}
-        let actual = {{ call }}
-            .expect("{{ f.name }}: a case within the declared capacity");
+        let actual = {{ call }};
 {% endif %}
         let actual = actual.as_slice();
         assert_eq!(actual.len(), expected.len(), "{{ f.name }} length");
@@ -210,8 +208,7 @@
             .map(|x| {{ "x" | rust_unmarshal(f.output.list_of) }})
             .collect();
 {% if not f.may_fail %}
-        let actual = {{ call }}
-            .expect("{{ f.name }}: a case within the declared capacity");
+        let actual = {{ call }};
 {% endif %}
         let actual = actual.as_slice();
 {% if f.output.compare == "tolerance" %}

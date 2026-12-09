@@ -289,7 +289,12 @@ impl StaticCallee {
     /// other callee and return.
     pub fn destination_can_overflow(&self) -> bool {
         self.returned_text().is_some_and(|ret| {
-            !crate::forge::int_ranges::appends_are_proven(self.may_fail, Some(ret))
+            !crate::forge::int_ranges::appends_are_proven(
+                self.may_fail,
+                Some(&crate::forge::model::AlgorithmValueType::of_scalar(
+                    ret.clone(),
+                )),
+            )
         })
     }
 

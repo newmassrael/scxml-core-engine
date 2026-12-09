@@ -20,7 +20,9 @@
 //! bounded ones do. In a body that declares no `may-fail` every append to a
 //! list is proven within its bound, or the algorithm is refused on every
 //! backend: a working list as long as the list the body walks is proven, and
-//! one element shorter is refused.
+//! one element shorter is refused. A list so proven has no failure to hand
+//! on, so Rust and C11, which write it into the caller's destination, answer
+//! nothing for it, as they answer nothing for a byte string so proven.
 
 use std::path::{Path, PathBuf};
 
@@ -353,13 +355,13 @@ fn bounded_walk(seen: u32, out: u32) -> String {
     )
 }
 
-/// What `language` makes of `bounded_walk(seen, out)`: its files, or the
-/// refusal of the document.
+/// What `language` makes of `bounded_walk(seen, out)`: every file it writes,
+/// as one text, or the refusal of the document.
 fn compiled(
     seen: u32,
     out: u32,
     language: Language,
-) -> Result<(), sce_build::forge::error::Located<sce_build::forge::error::ForgeError>> {
+) -> Result<String, sce_build::forge::error::Located<sce_build::forge::error::ForgeError>> {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("probe_id.scxml"), SCHEMA).expect("write the schema");
     let document = dir.path().join("probe_kept.scxml");
@@ -368,7 +370,14 @@ fn compiled(
     if matches!(language, Language::Go) {
         options.go_module_prefix = Some("example.com/probe".to_string());
     }
-    compile_forge_file(&document, language, &[], &options).map(|_| ())
+    compile_forge_file(&document, language, &[], &options).map(|output| {
+        output
+            .files
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 /// The bound edge, on every backend that generates algorithms. Lists as long
@@ -392,7 +401,7 @@ fn a_list_append_is_proven_up_to_its_bound_and_refused_one_past_it() {
         }
         for (seen, out, buffer, appended) in [(2, 3, "seen", "given"), (3, 2, "out", "kept")] {
             let refusal = match compiled(seen, out, language) {
-                Ok(()) => panic!("{name}: `{buffer}` one element short of the walk is generated"),
+                Ok(_) => panic!("{name}: `{buffer}` one element short of the walk is generated"),
                 Err(refusal) => refusal,
             };
             let record = refusal.error.to_diagnostics().remove(0);
@@ -409,5 +418,54 @@ fn a_list_append_is_proven_up_to_its_bound_and_refused_one_past_it() {
                 "{name}: {why}"
             );
         }
+    }
+}
+
+/// A list whose every append is proven has no failure to hand on (SCE_FORGE.md
+/// §4.12), so Rust and C11, which write it into the caller's destination,
+/// answer nothing for it: Rust's function states no return and reads each
+/// append through the runtime's `proven::appended`, and C11's returns `void`
+/// and stops on the branch past the bound the proof leaves unreached. Red if
+/// either answers the capacity failure the proof rules out (the Rust list's
+/// return type `Result<(), CapacityExceeded>` or C11's `bool` in
+/// `ListSpelling::return_type`), or if a proven append is still handed on by
+/// `?` or `return false;`.
+#[test]
+fn a_list_whose_every_append_is_proven_answers_nothing_on_rust_and_c11() {
+    let rust = compiled(3, 3, Language::Rust).expect("the proven walk is generated for Rust");
+    for written in [
+        "sce_forge_runtime::algorithm::proven::appended(seen.push(given));",
+        "sce_forge_runtime::algorithm::proven::appended(out.push(kept));",
+        "return;",
+    ] {
+        assert!(
+            rust.contains(written),
+            "Rust: `{written}` is not found:\n{rust}"
+        );
+    }
+    for refused in ["Result<", "CapacityExceeded", "?;", "Ok(())"] {
+        assert!(
+            !rust.contains(refused),
+            "Rust: `{refused}` is found:\n{rust}"
+        );
+    }
+    let c11 = compiled(3, 3, Language::C11).expect("the proven walk is generated for C11");
+    for written in [
+        "static inline void probe_kept(",
+        "#include \"sce/portability.h\"",
+        "else { SCE_UNREACHED(); }",
+        "return;",
+    ] {
+        assert!(
+            c11.contains(written),
+            "C11: `{written}` is not found:\n{c11}"
+        );
+    }
+    for refused in [
+        "static inline bool probe_kept(",
+        "return false;",
+        "return true;",
+    ] {
+        assert!(!c11.contains(refused), "C11: `{refused}` is found:\n{c11}");
     }
 }

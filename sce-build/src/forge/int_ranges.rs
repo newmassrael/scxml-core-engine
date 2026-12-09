@@ -57,11 +57,12 @@
 // one share a round keeps the buffer's length below it, and is held to the
 // shares of the rounds before the current one (eight words of four bytes each
 // reach 32). An algorithm that returns
-// a byte string and does not declare `may-fail` answers its bytes and nothing
-// else, so each of its appends is proven within its buffer's capacity or the
-// algorithm is refused at it ([`appends_are_proven`]); so is each append to a
-// list of a body that declares no `may-fail`, whatever it returns
-// ([`list_appends_are_proven`]), a list's bound being part of its type. A loop's `max-iter`
+// a byte string or a list and does not declare `may-fail` answers the value
+// it built and nothing else, so each of its appends is proven within its
+// buffer's capacity or the algorithm is refused at it
+// ([`appends_are_proven`]); so is each append to a list of a body that
+// declares no `may-fail`, whatever it returns ([`list_appends_are_proven`]),
+// a list's bound being part of its type. A loop's `max-iter`
 // bounds no append: it is a build-time fold's budget, and a backend runs the
 // loop as long as its condition holds.
 
@@ -70,7 +71,7 @@ use std::ops::Range;
 
 use crate::attribute_spelling::AttributeSpelling;
 use crate::forge::expr::{judged, BinOp, Expected, ExprKind, TypedExpr, UnaryOp};
-use crate::forge::model::{AlgorithmStmt, AlgorithmValueType, SceType};
+use crate::forge::model::{AlgorithmStmt, AlgorithmValueType};
 use crate::forge::narrowing::{
     after_algorithm_statement, loop_entry, proves_written, Chain, Facts,
 };
@@ -215,13 +216,14 @@ pub(crate) struct Judgement {
 /// Whether an algorithm that declares `may_fail` or not, and returns
 /// `returned`, has every append of its body proven within its buffer's
 /// capacity, or is refused (`algorithm/append-past-capacity`): one that
-/// returns a byte string and does not declare `may-fail`. Such an algorithm
-/// answers its bytes and nothing else (SCE_FORGE.md §4.12), so where a
-/// backend bounds its buffers (Rust, C11) it is written with no failure to
-/// hand on, and its callers call it so. The one answer the analysis, the
-/// generator and every caller read.
-pub(crate) fn appends_are_proven(may_fail: bool, returned: Option<&SceType>) -> bool {
-    !may_fail && returned == Some(&SceType::Bytes)
+/// returns a buffer, a byte string or a list
+/// ([`AlgorithmValueType::is_append_buffer`]), and does not declare
+/// `may-fail`. Such an algorithm answers the value it built and nothing else
+/// (SCE_FORGE.md §4.12), so where a backend bounds its buffers (Rust, C11) it
+/// is written with no failure to hand on, and its callers call it so. The one
+/// answer the analysis, the generator and every caller read.
+pub(crate) fn appends_are_proven(may_fail: bool, returned: Option<&AlgorithmValueType>) -> bool {
+    !may_fail && returned.is_some_and(AlgorithmValueType::is_append_buffer)
 }
 
 /// Whether every append to a `list<T>` of a body, the output and each working
@@ -2497,8 +2499,8 @@ pub(crate) fn check(
 }
 
 /// The byte-buffer-build contract, enforced (SCE_FORGE.md §4.12): an
-/// algorithm that returns a byte string and does not declare `may-fail`
-/// ([`appends_are_proven`]) is refused at the first of `unproven`, the
+/// algorithm that returns a byte string or a list and does not declare
+/// `may-fail` ([`appends_are_proven`]) is refused at the first of `unproven`, the
 /// appends of its body the analysis could not prove within their buffer's
 /// capacity, and any algorithm that does not declare it at the first of them
 /// that appends to a list ([`list_appends_are_proven`]), placed at the
@@ -2511,12 +2513,7 @@ fn appends_within_capacity(
 ) -> Result<(), crate::forge::error::ForgeError> {
     use crate::forge::error::ValidationError;
     use crate::forge::expression_site::ExpressionSite;
-    let returned = m
-        .signature
-        .return_type
-        .as_ref()
-        .and_then(AlgorithmValueType::scalar);
-    let every = appends_are_proven(m.signature.may_fail, returned);
+    let every = appends_are_proven(m.signature.may_fail, m.signature.return_type.as_ref());
     let lists = list_appends_are_proven(m.signature.may_fail);
     let Some(first) = unproven
         .into_iter()
@@ -2751,6 +2748,7 @@ fn declared_ranges(node: &TypedExpr, ctx: &TypeCtx<'_>, env: &mut Env) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::model::SceType;
 
     fn u8t() -> AlgorithmValueType {
         AlgorithmValueType::Scalar(SceType::Uint8)
