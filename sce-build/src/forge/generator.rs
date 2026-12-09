@@ -58142,7 +58142,7 @@ impl<'a> AlgorithmTypes<'a> {
             if let Some(bound) = param.bound.as_ref().filter(|bound| bound.expr.is_none()) {
                 type_ctx
                     .stated_lengths
-                    .insert(param.name.as_str(), u64::from(bound.max));
+                    .insert(param.name.as_str(), bound.clone());
             }
         }
         // What `_x.limits.<name>` reads (docs/adr/0050).

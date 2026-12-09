@@ -2332,13 +2332,12 @@ fn judge_bounded_argument(
 /// seen through every `optional<…>`: the bound a parameter of the algorithm
 /// whose body `ctx` types states (docs/adr/0169, D2.4), the bound of a list
 /// the body holds ([`TypeCtx::held_lists`]), or the bound the type of a place
-/// of `ctx` states. `None` for a value that reads no such place.
+/// of `ctx` states. Each keeps the name a build moves it by. `None` for a
+/// value that reads no such place.
 fn held_bound(arg: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<crate::forge::value_type::Bound> {
     let path = place_path(arg)?;
-    if let Some(most) = ctx.stated_lengths.get(path.as_str()) {
-        return u32::try_from(*most)
-            .ok()
-            .map(crate::forge::value_type::Bound::of);
+    if let Some(stated) = ctx.stated_lengths.get(path.as_str()) {
+        return Some(stated.clone());
     }
     if let Some(held) = ctx.held_lists.get(path.as_str()) {
         return held.max.clone();
@@ -2352,7 +2351,9 @@ fn held_bound(arg: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<crate::forge::value_
 /// map, the set or the optional value it takes (docs/adr/0169, D2.4), as a
 /// value is held to a place: it stands there where `held` fits `taken`, and
 /// is refused where it may hold more or where no place states its bound.
-/// `unit` names what the two bounds count.
+/// `unit` names what the two bounds count. A bound a name carries has the
+/// number this build gives the name (docs/adr/0050), so the refusal says the
+/// name, as the refusal of a text does ([`judge_bounded_argument`]).
 fn judge_held_bound(
     arg: &TypedExpr,
     callee: &str,
@@ -2381,6 +2382,16 @@ fn judge_held_bound(
             taken.upper()
         ),
         got: match held {
+            Some(crate::forge::value_type::Bound {
+                max,
+                limit: Some(limit),
+                expr: None,
+                open: None,
+                ..
+            }) => format!(
+                "`{observed}`, whose place holds at most {max} {unit} as this build bounds \
+                 `{limit}` (`--limit {limit}=N` gives it another number),"
+            ),
             Some(held) => format!(
                 "`{observed}`, whose place holds at most {} {unit},",
                 held.upper()

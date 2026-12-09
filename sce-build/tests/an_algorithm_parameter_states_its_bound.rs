@@ -196,6 +196,143 @@ fn a_list_lent_to_a_parameter_is_held_to_the_bound_it_states() {
     }
 }
 
+/// A parameter's bound a name carries (`[name=N]`, docs/adr/0050) is read as
+/// the number the build gives the name, the written one where the build gives
+/// none, and keeps the name: a list's and a map's alike, so a document that
+/// names its bounds as its build's limits file does takes them. Red where
+/// `read_algorithm_slot_type` (`sce-build/src/forge/parser.rs`) reads the
+/// parameter's bound before the build's limits are laid on it.
+#[test]
+fn a_named_bound_on_a_parameter_is_the_number_the_build_gives_its_name() {
+    let text = algorithm(
+        "probe",
+        "",
+        r#"    <sce:param name="licenses" type="list&lt;uint16&gt;[user_licenses=4096]"/>
+    <sce:param name="pool" type="map&lt;string[36], uint32&gt;[max_pool_keys=1024]"/>
+    <sce:return type="uint32"/>"#,
+        r#"    <sce:return expr="len(licenses)"/>"#,
+    );
+    let read = || -> Vec<(String, Option<(u32, Option<String>)>)> {
+        let parsed: ParsedForge = parse_forge_with_imports(&text, LABEL)
+            .unwrap_or_else(|e| panic!("the algorithm parses: {e:?}"))
+            .expect("a forge document");
+        let ForgeDocument::Algorithm(model) = &parsed.document else {
+            panic!("an algorithm, got {:?}", parsed.document.kind());
+        };
+        model
+            .signature
+            .params
+            .iter()
+            .map(|param| {
+                (
+                    param.name.clone(),
+                    param
+                        .bound
+                        .as_ref()
+                        .map(|bound| (bound.max, bound.limit.clone())),
+                )
+            })
+            .collect()
+    };
+    let named = |max: u32, name: &str| Some((max, Some(name.to_string())));
+    assert_eq!(
+        read(),
+        vec![
+            ("licenses".to_string(), named(4096, "user_licenses")),
+            ("pool".to_string(), named(1024, "max_pool_keys")),
+        ]
+    );
+    let limits = sce_build::limits::Limits::none()
+        .with("user_licenses", 8192)
+        .and_then(|limits| limits.with("max_pool_keys", 2048))
+        .expect("two limits");
+    let _scope = sce_build::limits::scope(&limits);
+    assert_eq!(
+        read(),
+        vec![
+            ("licenses".to_string(), named(8192, "user_licenses")),
+            ("pool".to_string(), named(2048, "max_pool_keys")),
+        ]
+    );
+}
+
+/// An algorithm `probe_count` that answers the length of the list of `uint16`
+/// it takes, of at most `bound`, written as a bracket holds it.
+fn count_within(bound: &str) -> String {
+    algorithm(
+        "probe_count",
+        "",
+        &format!(
+            r#"    <sce:param name="xs" type="list&lt;uint16&gt;[{bound}]"/>
+    <sce:return type="uint32"/>"#
+        ),
+        r#"    <sce:return expr="len(xs)"/>"#,
+    )
+}
+
+/// An algorithm `probe_caller` that imports `probe_count` as `Count` and
+/// lends it its parameter `held`, a list of at most `bound`, in `call`.
+fn lender(bound: &str, call: &str) -> String {
+    algorithm(
+        "probe_caller",
+        r#"  <sce:import kind="algorithm" src="probe_count.scxml" as="Count"/>"#,
+        &format!(
+            r#"    <sce:param name="held" type="list&lt;uint16&gt;[{bound}]"/>
+    <sce:return type="uint32"/>"#
+        ),
+        call,
+    )
+}
+
+/// The lending of `lender`, as an expression and as a `<sce:call>`.
+const LENT: [&str; 2] = [
+    r#"    <sce:return expr="Count(held)"/>"#,
+    r#"    <sce:call target="Count" args="held"/>
+    <sce:return expr="0"/>"#,
+];
+
+/// A list lent under a named bound stands where the number the build gives
+/// the name fits the parameter's bound, and a refusal names the limit, as the
+/// refusal of a text does: the same document is taken by a build that gives
+/// the name a number that fits. Red where `judge_held_bound`
+/// (`sce-build/src/forge/expr.rs`) states the held bound with no name, or
+/// where `TypeCtx::stated_lengths` keeps a parameter's bound as a bare number.
+#[test]
+fn a_list_lent_under_a_named_bound_is_refused_naming_its_limit() {
+    for call in LENT {
+        let (_dir, path) = written(&[
+            ("probe_count.scxml", count_within("user_licenses=4096")),
+            ("probe_caller.scxml", lender("user_licenses=4096", call)),
+        ]);
+        generated(&path, Language::Rust)
+            .unwrap_or_else(|e| panic!("a list of one limit's bound is lent: {e}\n{call}"));
+        let (_dir, path) = written(&[
+            ("probe_count.scxml", count_within("user_licenses=4096")),
+            ("probe_caller.scxml", lender("held_licenses=8192", call)),
+        ]);
+        let err = generated(&path, Language::Rust).expect_err("a list of at most 8192 is refused");
+        let (code, why) = refusal_of(&err);
+        assert!(
+            matches!(code, DiagnosticCode::ExpressionTypeMismatch),
+            "{code:?}: {why}\n{call}"
+        );
+        assert!(
+            why.contains(
+                "`held`, whose place holds at most 8192 elements as this build bounds \
+                 `held_licenses` (`--limit held_licenses=N` gives it another number),"
+            ),
+            "{why}"
+        );
+        let limits = sce_build::limits::Limits::none()
+            .with("held_licenses", 4096)
+            .expect("a limit");
+        let _scope = sce_build::limits::scope(&limits);
+        generated(&path, Language::Rust).unwrap_or_else(|e| {
+            panic!("a build that bounds held_licenses at 4096 lends the list: {e}\n{call}")
+        });
+    }
+}
+
 /// The range analysis reads `len` of a list parameter as at most the bound it
 /// states: a length of at most 255 fits a `uint8`, so the store is proven
 /// safe, and one of at most 256 is an operation that can fail, which an
