@@ -231,7 +231,22 @@ fn a_text_is_lifted_into_the_union_by_its_reader() {
             // docs/adr/0110, D2: the lift says why not through the log seam.
             "SCE_TEXT_PUT_LITERAL(&sce_said, \"the text is no value of ",
             "_sce_log_write(SCE_LOG_WARNING, \"<sce:lift>\", 10u, sce_line, sce_said.len);",
-            "sce_optional_record_static_union_union_union_shape_some(sce_lifted)",
+            // docs/adr/0175, amendment for C11 and C++: the union is read into
+            // the machine's scratch, never a local of its bound, and the
+            // optional variable takes it where it stands, its value and then
+            // its flag, with no optional value built beside it.
+            "static_union_union_union_shape_t *const sce_lifted = \
+             &sm->scratch.lifted.of_static_union_union_union_shape; \
+             memset(sce_lifted, 0, sizeof(*sce_lifted));",
+            "void *const sce_into = sce_lifted;",
+            "sm->policy.v_lifted.value = *sce_lifted; sm->policy.v_lifted.present = true;",
+            "        static_union_union_union_shape_t of_static_union_union_union_shape;",
+            "    } lifted;",
         ],
+    );
+    assert!(
+        !code.contains("static_union_union_union_shape_t sce_lifted;")
+            && !code.contains("_some(sce_lifted)"),
+        "no lifted value stands on the stack:\n{code}"
     );
 }
