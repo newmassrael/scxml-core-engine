@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! What a tensor graph admits of what TOSA 1.1.0 names (docs/adr/0177, D2 and
-//! D4): a data type, an operator, a profile, an extension or a rounding mode
-//! read by its name in the specification, and each operator's arguments.
+//! D4): a data type, an operator, a profile, an extension, a rounding mode or
+//! a resize mode read by its name in the specification, and each operator's
+//! arguments.
 //!
 //! §tosa-1.7: the profiles and their extensions, each Complete or
 //! Experimental, and the profiles each extension requires. PRO-INT and its
@@ -19,6 +20,7 @@
 //! requires.
 
 use crate::ops::RoundingMode;
+use crate::resize::ResizeMode;
 use crate::tensor::{DType, Operator};
 
 /// What a name of the specification is to a tensor graph.
@@ -43,7 +45,7 @@ pub enum Admission<T> {
 /// REVERSE and TRANSPOSE, then CONST_SHAPE and the data layout operators
 /// that read a `shape_t` or a list of inputs, then GATHER and SCATTER, then
 /// the pooling operators, then the convolutions.
-pub const ADMITTED_OPERATORS: [Operator; 53] = [
+pub const ADMITTED_OPERATORS: [Operator; 54] = [
     Operator::Const,
     Operator::Identity,
     Operator::Reshape,
@@ -97,6 +99,7 @@ pub const ADMITTED_OPERATORS: [Operator; 53] = [
     Operator::Conv3d,
     Operator::DepthwiseConv2d,
     Operator::TransposeConv2d,
+    Operator::Resize,
 ];
 
 /// The data types of PRO-INT and its Complete extensions, in the order a
@@ -180,7 +183,7 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 24] = [
 
 /// Every other operator the specification defines, which the accepted set
 /// grows to hold one at a time (docs/adr/0177, D4).
-const OTHER_OPERATORS: [&str; 17] = [
+const OTHER_OPERATORS: [&str; 16] = [
     "FFT2D",
     "RFFT2D",
     "ERF",
@@ -196,7 +199,6 @@ const OTHER_OPERATORS: [&str; 17] = [
     "RSQRT",
     "SIN",
     "REDUCE_PRODUCT",
-    "RESIZE",
     "CUSTOM",
 ];
 
@@ -301,7 +303,8 @@ pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'stat
             | Operator::Conv2d
             | Operator::Conv3d
             | Operator::DepthwiseConv2d
-            | Operator::TransposeConv2d => Some("EXT-INT16"),
+            | Operator::TransposeConv2d
+            | Operator::Resize => Some("EXT-INT16"),
             Operator::Const
             | Operator::Identity
             | Operator::Reshape
@@ -382,6 +385,15 @@ pub fn rounding_mode(name: &str) -> Admission<RoundingMode> {
     }
 }
 
+/// RESIZE's mode `name` names.
+pub fn resize_mode(name: &str) -> Admission<ResizeMode> {
+    match name {
+        "NEAREST_NEIGHBOR" => Admission::Admitted(ResizeMode::NearestNeighbor),
+        "BILINEAR" => Admission::Admitted(ResizeMode::Bilinear),
+        _ => Admission::Unknown,
+    }
+}
+
 /// What an argument of an operator is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Role {
@@ -411,6 +423,8 @@ pub enum AttributeType {
     InOut,
     /// `rounding_mode_t`, a name [`rounding_mode`] reads.
     RoundingMode,
+    /// `resize_mode_t`, a name [`resize_mode`] reads.
+    ResizeMode,
     /// A tensor of `i32_t` of rank 1, written as the list of its elements.
     I32List,
     /// The `values` of CONST and of CONST_SHAPE, a tensor of the output's
@@ -559,6 +573,13 @@ const TRANSPOSE_CONV2D_ARGUMENTS: [Argument; 7] = [
     attribute("out_pad", AttributeType::I32List),
     attribute("stride", AttributeType::I32List),
 ];
+const RESIZE_ARGUMENTS: [Argument; 5] = [
+    input("input"),
+    shape_input("scale"),
+    shape_input("offset"),
+    shape_input("border"),
+    attribute("mode", AttributeType::ResizeMode),
+];
 const CAST_ARGUMENTS: [Argument; 2] = [
     input("input"),
     attribute("input_unsigned", AttributeType::Bool),
@@ -630,6 +651,7 @@ impl Operator {
                 &CONVOLUTION_ARGUMENTS
             }
             Operator::TransposeConv2d => &TRANSPOSE_CONV2D_ARGUMENTS,
+            Operator::Resize => &RESIZE_ARGUMENTS,
         }
     }
 }

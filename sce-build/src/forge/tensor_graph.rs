@@ -36,9 +36,9 @@ use sce_tensor_graph_reference::{
     check_argmax, check_avg_pool2d, check_cast, check_clamp, check_concat, check_const_shape,
     check_constant, check_convolution, check_elementwise, check_gather, check_identity,
     check_matmul, check_max_pool2d, check_pad, check_reduce, check_rescale, check_reshape,
-    check_reverse, check_scatter, check_slice, check_table, check_tile, check_transpose,
-    tensor_size, Convolve, DType, Elementwise, Invalid, Operator, Reduction, Rescale, RoundingMode,
-    Tensor, TensorType, Window,
+    check_resize, check_reverse, check_scatter, check_slice, check_table, check_tile,
+    check_transpose, tensor_size, Convolve, DType, Elementwise, Invalid, Operator, Reduction,
+    Rescale, ResizeMode, RoundingMode, Tensor, TensorType, Window,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -352,7 +352,8 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::Pad
         | Operator::Slice
         | Operator::Tile
-        | Operator::MaxPool2d => false,
+        | Operator::MaxPool2d
+        | Operator::Resize => false,
         Operator::Add
         | Operator::Clamp
         | Operator::Matmul
@@ -473,6 +474,14 @@ fn check_graph<'a>(
             Operator::MaxPool2d => {
                 check_max_pool2d(input("input"), PoolWindow::of(op).window(), output)
             }
+            Operator::Resize => check_resize(
+                input("input"),
+                constant(op, &constants, "scale"),
+                constant(op, &constants, "offset"),
+                constant(op, &constants, "border"),
+                resize_mode_of(op),
+                output,
+            ),
             Operator::Conv2d
             | Operator::Conv3d
             | Operator::DepthwiseConv2d
@@ -606,6 +615,14 @@ fn bounds_of(
         Operator::MaxPool2d => {
             bounds::max_pool2d(input("input"), PoolWindow::of(op).window(), &op.shape)
         }
+        Operator::Resize => bounds::resize(
+            input("input"),
+            constant(op, constants, "scale"),
+            constant(op, constants, "offset"),
+            constant(op, constants, "border"),
+            resize_mode_of(op),
+            &op.shape,
+        ),
         Operator::Conv2d
         | Operator::Conv3d
         | Operator::DepthwiseConv2d
@@ -843,6 +860,14 @@ fn evaluate<'a>(
             Operator::MaxPool2d => {
                 reference::max_pool2d(value("input"), PoolWindow::of(op).window(), &op.shape)?
             }
+            Operator::Resize => reference::resize(
+                value("input"),
+                value("scale"),
+                value("offset"),
+                value("border"),
+                resize_mode_of(op),
+                &op.shape,
+            )?,
             operator @ (Operator::Conv2d
             | Operator::Conv3d
             | Operator::DepthwiseConv2d
@@ -1180,6 +1205,17 @@ fn boolean(op: &TensorOp, name: &str) -> bool {
     match op.argument(name) {
         Some(TensorArgumentValue::Bool(value)) => *value,
         _ => unreachable!("the parser held {name} of {} to a bool_t", op.operator),
+    }
+}
+
+/// RESIZE's mode.
+fn resize_mode_of(op: &TensorOp) -> ResizeMode {
+    match op.argument("mode") {
+        Some(TensorArgumentValue::ResizeMode(name)) => match admission::resize_mode(name) {
+            Admission::Admitted(mode) => mode,
+            _ => unreachable!("the parser admitted the resize mode {name}"),
+        },
+        _ => unreachable!("the parser held RESIZE's mode"),
     }
 }
 

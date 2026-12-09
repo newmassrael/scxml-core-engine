@@ -32,6 +32,9 @@
 {% macro coordinate(r) %}{% set lead = r.start is not none or r.shift %}{% if r.start %}{{ part(r.start) }}{% endif %}{% if r.shift %}{% if r.start %} + {% endif %}{{ r.shift }}{% endif %}{% if r.tap %}{% if lead %}{{ " - " if r.descending else " + " }}{% endif %}{{ part(r.tap) }}{% endif %}{% if not lead and not r.tap %}0{% endif %}{% endmacro %}
 {% macro reach_in(r) %}{{ inside(r, "sce_" ~ r.name) }}{% if r.every %}{% if r.least is not none or r.below is not none %} && {% endif %}sce_{{ r.name }} % {{ r.every }} == 0{% endif %}{% endmacro %}
 {% macro conv_in_input(v) %}{% for r in v.reaches if r.guarded %}{{ reach_in(r) }}{% if not loop.last %} && {% endif %}{% endfor %}{% endmacro %}
+{% macro low(a, q) %}{% if a.lift %}{{ q }}.max(1) - 1{% else %}{{ q }} - 1{% endif %}{% endmacro %}
+{% macro high(a, v) %}{% if a.cap is not none %}{{ v }}.min({{ a.cap }}){% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro sample_at(a) %}{% if a.start %}{{ part(a.start) }}{% if a.add %} + {{ a.add }}{% endif %}{% else %}{{ a.add }}{% endif %}{% endmacro %}
 {% macro take(f, r) %}{% if f.kind == "max" %}sce_acc = sce_acc.max(i64::from({{ at(r) }})){% else %}sce_acc += i64::from({{ at(r) }}){{ minus(f.input_zp) }}{% endif %}{% endmacro %}
 {% macro from_fn(reads) %}::core::array::from_fn(|{% if reads %}sce_o{% else %}_{% endif %}|{% endmacro %}
 {% macro operand(o, acc) %}{% if o.zero_point == 0 %}{{ acc }}::from({{ at(o.read) }}){% else %}({{ acc }}::from({{ at(o.read) }}){{ minus(o.zero_point) }}){% endif %}{% endmacro %}
@@ -294,6 +297,42 @@ pub fn {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: &[{{ p.held 
             })
             .sum::<{{ v.accumulator }}>()
             + {{ at(v.bias) }}
+    });
+{% elif c.kind == "resize" %}
+{# A RESIZE (docs/adr/0177, step 7): each spatial coordinate sampled on
+   the input's, the quotient `sce_yq` one past the input's coordinate at or
+   before the position, or the nearest, and the remainder the distance past
+   it; the nearest element, or the four around the position each by its
+   weight. #}
+{% set z = c.resize %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
+{% for a in [z.rows, z.columns] %}
+        let sce_{{ a.name }}s = {{ sample_at(a) }};
+        let sce_{{ a.name }}q = sce_{{ a.name }}s{% if a.unit != 1 %} / {{ a.unit }}{% endif %};
+{% if z.read.kind == "nearest" %}
+{% if a.cap is not none %}
+        let sce_{{ a.name }}l = {{ low(a, "sce_" ~ a.name ~ "q") }};
+        let sce_{{ a.name }} = {{ high(a, "sce_" ~ a.name ~ "l") }};
+{% else %}
+        let sce_{{ a.name }} = {{ low(a, "sce_" ~ a.name ~ "q") }};
+{% endif %}
+{% else %}
+        let sce_{{ a.name }}0 = {{ low(a, "sce_" ~ a.name ~ "q") }};
+        let sce_{{ a.name }}1 = {{ high(a, "sce_" ~ a.name ~ "q") }};
+        let sce_d{{ a.name }}: {{ z.read.accumulator }} = {% if a.unit == 1 %}0{% else %}(sce_{{ a.name }}s % {{ a.unit }}) as {{ z.read.accumulator }}{% endif %};
+        let sce_w{{ a.name }} = {{ a.unit }} - sce_d{{ a.name }};
+{% endif %}
+{% endfor %}
+{% if z.read.kind == "nearest" %}
+        {{ at(z.read.input) }}
+{% else %}
+{% set k = z.read.corners %}
+{% set acc = z.read.accumulator %}
+        {{ acc }}::from({{ at(k[0]) }}) * sce_wy * sce_wx
+            + {{ acc }}::from({{ at(k[1]) }}) * sce_wy * sce_dx
+            + {{ acc }}::from({{ at(k[2]) }}) * sce_dy * sce_wx
+            + {{ acc }}::from({{ at(k[3]) }}) * sce_dy * sce_dx
+{% endif %}
     });
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}

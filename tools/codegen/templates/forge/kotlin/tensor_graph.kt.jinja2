@@ -44,6 +44,9 @@
 {% macro coordinate(r) %}{% set lead = r.start is not none or r.shift %}{% if r.start %}{{ part(r.start) }}{% endif %}{% if r.shift %}{% if r.start %} + {% endif %}{{ r.shift }}{% endif %}{% if r.tap %}{% if lead %}{{ " - " if r.descending else " + " }}{% endif %}{{ part(r.tap) }}{% endif %}{% if not lead and not r.tap %}0{% endif %}{% endmacro %}
 {% macro reach_in(r) %}{{ inside(r, "sce_" ~ r.name) }}{% if r.every %}{% if r.least is not none or r.below is not none %} && {% endif %}sce_{{ r.name }} % {{ r.every }} == 0{% endif %}{% endmacro %}
 {% macro conv_in_input(v) %}{% for r in v.reaches if r.guarded %}{{ reach_in(r) }}{% if not loop.last %} && {% endif %}{% endfor %}{% endmacro %}
+{% macro low(a, q) %}{% if a.lift %}maxOf({{ q }}, 1) - 1{% else %}{{ q }} - 1{% endif %}{% endmacro %}
+{% macro high(a, v) %}{% if a.cap is not none %}minOf({{ v }}, {{ a.cap }}){% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro sample_at(a) %}{% if a.start %}{{ part(a.start) }}{% if a.add %} + {{ a.add }}{% endif %}{% else %}{{ a.add }}{% endif %}{% endmacro %}
 {% macro clip(v, least, most) %}if ({{ v }} < {{ least }}) {{ least }} else if ({{ v }} > {{ most }}) {{ most }} else {{ v }}{% endmacro %}
 {# An elementwise step (docs/adr/0177, step 7): its arguments read as
    `sce_a`, `sce_b` and `sce_c`, an integer one widened to a `Long`, in
@@ -302,6 +305,40 @@ fun {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: {{ kttype(p.hel
 {% endif %}
         }
         {{ s.ident }}[sce_o] = (sce_sum + {{ at(v.bias) }}){{ to(s.held) }}
+{% elif c.kind == "resize" %}
+{# A RESIZE (docs/adr/0177, step 7): each spatial coordinate sampled on
+   the input's, the quotient `sce_yq` one past the input's coordinate at or
+   before the position, or the nearest, and the remainder the distance past
+   it; the nearest element, or the four around the position each by its
+   weight. #}
+{% set z = c.resize %}
+{% set widen = ".toInt()" if z.read.kind == "nearest" or z.read.accumulator == "i32" else ".toLong()" %}
+{% for a in [z.rows, z.columns] %}
+        val sce_{{ a.name }}s = {{ sample_at(a) }}
+        val sce_{{ a.name }}q = sce_{{ a.name }}s{% if a.unit != 1 %} / {{ a.unit }}{% endif %}
+{% if z.read.kind == "nearest" %}
+{% if a.cap is not none %}
+        val sce_{{ a.name }}l = {{ low(a, "sce_" ~ a.name ~ "q") }}
+        val sce_{{ a.name }} = {{ high(a, "sce_" ~ a.name ~ "l") }}
+{% else %}
+        val sce_{{ a.name }} = {{ low(a, "sce_" ~ a.name ~ "q") }}
+{% endif %}
+{% else %}
+        val sce_{{ a.name }}0 = {{ low(a, "sce_" ~ a.name ~ "q") }}
+        val sce_{{ a.name }}1 = {{ high(a, "sce_" ~ a.name ~ "q") }}
+        val sce_d{{ a.name }} = ({% if a.unit == 1 %}0{% else %}sce_{{ a.name }}s % {{ a.unit }}{% endif %}){{ widen }}
+        val sce_w{{ a.name }} = {{ a.unit }} - sce_d{{ a.name }}
+{% endif %}
+{% endfor %}
+{% if z.read.kind == "nearest" %}
+        {{ s.ident }}[sce_o] = {{ at(z.read.input) }}
+{% else %}
+{% set k = z.read.corners %}
+        {{ s.ident }}[sce_o] = ({{ at(k[0]) }}{{ widen }} * sce_wy * sce_wx +
+            {{ at(k[1]) }}{{ widen }} * sce_wy * sce_dx +
+            {{ at(k[2]) }}{{ widen }} * sce_dy * sce_wx +
+            {{ at(k[3]) }}{{ widen }} * sce_dy * sce_dx){{ to(s.held) }}
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         val sce_value = {% if r.mask is not none %}({{ wide(r.input) }} and {{ long(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp, "L") }}
