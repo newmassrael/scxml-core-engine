@@ -59,8 +59,9 @@ pub use filter::{lift, Filter, FilterRule};
 pub use group::{Aggregate, Group};
 pub use join::{Join, JoinRule};
 pub use relations::{
-    name_of, PairChange, Principal, RelationRule, Relations, Rewrite, RewriteTerm, Tuple,
+    name_of, principal, PairChange, PairChanges, Principal, RelationRule, Relations, Rewrite,
+    RewriteTerm, Tuple,
 };
 pub use sce_portable_bytes::exact_sum::Format;
-pub use viewers::{ViewHold, Viewers, ViewersFull};
+pub use viewers::{KeptViewers, ViewHold, Viewers, ViewersFull};
 pub use work::ViewWork;

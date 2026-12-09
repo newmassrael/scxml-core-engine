@@ -12,7 +12,7 @@
 //! names the view it was given for by its type, so a hold of one view is no
 //! hold of another.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use core::fmt;
 use core::marker::PhantomData;
 
@@ -130,9 +130,44 @@ impl Viewers {
     }
 }
 
+/// The viewers a circuit lifted over its viewers computes for (D6): those its
+/// machine keeps, each once, with no bound of its own, the machine's
+/// [`Viewers`] holding it to `max_viewers`.
+#[derive(Debug, Clone, Default)]
+pub struct KeptViewers {
+    viewers: BTreeSet<Atom>,
+}
+
+impl KeptViewers {
+    /// No viewer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Keep `viewer`: whether it was not kept already.
+    pub fn insert(&mut self, viewer: Atom) -> bool {
+        self.viewers.insert(viewer)
+    }
+
+    /// Stop keeping `viewer`: whether it was kept.
+    pub fn remove(&mut self, viewer: &Atom) -> bool {
+        self.viewers.remove(viewer)
+    }
+
+    /// Whether `viewer` is kept.
+    pub fn contains(&self, viewer: &Atom) -> bool {
+        self.viewers.contains(viewer)
+    }
+
+    /// Every viewer kept, in the order of D2.
+    pub fn iter(&self) -> impl Iterator<Item = &Atom> {
+        self.viewers.iter()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Viewers, ViewersFull};
+    use super::{KeptViewers, Viewers, ViewersFull};
     use crate::view_maintenance::Atom;
 
     struct Board;
@@ -159,5 +194,24 @@ mod tests {
         assert_eq!(viewers.release(bob), Some(Atom::Integer(8)));
         assert_eq!(viewers.release(carl), Some(Atom::Integer(9)));
         assert!(viewers.is_empty());
+    }
+
+    #[test]
+    fn a_circuit_keeps_each_viewer_once() {
+        let mut kept = KeptViewers::new();
+        assert!(kept.insert(Atom::Integer(8)));
+        assert!(kept.insert(Atom::Integer(7)));
+        assert!(
+            !kept.insert(Atom::Integer(7)),
+            "a viewer kept twice is kept once"
+        );
+        assert!(kept.contains(&Atom::Integer(7)));
+        assert_eq!(
+            kept.iter().cloned().collect::<alloc::vec::Vec<_>>(),
+            [Atom::Integer(7), Atom::Integer(8)]
+        );
+        assert!(kept.remove(&Atom::Integer(7)));
+        assert!(!kept.remove(&Atom::Integer(7)));
+        assert!(!kept.contains(&Atom::Integer(7)));
     }
 }

@@ -45,6 +45,15 @@ use super::work::ViewWork;
 /// A principal: its type and its identity.
 pub type Principal = (String, Atom);
 
+/// The principal of the type `ty` and the identity `id`, as a circuit
+/// names a viewer of the type its view names (`person` or `instance`).
+pub fn principal(ty: &str, id: &Atom) -> Principal {
+    (String::from(ty), id.clone())
+}
+
+/// The changes of what the relations derive one change of their tuples gives.
+pub type PairChanges = Vec<PairChange>;
+
 /// One relation tuple (D5).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Tuple {
@@ -255,7 +264,7 @@ impl Relations {
         removed: &[Tuple],
         added: &[Tuple],
         work: &mut ViewWork,
-    ) -> Vec<PairChange> {
+    ) -> PairChanges {
         let mut changed: Vec<&Tuple> = Vec::new();
         for tuple in removed {
             if self.untuple(tuple) {
