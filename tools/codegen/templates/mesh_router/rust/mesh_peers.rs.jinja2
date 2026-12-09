@@ -15,6 +15,14 @@ sce_rust_mesh::peers::HttpsAuthenticator::{% if word == "bearer" %}Bearer{% elif
 {%- macro receipt(durable) -%}
 {%- if durable %}sce_rust_mesh::peers::Receipt::Durable { window: {{ durable.window }}, retry_ms: {{ durable.retry_ms }} }{% else %}sce_rust_mesh::peers::Receipt::Transport{% endif %}
 {%- endmacro %}
+{#- Where a keyed pool reads a session's key: `topology::KeyedPool::key_from`, a
+    `SessionKeySource` written as `{"source": "field", "field": <name>}`, `{"source": "client"}`
+    or `{"source": "one"}`, the last a pool that keeps one session (docs/adr/0114, D4). The
+    machine's own pool reads its key by it, and a sender over the store keys what it sends the
+    receiving pool by that pool's (docs/adr/0182, D2). -#}
+{%- macro key_source(key_from) -%}
+sce_rust_mesh::peers::KeyFrom::{% if key_from.source == "field" %}Field("{{ key_from.field | escape_rust }}"){% elif key_from.source == "client" %}Client{% else %}One{% endif %}
+{%- endmacro %}
 {#- One limiter of an HTTPS server's edge (docs/adr/0109, D2), or none. -#}
 {%- macro edge_rate(rate) -%}
 {%- if rate %}Some(sce_rust_mesh::peers::EdgeRate { interval_ms: {{ rate.interval_ms }}, burst: {{ rate.burst }} }){% else %}None{% endif %}
@@ -150,6 +158,12 @@ pub const MACHINE: Machine = Machine {
                 receipt: {{ receipt(peer.link.receipt) }},
                 retain_ms: {{ peer.link.retain_ms }},
             },
+{%- elif peer.link.kind == "store" %}
+            link: PeerLink::Store {
+                window: {{ peer.link.window }},
+                key_from: {{ key_source(peer.link.key_from) }},
+                max_key_bytes: {{ peer.link.max_key_bytes }},
+            },
 {%- else %}
             link: PeerLink::WssAccept {
                 keepalive_ms: {% if peer.link.keepalive_ms %}Some({{ peer.link.keepalive_ms }}){% else %}None{% endif %},
@@ -168,17 +182,8 @@ pub const MACHINE: Machine = Machine {
     against the document. -#}
 {%- if sessions %}
     sessions: Some(sce_rust_mesh::peers::Sessions {
-{#- `topology::KeyedPool::key_from`, a `SessionKeySource` written as
-    `{"source": "field", "field": <name>}`, `{"source": "client"}` or
-    `{"source": "one"}`, the last a pool that keeps one session
-    (docs/adr/0114, D4). -#}
-{%- if sessions.key_from.source == "field" %}
-        key_from: sce_rust_mesh::peers::KeyFrom::Field("{{ sessions.key_from.field | escape_rust }}"),
-{%- elif sessions.key_from.source == "client" %}
-        key_from: sce_rust_mesh::peers::KeyFrom::Client,
-{%- elif sessions.key_from.source == "one" %}
-        key_from: sce_rust_mesh::peers::KeyFrom::One,
-{%- endif %}
+{#- Where the pool reads a session's key (`key_source`). #}
+        key_from: {{ key_source(sessions.key_from) }},
         max_key_bytes: {{ sessions.max_key_bytes }},
         idle_ms: {{ sessions.idle_ms }},
         max_live: {{ sessions.max_live }},

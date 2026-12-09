@@ -4764,6 +4764,56 @@ pub fn followed_entry_events(
     Ok(events)
 }
 
+/// The keyed pool of each machine `machine` is bound to over the store
+/// (`transport: store`, docs/adr/0182, D2), by its name, as that machine's own
+/// build resolves it from its document ([`resolve_keyed_pool_following`]): a
+/// sender reads the key of what it sends the machine by the receiving pool's
+/// `key_from`, and refuses at admit a key past the receiving pool's bound, with
+/// the reason the receiving pool would have given, so the two cannot read one
+/// envelope two ways. Each such machine's document is read as `reading` says
+/// ([`parse_machine_source`]), and one that cannot be read or does not resolve
+/// is refused as the receiver of a send is. Empty for a machine bound over no
+/// store. Both ends of a store binding are keyed pools the host starts
+/// (`deploy::validate_store_bindings`; a child session declares no `sessions:`),
+/// so each names a document of its own.
+pub fn store_peer_pools(
+    machine: &str,
+    deploy: &DeployConfig,
+    deploy_dir: &Path,
+    reading: &crate::DocumentReading<'_>,
+) -> Result<BTreeMap<String, KeyedPool>, crate::mesh::error::MeshError> {
+    let mut pools = BTreeMap::new();
+    let Some(entry) = deploy
+        .topology
+        .values()
+        .find_map(|d| d.machines.get(machine))
+    else {
+        return Ok(pools);
+    };
+    let mut peers: Vec<&str> = entry
+        .bindings
+        .iter()
+        .filter(|(_, binding)| binding.transport == "store")
+        .map(|(target, _)| target.name())
+        .collect();
+    peers.sort_unstable();
+    for peer in peers {
+        let Some(peer_entry) = deploy.topology.values().find_map(|d| d.machines.get(peer)) else {
+            continue;
+        };
+        let Some(sessions) = &peer_entry.sessions else {
+            continue;
+        };
+        let Some(model) = parse_machine_source(peer, peer_entry, deploy_dir, reading)? else {
+            continue;
+        };
+        let followed = followed_entry_events(peer, deploy, deploy_dir, reading)?;
+        let pool = resolve_keyed_pool_following(peer, sessions, &model, &followed)?;
+        pools.insert(peer.to_string(), pool);
+    }
+    Ok(pools)
+}
+
 /// The names `machine` follows (`follows:`), as its deployment entry writes
 /// them; none for a machine the deployment does not declare.
 fn followed_names<'d>(machine: &str, deploy: &'d DeployConfig) -> &'d [String] {

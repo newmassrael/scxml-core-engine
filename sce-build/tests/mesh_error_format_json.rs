@@ -317,7 +317,7 @@ topology:
     );
     assert_eq!(
         rec["fix"]["candidates"],
-        serde_json::json!(["wss", "zenoh_inbox", "https"]),
+        serde_json::json!(["wss", "zenoh_inbox", "https", "store"]),
         "record: {rec}"
     );
 }
@@ -1291,6 +1291,93 @@ fn a_keyed_pool_reaches_the_rust_peer_table_and_no_other_core() {
                 .is_some_and(|m| m.contains(&format!("the {language} Mesh core"))),
             "record: {rec}"
         );
+    }
+}
+
+/// Two keyed pools of one device bound to each other over the store (docs/adr/0182, D1):
+/// `rooms`, keyed by its requests' `room` field, which [`JOIN_SCHEMA`] bounds to sixteen bytes,
+/// and `row`, keyed by its clients' names.
+const STORE_DEPLOY: &str = r##"
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      rooms:
+        source: rooms.scxml
+        sessions: { key_from: data.room, idle_ms: 30000 }
+        bindings:
+          "#guest": { transport: wss }
+          "#row": { transport: store, window: 8 }
+      row:
+        source: row.scxml
+        sessions: { key_from: client, idle_ms: 30000 }
+        bindings:
+          "#rooms": { transport: store }
+  phone:
+    machines:
+      guest:
+        source: guest.scxml
+        bindings:
+          "#rooms": { transport: wss, url: "wss://rooms.example" }
+"##;
+
+/// docs/adr/0182, D2 and D6: the Rust peer table of each end of a store binding carries the
+/// binding's window and the other end's keying, as the other machine's build reads it from its
+/// document: the rooms key what they send the row by the row's client names, and the row keys
+/// what it sends the rooms by the `room` field the rooms' request schema bounds. Red if the
+/// template or `HostLinkContext` drops the link, or the keying is read from the sending pool.
+#[test]
+fn a_store_binding_reaches_the_rust_peer_tables_with_the_receiving_pools_keying() {
+    for (document, peer, link) in [
+        (
+            "rooms.scxml",
+            "row",
+            [
+                "window: 8,",
+                "key_from: sce_rust_mesh::peers::KeyFrom::Client,",
+                "max_key_bytes: 256,",
+            ],
+        ),
+        (
+            "row.scxml",
+            "rooms",
+            [
+                "window: 1024,",
+                "key_from: sce_rust_mesh::peers::KeyFrom::Field(\"room\"),",
+                "max_key_bytes: 16,",
+            ],
+        ),
+    ] {
+        let dir = ScratchDir::new(&format!("mesh-store-binding-{peer}"));
+        dir.write("join.scxml", JOIN_SCHEMA);
+        dir.write("guest.scxml", GUEST_SCXML);
+        dir.write("rooms.scxml", ROOMS_SCXML);
+        dir.write("row.scxml", ROW_SCXML);
+        let deploy = dir.write("deploy.yaml", STORE_DEPLOY);
+        let out = run_with_deploy_for("rust", &dir.path().join(document), &deploy, dir.path());
+        assert!(
+            out.status.success(),
+            "{document}: the Rust host core carries the store binding; stderr:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let table = generated_file_under(dir.path(), "_mesh_peers.rs");
+        let (_, entry) = table
+            .split_once(&format!("name: \"{peer}\","))
+            .unwrap_or_else(|| panic!("{document}: no peer '{peer}':\n{table}"));
+        assert!(
+            entry.contains("transport: \"store\","),
+            "{document}:\n{table}"
+        );
+        let (_, rest) = entry
+            .split_once("link: PeerLink::Store {")
+            .unwrap_or_else(|| panic!("{document}: no store link:\n{table}"));
+        let (fields, _) = rest.split_once('}').expect("the link closes");
+        for line in link {
+            assert!(
+                fields.contains(line),
+                "{document}: missing `{line}`:\n{table}"
+            );
+        }
     }
 }
 

@@ -1543,8 +1543,8 @@ pub fn lookup(transport: &str) -> Option<&'static TransportDescriptor> {
     // position the store gives (D2), and the receiving pool's reader takes it in once, in the
     // session its receiving key names (D3). Both ends are keyed pools of one device
     // (`deploy::validate_store_bindings`), so only the Rust host core, whose `pool` module keeps
-    // one, can carry it, and it does not yet: `implemented` turns with the pool's queue, which
-    // ADR 0182's order of work builds after this entry.
+    // one, carries it: its pool appends what a session sends with the session's checkpoint and
+    // reads the queues it is bound by (`sce_rust_mesh::pool`, `Pool::over_store`).
     static STORE: TransportDescriptor = TransportDescriptor {
         served_by: TransportService::HOST_CORE,
         // A `<send>` of any event, a keyed pool's requests (`service.request.*`, which
@@ -1555,7 +1555,7 @@ pub fn lookup(transport: &str) -> Option<&'static TransportDescriptor> {
         // pattern of a send is read from its event name, and a send named as a request is a
         // command whose result is a later send.
         capabilities: &[FireForget, RequestReply],
-        implemented: false,
+        implemented: true,
         // A binding names its peer (`#peer`) and nothing else it must: the store is the one the
         // program opened for the device, and the queue is named by the two machines.
         required_binding_fields: &[],
@@ -1678,8 +1678,8 @@ pub fn known_names() -> &'static [&'static str] {
 /// over a client the host supplies, `ZenohClient`, and the Kotlin core has none), so a
 /// Kotlin peer table naming it is refused instead of emitted for a core with no `PeerLink`
 /// for it. The `https` binding is in the Rust core; the Kotlin and Swift cores gain it in
-/// later steps of ADR 0107. The store binding (ADR 0182) is in no core yet: the Rust one, the
-/// only one that keeps a keyed pool, gains it with the pool's queue.
+/// later steps of ADR 0107. The store binding (ADR 0182) is in the Rust core, the only one that
+/// keeps a keyed pool.
 ///
 /// Empty for a transport no host core carries (every transport only the C++
 /// router serves, and an unknown name).
@@ -1688,7 +1688,7 @@ pub fn host_core_languages(transport: &str) -> &'static [crate::generator::Langu
     match transport {
         "wss" => &[Rust, Kotlin, Swift],
         "zenoh_inbox" => &[Rust, Swift],
-        "https" => &[Rust],
+        "https" | "store" => &[Rust],
         _ => &[],
     }
 }
@@ -1786,7 +1786,7 @@ mod tests {
         assert!(d.implemented);
         assert_eq!(
             implemented_names_served_by(ServiceKind::HostCore),
-            ["wss", "zenoh_inbox", "https"]
+            ["wss", "zenoh_inbox", "https", "store"]
         );
         assert!(!implemented_names_served_by(ServiceKind::CppTemplate).contains(&"wss"));
         // What the host cores route (§mesh-9.5, §mesh-10.7), and no more:
@@ -1879,16 +1879,20 @@ mod tests {
 
     /// docs/adr/0182, D1, D3, D5, D6 and D8: the store binding is a host-core entry the C++
     /// router has no arm for, which reads no key but its window, whose repeats the receiving
-    /// session drops and whose order it keeps by the store's positions, and which no core
-    /// carries yet. Red if a field flips without the decision behind it.
+    /// session drops and whose order it keeps by the store's positions, and which the Rust core
+    /// alone carries, its pool being the one that keeps a queue. Red if a field flips without the
+    /// decision behind it.
     #[test]
-    fn store_is_a_host_core_binding_no_core_carries_yet() {
+    fn store_is_a_host_core_binding_the_rust_core_carries() {
         let d = lookup("store").expect("known");
         assert_eq!(d.served_by, TransportService::HOST_CORE);
         assert!(d.served_by.cpp_shape().is_none());
-        assert!(!d.implemented);
-        assert!(!implemented_names().contains(&"store"));
-        assert!(host_core_languages("store").is_empty());
+        assert!(d.implemented);
+        assert!(implemented_names().contains(&"store"));
+        assert_eq!(
+            host_core_languages("store"),
+            [crate::generator::Language::Rust]
+        );
         // A send of any event, a command named as a request among them; the request held for
         // its reply is refused by its own code, not by this row.
         assert_eq!(d.capabilities, lookup("wss").expect("known").capabilities);
@@ -1939,6 +1943,7 @@ mod tests {
         assert_eq!(host_core_languages("wss"), [Rust, Kotlin, Swift]);
         assert_eq!(host_core_languages("zenoh_inbox"), [Rust, Swift]);
         assert_eq!(host_core_languages("https"), [Rust]);
+        assert_eq!(host_core_languages("store"), [Rust]);
         // A transport only the C++ router serves and an unknown name belong to
         // no host core.
         for name in implemented_names_served_by(ServiceKind::CppTemplate) {
@@ -2155,8 +2160,7 @@ mod tests {
         // `can` is the last unimplemented entry of the C++ router: dds joined
         // the implemented set when its template arm landed. Kept as a single
         // case rather than a loop so the shrinking set is visible at the call
-        // site. The host cores' one, `store`, is held by
-        // `store_is_a_host_core_binding_no_core_carries_yet`.
+        // site.
         let d = lookup("can").expect("known");
         assert!(!d.implemented, "transport 'can' has no template yet");
         assert!(
@@ -2587,8 +2591,8 @@ mod tests {
 
         // Author-facing order: the three that need no middleware, then the
         // three that route through one, then the unimplemented bus, then
-        // the three only the host cores serve (the store binding not yet
-        // carried), then the one both cores serve.
+        // the three only the host cores serve, then the one both cores
+        // serve.
         const ORDER: &[&str] = &[
             "local",
             "shm",

@@ -14828,6 +14828,16 @@ pub fn compile_mesh_transport(
     // docs/adr/0113, D4 and D6: the terms each open machine's members are
     // held to, which a machine bound to one carries in its peer table.
     let open_members = deploy_cfg.open_members();
+    // docs/adr/0182, D2: the keyed pool of each machine this one is bound to over the store, read
+    // from that machine's document, by which a send to it is keyed. Read only for a backend whose
+    // host core carries the binding: every other refuses it where the machine is generated.
+    let store_pools = if !no_std
+        && mesh::transport::host_core_languages("store").contains(&language)
+    {
+        mesh::topology::store_peer_pools(&effective_machine_name, &deploy_cfg, deploy_dir, reading)?
+    } else {
+        std::collections::BTreeMap::new()
+    };
 
     // SCE_MESH.md §16.5 wire-21: a partition may produce no
     // conventional `<send target="#X">` traffic and still need a
@@ -15071,6 +15081,7 @@ pub fn compile_mesh_transport(
             open_machine,
             open: machine_entry.is_some_and(mesh::deploy::MachineConfig::is_open),
             open_members: &open_members,
+            store_pools: &store_pools,
             journal: machine_entry.is_some_and(|m| m.journal),
             no_std,
         },

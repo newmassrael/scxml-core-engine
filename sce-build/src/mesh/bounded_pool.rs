@@ -169,6 +169,7 @@ mod tests {
         wire21_inbound: Vec<String>,
         service_ids: BTreeMap<String, u16>,
         members: BTreeMap<String, MembersConfig>,
+        store_pools: BTreeMap<String, KeyedPool>,
         template_base: PathBuf,
     }
 
@@ -179,6 +180,7 @@ mod tests {
                 wire21_inbound: Vec::new(),
                 service_ids: BTreeMap::new(),
                 members: BTreeMap::new(),
+                store_pools: BTreeMap::new(),
                 template_base: crate::locate_template_base().expect("the template tree"),
             }
         }
@@ -216,6 +218,7 @@ mod tests {
                 open_machine: None,
                 open: false,
                 open_members: &self.members,
+                store_pools: &self.store_pools,
                 journal: false,
                 no_std,
             }
