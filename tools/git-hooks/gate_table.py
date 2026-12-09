@@ -45,6 +45,10 @@
 #                                        from, or nothing
 #   gate_table.py container-env <slug>   the variables a gate in an image is
 #                                        handed from its lane, one a line
+#   gate_table.py container-options <slug>
+#                                        what the image is started with beyond
+#                                        what every gate's is, one argument of
+#                                        `docker run` a line
 #
 # Run with `python3 -I`: no directory goes on `sys.path`, so the
 # interpreter lists neither this directory nor the working one to import the
@@ -433,12 +437,32 @@ def runs_slug(body, slug):
     return re.search(r"\bgate\s+" + re.escape(slug) + r"(?![\w.-])", body) is not None
 
 
+# What a gate's image is started with when its entry sets
+# `container_user_namespaces`: no seccomp filter. Docker's default profile
+# lets `unshare` and `setns`, and `clone` with a namespace flag, through
+# only for a process holding CAP_SYS_ADMIN, which the runner's unprivileged
+# uid inside never holds, so a gate whose cases make their own user and
+# network namespaces (tests/mesh/run_two_host_fixture.sh) could not run under
+# it. A narrower profile would be a copy of Docker's own, every rule but those,
+# kept in step with each Docker release by hand. The container's user, its
+# capabilities and its AppArmor profile stay what they are for every gate.
+USER_NAMESPACE_OPTIONS = ("--security-opt", "seccomp=unconfined")
+
+
+def container_options(spec: Mapping) -> list[str]:
+    """The arguments of `docker run` a gate's entry adds to every image's."""
+    options: list[str] = []
+    if spec.get("container_user_namespaces") is True:
+        options.extend(USER_NAMESPACE_OPTIONS)
+    return options
+
+
 def main(argv: list[str]) -> int:
     """The runner's questions; see the header for each."""
     if not argv or argv[0] not in ("order", "placement", "shard-env",
-                                   "container-env"):
-        print("usage: gate_table.py order|placement|shard-env|container-env "
-              "<slug>...", file=sys.stderr)
+                                   "container-env", "container-options"):
+        print("usage: gate_table.py order|placement|shard-env|container-env|"
+              "container-options <slug>...", file=sys.stderr)
         return 2
     question, slugs = argv[0], argv[1:]
     table = EntryTable()
@@ -459,6 +483,9 @@ def main(argv: list[str]) -> int:
     elif question == "container-env":
         for name in table[slugs[0]].get("container_env", []):
             print(name)
+    elif question == "container-options":
+        for option in container_options(table[slugs[0]]):
+            print(option)
     else:
         print(table[slugs[0]].get("shard_env", ""))
     return 0

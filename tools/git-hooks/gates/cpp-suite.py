@@ -90,6 +90,15 @@
     # the part of the suite a lane job runs (its matrix shard; no
     # `shard_env`, so a plan runs the gate whole).
     "container_env": ["SCE_CTEST_SHARD"],
+    # Its two-host mesh cases make, for each run, a user namespace and in it
+    # the two network namespaces their parent and worker run on
+    # (tests/mesh/run_two_host_fixture.sh), and Docker's default seccomp
+    # profile refuses that to the unprivileged user the image runs as. So the
+    # image starts without that filter (`container_options` in gate_table.py
+    # says what it is started with, and why that and nothing narrower); where
+    # a machine still refuses the namespaces, the gate says it could not run
+    # those cases (scripts/gates/cpp-suite.sh).
+    "container_user_namespaces": True,
     "cache": True,
     "inputs": None,
     "commits": [],
