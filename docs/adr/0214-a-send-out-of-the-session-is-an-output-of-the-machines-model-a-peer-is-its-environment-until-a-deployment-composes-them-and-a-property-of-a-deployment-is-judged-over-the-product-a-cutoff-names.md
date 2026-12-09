@@ -802,9 +802,10 @@ stands under its id. This amendment also amends `schemas/sce-forge-ext.xsd` (`<s
     the product drops it;
   - an id no opened instance stands under is bound while the router has room, and held for an instance that may never
     come: the product drops it. Where the family holds `max_instances` sessions and none is dormant, the router has
-    no room: the sender is given `error.communication`, with the origin `mesh://<the sender's machine>`, as an
-    event off a list of its own, where its document declares that event, and nothing otherwise, as the runtime
-    gives an event no event of the document names to no transition.
+    no room: the sender is given `error.communication`, with the origin `mesh://<the sender's machine>`, on its
+    external queue as the delivery is made, as the endpoint raises it there. Its document declares that event,
+    which the parser names among the events of every document that computes a target, and a configuration that
+    takes no transition on it discards it, as the runtime does.
 
   An id the router binds for a send is a place among its `max_instances` that the product does not count, so a
   verdict of a product in which a member sends to an instance names the bound `the instances the router binds are
