@@ -355,7 +355,7 @@ pub trait CodecOriginEnvelopeForm: ::sce_forge_runtime::__private::Form {
     /// The `optional` field.
     fn optional(&self) -> Option<&impl super::codec_origin_leaf::CodecOriginLeafForm>;
     /// The `items` field.
-    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_origin_leaf::CodecOriginLeafForm> + Clone, 3>;
+    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_origin_leaf::CodecOriginLeafForm> + Clone, 3>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -376,7 +376,7 @@ impl<T: CodecOriginEnvelopeForm + ?Sized> CodecOriginEnvelopeForm for &T {
     fn optional(&self) -> Option<&impl super::codec_origin_leaf::CodecOriginLeafForm> {
         (**self).optional()
     }
-    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_origin_leaf::CodecOriginLeafForm> + Clone, 3> {
+    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_origin_leaf::CodecOriginLeafForm> + Clone, 3> {
         (**self).items()
     }
     #[inline]
@@ -441,7 +441,7 @@ impl<'a> CodecOriginEnvelopeForm for CodecOriginEnvelopeParts<'a> {
     fn optional(&self) -> Option<&impl super::codec_origin_leaf::CodecOriginLeafForm> {
         self.optional.as_option()
     }
-    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_origin_leaf::CodecOriginLeafForm> + Clone, 3> {
+    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_origin_leaf::CodecOriginLeafForm> + Clone, 3> {
         self.items.iter()
     }
     #[inline]
@@ -488,7 +488,7 @@ impl<S: CodecOriginEnvelopeWrite> CodecOriginEnvelopeForm for CodecOriginEnvelop
     fn optional(&self) -> Option<&impl super::codec_origin_leaf::CodecOriginLeafForm> {
         self.optional.as_option()
     }
-    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_origin_leaf::CodecOriginLeafForm> + Clone, 3> {
+    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_origin_leaf::CodecOriginLeafForm> + Clone, 3> {
         self.items.list_iter()
     }
     #[inline]

@@ -296,7 +296,7 @@ pub trait CodecZenohExtEnvelopeForm: ::sce_forge_runtime::__private::Form {
     /// The `header_flags` field.
     fn header_flags(&self) -> u8;
     /// The `extensions` field.
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>;
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -308,7 +308,7 @@ impl<T: CodecZenohExtEnvelopeForm + ?Sized> CodecZenohExtEnvelopeForm for &T {
     fn header_flags(&self) -> u8 {
         (**self).header_flags()
     }
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1> {
         (**self).extensions()
     }
     #[inline]
@@ -352,7 +352,7 @@ impl<'a> CodecZenohExtEnvelopeForm for CodecZenohExtEnvelopeParts<'a> {
     fn header_flags(&self) -> u8 {
         self.header_flags
     }
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1> {
         self.extensions.iter()
     }
     #[inline]
@@ -387,7 +387,7 @@ impl<S: CodecZenohExtEnvelopeWrite> CodecZenohExtEnvelopeForm for CodecZenohExtE
     fn header_flags(&self) -> u8 {
         self.header_flags
     }
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1> {
         self.extensions.list_iter()
     }
     #[inline]
@@ -402,7 +402,7 @@ impl<'a> CodecZenohExtEnvelopeForm for CodecZenohExtEnvelopeView<'a> {
     fn header_flags(&self) -> u8 {
         self.header_flags
     }
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1> {
         self.extensions.iter()
     }
     #[inline]

@@ -287,7 +287,7 @@ impl<S: CodecVariantTagExceptChainStorage> CodecVariantTagExceptChainIn<S> {
 #[doc(hidden)]
 pub trait CodecVariantTagExceptChainForm: ::sce_forge_runtime::__private::Form {
     /// The `extensions` field.
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_variant_tag_except_plain::CodecVariantTagExceptPlainForm> + Clone, 4, 1>;
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_variant_tag_except_plain::CodecVariantTagExceptPlainForm> + Clone, 4, 1>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -296,7 +296,7 @@ pub trait CodecVariantTagExceptChainForm: ::sce_forge_runtime::__private::Form {
 }
 
 impl<T: CodecVariantTagExceptChainForm + ?Sized> CodecVariantTagExceptChainForm for &T {
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_variant_tag_except_plain::CodecVariantTagExceptPlainForm> + Clone, 4, 1> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_variant_tag_except_plain::CodecVariantTagExceptPlainForm> + Clone, 4, 1> {
         (**self).extensions()
     }
     #[inline]
@@ -333,7 +333,7 @@ pub struct CodecVariantTagExceptChainParts<'a> {
 impl<'a> ::sce_forge_runtime::__private::Form for CodecVariantTagExceptChainParts<'a> {}
 
 impl<'a> CodecVariantTagExceptChainForm for CodecVariantTagExceptChainParts<'a> {
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_variant_tag_except_plain::CodecVariantTagExceptPlainForm> + Clone, 4, 1> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_variant_tag_except_plain::CodecVariantTagExceptPlainForm> + Clone, 4, 1> {
         self.extensions.iter()
     }
     #[inline]
@@ -364,7 +364,7 @@ impl<'a> CodecVariantTagExceptChainParts<'a> {
 impl<S: CodecVariantTagExceptChainWrite> ::sce_forge_runtime::__private::Form for CodecVariantTagExceptChainOwned<S> {}
 
 impl<S: CodecVariantTagExceptChainWrite> CodecVariantTagExceptChainForm for CodecVariantTagExceptChainOwned<S> {
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_variant_tag_except_plain::CodecVariantTagExceptPlainForm> + Clone, 4, 1> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_variant_tag_except_plain::CodecVariantTagExceptPlainForm> + Clone, 4, 1> {
         self.extensions.list_iter()
     }
     #[inline]

@@ -354,7 +354,7 @@ pub trait CodecZenohDeclareForm: ::sce_forge_runtime::__private::Form {
     /// The `interest_id` field.
     fn interest_id(&self) -> Option<u32>;
     /// The `extensions` field.
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
     /// The `declaration` field.
     fn declaration(&self) -> &impl super::codec_zenoh_declaration::CodecZenohDeclarationForm;
 
@@ -371,7 +371,7 @@ impl<T: CodecZenohDeclareForm + ?Sized> CodecZenohDeclareForm for &T {
     fn interest_id(&self) -> Option<u32> {
         (**self).interest_id()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         (**self).extensions()
     }
     fn declaration(&self) -> &impl super::codec_zenoh_declaration::CodecZenohDeclarationForm {
@@ -429,7 +429,7 @@ impl<'a> CodecZenohDeclareForm for CodecZenohDeclareParts<'a> {
     fn interest_id(&self) -> Option<u32> {
         self.interest_id.as_option().copied()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
     fn declaration(&self) -> &impl super::codec_zenoh_declaration::CodecZenohDeclarationForm {
@@ -472,7 +472,7 @@ impl<S: CodecZenohDeclareWrite> CodecZenohDeclareForm for CodecZenohDeclareOwned
     fn interest_id(&self) -> Option<u32> {
         self.interest_id.as_option().copied()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.list_iter())
     }
     fn declaration(&self) -> &impl super::codec_zenoh_declaration::CodecZenohDeclarationForm {
@@ -493,7 +493,7 @@ impl<'a> CodecZenohDeclareForm for CodecZenohDeclareView<'a> {
     fn interest_id(&self) -> Option<u32> {
         self.interest_id.as_option().copied()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
     fn declaration(&self) -> &impl super::codec_zenoh_declaration::CodecZenohDeclarationForm {

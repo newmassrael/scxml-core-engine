@@ -329,7 +329,7 @@ impl<E: super::codec_zenoh_value_entry::CodecZenohValueEntryForm + ?Sized> ::sce
 #[doc(hidden)]
 pub trait CodecZenohQueryValueForm: ::sce_forge_runtime::__private::Form {
     /// The `exts` field.
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw>;
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -338,7 +338,7 @@ pub trait CodecZenohQueryValueForm: ::sce_forge_runtime::__private::Form {
 }
 
 impl<T: CodecZenohQueryValueForm + ?Sized> CodecZenohQueryValueForm for &T {
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
         (**self).exts()
     }
     #[inline]
@@ -375,7 +375,7 @@ pub struct CodecZenohQueryValueParts<'a> {
 impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohQueryValueParts<'a> {}
 
 impl<'a> CodecZenohQueryValueForm for CodecZenohQueryValueParts<'a> {
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
         self.exts.walk()
     }
     #[inline]
@@ -406,7 +406,7 @@ impl<'a> CodecZenohQueryValueParts<'a> {
 impl<S: CodecZenohQueryValueWrite> ::sce_forge_runtime::__private::Form for CodecZenohQueryValueOwned<S> {}
 
 impl<S: CodecZenohQueryValueWrite> CodecZenohQueryValueForm for CodecZenohQueryValueOwned<S> {
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
         self.exts.list_walk()
     }
     #[inline]
@@ -418,7 +418,7 @@ impl<S: CodecZenohQueryValueWrite> CodecZenohQueryValueForm for CodecZenohQueryV
 impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohQueryValueView<'a> {}
 
 impl<'a> CodecZenohQueryValueForm for CodecZenohQueryValueView<'a> {
-    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
+    fn exts(&self) -> ::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_entry::CodecZenohValueEntryForm> + Clone, { usize::MAX }, 1>, CodecZenohQueryValueExtsLaw> {
         self.exts.walk()
     }
     #[inline]

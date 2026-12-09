@@ -285,7 +285,7 @@ impl<S: CodecRepeatBasicStorage> CodecRepeatBasicIn<S> {
 #[doc(hidden)]
 pub trait CodecRepeatBasicForm: ::sce_forge_runtime::__private::Form {
     /// The `frags` field.
-    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32>;
+    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -294,7 +294,7 @@ pub trait CodecRepeatBasicForm: ::sce_forge_runtime::__private::Form {
 }
 
 impl<T: CodecRepeatBasicForm + ?Sized> CodecRepeatBasicForm for &T {
-    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32> {
+    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32> {
         (**self).frags()
     }
     #[inline]
@@ -331,7 +331,7 @@ pub struct CodecRepeatBasicParts<'a> {
 impl<'a> ::sce_forge_runtime::__private::Form for CodecRepeatBasicParts<'a> {}
 
 impl<'a> CodecRepeatBasicForm for CodecRepeatBasicParts<'a> {
-    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32> {
+    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32> {
         self.frags.iter()
     }
     #[inline]
@@ -362,7 +362,7 @@ impl<'a> CodecRepeatBasicParts<'a> {
 impl<S: CodecRepeatBasicWrite> ::sce_forge_runtime::__private::Form for CodecRepeatBasicOwned<S> {}
 
 impl<S: CodecRepeatBasicWrite> CodecRepeatBasicForm for CodecRepeatBasicOwned<S> {
-    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32> {
+    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32> {
         self.frags.list_iter()
     }
     #[inline]
@@ -374,7 +374,7 @@ impl<S: CodecRepeatBasicWrite> CodecRepeatBasicForm for CodecRepeatBasicOwned<S>
 impl<'a> ::sce_forge_runtime::__private::Form for CodecRepeatBasicView<'a> {}
 
 impl<'a> CodecRepeatBasicForm for CodecRepeatBasicView<'a> {
-    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32> {
+    fn frags(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 32> {
         self.frags.iter()
     }
     #[inline]

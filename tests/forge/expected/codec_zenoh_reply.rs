@@ -387,7 +387,7 @@ pub trait CodecZenohReplyForm: ::sce_forge_runtime::__private::Form {
     /// The `consolidation` field.
     fn consolidation(&self) -> Option<u8>;
     /// The `extensions` field.
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
     /// The `body` field.
     fn body(&self) -> &impl super::codec_zenoh_push_body::CodecZenohPushBodyForm;
 
@@ -411,7 +411,7 @@ impl<T: CodecZenohReplyForm + ?Sized> CodecZenohReplyForm for &T {
     fn consolidation(&self) -> Option<u8> {
         (**self).consolidation()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         (**self).extensions()
     }
     fn body(&self) -> &impl super::codec_zenoh_push_body::CodecZenohPushBodyForm {
@@ -469,7 +469,7 @@ impl<'a> CodecZenohReplyForm for CodecZenohReplyParts<'a> {
     fn consolidation(&self) -> Option<u8> {
         self.consolidation.as_option().copied()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
     fn body(&self) -> &impl super::codec_zenoh_push_body::CodecZenohPushBodyForm {
@@ -512,7 +512,7 @@ impl<S: CodecZenohReplyWrite> CodecZenohReplyForm for CodecZenohReplyOwned<S> {
     fn consolidation(&self) -> Option<u8> {
         self.consolidation.as_option().copied()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.list_iter())
     }
     fn body(&self) -> &impl super::codec_zenoh_push_body::CodecZenohPushBodyForm {
@@ -533,7 +533,7 @@ impl<'a> CodecZenohReplyForm for CodecZenohReplyView<'a> {
     fn consolidation(&self) -> Option<u8> {
         self.consolidation.as_option().copied()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
     fn body(&self) -> &impl super::codec_zenoh_push_body::CodecZenohPushBodyForm {

@@ -31,7 +31,7 @@ pub fn algorithm_cobs_encode_into<SceStorage: ::sce_forge_runtime::portable::Lis
     while done == false {
         let mut q: u32 = p;
         let mut run: u16 = 0;
-        while q < n && run < 254 && sce_forge_runtime::algorithm::proven::at(&data, q) != 0 {
+        while q < n && run < 254 && sce_forge_runtime::algorithm::at(&data, q)? != 0 {
             q = sce_forge_runtime::algorithm::proven::add::<u32>(q, 1);
             run = sce_forge_runtime::algorithm::proven::add::<u16>(run, 1);
         }
@@ -39,7 +39,7 @@ pub fn algorithm_cobs_encode_into<SceStorage: ::sce_forge_runtime::portable::Lis
         out.push(code)?;
         let mut k: u32 = p;
         while k < q {
-            out.push(sce_forge_runtime::algorithm::proven::at(&data, k))?;
+            out.push(sce_forge_runtime::algorithm::at(&data, k)?)?;
             k = sce_forge_runtime::algorithm::proven::add::<u32>(k, 1);
         }
         if q >= n {

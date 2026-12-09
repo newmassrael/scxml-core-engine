@@ -477,7 +477,7 @@ pub trait CodecQuicVarintPositionsEnvelopeForm: ::sce_forge_runtime::__private::
     /// The `payload` field.
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 100>;
     /// The `items` field.
-    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4>;
+    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4>;
     /// The `inner` field.
     fn inner(&self) -> &impl super::codec_repeat_elem::CodecRepeatElemForm;
 }
@@ -507,7 +507,7 @@ impl<T: CodecQuicVarintPositionsEnvelopeForm + ?Sized> CodecQuicVarintPositionsE
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 100> {
         (**self).payload()
     }
-    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4> {
+    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4> {
         (**self).items()
     }
     fn inner(&self) -> &impl super::codec_repeat_elem::CodecRepeatElemForm {
@@ -612,7 +612,7 @@ impl<'a> CodecQuicVarintPositionsEnvelopeForm for CodecQuicVarintPositionsParts<
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 100> {
         self.payload
     }
-    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4> {
+    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4> {
         self.items.iter()
     }
     fn inner(&self) -> &impl super::codec_repeat_elem::CodecRepeatElemForm {
@@ -641,7 +641,7 @@ impl<'a> CodecQuicVarintPositionsEnvelopeForm for CodecQuicVarintPositionsEnvelo
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 100> {
         self.payload
     }
-    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4> {
+    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4> {
         self.items.iter()
     }
     fn inner(&self) -> &impl super::codec_repeat_elem::CodecRepeatElemForm {
@@ -696,7 +696,7 @@ impl<S: CodecQuicVarintPositionsWrite> CodecQuicVarintPositionsEnvelopeForm for 
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 100> {
         self.payload.as_bytes()
     }
-    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4> {
+    fn items(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 4> {
         self.items.list_iter()
     }
     fn inner(&self) -> &impl super::codec_repeat_elem::CodecRepeatElemForm {

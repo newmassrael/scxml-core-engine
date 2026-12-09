@@ -277,7 +277,7 @@ impl<S: CodecUntilEofBasicStorage> CodecUntilEofBasicIn<S> {
 #[doc(hidden)]
 pub trait CodecUntilEofBasicForm: ::sce_forge_runtime::__private::Form {
     /// The `msgs` field.
-    fn msgs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>;
+    fn msgs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -286,7 +286,7 @@ pub trait CodecUntilEofBasicForm: ::sce_forge_runtime::__private::Form {
 }
 
 impl<T: CodecUntilEofBasicForm + ?Sized> CodecUntilEofBasicForm for &T {
-    fn msgs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64> {
+    fn msgs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64> {
         (**self).msgs()
     }
     #[inline]
@@ -323,7 +323,7 @@ pub struct CodecUntilEofBasicParts<'a> {
 impl<'a> ::sce_forge_runtime::__private::Form for CodecUntilEofBasicParts<'a> {}
 
 impl<'a> CodecUntilEofBasicForm for CodecUntilEofBasicParts<'a> {
-    fn msgs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64> {
+    fn msgs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64> {
         self.msgs.iter()
     }
     #[inline]
@@ -354,7 +354,7 @@ impl<'a> CodecUntilEofBasicParts<'a> {
 impl<S: CodecUntilEofBasicWrite> ::sce_forge_runtime::__private::Form for CodecUntilEofBasicOwned<S> {}
 
 impl<S: CodecUntilEofBasicWrite> CodecUntilEofBasicForm for CodecUntilEofBasicOwned<S> {
-    fn msgs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64> {
+    fn msgs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_repeat_elem::CodecRepeatElemForm> + Clone, 64> {
         self.msgs.list_iter()
     }
     #[inline]

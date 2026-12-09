@@ -355,7 +355,7 @@ pub trait CodecZenohHelloForm: ::sce_forge_runtime::__private::Form {
     /// The `zid` field.
     fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1>;
     /// The `locators` field.
-    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>>;
+    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -373,7 +373,7 @@ impl<T: CodecZenohHelloForm + ?Sized> CodecZenohHelloForm for &T {
     fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         (**self).zid()
     }
-    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>> {
+    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>> {
         (**self).locators()
     }
     #[inline]
@@ -431,7 +431,7 @@ impl<'a> CodecZenohHelloForm for CodecZenohHelloParts<'a> {
     fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         self.zid
     }
-    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>> {
+    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>> {
         self.locators.as_option().map(|_l| _l.iter())
     }
     #[inline]
@@ -474,7 +474,7 @@ impl<S: CodecZenohHelloWrite> CodecZenohHelloForm for CodecZenohHelloOwned<S> {
     fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         self.zid.as_bytes()
     }
-    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>> {
+    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>> {
         self.locators.as_option().map(|_l| _l.list_iter())
     }
     #[inline]
@@ -495,7 +495,7 @@ impl<'a> CodecZenohHelloForm for CodecZenohHelloView<'a> {
     fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         self.zid
     }
-    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>> {
+    fn locators(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, { usize::MAX }>> {
         self.locators.as_option().map(|_l| _l.iter())
     }
     #[inline]

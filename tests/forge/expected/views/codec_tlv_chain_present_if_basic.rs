@@ -316,7 +316,7 @@ pub trait CodecTlvChainPresentIfBasicForm: ::sce_forge_runtime::__private::Form 
     /// The `carrier` field.
     fn carrier(&self) -> u8;
     /// The `entries` field.
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>>;
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -328,7 +328,7 @@ impl<T: CodecTlvChainPresentIfBasicForm + ?Sized> CodecTlvChainPresentIfBasicFor
     fn carrier(&self) -> u8 {
         (**self).carrier()
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>> {
         (**self).entries()
     }
     #[inline]
@@ -372,7 +372,7 @@ impl<'a> CodecTlvChainPresentIfBasicForm for CodecTlvChainPresentIfBasicParts<'a
     fn carrier(&self) -> u8 {
         self.carrier
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>> {
         self.entries.as_option().map(|_l| _l.iter())
     }
     #[inline]
@@ -407,7 +407,7 @@ impl<S: CodecTlvChainPresentIfBasicWrite> CodecTlvChainPresentIfBasicForm for Co
     fn carrier(&self) -> u8 {
         self.carrier
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>> {
         self.entries.as_option().map(|_l| _l.list_iter())
     }
     #[inline]
@@ -422,7 +422,7 @@ impl<'a> CodecTlvChainPresentIfBasicForm for CodecTlvChainPresentIfBasicView<'a>
     fn carrier(&self) -> u8 {
         self.carrier
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 4>> {
         self.entries.as_option().map(|_l| _l.iter())
     }
     #[inline]
