@@ -30,38 +30,43 @@ mutation_targets sce-build/src/ecmascript/builtins.rs sce-build/src/ecmascript/l
 # Re-aimed 2026-09-24: the tree became a node carrying its source range, so
 # each refusal is raised at a span and the member's name is `key`. Every
 # case re-aimed here breaks the rule it broke before.
+#
+# Re-aimed 2026-12-09: the emitter became methods of one walk and asks each
+# rule only of a reference name resolution proves is the namespace
+# (`a_language_object_is_proved_before_its_vocabulary.cases`). The cases
+# still break the rule itself, at the proved reference.
 mutation_case "the namespace is read as a value again" <<'PY'
 edit("sce-build/src/ecmascript/lua.rs",
-     """        ExprKind::Ident(name) => match builtins::namespace_not_a_value(name) {
-            Some(refusal) => return Err(at(&expr.span, refusal)),
-            None => lua_ident_read(name),
-        },""",
-     """        ExprKind::Ident(name) => lua_ident_read(name),""")
+     """            ExprKind::Ident(name) => match builtins::namespace_not_a_value(name) {
+                Some(refusal) if self.proved(expr) => return Err(at(&expr.span, refusal)),
+                _ => lua_ident_read(name),
+            },""",
+     """            ExprKind::Ident(name) => lua_ident_read(name),""")
 PY
 
 mutation_case "only Math is asked whether it carries the member being read" <<'PY'
 edit("sce-build/src/ecmascript/lua.rs",
-     """        if let Some(namespace) = builtins::Namespace::from_ident(name) {
-            if let Some(refusal) = builtins::unknown_member(namespace, key) {
-                return Err(at(&node.span, refusal));
+     """            if let Some(namespace) = builtins::Namespace::from_ident(name) {
+                if let Some(refusal) = builtins::unknown_member(namespace, key) {
+                    return Err(at(&node.span, refusal));
+                }
+                return Ok(format!("{ENGINE_OBJECTS}.{name}.{key}"));
             }
-            return Ok(format!("{ENGINE_OBJECTS}.{name}.{key}"));
-        }
-    }""",
-     """    }""")
+        }""",
+     """        }""")
 PY
 
 mutation_case "the member reach is refused along with the namespace" <<'PY'
 edit("sce-build/src/ecmascript/lua.rs",
-     """        if let Some(namespace) = builtins::Namespace::from_ident(name) {
-            if let Some(refusal) = builtins::unknown_member(namespace, key) {
+     """            if let Some(namespace) = builtins::Namespace::from_ident(name) {
+                if let Some(refusal) = builtins::unknown_member(namespace, key) {
+                    return Err(at(&node.span, refusal));
+                }
+                return Ok(format!("{ENGINE_OBJECTS}.{name}.{key}"));
+            }""",
+     """            if let Some(refusal) = builtins::namespace_not_a_value(name) {
                 return Err(at(&node.span, refusal));
-            }
-            return Ok(format!("{ENGINE_OBJECTS}.{name}.{key}"));
-        }""",
-     """        if let Some(refusal) = builtins::namespace_not_a_value(name) {
-            return Err(at(&node.span, refusal));
-        }""")
+            }""")
 PY
 
 mutation_case "the read refusal withholds the constants a read may name" <<'PY'

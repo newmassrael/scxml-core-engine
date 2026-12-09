@@ -38,18 +38,18 @@ mutation_targets sce-build/src/ecmascript/lua.rs sce-build/tests/ecmascript_prop
 # the ones they broke before.
 mutation_case "the literal is typed and the answer thrown away" <<'PY'
 edit("sce-build/src/ecmascript/lua.rs",
-     """    if let Some(what) = literal_description(&callee.kind) {
-        return Err(at(
-            &callee.span,
-            ExprError::LiteralNotCallable {
-                what,
-                observed: literal_spelling(&callee.kind),
-            },
-        ));
-    }""",
-     """    if let Some(what) = literal_description(&callee.kind) {
-        let _ = (what, literal_spelling(&callee.kind));
-    }""")
+     """        if let Some(what) = literal_description(&callee.kind) {
+            return Err(at(
+                &callee.span,
+                ExprError::LiteralNotCallable {
+                    what,
+                    observed: literal_spelling(&callee.kind),
+                },
+            ));
+        }""",
+     """        if let Some(what) = literal_description(&callee.kind) {
+            let _ = (what, literal_spelling(&callee.kind));
+        }""")
 PY
 
 mutation_case "the rule takes the function expression with it" <<'PY'

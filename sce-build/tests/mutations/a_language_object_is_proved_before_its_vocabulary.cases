@@ -1,0 +1,57 @@
+# Mutation cases for "a reference to `Math`, `JSON`, `Object` or `Array` is
+# written in the language object's vocabulary only where name resolution
+# proves it is that object" (docs/adr/0213, the amendment on the objects of
+# the language).
+#
+# Run with `scripts/mutate sce-build/tests/mutations/a_language_object_is_proved_before_its_vocabulary.cases`.
+#
+# The objects are globals a document may replace, and the shared library
+# installs each as one. The emitter used to decide from the spelling alone,
+# so a document's own `<data id="Math">` was read as Lua's `math`, its
+# `Math.TAU` refused as a member the namespace lacks, and its `Array` taken
+# for the constructor. Each case below takes away one of the three facts a
+# proof needs, or the proof itself at a site that consumes it.
+#
+# The fourth is the opposite failure: a scope that cannot tell what SCE
+# installs from what the document declares proves nothing, and every
+# reference to the namespaces becomes a read of the global.
+#
+# Anchors are literal slices of the source; an edit that moves one is
+# reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test ecmascript_identifier_scope --test ecmascript_property_calls
+mutation_targets sce-build/src/ecmascript/lua.rs sce-build/src/ecmascript/resolve.rs sce-build/src/ecmascript/scope.rs
+
+mutation_case "a member of a document's own Math is read in the namespace's vocabulary" <<'PY'
+edit("sce-build/src/ecmascript/lua.rs",
+     """            ExprKind::Ident(name) if self.proved(object) => Some(name),""",
+     """            ExprKind::Ident(name) => Some(name),""")
+PY
+
+mutation_case "a document's own Array is answered as the constructor" <<'PY'
+edit("sce-build/src/ecmascript/lua.rs",
+     """                    ExprKind::Ident(name) if name == "Array" && self.proved(right) => {""",
+     """                    ExprKind::Ident(name) if name == "Array" => {""")
+PY
+
+mutation_case "a write of the same source leaves the namespace proved" <<'PY'
+edit("sce-build/src/ecmascript/resolve.rs",
+     """        self.bound(name) || self.scope.binds(name) || self.written.contains(name)""",
+     """        self.bound(name) || self.scope.binds(name)""")
+PY
+
+mutation_case "a parameter of the namespace's name no longer hides it" <<'PY'
+edit("sce-build/src/ecmascript/resolve.rs",
+     """        self.bound(name) || self.scope.binds(name) || self.written.contains(name)""",
+     """        self.scope.binds(name) || self.written.contains(name)""")
+PY
+
+mutation_case "what SCE installs is counted as the document's own" <<'PY'
+edit("sce-build/src/ecmascript/scope.rs",
+     """    pub fn binds(&self, name: &str) -> bool {
+        self.own.contains(name)
+    }""",
+     """    pub fn binds(&self, name: &str) -> bool {
+        self.declared.contains(name)
+    }""")
+PY
