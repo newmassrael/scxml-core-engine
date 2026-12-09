@@ -1140,6 +1140,43 @@ IMAGE_INSTALLS_RUST = re.compile(
     r"\brustup\b|sh\.rustup\.rs|static\.rust-lang\.org|\bcargo\s+install\b"
     r"|\brustc\b|\bcargo\b")
 CONTAINER_RUNNER_MARKS = ('--rust "$release"', '.local/rust/$release:ro')
+# What `gate_in_container` holds to start a gate's image with the arguments its
+# entry asks for (`gate_table.py container-options`): the question, and the
+# arguments on the `docker run` line.
+CONTAINER_OPTIONS_MARKS = ('container-options "$slug"',
+                           '${options[@]+"${options[@]}"}')
+
+
+def container_user_namespace_failures(table, runner_body):
+    """What `a-gate-image-lets-its-cases-make-namespaces-where-its-entry-asks`
+    refuses of `table`'s entries and, unless `runner_body` is None, of the
+    body of `gate_in_container`."""
+    failures: list[str] = []
+    for slug, spec in sorted(table.items()):
+        if "container_user_namespaces" not in spec:
+            continue
+        if spec["container_user_namespaces"] is not True:
+            failures.append(
+                f"container_user_namespaces: {slug} declares "
+                f"{spec['container_user_namespaces']!r}; it is True, or absent "
+                f"when the gate's cases make no namespaces")
+        elif not spec.get("container"):
+            failures.append(
+                f"container_user_namespaces: {slug} asks its image to let its "
+                f"cases make namespaces and runs in no image")
+        elif not gate_table.container_options(spec):
+            failures.append(
+                f"container_user_namespaces: gate_table.py names no option of "
+                f"`docker run` for {slug}, which asks for one")
+    if runner_body is not None:
+        for mark in CONTAINER_OPTIONS_MARKS:
+            if mark not in runner_body:
+                failures.append(
+                    f"container_user_namespaces: `gate_in_container` in "
+                    f"scripts/gate no longer holds {mark!r}: an image whose "
+                    f"gate asks for more than every gate's would start "
+                    f"without it")
+    return failures
 
 # The action a lane's job runs before `scripts/gate` runs a gate in an image,
 # and the permission a push to main needs of the job's token.
@@ -5387,7 +5424,7 @@ def witness_failures(repo_root: Path, table, named_in: str, what: str,
 # all: ctest lists only what its tree registered. On 2026-12-09 six options
 # guarded test registrations. The mesh (127 of them) and the thread-safe queue
 # had a gate whose configure turned the option on; the GLib and Qt dispatchers
-# and the two-host network namespaces had none, and the install-tree consumer's
+# and the mesh's two-host cases had none, and the install-tree consumer's
 # registration was run by its gate through the script it registers, not through
 # ctest.
 #
@@ -5406,14 +5443,24 @@ OPTION_GUARDED_TESTS: dict[str, tuple[tuple[str, str, str], ...]] = {
     # (`sce_main_build_dir`) turns the mesh on, and cpp-suite reads it back.
     "SCE_ENABLE_MESH": (
         ("cpp-suite", "scripts/gates/lib.sh", r"-DBUILD_TESTS=ON -DSCE_ENABLE_MESH=ON\b"),
-        ("cpp-suite", "scripts/gates/cpp-suite.sh", r"^for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB; do$"),
+        ("cpp-suite", "scripts/gates/cpp-suite.sh",
+         r"^for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB SCE_ENABLE_NETNS_TESTS; do$"),
     ),
     # The GLib dispatcher's tests: the same configure turns it on, in the host
     # image, which installs GLib.
     "SCE_DISPATCHER_GLIB": (
         ("cpp-suite", "scripts/gates/lib.sh", r"-DSCE_DISPATCHER_GLIB=ON\b"),
         ("cpp-suite", "tools/ci-images/host/Containerfile", r"\blibglib2\.0-dev\b"),
-        ("cpp-suite", "scripts/gates/cpp-suite.sh", r"^for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB; do$"),
+        ("cpp-suite", "scripts/gates/cpp-suite.sh",
+         r"^for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB SCE_ENABLE_NETNS_TESTS; do$"),
+    ),
+    # The mesh's two-host cases: the same configure turns the option on, and
+    # their harness makes its network namespaces itself, inside a user
+    # namespace, where cpp-suite's image lets it (`container_user_namespaces`).
+    "SCE_ENABLE_NETNS_TESTS": (
+        ("cpp-suite", "scripts/gates/lib.sh", r"-DSCE_ENABLE_NETNS_TESTS=ON\b"),
+        ("cpp-suite", "scripts/gates/cpp-suite.sh",
+         r"^for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB SCE_ENABLE_NETNS_TESTS; do$"),
     ),
     # The event queue built thread-safe, in a tree of its own.
     "SCE_THREAD_SAFE": (
@@ -5431,10 +5478,6 @@ OPTION_GUARDED_TESTS: dict[str, tuple[tuple[str, str, str], ...]] = {
 OPTION_GUARDED_TESTS_WITHOUT_A_GATE: dict[str, str] = {
     "SCE_DISPATCHER_QT":
         "needs Qt's Core library and headers, which no gate image carries",
-    "SCE_ENABLE_NETNS_TESTS":
-        "needs two Linux network namespaces joined by a veth pair, which "
-        "tests/mesh/setup_crossdev_netns.sh makes as root; no gate runs as root "
-        "or with the network administration a container would need for it",
 }
 
 
@@ -6390,6 +6433,34 @@ def self_test(repo_root: Path) -> int:
                 failures.append(
                     f"container_env: {slug} hands {name} into its image and "
                     f"no workflow it mirrors ({spec.get('workflows')}) sets it")
+
+    # a-gate-image-lets-its-cases-make-namespaces-where-its-entry-asks.
+    # `container_user_namespaces` is True or absent, on a gate that runs in an
+    # image, and the runner starts that image with what
+    # `gate_table.py container-options` names for it. Any other value would
+    # read as asked and lift nothing, and a runner that stopped reading the
+    # options would start the image under the seccomp filter its cases cannot
+    # make their namespaces under, so they would be skipped wherever it runs.
+    # The fixture holds the reader to each refusal and to a well-formed entry.
+    cases += 1
+    failures.extend(container_user_namespace_failures(
+        GATES, in_container.group(1) if in_container is not None else None))
+    fixture_refusals = container_user_namespace_failures(
+        {"in-an-image": {"container": "tools/ci-images/host/Containerfile",
+                         "container_user_namespaces": True},
+         "says-yes": {"container": "tools/ci-images/host/Containerfile",
+                      "container_user_namespaces": "yes"},
+         "on-the-host": {"container_user_namespaces": True}},
+        "")
+    if any("in-an-image" in f for f in fixture_refusals) \
+            or not any("says-yes" in f for f in fixture_refusals) \
+            or not any("on-the-host" in f for f in fixture_refusals) \
+            or sum("no longer holds" in f for f in fixture_refusals) \
+            != len(CONTAINER_OPTIONS_MARKS):
+        failures.append(
+            "container_user_namespaces: the reader no longer refuses exactly "
+            "the fixture's malformed entries and the runner that holds none "
+            f"of the marks: {fixture_refusals!r}")
 
     # a-gate-image-is-pinned. Every image a gate runs in names its base by
     # digest, reads its packages from a dated snapshot and checks every
