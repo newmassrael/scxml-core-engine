@@ -90,7 +90,7 @@ template <typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>> inli
 ///   std::optional<Event> executeTransitionActions(State source, std::size_t trIndex);
 ///
 ///   // Engine-visible datamodel slots.
-///   void setPendingEventData(std::string);
+///   void sceSetPendingEventData(std::string);
 ///   const std::map<std::string, std::string>& doneData() const;
 ///
 /// The loop executes entry actions on the initial state, then iterates:
@@ -118,7 +118,7 @@ template <typename Policy> ProcedureRunResult run_procedure(Policy &policy) {
     auto initialStep = policy.executeEntryActions(current);
     Event event = initialStep.first;
     if (!initialStep.second.empty()) {
-        policy.setPendingEventData(std::move(initialStep.second));
+        policy.sceSetPendingEventData(std::move(initialStep.second));
     }
 
     for (int i = 0; i < kProcedureMaxIterations; ++i) {
@@ -151,7 +151,7 @@ template <typename Policy> ProcedureRunResult run_procedure(Policy &policy) {
         auto step = policy.executeEntryActions(current);
         event = step.first;
         if (!step.second.empty()) {
-            policy.setPendingEventData(std::move(step.second));
+            policy.sceSetPendingEventData(std::move(step.second));
         }
     }
 
