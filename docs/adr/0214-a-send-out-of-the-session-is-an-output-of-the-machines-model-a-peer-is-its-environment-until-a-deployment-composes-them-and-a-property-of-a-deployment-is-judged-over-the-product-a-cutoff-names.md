@@ -19,8 +19,10 @@
   model`, which takes the declaration),
   `sce-build/tests/fixtures/formal_properties`. No diagnostic code is added: every refusal here is
   `formal/no-translation`, `formal/declaration`, `formal/property-refused` or `formal/verdict`, whose meaning
-  already covers it. The semantics modules (`AppendixD.tla`, `Effects.tla`) do not change, so no committed
-  generated model changes.
+  already covers it. Order step 7 (a delayed output, D2) changes the semantics modules: `Effects.tla` gains the
+  timer `DelayOut` and a pending send's `out`, and `AppendixD.tla`'s `Due` tells it; every committed generated
+  model holds the pending send's record and is written again (`EffectsLaws.tla` states the laws of the new
+  timer), and `document_flat` and `document_jani` write the record so.
 - Related: ADR 0156 (D6, a refinement of a promise; D8; D17), ADR 0115 (D15), ADR 0190 (D4), ADR 0114 (D1 and D5, a
   fact said into a journal), ADR 0169 (D3, D10), ADR 0170 (a seam is the chart's environment), ADR 0178 (a
   simulation host runs a deployment, each projection read alone "until a deployment's model is composed").
@@ -126,8 +128,8 @@ the session, and every other refused by name.
 | `<content expr="P">`, `P` a place that holds a record (`_event.data`, a record `<data>`) | each field of the event's schema read from the field of `P` of its name: the value that came is the value that goes, field by field, so what is handed on is in the model as a flow of values and not as an opaque payload |
 | `<content>` of another form (a body, an expression that is no record place) | refused: `a <content> that is no record a place holds` |
 | `delay`, `delayexpr` on a send that stays in the session | pending, and due, as before; `<cancel>` removes it |
-| `delay`, `delayexpr` on an output | refused: `a delay on a send out of the session` (order step 7) |
-| `id` on an output | nothing: an id names a pending send to `<cancel>`, and an output made at once is never pending |
+| `delay`, `delayexpr` on an output | pending among the session's delayed sends, in the one list a send to its own queues waits in, under its id or none, and, when it comes due, the output told by the step that brings it due (`Effects.tla`'s `CalledLater`, `AppendixD.tla`'s `Due`), which gives the machine nothing. A `<cancel>` of its id removes it as it removes any send pending. Every lane's scheduler holds such a send beside the session's own (the Rust runtime's `schedule_routed_at`, `schedule_host_send_at`), so it counts toward the capacity of the delayed sends as they do. A `targetexpr` of such a send is read when the send is made, where every lane resolves it |
+| `id` on an output | made at once: nothing, since an output made at once is never pending; one that waits is pending under it |
 | `idlocation` | the id the machine generates is stored, as before, whatever the send is |
 | `type` the SCXML Event I/O Processor, or none | `via` empty |
 | `type="sce:journal"` | D5 |
@@ -202,6 +204,16 @@ sends in each step, a defect the judge must report (`every macrostep ends`), wou
 bound and the search with it, where the set leaves the search as finite as the machine's own. The order of the
 sends and how many there were are the wire's to keep, in a product (D6), which reads each step's `told` and not
 the observation.
+
+A send out of the session that waits (D2) is told by the step that brings it due, which is no step of a macrostep.
+Where the machine is at rest when it comes due, that step is an observation of its own (`ObserveDue`): the states
+and the data as they are, no event taken, `sent` the sends it told, and the observation before it the last one;
+a prophecy is chosen again there as at any observation. Where a macrostep is under way, the send joins those
+`sending` gathers, and the observation at the macrostep's end holds it. Either way every send is held by some
+observation, at the moment it left or at the end of the macrostep it left in, which is what the guarantees over
+`sent` that D9 discharges with rely on (D10). The alternative, folding a send that comes due at rest into the
+next macrostep's observation, would leave a send no later macrostep follows unobserved, and a guarantee that it is
+never made would hold of a machine that makes it.
 
 A condition reads it by one more call:
 
@@ -469,7 +481,9 @@ steps and outputs. It is a behaviour of the open model if every input it is give
 holds when the events its peers and its host send it are among the exploration's, with data among the values named:
 the bound D3 names, together with the bounds on data ADR 0115 D15 already names. Outputs never restrict the
 model (`Called` changes no variable a guard reads), so adding them removed no behaviour: a verdict of a machine
-judged before it made outputs is the same verdict.
+judged before it made outputs is the same verdict. A delayed output (D2) waits among the delayed sends, takes a
+mark and a place of their capacity and is reached by a `<cancel>` of its id, as every lane's scheduler holds it
+beside the session's own delayed sends; a model that refused it instead held no machine that makes one.
 
 The product's verdict is sound for safety because each wire is the weakest channel its binding allows (D6), each
 journal a member follows is what a reader of one may rely on and no more (D5), and each member is the module it is
@@ -522,7 +536,11 @@ read: a run held to calls it does not say would be refused step by step for the 
 - The largest group of the consumer's refusals has a translation, and each of its machines can be judged alone as
   soon as its other constructs are translated; what is shown alone is shown against peers that do anything.
 - `$call` of a document that sends out of its session has one more alternative, so its generated modules change
-  when it is regenerated. No document under `docs/formal` makes such a send, so no committed module changes.
+  when it is regenerated. No document under `docs/formal` makes such a send, so no committed module changes for
+  it.
+- A delayed output (order step 7) adds a field to every send pending (`out`), which a flat module writes in each
+  empty slot of its delayed sends, so every committed generated model is written again with it, and a properties
+  module of a machine that sends out of its session observes a send that comes due at rest (D4).
 - A verdict of a machine that makes an output may name one more bound. The fixtures that make none read as before.
 - A model that tells sends has no run judged against it until order step 4. No committed declaration of runs names
   such a model, since no such document had a model before this record.
@@ -571,8 +589,10 @@ read: a run held to calls it does not say would be refused step by step for the 
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
    group's as members of a product (D6).
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
-   made out of the session. It changes `$pending` and `Due` of the semantics modules, and with them every
-   committed model, so it is taken when a document needs it.
+   made out of the session (D2), observed by the properties module where the machine is at rest (D4). It changes
+   `$pending` and `Due` of the semantics modules, and with them every committed model. *(landed)* No machine of
+   the consumer made such a send when it was taken (its five delayed sends are each to `#_internal`); it was
+   taken with the rest of D2 so that no part of a `<send>` out of the session is left without a translation.
 8. An output through a processor a build declares, with the declaration given to the model's reader (D2).
    *(landed)*
 9. `targetexpr` over the destinations its `sce:targets` declare, and `eventexpr` over the names its expression
