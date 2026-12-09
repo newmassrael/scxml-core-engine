@@ -604,7 +604,8 @@ GREATER and GREATER_EQUAL, ABS, BITWISE_NOT, CLZ, LOGICAL_NOT, NEGATE and SELECT
 reductions REDUCE_ALL, REDUCE_ANY, REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, CAST between
 the integer types and `bool_t`, TABLE, REVERSE and TRANSPOSE (its `perms` written as a list,
 `perms="[1, 0]"`), SLICE, PAD, TILE, CONCAT (its `input1` written as a list of names,
-`input1="[x, y]"`) and CONST_SHAPE
+`input1="[x, y]"`), CONST_SHAPE, GATHER and SCATTER (their optional `row_count` 1 where it is
+left out)
 (`tensor-graph/operator-not-admitted`, with the admitted set as the fix's candidates). The extensions a graph needs, EXT-INT16, EXT-INT4 and
 EXT-DOUBLEROUND, are read from the types and the rounding modes its operators use; a type, an
 operator or a mode of an experimental extension is `tensor-graph/extension-not-admitted`. A
@@ -626,7 +627,8 @@ row-major order, both included, a bound not written the type's own, and each ele
 no more than its most (`validation/attribute-rule-violated` otherwise, and for a
 `<sce:requires>` on an output). The bounds of every value it computes are derived operator by
 operator by the reference evaluator's interval analysis, and an operator with a `REQUIRE` they
-do not show to hold, an accumulator that may leave its type or a value a scale may not take,
+do not show to hold, an accumulator that may leave its type, a value a scale may not take, an
+index of GATHER or SCATTER outside its rows or two indices of a SCATTER that may write one row,
 is refused (`tensor-graph/unpredictable-reachable`), with an input whose every element is an
 extreme of its domain that fails it where one is found. Every backend lowers a tensor graph
 (D9), each printing the one lowering `forge::tensor_graph::lowering` decides in its own
