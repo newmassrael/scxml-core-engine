@@ -61,7 +61,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::toolchain::{self, Toolchain};
-use super::{stage_modules, FormalError, MemoryLimit, WorkDir};
+use super::{ending, stage_modules, FormalError, MemoryLimit, WorkDir};
 
 /// TLC's exit status for a run that found no violation.
 pub const HOLDS: i32 = 0;
@@ -631,15 +631,15 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
         detail: format!("cannot create {}: {e}", temporary.display()),
     })?;
     let ran =
-        java_command(run, work.path())
-            .output()
-            .map_err(|e| FormalError::ToolUnavailable {
+        ending::output(&mut java_command(run, work.path()), &|_line: &str| {}).map_err(|e| {
+            FormalError::ToolUnavailable {
                 tool: "Java".to_string(),
                 detail: format!(
                     "cannot run the pinned runtime's {}: {e}",
                     run.tools.java.display()
                 ),
-            })?;
+            }
+        })?;
     let graph = if run.write_graph {
         std::fs::read_to_string(work.path().join("graph.dot")).ok()
     } else {

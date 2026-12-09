@@ -58,7 +58,7 @@ use regex::Regex;
 
 use super::signals;
 use super::tlc::Memory;
-use super::{stage_modules, FormalError, MemoryLimit, WorkDir};
+use super::{ending, stage_modules, FormalError, MemoryLimit, WorkDir};
 
 /// Apalache's exit status for a run that found no violation.
 pub const HOLDS: i32 = 0;
@@ -511,12 +511,14 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     staged.push((SETTINGS_FILE.to_string(), "{}\n".to_string()));
     stage_modules(run.sources, work.path(), &staged)?;
     let search = search_path(run.tools.java_home, std::env::var_os("PATH").as_deref())?;
-    let ran = command(run, &module, starts_from_constants, work.path(), &search)
-        .output()
-        .map_err(|e| FormalError::ToolUnavailable {
-            tool: "Apalache".to_string(),
-            detail: format!("cannot run {}: {e}", run.tools.tool.display()),
-        })?;
+    let ran = ending::output(
+        &mut command(run, &module, starts_from_constants, work.path(), &search),
+        &|_line: &str| {},
+    )
+    .map_err(|e| FormalError::ToolUnavailable {
+        tool: "Apalache".to_string(),
+        detail: format!("cannot run {}: {e}", run.tools.tool.display()),
+    })?;
     let output = format!(
         "{}{}",
         String::from_utf8_lossy(&ran.stdout),

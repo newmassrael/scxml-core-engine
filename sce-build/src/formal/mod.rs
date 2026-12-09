@@ -97,6 +97,8 @@
 //!   document's generated model, read and given to TLC once for every judge.
 //! - [`signals`]: the signal that ended a process the judge ran, and how a
 //!   report names it.
+//! - `ending`: what a judge a signal ends leaves behind, which is no
+//!   directory of a run and no process of a tool.
 //! - [`discharge`]: the discharge cache of ADR 0169, D6: what a discharger
 //!   concluded, kept under the digest of its inputs (ADR 0179, D5).
 //! - [`obligations`]: the obligations the generator derives of a set of
@@ -125,6 +127,7 @@ mod document_flat;
 mod document_index;
 pub mod document_jani;
 pub mod document_model;
+pub(crate) mod ending;
 pub mod error;
 pub mod event_run;
 pub mod houdini;
@@ -170,7 +173,9 @@ pub use error::{FormalError, MemoryLimit};
 
 /// A fresh directory under the system's temporary directory, removed when the
 /// value is dropped: TLC writes its state files beside the module it reads, so
-/// each run is given a directory of its own.
+/// each run is given a directory of its own. A signal that ends the judge
+/// removes it too, and one a judge left whose process is gone is removed by
+/// the first of the next judge's (`ending`).
 ///
 /// It is created exclusively (`create_dir`, which fails where the name is
 /// taken), and a taken name is passed over for the next. Its name (the
@@ -178,12 +183,15 @@ pub use error::{FormalError, MemoryLimit};
 /// host, but not between two containers whose processes may have one number
 /// and share a temporary directory; created so, no two runs ever share one.
 pub(crate) struct WorkDir {
-    path: std::path::PathBuf,
+    dir: ending::Dir,
 }
 
 impl WorkDir {
     pub(crate) fn new(purpose: &str) -> Result<Self, FormalError> {
-        Self::new_in(&std::env::temp_dir(), purpose)
+        static SWEPT: std::sync::Once = std::sync::Once::new();
+        let temporary = std::env::temp_dir();
+        SWEPT.call_once(|| ending::sweep(&temporary));
+        Self::new_in(&temporary, purpose)
     }
 
     /// A fresh directory under `parent`: a tool is unpacked beside the place it
@@ -205,12 +213,13 @@ impl WorkDir {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_nanos());
             let path = parent.join(format!(
-                "sce-formal-{purpose}-{}-{nanos}-{}",
+                "{}{purpose}-{}-{nanos}-{}",
+                ending::DIR_PREFIX,
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            match std::fs::create_dir(&path) {
-                Ok(()) => return Ok(Self { path }),
+            match ending::create_dir(&path) {
+                Ok(dir) => return Ok(Self { dir }),
                 Err(e)
                     if e.kind() == std::io::ErrorKind::AlreadyExists && passed_over < ATTEMPTS =>
                 {
@@ -222,7 +231,7 @@ impl WorkDir {
     }
 
     pub(crate) fn path(&self) -> &std::path::Path {
-        &self.path
+        self.dir.path()
     }
 }
 
@@ -445,9 +454,11 @@ pub(crate) fn run_bounded(
         .args(args)
         .stdin(std::process::Stdio::null());
     prepare(&mut command);
-    let output = command.output().map_err(|e| FormalError::ToolUnavailable {
-        tool: tool.to_string(),
-        detail: format!("cannot run {}: {e}", program.display()),
+    let output = ending::output(&mut command, &|_line: &str| {}).map_err(|e| {
+        FormalError::ToolUnavailable {
+            tool: tool.to_string(),
+            detail: format!("cannot run {}: {e}", program.display()),
+        }
     })?;
     match output.status.code() {
         Some(BOUND_REFUSED) => Err(FormalError::ToolUnavailable {
@@ -520,12 +531,6 @@ pub(crate) fn log_dir_of(
         .unwrap_or_else(|| root.join("target"))
         .join("formal")
         .join(tool)
-}
-
-impl Drop for WorkDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
 }
 
 /// Each `{NAME}` of `text` whose NAME is spelt as a Rust constant is (a
