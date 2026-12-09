@@ -1,0 +1,156 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{{ sce_map.source_marker(source_location, "python", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+
+# SCE Forge: Auto-generated from Extended SCXML (sce:kind="tensor-graph")
+# Runtime: {{ runtime_dep }}
+# Do not edit — regenerate from the source SCXML file.
+
+{# docs/adr/0177, D9 and the order of work, step 6: the Python spelling of the
+   unit `forge::tensor_graph::lowering` lowers, which decides what each step
+   computes. A value is a list of its elements, filled element by element at
+   `sce_o`, each argument read at the sum of its offset's terms; a CONST and
+   each output is a tuple, which neither the unit nor its caller can change.
+   Python's integers do not overflow, so each step computes its exact value,
+   which the lowering proved its type holds; Python's `>>` is the arithmetic
+   shift TOSA's is; and where TOSA truncates to a narrower type (an output
+   read unsigned) the template keeps the low bits of the two's complement as
+   that type reads them. A sequence's length is checked at the entry, since
+   its type does not state it. The body calls `len` and `range` bare, which
+   no local and no function of the unit is spelled as. #}
+{% macro pytype(held) %}{{ "bool" if held == "bool" else "int" }}{% endmacro %}
+{% macro lit(held, v) %}{% if held == "bool" %}{{ "True" if v != 0 else "False" }}{% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro tuple_of(held, values) %}({% for v in values %}{{ lit(held, v) }}{% if not loop.last %}, {% elif loop.length == 1 %},{% endif %}{% endfor %}){% endmacro %}
+{% macro half(held) %}{{ {"i8": "128", "i16": "32768", "i32": "2147483648", "i64": "9223372036854775808"}[held] }}{% endmacro %}
+{% macro mask(held) %}{{ {"i8": "255", "i16": "65535", "i32": "4294967295", "i64": "18446744073709551615"}[held] }}{% endmacro %}
+{% macro truncated(held, v) %}(({{ v }} + {{ half(held) }}) & {{ mask(held) }}) - {{ half(held) }}{% endmacro %}
+{% macro part(p) %}sce_{{ p.variable }}{% if p.divisor != 1 %} // {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
+{% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
+{% macro pick(c) %}{% if c.one is not none %}{{ c.one }}{% else %}({{ c.each | join(", ") }})[sce_channel]{% endif %}{% endmacro %}
+{% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
+{% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
+{% macro operand(o) %}{% if o.zero_point == 0 %}{{ at(o.read) }}{% else %}({{ at(o.read) }}{{ minus(o.zero_point) }}){% endif %}{% endmacro %}
+{% macro clip(v, least, most) %}{{ least }} if {{ v }} < {{ least }} else {{ most }} if {{ v }} > {{ most }} else {{ v }}{% endmacro %}
+{% if unit.params %}
+from collections.abc import Sequence
+{% endif %}
+from dataclasses import dataclass
+{% if unit.bounds or unit.constants %}
+from typing import Final
+{% endif %}
+{% if unit.fails %}
+
+from sce_forge_runtime import algorithm as sce_algorithm
+{% endif %}
+
+
+@dataclass(frozen=True)
+class {{ unit.outputs_type }}:
+    """The outputs of the tensor graph `{{ unit.graph }}`, each graph output's
+    elements in row-major order."""
+{% for f in unit.fields %}
+
+    #: `{{ f.name }}`, {{ f.dtype }} of shape {{ f.shape }}.
+    {{ f.ident }}: tuple[{{ pytype(f.held) }}, ...]
+{% endfor %}
+{% for group in [unit.bounds, unit.constants] %}
+{% for t in group %}
+
+
+#: {{ t.doc }}
+{{ t.ident }}: Final[tuple[{{ pytype(t.held) }}, ...]] = {{ tuple_of(t.held, t.values) }}
+{% endfor %}
+{% endfor %}
+
+
+def {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: Sequence[{{ pytype(p.held) }}]{% if not loop.last %}, {% endif %}{% endfor %}) -> {{ unit.outputs_type }}:
+    """The tensor graph `{{ unit.graph }}`: the function TOSA 1.1.0's integer
+    profile defines for its operators, on each graph input's elements in
+    row-major order.
+{% if unit.params %}
+
+{% for p in unit.params %}
+    - `{{ p.ident }}`: `{{ p.name }}`, {{ p.dtype }} of shape {{ p.shape }}, {{ p.size }} elements{% if p.check and p.check.kind == "each" %}, each from {{ p.check.least }} to {{ p.check.most }}{% elif p.check %}, each from its value in `{{ p.check.least_ident }}` to its value in `{{ p.check.most_ident }}`{% endif %}.
+{% endfor %}
+{% endif %}
+{% if unit.fails %}
+
+    Raises `sce_algorithm.AlgorithmFailure` of `AlgorithmError.PRECONDITION`
+    where an element of an input is outside its domain.
+{% endif %}
+    """
+{% for p in unit.params %}
+    if len({{ p.ident }}) != {{ p.size }}:
+        raise ValueError("the input {{ p.name }} holds {{ p.size }} elements")
+{% endfor %}
+{% for p in unit.params if p.check %}
+    for sce_e in range({{ p.size }}):
+{% if p.check.kind == "each" %}
+        if {% if p.check.least_narrows %}{{ p.ident }}[sce_e] < {{ p.check.least }}{% endif %}{% if p.check.least_narrows and p.check.most_narrows %} or {% endif %}{% if p.check.most_narrows %}{{ p.ident }}[sce_e] > {{ p.check.most }}{% endif %}:
+{% else %}
+        if {{ p.ident }}[sce_e] < {{ p.check.least_ident }}[sce_e] or {{ p.ident }}[sce_e] > {{ p.check.most_ident }}[sce_e]:
+{% endif %}
+            raise sce_algorithm.AlgorithmFailure(sce_algorithm.AlgorithmError.PRECONDITION)
+{% endfor %}
+{% for s in unit.steps %}
+{% set c = s.compute %}
+    # {{ s.operator }} `{{ s.name }}`
+{% if c.kind == "fill" %}
+    {{ s.ident }} = [{{ lit(s.held, c.value) }}] * {{ s.size }}
+{% elif c.kind == "copy" %}
+    {{ s.ident }} = [*{{ c.from.ident }}]
+{% else %}
+    {{ s.ident }} = [{{ lit(s.held, 0) }}] * {{ s.size }}
+    for sce_o in range({{ s.size }}):
+{% if c.kind == "add" %}
+        {{ s.ident }}[sce_o] = {{ at(c.first) }} + {{ at(c.second) }}
+{% elif c.kind == "clamp" %}
+        sce_value = {{ at(c.input) }}
+        {{ s.ident }}[sce_o] = {{ clip("sce_value", c.least, c.most) }}
+{% elif c.kind == "matmul" %}
+        sce_sum = 0
+        for sce_c in range({{ c.inner }}):
+            sce_sum += {{ operand(c.first) }} * {{ operand(c.second) }}
+        {{ s.ident }}[sce_o] = sce_sum
+{% elif c.kind == "argmax" %}
+{# The first greatest element: the index moves only to an element above
+   every element before it, from the least of the type. #}
+        sce_at = 0
+        sce_most = {{ c.least }}
+        for sce_i in range({{ c.length }}):
+            sce_value = {{ at(c.input) }}
+            if sce_value > sce_most:
+                sce_at = sce_i
+                sce_most = sce_value
+        {{ s.ident }}[sce_o] = sce_at
+{% elif c.kind == "rescale" %}
+{% set r = c.rescale %}
+        sce_value = {% if r.mask is not none %}({{ at(r.input) }} & {{ r.mask }}){% else %}{{ at(r.input) }}{% endif %}{{ minus(r.input_zp) }}
+{% if r.per_channel %}
+        sce_channel = sce_o{% if r.channels is not none %} % {{ r.channels }}{% endif %}
+
+{% endif %}
+{% if r.round_below is not none %}
+        sce_round = {{ pick(r.round) }} if sce_value >= 0 else {{ pick(r.round_below) }}
+{% else %}
+        sce_round = {{ pick(r.round) }}
+{% endif %}
+        sce_result = ((sce_value * {{ pick(r.multiplier) }} + sce_round) >> {{ pick(r.shift) }}){{ plus(r.output.zero_point) }}
+{% if r.output.kind == "unsigned" %}
+        sce_kept = sce_result if (sce_result & {{ r.output.low_bits }}) < {{ r.output.most }} else {{ r.output.most }}
+        {{ s.ident }}[sce_o] = {{ truncated(s.held, "sce_kept") }}
+{% elif r.output.clip %}
+        {{ s.ident }}[sce_o] = {{ clip("sce_result", r.output.least, r.output.most) }}
+{% else %}
+        {{ s.ident }}[sce_o] = sce_result
+{% endif %}
+{% endif %}
+{% endif %}
+{% endfor %}
+    return {{ unit.outputs_type }}(
+{% for f in unit.fields %}
+        {{ f.ident }}=(*{{ f.value.ident }},),
+{% endfor %}
+    )

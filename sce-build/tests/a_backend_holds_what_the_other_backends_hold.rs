@@ -449,9 +449,7 @@ const ACCEPTED: &[(Language, &str, Why)] = &[
     // `codegen_matrix::TENSOR_GRAPH_BACKENDS`, each held to the numerical
     // harness's oracle through its fragment, and read, checked and refused by
     // name on every other backend until its lane is held there too.
-    (Language::Python, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Swift, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
-    (Language::Python, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Swift, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     // Swift, which is decided at every site that decides per backend and writes a
     // statechart in part. Every entry below closes as its emitter grows, and the
