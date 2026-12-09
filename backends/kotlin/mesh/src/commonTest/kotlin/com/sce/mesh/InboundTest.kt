@@ -51,7 +51,14 @@ class InboundTest {
         val both = orderedAndDeduplicated
         assertEquals(listOf<ULong?>(1uL), numbers(inbound.admit("a", wire(PatternKind.FIRE_FORGET, 1, 1uL), both, 0)))
         assertTrue(outcome(inbound.admit("a", wire(PatternKind.FIRE_FORGET, 3, 3uL), both, 0)).released.isEmpty())
-        for ((n, pattern) in listOf(10 to PatternKind.RPC_REPLY, 11 to PatternKind.FIELD_NOTIFY)) {
+        for ((n, pattern) in listOf(
+            10 to PatternKind.RPC_REPLY,
+            11 to PatternKind.FIELD_NOTIFY,
+            12 to PatternKind.VALUE_SUBSCRIBE,
+            13 to PatternKind.VALUE_RESET,
+            14 to PatternKind.VALUE_CHANGE,
+            15 to PatternKind.VALUE_END,
+        )) {
             val bytes = wire(pattern, n, null)
             assertEquals(
                 listOf(pattern),

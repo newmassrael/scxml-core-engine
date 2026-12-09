@@ -1238,7 +1238,7 @@ Protocol Mapping (above) shows per-transport API calls. Communication Pattern Se
 
 These patterns enable **deploy.yaml-only middleware switching**: the same SCXML event patterns map to different native APIs depending on the transport binding. SCXML documents never reference transport-specific concepts.
 
-**Stream patterns (wire values 10-13) are reserved for a future class of communication patterns that pair a subscription with an initial state snapshot delivered as a one-shot event, followed by delta-encoded change events.** Stream patterns are **wire-layer optimizations of the W3C event model**: they materialize at the SCXML receiver as ordinary discrete events consumable via `<transition event="..."><assign>` — the platform's external event queue (W3C SCXML §5.10) delivers the snapshot and each delta as injected events. The same SCXML is valid whether the subscription is realized via FireForget or a future Stream pattern.
+**Wire values 10 to 13 carry a subscription to a published value** (amended by ADR 0152, decisions D4 and D6): `valueSubscribe`, client to server, and `valueReset`, `valueChange` and `valueEnd`, server to client, carried on `https` by the exchange that carries the mailbox and not numbered in it; their data are the records of `stdlib/mesh/value_subscribe.scxml`, `value_reset.scxml`, `value_change.scxml` and `value_end.scxml`. A machine names a subscription as it does on every transport, `event.subscribe.X` and `event.unsubscribe.X`, and is given the value as `field.notify.X`: the whole value, as one event through the platform's external event queue, for each change the client core takes in. The pages and the changes are how the wire carries it, and the machine never sees them, so the same SCXML is valid whichever binding carries the subscription. No host core carries them yet: each drops one before its engine, and a deployment that declares `subscribable:` is refused by every backend (`mesh/codegen-subscriptions-unsupported`).
 
 SCE does **not** introduce continuous cross-session state sharing, synchronous remote state reads, or shared mutable datamodel. Those primitives would violate W3C §3.12 run-to-completion and the datamodel isolation that the "Same SCXML, Three Domains" claim (§1) rests on. MMO-style "replication" in the sense of Unreal Engine `UPROPERTY(Replicated)` or Unity NetCode — magic shared variables auto-synced across the network — is an **external game-netcode layer** responsibility (e.g., a `sce-game-netcode` adapter repo), not an SCE core feature. The terms collide; the semantics do not.
 
@@ -2567,7 +2567,7 @@ Realize the remaining 8 communication patterns at the wire and runtime level. Cl
 
 | Axis | Decision | Rationale |
 |---|---|---|
-| Pattern enum | 9 base variants + immutable `wire_value: u16` + values 10-13 reserved for future Stream patterns + values 14-20 assigned to full remote invoke lifecycle (§9.6.2) + value 21 `ParallelRegionDone` for distributed parallel-final barrier (§16.5). Discriminator overloading (e.g., reusing a wire value with a subject suffix) is **forbidden** — every semantic pattern has its own wire value. | Protobuf field-number convention; prevents wire breakage on future additions. Explicit wire values keep envelope dispatch a pure pattern-switch. |
+| Pattern enum | 9 base variants + immutable `wire_value: u16` + values 10-13 the patterns of a subscription to a published value (ADR 0152, D4) + values 14-20 assigned to full remote invoke lifecycle (§9.6.2) + value 21 `ParallelRegionDone` for distributed parallel-final barrier (§16.5). Discriminator overloading (e.g., reusing a wire value with a subject suffix) is **forbidden** — every semantic pattern has its own wire value. | Protobuf field-number convention; prevents wire breakage on future additions. Explicit wire values keep envelope dispatch a pure pattern-switch. |
 | Wire encoding | **2-layer**: envelope = CBOR (RFC 8949), payload = per-event codec (`json` / `cbor` / `typed` / `raw`) | CloudEvents v1.0 precedent; default safe & debuggable, opt-in zero-overhead path for game/MMORPG workloads |
 | Envelope field naming | Aligned with CloudEvents v1.0 (`id`, `source`, `type`, `subject`, `datacontenttype`, `data`) | Familiar to external integrators; future CloudEvents binding compatibility |
 | Correlation ID | UUID v7 (RFC 9562, 16 bytes); v4 fallback acceptable when language lib lacks v7 | Distributed uniqueness for dynamic peers (zenoh peer mode, MMORPG clients, federated meshes) + monotonic ms-prefix for log ordering |
@@ -2586,9 +2586,8 @@ CloudEvents-aligned field names. Wire form is canonical CBOR (RFC 8949 §4.2.1) 
 namespace SCE::Mesh {
 
 /// Wire-stable pattern discriminator. Values are immutable once shipped.
-/// Range 1-9 base patterns; 10-13 reserved for future Stream patterns
-/// (wire-layer snapshot + delta optimization on EventSubscribe /
-/// EventNotification, §8.1); 14-20 full remote invoke lifecycle
+/// Range 1-9 base patterns; 10-13 a subscription to a published value
+/// (ADR 0152, D4; §8.1); 14-20 full remote invoke lifecycle
 /// (§9.6.2); 21 distributed parallel-final barrier (§16.5).
 /// Adding a variant requires a new wire value, never reuse.
 enum class PatternKind : uint16_t {
@@ -3036,7 +3035,7 @@ Sessions B-E execute the design above. Each session is a working unit; estimates
 #### Out of Phase 3.5 scope
 
 - Additional transports (DDS, gRPC, MQTT, UDP) — Phase 4
-- Stream patterns (wire-layer snapshot+delta optimization on EventSubscribe/EventNotification per §8.1; wire values 10-13 reserved)
+- The serving of a subscription to a published value (ADR 0152; wire values 10-13, §8.1): no host core carries it yet
 - Performance optimizations (drain allocation, Lua compile bypass, double serialization) — re-evaluated after envelope settles
 - Middleware-level service discovery (SCE-maintained peer tables, IDiscovery trait, `runtime_targets_` map) — rejected; transport-native routing is not reimplemented (§3.3 invariant)
 - Cross-transport automatic bridging codegen — rejected; bridging is explicit SCXML responsibility (§14.5)

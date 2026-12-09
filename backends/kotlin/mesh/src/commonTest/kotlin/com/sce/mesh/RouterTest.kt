@@ -210,6 +210,30 @@ class RouterTest {
     }
 
     @Test
+    fun aSubscriptionsPatternsNeverReachTheEngine() {
+        // docs/adr/0152, D4: the four patterns of a subscription to a published
+        // value are dropped, not delivered as events.
+        val hmi = Router("hmi", 8u, 50)
+        hmi.addPeer("ecu", unordered)
+        val patterns = listOf(
+            PatternKind.VALUE_SUBSCRIBE,
+            PatternKind.VALUE_RESET,
+            PatternKind.VALUE_CHANGE,
+            PatternKind.VALUE_END,
+        )
+        assertEquals(VALUE_PATTERNS, patterns.toSet())
+        patterns.forEachIndexed { at, pattern ->
+            val bytes = Envelope(
+                id = EnvelopeIdBytes.of(id(at + 1))!!,
+                source = EnvelopeSourceText.of("ecu")!!,
+                pattern = pattern,
+                datacontenttype = PayloadCodec.NONE,
+            ).encodeToByteArray() ?: fail("encodes")
+            assertEquals(emptyList(), done(hmi.receive("ecu", bytes, 0)), "$pattern")
+        }
+    }
+
+    @Test
     fun aCausalRoutesControlMessageNeverReachesTheEngine() {
         // docs/adr/0085, section 3.2: a `causalVector` on a binding that is not
         // causal is dropped, not delivered as an event.

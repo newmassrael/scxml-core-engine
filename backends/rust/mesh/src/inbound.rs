@@ -81,9 +81,26 @@ pub struct Delivery {
 /// not their sender numbered them. On a binding with durable receipt
 /// (`durable`, SCE_MESH.md section 10.11) the number is also what the
 /// receiver acknowledges, so every envelope takes one and every envelope is
-/// ordered.
+/// ordered, but for the patterns of a subscription to a published value
+/// ([`is_value_pattern`]), which are not numbered in the mailbox on any
+/// binding (docs/adr/0152, D4): each states what the client holds or is owed,
+/// and a repeat changes nothing.
 pub(crate) fn sequenced(pattern: PatternKind, durable: bool) -> bool {
-    durable || !matches!(pattern, PatternKind::RpcReply | PatternKind::FieldNotify)
+    !is_value_pattern(pattern)
+        && (durable || !matches!(pattern, PatternKind::RpcReply | PatternKind::FieldNotify))
+}
+
+/// Whether `pattern` is one of a subscription to a published value
+/// (docs/adr/0152, D4): `valueSubscribe`, `valueReset`, `valueChange` and
+/// `valueEnd`, which are not numbered in the mailbox and reach no engine.
+pub(crate) fn is_value_pattern(pattern: PatternKind) -> bool {
+    matches!(
+        pattern,
+        PatternKind::ValueSubscribe
+            | PatternKind::ValueReset
+            | PatternKind::ValueChange
+            | PatternKind::ValueEnd
+    )
 }
 
 /// The number a sender gives the first envelope of a stream it numbers, and so
@@ -1262,7 +1279,14 @@ mod tests {
             .unwrap()
             .released
             .is_empty());
-        for (id, pattern) in [(10, PatternKind::RpcReply), (11, PatternKind::FieldNotify)] {
+        for (id, pattern) in [
+            (10, PatternKind::RpcReply),
+            (11, PatternKind::FieldNotify),
+            (12, PatternKind::ValueSubscribe),
+            (13, PatternKind::ValueReset),
+            (14, PatternKind::ValueChange),
+            (15, PatternKind::ValueEnd),
+        ] {
             let bytes = wire_as(pattern, "a", id, None);
             let out = inbound.admit("a", bytes.clone(), both, 0).unwrap();
             assert_eq!(out.released.len(), 1, "{pattern:?} is released at once");

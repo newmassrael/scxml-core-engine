@@ -75,9 +75,9 @@ final class CodecCborEnumUnitTests: XCTestCase {
         XCTAssertEqual(try Envelope.decode(&cursor).rpc_status, .invalidArgument)
     }
 
-    func testANumberInAHoleOfTheClosedSetIsRefusedAndConsumesNothing() {
-        // 10 to 13 are reserved for the Stream patterns and no variant declares them.
-        let bytes = map(required(pattern: 10))
+    func testANumberNoVariantDeclaresIsRefusedAndConsumesNothing() {
+        // No variant declares 0.
+        let bytes = map(required(pattern: 0))
         var cursor = SceCursor(bytes)
         XCTAssertThrowsError(try Envelope.decode(&cursor)) { error in
             XCTAssertEqual(error as? CodecError, .cborOutOfRange)

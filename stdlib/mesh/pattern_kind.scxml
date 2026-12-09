@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   SCE_MESH.md §13 — the envelope's `pattern` (key 3): which interaction an
-  envelope is one edge of. The values are the wire's, and the holes are
-  deliberate: 10–13 are reserved for the Stream patterns (§8.1) and must not
-  be assigned, so a closed set refuses them on decode. 22, `durableReceipt`,
+  envelope is one edge of. The values are the wire's. 10 to 13 carry a
+  subscription to a published value (docs/adr/0152, D4): `valueSubscribe`,
+  client to server, and `valueReset`, `valueChange` and `valueEnd`, server
+  to client, whose data are the records of value_subscribe.scxml,
+  value_reset.scxml, value_change.scxml and value_end.scxml. They are not
+  numbered in the mailbox and do not pass its window, and none reaches an
+  engine: a host core whose server or client carries no subscription drops
+  them. 22, `durableReceipt`,
   is the acknowledgement of a binding with durable receipt (§10.11):
   receiver to sender, its `sequence_no` the acknowledged mark. 23,
   `causalVector`, is the one control message of a causal route
@@ -12,8 +17,9 @@
   and records as the sender's mark. Neither reaches an engine.
 
   Mirrors sce/include/mesh/PatternKind.h, whose static_asserts pin the same
-  numbers, except 22: the C++ router carries no durable receipt, and its
-  build refuses a durable binding, so no C++ machine meets the value.
+  numbers, except 10 to 13 and 22: the C++ router carries no subscription
+  to a value and no durable receipt, and its build refuses both, so no C++
+  machine meets those values.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="enum" name="pattern_kind" sce:underlying-type="uint16">
@@ -28,6 +34,10 @@
       <sce:variant name="fieldRead" value="7"/>
       <sce:variant name="fieldWrite" value="8"/>
       <sce:variant name="fieldNotify" value="9"/>
+      <sce:variant name="valueSubscribe" value="10"/>
+      <sce:variant name="valueReset" value="11"/>
+      <sce:variant name="valueChange" value="12"/>
+      <sce:variant name="valueEnd" value="13"/>
       <sce:variant name="invokeStart" value="14"/>
       <sce:variant name="invokeStarted" value="15"/>
       <sce:variant name="childEvent" value="16"/>

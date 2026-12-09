@@ -669,6 +669,11 @@ public final class Router {
             if envelope.pattern == .causalVector {
                 return nil
             }
+            // The patterns of a subscription to a published value (docs/adr/0152, D4) are a server's
+            // and a client core's, and never reach an engine; this core carries none, so one is dropped.
+            if valuePatterns.contains(envelope.pattern) {
+                return nil
+            }
             // A reply's responder was checked on arrival.
             if let wireID = replyTo(envelope) {
                 return answer(envelope, wireID: wireID, peer: peer)

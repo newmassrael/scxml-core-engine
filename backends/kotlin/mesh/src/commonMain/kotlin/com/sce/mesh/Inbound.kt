@@ -50,10 +50,12 @@ data class Delivery(val dedup: Boolean, val ordered: Boolean)
  * the receiver passes them past its ordering buffer (still through the
  * duplicate window), whether or not their sender numbered them. A binding with
  * durable receipt numbers and orders every envelope (SCE_MESH.md section
- * 10.11); this core carries none. The Rust core's `sequenced`.
+ * 10.11); this core carries none. The patterns of a subscription to a published
+ * value ([VALUE_PATTERNS]) are numbered on no binding (docs/adr/0152, D4). The
+ * Rust core's `sequenced`.
  */
 internal fun sequenced(pattern: PatternKind): Boolean =
-    pattern != PatternKind.RPC_REPLY && pattern != PatternKind.FIELD_NOTIFY
+    pattern != PatternKind.RPC_REPLY && pattern != PatternKind.FIELD_NOTIFY && pattern !in VALUE_PATTERNS
 
 /**
  * The number a sender gives the first envelope of a stream it numbers, and so

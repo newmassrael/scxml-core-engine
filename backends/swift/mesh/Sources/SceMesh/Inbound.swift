@@ -28,6 +28,11 @@ public struct Delivery: Equatable, Sendable {
     }
 }
 
+/// The patterns of a subscription to a published value (docs/adr/0152, D4): `valueSubscribe`,
+/// `valueReset`, `valueChange` and `valueEnd`, which are not numbered in the mailbox and reach no
+/// engine.
+let valuePatterns: Set<PatternKind> = [.valueSubscribe, .valueReset, .valueChange, .valueEnd]
+
 /// Whether an envelope of `pattern` is in its sender's sequence on a binding that orders
 /// (§mesh-10.6.3, §mesh-10.6.4): stamped by the sender from the binding's counter, and released by the
 /// receiver in that order. The one answer the send half and the receive half both ask, so a number is
@@ -37,9 +42,10 @@ public struct Delivery: Equatable, Sendable {
 /// by their place in the stream: they take no number, and the receiver passes them past its ordering
 /// buffer (still through the duplicate window), whether or not their sender numbered them. A binding
 /// with durable receipt numbers and orders every envelope (SCE_MESH.md section 10.11); this core
-/// carries none. The Rust core's `sequenced`.
+/// carries none. The patterns of a subscription to a published value (`valuePatterns`) are numbered on
+/// no binding (docs/adr/0152, D4). The Rust core's `sequenced`.
 func sequenced(_ pattern: PatternKind) -> Bool {
-    pattern != .rpcReply && pattern != .fieldNotify
+    pattern != .rpcReply && pattern != .fieldNotify && !valuePatterns.contains(pattern)
 }
 
 /// The number a sender gives the first envelope of a stream it numbers, and so the number a receiver
