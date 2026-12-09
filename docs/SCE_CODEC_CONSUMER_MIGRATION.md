@@ -5780,11 +5780,14 @@ Rust moves one invocation at a time:
   its contract the host's promise and no clause checked at the call, so the move to `sce:seam` is not needed for a
   model. The seam `password` gains the operation `hash` (`password.hash`, answering
   `sce:std/auth/password_hashed.scxml`, the outcome `hashed` for an empty `error`), so a statechart that hashes a
-  password moves as the others do. What the move adds is the checked caller, the outcome `error.seam.contract` and a
-  body proved against the contract. The refusal of an `<invoke>` the model does not read now names its kind: "an
-  `<invoke>` of a child session or of a peer" for a `scxml` or hybrid child and a Mesh request, and "a host-run
-  `<invoke>` of `T`, which the model reads as the call of no standard seam: ..." for any other host feature and for
-  one that names `sce:payload`.
+  password moves as the others do. A verification that reads its payload as a record (`sce:payload`) is read too, the
+  record its bytes read as chosen among those its exploration names in `<sce:decoded schema="R">` (item 9): an
+  exploration of such a statechart adds that element, one `<sce:value>` per record, or the invocation is refused by
+  name ("a host-run `<invoke>` that reads a payload as the record `R`, of which the exploration names no record").
+  What the move adds is the checked caller, the outcome `error.seam.contract` and a body proved against the contract.
+  The refusal of an `<invoke>` the model does not read now names its kind: "an `<invoke>` of a child session or of a
+  peer" for a `scxml` or hybrid child and a Mesh request, and "a host-run `<invoke>` of `T`, which the model reads as
+  the call of no standard seam: ..." for any other host feature.
 - **A Rust crate that builds `sce_build::forge::model::SeamCall` or `sce_build::forge::seam_call::SeamCallInvoke` by
   a literal** names the new fields, `function` (`false` for a call) and `result_fields`; one that reads
   `SeamCallInvoke::result_type` finds `None` for an operation that answers a record and reads `result_fields`.

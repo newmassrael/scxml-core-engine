@@ -699,7 +699,7 @@ product holds as a family, a count above 0 (the amendment of 2026-12-09, S1); at
 wire of the product holds at once, a count above 0; at most one `<sce:journal most>`,
 the most entries a journal a member follows holds, a count above 0 (D5); at most one
 `<sce:group most>`, the most changes a causal group of the product holds, a count
-above 0 (D6); and no `<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, which each
+above 0 (D6); and no `<sce:outside>`, `<sce:deployed>`, `<sce:sampled>` or `<sce:decoded>`, which each
 member's own exploration writes. A `<sce:member>`, a `<sce:wire>`, a `<sce:journal>`
 or a `<sce:group>` in an exploration of one machine is refused. The
 judge holds the rest, each `formal/declaration`: that the two documents are of the

@@ -47,9 +47,9 @@
 - Amended 2026-12-09: a seam's C11 header names the C forge runtime as `sce/c/forge/*.h` under the guard
   `SCE_C_GENERATED_<NAME>_H`, so a C++ unit includes it beside the C++ runtime's headers (ADR 0111, order step 4).
 - Amended 2026-12-09: a statechart's host-run invocation of a feature a standard seam states is modelled as the call of
-  the seam's operation, the seam `password` gains the operation `hash`, and an invocation of a child session or a
-  peer stays refused, by name (section "Amended 2026-12-09: a host feature's invocation is the call of the standard
-  seam that states it").
+  the seam's operation, the seam `password` gains the operation `hash`, a payload a host verifies is read as its
+  record by a function of its bytes, and an invocation of a child session or a peer stays refused, by name (section
+  "Amended 2026-12-09: a host feature's invocation is the call of the standard seam that states it").
 - Amended by: ADR 0197 (2026-12-07): D5 clause 5's shared seam is declared, placed by the deployment and judged by
   linearizability to its contract module, by a monitor the generator writes or a body proved as ADR 0147 proves the
   door.
@@ -2090,8 +2090,9 @@ gave the document model the calls of those seams. A statechart that invokes the 
 named one, and a host-run invocation names none. Item 7 of the amendment of 2026-12-07 already decided what such an
 invocation is, a contracted call of the seam; items 1 to 6 decide how the model reads it, by the owner's standing rule
 for what no record has decided (the most long-term correct structure, textbook in its academic foundations, cost
-ignored); item 7 is what stays refused; and item 8 gives the seam `password` the operation the host feature
-`sce-host-password-hash` is the call of, which no standard seam stated. Code cites this section as "the amendment of
+ignored); item 7 is what stays refused; item 8 gives the seam `password` the operation the host feature
+`sce-host-password-hash` is the call of, which no standard seam stated; and item 9 reads the record a verification's
+host reads its payload as (`sce:payload`), which no seam answers. Code cites this section as "the amendment of
 2026-12-09".
 
 1. **The reading.** A host-run invocation of a feature the table of item 1 of the amendment of 2026-12-07 lists, or of
@@ -2127,8 +2128,8 @@ ignored); item 7 is what stays refused; and item 8 gives the seam `password` the
      verification, the key operations, the clock, the store, the notifications, the fetch and the audit log): "a
      host-run `<invoke>` of `T`, which the model reads as the call of no standard seam: no standard seam states the
      feature";
-   - one that names `sce:payload`, whose host decodes the verified payload into a record the seam does not answer,
-     since the seam answers the payload's bytes;
+   - one that names `sce:payload` on a feature whose host is handed the record's bytes in its request (a signing or a
+     seal), since the seam is given bytes; no standard seam states such a feature;
    - one that gives `_sce_deadline_ms`, the engine's deadline, which ends a start with `error.invoke.<id>`, an end
      no call of a seam has;
    - one that writes `src`, `srcexpr`, `namelist`, `<content>` or `idlocation`, none a parameter of the operation;
@@ -2152,13 +2153,40 @@ ignored); item 7 is what stays refused; and item 8 gives the seam `password` the
    answers `hashed`. The table `SEAMS` gains the row `sce-host-password-hash`, `sce:std/auth/password.scxml`,
    `hash`, `hashed`. No lane holds a body of the seam (the bodies are the host's, docs/SCE_SEAMS.md section 9), so
    no host changes; the Rust reference host serves the feature as before.
+9. **A payload the host verifies is read as the record `sce:payload` names, by a function of its bytes.** `<invoke
+   type="sce-host-cose-verify1" sce:payload="R">` completes with the record its host reads the verified bytes as
+   (docs/SCE_HOST_FEATURES.md, section 10, "A record signed and sealed by name"), while the seam `cose_verify` answers
+   the bytes. The reading is the deterministic CBOR decoding of the record's schema (docs/adr/0101, section 2), a
+   function of the bytes alone, and the model holds it as it holds a function of a seam's world: uninterpreted and
+   functional (the uninterpreted functions of Burch and Dill, CAV 1994, under Ackermann's functional consistency), the
+   graph of its readings so far under `services.host_payload_R`, empty as the session starts, each reading fixed at the
+   first reading of its bytes and shared by every invocation that reads that record. A reading is no record or one of
+   the records the exploration names for the schema, in a new element `<sce:decoded schema="R">` of one `<sce:value>`
+   per record, as every value the environment gives is named (docs/adr/0115, D15). An outcome that verified (`verified`
+   with `valid`) reads its bytes: read as a record, the completion carries it present; read as no record, the completion
+   is the failure `not_a_record`, its `error` the code, `valid` false, every other field at its zero and the record
+   absent. An outcome that did not verify reads nothing, the record absent. Two other readings are rejected. Computing
+   the decoding in the model: no model of the codec exists to share (its plan and its readers are the build's and the
+   runtimes'), and the bytes the seam's `payload` answers are explored over `ByteValues` up to `MaxBytesLength`, so a
+   decoding computed on them would read no record in any run, a model with no verified record in it. A seam operation
+   that answers the record: a seam's operation answers one record its document fixes, so each schema would need a seam
+   of its own, a second statement of what the host feature states once. A schema the exploration names no record of is
+   refused by name ("a host-run `<invoke>` that reads a payload as the record `R`, of which the exploration names no
+   record"), as a lift whose values are not named is (docs/adr/0163, D15), and records named for a schema no invocation
+   reads a payload as are a problem of the exploration. A statechart that verifies a record keeps its invocation and
+   names the records in its exploration. The other COSE operations that carry a record (the signing, the seal and the
+   opening) have no standard seam and stay refused by item 7.
 
-**Progress (2026-12-09).** Items 1 to 8 are in the generator and the library: `Writer::whole_document` and
-`sce-build/src/formal/document_model/seam_calls.rs` (`host_seam`, `host_seams`, `host_completion`), the seam read as
-an import of it is (`read_standard` in `sce-build/src/forge/seam_call.rs`) and the type of an operation's result in the
-seam's own scope (`CallReader::result_type`). The tests are
+**Progress (2026-12-09).** Items 1 to 9 are in the generator and the library: `Writer::whole_document` and
+`sce-build/src/formal/document_model/seam_calls.rs` (`host_seam`, `host_seams`, `host_completion`, `payload_reading`),
+the seam read as an import of it is (`read_standard` in `sce-build/src/forge/seam_call.rs`), the type of an operation's
+result in the seam's own scope and the domain of a field of it (`CallReader::result_type`, `CallReader::result_field`),
+and `<sce:decoded>` in the parser of an exploration (`ExplorationModel::decoded`, `Given::decoded`). The tests are
 `a_host_feature_a_standard_seam_states_is_the_call_of_the_seam` (a draw of 16 bytes and a tag),
 `two_host_features_of_one_standard_seam_call_it_alike` (a credential issued and revoked),
 `a_password_hashed_and_checked_reads_one_graph_of_matches` and
-`a_host_feature_no_standard_seam_reads_is_refused_by_name`, in `sce-build/src/formal/document_model.rs`, and
+`a_host_feature_no_standard_seam_reads_is_refused_by_name`,
+`a_payload_a_host_verifies_is_read_as_a_record_by_a_function_of_its_bytes` and
+`records_named_for_a_schema_no_payload_reads_as_are_a_problem`, in `sce-build/src/formal/document_model.rs`,
+`an_exploration_names_the_values_the_environment_gives` in `sce-build/src/formal/properties.rs`, and
 `the_password_seam_hashes_a_password_and_checks_it` in `sce-build/tests/a_host_feature_is_a_standard_seam.rs`.
