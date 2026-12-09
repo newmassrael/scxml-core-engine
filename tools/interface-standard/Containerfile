@@ -47,7 +47,30 @@
 # such an image measures.
 FROM gcc:15.3.0
 
-RUN apt-get update \
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
+# The package archive as tools/ci-images/host/Containerfile reads its own ("A
+# package archive that fails to answer", "A cache of the package archives"):
+# a fetch tried again through the archive's failing answers, the package caches
+# and the logs mounted out of the layers, and a cache of the archives used
+# when the build is given one.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    --mount=type=tmpfs,target=/var/log \
+    --mount=type=tmpfs,target=/run/sce-apt \
+    --mount=type=bind,source=apt_through_cache.sh,target=/run/sce-apt/apt_through_cache.sh \
+    --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
+    source /run/sce-apt/apt_through_cache.sh \
+    && rm -f /etc/apt/apt.conf.d/docker-clean \
+    && printf '%s\n' \
+        'Acquire::Retries "10";' \
+        'Acquire::Retries::Delay "true";' \
+        'Acquire::Retries::Delay::Maximum "120";' \
+        'Acquire::http::Timeout "120";' \
+        'Acquire::https::Timeout "120";' \
+        >/etc/apt/apt.conf.d/80-retries \
+    && sce_apt_through_cache \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
         cmake \
         ninja-build \
@@ -61,8 +84,7 @@ RUN apt-get update \
         libbrotli-dev \
         libglib2.0-dev \
         libxml2-dev \
-        libclang-dev \
-    && rm -rf /var/lib/apt/lists/*
+        libclang-dev
 
 RUN python3 -m venv /opt/clang-format-19 \
     && /opt/clang-format-19/bin/pip install --no-cache-dir clang-format==19.1.7

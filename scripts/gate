@@ -706,8 +706,20 @@ gate_image() {
     # this run was given, and an image's compiles at every core were killed at
     # a run's memory (2026-11-27). The build argument is not part of the
     # digest: it changes how fast the image builds, not what it holds.
+    #
+    # BX_APT_CACHE: the address of a cache of the package archives that bx
+    # gives a unit on a machine that has one (http://<host>:<port>; no address
+    # is written in the tree). It is handed to the build as the secret
+    # `apt-cache`, never as a build argument, which the image's history would
+    # keep: the instructions that run apt-get read it from a mount and fetch
+    # through it (`apt_through_cache.sh` beside each Containerfile), and the
+    # image's bytes are the same with it and without it (docs/adr/0215).
+    local -a apt_cache=()
+    if [[ -n "${BX_APT_CACHE:-}" ]]; then
+        apt_cache=(--secret "id=apt-cache,env=BX_APT_CACHE")
+    fi
     docker build --tag "$local_tag" --file "$REPO_ROOT/$containerfile" \
-            --build-arg BUILD_JOBS="$(sce_build_jobs_value)" "$context" >&2 \
+            --build-arg BUILD_JOBS="$(sce_build_jobs_value)" "${apt_cache[@]}" "$context" >&2 \
         || { printf '\nERROR gate: the image did not build from %s\n' "$containerfile" >&2; return 3; }
     if [[ "${SCE_GATE_IMAGE_PUSH:-}" == 1 ]] && ! gate_image_push "$local_tag" "$remote"; then
         printf '\nWARNING gate: %s was built and not pushed; the next run builds it again\n' "$remote" >&2
