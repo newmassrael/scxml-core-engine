@@ -3730,6 +3730,9 @@ impl PropertyScope<'_> {
                 inside_previous: false,
                 ..
             } => false,
+            // An invariant reads the machine's states and its <data> alone
+            // (docs/adr/0115, D16), and a count is of what crossed it.
+            Reading::Invariant => return Err(beyond_a_state(&format!("{name}()"))),
             Reading::Observation { .. } | Reading::Mapping | Reading::Constant => {
                 return Err(COUNT_NOT_READ.to_string())
             }
@@ -6380,7 +6383,8 @@ mod tests {
     /// publish, and an invariant reads nothing but the machine's states and
     /// its <data>: the event, the sends and the observation before are each
     /// refused by name. Turns red if a guarantee reads an unpublished
-    /// <data>, or an invariant reads `_event`, `sent()` or `previous()`.
+    /// <data>, or an invariant reads `_event`, `sent()`, `previous()` or a
+    /// count (`PropertyScope::count`).
     #[test]
     fn an_invariant_reads_a_state_alone() {
         let body = r#"<sce:guarantee>
@@ -6388,7 +6392,8 @@ mod tests {
             </sce:guarantee>
             <sce:invariant id="by_event" cond="_event.name !== 'take' || takes &gt;= 1"/>
             <sce:invariant id="by_sends" cond="!sent('#peer', 'x')"/>
-            <sce:invariant id="by_previous" cond="takes &gt;= previous(takes)"/>"#;
+            <sce:invariant id="by_previous" cond="takes &gt;= previous(takes)"/>
+            <sce:invariant id="by_count" cond="sentCount('#peer', 'x') === 0"/>"#;
         let (code, found) = refusals_of(write(&published_values_with(body)));
         assert_eq!(code, "no-translation", "{found:?}");
         let found = found.join("\n");
@@ -6399,6 +6404,7 @@ mod tests {
             format!("`by_event` (<sce:invariant>): _event.name {alone}"),
             format!("`by_sends` (<sce:invariant>): sent() {alone}"),
             format!("`by_previous` (<sce:invariant>): previous() {alone}"),
+            format!("`by_count` (<sce:invariant>): sentCount() {alone}"),
         ] {
             assert!(
                 found.contains(&expected),
