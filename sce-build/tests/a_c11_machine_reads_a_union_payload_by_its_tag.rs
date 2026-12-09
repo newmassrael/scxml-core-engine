@@ -6,8 +6,9 @@
 //! `sce-build/tests/fixtures/static_datamodel/static_union.scxml`:
 //!
 //! * The union is the machine's own struct of its tag and a C `union` of its
-//!   cases' records, built whole by the constructor of its case, which zeroes
-//!   the rest of the value first.
+//!   cases' records, started where it stands by the constructor of its case,
+//!   which zeroes the value and writes its tag, the record written into its
+//!   case's member after it (docs/adr/0175, D11).
 //! * The payload's reader reads each union's tag first
 //!   (`sce_payload_union_open`), then the record of the case the tag names, by
 //!   a function of the machine guarded by its name; a `<sce:lift>` reads a text
@@ -86,10 +87,11 @@ fn the_payload_holds_the_union_in_the_machines_own_struct() {
                  static_union_record_label_t label;\n        static_union_record_path_t \
                  path;\n    }} as;\n}} {UNION};\n"
             ),
-            &format!("static inline {UNION} static_union_union_union_shape_case_dot(void) {{\n"),
             &format!(
-                "static inline {UNION} static_union_union_union_shape_case_rect(\
-                 static_union_record_rect_t record) {{\n"
+                "static inline void static_union_union_union_shape_case_dot({UNION} *value) {{\n"
+            ),
+            &format!(
+                "static inline void static_union_union_union_shape_case_rect({UNION} *value) {{\n"
             ),
             &format!(
                 "static inline uint16_t *static_union_union_union_shape_proven_field_radius_place(\
@@ -117,7 +119,8 @@ fn the_reader_reads_the_tag_first_under_a_guard_of_its_name() {
              \"label\", \"path\", };",
             "const char *sce_refusal = sce_payload_union_open(sce_value, \"kind\", sce_names, \
              sizeof(sce_names) / sizeof(sce_names[0]), &sce_index, &sce_at_tag);",
-            "*sce_out = static_union_union_union_shape_case_rect(sce_case);",
+            "        static_union_union_union_shape_case_rect(sce_out);\n",
+            "void *const sce_into = &sce_out->as.rect;",
         ],
     );
     let guards = code
@@ -163,7 +166,8 @@ fn each_read_and_write_is_spelled_by_the_cases_the_tests_leave() {
 /// Pinned by `union_variable_field` (`sce-build/src/forge/static_lowering.rs`),
 /// `C11Composed::union_value`, `C11Composed::copy_present_into` and
 /// `CTarget::put`: a variable of the union starts at the case its `<sce:set>`s
-/// build, one that may be absent starts absent, its bytes zeroed where it
+/// build, started where it stands by the case's constructor and its record
+/// written into it field by field, one that may be absent starts absent, its bytes zeroed where it
 /// stands, and a union put into one whole is made present there, its value and
 /// then its flag, with no optional value built beside it (docs/adr/0175, D11).
 #[test]
@@ -172,7 +176,9 @@ fn a_union_variable_starts_built_or_absent_and_is_put_in_whole() {
     holds(
         &code,
         &[
-            "static_union_union_union_shape_case_rect((static_union_record_rect_t){ .width = ",
+            "{ static_union_union_union_shape_case_rect(&(sm->policy.v_built)); \
+             memset(&((sm->policy.v_built).as.rect), 0, sizeof((sm->policy.v_built).as.rect)); \
+             ((sm->policy.v_built).as.rect).width = ",
             "{ memset(&(sm->policy.v_kept), 0, sizeof(sm->policy.v_kept)); }",
             "{ memset(&(sm->policy.v_lifted), 0, sizeof(sm->policy.v_lifted)); }",
             "{ memset(&(sm->policy.v_kept), 0, sizeof(sm->policy.v_kept)); (sm->policy.v_kept).value = (",

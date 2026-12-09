@@ -157,11 +157,12 @@ pub struct C11Composed<'a> {
     /// the statechart holds it by: what an enum's declared name is written by.
     enums: BTreeMap<String, String>,
     reached: RefCell<Reached>,
-    /// docs/adr/0175, D11: where the machine's target keeps each whole value
-    /// its code spelled ([`crate::forge::static_lowering::CWhole`]), so a
-    /// place takes a value a walk made where it stands. `None` for a walk whose
-    /// values no statement of the machine writes.
-    wholes: Option<crate::forge::static_lowering::CWholes>,
+    /// docs/adr/0175, D11: where each whole value the walk spelled is kept
+    /// ([`crate::forge::static_lowering::CWhole`]), so a place takes it where
+    /// it stands: the machine's target's own where the target handed the walk
+    /// out ([`Self::keeping_wholes`]), and the walk's own otherwise, which
+    /// the functions it defines write their values by.
+    wholes: crate::forge::static_lowering::CWholes,
 }
 
 impl<'a> C11Composed<'a> {
@@ -172,24 +173,33 @@ impl<'a> C11Composed<'a> {
             machine,
             enums,
             reached: RefCell::new(Reached::default()),
-            wholes: None,
+            wholes: crate::forge::static_lowering::CWholes::default(),
         }
     }
 
     /// This spelling, keeping each whole value it spells in `wholes`, the
-    /// machine's target's (docs/adr/0175, D11).
+    /// machine's target's (docs/adr/0175, D11), where the target keeps any.
     pub(crate) fn keeping_wholes(
         mut self,
         wholes: Option<crate::forge::static_lowering::CWholes>,
     ) -> Self {
-        self.wholes = wholes;
+        if let Some(wholes) = wholes {
+            self.wholes = wholes;
+        }
         self
     }
 
     /// `text`, the spelling of the whole value `whole`, kept where the
-    /// machine's target keeps its own ([`Self::keeping_wholes`]).
+    /// walk keeps its wholes ([`Self::wholes`]).
     fn spelled(&self, text: String, whole: crate::forge::static_lowering::CWhole) -> String {
-        crate::forge::static_lowering::c11_spelled(self.wholes.as_ref(), text, whole)
+        crate::forge::static_lowering::c11_spelled(Some(&self.wholes), text, whole)
+    }
+
+    /// The statements that write `value`, a value this walk spelled or any
+    /// other, into the place `dest` where it stands
+    /// ([`crate::forge::static_lowering::c11_put`]).
+    fn write_in_place(&self, dest: &str, value: &str) -> String {
+        crate::forge::static_lowering::c11_put(Some(&self.wholes), dest, value)
     }
 
     /// The list of the type `list_ty` made of the `{value}.len` elements at
@@ -297,6 +307,32 @@ impl<'a> C11Composed<'a> {
         let function = format!("{}_from_{}", stem(to_ty), stem(from_ty));
         self.define(&function, || def(&function));
         format!("{function}({})", value_of(held))
+    }
+
+    /// [`Self::made_by`] of a value of a struct type (docs/adr/0175, D11): the
+    /// function `def` defines writes the value where its place stands,
+    /// handed the place and a pointer to `held` (`void f(T *made, const U
+    /// *value)`), so neither the value nor the unit's is held in a frame. The
+    /// spelling is kept as a whole a place takes by calling the function
+    /// ([`crate::forge::static_lowering::CWhole::Made`]); `held` is a place.
+    fn made_in_place_by(
+        &self,
+        to_ty: &str,
+        from_ty: &str,
+        held: &Held,
+        def: impl FnOnce(&str) -> String,
+    ) -> String {
+        let function = format!("{}_from_{}", stem(to_ty), stem(from_ty));
+        self.define(&function, || def(&function));
+        let from = value_of(held);
+        self.spelled(
+            format!("{function}({from})"),
+            crate::forge::static_lowering::CWhole::Made {
+                ty: to_ty.to_string(),
+                function,
+                from,
+            },
+        )
     }
 
     /// The statement that writes the JSON value `value`, a `sce_forge_wire_value_t`,
@@ -612,63 +648,59 @@ pub(crate) fn c11_path_len(
     })
 }
 
-/// The C11 function `name` that maps a value of the union `from_ty` into a
-/// value of the union `to_ty` case by case, opening with the sentence `why`:
-/// the machine's own struct and the one the union's unit declares, each of
-/// which answers the declared name of the case a value is in
-/// (`<stem>_variant`), the name its tag is written as (docs/adr/0092, section
-/// 7, the C11 row). One arm per case of `arms`, which binds the case's record
-/// of the leaving value where the case holds one, as `binding` says (a copy
-/// of it to a place, a pointer to it to a reference), and answers the arm's
-/// value, the case the value arrives as. C checks no case analysis for
-/// exhaustiveness, so the property that a case either side gains is a build
-/// error is the function's regeneration with the document, which writes one
-/// arm per case of the union as the statechart imports it; a value in no case,
-/// which no constructor builds, ends the process rather than cross as the
-/// zeroed struct, as Go's adapter panics. What an adapter maps a union across
-/// a call by, and what a received message's union is made by
-/// ([`ComposedSpelling::unit_union`]).
+/// The C11 function `name` that writes a value of the union `to_ty` where it
+/// stands, mapped case by case from a value of the union `from_ty`, opening
+/// with the sentence `why`: the machine's own struct and the one the union's
+/// unit declares, each of which answers the declared name of the case a value
+/// is in (`<stem>_variant`), the name its tag is written as (docs/adr/0092,
+/// section 7, the C11 row). The function is handed the place and a pointer to
+/// the leaving value (`void f(T *made, const U *value)`), so neither union is
+/// held in its frame (docs/adr/0175, D11). One arm per case of `arms`, which
+/// binds a pointer to the case's record of the leaving value to `binding`
+/// where the case holds one, of the type the arm names, and writes the arm's
+/// value, the case the value arrives as, where the place stands by `put`.
+/// C checks no case analysis for exhaustiveness, so the property that a case
+/// either side gains is a build error is the function's regeneration with the
+/// document, which writes one arm per case of the union as the statechart
+/// imports it; a value in no case, which no constructor builds, ends the
+/// process rather than cross as the zeroed struct, as Go's adapter panics.
+/// What an adapter maps a union across a call by, and what a received
+/// message's union is made by ([`ComposedSpelling::unit_union`]). `None`
+/// where a case that holds a record names no type of it.
 pub(crate) fn c11_union_crossing(
     name: &str,
     from_ty: &str,
     to_ty: &str,
     why: &str,
-    binding: &Held,
+    binding: &str,
     arms: &[UnitUnionArm],
-) -> String {
-    let arms: String = arms
-        .iter()
-        .map(|arm| {
-            let bound = if arm.holds_record {
-                let member = format!("value.{C11_UNION_CASES}.{}", c11_case_ident(&arm.variant));
-                if binding.by_reference {
-                    format!(
-                        "        const __typeof__({member}) *const {} = &{member};\n",
-                        binding.text
-                    )
-                } else {
-                    format!(
-                        "        const __typeof__({member}) {} = {member};\n",
-                        binding.text
-                    )
-                }
-            } else {
-                String::new()
-            };
+    put: &dyn Fn(&str, &str) -> String,
+) -> Option<String> {
+    let mut written = String::new();
+    for arm in arms {
+        let bound = if arm.holds_record {
             format!(
-                "    if (sce_text_compare(variant, \"{}\") == 0) {{\n{bound}        return {};\n    }}\n",
-                crate::filters::escape_c(arm.variant.clone()),
-                arm.value
+                "        const {} *const {binding} = &value->{C11_UNION_CASES}.{};\n",
+                arm.record_ty.as_deref()?,
+                c11_case_ident(&arm.variant)
             )
-        })
-        .collect();
-    format!(
+        } else {
+            String::new()
+        };
+        written.push_str(&format!(
+            "    if (sce_text_compare(variant, \"{}\") == 0) {{\n{bound}        {}\n        \
+             return;\n    }}\n",
+            crate::filters::escape_c(arm.variant.clone()),
+            put("(*made)", &arm.value)
+        ));
+    }
+    Some(format!(
         "/* {why} */\n\
-         static inline {to_ty} {name}({from_ty} value) {{\n    \
-         const char *const variant = {}_variant(&value);\n    \
-         if (variant == NULL) {{\n        SCE_UNREACHED();\n    }}\n{arms}    SCE_UNREACHED();\n}}",
+         static inline void {name}({to_ty} *made, const {from_ty} *value) {{\n    \
+         const char *const variant = {}_variant(value);\n    \
+         if (variant == NULL) {{\n        SCE_UNREACHED();\n    }}\n{written}    SCE_UNREACHED();\n}}",
         stem(from_ty)
-    )
+    ))
 }
 
 /// What a C11 unit names from outside the type of the part `part`
@@ -1193,6 +1225,11 @@ impl ComposedSpelling for C11Composed<'_> {
             | ValueType::Inductive { .. } => None,
         }
     }
+    // The unit's own type of the part (`schema_unit_type`), which a function
+    // of the machine binds a pointer to a part of the unit's value by.
+    fn unit_type(&self, unit: &UnitPart<'_>) -> Option<String> {
+        c11_unit_type(unit).ok()
+    }
     // A unit holds a list or a value that may be absent inside a composition
     // in a composite struct of its own (`schema_unit_type`, `{ uint32_t len;
     // T items[N]; }`, `{ bool present; T value; }`): a list's elements are the
@@ -1268,19 +1305,19 @@ impl ComposedSpelling for C11Composed<'_> {
         let unit =
             crate::forge::generator::union_unit_type(document, crate::generator::Language::C11);
         let ty = self.union_type(document);
-        Some(self.made_by(&ty, &unit, held, |function| {
-            c11_union_crossing(
-                function,
-                &unit,
-                &ty,
-                &format!(
-                    "docs/SCE_TEST_PROFILE.md §12.3: a value of `{document}` as its unit \
-                     declares it, made into the\n   machine's own case by case."
-                ),
-                &Held::reference(C11_COPY_BINDING),
-                arms,
-            )
-        }))
+        let def = c11_union_crossing(
+            &format!("{}_from_{}", stem(&ty), stem(&unit)),
+            &unit,
+            &ty,
+            &format!(
+                "docs/SCE_TEST_PROFILE.md §12.3: a value of `{document}` as its unit \
+                 declares it, made into the\n   machine's own case by case where it stands."
+            ),
+            C11_COPY_BINDING,
+            arms,
+            &|dest, value| self.write_in_place(dest, value),
+        )?;
+        Some(self.made_in_place_by(&ty, &unit, held, |_| def))
     }
     // The elements as they are where the machine holds them in the unit's
     // type (an enum, whose type is its document's), by the constructor of the
@@ -1300,19 +1337,31 @@ impl ComposedSpelling for C11Composed<'_> {
         if copied_as_it_is(elem) {
             return Some(self.list_of(list_ty, &value_of(held), "items"));
         }
+        let ValueType::List {
+            elem: unit_elem, ..
+        } = unit.ty
+        else {
+            return None;
+        };
         let from = c11_unit_type(unit).ok()?;
+        let from_elem = c11_unit_type(&UnitPart {
+            ty: unit_elem,
+            entry: false,
+            ..*unit
+        })
+        .ok()?;
         let capacity = max.max;
-        Some(self.made_by(list_ty, &from, held, |function| {
+        let written = self.write_in_place("made->data[i]", elem);
+        Some(self.made_in_place_by(list_ty, &from, held, |function| {
             format!(
                 "/* docs/SCE_TEST_PROFILE.md §12.3: a list of `{from}` made into the machine's \
-                 `{list_ty}`, element by\n   element. */\n\
-                 static inline {list_ty} {function}({from} value) {{\n    \
-                 {list_ty} made = {{ .len = 0u }};\n    \
-                 for (uint32_t i = 0u; i < value.len && i < {capacity}u; ++i) {{\n        \
-                 const __typeof__(value.items[i]) *const {C11_COPY_BINDING} = &value.items[i];\n        \
-                 made.data[i] = {elem};\n    }}\n    \
-                 made.len = value.len < {capacity}u ? value.len : {capacity}u;\n    \
-                 return made;\n}}"
+                 `{list_ty}` where it\n   stands, element by element. */\n\
+                 static inline void {function}({list_ty} *made, const {from} *value) {{\n    \
+                 memset(made, 0, sizeof(*made));\n    \
+                 for (uint32_t i = 0u; i < value->len && i < {capacity}u; ++i) {{\n        \
+                 const {from_elem} *const {C11_COPY_BINDING} = &value->items[i];\n        \
+                 {written}\n    }}\n    \
+                 made->len = value->len < {capacity}u ? value->len : {capacity}u;\n}}"
             )
         }))
     }
@@ -1332,15 +1381,25 @@ impl ComposedSpelling for C11Composed<'_> {
         if copied_as_it_is(elem) && from == optional {
             return Some(value_of(held));
         }
-        let name = crate::forge::static_lowering::c11_optional_elem(elem_ty)?;
-        Some(self.made_by(&optional, &from, held, |function| {
+        let ValueType::Optional { elem: unit_elem } = unit.ty else {
+            return None;
+        };
+        let from_elem = c11_unit_type(&UnitPart {
+            ty: unit_elem,
+            entry: false,
+            ..*unit
+        })
+        .ok()?;
+        let written = self.write_in_place("made->value", elem);
+        Some(self.made_in_place_by(&optional, &from, held, |function| {
             format!(
                 "/* docs/SCE_TEST_PROFILE.md §12.3: a value of `{from}` that may be absent made \
-                 into the machine's\n   `{optional}`. */\n\
-                 static inline {optional} {function}({from} value) {{\n    \
-                 if (!value.present) {{\n        return sce_optional_{name}_none();\n    }}\n    \
-                 const __typeof__(value.value) *const {C11_COPY_BINDING} = &value.value;\n    \
-                 return sce_optional_{name}_some({elem});\n}}"
+                 into the machine's\n   `{optional}` where it stands, absent as its bytes zeroed. */\n\
+                 static inline void {function}({optional} *made, const {from} *value) {{\n    \
+                 memset(made, 0, sizeof(*made));\n    \
+                 if (!value->present) {{\n        return;\n    }}\n    \
+                 const {from_elem} *const {C11_COPY_BINDING} = &value->value;\n    \
+                 {written}\n    made->present = true;\n}}"
             )
         }))
     }
@@ -1557,7 +1616,8 @@ impl ComposedSpelling for C11Composed<'_> {
     // runtime's `sce_saved_write_union_tag`, as the declared name the union's
     // own function answers, and the case's record's members after it; read by
     // its tag first (`sce_saved_read_union_tag`), which names the record the
-    // rest of the object is read as, through the constructor of the case.
+    // rest of the object is read as, into the case's member of the value the
+    // constructor of the case started.
     fn saved_union_ext(
         &self,
         def: &UnionDef,
@@ -1585,10 +1645,9 @@ impl ComposedSpelling for C11Composed<'_> {
                         case.tag_ident
                     ));
                     reads.push_str(&format!(
-                        "    {otherwise}if (index == {index}u) {{\n        {record} record;\n        \
-                         memset(&record, 0, sizeof(record));\n        if (!{record}_saved_read(v, \
-                         what, at, &record, err)) {{\n            return false;\n        }}\n        \
-                         value = {stem}_case_{ident}(record);\n"
+                        "    {otherwise}if (index == {index}u) {{\n        {stem}_case_{ident}(&value);\n        \
+                         if (!{record}_saved_read(v, what, at, &value.{C11_UNION_CASES}.{ident}, err)) \
+                         {{\n            return false;\n        }}\n"
                     ));
                 }
                 None => {
@@ -1598,8 +1657,8 @@ impl ComposedSpelling for C11Composed<'_> {
                         case.tag_ident
                     ));
                     reads.push_str(&format!(
-                        "    {otherwise}if (index == {index}u) {{\n        value = \
-                         {stem}_case_{ident}();\n"
+                        "    {otherwise}if (index == {index}u) {{\n        \
+                         {stem}_case_{ident}(&value);\n"
                     ));
                 }
             }
@@ -1746,9 +1805,12 @@ impl ComposedSpelling for C11Composed<'_> {
     }
     // A struct of the tag and a C `union` of one member per case that holds a
     // record (section 7, the C11 row): its storage is the tag and the largest
-    // case's record, the compiler's `sizeof` (section 5.1). A value is built
-    // only by the constructor of its case, which zeroes the rest of the value
-    // first, so two equal values are the same bytes (section 7 item 3). A read
+    // case's record, the compiler's `sizeof` (section 5.1). A value is started
+    // only by the constructor of its case where it stands, which zeroes the
+    // value and writes its tag, and the record of a case that holds one is
+    // written into its member after it, so two equal values are the same bytes
+    // (section 7 item 3) and no value of the union is handed back by value
+    // (docs/adr/0175, D11). A read
     // the narrowing proves is the case's member itself; beside the type stand
     // the declared name of the case a value is in, which its writers name it
     // by, and the place of each field several cases share, which a write goes
@@ -1766,24 +1828,20 @@ impl ComposedSpelling for C11Composed<'_> {
                 "    if (value->{C11_UNION_TAG} == {tag}) {{\n        return \"{}\";\n    }}\n",
                 crate::filters::escape_c(variant.clone())
             ));
-            match &case.record {
+            let holding = match &case.record {
                 Some(record) => {
                     members.push_str(&format!("        {record} {ident};\n"));
-                    built.push_str(&format!(
-                        "\n\n/* The case `{variant}`, holding `record`. */\n\
-                         static inline {ty} {stem}_case_{ident}({record} record) {{\n    {ty} \
-                         value;\n    memset(&value, 0, sizeof(value));\n    \
-                         value.{C11_UNION_TAG} = {tag};\n    \
-                         value.{C11_UNION_CASES}.{ident} = record;\n    return value;\n}}"
-                    ));
+                    format!(
+                        ", whose record is then written into\n   `value->{C11_UNION_CASES}.{ident}`"
+                    )
                 }
-                None => built.push_str(&format!(
-                    "\n\n/* The case `{variant}`, its tag alone. */\n\
-                     static inline {ty} {stem}_case_{ident}(void) {{\n    {ty} value;\n    \
-                     memset(&value, 0, sizeof(value));\n    value.{C11_UNION_TAG} = {tag};\n    \
-                     return value;\n}}"
-                )),
-            }
+                None => ", its tag alone".to_string(),
+            };
+            built.push_str(&format!(
+                "\n\n/* The case `{variant}` started where `value` stands{holding}. */\n\
+                 static inline void {stem}_case_{ident}({ty} *value) {{\n    \
+                 memset(value, 0, sizeof(*value));\n    value->{C11_UNION_TAG} = {tag};\n}}"
+            ));
         }
         let mut places = String::new();
         for field in &def.shared {
@@ -1810,8 +1868,8 @@ impl ComposedSpelling for C11Composed<'_> {
         format!(
             "/* SCE Accepted Subset §2.15: a `union:{}` value (docs/adr/0092): exactly one case,\n   \
              told apart by its tag, holding the record of its case in `{C11_UNION_CASES}`, \
-             built only whole\n   by the constructor of its case (section 7, the C11 row, and \
-             its item 3). */\n\
+             started where it\n   stands by the constructor of its case (section 7, the C11 row, \
+             and its item 3). */\n\
              typedef struct {{\n    {} {C11_UNION_TAG};\n    union {{\n{members}    }} \
              {C11_UNION_CASES};\n}} {ty};\n\n\
              /* The name the tag's document declares for the case `value` is in, which the \
@@ -1822,17 +1880,32 @@ impl ComposedSpelling for C11Composed<'_> {
             def.name, def.tag_ty
         )
     }
-    // The constructor of the case, handed the record or nothing.
+    // The constructor of the case, which starts the value where its place
+    // stands, and the record written into the case's member after it: a value
+    // a place takes where it stands (docs/adr/0175, D11), never one handed
+    // back by value.
     fn union_value(&self, ty: &str, _tag: &str, case: &str, record: Option<&str>) -> String {
-        format!("{}_case_{case}({})", stem(ty), record.unwrap_or_default())
+        let start = format!("{}_case_{case}", stem(ty));
+        self.spelled(
+            format!("{start}({})", record.unwrap_or_default()),
+            crate::forge::static_lowering::CWhole::Case {
+                ty: ty.to_string(),
+                start,
+                member: case.to_string(),
+                record: record.map(str::to_string),
+            },
+        )
     }
     // The tag first, against the names its enum declares, by the runtime's
     // `sce_payload_union_open`, which refuses a value that is no object before
     // it and says whether a refusal stands at the tag, whose key the path then
     // names; then the record of the case the tag names, read from the same
-    // object by the reader of the record (docs/adr/0092, section 4), and the
-    // value built by the case's constructor. The tag's reader answers only a
-    // case the union declares, so the last `return` is not reached.
+    // object by the reader of the record (docs/adr/0092, section 4) into the
+    // case's member of the value the reader fills, which the case's
+    // constructor started (docs/adr/0175, D11: no record of the case is a
+    // local of the reader). A refused value is the reader's place written in
+    // part, which no caller keeps. The tag's reader answers only a case the
+    // union declares, so the last `return` is not reached.
     fn read_union(&self, value: &str, read: &UnionRead<'_>) -> String {
         let ty = &read.ty;
         let names: String = read
@@ -1846,24 +1919,19 @@ impl ComposedSpelling for C11Composed<'_> {
             .iter()
             .enumerate()
             .map(|(index, arm)| {
-                let built = |record: Option<&str>| self.union_value(ty, read.tag, &arm.case_ident, record);
+                let start = format!("{}_case_{}(sce_out);", stem(ty), arm.case_ident);
                 match &arm.record {
                     Some(record) => format!(
-                        "    if (sce_index == {index}u) {{\n        \
-                         __typeof__(sce_out->{C11_UNION_CASES}.{case}) sce_case;\n        \
-                         memset(&sce_case, 0, sizeof(sce_case));\n        {{\n            \
+                        "    if (sce_index == {index}u) {{\n        {start}\n        {{\n            \
                          const char *const {C11_READ_BINDING} = sce_value;\n            \
-                         void *const {C11_INTO} = &sce_case;\n            \
+                         void *const {C11_INTO} = &sce_out->{C11_UNION_CASES}.{case};\n            \
                          sce_refusal = {record};\n        }}\n        \
-                         if (sce_refusal != NULL) {{\n            return sce_refusal;\n        }}\n        \
-                         *sce_out = {};\n        return NULL;\n    }}\n",
-                        built(Some("sce_case")),
+                         return sce_refusal;\n    }}\n",
                         case = arm.case_ident,
                     ),
                     None => format!(
-                        "    if (sce_index == {index}u) {{\n        *sce_out = {};\n        \
-                         return NULL;\n    }}\n",
-                        built(None)
+                        "    if (sce_index == {index}u) {{\n        {start}\n        \
+                         return NULL;\n    }}\n"
                     ),
                 }
             })
@@ -2173,7 +2241,8 @@ mod tests {
 
     /// docs/adr/0175, D11: the spelling a machine's target hands out keeps each
     /// whole value it spells where the target keeps its own, so a place takes
-    /// it part by part; a spelling handed nowhere keeps none.
+    /// it part by part; a spelling handed nowhere keeps them where it writes
+    /// its own functions by them, and spells the same text.
     #[test]
     fn the_values_a_machine_s_walk_makes_whole_are_kept_by_its_target() {
         use crate::forge::static_lowering::{CWhole, CWholes};
@@ -2206,6 +2275,37 @@ mod tests {
         assert_eq!(
             c11().record_of("m_record_item_t", &[("id".to_string(), "1".to_string())]),
             Some(record)
+        );
+    }
+
+    /// docs/adr/0175, D11: a case of a machine's union is a whole value a place
+    /// takes where it stands: the case's constructor starts the place, its
+    /// bytes zeroed and its tag written, and the record is written into the
+    /// case's member after it, a part at a time, so no value of the union is
+    /// handed back by value.
+    #[test]
+    fn a_c11_union_case_is_started_where_its_place_stands() {
+        use crate::forge::static_lowering::{c11_put, CWholes};
+        let wholes = CWholes::default();
+        let spelling = c11().keeping_wholes(Some(wholes.clone()));
+        let record = spelling
+            .record_of(
+                "m_record_radius_t",
+                &[("radius".to_string(), "r".to_string())],
+            )
+            .expect("a record");
+        let circle = spelling.union_value("m_union_shape_t", "kind", "circle", Some(&record));
+        assert_eq!(circle, format!("m_union_shape_case_circle({record})"));
+        assert_eq!(
+            c11_put(Some(&wholes), "sm->policy.v_s", &circle),
+            "m_union_shape_case_circle(&(sm->policy.v_s)); \
+             memset(&((sm->policy.v_s).as.circle), 0, sizeof((sm->policy.v_s).as.circle)); \
+             ((sm->policy.v_s).as.circle).radius = r;"
+        );
+        let dot = spelling.union_value("m_union_shape_t", "kind", "dot", None);
+        assert_eq!(
+            c11_put(Some(&wholes), "sm->policy.v_s", &dot),
+            "m_union_shape_case_dot(&(sm->policy.v_s));"
         );
     }
 
@@ -2712,12 +2812,13 @@ mod tests {
              m_record_radius_t disc;\n    } as;\n} m_union_shape_t;\n",
             "static inline const char *m_union_shape_variant(const m_union_shape_t *value) {\n    \
              if (value->tag == Dot) {\n        return \"dot\";\n    }\n",
-            "static inline m_union_shape_t m_union_shape_case_dot(void) {\n    m_union_shape_t \
-             value;\n    memset(&value, 0, sizeof(value));\n    value.tag = Dot;\n    return \
-             value;\n}",
-            "static inline m_union_shape_t m_union_shape_case_circle(m_record_radius_t record) {\n    \
-             m_union_shape_t value;\n    memset(&value, 0, sizeof(value));\n    value.tag = \
-             Circle;\n    value.as.circle = record;\n    return value;\n}",
+            "/* The case `dot` started where `value` stands, its tag alone. */\n\
+             static inline void m_union_shape_case_dot(m_union_shape_t *value) {\n    \
+             memset(value, 0, sizeof(*value));\n    value->tag = Dot;\n}",
+            "/* The case `circle` started where `value` stands, whose record is then written \
+             into\n   `value->as.circle`. */\n\
+             static inline void m_union_shape_case_circle(m_union_shape_t *value) {\n    \
+             memset(value, 0, sizeof(*value));\n    value->tag = Circle;\n}",
             "static inline uint16_t *m_union_shape_proven_field_radius_place(m_union_shape_t \
              *value) {\n    if (value->tag == Circle) {\n        return \
              &value->as.circle.radius;\n    }\n    if (value->tag == Disc) {\n        return \
@@ -2727,6 +2828,8 @@ mod tests {
         }
         // An empty case holds no record and has no member.
         assert!(!text.contains(" dot;"), "{text}");
+        // docs/adr/0175, D11: no constructor hands a value of the union back.
+        assert!(!text.contains("return value;"), "{text}");
     }
 
     /// A case is a member named as its variant, so a variant C reserves the
@@ -2810,17 +2913,25 @@ mod tests {
              sizeof(sce_names) / sizeof(sce_names[0]), &sce_index, &sce_at_tag);",
             "        if (sce_at_tag) {\n            (void)sce_payload_path_join(sce_path, \
              sce_path_cap, sce_path, \"kind\");\n        }\n",
-            "    if (sce_index == 0u) {\n        *sce_out = m_union_shape_case_dot();\n        \
+            "    if (sce_index == 0u) {\n        m_union_shape_case_dot(sce_out);\n        \
              return NULL;\n    }\n",
-            "sce_refusal = sce_composed_read_m_record_radius(sce_at, sce_into, sce_path, \
-             sce_path_cap, sce_bound);",
-            "*sce_out = m_union_shape_case_disc(sce_case);",
+            "    if (sce_index == 2u) {\n        m_union_shape_case_disc(sce_out);\n        {\n            \
+             const char *const sce_at = sce_value;\n            \
+             void *const sce_into = &sce_out->as.disc;\n            \
+             sce_refusal = sce_composed_read_m_record_radius(sce_at, sce_into, sce_path, \
+             sce_path_cap, sce_bound);\n        }\n        return sce_refusal;\n    }\n",
         ] {
             assert!(
                 readers.contains(fragment),
                 "expected `{fragment}` in:\n{readers}"
             );
         }
+        // docs/adr/0175, D11: the case's record is read where the value the
+        // reader fills stands, no local of its type beside it.
+        assert!(
+            !readers.contains("sce_case") && !readers.contains("__typeof__"),
+            "{readers}"
+        );
         let record = readers
             .find("sce_composed_read_m_record_radius(const char *sce_value")
             .expect("the record's reader");
@@ -2972,9 +3083,9 @@ mod tests {
              m_record_radius_t_saved_write_members(w, &value->as.circle);\n",
             "if (!sce_saved_read_union_tag(v, what, \"kind\", \"shape\", names, sizeof(names) / \
              sizeof(names[0]), &index, err)) {",
-            "    if (index == 0u) {\n        value = m_union_shape_case_dot();\n",
-            "if (!m_record_radius_t_saved_read(v, what, at, &record, err)) {",
-            "value = m_union_shape_case_disc(record);",
+            "    if (index == 0u) {\n        m_union_shape_case_dot(&value);\n",
+            "    } else if (index == 2u) {\n        m_union_shape_case_disc(&value);\n        \
+             if (!m_record_radius_t_saved_read(v, what, at, &value.as.disc, err)) {",
         ] {
             assert!(
                 saved.contains(fragment),
@@ -3226,37 +3337,42 @@ mod tests {
             (
                 "list<bytes[4]>[2]",
                 "sce_static_bytes_4_list_2_from_sce_list_2_bytes_4",
-                "static inline sce_static_bytes_4_list_2_t \
-                 sce_static_bytes_4_list_2_from_sce_list_2_bytes_4(sce_list_2_bytes_4_t value) {\n",
-                "        made.data[i] = sce_static_bytes_4_of((sce_forge_bytes_view_t){ \
-                 (*sce_copied).data, (*sce_copied).len });\n",
+                "static inline void sce_static_bytes_4_list_2_from_sce_list_2_bytes_4(\
+                 sce_static_bytes_4_list_2_t *made, const sce_list_2_bytes_4_t *value) {\n    \
+                 memset(made, 0, sizeof(*made));\n",
+                "        const sce_bytes_4_t *const sce_copied = &value->items[i];\n        \
+                 { const sce_forge_bytes_view_t sce_bytes_ = (sce_forge_bytes_view_t){ \
+                 (*sce_copied).data, (*sce_copied).len }; ",
             ),
             (
                 "list<list<uint8>[2]>[2]",
                 "sce_static_list_uint8_2_list_2_from_sce_list_2_list_2_uint8",
-                "static inline sce_static_list_uint8_2_list_2_t \
-                 sce_static_list_uint8_2_list_2_from_sce_list_2_list_2_uint8(\
-                 sce_list_2_list_2_uint8_t value) {\n",
-                "        made.data[i] = sce_static_list_uint8_2_of((*sce_copied).items, \
-                 (*sce_copied).len);\n",
+                "static inline void sce_static_list_uint8_2_list_2_from_sce_list_2_list_2_uint8(\
+                 sce_static_list_uint8_2_list_2_t *made, const sce_list_2_list_2_uint8_t *value) \
+                 {\n",
+                "        const sce_list_2_uint8_t *const sce_copied = &value->items[i];\n        \
+                 { const size_t sce_len_ = (*sce_copied).len; \
+                 memset(&(made->data[i]), 0, sizeof(made->data[i])); ",
             ),
             (
                 "optional<list<uint8>[2]>",
                 "sce_optional_record_sce_static_list_uint8_2_from_sce_opt_list_2_uint8",
-                "static inline sce_optional_record_sce_static_list_uint8_2_t \
+                "static inline void \
                  sce_optional_record_sce_static_list_uint8_2_from_sce_opt_list_2_uint8(\
-                 sce_opt_list_2_uint8_t value) {\n    if (!value.present) {\n        \
-                 return sce_optional_record_sce_static_list_uint8_2_none();\n    }\n",
-                "    return sce_optional_record_sce_static_list_uint8_2_some(\
-                 sce_static_list_uint8_2_of((*sce_copied).items, (*sce_copied).len));\n",
+                 sce_optional_record_sce_static_list_uint8_2_t *made, \
+                 const sce_opt_list_2_uint8_t *value) {\n    memset(made, 0, sizeof(*made));\n    \
+                 if (!value->present) {\n        return;\n    }\n    \
+                 const sce_list_2_uint8_t *const sce_copied = &value->value;\n",
+                "    { const size_t sce_len_ = (*sce_copied).len; \
+                 memset(&(made->value), 0, sizeof(made->value)); ",
             ),
             (
                 "list<optional<uint16>>[2]",
                 "sce_optional_uint16_list_2_from_sce_list_2_opt_uint16",
-                "static inline sce_optional_uint16_list_2_t \
-                 sce_optional_uint16_list_2_from_sce_list_2_opt_uint16(sce_list_2_opt_uint16_t \
-                 value) {\n",
-                "        made.data[i] = sce_optional_uint16_from_sce_opt_uint16((*sce_copied));\n",
+                "static inline void sce_optional_uint16_list_2_from_sce_list_2_opt_uint16(\
+                 sce_optional_uint16_list_2_t *made, const sce_list_2_opt_uint16_t *value) {\n",
+                "        const sce_opt_uint16_t *const sce_copied = &value->items[i];\n        \
+                 sce_optional_uint16_from_sce_opt_uint16(&(made->data[i]), &(*sce_copied));\n",
             ),
         ];
         for (text, function, head, element) in cases {
@@ -3268,6 +3384,13 @@ mod tests {
                     "{text}: `{fragment}` in:\n{functions}"
                 );
             }
+            // docs/adr/0175, D11: each is written where its place stands, its
+            // unit's value read through a pointer, no value of either handed
+            // by value, and no type named by `__typeof__`.
+            assert!(
+                !functions.contains("return made;") && !functions.contains("__typeof__"),
+                "{text}: {functions}"
+            );
         }
         // A record that holds a list of records with an enum of the machine's
         // own type, a list of lists and a list of numbers is made field by
@@ -3349,17 +3472,21 @@ mod tests {
         for fragment in [
             format!("#ifndef {}\n", function.to_uppercase()),
             format!(
-                "static inline m_record_item_list_3_t {function}(sce_list_3_record_ItemPayload_t \
-                 value) {{\n    m_record_item_list_3_t made = {{ .len = 0u }};\n    \
-                 for (uint32_t i = 0u; i < value.len && i < 3u; ++i) {{\n        \
-                 const __typeof__(value.items[i]) *const sce_copied = &value.items[i];\n        \
-                 made.data[i] = (m_record_item_t){{ .id = ((*sce_copied).id), .level = \
-                 ((*sce_copied).level), .due = ((*sce_copied).due), "
+                "static inline void {function}(m_record_item_list_3_t *made, \
+                 const sce_list_3_record_ItemPayload_t *value) {{\n    \
+                 memset(made, 0, sizeof(*made));\n    \
+                 for (uint32_t i = 0u; i < value->len && i < 3u; ++i) {{\n        \
+                 const ItemPayload_t *const sce_copied = &value->items[i];\n        \
+                 memset(&(made->data[i]), 0, sizeof(made->data[i])); \
+                 (made->data[i]).id = ((*sce_copied).id); (made->data[i]).level = \
+                 ((*sce_copied).level); (made->data[i]).due = ((*sce_copied).due); "
             ),
-            ".tags = sce_static_string_8_list_4_of(((*sce_copied).tags).items, \
-             ((*sce_copied).tags).len) };\n    }\n    \
-             made.len = value.len < 3u ? value.len : 3u;\n    return made;\n}\n#endif\n"
+            "{ const size_t sce_len_ = ((*sce_copied).tags).len; \
+             memset(&((made->data[i]).tags), 0, sizeof((made->data[i]).tags)); "
                 .to_string(),
+            "((made->data[i]).tags).data[sce_at_] = (((*sce_copied).tags).items)[sce_at_]; }"
+                .to_string(),
+            "\n    }\n    made->len = value->len < 3u ? value->len : 3u;\n}\n#endif\n".to_string(),
         ] {
             assert!(
                 functions.contains(&fragment),
@@ -3440,15 +3567,17 @@ mod tests {
         let functions = c11.take_functions().join("\n");
         for fragment in [
             "#ifndef M_UNION_SHAPE_FROM_SHAPE\n#define M_UNION_SHAPE_FROM_SHAPE\n",
-            "static inline m_union_shape_t m_union_shape_from_shape(shape_t value) {\n    \
-             const char *const variant = shape_variant(&value);\n    \
+            "static inline void m_union_shape_from_shape(m_union_shape_t *made, \
+             const shape_t *value) {\n    \
+             const char *const variant = shape_variant(value);\n    \
              if (variant == NULL) {\n        SCE_UNREACHED();\n    }\n",
             "    if (sce_text_compare(variant, \"dot\") == 0) {\n        \
-             return m_union_shape_case_dot();\n    }\n",
+             m_union_shape_case_dot(&((*made)));\n        return;\n    }\n",
             "    if (sce_text_compare(variant, \"circle\") == 0) {\n        \
-             const __typeof__(value.as.circle) *const sce_copied = &value.as.circle;\n        \
-             return m_union_shape_case_circle((m_record_radius_t){ .radius = \
-             ((*sce_copied).radius) });\n    }\n",
+             const ShapeRadiusPayload_t *const sce_copied = &value->as.circle;\n        \
+             m_union_shape_case_circle(&((*made))); \
+             memset(&(((*made)).as.circle), 0, sizeof(((*made)).as.circle)); \
+             (((*made)).as.circle).radius = ((*sce_copied).radius);\n        return;\n    }\n",
             "    SCE_UNREACHED();\n}\n#endif\n",
         ] {
             assert!(
@@ -3481,13 +3610,14 @@ mod tests {
         let functions = c11.take_functions().join("\n");
         assert!(
             functions.contains(&format!(
-                "static inline sce_optional_record_m_record_item_t {function}(\
-                 sce_opt_record_ItemPayload_t value) {{\n    if (!value.present) {{\n        \
-                 return sce_optional_record_m_record_item_none();\n    }}\n    \
-                 const __typeof__(value.value) *const sce_copied = &value.value;\n    \
-                 return sce_optional_record_m_record_item_some((m_record_item_t){{ .id = \
-                 ((*sce_copied).id), "
-            )),
+                "static inline void {function}(sce_optional_record_m_record_item_t *made, \
+                 const sce_opt_record_ItemPayload_t *value) {{\n    \
+                 memset(made, 0, sizeof(*made));\n    \
+                 if (!value->present) {{\n        return;\n    }}\n    \
+                 const ItemPayload_t *const sce_copied = &value->value;\n    \
+                 memset(&(made->value), 0, sizeof(made->value)); \
+                 (made->value).id = ((*sce_copied).id); "
+            )) && functions.contains("\n    made->present = true;\n}"),
             "{functions}"
         );
     }
