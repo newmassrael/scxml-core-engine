@@ -86,24 +86,25 @@ PY
 # the authors the last member does not name are then in the cut.
 mutation_case "an author some member does not name is in the cut" <<'PY'
 edit("stdlib/mesh/causal_cut.scxml",
-     r'''<sce:if cond="len(naming) === len(holders) &amp;&amp; low &gt; 0">''',
+     r'''<sce:if cond="naming === everyone &amp;&amp; low &gt; 0">''',
      r'''<sce:if cond="low &gt; 0">''')
 PY
 
 # causal::tests::the_cut_of_a_view_of_sixty_four_holds_each_author_every_member_names:
-# each author is then judged at every entry that names it, and the cut
-# outgrows its bound.
-mutation_case "an author is judged at every entry that names it" <<'PY'
+# the selection then takes the author whose first entry it took last again,
+# so the first author of the cut is written in place of every other.
+mutation_case "an author is written at every round of the selection" <<'PY'
 edit("stdlib/mesh/causal_cut.scxml",
-     r'''<sce:if cond="seen.hi === author.hi &amp;&amp; seen.lo === author.lo">''',
-     r'''<sce:if cond="false">''')
+     r'''(!started || place &gt; after)''',
+     r'''(!started || place &gt;= after)''')
 PY
 
 # causal::tests::a_member_that_names_an_author_twice_counts_once_at_its_lower_number:
-# a member's two entries of one author then stand in for a member that names
-# it nowhere.
-mutation_case "a member that names an author twice counts as two members" <<'PY'
+# a member's bit is then turned over at each of its entries, so its two
+# entries of one author take it away again, and an author every member names
+# is left out.
+mutation_case "a member that names an author twice counts as none" <<'PY'
 edit("stdlib/mesh/causal_cut.scxml",
-     r'''<sce:if cond="namer.hi === entry.holderHi &amp;&amp; namer.lo === entry.holderLo">''',
-     r'''<sce:if cond="false">''')
+     r'''<sce:assign target="naming" expr="naming | bitOf[t]"/>''',
+     r'''<sce:assign target="naming" expr="naming ^ bitOf[t]"/>''')
 PY
