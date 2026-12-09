@@ -77,9 +77,12 @@ static inline bool algorithm_checked_arith(int32_t a, int32_t b, uint8_t op, int
             if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
         }
     }
-    (*sce_out_) = r;
-    if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
-    return true;
+    {
+        int32_t sce_value_ = r;
+        if (sce_failure_.failed) { sce_forge_algorithm_fail(sce_caller_failure_, sce_failure_.error); return false; }
+        (*sce_out_) = sce_value_;
+        return true;
+    }
 }
 
 /* docs/adr/0175, D11: the value `algorithm_checked_arith` writes, or the failure recorded

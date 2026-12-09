@@ -54131,8 +54131,36 @@ fn lower_algorithm_stmt(
                             .map_err(|refusal| site.place(refusal))?
                         }
                         None => {
-                            expr::transpile_into(rhs, l.expr_target(), type_ctx, renames, return_ty)
-                                .map_err(|refusal| site.place(refusal))?
+                            let lowered = expr::transpile_into_receiving(
+                                rhs,
+                                l.expr_target(),
+                                type_ctx,
+                                renames,
+                                return_ty,
+                            )
+                            .map_err(|refusal| site.place(refusal))?;
+                            // docs/adr/0175, D11: a wide value is written where
+                            // its caller's place stands, which a failure leaves as
+                            // it was, and no local of the body holds it on its
+                            // way, so a value that can record a failure has no
+                            // place to be computed in before the failure is read.
+                            if channel.c11_wide && lowered.can_fail {
+                                let name = rhs.trim();
+                                let at = site.locate(Some(0..name.len()));
+                                let refusal: ForgeError =
+                                    crate::forge::error::ExprError::UnsupportedConstruct {
+                                        construct: "a record, a union or an optional record \
+                                                    returned whole by an expression that can \
+                                                    fail (C11 writes it where its caller's \
+                                                    place stands, which a failure leaves as it \
+                                                    was: hold it in a local first)"
+                                            .to_string(),
+                                        observed: at.observed(),
+                                    }
+                                    .into();
+                                return Err(at.place(refusal));
+                            }
+                            lowered.text
                         }
                     };
                     channel.value(pad, &lowered, false)
@@ -56131,6 +56159,12 @@ struct ReturnChannel<'a> {
     /// failure on into the caller's [`C11_CALLER_FAILURE`], as one that writes
     /// its buffer into the caller's destination does (docs/adr/0082).
     c11_out: bool,
+    /// Whether the value a C11 algorithm writes through [`C11_OUT`] is wide
+    /// ([`c11_lends`]): a record, a union or an optional record, which no
+    /// local of the body holds on its way (docs/adr/0175, D11). A narrow one
+    /// is computed into a local of its type first, and the failure that
+    /// computing it may have recorded is read before the place takes it.
+    c11_wide: bool,
     /// The Rust destination a text the algorithm returns is written into
     /// ([`RUST_TEXT_DESTINATION`], docs/adr/0184, D1): a return writes the
     /// text there and answers that it did. `None` on every other backend and
@@ -56461,11 +56495,32 @@ impl ReturnChannel<'_> {
             // and then wrapped.
             Language::C11 if buffer && self.appends_proven => format!("{pad}return;\n"),
             Language::C11 if buffer => format!("{}{pad}return true;\n", self.check(pad)),
-            // The value is written where the caller's pointer names, and then
-            // checked, because computing it can fail (docs/adr/0175, D11).
-            Language::C11 if self.c11_out => {
-                format!("{pad}(*{C11_OUT}) = {value};\n{}", self.c11_returned(pad))
-            }
+            // The value is computed and its failure read before the caller's
+            // place takes it, so a call that answers `false` leaves the place
+            // as its caller handed it (docs/adr/0175, D11): a narrow value of
+            // one that may fail is held in a local of its type on the way.
+            Language::C11 if self.c11_out && self.may_fail && !self.c11_wide => format!(
+                "{pad}{{\n\
+                 {pad}    {ty} sce_value_ = {value};\n\
+                 {check}\
+                 {pad}    (*{C11_OUT}) = sce_value_;\n\
+                 {pad}    return true;\n\
+                 {pad}}}\n",
+                ty = self.value_type,
+                check = self.check(&format!("{pad}    ")),
+            ),
+            // A wide value is a name, or the lift of one, which records no
+            // failure (a value that can is refused where the return lowers
+            // it): it is written where the caller's pointer names, and the
+            // body answers that it was.
+            Language::C11 if self.c11_out => format!(
+                "{pad}(*{C11_OUT}) = {value};\n{pad}{}\n",
+                if self.may_fail {
+                    "return true;"
+                } else {
+                    "return;"
+                }
+            ),
             // Declared at the value type: a bare literal would otherwise be
             // an `int` that the named result does not accept.
             Language::Go if self.may_fail => format!(
@@ -59145,6 +59200,7 @@ fn render_algorithm(
         may_fail,
         value_type: &value_type,
         c11_out,
+        c11_wide: c11_out && c11_wide_return,
         rust_text_destination,
         appends_proven: appends_proven && lang == Language::C11,
     };
