@@ -934,8 +934,9 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
             "    switch (src->payload.tag) {\n    \
              case LINK_EVENTS_NOTES_PAYLOAD_NOTED_NOTE: {\n        \
              size_t kept = 0u;\n        \
-             if (src->payload.as.noted_note.tag.len > 4u) {\n            return false;\n        }\n        \
-             kept += src->payload.as.noted_note.tag.len;\n        \
+             if (src->payload.as.noted_note == NULL) {\n            return false;\n        }\n        \
+             if (src->payload.as.noted_note->tag.len > 4u) {\n            return false;\n        }\n        \
+             kept += src->payload.as.noted_note->tag.len;\n        \
              if (kept != 0u && src->data == NULL) {\n            return false;\n        }\n        \
              *len = kept;\n        return true;\n    }\n    \
              default:\n        \
@@ -984,7 +985,7 @@ fn a_c11_post_keeps_a_lent_byte_string_as_its_bytes_in_the_slot() {
         .expect("the views are aimed where an external event is taken");
     let between = &c11[taken..aimed];
     assert!(
-        between.contains("        sm->pending_payload = evt.payload;\n")
+        between.contains("        link_events_notes_payload_keep(&sm->pending_payload, &evt.payload);\n")
             && !between.contains("_event_data_of(")
             && !between.contains("_lift_payload("),
         "the views are aimed once the machine holds the record, before a reader is bound:\n{between}"
@@ -1627,7 +1628,9 @@ fn a_c11_entry_that_holds_its_frame_s_slot_releases_it_once_where_it_ends() {
     assert!(
         held.ends_with(
             "    if (held->framed) {\n        held->framed = false;\n        \
-             link_events_holder_frame_release(sm, &held->payload, held->frame);\n    }\n"
+             link_events_holder_frame_release(sm, held->payload.tag, held->frame);
+    }
+"
         ),
         "a holder that let go holds none:\n{held}"
     );
@@ -2017,10 +2020,11 @@ fn a_c11_entry_keeps_the_byte_strings_a_record_lends_end_to_end() {
     assert!(
         counted.contains(
             "        size_t kept = 0u;\n        \
-             if (src->payload.as.noted_note.name.len > 8u) {\n            return false;\n        }\n        \
-             kept += src->payload.as.noted_note.name.len;\n        \
-             if (src->payload.as.noted_note.tag.len > 4u) {\n            return false;\n        }\n        \
-             kept += src->payload.as.noted_note.tag.len;\n        \
+             if (src->payload.as.noted_note == NULL) {\n            return false;\n        }\n        \
+             if (src->payload.as.noted_note->name.len > 8u) {\n            return false;\n        }\n        \
+             kept += src->payload.as.noted_note->name.len;\n        \
+             if (src->payload.as.noted_note->tag.len > 4u) {\n            return false;\n        }\n        \
+             kept += src->payload.as.noted_note->tag.len;\n        \
              if (kept != 0u && src->data == NULL) {\n"
         ),
         "an entry counts each byte string, held to its own bound:\n{counted}"
