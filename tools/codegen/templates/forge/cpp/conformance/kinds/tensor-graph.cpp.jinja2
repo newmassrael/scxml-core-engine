@@ -1,0 +1,80 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# Tensor graph kind (docs/adr/0177, D9): one exact integer function, held
+   bit for bit to the oracle. A case gives each graph input's elements in
+   row-major order and either each graph output's, compared as 64-bit
+   integers, or the failure the function reports for an input outside its
+   domain. Every element is written as the integer TOSA reads it, a bool_t as
+   0 or 1. #}
+{% set g = f.signature %}
+{% macro tg_ctype(held) %}{{ {"bool": "bool", "i8": "std::int8_t", "i16": "std::int16_t", "i32": "std::int32_t", "i64": "std::int64_t"}[held] }}{% endmacro %}
+    const json &cases = ref["{{ f.ref_section }}"]["{{ f.name }}"]["cases"];
+    CHECK(cases.is_array() && !cases.empty(), "{{ f.name }}: the oracle states no case");
+    for (std::size_t at = 0; at < cases.size(); ++at) {
+        const json &c = cases[at];
+{% for p in g.inputs %}
+        const json &given_{{ loop.index0 }} = c["inputs"]["{{ p.name }}"];
+        if (given_{{ loop.index0 }}.size() != {{ p.size }}) {
+            CHECK(false, "{{ f.name }} case %zu: the input {{ p.name }} is not given as many elements as its shape holds", at);
+            continue;
+        }
+        std::array<{{ tg_ctype(p.element) }}, {{ p.size }}> input_{{ loop.index0 }}{};
+{% if p.size > 0 %}
+        for (std::size_t e = 0; e < {{ p.size }}; ++e) {
+{% if p.element == "bool" %}
+            input_{{ loop.index0 }}[e] = given_{{ loop.index0 }}[e].get<std::int64_t>() != 0;
+{% else %}
+            input_{{ loop.index0 }}[e] = static_cast<{{ tg_ctype(p.element) }}>(given_{{ loop.index0 }}[e].get<std::int64_t>());
+{% endif %}
+        }
+{% endif %}
+{% endfor %}
+        const auto outcome = SCE::Generated::{{ f.name | to_pascal_case }}::{{ g.function }}({% for p in g.inputs %}input_{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %});
+        const bool fails = c.contains("fails");
+{% if g.fails %}
+        if (!outcome.ok()) {
+            const char *failure = SCE::Forge::contractName(outcome.error());
+            CHECK(fails && c["fails"].get<std::string>() == failure,
+                  "{{ f.name }} case %zu: failed with %s where the oracle states %s",
+                  at,
+                  failure,
+                  fails ? c["fails"].get<std::string>().c_str() : "outputs");
+            continue;
+        }
+        if (fails) {
+            CHECK(false, "{{ f.name }} case %zu: computed outputs where the oracle states a failure", at);
+            continue;
+        }
+        const auto &outputs = outcome.value();
+{% else %}
+        if (fails) {
+            CHECK(false, "{{ f.name }} case %zu: the function checks no input, so no case fails", at);
+            continue;
+        }
+        const auto &outputs = outcome;
+{% endif %}
+        static_cast<void>(outputs);
+{% for p in g.outputs %}
+        {
+            const json &expected = c["outputs"]["{{ p.name }}"];
+            CHECK(expected.size() == {{ p.size }},
+                  "{{ f.name }} case %zu: the output {{ p.name }} is given as many elements as its shape holds",
+                  at);
+{% if p.size > 0 %}
+            if (expected.size() == {{ p.size }}) {
+                for (std::size_t e = 0; e < {{ p.size }}; ++e) {
+                    const std::int64_t actual = static_cast<std::int64_t>(outputs.{{ p.ident }}[e]);
+                    const std::int64_t wanted = expected[e].get<std::int64_t>();
+                    CHECK(actual == wanted,
+                          "{{ f.name }} case %zu: the output {{ p.name }} is %lld at %zu where the oracle states %lld",
+                          at,
+                          static_cast<long long>(actual),
+                          e,
+                          static_cast<long long>(wanted));
+                }
+            }
+{% endif %}
+        }
+{% endfor %}
+    }

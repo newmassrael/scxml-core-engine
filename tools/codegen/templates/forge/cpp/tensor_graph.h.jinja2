@@ -1,0 +1,163 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{{ sce_map.source_marker(source_location, "cpp", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="tensor-graph")
+// Runtime: {{ runtime_dep }}
+// Do not edit — regenerate from the source SCXML file.
+
+{# docs/adr/0177, D9 and the order of work, step 6: the C++ spelling of the
+   unit `forge::tensor_graph::lowering` lowers, which decides what each step
+   computes. A value is a `std::array` of the type its elements are held in; a
+   step's array is filled element by element at `sce_o`, each argument read at
+   the sum of its offset's terms, every index a `std::size_t`. Arithmetic is
+   in 64 bits where a step needs more than its elements' type, and a right
+   shift of a negative value is written as the floor TOSA's arithmetic shift
+   is, which C++17 leaves to the implementation. #}
+{% macro ctype(held) %}{{ {"bool": "bool", "i8": "std::int8_t", "i16": "std::int16_t", "i32": "std::int32_t", "i64": "std::int64_t"}[held] }}{% endmacro %}
+{% macro array(held, size) %}std::array<{{ ctype(held) }}, {{ size }}>{% endmacro %}
+{% macro lit64(v) %}{% if v < -9223372036854775807 %}(-9223372036854775807 - 1){% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% else %}{{ lit64(v) }}{% endif %}{% endmacro %}
+{% macro part(p) %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
+{% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
+{% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
+{% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
+{% macro pick(c) %}{% if c.one is not none %}{{ c.one }}{% else %}std::array<std::int64_t, {{ c.each | length }}>{ {{ c.each | join(", ") }} }[sce_channel]{% endif %}{% endmacro %}
+{% macro operand(o, acc) %}(static_cast<{{ ctype(acc) }}>({{ at(o.read) }}){{ minus(o.zero_point) }}){% endmacro %}
+{% set returned = "SCE::Forge::AlgorithmResult<" ~ unit.outputs_type ~ ">" if unit.fails else unit.outputs_type %}
+#pragma once
+#ifndef {{ guard }}
+#define {{ guard }}
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+{% for header in std_includes %}
+#include <{{ header }}>
+{% endfor %}
+{% if unit.fails or uses_forge_algorithm %}
+#include <sce/forge/algorithm.h>
+{% endif %}
+
+namespace SCE::Generated::{{ namespace }} {
+
+/// The outputs of the tensor graph `{{ unit.graph }}`, each graph output's
+/// elements in row-major order.
+struct {{ unit.outputs_type }} {
+{% for f in unit.fields %}
+    /// `{{ f.name }}`, {{ f.dtype }} of shape {{ f.shape }}.
+    {{ array(f.held, f.size) }} {{ f.ident }}{};
+{% endfor %}
+};
+{% for group in [unit.bounds, unit.constants] %}
+{% for t in group %}
+
+/// {{ t.doc }}
+inline constexpr {{ array(t.held, t.size) }} {{ t.ident }}{ {% for v in t.values %}{{ lit(t.held, v) }}{% if not loop.last %}, {% endif %}{% endfor %} };
+{% endfor %}
+{% endfor %}
+
+/// The tensor graph `{{ unit.graph }}`: the function TOSA 1.1.0's integer
+/// profile defines for its operators, on each graph input's elements in
+/// row-major order.
+{% if unit.params %}
+///
+{% for p in unit.params %}
+/// - `{{ p.ident }}`: `{{ p.name }}`, {{ p.dtype }} of shape {{ p.shape }}{% if p.check and p.check.kind == "each" %}, each element from {{ p.check.least }} to {{ p.check.most }}{% elif p.check %}, each element from its value in `{{ p.check.least_ident }}` to its value in `{{ p.check.most_ident }}`{% endif %}.
+{% endfor %}
+{% endif %}
+{% if unit.fails %}
+///
+/// Fails with `AlgorithmError::Precondition` where an element of an input is
+/// outside its domain.
+{% endif %}
+inline {{ returned }} {{ unit.function }}({% for p in unit.params %}const {{ array(p.held, p.size) }} &{{ p.ident }}{% if not loop.last %}, {% endif %}{% endfor %}) {
+{% for p in unit.params if p.check %}
+    for (std::size_t sce_e = 0; sce_e < {{ p.size }}; ++sce_e) {
+{% if p.check.kind == "each" %}
+        if ({% if p.check.least_narrows %}{{ p.ident }}[sce_e] < {{ lit64(p.check.least) }}{% endif %}{% if p.check.least_narrows and p.check.most_narrows %} || {% endif %}{% if p.check.most_narrows %}{{ p.ident }}[sce_e] > {{ lit64(p.check.most) }}{% endif %}) {
+{% else %}
+        if ({{ p.ident }}[sce_e] < {{ p.check.least_ident }}[sce_e] || {{ p.ident }}[sce_e] > {{ p.check.most_ident }}[sce_e]) {
+{% endif %}
+            return {{ returned }}::failure(SCE::Forge::AlgorithmError::Precondition);
+        }
+    }
+{% endfor %}
+{% for u in unit.unread %}
+    static_cast<void>({{ u }});
+{% endfor %}
+{% for s in unit.steps %}
+{% set c = s.compute %}
+{% set t = ctype(s.held) %}
+    // {{ s.operator }} `{{ s.name }}`
+{% if c.kind == "fill" %}
+    {{ array(s.held, s.size) }} {{ s.ident }}{};
+    {{ s.ident }}.fill({{ lit(s.held, c.value) }});
+{% elif c.kind == "copy" %}
+    const {{ array(s.held, s.size) }} {{ s.ident }} = {{ c.from.ident }};
+{% else %}
+    {{ array(s.held, s.size) }} {{ s.ident }}{};
+    for (std::size_t sce_o = 0; sce_o < {{ s.size }}; ++sce_o) {
+{% if c.kind == "add" %}
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>({{ at(c.first) }} + {{ at(c.second) }});
+{% elif c.kind == "clamp" %}
+        const std::int64_t sce_value = {{ at(c.input) }};
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_value < {{ lit64(c.least) }} ? {{ lit64(c.least) }} : (sce_value > {{ lit64(c.most) }} ? {{ lit64(c.most) }} : sce_value));
+{% elif c.kind == "matmul" %}
+        {{ ctype(c.accumulator) }} sce_sum = 0;
+        for (std::size_t sce_c = 0; sce_c < {{ c.inner }}; ++sce_c) {
+            sce_sum += {{ operand(c.first, c.accumulator) }} * {{ operand(c.second, c.accumulator) }};
+        }
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_sum);
+{% elif c.kind == "argmax" %}
+{# The first greatest element: the index moves only to an element above
+   every element before it, from the least of the type. #}
+        std::size_t sce_at = 0;
+        std::int64_t sce_most = {{ c.least }};
+        for (std::size_t sce_i = 0; sce_i < {{ c.length }}; ++sce_i) {
+            const std::int64_t sce_value = {{ at(c.input) }};
+            if (sce_value > sce_most) {
+                sce_at = sce_i;
+                sce_most = sce_value;
+            }
+        }
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_at);
+{% elif c.kind == "rescale" %}
+{% set r = c.rescale %}
+        const std::int64_t sce_value = {% if r.mask is not none %}(static_cast<std::int64_t>({{ at(r.input) }}) & {{ r.mask }}){% else %}static_cast<std::int64_t>({{ at(r.input) }}){% endif %}{{ minus(r.input_zp) }};
+{% if r.per_channel %}
+        const std::size_t sce_channel = sce_o{% if r.channels is not none %} % {{ r.channels }}{% endif %};
+{% endif %}
+        const std::int64_t sce_scaled = sce_value * {{ pick(r.multiplier) }} + {% if r.round_below is not none %}(sce_value >= 0 ? {{ pick(r.round) }} : {{ pick(r.round_below) }}){% else %}{{ pick(r.round) }}{% endif %};
+        const std::int64_t sce_shifted = sce_scaled < 0 ? ~(~sce_scaled >> {{ pick(r.shift) }}) : sce_scaled >> {{ pick(r.shift) }};
+{% if r.output.kind == "unsigned" %}
+        const std::int64_t sce_result = sce_shifted{{ plus(r.output.zero_point) }};
+        const std::int64_t sce_kept = (sce_result & {{ r.output.low_bits }}) < {{ r.output.most }} ? sce_result : {{ r.output.most }};
+        const std::int64_t sce_low = sce_kept & {{ r.output.most }};
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_low > {{ (r.output.most + 1) // 2 - 1 }} ? sce_low - {{ r.output.most + 1 }} : sce_low);
+{% elif r.output.clip %}
+        const std::int64_t sce_result = sce_shifted{{ plus(r.output.zero_point) }};
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_result < {{ r.output.least }} ? {{ r.output.least }} : (sce_result > {{ r.output.most }} ? {{ r.output.most }} : sce_result));
+{% else %}
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_shifted{{ plus(r.output.zero_point) }});
+{% endif %}
+{% endif %}
+    }
+{% endif %}
+{% endfor %}
+    {{ unit.outputs_type }} sce_out;
+{% for f in unit.fields %}
+    sce_out.{{ f.ident }} = {{ f.value.ident }};
+{% endfor %}
+{% if unit.fails %}
+    return {{ returned }}::success(sce_out);
+{% else %}
+    return sce_out;
+{% endif %}
+}
+
+}  // namespace SCE::Generated::{{ namespace }}
+
+#endif  // {{ guard }}
