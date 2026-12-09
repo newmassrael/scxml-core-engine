@@ -19390,6 +19390,7 @@ topology:
                     payloads: &[],
                     deployed: &[],
                     sampled: &sampled,
+                    origins: &[],
                     decoded: &[],
                 },
                 ..Options::default()
