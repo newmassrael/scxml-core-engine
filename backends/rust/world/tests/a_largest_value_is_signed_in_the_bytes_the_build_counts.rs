@@ -137,6 +137,7 @@ fn fields(table: &[(&str, &str)]) -> Vec<(String, BuildType)> {
 /// size reads.
 fn scoped(name: &str, descriptor: &EnumType) -> ScopedEnum {
     ScopedEnum {
+        identity: String::new(),
         name: name.to_string(),
         variants: descriptor
             .variants
