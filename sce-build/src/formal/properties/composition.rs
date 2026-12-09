@@ -55,11 +55,17 @@
 //!   outside it.
 //! - **Each causal group.** What a member sends by a binding of `delivery:
 //!   causal` is a change in the binding's group (docs/adr/0214, D6), no
-//!   event to the machine its route names. A change in a group whose view
-//!   names another member comes to it once and after its maker's past,
-//!   which no machine judged alone is given: it is refused by name, and the
-//!   product judges it. A machine of the deployment that is no member and
-//!   makes changes in a group whose view names the receiver is read by
+//!   event to the machine its route names: it comes to each other member of
+//!   the group's view, once, in the order its maker made its changes, and
+//!   after each change its maker had delivered (D17). So a change is
+//!   discharged as an event over a channel that forges and repeats nothing,
+//!   and that keeps the order of one maker and loses nothing; over counts,
+//!   the module states the receiver's assumption at the maker's counts where
+//!   it made the change, what came of the maker's changes before it being
+//!   what it had made, and what came of another member's changes in the
+//!   group at least what had come of them to the maker as the macrostep that
+//!   made it began, its past. A machine of the deployment that is no member
+//!   and makes changes in a group whose view names the receiver is read by
 //!   nothing, as one that binds it is.
 //!
 //! - **Each event that keeps coming.** An assumption that an event keeps
@@ -129,7 +135,7 @@ use crate::formal::FormalError;
 
 use super::deployment::{
     call_of_no_machine, condition, data_of_no_machine, is_fact, unjudged, value_constants, Channel,
-    Documents, Reader, EVENT_OF_ONE_MACHINE,
+    Documents, Member, Reader, EVENT_OF_ONE_MACHINE,
 };
 use super::{
     atoms, conditions, count_call, sent_counts_read, strengthen, write as write_alone, Counted,
@@ -629,20 +635,38 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
     // given what its peers send it by its own exploration, so that names
     // each such event.
     // A send by a binding of `delivery: causal` is a change in its group,
-    // whatever its route names (docs/adr/0214, D6), and no event to the
-    // machine the route may name.
-    let sent_to = |from: usize, to: usize| -> Vec<&Sent> {
-        if let Some(Channel::Causal(_)) = members[from].channels.get(names[to]) {
-            return Vec::new();
+    // whatever its route names (docs/adr/0214, D6): no event to the machine
+    // the route may name, and one to each other member of the group's view
+    // (D17). These are the destinations by which a send of one member comes
+    // to another, the receiver's own name first.
+    let reaching = |from: usize, to: usize| -> Vec<String> {
+        let mut routes = Vec::new();
+        if !matches!(
+            members[from].channels.get(names[to]),
+            Some(Channel::Causal(_))
+        ) {
+            routes.push(format!("#{}", names[to]));
         }
-        let target = format!("#{}", names[to]);
+        if from != to {
+            for (route, channel) in &members[from].channels {
+                if let Channel::Causal(view) = channel {
+                    if view.machines.iter().any(|machine| machine == names[to]) {
+                        routes.push(format!("#{route}"));
+                    }
+                }
+            }
+        }
+        routes
+    };
+    let sent_to = |from: usize, to: usize| -> Vec<&Sent> {
+        let routes = reaching(from, to);
         composed[from]
             .written
             .machine
             .tables
             .sends
             .iter()
-            .filter(|sent| sent.via.is_empty() && sent.to == target)
+            .filter(|sent| sent.via.is_empty() && routes.contains(&sent.to))
             .collect()
     };
     // docs/adr/0214, D5: what each member says into its journal comes to
@@ -663,54 +687,14 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
     };
     let mut problems = Vec::new();
     let mut refusals = Vec::new();
-    // docs/adr/0214, D6 and D9: a change a member makes in a causal group
-    // comes to each other member of the group's view, once and after each
-    // change its maker had delivered, which no machine judged alone is given
-    // in that order. Composition reads no causal group's promise, so a
-    // group of two members is the product's to judge.
-    for (from, sender) in members.iter().enumerate() {
-        let mut routes: BTreeSet<&str> = BTreeSet::new();
-        for sent in composed[from]
-            .written
-            .machine
-            .tables
-            .sends
-            .iter()
-            .filter(|sent| sent.via.is_empty())
-        {
-            let Some(route) = sent.to.strip_prefix('#') else {
-                continue;
-            };
-            let Some(Channel::Causal(view)) = sender.channels.get(route) else {
-                continue;
-            };
-            let readers: Vec<String> = names
-                .iter()
-                .filter(|name| {
-                    **name != names[from] && view.machines.iter().any(|machine| machine == **name)
-                })
-                .map(|name| format!("`{name}`"))
-                .collect();
-            if readers.is_empty() || !routes.insert(route) {
-                continue;
-            }
-            refusals.push(format!(
-                "the member `{}` sends `{}` by a binding that declares `delivery: causal`, \
-                 a change in the causal group `{}` whose view names the member {}: \
-                 composition reads no causal group's promise, so this has no translation \
-                 by composition, and the product judges it (docs/adr/0214, D6 and D9)",
-                names[from],
-                sent.to,
-                view.name,
-                readers.join(" and ")
-            ));
-        }
-    }
     for (from, sender) in members.iter().enumerate() {
         for (to, receiver) in composed.iter().enumerate() {
             let sends = sent_to(from, to);
             let facts = said_to(from, to);
-            if !sends.is_empty() && !sender.channels.contains_key(&receiver.name) {
+            let wired_to = format!("#{}", names[to]);
+            if sends.iter().any(|sent| sent.to == wired_to)
+                && !sender.channels.contains_key(&receiver.name)
+            {
                 problems.push(format!(
                     "the member `{}` sends to `#{}`, and the deployment {} binds no `#{}` \
                      for it: what the wire promises is its binding's",
@@ -725,17 +709,28 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             let by_wire = sends.iter().map(|sent| (*sent, false));
             let by_journal = facts.iter().map(|fact| (*fact, true));
             for (sent, fact) in by_wire.chain(by_journal) {
-                // How the event comes, as a refusal says it.
-                let comes = if fact {
-                    format!(
+                // How the event comes, as a refusal says it: a change in a
+                // causal group is made in the group, which the receiver
+                // reads (docs/adr/0214, D17).
+                let group = if fact {
+                    None
+                } else {
+                    group_of(members, from, &sent.to)
+                };
+                let comes = match (fact, group) {
+                    (true, _) => format!(
                         "the member `{}` says the fact `{}` into the journal `{}` follows",
                         names[from], sent.event, names[to]
-                    )
-                } else {
-                    format!(
+                    ),
+                    (false, Some(group)) => format!(
+                        "the member `{}` makes the change `{}` in the causal group `{group}` \
+                         `{}` reads",
+                        names[from], sent.event, names[to]
+                    ),
+                    (false, None) => format!(
                         "the member `{}` sends `{}` the event `{}`",
                         names[from], names[to], sent.event
-                    )
+                    ),
                 };
                 let taken = statechart.states.values().any(|state| {
                     state.transitions.iter().any(|transition| {
@@ -751,10 +746,10 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                         names[to]
                     ));
                 } else if !explored.model.outside.contains(&sent.event) {
-                    let given = if fact {
-                        "the entries of a journal it follows"
-                    } else {
-                        "what its peers send it"
+                    let given = match (fact, group) {
+                        (true, _) => "the entries of a journal it follows",
+                        (false, Some(_)) => "the changes of a causal group it reads",
+                        (false, None) => "what its peers send it",
                     };
                     problems.push(format!(
                         "{comes}, and the exploration \
@@ -769,12 +764,19 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
     }
 
     // docs/adr/0214, D12: each member by whose sends an event of a name
-    // comes to a member, with the destination those sends name.
+    // comes to a member, with the destination those sends name: the
+    // receiver's name, or a route of a causal group it reads (D17).
     let sources = |to: usize, event: &str| -> Vec<(usize, String)> {
         let mut found = Vec::new();
         for from in 0..composed.len() {
-            if sent_to(from, to).iter().any(|sent| sent.event == event) {
-                found.push((from, format!("#{}", names[to])));
+            let made = sent_to(from, to);
+            for route in reaching(from, to) {
+                if made
+                    .iter()
+                    .any(|sent| sent.event == event && sent.to == route)
+                {
+                    found.push((from, route));
+                }
             }
             if said_to(from, to).iter().any(|sent| sent.event == event) {
                 found.push((from, crate::forge::journal::SEND_TYPE.to_string()));
@@ -910,8 +912,10 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                     continue;
                 }
                 let suffix = format!("{number}x{}", sender + 1);
+                let routes = reaching(sender, of);
                 let reached = Reached {
                     target: &target,
+                    routes: &routes,
                     followed,
                     suffix: &suffix,
                     number,
@@ -999,8 +1003,10 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             }
             wired.extend(sends.iter().map(|sent| sent.event.as_str()));
             let suffix = format!("{number}x{}", sender + 1);
+            let routes = reaching(sender, of);
             let reached = Reached {
                 target: &target,
+                routes: &routes,
                 followed,
                 suffix: &suffix,
                 number,
@@ -1019,24 +1025,39 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                     ),
                 };
                 // docs/adr/0214, D16: each way the sender's events come to the
-                // receiver by, and whether it keeps the order they were sent in.
-                let ways = [
-                    (target.clone(), sent_to(sender, of)),
-                    (
+                // receiver by, and whether it keeps the order they were sent in:
+                // the receiver's name, each route of a causal group it reads
+                // (D17), and the sender's journal it follows.
+                let made = sent_to(sender, of);
+                let ways = routes
+                    .iter()
+                    .map(|route| {
+                        let events: BTreeSet<&str> = made
+                            .iter()
+                            .copied()
+                            .filter(|sent| sent.to == *route)
+                            .map(|sent| sent.event.as_str())
+                            .collect();
+                        (route.clone(), events)
+                    })
+                    .chain(std::iter::once((
                         crate::forge::journal::SEND_TYPE.to_string(),
-                        said_to(sender, of),
-                    ),
-                ]
-                .into_iter()
-                .filter(|(_, made)| !made.is_empty())
-                .map(|(destination, made)| Way {
-                    unkept: unordered(documents, of, sender, &destination),
-                    events: made.into_iter().map(|sent| sent.event.as_str()).collect(),
-                    destination,
-                })
-                .collect();
+                        said_to(sender, of)
+                            .into_iter()
+                            .map(|sent| sent.event.as_str())
+                            .collect(),
+                    )))
+                    .filter(|(_, events)| !events.is_empty())
+                    .map(|(destination, events)| Way {
+                        unkept: unordered(documents, of, sender, &destination),
+                        group: group_of(members, sender, &destination).map(str::to_string),
+                        events,
+                        destination,
+                    })
+                    .collect();
                 let counted = Counting {
                     names: &names,
+                    members,
                     of,
                     receiver: &contract.counted,
                     most: composed[of].written.most,
@@ -1311,6 +1332,11 @@ enum Undischarged {
 struct Reached<'a> {
     /// The receiver as a send names it (`#name`).
     target: &'a str,
+    /// The destinations by which a send of the sender by the SCXML Event
+    /// I/O Processor comes to the receiver: its name, where the sender's
+    /// binding for it is no causal one, and each route of a causal binding of
+    /// the sender whose group's view names it (docs/adr/0214, D17).
+    routes: &'a [String],
     /// Whether the receiver follows the sender's journal, so that each fact
     /// the sender says comes to it as well.
     followed: bool,
@@ -1322,20 +1348,32 @@ struct Reached<'a> {
 impl Reached<'_> {
     /// Whether `sent` comes to the receiver.
     fn by(&self, sent: &Sent) -> bool {
-        (sent.via.is_empty() && sent.to == self.target) || (self.followed && is_fact(sent))
+        (sent.via.is_empty() && self.routes.contains(&sent.to)) || (self.followed && is_fact(sent))
     }
 
     /// That the send `p_c` of a set of sends comes to the receiver, as the
-    /// module of the discharges states it.
+    /// module of the discharges states it: by one of its routes, or as a
+    /// fact of the journal it follows.
     fn stated(&self) -> String {
-        let wired = format!("p_c.to = {} /\\ p_c.via = \"\"", tla_string(self.target));
+        let mut ways: Vec<String> = self
+            .routes
+            .iter()
+            .map(|route| format!("p_c.to = {} /\\ p_c.via = \"\"", tla_string(route)))
+            .collect();
         if self.followed {
-            format!(
-                "({wired}) \\/ (p_c.to = \"\" /\\ p_c.via = {})",
+            ways.push(format!(
+                "p_c.to = \"\" /\\ p_c.via = {}",
                 tla_string(crate::forge::journal::SEND_TYPE)
-            )
-        } else {
-            wired
+            ));
+        }
+        match ways.as_slice() {
+            [] => "FALSE".to_string(),
+            [one] => one.clone(),
+            several => several
+                .iter()
+                .map(|way| format!("({way})"))
+                .collect::<Vec<_>>()
+                .join(" \\/ "),
         }
     }
 }
@@ -1578,8 +1616,10 @@ fn kept_sending(
 /// none where each is (docs/adr/0214, D14): a wire whose binding declares
 /// `receipt: durable` delivers what it holds, and a member that follows a
 /// journal goes on taking its entries, where its pool takes every entry
-/// (docs/adr/0214, D6). A send by a binding that declares no channel, or by
-/// a causal one, is refused where the deployment is read.
+/// (docs/adr/0214, D6). A route of a causal group is owed the delivery of
+/// each change to each member of its view, which the group's retention and
+/// repair promise (D6 and D17). A send by a binding that declares no
+/// channel is refused where the deployment is read.
 fn uncarried(
     documents: &Documents,
     of: usize,
@@ -1826,9 +1866,11 @@ type Sources<'a> = dyn Fn(usize, &str) -> Vec<(usize, String)> + 'a;
 /// What a discharge over counts is of: the receiver, the counts its
 /// assumption reads and the most events that come to it, the sender, and
 /// each way the sender's sends bring the receiver events by
-/// (docs/adr/0214, D12 and D16).
+/// (docs/adr/0214, D12, D16 and D17), with the members whose bindings name
+/// each causal group.
 struct Counting<'a> {
     names: &'a [&'a str],
+    members: &'a [Member],
     of: usize,
     receiver: &'a Counted,
     most: u32,
@@ -1840,24 +1882,44 @@ struct Counting<'a> {
 
 /// One way the sends of a member bring another events by
 /// (docs/adr/0214, D16): the destination those sends name, the events they
-/// bring, and why it does not keep the order sent and lose nothing, or
-/// none where it does.
+/// bring, why it does not keep the order sent and lose nothing, or none
+/// where it does, and the causal group whose route it is, or none where it
+/// is no route of one (D17).
 struct Way<'a> {
     destination: String,
     events: BTreeSet<&'a str>,
     unkept: Option<String>,
+    group: Option<String>,
+}
+
+/// The causal group the sends of the member at `from` to `destination` are
+/// changes in, by its name: none where `destination` is no route of a
+/// binding of that member that declares `delivery: causal`
+/// (docs/adr/0214, D6).
+fn group_of<'a>(members: &'a [Member], from: usize, destination: &str) -> Option<&'a str> {
+    let route = destination.strip_prefix('#')?;
+    match members[from].channels.get(route) {
+        Some(Channel::Causal(view)) => Some(view.name.as_str()),
+        _ => None,
+    }
 }
 
 /// Why the way `destination` by which the sends of the member at `sender`
 /// come to the member at `of` does not keep the order sent and lose
 /// nothing, or none where it does (docs/adr/0214, D16): a wire whose
 /// binding declares `ordering: required` and `receipt: durable` keeps it,
-/// and so does the sender's journal where the receiver's pool takes every
+/// so does the sender's journal where the receiver's pool takes every
 /// entry (`JournalService.tla`: a reader takes a session's entries in the
-/// order made, each once, and passes none).
+/// order made, each once, and passes none), and so does a route of a causal
+/// group (`CausalGroup.tla`: a member is given the changes of one maker in
+/// the order made, each once, a change after every one its maker had
+/// delivered, D17).
 fn unordered(documents: &Documents, of: usize, sender: usize, destination: &str) -> Option<String> {
     let members = &documents.members;
     let (from, to) = (members[sender].name.as_str(), members[of].name.as_str());
+    if group_of(members, sender, destination).is_some() {
+        return None;
+    }
     if destination == crate::forge::journal::SEND_TYPE {
         return members[of].keyed_by.as_ref().map(|field| {
             format!(
@@ -1962,6 +2024,87 @@ fn came_premises(
     Ok(holds)
 }
 
+/// The premises of the guarantee over counts of the sender of a discharge
+/// over counts (docs/adr/0214, D12), where `bounding` is one: what came to
+/// the sender of each event it counts is at most what its one sender sent,
+/// and the guarantee holds of the sender's counts. None where the discharge
+/// names no guarantee, or one of the order of sends.
+fn kept_premises(
+    sender: &Composed,
+    counting: &Counting<'_>,
+    bounding: Option<&Bounding<'_>>,
+    quantities: &mut Quantities,
+    sources: &Sources<'_>,
+) -> Result<Vec<String>, Undischarged> {
+    let Some(Bounding::Count(_)) = bounding else {
+        return Ok(Vec::new());
+    };
+    let counted = &sender.written.contract.counted;
+    let (sent_by, came_to) = quantities.of_receiver(counted, counting.sender);
+    let mut holds = Vec::new();
+    for (event, variable) in counted.came.iter().zip(&came_to) {
+        if let Some(bound) = one_source(counting.names, counting.sender, event, sources)? {
+            let wire = quantities.of(bound);
+            holds.push(format!("{variable} <= {wire}"));
+        }
+    }
+    holds.push(format!(
+        "CountKept{}(<<{}>>, <<{}>>)",
+        counting.suffix,
+        sent_by.join(", "),
+        came_to.join(", ")
+    ));
+    Ok(holds)
+}
+
+/// The premises of the past of a change the sender makes in the causal group
+/// `group` (docs/adr/0214, D17), each of a count `came` names of the events
+/// the receiver counts: of an event another member makes in that group, which
+/// comes to the sender and the receiver by the one route, what came of it to
+/// the receiver before the sender's change is at least what had come of it to
+/// the sender as the macrostep that made the change began, since a member is
+/// given a change after every change its maker had delivered
+/// (`CausalGroup.tla`). Only a count of the sender's that its guarantee reads
+/// is stated, `quantities` holding it already.
+fn past_premises(
+    counting: &Counting<'_>,
+    came: &[String],
+    group: &str,
+    quantities: &Quantities,
+    sources: &Sources<'_>,
+) -> Result<Vec<String>, Undischarged> {
+    let mut holds = Vec::new();
+    for (event, variable) in counting.receiver.came.iter().zip(came) {
+        let Some(made) = one_source(counting.names, counting.of, event, sources)? else {
+            continue;
+        };
+        let Quantity::Sent {
+            member,
+            destination,
+            ..
+        } = &made
+        else {
+            continue;
+        };
+        if *member == counting.sender
+            || group_of(counting.members, *member, destination) != Some(group)
+        {
+            continue;
+        }
+        let Some(before) = quantities.known(&Quantity::Came {
+            member: counting.sender,
+            event: event.clone(),
+        }) else {
+            continue;
+        };
+        if one_source(counting.names, counting.sender, event, sources)?.as_ref() != Some(&made) {
+            continue;
+        }
+        holds.push(format!("{variable} >= {before}"));
+    }
+    Ok(holds)
+}
+
 /// What holds the sends of `sender` to an assumption over counts, and the
 /// statements of its obligation (docs/adr/0214, D12): the guarantee `by`,
 /// where a discharge names one, or the sender's document alone. The
@@ -1980,6 +2123,14 @@ fn came_premises(
 /// before the event is what was sent before it ([`came_premises`]); an
 /// event that comes by another way is stated as D12 states it, with no
 /// premise of the guarantee.
+///
+/// Otherwise an event that comes by a route of a causal group (D17) is
+/// stated at the sender's counts where it made the change: what came of the
+/// sender's changes by that route is what it had made, the guarantee over
+/// counts holds there as at every moment, and what came of another member's
+/// changes in the group is at least what had come of them to the sender
+/// ([`past_premises`]). An event that comes by no such route is stated as
+/// D12 states it.
 fn counted_by(
     sender: &Composed,
     by: Option<&str>,
@@ -2042,11 +2193,19 @@ fn counted_by(
             let sent_by = quantities.of_sends(&sender.written.contract.counted, counting.sender);
             kept_text = format!("OrderKept{suffix}(p_sent) == {kept}\n\n");
             holds.push(format!("OrderKept{suffix}(<<{}>>)", sent_by.join(", ")));
-            over = format!(
-                "\\* By `{way}`, which keeps the order sent and loses nothing, what came\n\
-                 \\* before the event is what was sent before it, where it was sent\n\
-                 \\* (docs/adr/0214, D16).\n"
-            );
+            over = match &ordered.group {
+                None => format!(
+                    "\\* By `{way}`, which keeps the order sent and loses nothing, what came\n\
+                     \\* before the event is what was sent before it, where it was sent\n\
+                     \\* (docs/adr/0214, D16).\n"
+                ),
+                Some(group) => format!(
+                    "\\* By `{way}`, a route of the causal group `{group}`, which gives each\n\
+                     \\* member the changes of one maker in the order made, none lost, what came\n\
+                     \\* before the event is what was sent before it, where it was sent\n\
+                     \\* (docs/adr/0214, D16 and D17).\n"
+                ),
+            };
             parts.push((ordered.events.clone(), holds));
             let rest: BTreeSet<&str> = counting
                 .ways
@@ -2060,29 +2219,60 @@ fn counted_by(
             }
         }
         _ => {
-            let mut holds = came_premises(counting, &came, None, &mut quantities, sources)?;
             if let Some(Bounding::Count(kept)) = &bounding {
-                let counted = &sender.written.contract.counted;
-                let (sent_by, came_to) = quantities.of_receiver(counted, counting.sender);
-                for (event, variable) in counted.came.iter().zip(&came_to) {
-                    if let Some(bound) = one_source(names, counting.sender, event, sources)? {
-                        let wire = quantities.of(bound);
-                        holds.push(format!("{variable} <= {wire}"));
-                    }
-                }
                 kept_text = format!("CountKept{suffix}(sentSoFar, cameBefore) == {kept}\n\n");
-                holds.push(format!(
-                    "CountKept{suffix}(<<{}>>, <<{}>>)",
-                    sent_by.join(", "),
-                    came_to.join(", ")
-                ));
             }
-            let events = counting
+            // docs/adr/0214, D17: by a route of a causal group the sender's
+            // counts are taken where it made the change that comes; what came
+            // before it of the sender's changes by that route is what it had
+            // made, and of another member's changes in the group at least what
+            // had come of them to the sender as its macrostep began.
+            for way in &counting.ways {
+                let Some(group) = &way.group else {
+                    continue;
+                };
+                let mut holds = came_premises(
+                    counting,
+                    &came,
+                    Some(way.destination.as_str()),
+                    &mut quantities,
+                    sources,
+                )?;
+                holds.extend(kept_premises(
+                    sender,
+                    counting,
+                    bounding.as_ref(),
+                    &mut quantities,
+                    sources,
+                )?);
+                holds.extend(past_premises(counting, &came, group, &quantities, sources)?);
+                over.push_str(&format!(
+                    "\\* By `{}`, a route of the causal group `{group}`, which gives each\n\
+                     \\* member the changes of one maker in the order made and after its maker's\n\
+                     \\* past: what came before the change is what was made before it, and at\n\
+                     \\* least what had come to its maker as the macrostep that made it began\n\
+                     \\* (docs/adr/0214, D17).\n",
+                    way.destination
+                ));
+                parts.push((way.events.clone(), holds));
+            }
+            let rest: BTreeSet<&str> = counting
                 .ways
                 .iter()
+                .filter(|way| way.group.is_none())
                 .flat_map(|way| way.events.iter().copied())
                 .collect();
-            parts.push((events, holds));
+            if !rest.is_empty() {
+                let mut holds = came_premises(counting, &came, None, &mut quantities, sources)?;
+                holds.extend(kept_premises(
+                    sender,
+                    counting,
+                    bounding.as_ref(),
+                    &mut quantities,
+                    sources,
+                )?);
+                parts.push((rest, holds));
+            }
         }
     }
     let bound = quantities.bound();
@@ -3209,10 +3399,13 @@ mod tests {
     /// declares `receipt: durable`; over one whose binding does not, the
     /// discharge does not stand, and the key the binding lacks is named.
     /// The bell's discharge stands beside the circle of safety between the
-    /// post and the gate. Turns red if a discharge of progress is held to
-    /// every sender, given an assumption of what is outside, stated as an
-    /// implication of what is excluded, read over a wire that may drop, or
-    /// refused for the circle of safety.
+    /// post and the gate. A route of a causal group whose view names the
+    /// receiver delivers each change to it, which the group's retention and
+    /// repair promise (D6 and D17). Turns red if a discharge of progress is
+    /// held to every sender, given an assumption of what is outside, stated
+    /// as an implication of what is excluded, read over a wire that may
+    /// drop, refused for the circle of safety, or refused over a causal
+    /// group.
     #[test]
     fn an_event_that_keeps_coming_is_discharged_over_a_channel_that_delivers_it() {
         let lossy = write(&rung()).expect("a composition");
@@ -3275,6 +3468,19 @@ mod tests {
         ))
         .expect("a composition");
         assert_eq!(assumption(&declared, "GATE-ENV-2").senders, delivered);
+
+        // The bell's binding for the gate makes each check a change in a
+        // causal group whose view names the gate.
+        let mut grouped = rung();
+        grouped.members[2].channels.insert(
+            "gate".to_string(),
+            Channel::Causal(CausalView {
+                name: "yard".to_string(),
+                machines: vec!["bell".to_string(), "gate".to_string()],
+            }),
+        );
+        let changed = write(&grouped).expect("a composition");
+        assert_eq!(assumption(&changed, "GATE-ENV-2").senders, delivered);
     }
 
     /// docs/adr/0214, D14: a member that follows a journal goes on taking its
@@ -3573,9 +3779,11 @@ mod tests {
     /// declares. Turns red if an event a member sends is passed over where
     /// its receiver's exploration gives none of it or its receiver takes it
     /// by no transition, a send with no binding is given a wire, a change in
-    /// a causal group whose view names another member is judged by
-    /// composition, or a send by a causal binding is read as an event to the
-    /// machine its route names (docs/adr/0214, D6).
+    /// a causal group whose view names another member no longer comes to
+    /// that member or is not named as a change where its exploration gives
+    /// none of it, or a send by a causal binding is read as an event to the
+    /// machine its route names where the group's view does not name it
+    /// (docs/adr/0214, D6 and D17).
     #[test]
     fn an_event_a_member_sends_is_one_its_receiver_is_judged_alone_with() {
         let mut ungiven = yard("guard_composed_exploration.scxml");
@@ -3628,18 +3836,51 @@ mod tests {
                 machines: machines.iter().map(|machine| machine.to_string()).collect(),
             })
         };
+        // A change the bell makes in a group whose view names the gate comes
+        // to the gate (D17), and is held to the gate's assumption as what the
+        // bell sends it by a wire is.
         let mut causal = yard("guard_composed_exploration.scxml");
         causal.members[2]
             .channels
             .insert("gate".to_string(), view(&["bell", "gate"]));
+        let grouped = write(&causal).expect("a composition");
         assert_eq!(
-            untranslated(&causal),
-            [
-                "the member `bell` sends `#gate` by a binding that declares `delivery: causal`, \
-                 a change in the causal group `yard` whose view names the member `gate`: \
-                 composition reads no causal group's promise, so this has no translation by \
-                 composition, and the product judges it (docs/adr/0214, D6 and D9)"
-            ]
+            assumption(&grouped, "GATE-ENV-1").senders[1],
+            Sender {
+                name: "bell".to_string(),
+                member: Some(2),
+                by: By::Document {
+                    obligation: "Silent2x3".to_string(),
+                },
+            }
+        );
+        assert!(
+            grouped.text.contains(
+                "Alphabet2x3 == {[to |-> \"#gate\", via |-> \"\", event |-> \
+                 Variant(\"Ev_gate_2echecked\", UNIT)]}\n"
+            ),
+            "{}",
+            grouped.text
+        );
+        causal.members[1]
+            .contract
+            .as_mut()
+            .expect("the gate's contract")
+            .exploration
+            .model
+            .outside
+            .retain(|event| event != "gate.checked");
+        let problems = undeclared(&causal);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with(
+                "the member `bell` makes the change `gate.checked` in the causal group `yard` \
+                 `gate` reads, and the exploration "
+            ) && problems[0].ends_with(
+                "guard_gate_exploration.scxml of `gate` gives none of it: judged alone, a \
+                 machine is given the changes of a causal group it reads by its own exploration"
+            ),
+            "{problems:?}"
         );
         // A group whose view names no other member is no group of the
         // deployment's members: what the bell makes in it leaves them, and
@@ -4152,6 +4393,166 @@ mod tests {
                  (docs/adr/0214, D16)"
             ]
         );
+    }
+
+    /// The talk's properties, read with `exploration`.
+    fn talk(exploration: &str) -> Documents {
+        read("talk_properties.scxml", exploration)
+    }
+
+    /// A causal group of the talk's three machines named `name`, whose view
+    /// names each of them.
+    fn talk_group(name: &str) -> Channel {
+        Channel::Causal(CausalView {
+            name: name.to_string(),
+            machines: vec![
+                "asker".to_string(),
+                "answerer".to_string(),
+                "reader".to_string(),
+            ],
+        })
+    }
+
+    /// docs/adr/0214, D17: a change a member makes in a causal group comes to
+    /// each other member of the group's view, in the order its maker made its
+    /// changes and after each change its maker had delivered. So the reader's
+    /// assumption that an answer comes only after more questions than
+    /// answers came is discharged by the answerer's guarantee that it answers
+    /// no more than the questions that came to it: the module states the
+    /// assumption at the answerer's counts where it made the answer, what came
+    /// of its answers being what it had made, and what came of the asker's
+    /// questions at least what had come of them to the answerer, the answer's
+    /// past. The asker, which no discharge names a guarantee of, is held by
+    /// the group alone. Turns red if a change no longer comes to the members
+    /// of its view, if what came of the maker's changes is read as at most
+    /// what it made, if the past is left out, which lets an answer come with
+    /// no question, or if the past is stated of a change made in another
+    /// group.
+    #[test]
+    fn a_change_in_a_causal_group_is_discharged_after_its_past() {
+        let written = write(&talk("talk_composed_exploration.scxml")).expect("a composition");
+        assert_eq!(
+            assumption(&written, "READER-ENV-1").senders,
+            [
+                Sender {
+                    name: "asker".to_string(),
+                    member: Some(0),
+                    by: By::Document {
+                        obligation: "Counted1x1".to_string(),
+                    },
+                },
+                Sender {
+                    name: "answerer".to_string(),
+                    member: Some(1),
+                    by: By::Guarantee {
+                        by: "ANSWERER-1".to_string(),
+                        obligation: "Counted1x2".to_string(),
+                    },
+                },
+            ]
+        );
+        let text = &written.text;
+        let past = "\\* By `#talk`, a route of the causal group `talk`, which gives each\n\
+                    \\* member the changes of one maker in the order made and after its maker's\n\
+                    \\* past: what came before the change is what was made before it, and at\n\
+                    \\* least what had come to its maker as the macrostep that made it began\n\
+                    \\* (docs/adr/0214, D17).\n";
+        let legend = "\\* p_n1: the events `talk.answered` that came to `reader`.\n\
+                      \\* p_n2: the events `talk.asked` that came to `reader`.\n\
+                      \\* p_n3: the sends `answerer` made of `talk.answered` to `#talk`.\n\
+                      \\* p_n4: the sends `asker` made of `talk.asked` to `#talk`.\n";
+        let answered = "Counted1x2 ==\n    \\A p_e \\in {Variant(\"Ev_talk_2eanswered\", UNIT)} :\n        \
+                        \\A p_n1, p_n2, p_n3, p_n4, p_n5 \\in 0..5 : ((p_n1 + (IF VariantTag(p_e) = \
+                        \"Ev_talk_2eanswered\" THEN 1 ELSE 0) = p_n3 /\\ p_n2 + (IF VariantTag(p_e) = \
+                        \"Ev_talk_2easked\" THEN 1 ELSE 0) <= p_n4 /\\ p_n5 <= p_n4 /\\ \
+                        CountKept1x2(<<p_n3>>, <<p_n5>>) /\\ p_n2 >= p_n5) => \
+                        Assumed1(p_e, <<>>, <<p_n1, p_n2>>))\n";
+        for expected in [
+            "Assumed1(e, sentSoFar, cameSoFar) == ".to_string(),
+            format!("{past}{legend}\\* p_n5: the events `talk.asked` that came to `answerer`.\n\
+                     CountKept1x2(sentSoFar, cameBefore) == "),
+            answered.to_string(),
+            format!("{past}{legend}Counted1x1 ==\n    \\A p_e \\in \
+                     {{Variant(\"Ev_talk_2easked\", UNIT)}} :\n        \\A p_n1, p_n2, p_n3, p_n4 \\in \
+                     0..4 : ((p_n1 + (IF VariantTag(p_e) = \"Ev_talk_2eanswered\" THEN 1 ELSE 0) <= \
+                     p_n3 /\\ p_n2 + (IF VariantTag(p_e) = \"Ev_talk_2easked\" THEN 1 ELSE 0) = \
+                     p_n4) => Assumed1(p_e, <<>>, <<p_n1, p_n2>>))\n"),
+            "Outside1 == \\A p_e \\in {} : \\A p_n1, p_n2 \\in 0..2 : \
+             Assumed1(p_e, <<>>, <<p_n1, p_n2>>)\n"
+                .to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        let kept = text
+            .lines()
+            .find(|line| line.starts_with("CountKept1x2(sentSoFar, cameBefore) == "))
+            .expect("the answerer's guarantee over counts");
+        assert!(kept.contains("sentSoFar[1] <= cameBefore[1]"), "{kept}");
+
+        // The control: the asker makes its questions in another group, whose
+        // view names the same machines. A question is then no change of the
+        // answer's past, and none is stated.
+        let mut apart = talk("talk_composed_exploration.scxml");
+        apart.members[0]
+            .channels
+            .insert("talk".to_string(), talk_group("hall"));
+        let written = write(&apart).expect("a composition");
+        assert!(
+            written
+                .text
+                .contains("CountKept1x2(<<p_n3>>, <<p_n5>>)) => "),
+            "{}",
+            written.text
+        );
+        assert!(!written.text.contains(">= p_n5"), "{}", written.text);
+    }
+
+    /// docs/adr/0214, D16 and D17: a route of a causal group keeps the order
+    /// its maker made its changes in and loses none, so an assumption of the
+    /// order events come in is discharged over it by the sender's guarantee
+    /// of the order it sends in, as over a wire that keeps the order sent and
+    /// loses nothing. Turns red if a causal group's route is read as a wire
+    /// that keeps no order, or the statement differs from the one over such
+    /// a wire but for the way it names.
+    #[test]
+    fn an_order_of_events_is_discharged_over_a_causal_group() {
+        let mut grouped = read("order_properties.scxml", "order_composed_exploration.scxml");
+        grouped.members[0].channels.insert(
+            "receiver".to_string(),
+            Channel::Causal(CausalView {
+                name: "line".to_string(),
+                machines: vec!["sender".to_string(), "receiver".to_string()],
+            }),
+        );
+        assert_eq!(unordered(&grouped, 1, 0, "#receiver"), None);
+        let written = write(&grouped).expect("a composition");
+        assert_eq!(
+            assumption(&written, "RECEIVER-ENV-1").senders,
+            [Sender {
+                name: "sender".to_string(),
+                member: Some(0),
+                by: By::Guarantee {
+                    by: "SENDER-1".to_string(),
+                    obligation: "Counted1x1".to_string(),
+                },
+            }]
+        );
+        let text = &written.text;
+        for expected in [
+            "\\* By `#receiver`, a route of the causal group `line`, which gives each\n\
+             \\* member the changes of one maker in the order made, none lost, what came\n\
+             \\* before the event is what was sent before it, where it was sent\n\
+             \\* (docs/adr/0214, D16 and D17).\n\
+             \\* p_n1: the events `receiver.second` that came to `receiver`.\n",
+            "Counted1x1 ==\n    \\A p_e \\in {Variant(\"Ev_receiver_2efirst\", UNIT), \
+             Variant(\"Ev_receiver_2esecond\", UNIT)} :\n        \
+             \\A p_n1, p_n2, p_n3, p_n4 \\in 0..4 : ((p_n1 + (IF VariantTag(p_e) = \
+             \"Ev_receiver_2esecond\" THEN 1 ELSE 0) = p_n3 /\\ p_n2 + (IF VariantTag(p_e) = \
+             \"Ev_receiver_2efirst\" THEN 1 ELSE 0) = p_n4 /\\ OrderKept1x1(<<p_n3, p_n4>>)) => \
+             Assumed1(p_e, <<>>, <<p_n1, p_n2>>))\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
     }
 
     /// docs/adr/0214, D13: a guarantee of several machines is kept by the

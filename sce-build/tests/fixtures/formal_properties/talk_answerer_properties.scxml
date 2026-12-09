@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D12 and D17: the answerer's contract. It guarantees it
+     answers no more than the questions that came to it (ANSWERER-1), which
+     the answerer built with `eager` breaks: it answers a prompt from
+     outside before any question has come to it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="talk_answerer_properties">
+  <sce:machine src="talk_answerer.scxml"/>
+  <sce:guarantee>
+    <sce:always req="ANSWERER-1"
+        cond="sentCount('#talk', 'talk.answered') &lt;= cameCount('talk.asked')"/>
+  </sce:guarantee>
+</scxml>

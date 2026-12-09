@@ -734,12 +734,16 @@ guarantee that discharges one is an `<sce:always>` over `sent('<destination>', '
 alone (`formal/no-translation`). An assumption that an event keeps coming (`<sce:recurs>`,
 docs/adr/0214, D14) is discharged by an `<sce:recurs>` with no `unless` over `sent()` alone,
 over a channel that delivers what it holds: a wire whose binding declares `receipt:
-durable`, or a journal the receiver follows where its pool takes every entry; over
-another, the discharge does not stand (`formal/verdict`). A discharge of an
+durable`, a journal the receiver follows where its pool takes every entry, or a route
+of a causal group whose view names the receiver; over another, the discharge does not
+stand (`formal/verdict`). A discharge of an
 `<sce:recurs>` on a circle of such discharges is refused by name, each of the circle
 named (`formal/no-translation`), and the product judges it.
-Composed, a change a member makes in a causal group whose view names another member is
-refused by name (`formal/no-translation`), which the product judges (docs/adr/0214, D6).
+Composed, a change a member makes in a causal group whose view names another member
+comes to that member as an event of the group (docs/adr/0214, D17): it is held to the
+member's assumptions as an event off a wire is, and over counts with what came of its
+maker's changes by that route being what it had made and what came of another member's
+changes in the group at least what had come of them to the maker, the change's past.
 An assumption may tie what comes to what its machine sent by counts of what crossed the
 interface (docs/adr/0214, D12): `cameCount('<event>')` and
 `sentCount('<destination>', '<event>')` in an `<sce:always>`, each compared with another
@@ -751,8 +755,8 @@ and a guarantee two `sentCount()`s, the order its machine sends in, read at each
 out of the session and reading nothing else (docs/adr/0214, D16); such a guarantee
 discharges an assumption of the order events come in over a way that keeps the order
 sent and loses nothing, a wire whose binding declares `ordering: required` and
-`receipt: durable` or a journal the receiver follows where its pool takes every entry,
-and over another the discharge does not stand (`formal/verdict`); a receiver that lets
+`receipt: durable`, a journal the receiver follows where its pool takes every entry or
+a route of a causal group (docs/adr/0214, D17), and over another the discharge does not stand (`formal/verdict`); a receiver that lets
 more events come than its sender is refused (`formal/declaration`). A
 count in another form, under `<sce:arrival when="settled"/>` or compared otherwise, two
 `sentCount()`s compared in an assumption, two `cameCount()`s in a guarantee, an order of

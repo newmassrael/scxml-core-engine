@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D17: the three machines of talk_deploy.yaml judged
+     by composition, the answerer built with no feature on. No product is
+     searched: each member is judged alone with the exploration named here,
+     by the contract talk_properties.scxml names for it, and the asker, which
+     has none, by its document. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="talk_composed_exploration">
+  <sce:deployment src="talk_deploy.yaml"/>
+  <sce:member machine="asker" exploration="talk_asker_exploration.scxml"/>
+  <sce:member machine="answerer" exploration="talk_answerer_exploration.scxml"/>
+  <sce:member machine="reader" exploration="talk_reader_exploration.scxml"/>
+  <sce:composed/>
+</scxml>
