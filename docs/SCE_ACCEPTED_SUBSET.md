@@ -14863,6 +14863,34 @@ or SCE-internal issues.
 
 ---
 
+## Appendix — the property a construct requires (ADR 0169 D3)
+
+A document that uses a construct of this table requires the property the table names (docs/adr/0169, D3). The table is
+data of the generator, `sce-build/src/formal/requires.rs`, and this copy is held to it row for row
+(`the_accepted_subset_prints_the_table`). A row whose construct names its property is derived: given a deployment,
+`sce-codegen formal obligations` lists, of each binding that declares `delivery: causal`, `ordering: required` or
+`receipt: durable`, the obligation that the connector the declaration names refines its promise, one per
+configuration TLC checks it at (the kind `property` of `schemas/sce-obligations.v1.schema.json`). Every other row
+derives nothing and refuses nothing yet, and says what it waits for; the refusal of a construct used without the
+declaration of its property lands with the first row whose property a document declares in a form of its own.
+
+| Construct | Property the document must declare | Record | Discharged by | Derived |
+|---|---|---|---|---|
+| a view whose rows have an audience (who may read, ADR 0151 D5) | `<sce:noninterference view="..."/>`: what a viewer sees depends only on rows the viewer may read | ADR 0151 D7 | TLC on the self-composed model | waits for `<sce:noninterference>` in a properties document and the self-composed model that discharges it (ADR 0151 order step 4) |
+| a machine that publishes a value computed from a filtered table | `<sce:noninterference/>` of the machine | ADR 0151 D10 | TLC on the self-composed model | waits for `<sce:noninterference>` in a properties document and the self-composed model that discharges it (ADR 0151 order step 4) |
+| a published value a client may subscribe to | the refinement of `ValueService.tla` by the server's subscription protocol: no change after a cursor is skipped, one slow client delays none | ADR 0152 D10 | TLC (`Subscriptions.tla`), traces | waits for `subscribable:` in a deployment (ADR 0152 D1), whose promise, `Subscriptions.tla` refining `ValueService.tla`, it then names |
+| a protocol: a document that implements a connector or a service another machine relies on | a promise module and the refinement mapping to it | ADR 0115 D1 and D2, ADR 0156 D6 | TLC, Apalache, TLAPS | waits for a form in which a deployment says that a machine serves another under a promise; the refinement a properties document declares (ADR 0156 D6) is its discharge |
+| replicated state (a shared list, a `broadcast-log`, a merge of `stdlib/merge/`) | convergence: two replicas that delivered the same changes hold the same value (strong eventual consistency, Shapiro et al. 2011; Gomes et al. 2017) | ADR 0046, ADR 0062 | TLC (`SharedListConvergence.tla` the pattern) | waits for a model of a document's replicated state, which no generator writes yet |
+| a causal route | causal delivery (a change is delivered after every change it depends on, Lamport 1978; Birman, Schiper and Stephenson 1991) and the stability of the cut (it is at most every member's delivered vector) | ADR 0085 | TLC | derived of each binding of a deployment that declares `delivery: causal`, `CausalLayer.tla` refining `CausalGroup.tla` |
+| a `queue` shared by more than one party | its rows linearizable to the bounded FIFO with its declared full policy (Herlihy and Wing 1990) | ADR 0157 D1 and D5 | GenMC, TLC | waits for a model of a queue's rows under its full policy (ADR 0157 D5) |
+| a blob held by grants | a blob a fact or a state reaches is never collected | ADR 0153 D4 | TLC | waits for the blob and its grants (ADR 0153), which the tree does not read yet |
+| an outbound exchange retried by its invocation's key | at most one effect per key (`AtMostOnceService.tla`) | ADR 0150 | TLC | waits for the outbound exchange (ADR 0150), which the tree does not read yet |
+| a lease or a fence | at most one holder acts under a fence at a time | ADR 0115 (`CheckpointWrite.tla`) | TLC | waits for a reading of which machine of a deployment writes under a lease, whose promise, `CheckpointWrite.tla` refining `CheckpointService.tla`, it then names |
+| a binding that declares `ordering:`, `delivery:` or `receipt:` | the connector's promise it names (`OrderingBuffer.tla`, `DurableReceipt.tla`) | ADR 0156 D8 | TLC, composition | derived of each binding of a deployment that declares `ordering: required`, `OrderingBuffer.tla` refining `OrderService.tla`; `receipt: durable`, `DurableReceipt.tla` refining `ReceiptService.tla` |
+| a seam (a host operation, a host invocation, a link's driver) | its contract: type, range, failures and eventual return (D10) | ADR 0156 D7, D10 here | Kani, CBMC, Verus; the boundary validator (D12) | waits for order step 10 (D10), which refuses a seam whose contract is not declared |
+
+---
+
 ## Maintenance
 
 - When a new `DiagnosticCode` variant is added, the compile-time
