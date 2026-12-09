@@ -60,7 +60,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::error::{
-    ForgeError, Located, ManifestError, RelatedRole, RelatedSite, SourceLocation,
+    CIdentifierCollision, ForgeError, Located, ManifestError, RelatedRole, RelatedSite,
+    SourceLocation,
 };
 use crate::generator::Language;
 
@@ -122,15 +123,17 @@ pub fn refuse_collisions(
         actual: None,
     };
     Err(Located::new(
-        ForgeError::from(ManifestError::CIdentifierCollision {
-            identifier,
-            document: second.document.clone(),
-            file: second.file,
-            what: second.what,
-            first: first.document,
-            first_file: first.file,
-            first_what: first.what,
-        }),
+        ForgeError::from(ManifestError::CIdentifierCollision(Box::new(
+            CIdentifierCollision {
+                identifier,
+                document: second.document.clone(),
+                file: second.file,
+                what: second.what,
+                first: first.document,
+                first_file: first.file,
+                first_what: first.what,
+            },
+        ))),
         second.document,
         None,
         None,
