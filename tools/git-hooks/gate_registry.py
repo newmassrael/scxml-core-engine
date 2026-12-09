@@ -1607,17 +1607,31 @@ def image_lane_failures(repo_root: Path, table=None) -> list[str]:
                         "the case read nothing")
     return failures
 
-# What a Containerfile that reads the dated Ubuntu snapshot holds to fetch it
-# through the service's failing answers (tools/ci-images/host/Containerfile,
-# "A package archive that fails to answer"): apt's retries, written before
-# its first fetch, and the package caches mounted on every instruction that
-# runs apt-get and never emptied into nothing, so a build tried again goes on
-# with what it fetched.
-SNAPSHOT_ARCHIVE = "snapshot.ubuntu.com"
-APT_CACHE_MOUNTS = ("--mount=type=cache,target=/var/cache/apt,sharing=locked",
-                    "--mount=type=cache,target=/var/lib/apt/lists,sharing=locked")
+# What a Containerfile that runs apt-get holds (tools/ci-images/host/Containerfile,
+# "A package archive that fails to answer" and "A cache of the package
+# archives"): apt's retries, written before its first fetch, and the base
+# image's docker-clean removed; on every instruction that runs apt-get, the
+# package caches mounted, so a build tried again goes on with what it fetched,
+# the logs and /run/sce-apt on a tmpfs, `APT_CACHE_HELPER` and the build's
+# secret `apt-cache` mounted, and `sce_apt_through_cache` called before
+# apt-get; the package lists never emptied; and no build argument named for a
+# proxy or a cache, which the image's history would keep.
+APT_CACHE_HELPER = "apt_through_cache.sh"
+APT_RUN_MOUNTS = (
+    "--mount=type=cache,target=/var/cache/apt,sharing=locked",
+    "--mount=type=cache,target=/var/lib/apt/lists,sharing=locked",
+    "--mount=type=tmpfs,target=/var/log",
+    "--mount=type=tmpfs,target=/run/sce-apt",
+    f"--mount=type=bind,source={APT_CACHE_HELPER},target=/run/sce-apt/{APT_CACHE_HELPER}",
+    "--mount=type=secret,id=apt-cache,target=/run/sce-apt/cache")
+APT_CACHE_SOURCE = f"source /run/sce-apt/{APT_CACHE_HELPER}"
+APT_CACHE_CALL = "sce_apt_through_cache"
 APT_RETRIES = 'Acquire::Retries "10";'
 APT_DOCKER_CLEAN = "/etc/apt/apt.conf.d/docker-clean"
+# How `scripts/gate` hands a build the cache bx names: a secret, read from the
+# environment, never a build argument.
+APT_CACHE_SECRET = '--secret "id=apt-cache,env=BX_APT_CACHE"'
+PROXY_ARGUMENT = re.compile(r"^ARG\s+\S*(proxy|apt_cache)", re.IGNORECASE)
 
 
 def containerfile_instructions(text: str) -> list[str]:
@@ -1642,24 +1656,36 @@ def containerfile_instructions(text: str) -> list[str]:
 
 
 def apt_fetch_failures(text: str) -> list[str]:
-    """What `a-gate-image-fetches-the-snapshot-through-its-failures` refuses
-    in a Containerfile that reads the snapshot: an instruction that runs
-    apt-get without both cache mounts, one that empties the package lists,
-    no retries written before the first fetch, and the base image's
-    docker-clean left in place."""
-    if SNAPSHOT_ARCHIVE not in text:
-        return []
-    failures = []
+    """What `a-gate-image-fetches-its-packages-through-failures-and-a-cache`
+    refuses in a Containerfile: in one that runs apt-get, an instruction that
+    runs it without `APT_RUN_MOUNTS` or without fetching through the cache it
+    may be given first, one that empties the package lists, no retries written
+    before the first fetch, the base image's docker-clean left in place, and a
+    build argument named for a proxy or a cache."""
+    failures = [f"{line.strip()[:70]!r} is a build argument named for a proxy or a "
+                f"cache, which the image's history keeps; a cache is the secret "
+                f"apt-cache" for line in text.splitlines() if PROXY_ARGUMENT.match(line.strip())]
     runs = [i for i in containerfile_instructions(text) if i.startswith("RUN ")]
     apt_runs = [i for i in runs if re.search(r"\bapt-get\b", i)]
     if not apt_runs:
-        return [f"it names {SNAPSHOT_ARCHIVE} and no instruction runs apt-get"]
+        return failures
     for instruction in apt_runs:
-        options = instruction.split()[1:]
-        mounts = [o for o in options[:len(APT_CACHE_MOUNTS)] if o.startswith("--mount=")]
-        if tuple(mounts) != APT_CACHE_MOUNTS:
-            failures.append(f"{instruction[:70]!r} runs apt-get without the package "
-                            f"caches mounted ({' '.join(APT_CACHE_MOUNTS)})")
+        words = instruction.split()[1:]
+        mounts = []
+        for word in words:
+            if not word.startswith("--mount="):
+                break
+            mounts.append(word)
+        if sorted(mounts) != sorted(APT_RUN_MOUNTS):
+            failures.append(f"{instruction[:70]!r} runs apt-get with the mounts {mounts}, "
+                            f"not {list(APT_RUN_MOUNTS)}")
+        fetch = instruction.find("apt-get")
+        source = instruction.find(APT_CACHE_SOURCE)
+        call = instruction.find(APT_CACHE_CALL)
+        if not 0 <= source < call < fetch:
+            failures.append(f"{instruction[:70]!r} runs apt-get before {APT_CACHE_SOURCE} "
+                            f"and {APT_CACHE_CALL}, so it fetches past the cache it may "
+                            f"be given")
         if re.search(r"rm\s+-[a-z]*\s+/var/lib/apt/lists", instruction):
             failures.append(f"{instruction[:70]!r} empties the package lists, which are "
                             f"a cache the next try reads")
@@ -7103,38 +7129,76 @@ def self_test(repo_root: Path) -> int:
         if not builder_order_failures(broken):
             failures.append(f"image-builder: {label} was taken")
 
-    # a-gate-image-fetches-the-snapshot-through-its-failures. An image that
-    # reads the dated Ubuntu snapshot retries a fetch the service fails, and
-    # mounts the package caches on every instruction that runs apt-get, so a
-    # build tried again goes on with what it fetched; the mounts write nothing
-    # into a layer, so the image's bytes are the same with them. The fixture
-    # holds the reader to each part a Containerfile could lose.
+    # a-gate-image-fetches-its-packages-through-failures-and-a-cache. An
+    # image that runs apt-get retries a fetch the archive fails, mounts the
+    # package caches on every instruction that runs it, so a build tried again
+    # goes on with what it fetched, and fetches through the cache of the
+    # archives the build may be given (the secret `apt-cache`); the mounts and
+    # the cache write nothing into a layer, so the image's bytes are the same
+    # with them and without them. Each image's copy of `APT_CACHE_HELPER` is
+    # one file, and `scripts/gate`, when it builds, hands the cache bx names
+    # as that secret. The fixture holds the reader to each part a
+    # Containerfile could lose.
     cases += 1
+    gi_helpers = {}
     for containerfile in image_files:
         path = repo_root / containerfile
-        if path.is_file():
-            failures.extend(f"image-apt: {containerfile}: {f}"
-                            for f in apt_fetch_failures(path.read_text(encoding="utf-8")))
-    gi_mounts = " \\\n    ".join(APT_CACHE_MOUNTS)
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        failures.extend(f"image-apt: {containerfile}: {f}" for f in apt_fetch_failures(text))
+        if re.search(r"\bapt-get\b", "\n".join(containerfile_instructions(text))):
+            helper = path.parent / APT_CACHE_HELPER
+            gi_helpers[containerfile] = (helper.read_bytes() if helper.is_file() else None)
+    if None in gi_helpers.values() or len(set(gi_helpers.values())) > 1:
+        failures.append(f"image-apt: the copies of {APT_CACHE_HELPER} beside the "
+                        f"Containerfiles that run apt-get are not one file: "
+                        f"{sorted(c for c, h in gi_helpers.items() if h is None)} have none, "
+                        f"and {len(set(gi_helpers.values()) - {None})} differ")
+    gi_runner = script_code(repo_root / "scripts" / "gate")
+    gi_builds = [line for line in gi_runner.replace("\\\n", " ").splitlines()
+                 if re.search(r"\bdocker\s+(?:buildx\s+)?build\b", line)]
+    if gi_builds and (APT_CACHE_SECRET not in gi_runner
+                      or not all('"${apt_cache[@]}"' in line for line in gi_builds)):
+        failures.append(f"image-apt: scripts/gate builds an image without handing it "
+                        f"the cache bx names ({APT_CACHE_SECRET})")
+    if re.search(r"--build-arg\s+\S*(?:APT_CACHE|proxy)", gi_runner, re.IGNORECASE):
+        failures.append("image-apt: scripts/gate hands a cache or a proxy as a build "
+                        "argument, which the image's history keeps")
+    gi_mounts = " \\\n    ".join(APT_RUN_MOUNTS)
     gi_apt = (f"FROM ubuntu@sha256:{'0' * 64}\n"
-              f"RUN {gi_mounts} \\\n    rm -f {APT_DOCKER_CLEAN} \\\n"
+              f"ARG BUILD_JOBS=\n"
+              f"RUN {gi_mounts} \\\n    {APT_CACHE_SOURCE} \\\n"
+              f"    && rm -f {APT_DOCKER_CLEAN} \\\n"
               f"    && printf '%s\\n' '{APT_RETRIES}' >/etc/apt/apt.conf.d/80-retries \\\n"
-              f"    && echo https://{SNAPSHOT_ARCHIVE}/ubuntu \\\n"
+              f"    && {APT_CACHE_CALL} \\\n"
               f"    && apt-get update\n"
               f"# RUN apt-get is a comment\n"
-              f"RUN {gi_mounts} \\\n    apt-get install -y git\n")
+              f"RUN {gi_mounts} \\\n    {APT_CACHE_SOURCE} \\\n"
+              f"    && {APT_CACHE_CALL} \\\n    && apt-get install -y git\n")
     if apt_fetch_failures(gi_apt):
-        failures.append(f"image-apt: a Containerfile that fetches through retries and "
-                        f"caches was refused: {apt_fetch_failures(gi_apt)}")
+        failures.append(f"image-apt: a Containerfile that fetches through retries, "
+                        f"caches and a cache was refused: {apt_fetch_failures(gi_apt)}")
     for label, broken in (
-            ("an install with no caches mounted",
-             gi_apt.replace(f"RUN {gi_mounts} \\\n    apt-get install", "RUN apt-get install")),
-            ("one cache mounted", gi_apt.replace(APT_CACHE_MOUNTS[1], "")),
+            ("an install with no mounts", gi_apt.replace(
+                f"RUN {gi_mounts} \\\n    {APT_CACHE_SOURCE} \\\n"
+                f"    && {APT_CACHE_CALL} \\\n    && apt-get install",
+                f"RUN {APT_CACHE_SOURCE} && {APT_CACHE_CALL} && apt-get install")),
+            ("one cache mounted", gi_apt.replace(APT_RUN_MOUNTS[1], "")),
+            ("the logs left in the layer", gi_apt.replace(APT_RUN_MOUNTS[2], "")),
+            ("no secret mounted", gi_apt.replace(APT_RUN_MOUNTS[5], "")),
+            ("apt-get before the cache is read", gi_apt.replace(
+                f"    && {APT_CACHE_CALL} \\\n    && apt-get install -y git",
+                f"    && apt-get install -y git && {APT_CACHE_CALL}")),
             ("the lists emptied", gi_apt.replace("apt-get install -y git",
                                                  "apt-get install -y git "
                                                  "&& rm -rf /var/lib/apt/lists/*")),
             ("no retries", gi_apt.replace(APT_RETRIES, "")),
-            ("docker-clean kept", gi_apt.replace(f"rm -f {APT_DOCKER_CLEAN}", "true"))):
+            ("docker-clean kept", gi_apt.replace(f"rm -f {APT_DOCKER_CLEAN}", "true")),
+            ("a proxy as a build argument",
+             gi_apt.replace("ARG BUILD_JOBS=", "ARG http_proxy")),
+            ("a cache as a build argument",
+             gi_apt.replace("ARG BUILD_JOBS=", "ARG BX_APT_CACHE"))):
         if not apt_fetch_failures(broken):
             failures.append(f"image-apt: a Containerfile with {label} was taken")
 
