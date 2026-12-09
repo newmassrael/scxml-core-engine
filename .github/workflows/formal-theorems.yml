@@ -1,0 +1,103 @@
+name: Formal Theorems
+
+# The theorem of the fixture of the judge of theorems
+# (sce-build/tests/fixtures/formal_theorems, docs/adr/0179) proved by the pinned
+# TLAPS, and the skeletons the judge prints read by SANY with `TLAPS.tla` beside
+# them: the two tests of sce-build/tests/formal_judge.rs that need TLAPS, run by
+# name by the gate formal-theorems (scripts/gates/formal-theorems.sh).
+#
+# ## Why a lane of its own
+#
+# It needs the pinned TLAPS, which no other lane does, and which is built from
+# the source its pin names (sce-build/src/formal/install_tool.sh): tens of
+# minutes of OCaml and Isabelle on a cold cache. The gate runs in the host image
+# (tools/ci-images/host, docs/adr/0145), which carries what that build asks of
+# the system, and builds TLAPS there with `sce-codegen formal install` into the
+# image's home, which is cached under a key made of the pins and the installer.
+#
+# ## Why `ci_only` in the registry
+#
+# A developer's machine need not carry TLAPS, and the push set runs there.
+#
+# STAND-IN in `LANES` of `sce-build/tests/ci_supersession_policy.rs`: the lane
+# has no run of its own yet. With TLAPS cached, a run is the generator's build,
+# the suite's and two tests, so the row reads below the gap between pushes until
+# the lane has 25 runs of its own; a run on a cold cache is TLAPS's build longer.
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - 'sce-build/src/formal/**'
+      - 'sce-build/tests/fixtures/formal_theorems/**'
+      - 'sce-build/tests/formal_judge.rs'
+      - 'tools/ci-images/host/**'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/lib/ignored_tests.sh'
+      - 'scripts/gates/formal-theorems.sh'
+      - '.github/workflows/formal-theorems.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'sce-build/src/formal/**'
+      - 'sce-build/tests/fixtures/formal_theorems/**'
+      - 'sce-build/tests/formal_judge.rs'
+      - 'tools/ci-images/host/**'
+      - 'scripts/gate'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/lib/ignored_tests.sh'
+      - 'scripts/gates/formal-theorems.sh'
+      - '.github/workflows/formal-theorems.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  formal-theorems:
+    name: Formal Theorems
+    runs-on: ubuntu-24.04
+    # A cold cache builds TLAPS (OCaml's compiler and packages, Isabelle's
+    # heaps) before the tests; no run is measured yet.
+    timeout-minutes: 150
+    # `packages: write` for the image a run on main builds and pushes
+    # (.github/actions/gate-image says why the permission cannot follow the
+    # event); `contents: read` is what checkout needs.
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install Rust Toolchain
+        uses: ./.github/actions/install-rust
+
+      - name: Compile through the shared compile cache
+        id: compile-cache
+        uses: ./.github/actions/compile-cache
+
+      - name: Pull the gate's image
+        uses: ./.github/actions/gate-image
+
+      # The image's home for this gate, where its `sce-codegen formal install`
+      # keeps the Java runtime, the TLC and the TLAPS it admitted and built.
+      - name: Restore the Java runtime, TLC and TLAPS
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cache/sce-gate-containers/formal-theorems/home/.cache/sce-formal
+            ~/.cache/sce-gate-containers/formal-theorems/home/.local/jre
+            ~/.cache/sce-gate-containers/formal-theorems/home/.local/tlaps
+          key: tlc-tlaps-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh', 'sce-build/src/formal/tlapm-switch.export') }}
+
+      - name: Formal theorems gate
+        run: scripts/gate formal-theorems
+
+      # What the compile cache answered of this job, and what it could not
+      # (.github/actions/compile-cache).
+      - name: Report what the compile cache answered
+        if: always() && steps.compile-cache.outcome == 'success'
+        run: sccache --show-stats

@@ -467,8 +467,9 @@ needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-traces"
 # THE JAVA RUNTIME TLC and Apalache run on: Eclipse Temurin's JRE for Linux on x64, the pin `java`.
 # The entry is the runtime's own tree, whose `bin/java` the judge runs by its path, never a `java` a
 # search path finds; its `--version` names the release, so `check` is left to its default, the
-# version itself. It is needed by the units of the three gates that run TLC and Apalache, and of
-# formal-parse, which runs SANY, TLC's parser, on it.
+# version itself. It is needed by the units of the three gates that run TLC and Apalache, of
+# formal-parse, which runs SANY, TLC's parser, on it, and of formal-theorems, whose tests run SANY
+# and TLC beside TLAPS.
 [platform.linux.tools.jre]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "java": \{"version": "([0-9.+]+)"'
@@ -476,7 +477,7 @@ path = "~/.local/jre/{version}/bin/java"
 prefix_link = "~/.local/jre/{version}"
 install = "bash sce-build/src/formal/install_tool.sh java {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
-needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-traces"]
+needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
 
 # STORM, the probabilistic checker of the level of quantity (`scripts/gates/formal-models.sh`: the
 # second encoding of a document's model held to its TLA+ model, docs/adr/0119 D4). The installer
@@ -507,8 +508,9 @@ needed_by = ["formal-models"]
 # build runs in a home of its own under {scratch}. `packages` are what that build asks of the system.
 # The version names the commit, so a new commit is a new entry. `bin/tlaps` under the entry runs
 # tlapm with the back ends of its build, and answers `--version` by itself, so `check` starts no
-# Isabelle. No gate runs it yet: `needed_by` names the judge ADR 0156 plans, which no run's command
-# line holds, so no run asks a machine for it.
+# Isabelle. The gate formal-theorems runs it, on the fixture of the judge of theorems
+# (`scripts/gates/formal-theorems.sh`); `formal-arithmetic` names the judge ADR 0156 plans, which
+# no run's command line holds yet.
 [platform.linux.tools.tlaps]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "tlaps": \{"version": "([0-9a-z.+-]+)"'
@@ -518,7 +520,7 @@ prefix_link = "~/.local/tlaps/{version}"
 install = "bash sce-build/src/formal/install_tool.sh tlaps {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json", "sce-build/src/formal/tlapm-switch.export"]
 packages = ["git", "make", "g++", "patch", "unzip", "pkg-config", "zlib1g-dev", "rsync", "gawk", "time"]
-needed_by = ["formal-arithmetic"]
+needed_by = ["formal-arithmetic", "formal-theorems"]
 
 # KANI, the model checker of Rust, for the harnesses generated from the contracts of a Rust seam
 # (ADR 0156, D7 and D13; approved by the owner on 2026-11-28). The installer unpacks the release
