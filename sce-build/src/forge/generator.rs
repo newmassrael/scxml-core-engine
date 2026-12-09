@@ -410,6 +410,47 @@ pub struct CollectionElement {
     /// from its plan, which reads each field as the codec presents it; `None`
     /// on any other backend and for an element Go does not print.
     pub go: Option<PrintedCodec>,
+    /// The bound the element's document states of each of its byte and text
+    /// fields, by id, with the limit that names it where one does: the most
+    /// bytes the field of an item read from the collection holds. A field the
+    /// document bounds by nothing has none.
+    pub bounds: std::collections::BTreeMap<String, crate::forge::value_type::Bound>,
+}
+
+impl CollectionElement {
+    /// The element as a record of the one value type, each field typed as its
+    /// document declares it and a byte or text field bounded as the document
+    /// bounds it: the place an item over the collection is, whose fields an
+    /// algorithm reads (`TypeCtx::declared_place`), its enums named by the
+    /// aliases `imports` names them by. A byte or text field the document
+    /// bounds by nothing has no type of the grammar and is left out, as is a
+    /// field a printed Go element answers no reader (`PrintedCodec::reads`),
+    /// which no item has.
+    fn record(&self, imports: &[ImportContext]) -> crate::forge::value_type::ScopedRecord {
+        use crate::forge::value_type::ValueType;
+        let fields = self
+            .fields
+            .iter()
+            .filter(|(id, _, _)| match &self.go {
+                Some(printed) => printed.reads(id),
+                None => true,
+            })
+            .filter_map(|(id, ty, _)| {
+                let bound = || self.bounds.get(id).cloned();
+                let typed = match ty {
+                    SceType::String => ValueType::Text { max: bound()? },
+                    SceType::Bytes => ValueType::Bytes { max: bound()? },
+                    other => ValueType::Scalar(enum_named_here(other, imports)),
+                };
+                Some((id.clone(), typed))
+            })
+            .collect();
+        crate::forge::value_type::ScopedRecord {
+            identity: self.path.display().to_string(),
+            fields,
+            ..crate::forge::value_type::ScopedRecord::default()
+        }
+    }
 }
 
 /// Template-ready import context for a single `<sce:import>`.
@@ -56962,6 +57003,11 @@ pub(crate) struct AlgorithmTypes<'a> {
     /// Foreach items over a bounded collection, and whether their element
     /// schema was threaded (closed) or not (open).
     record_items: Vec<(&'a str, crate::forge::types::RecordShape)>,
+    /// Each foreach item over a bounded collection whose element the import
+    /// carries, by name, with the alias of the collection: a place of the
+    /// element's record, which [`AlgorithmTypes::held_scope`] holds under
+    /// that alias ([`CollectionElement::record`]).
+    element_items: Vec<(&'a str, &'a str)>,
     /// Every `record:<alias>` parameter and local — its name, the alias, and
     /// the event-schema import that types it (SCE_FORGE.md §4.12).
     pub(crate) records: Vec<(&'a str, &'a str, &'a RecordImport)>,
@@ -57021,6 +57067,14 @@ pub(crate) struct AlgorithmTypes<'a> {
     /// The scope the algorithm's imports name enums, records and unions in
     /// ([`import_type_scope`]): what a union place is walked in.
     pub(crate) scope: crate::forge::value_type::TypeScope,
+    /// [`AlgorithmTypes::scope`] with the element of each collection a
+    /// foreach walks held as a record under the collection's alias
+    /// ([`AlgorithmTypes::element_items`]): what a field of a record the body
+    /// holds is read in, an item's among them. `None` where no item walks a
+    /// collection, and the records the body holds are read in the scope
+    /// itself. An import's alias names one import, and a collection is no
+    /// record, so no record of the scope is named by it.
+    held_scope: Option<crate::forge::value_type::TypeScope>,
 }
 
 /// The field of a record parameter of `m` that holds a list, read at `path`
@@ -57291,6 +57345,7 @@ impl<'a> AlgorithmTypes<'a> {
         // were checked: `entry.pattern` then read as a member of a `uint8`
         // wherever the element schema is not threaded (measured 2026-09-21).
         let mut record_items: Vec<(&str, RecordShape)> = Vec::new();
+        let mut element_items: Vec<(&str, &str)> = Vec::new();
         let mut list_buffers: Vec<(String, SceType)> = Vec::new();
         let mut record_list_buffers: Vec<(String, AlgorithmValueType)> = Vec::new();
         let mut bytes_buffers: Vec<String> = Vec::new();
@@ -57435,6 +57490,7 @@ impl<'a> AlgorithmTypes<'a> {
                 crate::forge::model::AlgorithmBinding::ForeachItem { name, source } => {
                     if let Some(imp) = bounded_collection_import(imports, source) {
                         let shape = if imp.bc_element.is_some() {
+                            element_items.push((name, imp.alias.as_str()));
                             RecordShape::Closed
                         } else {
                             RecordShape::Open
@@ -57753,6 +57809,21 @@ impl<'a> AlgorithmTypes<'a> {
                 record,
             });
         }
+        // The element each collection a foreach walks holds, a record of the
+        // scope under the collection's alias, whose fields an item's reads are
+        // typed and bounded by as a record parameter's are.
+        let held_scope = (!element_items.is_empty()).then(|| {
+            let mut held = scope.clone();
+            for &(_, alias) in &element_items {
+                if let Some(element) = bounded_collection_import(imports, alias)
+                    .and_then(|imp| imp.bc_element.as_ref())
+                {
+                    held.records
+                        .insert(alias.to_string(), element.record(imports));
+                }
+            }
+            held
+        });
 
         Ok(Self {
             env,
@@ -57767,6 +57838,7 @@ impl<'a> AlgorithmTypes<'a> {
             bytes_buffers,
             text_buffers,
             record_items,
+            element_items,
             records,
             optional_records,
             optional_record_values,
@@ -57781,6 +57853,7 @@ impl<'a> AlgorithmTypes<'a> {
             unions,
             map_places,
             scope,
+            held_scope,
         })
     }
 
@@ -58104,8 +58177,19 @@ impl<'a> AlgorithmTypes<'a> {
                 ),
             );
         }
+        // The item of a walk over a collection is a place of the record its
+        // element is, under the collection's alias: a byte or text field read
+        // from it holds at most the bound the element's document states.
+        for &(name, alias) in &self.element_items {
+            type_ctx.held_records.insert(
+                name,
+                crate::forge::value_path::Place::of(crate::forge::value_type::ValueType::Record {
+                    alias: alias.to_string(),
+                }),
+            );
+        }
         if !type_ctx.held_records.is_empty() {
-            type_ctx.record_scope = Some(&self.scope);
+            type_ctx.record_scope = Some(self.held_scope.as_ref().unwrap_or(&self.scope));
         }
         for (name, ty) in &self.members {
             type_ctx.insert_var(name.as_str(), InferredType::from_sce_type(ty));
