@@ -445,20 +445,19 @@ const ACCEPTED: &[(Language, &str, Why)] = &[
     (Language::Go, "forge kind `seam`", Why::Design(SEAM_LANES)),
     (Language::Python, "forge kind `seam`", Why::Design(SEAM_LANES)),
     (Language::Swift, "forge kind `seam`", Why::Design(SEAM_LANES)),
-    // A tensor graph (docs/adr/0177, D9): lowered by the Rust lane, held to the
-    // numerical harness's oracle through its fragment, and read, checked and
-    // refused by name on every other backend until its lane is held there too.
+    // A tensor graph (docs/adr/0177, D9): lowered by the lanes of
+    // `codegen_matrix::TENSOR_GRAPH_BACKENDS`, each held to the numerical
+    // harness's oracle through its fragment, and read, checked and refused by
+    // name on every other backend until its lane is held there too.
     (Language::Cpp, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Kotlin, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Go, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Python, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
-    (Language::C11, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Swift, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Cpp, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Kotlin, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Go, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Python, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
-    (Language::C11, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Swift, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     // Swift, which is decided at every site that decides per backend and writes a
     // statechart in part. Every entry below closes as its emitter grows, and the
@@ -531,9 +530,9 @@ const SEAM_LANES: &str =
 
 /// A tensor graph is lowered by the lanes of `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
 const TENSOR_GRAPH_LANES: &str =
-    "a tensor graph is lowered by the Rust lane alone; every other backend reads and checks one \
-     and refuses to generate it by name until its lane is held to the numerical harness's oracle \
-     too (docs/adr/0177, D9)";
+    "a tensor graph is lowered by the lanes of `codegen_matrix::TENSOR_GRAPH_BACKENDS`; every \
+     other backend reads and checks one and refuses to generate it by name until its lane is held \
+     to the numerical harness's oracle too (docs/adr/0177, D9)";
 
 /// Swift writes the Forge kinds in part (`codegen_matrix::ships_in_part`).
 const SWIFT_NO_FORGE: &str =

@@ -1,0 +1,70 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# Tensor graph kind (docs/adr/0177, D9): one exact integer function, held
+   bit for bit to the oracle, which is pre-baked here case by case. A case
+   gives each graph input's elements in row-major order and either each graph
+   output's, compared as 64-bit integers, or the failure the function reports
+   for an input outside its domain. A case that gives a port another number of
+   elements than its shape holds stops the build. #}
+{% set g = f.signature %}
+{% macro tg_ctype(held) %}{{ {"bool": "bool", "i8": "int8_t", "i16": "int16_t", "i32": "int32_t", "i64": "int64_t"}[held] }}{% endmacro %}
+{% macro tg_lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% elif v < -9223372036854775807 %}(-9223372036854775807 - 1){% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro tg_values(held, values) %}{% for v in values %}{{ tg_lit(held, v) }}{% if not loop.last %}, {% endif %}{% else %}0{% endfor %}{% endmacro %}
+static void test_{{ f.name }}(void) {
+{% for c in f.cases %}
+{% set at = loop.index0 %}
+{% set value = "result.value" if g.fails else "outputs" %}
+    {
+{% for p in g.inputs %}
+{% if c.inputs[p.name] | length != p.size %}
+#error "{{ f.name }} case {{ at }}: the input {{ p.name }} is not given as many elements as its shape holds"
+{% endif %}
+        static const {{ tg_ctype(p.element) }} input_{{ loop.index0 }}[{{ p.size if p.size > 0 else 1 }}] = { {{ tg_values(p.element, c.inputs[p.name]) }} };
+{% endfor %}
+{% if g.fails %}
+        const {{ g.function }}_result_t result = {{ g.function }}({% for p in g.inputs %}input_{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %});
+{% else %}
+        const {{ g.outputs_type }} outputs = {{ g.function }}({% for p in g.inputs %}input_{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %});
+{% endif %}
+{% if c.fails %}
+{% if g.fails %}
+        if (result.ok || strcmp(sce_forge_algorithm_error_name(result.why), "{{ c.fails }}") != 0) {
+            fprintf(stderr, "FAIL: {{ f.name }} case {{ at }}: %s where the oracle states the failure {{ c.fails }}\n",
+                result.ok ? "outputs" : sce_forge_algorithm_error_name(result.why));
+            ++g_failures;
+        }
+{% else %}
+#error "{{ f.name }} case {{ at }}: the function checks no input, so no case fails"
+{% endif %}
+{% else %}
+{% if g.fails %}
+        if (!result.ok) {
+            fprintf(stderr, "FAIL: {{ f.name }} case {{ at }}: failed with %s where the oracle states outputs\n",
+                sce_forge_algorithm_error_name(result.why));
+            ++g_failures;
+        } else {
+{% else %}
+        {
+            (void)outputs;
+{% endif %}
+{% for p in g.outputs %}
+{% if c.outputs[p.name] | length != p.size %}
+#error "{{ f.name }} case {{ at }}: the output {{ p.name }} is not given as many elements as its shape holds"
+{% endif %}
+{% if p.size > 0 %}
+            static const int64_t expected_{{ loop.index0 }}[{{ p.size }}] = { {{ tg_values("i64", c.outputs[p.name]) }} };
+            for (size_t e = 0; e < {{ p.size }}; ++e) {
+                if ((int64_t){{ value }}.{{ p.ident }}[e] != expected_{{ loop.index0 }}[e]) {
+                    fprintf(stderr, "FAIL: {{ f.name }} case {{ at }}: the output {{ p.name }} is %lld at %zu where the oracle states %lld\n",
+                        (long long){{ value }}.{{ p.ident }}[e], e, (long long)expected_{{ loop.index0 }}[e]);
+                    ++g_failures;
+                }
+            }
+{% endif %}
+{% endfor %}
+        }
+{% endif %}
+    }
+{% endfor %}
+}

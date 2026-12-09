@@ -117,16 +117,21 @@ pub struct Port {
     pub ident: String,
     /// The integer type its elements are held in ([`held`]).
     pub element: &'static str,
+    /// The number of its elements.
+    pub size: usize,
 }
 
 /// The function `language`'s lane prints for `model`, or why it refuses to
 /// print one.
 pub fn signature(model: &TensorGraphModel, language: Language) -> Result<Signature, String> {
     let names = Names::of(model, language)?;
-    let port = |port: &TensorPort, ident: &str| Port {
-        name: port.name.clone(),
-        ident: ident.to_string(),
-        element: held(dtype_of(&port.dtype)),
+    let port = |port: &TensorPort, ident: &str| -> Result<Port, String> {
+        Ok(Port {
+            name: port.name.clone(),
+            ident: ident.to_string(),
+            element: held(dtype_of(&port.dtype)),
+            size: size_of(&port.shape)?,
+        })
     };
     Ok(Signature {
         function: names.function.clone(),
@@ -136,12 +141,12 @@ pub fn signature(model: &TensorGraphModel, language: Language) -> Result<Signatu
             .inputs
             .iter()
             .map(|input| port(input, &names.locals[&input.name]))
-            .collect(),
+            .collect::<Result<_, _>>()?,
         outputs: model
             .outputs
             .iter()
             .map(|output| port(output, &names.fields[&output.name]))
-            .collect(),
+            .collect::<Result<_, _>>()?,
     })
 }
 
