@@ -815,8 +815,18 @@ pub trait ComposedSpelling {
     /// [`Self::copy_list`] for a spelling whose list's type is told by its
     /// element, and the constructor of the place's own type for one whose
     /// list's type is named by its bound too and that has no generic to name
-    /// it by (C11).
-    fn copy_list_into(&self, held: &Held, elem: &str, elem_ty: &str, _list_ty: &str) -> String {
+    /// it by (C11). `elements_alike` is whether the machine holds an element of
+    /// the list copied and one of the place in one type, so `elem` is the
+    /// element as it is: the walk's judgement of the two types, which a
+    /// spelling that copies only such a list (C11) holds the copy to.
+    fn copy_list_into(
+        &self,
+        held: &Held,
+        elem: &str,
+        elem_ty: &str,
+        _list_ty: &str,
+        _elements_alike: bool,
+    ) -> String {
         self.copy_list(held, elem, elem_ty)
     }
     /// A copy of the union value `held`, or of a union that may be absent, into
@@ -922,7 +932,7 @@ pub trait ComposedSpelling {
     /// The machine's list held in `list_ty` made from `held`, a list of the
     /// type `unit` names as a record's unit declares it, `elem` the machine's
     /// value of an element, made from the one bound to
-    /// [`Self::copy_binding`], held in `elem_ty`: [`Self::copy_list_into`],
+    /// [`Self::copy_binding`], held in `elem_ty`: [`Self::copy_list`],
     /// the default, for a backend that copies an element of a unit's list as
     /// it copies one of the machine's. A backend whose unit holds a list in a
     /// type of its own and that has no closure to make an element by (C11)
@@ -934,9 +944,9 @@ pub trait ComposedSpelling {
         _unit: &UnitPart<'_>,
         elem: &str,
         elem_ty: &str,
-        list_ty: &str,
+        _list_ty: &str,
     ) -> Option<String> {
-        Some(self.copy_list_into(held, elem, elem_ty, list_ty))
+        Some(self.copy_list(held, elem, elem_ty))
     }
     /// The machine's value that may be absent made from `held`, a value of the
     /// type `unit` names as a record's unit declares it, `elem` the machine's
@@ -1649,6 +1659,15 @@ pub fn copier(
                 &part(from, to_elem, &element)?,
                 &typed(to_elem)?,
                 &typed(to)?,
+                held_alike(
+                    from,
+                    from_within,
+                    to_elem,
+                    to_within,
+                    records,
+                    enums,
+                    spelling,
+                )?,
             )),
         (from, to) => Err(format!(
             "`{from}` copied into a place of `{to}` has no copy that changes its type yet"

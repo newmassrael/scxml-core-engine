@@ -374,13 +374,41 @@ fn value_of(held: &Held) -> String {
     }
 }
 
-/// Whether `elem`, the copy of an element or a present value the walk spelled,
-/// is the value bound to [`C11_COPY_BINDING`] as it is: a part the machine
-/// holds in the type the value it is copied from holds it in.
-fn copied_as_it_is(elem: &str) -> bool {
-    elem.strip_prefix("(*")
-        .and_then(|rest| rest.strip_suffix(')'))
-        == Some(C11_COPY_BINDING)
+/// Whether a C11 machine holds the enum of the document `document` in
+/// `machine_ty`, the type the document's own header declares, which its unit
+/// holds a value in: a value then crosses as it is
+/// ([`ComposedSpelling::unit_enum`]).
+fn holds_enum_as_its_document(machine_ty: &str, document: &str) -> bool {
+    machine_ty == crate::forge::static_lowering::c11_enum_type(document)
+}
+
+/// Whether the machine holds an element of `elem`, the element of a list as
+/// a unit declares it, in `elem_ty`, the type the unit holds it in, so the
+/// walk copies the element as it is: a number, a `bool` and a text, which the
+/// unit holds in the machine's own types ([`ComposedSpelling::unit_whole`]),
+/// and an enum the machine holds in its document's own type
+/// ([`holds_enum_as_its_document`]). `documents` as [`UnitPart::documents`].
+fn unit_element_as_it_is(
+    elem: &ValueType,
+    documents: &BTreeMap<String, String>,
+    elem_ty: &str,
+) -> bool {
+    match elem {
+        ValueType::Scalar(SceType::Enum(reference)) => documents
+            .get(&reference.alias)
+            .is_some_and(|document| holds_enum_as_its_document(elem_ty, document)),
+        ValueType::Scalar(_) | ValueType::Text { .. } => true,
+        ValueType::Bytes { .. }
+        | ValueType::Optional { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => false,
+    }
 }
 
 /// What a map or a set field of a record starts at in the record's literal
@@ -1304,7 +1332,7 @@ impl ComposedSpelling for C11Composed<'_> {
     // do not, as C++'s does.
     fn unit_enum(&self, machine: &MachineEnum, document: &str, held: &Held) -> Option<String> {
         use crate::generator::Language;
-        if machine.ty == crate::forge::static_lowering::c11_enum_type(document) {
+        if holds_enum_as_its_document(&machine.ty, document) {
             return Some(value_of(held));
         }
         let unit = crate::forge::generator::enum_qualified_type(document, Language::C11);
@@ -1354,22 +1382,27 @@ impl ComposedSpelling for C11Composed<'_> {
         )?;
         Some(self.made_in_place_by(&ty, &unit, held, |_| def))
     }
-    // The elements as they are where the machine holds them in the unit's
-    // type (an enum, whose type is its document's), by the constructor of the
-    // machine's list; otherwise a function of the machine over the unit's list
-    // type, which makes each element bound by a pointer to it.
+    // The elements as they are where the machine holds them in the type the
+    // unit holds them in (an enum, whose type is its document's), by the
+    // constructor of the machine's list; otherwise a function of the machine
+    // over the unit's list type, which makes each element bound by a pointer
+    // to it. Which one is read from the types, not from the element's copy.
     fn unit_list(
         &self,
         held: &Held,
         unit: &UnitPart<'_>,
         elem: &str,
-        _elem_ty: &str,
+        elem_ty: &str,
         list_ty: &str,
     ) -> Option<String> {
-        let ValueType::List { max, .. } = unit.ty else {
+        let ValueType::List {
+            elem: unit_elem,
+            max,
+        } = unit.ty
+        else {
             return None;
         };
-        if copied_as_it_is(elem) {
+        if unit_element_as_it_is(unit_elem, unit.documents, elem_ty) {
             return Some(self.list_of(list_ty, &value_of(held), "items"));
         }
         let ValueType::List {
@@ -1400,10 +1433,11 @@ impl ComposedSpelling for C11Composed<'_> {
             )
         }))
     }
-    // The value as it is where the unit holds it in the machine's type (a
-    // record's field of one entry that may be absent, of an enum); otherwise a
-    // function of the machine over the unit's type, which makes the present
-    // value bound by a pointer to it.
+    // The value as it is where the unit holds it in the machine's optional
+    // type (a record's field of one entry that may be absent, of an enum the
+    // machine holds in its document's own type), whose present value is then
+    // of one type on both sides; otherwise a function of the machine over the
+    // unit's type, which makes the present value bound by a pointer to it.
     fn unit_optional(
         &self,
         held: &Held,
@@ -1413,7 +1447,7 @@ impl ComposedSpelling for C11Composed<'_> {
     ) -> Option<String> {
         let optional = self.optional_type(elem_ty);
         let from = c11_unit_type(unit).ok()?;
-        if copied_as_it_is(elem) && from == optional {
+        if from == optional {
             return Some(value_of(held));
         }
         let ValueType::Optional { elem: unit_elem } = unit.ty else {
@@ -1503,9 +1537,16 @@ impl ComposedSpelling for C11Composed<'_> {
     }
     // The list of the place's own type made of the elements, by the
     // constructor its declaration holds (`c11_list_def`): the elements are of
-    // one type on both sides.
-    fn copy_list_into(&self, held: &Held, elem: &str, _elem_ty: &str, list_ty: &str) -> String {
-        if !copied_as_it_is(elem) {
+    // one type on both sides, which the walk tells.
+    fn copy_list_into(
+        &self,
+        held: &Held,
+        elem: &str,
+        _elem_ty: &str,
+        list_ty: &str,
+        elements_alike: bool,
+    ) -> String {
+        if !elements_alike {
             unreachable!("{C11_COPIES_ELEMENTS_AS_THEY_ARE}: `{elem}`")
         }
         self.list_of(list_ty, &value_of(held), "data")
@@ -3646,6 +3687,123 @@ mod tests {
                  (made->value).id = ((*sce_copied).id); "
             )) && functions.contains("\n    made->present = true;\n}"),
             "{functions}"
+        );
+    }
+
+    /// The enum `Level` held in a type of the machine's own, `m_level_t`, as a
+    /// machine that declares its own enum holds it.
+    fn machine_own_level() -> BTreeMap<String, MachineEnum> {
+        [(
+            "Level".to_string(),
+            MachineEnum {
+                alias: "Level".to_string(),
+                ty: "m_level_t".to_string(),
+                variants: vec![
+                    ("low".to_string(), "M_LEVEL_LOW".to_string()),
+                    ("high".to_string(), "M_LEVEL_HIGH".to_string()),
+                ],
+            },
+        )]
+        .into()
+    }
+
+    /// A list of enums inside a message is taken element by element as it is
+    /// where the machine holds the enum in its document's own type, the type
+    /// the unit holds an element in, and made by a function of the machine
+    /// where it holds the enum in a type of its own: which one is read from the
+    /// two types.
+    #[test]
+    fn a_c11_list_of_enums_is_taken_as_it_is_only_where_both_hold_one_type() {
+        let documents: BTreeMap<String, String> =
+            [("Level".to_string(), "level".to_string())].into();
+        let made = |enums: &BTreeMap<String, MachineEnum>, c11: &C11Composed<'_>| {
+            from_unit(
+                &ty("list<enum:Level>[2]"),
+                None,
+                &held(),
+                enums,
+                &documents,
+                c11,
+                &Held::place("(*r).levels"),
+            )
+            .expect("a list of enums converts")
+        };
+        let alike = c11();
+        assert_eq!(
+            made(&c11_enums(), &alike),
+            "level_enum_list_2_of(((*r).levels).items, ((*r).levels).len)"
+        );
+        assert!(alike.take_functions().is_empty());
+        let own = c11();
+        let crossed = made(&machine_own_level(), &own);
+        assert!(
+            crossed.starts_with("m_level_list_2_from_") && crossed.ends_with("(((*r).levels))"),
+            "{crossed}"
+        );
+        let functions = own.take_functions().join("\n");
+        assert!(
+            functions.contains("made.data[i] = m_level_from_Level((*sce_copied));"),
+            "{functions}"
+        );
+    }
+
+    /// A field of one entry that may be absent, of an enum the machine holds
+    /// in its document's own type, is held by the unit in the machine's own
+    /// optional type and taken as it is; the same value inside a composition
+    /// the unit holds in a struct of its own, which a function of the machine
+    /// makes into the machine's: which one is read from the two types.
+    #[test]
+    fn a_c11_optional_enum_is_taken_as_it_is_only_in_the_machines_optional_type() {
+        let documents: BTreeMap<String, String> =
+            [("Level".to_string(), "level".to_string())].into();
+        let records = held();
+        let maybe = ty("optional<enum:Level>");
+        let part = |entry: bool| UnitPart {
+            ty: &maybe,
+            within: None,
+            records: &records,
+            documents: &documents,
+            entry,
+        };
+        let c11 = c11();
+        let held = Held::place("(*r).maybe");
+        assert_eq!(
+            c11.unit_optional(&held, &part(true), "(*sce_copied)", "level_enum_t")
+                .as_deref(),
+            Some("((*r).maybe)")
+        );
+        assert!(c11.take_functions().is_empty());
+        let made = c11
+            .unit_optional(&held, &part(false), "(*sce_copied)", "level_enum_t")
+            .expect("an optional enum inside a composition converts");
+        assert!(
+            made.starts_with("sce_optional_enum_level_from_") && made.ends_with("(((*r).maybe))"),
+            "{made}"
+        );
+        let functions = c11.take_functions().join("\n");
+        assert!(
+            functions.contains("return sce_optional_enum_level_some((*sce_copied));"),
+            "{functions}"
+        );
+    }
+
+    /// A C11 machine copies a list whole only where the walk found its
+    /// elements held in one type on both sides; a list whose elements are
+    /// copied into another type (a text into a larger bound) has no copy here,
+    /// which the walk's judgement of the two types, not the text of the
+    /// element's copy, decides.
+    #[test]
+    #[should_panic(expected = "a C11 machine takes a list whole only into a list variable")]
+    fn a_c11_list_whose_elements_change_type_is_not_copied_whole() {
+        let _ = copier(
+            &ty("list<string[4]>[2]"),
+            None,
+            &ty("list<string[8]>[2]"),
+            None,
+            &held(),
+            &c11_enums(),
+            &c11(),
+            &Held::place("p"),
         );
     }
 }
