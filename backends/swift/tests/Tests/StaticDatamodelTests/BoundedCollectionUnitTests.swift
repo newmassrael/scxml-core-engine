@@ -30,11 +30,11 @@ final class BoundedCollectionUnitTests: XCTestCase {
         return handle
     }
 
+    // A refused insert fails the test that made it: each caller inserts into a table with room.
     private func handle(_ result: BcIndexedTableInsertResult) throws -> BcIndexedTableHandle {
-        guard case .ok(let handle) = result else {
-            throw XCTSkip("the insert was refused: \(result)")
-        }
-        return handle
+        var taken: BcIndexedTableHandle?
+        if case .ok(let handle) = result { taken = handle }
+        return try XCTUnwrap(taken, "the insert was refused: \(result)")
     }
 
     func testAnInsertTakesTheFirstFreeSlotAndIsReadBackByItsHandle() throws {
