@@ -1528,9 +1528,25 @@ struct GenerateReport {
     /// the machine's name from the generator rather than spelling the stem a
     /// second time.
     machine: Option<String>,
+    /// Each C source and header the run wrote, with its text as the
+    /// generator wrote it: a `--with-imports` run holds the files of every
+    /// document it generates to one file-scope name per identifier
+    /// ([`crate::c_unit_names`]).
+    c_texts: Vec<(PathBuf, String)>,
 }
 
 impl GenerateReport {
+    /// Record that the run wrote `code` at `path`.
+    fn wrote(&mut self, path: PathBuf, code: &str) {
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "c" || extension == "h")
+        {
+            self.c_texts.push((path.clone(), code.to_string()));
+        }
+        self.artifacts.push(path);
+    }
+
     /// Mark, among the markers this run collected, the ones that cite a house
     /// rule of the profile it was given, so `open` says them as the owner's
     /// standing answer and not as a value chosen without one. A run given no
@@ -8839,6 +8855,10 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     // every language but Kotlin and Go — is the same file twice; it is
     // generated once.
     let mut generated: BTreeSet<(String, PathBuf)> = BTreeSet::new();
+    // Each C file the run writes, with the document that wrote it and its
+    // path below the output root: the run is one C unit (docs/adr/0213, step
+    // 8d).
+    let mut unit_texts: Vec<(String, String, String)> = Vec::new();
     for (unit, selection) in units.iter().zip(selections) {
         // docs/adr/0174, D1: a document whose unit the run names by its path
         // lives there already, and no copy of it is written.
@@ -8866,7 +8886,15 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
             .instance
             .as_ref()
             .map(|instance| crate::forge::type_param::scope(&instance.arguments));
-        let report = cmd_generate(one, error_format, &body_reads);
+        let mut report = cmd_generate(one, error_format, &body_reads);
+        unit_texts.extend(
+            std::mem::take(&mut report.c_texts)
+                .into_iter()
+                .map(|(path, text)| {
+                    let below = path.strip_prefix(&root).unwrap_or(&path);
+                    (unit.document.clone(), below.display().to_string(), text)
+                }),
+        );
         for artifact in &report.artifacts {
             if let Some(first) = writers.insert(tree_key(artifact), unit.document.clone()) {
                 let refusal = Located::new(
@@ -8901,6 +8929,18 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
                 });
         }
         set.absorb(report);
+    }
+    // No two documents of the run write one file-scope C identifier.
+    let files: Vec<crate::c_unit_names::UnitFile<'_>> = unit_texts
+        .iter()
+        .map(|(document, path, text)| crate::c_unit_names::UnitFile {
+            document,
+            path,
+            text,
+        })
+        .collect();
+    if let Err(refusal) = crate::c_unit_names::refuse_collisions(lang, &files) {
+        error_format.emit_forge_and_exit(&refusal);
     }
     // One sidecar per directory, naming every machine any member wrote there.
     write_sourcemaps(std::mem::take(&mut set.sourcemaps));
@@ -9409,7 +9449,7 @@ fn cmd_generate(
                     for (filename, code) in &files {
                         let path = out.join(filename);
                         write_drift_aware(&path, code, &drift_ctx);
-                        report.artifacts.push(path.clone());
+                        report.wrote(path, code);
                     }
                     drop(writing);
                     if records_reads(depfile_path) {
@@ -9764,7 +9804,7 @@ fn cmd_generate(
         for (filename, content) in &stubs {
             let path = out.join(filename);
             write_drift_aware(&path, content, &drift_ctx);
-            report.artifacts.push(path);
+            report.wrote(path, content);
         }
         // The stub stands in for the machine, under the machine's name.
         report.machine = Some(model.name.clone());
@@ -10410,7 +10450,7 @@ fn cmd_generate(
     let writing = crate::timings::phase("write");
     for (file_path, code) in pending {
         write_drift_aware(&file_path, &code, heads);
-        report.artifacts.push(file_path.clone());
+        report.wrote(file_path.clone(), &code);
         output_paths.push(file_path);
     }
     drop(writing);

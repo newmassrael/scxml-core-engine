@@ -945,6 +945,7 @@ references against a real document and drift silently.
 | `link/pool-slot-smaller-than-framer-max` | `validation` | no | SCE Protocol-Synthesis RFC §5.C |
 | `link/role-listener-with-non-session-arming-trust-class` | `validation` | no |  |
 | `manifest/artifact-path-collision` | `manifest` | no |  |
+| `manifest/c-identifier-collision` | `manifest` | no |  |
 | `manifest/circular-dependency` | `manifest` | no |  |
 | `manifest/duplicate-document-name` | `manifest` | no |  |
 | `manifest/io` | `manifest` | no |  |
