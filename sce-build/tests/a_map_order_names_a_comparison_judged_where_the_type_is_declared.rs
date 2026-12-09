@@ -323,7 +323,7 @@ fn an_order_that_names_no_comparison_of_its_key_is_refused_where_it_is_declared(
         ),
         // A list a statechart lends: a slot of its value signature that is no key.
         (
-            &["list<uint16>", "uint16"],
+            &["list<uint16>[64]", "uint16"],
             "bool",
             false,
             r#"<sce:var name="before" type="bool" init="false"/>
@@ -581,7 +581,7 @@ fn a_map_is_lent_only_to_a_slot_whose_order_is_the_same_comparison_document() {
     let ordered_slot = || {
         count_offered(
             &[("algorithm", "protocol_before.scxml", "Before")],
-            "set<uint16, order:Before>",
+            "set<uint16, order:Before>[64]",
         )
     };
     let before = ("protocol_before.scxml", "ProtocolBefore");
@@ -644,7 +644,7 @@ fn a_map_is_lent_only_to_a_slot_whose_order_is_the_same_comparison_document() {
         &counting(&[before], OFFERED, &[]),
         &[
             ("protocol_before.scxml", protocol_before()),
-            ("count_offered.scxml", count_offered(&[], "set<uint16>")),
+            ("count_offered.scxml", count_offered(&[], "set<uint16>[64]")),
         ],
         "order:ProtocolBefore>[16], and the algorithm takes set<uint16>",
     );

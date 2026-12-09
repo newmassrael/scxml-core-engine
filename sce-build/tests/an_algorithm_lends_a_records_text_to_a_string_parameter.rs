@@ -8,8 +8,8 @@
 //! The field is lent as the body reads it in a comparison: `t.label.as_str()` in
 //! Rust (sliced whole in the expression form, as every text handed to a
 //! `string` parameter is), the buffer's `data` in C, the language's own string elsewhere. The
-//! parameter states no bound, so the bound is the callee's to hold, as it is for
-//! any text it is lent. A record's text read as any other value (a local, a
+//! parameter states the most it takes (docs/adr/0169, D2.4), which the field's
+//! bound fits, as any text it is lent must. A record's text read as any other value (a local, a
 //! concatenation handed to the parameter) stays refused.
 //!
 //! What was wrong: the field was admitted only as an operand of `===` or `!==`,
@@ -34,7 +34,7 @@ const TEXT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-/// An algorithm that takes a text of any length.
+/// An algorithm that takes a text of at most 256 bytes.
 const GREET: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_greet" version="1.0">
   <sce:signature>

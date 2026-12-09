@@ -14,8 +14,9 @@
 //!   into its list local the `list<uint16>[3]` `probe_tail` returns.
 //! * The four units compile under `rustc -D warnings`, and a program built of
 //!   them runs the caller and checks the list it answers.
-//! * A list parameter is a view of a list of any bound, so a list of another
-//!   element is refused where it is lent, and one of any bound is not; a
+//! * A list parameter is a view of a list of at most the bound it states, so
+//!   a list of another element is refused where it is lent, and one within
+//!   the bound is not; a
 //!   returned list that does not fit the local, one taken where no failure is
 //!   received or by a `<sce:call>`, and a record that holds a list anywhere but
 //!   a parameter are refused by name; every other backend refuses the caller by
@@ -394,12 +395,12 @@ fn rust_refusal(body: &str, may_fail: bool) -> (DiagnosticCode, String) {
     refused(generated(&path, Language::Rust))
 }
 
-/// A list parameter is a view of its argument and states no bound, so a list
-/// of any bound is lent to it, a list local of two elements and a record's list
-/// field of four alike. Pinned by `judge_list_argument`
-/// (`sce-build/src/forge/expr.rs`), which holds the argument to the
-/// parameter's element alone: one that compared the argument's bound with a
-/// bound the parameter does not have refuses one of the two.
+/// A list parameter is a view of its argument and states the most it takes
+/// (docs/adr/0169, D2.4), so a list of any bound within it is lent to it, a
+/// list local of two elements and a record's list field of four alike. Pinned
+/// by `judge_list_argument` (`sce-build/src/forge/expr.rs`), which holds the
+/// argument to the parameter's element and to the bound it states: one that
+/// held the argument to its own bound refuses one of the two.
 #[test]
 fn a_list_of_any_bound_is_lent_to_a_list_parameter() {
     let body = r#"    <sce:var name="kept" type="list&lt;uint16&gt;[4]"/>

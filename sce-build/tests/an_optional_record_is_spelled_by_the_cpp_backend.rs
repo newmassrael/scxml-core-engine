@@ -230,8 +230,8 @@ fn a_text_written_through_the_present_record_is_held_to_its_bound() {
     );
 }
 
-/// `written` as a slot that holds its value declares it: every text and byte
-/// string inside an optional bounded, at 16 bytes.
+/// `written` as a slot declares it: every text and byte string inside an
+/// optional bounded, at 16 bytes.
 fn held(written: &str) -> String {
     written
         .replace("string&gt;", "string[16]&gt;")
@@ -260,7 +260,8 @@ fn slots(param: &str, ret: &str, local: &str) -> String {
     }
     // The return and the local hold their value, so a text or byte string in them
     // states its bound (docs/adr/0086, section 1.4); the parameter is a view of its
-    // argument and states none.
+    // argument and states the most it takes (docs/adr/0169, D2.4).
+    let param = held(param);
     let ret = held(ret);
     let local = held(local);
     format!(
