@@ -1303,7 +1303,7 @@ topology:
                 "only a view with a viewer",
             ),
         ] {
-            match parse_deploy_str(&subscribing(&[written.clone()])) {
+            match parse_deploy_str(&subscribing(std::slice::from_ref(&written))) {
                 Err(DeployError::InvalidSubscribable {
                     machine,
                     at,
