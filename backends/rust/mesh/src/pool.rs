@@ -1108,6 +1108,7 @@ where
         )?;
         pool.queue_side = Some(queue::QueueSide {
             store,
+            queues,
             readers: sync::Mutex::new(BTreeMap::new()),
         });
         Ok(pool)
@@ -2728,6 +2729,32 @@ where
                     })?;
             }
         }
+        // docs/adr/0182, D6: what the session sends a session of a peer bound over the store takes
+        // a place in the window of the queue to the peer, which every session of the process
+        // shares.
+        if let Some(side) = &self.queue_side {
+            for peer in self.machine.peers {
+                let PeerLink::Store { window, .. } = &peer.link else {
+                    continue;
+                };
+                let window = side.queues.window(
+                    Arc::clone(&side.store),
+                    self.machine.name,
+                    peer.name,
+                    usize::try_from(*window).unwrap_or(usize::MAX),
+                );
+                router
+                    .bound_window(peer.name, window)
+                    .map_err(|error| Refusal {
+                        status: RpcStatus::InternalError,
+                        reason: alloc::format!(
+                            "the session's router cannot keep the window of the queue to {}: \
+                             {error:?}",
+                            peer.name
+                        ),
+                    })?;
+            }
+        }
         let transport = SessionTransport {
             key: key.to_string(),
             inner: Arc::clone(&self.transport),
@@ -3094,6 +3121,7 @@ where
                         .collect();
                     outboxes.committed(&written.appended, &envelopes, now, true);
                 }
+                self.appended(&outgoing);
                 session.earliest_due = taken.state.earliest_due();
                 session.dirty = false;
                 // Every envelope taken in so far was taken in before the seal:
@@ -3230,6 +3258,9 @@ where
                 };
             match removed {
                 Ok(written) if sealed.is_some() => {
+                    if written.is_some() {
+                        self.appended(&outgoing);
+                    }
                     if let (Some(written), Some(outboxes)) = (written, &self.outboxes) {
                         let envelopes: Vec<Vec<u8>> = outbound
                             .iter()
@@ -3244,6 +3275,7 @@ where
                 Ok(_) => {}
                 Err(WriteError::Conflict(conflict)) => {
                     self.unreserve(&outbound);
+                    self.unreserve_outgoing(&outgoing);
                     self.error(PoolError::LeaseLost {
                         key: key.to_string(),
                         reason: alloc::format!("its end was refused: {conflict}"),
@@ -3251,18 +3283,23 @@ where
                 }
                 Err(WriteError::Failed(failure)) => {
                     self.unreserve(&outbound);
+                    self.unreserve_outgoing(&outgoing);
                     self.error(PoolError::Store {
                         key: Some(key.to_string()),
                         failure,
                     })
                 }
             }
-        } else if let Some(outboxes) = &self.outboxes {
-            // No lease, no write: what it held for a durable client is let go.
-            let endpoint = lock(&finished.endpoint);
-            for client in outboxes.clients() {
-                outboxes.unreserve(&client, endpoint.held_for(&client));
+        } else {
+            // No lease, no write: what it held for a durable client or for a session of a peer
+            // bound over the store is let go.
+            if let Some(outboxes) = &self.outboxes {
+                let endpoint = lock(&finished.endpoint);
+                for client in outboxes.clients() {
+                    outboxes.unreserve(&client, endpoint.held_for(&client));
+                }
             }
+            self.unreserve_held(|peer| lock(&finished.endpoint).held_over_store(peer));
         }
         let fate = if ended { Fate::Settled } else { Fate::Lost };
         settle_all(&mut finished.unsaved, fate);
@@ -3293,7 +3330,8 @@ where
     /// What `dropped`, a session let go unsaved, held since its last durable checkpoint is lost
     /// with it: the envelopes and journal entries it took in, which their senders and readers hand
     /// again; what it produced for a durable client that no write appended, which gives its window
-    /// places back (docs/adr/0109, D10); and the facts its runs said that no write appended
+    /// places back (docs/adr/0109, D10), as what it sent the sessions of a peer bound over the
+    /// store does (docs/adr/0182, D6); and the facts its runs said that no write appended
     /// (docs/adr/0114, D1). Those facts are not kept for a next write, as a failed write keeps
     /// them: the session is restored from its last durable checkpoint, whose state said none of
     /// them, and an entry exists exactly when the state that said it does. The run that said them
@@ -3306,6 +3344,7 @@ where
                 outboxes.unreserve(&client, endpoint.held_for(&client));
             }
         }
+        self.unreserve_held(|peer| lock(&dropped.endpoint).held_over_store(peer));
     }
 
     /// Hand the host what the endpoint of the session `key` reported to it.

@@ -809,6 +809,12 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         self.router.held_for(peer)
     }
 
+    /// How many envelopes the machine sent the sessions of `machine`, bound over the store, that
+    /// no durable checkpoint holds yet (docs/adr/0182, D6).
+    pub fn held_over_store(&self, machine: &str) -> usize {
+        self.router.held_over_store(machine)
+    }
+
     /// An envelope the machine sent `peer` was kept in `peer`'s outbox for
     /// `age_ms`, longer than the binding's `retain_ms`, without `peer`
     /// acknowledging it, and the outbox let it go (docs/adr/0109, D10): the
