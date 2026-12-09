@@ -21,7 +21,7 @@
 # the certificate authorities; the signed index checks what is installed, and
 # the `No system certificates available` apt says then is that step's), and
 # the toolchain by its release and SHA-256. A fetch of the archive is tried
-# again, its caches are mounted and a cache of the archives is used as that
+# again and watched, its caches are mounted and a cache of the archives is used as that
 # file says ("A package archive that fails to answer", "A cache of the package
 # archives"). Rust, sccache and the rev-pinned
 # Mnemosyne build are handed in by the runner, as they are to every image.
@@ -54,8 +54,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         /etc/apt/apt.conf.d/docker-clean \
     && printf '%s\n' \
         'Acquire::Retries "10";' \
-        'Acquire::Retries::Delay "true";' \
-        'Acquire::Retries::Delay::Maximum "120";' \
+        'Acquire::Retries::Delay "false";' \
         'Acquire::http::Timeout "120";' \
         'Acquire::https::Timeout "120";' \
         >/etc/apt/apt.conf.d/80-retries \
@@ -67,8 +66,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
         >/etc/apt/sources.list.d/snapshot.sources \
     && sce_apt_through_cache \
-    && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update \
-    && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false \
+    && sce_apt -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update \
+    && sce_apt -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false \
         install -y --no-install-recommends ca-certificates
 
 # Three groups:
@@ -91,8 +90,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
     source /run/sce-apt/apt_through_cache.sh \
     && sce_apt_through_cache \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
+    && sce_apt update \
+    && sce_apt install -y --no-install-recommends \
         binutils git libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata unzip zlib1g-dev \
         bash ca-certificates curl xz-utils python3 build-essential \
         libxml2 libclang-dev
