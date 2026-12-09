@@ -4,7 +4,7 @@
 #
 # The image a gate runs in: its address, the provenance its one builder
 # writes for it, and the check a reader of it makes before running anything
-# in it.
+# in it (docs/adr/0215).
 #
 # ── An image is named by its inputs ────────────────────────────────
 #
