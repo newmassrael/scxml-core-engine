@@ -317,13 +317,19 @@ which a `<cancel>` reaches as it reaches any; when it comes due the step tells t
 and gives the machine nothing. Where the machine is at rest then, the properties module makes an observation of
 that step, the states and the data as they were, no event taken (`ObserveDue`); inside a macrostep the send joins
 those the observation at its end holds. Refused by name, each as a part of the `<send>`: an `eventexpr` that reads
-its name from any other place, a `targetexpr` that may name a peer of a deployment or an instance of an open machine, a
+its name from any other place, a `targetexpr` that may name a peer of a deployment, a
 session's location (`sce://scxml/<id>`) that decodes to no text, and a `<content>` that is an XML document. A target
 that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`), written or among the `sce:targets`, is the
 session itself or nothing (docs/adr/0214, S9 to S12): the model chooses the session's id once as it starts, among the
 ids its targets name and one none of them names (`_x_sessionid`, a field of the model's own), and a send to the empty
 id or to the id chosen is the session's own external queue, a send to any other `error.communication`. There is no
-route by a session's id between the members of a deployment, and a product makes none. A `<content>` that is no record a place holds is the one value the event
+route by a session's id between the members of a deployment, and a product makes none. Where the document reads
+`_event.origin`, and in every member of a product that holds an open machine, an event carries its origin
+(docs/adr/0214, S13 to S19): the variant's value is `[data |-> D, origin |-> O]`, `O` the code points of the origin,
+empty for an event raised or given by the platform, `sce://scxml/` and the session's id for one the session sends
+itself, and for one from outside each origin the exploration names under its `<sce:event>` (`<sce:origin>`), refused
+by name where the document reads it and none is named. A `targetexpr` over `mesh://<machine>/{instance}` is the
+output `SendInstance` to the instance whose id the text it computes names. A `<content>` that is no record a place holds is the one value the event
 carries, what its expression computes or the text a body spells, of one kind in every send of the event, refused
 where the event is also given in another form (a schema of fields, a raise or a send of no value, the environment,
 the platform, a seam call's answers among them), where an `eventexpr` computes its name, and where the value may be
@@ -394,8 +400,12 @@ opens the least dormant one (a pool keyed by `data.<field>` reads the key from t
 from the machine that sent the event) or the environment opens it (an open machine); each session sends on a wire
 of its own; a condition that reads the member is stated of each session, and a possibility of one of them; an
 event no dormant session is left for ends the search, which a verdict names as `the most sessions a pool holds`.
-A send to an open machine, a journal kept by more than one session and a follower held as a family that reads no
-key from an entry are refused by name. A condition reads each
+An instance of an open machine stands under the text of its index (`mesh://phone/1`), and a send to the route of its
+origin is taken by the instance that stands under the id it names, with the sender's origin; to an instance that
+ended, or to an id no opened instance stands under, the router holds it and the product drops it, and where every
+one of `max_instances` instances is open the sender is given `error.communication` (docs/adr/0214, S16 to S18).
+A send to `#<open machine>`, a journal kept by more than one session, a follower held as a family that reads no
+key from an entry, and a follower that reads `_event.origin` are refused by name. A condition reads each
 machine by its name, at that machine's last observation and once each machine it reads has made one:
 `first.In('holding')`, `ledger.held`, `first.sent('#ledger', 'ledger.reserve')`. A guarantee is written in any
 form one of a machine is and judged as that form is: `<sce:always>` and `<sce:step>` as invariants of the product,
@@ -815,7 +825,8 @@ the event, the rows fired, the states exited and entered in order, and the confi
 format the variables once the step was over (`datamodel`, in the saved form), the data of the event it took
 (`data`) and the calls of its host it made (`called`), each of which the judge holds the step to (ADR 0156, D17).
 The datamodel is held over the fields the saved form has: a field of the model's own, the session's id, the turn's
-instant or what a lift reads, is no variable a run says, and is left to the model (ADR 0214, S12).
+instant or what a lift reads, is no variable a run says, and is left to the model (ADR 0214, S12). An event a step
+took is held over its name and its data, and its origin, which no run says, is left to the model (S19).
 The judge writes a module that holds the run as a sequence and constrains to it the next-state relation of the module
 `traces.json` names (trace validation), and TLC accepts the run or names the first step no behaviour explains. A
 run TLC accepts is accepted again by Apalache, over the module and the configuration the run's `symbolic` names
