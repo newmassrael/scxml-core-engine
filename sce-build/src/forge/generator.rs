@@ -54586,6 +54586,9 @@ pub const PYTHON_GENERATED_NAMES: &[&str] = &[
     "lookup",
     "max",
     "min",
+    // The decorator a procedure's and a validator's reader of a held import
+    // is written under (docs/adr/0213, D1 form 3).
+    "property",
     "sce_algorithm",
     "str",
     "super",
