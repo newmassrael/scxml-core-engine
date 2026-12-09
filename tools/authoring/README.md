@@ -896,7 +896,9 @@ sentence beside what the design does for it, and lists the requirements no
 element carries and the elements no requirement asked for;
 `scxml_acceptance_report` renders the page the owner reads before
 accepting; `scxml_accept` records that acceptance and `scxml_acceptance_check`
-asks whether it still holds. Each JSON answer carries `verdict`, the command's
+asks whether it still holds. `scxml_obligations` lists what the product derives
+a document must be shown to hold, the manifest `sce-codegen formal obligations`
+writes, unchanged, under `manifest`; it runs no prover. Each JSON answer carries `verdict`, the command's
 output, and every `diagnostics` record. `scxml_accept` states a person's
 decision: call it only on the owner's word, after they have read the report. Give it the
 manifest's `sidecar` as well whenever the list has one: only its digest is pinned (the

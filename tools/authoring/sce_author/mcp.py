@@ -25,6 +25,7 @@ So the shape a caller gets is:
     render_scxml_pseudocode show that SCXML document as pseudocode, without a binding
     render_scxml_diagram    draw it as print figures: a statechart's containers, any other kind's picture and field table
     scxml_unresolved        what it marks as not decided yet
+    scxml_obligations       what the product derives it must be shown to hold
     scxml_requirement_set   the requirements a specification states, from the words quoted
     scxml_house_rule        a standing rule the owner said, from their words, and only on their yes
     scxml_requirements      what it claims, or each requirement's outcome
@@ -109,7 +110,8 @@ from .verify import validate_scxml as run_scxml_validation
 from .verify import (accept_design, acceptance_delta, acceptance_holds, acceptance_impact,
                      acceptance_page,
                      design_requirement_records, diagram_figures, kind_catalog,
-                     requirement_records, unresolved_markers, validate_scxml_set)
+                     obligation_manifest, requirement_records, unresolved_markers,
+                     validate_scxml_set)
 from .verify import page_provenance, product_findings_of_binding, pseudo_page, verify as run_verify
 from .prose import load_prose
 from .questions import ask
@@ -1048,6 +1050,36 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": dict(_DOCUMENT_INPUT),
+        },
+    },
+    {
+        "name": "scxml_obligations",
+        "description": (
+            "List what the product derives that an SCXML document must be "
+            "shown to hold (sce-codegen formal obligations): for a statechart, "
+            "each candidate invariant of its model in the initial states and in "
+            "each step, every one by a stable name, its statement, the provers "
+            "that take it and the key its proof is kept under; and the kinds of "
+            "obligation the product does not derive yet, each with why. Returns "
+            "JSON: verdict, manifest (the command's own manifest, unchanged), "
+            "diagnostics. It runs no prover: an obligation listed is owed, not "
+            "shown. A statechart written against a feature model is read as "
+            "the variant `features` names, and refused without one."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **_DOCUMENT_INPUT,
+                "features": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "The features that select the variant of a statechart "
+                        "written against a feature model, as sce-codegen model "
+                        "--features takes them; an empty list for the variant "
+                        "with no feature on."),
+                },
+            },
         },
     },
     {
@@ -3102,6 +3134,26 @@ def _unresolved_tool(args: dict, staging: _Staging) -> dict:
     return _answer(*unresolved_markers(document, cwd=staging.dir))
 
 
+def _features_arg(args: dict) -> list[str] | None:
+    """The `features` argument: None when the caller left it out, else the
+    names as given, each passed to the product unchecked (it refuses a feature
+    the document does not declare, with the ones it does)."""
+    value = args.get("features")
+    if value is None:
+        return None
+    if (not isinstance(value, list)
+            or not all(isinstance(name, str) and name and "," not in name
+                       for name in value)):
+        raise ToolArgumentError("'features' has to be a list of feature names, "
+                                "each a non-empty string with no comma")
+    return value
+
+
+def _obligations_tool(args: dict, staging: _Staging) -> dict:
+    document = staging.file(args, "document", "the SCXML document", "document.scxml")
+    return _answer(*obligation_manifest(document, _features_arg(args), cwd=staging.dir))
+
+
 def _requirement_set_tool(args: dict, staging: _Staging) -> dict:
     specification = staging.file(args, "specification", "the specification",
                                  "specification.md")
@@ -4220,6 +4272,7 @@ _PACK_FREE = {
     "render_scxml_pseudocode": _pseudocode_tool,
     "render_scxml_diagram": _diagram_tool,
     "scxml_unresolved": _unresolved_tool,
+    "scxml_obligations": _obligations_tool,
     "scxml_requirement_set": _requirement_set_tool,
     "scxml_house_rule": _house_rule_tool,
     "scxml_requirements": _requirements_tool,
