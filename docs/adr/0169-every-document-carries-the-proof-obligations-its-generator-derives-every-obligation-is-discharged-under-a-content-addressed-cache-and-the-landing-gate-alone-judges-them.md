@@ -909,7 +909,8 @@ rows that wait owe, `obligation/property-undeclared` among it (item 5), lands wh
    configuration: named `property:<deployment>:/topology/<device>/machines/<machine>/bindings/<target>:<module>:<configuration>`,
    stated as the configuration's specification implying each invariant it checks always and each property it checks,
    discharged by TLC, and keyed by the statement, the module, the promise module, the configuration and the pinned
-   TLC and Java archives. The modules and the configurations are compiled into the generator, so a downstream
+   TLC and Java archives, and the pinned Apalache archive too where a run reads a standard module of Apalache's
+   (item 9). The modules and the configurations are compiled into the generator, so a downstream
    repository's manifest keys them as this one does. Two bindings that name one connector share its keys under two
    names: the name says which construct relies on the promise, the key what its discharge reads.
 4. **The rows that wait.** Every other row derives nothing and refuses nothing until what its row names exists:
@@ -953,12 +954,16 @@ rows that wait owe, `obligation/property-undeclared` among it (item 5), lands wh
    read four modules beside its own two (`OpenInstances`, `EventJournal`, `AtMostOnceService`,
    `JournalService`), so a connector holds every module its runs read, the key and the inputs name each, and
    `requires::kept` refuses a connector whose modules instantiate or extend a module it does not hold, beside the
-   modules TLC holds itself. A keyed pool over a table with no row of a lease is refused as a binding's declaration
-   is (`requires::pooled`). Tests: in `sce-build/tests/a_construct_requires_its_property.rs`, the shelf's two pools
-   to their six obligations through the command; in `sce-build/src/formal/obligations.rs`, the same with their keys
-   shared and the modules read in the inputs, a pool over a table with no row of a lease, and a write whose read
-   module is not held; in `sce-build/src/formal/requires.rs`, a write with no modules read and one holding a module
-   under another name.
+   standard modules TLC holds itself and Apalache's (`Apalache`, `Variants`), of which TLC holds no copy and which
+   every judge gives it from the pinned Apalache. `EventJournal` extends `Apalache`, so the key of each obligation
+   of the write takes the pinned Apalache archive too, and that of a connector whose runs read no module of
+   Apalache's does not (`requires::Connector::reads_apalache`). A keyed pool over a table with no row of a lease is
+   refused as a binding's declaration is (`requires::pooled`). Tests: in
+   `sce-build/tests/a_construct_requires_its_property.rs`, the shelf's two pools to their six obligations through the
+   command; in `sce-build/src/formal/obligations.rs`, the same with their keys shared and the modules read in the
+   inputs, their keys moving with the Apalache pin where a durable receipt's do not, a pool over a table with no row
+   of a lease, and a write whose read module is not held; in `sce-build/src/formal/requires.rs`, a write with no
+   modules read and one holding a module under another name.
 
 ## Amended 2026-12-09: a loop's bound in a generic, and the loops of the standard library
 
