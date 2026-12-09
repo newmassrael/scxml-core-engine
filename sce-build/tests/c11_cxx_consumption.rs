@@ -83,6 +83,21 @@ fn forge_include_dir() -> PathBuf {
 /// exact file rather than whichever same-named header the include path
 /// happens to resolve first.
 fn compile_header_as_cxx17(header: &Path, include_dirs: &[PathBuf]) -> Result<(), String> {
+    compile_header_as_cxx(header, include_dirs, &["-std=c++17"])
+}
+
+/// What a C++ program that includes a C runtime's header is held to: ISO
+/// C++20, where an extension the compiler accepts is a warning and every
+/// warning an error.
+const PEDANTIC_CXX20: [&str; 3] = ["-std=c++20", "-Wpedantic", "-Werror"];
+
+/// Compile one header as a standalone C++ translation unit, with `options`
+/// (the standard among them) before the include directories.
+fn compile_header_as_cxx(
+    header: &Path,
+    include_dirs: &[PathBuf],
+    options: &[&str],
+) -> Result<(), String> {
     let dir = tempdir().expect("tempdir");
     let tu = dir.path().join("tu.cpp");
     std::fs::write(
@@ -95,7 +110,7 @@ fn compile_header_as_cxx17(header: &Path, include_dirs: &[PathBuf]) -> Result<()
     .expect("write translation unit");
 
     let mut cmd = Command::new(cxx_compiler());
-    cmd.arg("-std=c++17").arg("-fsyntax-only");
+    cmd.args(options).arg("-fsyntax-only");
     for inc in include_dirs {
         cmd.arg(format!("-I{}", inc.display()));
     }
@@ -157,6 +172,56 @@ fn published_c_headers_compile_as_cxx17() {
         failures.is_empty(),
         "{} of {checked} published header(s) do not compile as C++17, though each \
          opens `extern \"C\"` and so claims to be consumable from C++:\n---\n{}",
+        failures.len(),
+        failures.join("\n---\n")
+    );
+}
+
+/// Every header of the C runtimes compiles standalone as C++20 under
+/// `-Wpedantic -Werror`.
+///
+/// A C++ program that calls a C library generated in the C11 lane includes
+/// these headers beside the C++ forge runtime's (docs/adr/0111, order step 4),
+/// so each is held to ISO C++ and not to what a compiler accepts of C in C++.
+/// An index designator, a compound literal, a flexible array member, an
+/// anonymous struct and a variable-length array each pass the C++17 test above
+/// as an extension and fail here. C++20 because a standard seam's initial state
+/// is a designated initializer. The roots are the C runtime (`sce/`, its test
+/// profile and its generated enumerations), the C forge runtime and the
+/// standard seams' headers, each read without descending; an empty root fails.
+/// The CTest row `c11_runtime_headers_are_pedantic_cxx20` scans the same trees.
+#[test]
+fn c_runtime_headers_compile_as_pedantic_cxx20() {
+    let roots = [
+        core_include_dir().join("sce"),
+        core_include_dir().join("sce/test"),
+        core_include_dir().join("sce/generated"),
+        forge_include_dir().join("sce/c/forge"),
+        repo_root().join("backends/c/runtime/seams/generated"),
+    ];
+    let include_dirs = [core_include_dir(), forge_include_dir()];
+
+    let mut checked = 0usize;
+    let mut failures = Vec::new();
+    for root in &roots {
+        let headers = headers_in(root);
+        assert!(
+            !headers.is_empty(),
+            "no headers under {} — the gate cannot report a pass over an empty set",
+            root.display()
+        );
+        for header in headers {
+            checked += 1;
+            if let Err(stderr) = compile_header_as_cxx(&header, &include_dirs, &PEDANTIC_CXX20) {
+                failures.push(format!("{}\n{stderr}", header.display()));
+            }
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} C runtime header(s) do not compile as C++20 under -Wpedantic \
+         -Werror, though a C++ unit includes them beside the C++ forge runtime:\n---\n{}",
         failures.len(),
         failures.join("\n---\n")
     );
