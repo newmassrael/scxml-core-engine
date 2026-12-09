@@ -5,8 +5,9 @@
 //! as its profile, its ports and its operators, the extensions it requires
 //! read from its types and rounding modes, every refusal of what one document
 //! decides by its code, each operator held to its check in the reference
-//! evaluator, a constant's file held to its digest, and every backend's
-//! refusal to generate one by name.
+//! evaluator, each operator's REQUIREs held over the graph's domain, a
+//! constant's file held to its digest, and every backend's refusal to generate
+//! one by name.
 //!
 //! What a document states alone is judged on inline documents; a constant
 //! read from a file is judged on the files under
@@ -466,6 +467,111 @@ fn a_graph_output_of_another_type_than_its_value_is_refused() {
     .join("\n");
     let error = refused(&graph_of("PRO-INT", &ports, CLAMP_Y)).error;
     assert_eq!(code_of(&error), DiagnosticCode::TensorGraphShapeMismatch);
+}
+
+// ── Each REQUIRE held over the domain (D2, D7) ─────────────────────────────
+
+#[test]
+fn a_require_an_input_of_the_domain_fails_is_refused_with_that_input() {
+    let ports = [
+        port("x", "in", "i32_t", "[1, 4]"),
+        port("y", "out", "i32_t", "[1, 4]"),
+    ]
+    .join("\n");
+    let text = graph_of(
+        "PRO-INT",
+        &ports,
+        r#"  <sce:op operator="CONST" output="bias" dtype="i32_t" shape="[1, 4]">1 1 1 1</sce:op>
+  <sce:op operator="ADD" output="y" dtype="i32_t" shape="[1, 4]" input1="x" input2="bias"/>"#,
+    );
+    let refusal = checked(&text).expect_err("x + 1 leaves i32_t where x is its most value");
+    assert_eq!(
+        code_of(&refusal.error),
+        DiagnosticCode::TensorGraphUnpredictableReachable
+    );
+    assert_eq!(
+        refusal.location.line,
+        row_of(&text, "operator=\"ADD\""),
+        "the refusal is placed at the operator"
+    );
+    match validation(refusal.error) {
+        ValidationError::TensorGraphUnpredictableReachable {
+            element,
+            condition,
+            witness,
+        } => {
+            assert_eq!(element, "<sce:op output=\"y\">");
+            assert_eq!(
+                condition,
+                "ADD: REQUIRE: apply_add_s: a + b is a value of in_t"
+            );
+            assert_eq!(witness.as_deref(), Some("x at 2147483647 in every element"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_require_the_bounds_do_not_show_is_refused_when_no_extreme_input_fails_it() {
+    // The two products cancel on every input whose elements are alike, so no
+    // extreme input fails the scale; a = [127, -128] does, and the bounds,
+    // [-255, 255] for a value a shift of 8 holds to [-128, 128), name it.
+    let ports = [
+        port("a", "in", "i8_t", "[1, 1, 2]"),
+        port("y", "out", "i8_t", "[1, 1, 1]"),
+    ]
+    .join("\n");
+    let text = graph_of(
+        "PRO-INT",
+        &ports,
+        r#"  <sce:op operator="CONST" output="w" dtype="i8_t" shape="[1, 2, 1]">1 -1</sce:op>
+  <sce:op operator="CONST" output="zp8" dtype="i8_t" shape="[1]">0</sce:op>
+  <sce:op operator="CONST" output="zp32" dtype="i32_t" shape="[1]">0</sce:op>
+  <sce:op operator="CONST" output="m" dtype="i32_t" shape="[1]">1073741824</sce:op>
+  <sce:op operator="CONST" output="s" dtype="i8_t" shape="[1]">8</sce:op>
+  <sce:op operator="MATMUL" output="scores" dtype="i32_t" shape="[1, 1, 1]" A="a" B="w" A_zp="zp8" B_zp="zp8"/>
+  <sce:op operator="RESCALE" output="y" dtype="i8_t" shape="[1, 1, 1]" input="scores" multiplier="m" shift="s" input_zp="zp32" output_zp="zp8" scale32="true" rounding_mode="SINGLE_ROUND" per_channel="false" input_unsigned="false" output_unsigned="false"/>"#,
+    );
+    let refusal = checked(&text).expect_err("the scale's value is not shown to be in range");
+    assert_eq!(refusal.location.line, row_of(&text, "operator=\"RESCALE\""));
+    match validation(refusal.error) {
+        ValidationError::TensorGraphUnpredictableReachable {
+            condition, witness, ..
+        } => {
+            assert_eq!(
+                condition,
+                "RESCALE: REQUIRE: apply_scale_32: value >= (-1 << (shift - 1)) && value < (1 << \
+                 (shift - 1))"
+            );
+            assert_eq!(witness, None);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_graph_whose_every_require_holds_on_its_domain_is_admitted() {
+    // A byte widened to i32_t before its bias is added: every sum is a value
+    // of i32_t, and the scale back to eight bits takes every one of them.
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/resources/tensor_graph_ast_export_min.scxml"),
+    )
+    .expect("the export fixture reads");
+    checked(&text).expect("every REQUIRE of the export fixture holds on its domain");
+    let ports = [
+        port("x", "in", "i8_t", "[1, 1, 4]"),
+        port("y", "out", "i32_t", "[1, 1, 3]"),
+    ]
+    .join("\n");
+    checked(&graph_of(
+        "PRO-INT",
+        &ports,
+        r#"  <sce:op operator="CONST" output="w" dtype="i8_t" shape="[1, 4, 3]">12 -3 7 -5 20 1 8 2 -14 0 -9 11</sce:op>
+  <sce:op operator="CONST" output="zp" dtype="i8_t" shape="[1]">-128</sce:op>
+  <sce:op operator="MATMUL" output="y" dtype="i32_t" shape="[1, 1, 3]" A="x" B="w" A_zp="zp" B_zp="zp"/>"#,
+    ))
+    .expect("four products of bytes less a zero point are a value of i32_t");
 }
 
 // ── A constant's file (D5) ────────────────────────────────────────────────

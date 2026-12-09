@@ -1973,6 +1973,26 @@ pub enum ValidationError {
         value: String,
     },
 
+    /// docs/adr/0177, D2 and D7: an operator of a tensor graph with a
+    /// `REQUIRE` that the bounds of the values it reads, over every input of
+    /// the graph's domain, do not show to hold, so the graph may compute a
+    /// result TOSA leaves unpredictable. `condition` names the operator and the
+    /// condition as TOSA writes it; `witness` is an input on which it fails,
+    /// where a search of the extreme inputs finds one.
+    ///
+    /// Wire code: `tensor-graph/unpredictable-reachable`.
+    #[error(
+        "{element}: {condition} is not shown to hold for every input of the graph's domain{}; a \
+         tensor graph is a total function on its domain, every value of each input's data type, \
+         so no REQUIRE of its operators fails there (docs/adr/0177, D2 and D7)",
+        .witness.as_ref().map_or_else(String::new, |input| format!(", and it fails for {input}"))
+    )]
+    TensorGraphUnpredictableReachable {
+        element: String,
+        condition: String,
+        witness: Option<String>,
+    },
+
     /// docs/adr/0151, D2: the key a view's result names is not one the build
     /// infers by the rules of functional dependency (a table's key; a join's
     /// pair of keys, or the left side's alone where it joins on the right
