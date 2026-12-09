@@ -18749,7 +18749,7 @@ mod tests {
                     witness: Some("x at 2147483647 in every element".into()),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:2e4dc6ec7e98b725","code":"tensor-graph/unpredictable-reachable","stage":"validation","spec":"ADR 0177 D2","message":"<sce:op output=\"y\">: ADD: REQUIRE: apply_add_s: a + b is a value of in_t is not shown to hold for every input of the graph's domain, and it fails for x at 2147483647 in every element; a tensor graph is a total function on its domain, every value of each input's data type, so no REQUIRE of its operators fails there (docs/adr/0177, D2 and D7)"}"#,
+                r#"{"v":1,"id":"fnv1a:2e4dc6ec7e98b725","code":"tensor-graph/unpredictable-reachable","stage":"validation","spec":"ADR 0177 D2","message":"<sce:op output=\"y\">: ADD: REQUIRE: apply_add_s: a + b is a value of in_t is not shown to hold for every input of the graph's domain, and it fails for x at 2147483647 in every element; a tensor graph is a total function on its domain, the values each input's <sce:requires> admits and every value of its data type where it writes none, so no REQUIRE of its operators fails there (docs/adr/0177, D2 and D7)"}"#,
             ),
             (
                 // A map whose key is a float (docs/adr/0108, D1): the type as

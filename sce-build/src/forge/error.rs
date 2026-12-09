@@ -1983,8 +1983,9 @@ pub enum ValidationError {
     /// Wire code: `tensor-graph/unpredictable-reachable`.
     #[error(
         "{element}: {condition} is not shown to hold for every input of the graph's domain{}; a \
-         tensor graph is a total function on its domain, every value of each input's data type, \
-         so no REQUIRE of its operators fails there (docs/adr/0177, D2 and D7)",
+         tensor graph is a total function on its domain, the values each input's <sce:requires> \
+         admits and every value of its data type where it writes none, so no REQUIRE of its \
+         operators fails there (docs/adr/0177, D2 and D7)",
         .witness.as_ref().map_or_else(String::new, |input| format!(", and it fails for {input}"))
     )]
     TensorGraphUnpredictableReachable {
