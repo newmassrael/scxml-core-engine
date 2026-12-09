@@ -162,11 +162,10 @@ SCE_OPTIONAL_DECLARE(uint64, uint64_t, SCE_OPTIONAL_SAME_VALUE)
 SCE_OPTIONAL_DECLARE(float32, float, SCE_OPTIONAL_SAME_VALUE)
 SCE_OPTIONAL_DECLARE(float64, double, SCE_OPTIONAL_SAME_VALUE)
 
-/* The absent value, and a present one holding `v`, of the optional type `T`, where
- * the place a statement writes it to names the type and no constructor can: `T` is
- * `__typeof__(place)`. The constructors above are the spelling wherever the element
- * is named; these are the one for a place, as `place = SCE_OPTIONAL_PRESENT_OF(
- * __typeof__(place), v)`. */
+/* The absent value, and a present one holding `v`, of the optional type `T`, which
+ * the statement names as the type it declares the place in: `place =
+ * SCE_OPTIONAL_PRESENT_OF(sce_optional_record_item_t, v)`. The constructors above are
+ * the spelling wherever the element is named. */
 #define SCE_OPTIONAL_ABSENT_OF(T) ((T){.present = false})
 #define SCE_OPTIONAL_PRESENT_OF(T, v) ((T){.present = true, .value = (v)})
 
