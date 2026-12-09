@@ -5342,7 +5342,7 @@
           "type": "object"
         },
         {
-          "description": "What one machine promises. See [`PropertiesModel`].",
+          "description": "What one machine, or a deployment of machines, promises. See [`PropertiesModel`].",
           "properties": {
             "arrives_settled": {
               "description": "`<sce:arrival when=\"settled\"/>` in `<sce:assume>`: the host gives the machine its next event from outside only when it is settled, running with its macrostep ended and its external queue empty. A form of its own, written only as an assumption, since no observation shows it.",
@@ -5437,7 +5437,7 @@
           "type": "object"
         },
         {
-          "description": "The finite values a search of one machine is made over. See [`ExplorationModel`].",
+          "description": "The finite values a search of one machine, or of a deployment of machines, is made over. See [`ExplorationModel`].",
           "properties": {
             "composed": {
               "description": "`<sce:composed/>` in an exploration of a deployment (docs/adr/0214, D9): no product is searched, each member is judged alone within its own exploration, and the contracts and the discharges its properties name compose the verdicts.",
