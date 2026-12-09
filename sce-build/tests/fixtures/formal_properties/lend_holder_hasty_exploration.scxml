@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D13: the holder of lend_deploy.yaml built with `hasty`,
+     searched as lend_holder_exploration.scxml searches it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="lend_holder_hasty_exploration">
+  <sce:machine src="lend_holder.scxml" features="hasty"/>
+  <sce:outside most="3">
+    <sce:event name="holder.grant"/>
+    <sce:event name="holder.done"/>
+  </sce:outside>
+</scxml>

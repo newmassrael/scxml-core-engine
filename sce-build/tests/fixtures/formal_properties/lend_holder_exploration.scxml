@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D3, D7 and D13: the holder of lend_deploy.yaml built with
+     no feature on, searched with at most three events arriving: the thing
+     lent at any moment, and the holder told it is done with it. Judged
+     alone, the thing lent is an event from outside like any other; in a
+     product with the keeper it comes off the keeper's wire. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="lend_holder_exploration">
+  <sce:machine src="lend_holder.scxml" features=""/>
+  <sce:outside most="3">
+    <sce:event name="holder.grant"/>
+    <sce:event name="holder.done"/>
+  </sce:outside>
+</scxml>

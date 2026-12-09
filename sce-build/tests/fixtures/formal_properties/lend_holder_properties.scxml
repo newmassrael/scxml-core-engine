@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D12 and D13: the holder's contract. It assumes nothing of
+     its environment, and guarantees that while it holds the thing it has
+     handed it back fewer times than it was lent it (HOLDER-1), read of the
+     counts of what crossed its interface. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="lend_holder_properties">
+  <sce:machine src="lend_holder.scxml"/>
+  <sce:guarantee>
+    <sce:always req="HOLDER-1"
+                cond="!holds || sentCount('#keeper', 'keeper.back') &lt; cameCount('holder.grant')"/>
+  </sce:guarantee>
+</scxml>

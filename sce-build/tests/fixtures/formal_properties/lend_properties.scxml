@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D8 and D13: what the deployment lend_deploy.yaml promises
+     of its two machines together. The keeper is never free while the holder
+     holds the thing (LEND-1). Neither machine states it of itself: the keeper
+     does not see what the holder holds, nor the holder the keeper's state.
+
+     By composition it follows from what each guarantees of the counts of
+     what crossed its interface, which the document names as each machine's
+     contract: the keeper, while free, has lent no more often than the thing
+     came back (KEEPER-1), and the holder, while it holds, has handed it back
+     fewer times than it was lent it (HOLDER-1). No wire forges or repeats,
+     so what came back is at most what was handed back and what was lent at
+     most what was sent: the two cannot hold at once. An exploration that
+     writes a composition judges by that argument; one that names a wire's
+     most judges the same guarantee over the product, and reads no
+     contract. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="lend_properties">
+  <sce:deployment src="lend_deploy.yaml"/>
+  <sce:contract machine="keeper" properties="lend_keeper_properties.scxml"/>
+  <sce:contract machine="holder" properties="lend_holder_properties.scxml"/>
+  <sce:guarantee>
+    <sce:always req="LEND-1" cond="!(keeper.In('free') &amp;&amp; holder.holds)"/>
+  </sce:guarantee>
+</scxml>
