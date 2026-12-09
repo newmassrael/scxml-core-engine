@@ -2150,6 +2150,38 @@
       ]
     },
     {
+      "module": "AlarmClockTimed",
+      "decision": "docs/adr/0172",
+      "parts": {
+        "ClockOpensTurns": "TRUE"
+      },
+      "promise": "TimedRefines",
+      "refines": "AppendixD",
+      "no_progress": "the clock ends at the last moment the exploration names, and a ring set at that moment waits there for ever, excused the coming due each send is owed (LeftAtClockEnd): nothing is owed to happen",
+      "runs": [
+        {
+          "config": "AlarmClockTimed.cfg",
+          "expect": "holds",
+          "states": 8
+        },
+        {
+          "config": "AlarmClockTimed_without_clock_opens_turns.cfg",
+          "expect": "violates",
+          "invariant": "NeverFails",
+          "without": "ClockOpensTurns",
+          "promise": "kept",
+          "why": "the untimed module chooses the instant of each turn among the moments the exploration names, not below the last, so a turn opened off the clock is still a step of Appendix D's and every send still comes due"
+        },
+        {
+          "config": "AlarmClockTimed_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "TimedRefines",
+          "against": "the fairness of TimedLiveSpec",
+          "promise": "broken"
+        }
+      ]
+    },
+    {
       "module": "CheckpointService",
       "decision": "docs/adr/0115",
       "abstract": true,

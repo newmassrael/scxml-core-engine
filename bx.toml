@@ -3011,8 +3011,10 @@ outputs = [
 # model of one of them (docs/adr/0119, D2), the model of the document whose runs are judged as
 # seen from outside (docs/adr/0190, D9), the models of the three charts whose steps enter no
 # active state (docs/adr/0191, D5), and the models of the `sce-static` fixtures whose lanes' runs
-# are judged with their data (docs/adr/0156, D17), and the contract module of the seam `link_tx`
-# and the configuration of its run (docs/adr/0170, D4), read from stdlib/**: its outputs name the
+# are judged with their data (docs/adr/0156, D17), the model and the timed module of the document
+# that reads the turn's instant, each written with its exploration (docs/adr/0172, D6), and the
+# contract module of the seam `link_tx` and the configuration of its run (docs/adr/0170, D4),
+# read from stdlib/**: its outputs name the
 # files, and its inputs the generator's block, whose sce-build/** holds the chart and its seam
 # (sce-build/tests/fixtures/formal_seam_call) and the fixtures
 # (sce-build/tests/fixtures/static_datamodel), the documents' directories of resources/ and
@@ -3127,6 +3129,10 @@ outputs = [
     "docs/formal/Door.tla",
     "docs/formal/DoorFlat.tla",
     "docs/formal/DoorAssumptions.tla",
+    "docs/formal/AlarmClock.tla",
+    "docs/formal/AlarmClockFlat.tla",
+    "docs/formal/AlarmClockTimed.tla",
+    "docs/formal/AlarmClockAssumptions.tla",
     "docs/formal/StaticOverflow.tla",
     "docs/formal/StaticOverflowFlat.tla",
     "docs/formal/StaticOverflowAssumptions.tla",

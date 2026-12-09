@@ -453,6 +453,17 @@ FORMAL_SEAM_MODELS=(
     "Door sce-build/tests/fixtures/formal_seam_call/door.scxml 1 1"
 )
 
+# The models of the documents of docs/formal/documents that read the turn's
+# instant (docs/adr/0172, D3 and D6), written as a W3C document's are, with
+# the corpus's verdict and the timed module, each with the exploration that
+# names the moments the document's turns open at (`--exploration`, the field
+# after the slots): the module, the flat module and the assumptions module
+# the timed module extends are of the same moments. AlarmClock sends one
+# delayed event and raises none, so one slot holds each queue.
+FORMAL_INSTANT_MODELS=(
+    "AlarmClock docs/formal/documents/alarm_clock.scxml 1 1 docs/formal/documents/alarm_clock_exploration.scxml"
+)
+
 # The models of the documents of docs/formal/documents, written as a W3C
 # document's are but with no verdict of the corpus, and with the events each
 # takes from outside in its table of names (`--outside`, the fields after the
@@ -558,6 +569,16 @@ step_formal_models() {
         read -r module document queue_slots delayed_slots <<<"$entry"
         write_formal_model "$module" "$document" "$queue_slots" "$delayed_slots" \
             --w3c-verdict || return 1
+    done
+
+    stage "Models of the documents that read the turn's instant"
+    local exploration
+    for entry in "${FORMAL_INSTANT_MODELS[@]}"; do
+        read -r module document queue_slots delayed_slots exploration <<<"$entry"
+        write_formal_model "$module" "$document" "$queue_slots" "$delayed_slots" \
+            --w3c-verdict --exploration "$exploration" || return 1
+        write_formal_module Timed "$module" "$document" "$queue_slots" "$delayed_slots" \
+            --w3c-verdict --exploration "$exploration" || return 1
     done
 
     stage "Models of the documents whose runs take events from outside"
