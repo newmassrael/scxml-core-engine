@@ -1426,6 +1426,10 @@ pub enum DiagnosticCode {
     AlgorithmParamUnbounded,
     #[serde(rename = "algorithm/while-unbounded")]
     AlgorithmWhileUnbounded,
+    // ── Every call and every macrostep is within its budget (docs/adr/0169,
+    //    D2 item 5): its cost term at the build's limits passes it. ────────
+    #[serde(rename = "obligation/cost-over-budget")]
+    ObligationCostOverBudget,
     // ── A codec's statement of its encode's totality (SCE_FORGE.md §4.6,
     //    docs/adr/0065): the statement disagrees with the refusals the
     //    build finds. ───────────────────────────────────────────────────
@@ -5038,6 +5042,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // A bounded parameter and a bounded loop (docs/adr/0169, D2)
         AlgorithmParamUnbounded,
         AlgorithmWhileUnbounded,
+        // A call and a macrostep within its budget (docs/adr/0169, D2 item 5)
+        ObligationCostOverBudget,
         // A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065)
         CodecUndeclaredEncodeRefusal,
         CodecEncodeMayFailWithoutRefusal,
@@ -6301,6 +6307,8 @@ impl DiagnosticCode {
 
             // ── A bounded parameter and a bounded loop (docs/adr/0169, D2) ──
             AlgorithmParamUnbounded | AlgorithmWhileUnbounded => Some("ADR 0169 D2"),
+            // ── A call and a macrostep within its budget (docs/adr/0169, D2) ──
+            ObligationCostOverBudget => Some("ADR 0169 D2"),
 
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ──
             CodecCapacityInvalid => Some("ADR 0077 §7"),
@@ -7214,6 +7222,7 @@ impl DiagnosticCode {
             | AlgorithmStatementAfterElse
             | AlgorithmParamUnbounded
             | AlgorithmWhileUnbounded
+            | ObligationCostOverBudget
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -7939,6 +7948,7 @@ impl DiagnosticCode {
             AlgorithmStatementAfterElse => "algorithm/statement-after-else",
             AlgorithmParamUnbounded => "algorithm/param-unbounded",
             AlgorithmWhileUnbounded => "algorithm/while-unbounded",
+            ObligationCostOverBudget => "obligation/cost-over-budget",
             CodecUndeclaredEncodeRefusal => "codec/undeclared-encode-refusal",
             CodecEncodeMayFailWithoutRefusal => "codec/encode-may-fail-without-refusal",
             CodecCapacityInvalid => "codec/capacity-invalid",
@@ -12131,6 +12141,31 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 attr: "max-iter".to_string(),
             }),
             key_fragments: vec![algorithm.clone(), cond.clone()],
+        },
+        ValidationError::ObligationCostOverBudget {
+            subject,
+            what,
+            value,
+            by_deployment,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ObligationCostOverBudget,
+            // The document alone decides a budget it declares or its kind's
+            // default; a deployment's reaction budget is read where the
+            // deployment is (docs/adr/0169, the review's settlement of Open
+            // question 3).
+            stage: if *by_deployment {
+                Stage::Generate
+            } else {
+                Stage::Validation
+            },
+            expected: None,
+            // The term's value at the build's limits.
+            actual: Some(value.clone()),
+            // Two repairs are right — less work, or a declared budget — and
+            // the record names neither.
+            fix: None,
+            key_fragments: vec![subject.clone(), what.clone()],
         },
         ValidationError::CodecVariantArmUnreachable {
             codec,
@@ -22409,6 +22444,24 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:f7e43127e9c53c39","code":"algorithm/while-unbounded","stage":"validation","spec":"ADR 0169 D2","message":"algorithm 'register_values': <sce:while cond=\"more\"> states no max-iter — every loop of an algorithm states the most passes it makes (docs/adr/0169, D2): add max-iter, a number, a named limit (`name=N`) or, in a generic, an expression of its bound parameters","actual":"more","fix":{"kind":"add_attribute","element":"sce:while","attr":"max-iter"}}"#,
             ),
+            // ── A call within its budget (docs/adr/0169, D2 item 5) ─
+            (
+                "forge/obligation-cost-over-budget",
+                ValidationError::ObligationCostOverBudget {
+                    subject: "algorithm 'pairs'".into(),
+                    what: "a call".into(),
+                    term: "7*|known|^2 + 3*|known| + 6".into(),
+                    at: ", `|known|` = 4096 at this build's limits".into(),
+                    value: "117452806".into(),
+                    budget: "the default budget of an algorithm call, 2^24 = 16777216".into(),
+                    remedy: "make the work it does smaller, or declare the budget it needs in its \
+                             signature, <sce:budget ticks=\"N\"/>"
+                        .into(),
+                    by_deployment: false,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f5c9985a261347de","code":"obligation/cost-over-budget","stage":"validation","spec":"ADR 0169 D2","message":"algorithm 'pairs': the cost of a call is at most `7*|known|^2 + 3*|known| + 6` ticks, `|known|` = 4096 at this build's limits, 117452806 in all, past the default budget of an algorithm call, 2^24 = 16777216 — make the work it does smaller, or declare the budget it needs in its signature, <sce:budget ticks=\"N\"/> (docs/adr/0169, D2)","actual":"117452806"}"#,
+            ),
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ─
             (
                 "forge/codec-undeclared-encode-refusal",
@@ -26843,6 +26896,7 @@ mod tests {
             | AlgorithmStatementAfterElse
             | AlgorithmParamUnbounded
             | AlgorithmWhileUnbounded
+            | ObligationCostOverBudget
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -28220,6 +28274,7 @@ mod tests {
                 | AlgorithmStatementAfterElse
                 | AlgorithmParamUnbounded
                 | AlgorithmWhileUnbounded
+                | ObligationCostOverBudget
                 | CodecUndeclaredEncodeRefusal
                 | CodecEncodeMayFailWithoutRefusal
                 | CodecCapacityInvalid
@@ -28752,9 +28807,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            722,
+            723,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 722 distinct variants to match the DiagnosticCode \
+             expected 723 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -29494,6 +29549,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | AlgorithmStatementAfterElse
             | AlgorithmParamUnbounded
             | AlgorithmWhileUnbounded
+            | ObligationCostOverBudget
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
