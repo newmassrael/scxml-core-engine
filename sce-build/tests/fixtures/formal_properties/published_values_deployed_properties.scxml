@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D8; docs/adr/0156, D17: a property of the deployment of
+     two lockers reads the text each publishes in the form its model holds a
+     text: it compares one with a string, and the two with each other. A
+     locker holds 'ann' exactly where it is held, so two that are both free
+     hold the same text. It reads the take a locker is held since, which is
+     absent exactly where the locker is free, and a field of its slot. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="published_values_deployed_properties">
+  <sce:deployment src="published_values_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="LOCKERS-1" cond="!left.In('held') || left.holder === 'ann'"/>
+    <sce:always req="LOCKERS-2"
+                cond="left.In('held') || right.In('held') || left.holder === right.holder"/>
+    <sce:always req="LOCKERS-3" cond="!left.In('held') || left.since !== null"/>
+    <sce:always req="LOCKERS-4" cond="right.slot.number &lt;= 2"/>
+  </sce:guarantee>
+</scxml>
