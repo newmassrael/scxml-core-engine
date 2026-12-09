@@ -21,9 +21,7 @@
 #include <gtest/gtest.h>
 #include <iostream>
 #include <memory>
-#include <optional>
 #include <random>
-#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -46,9 +44,6 @@ namespace SCE::W3C {
  */
 int testNumber(const std::string &fixtureId) {
     return std::stoi(fixtureId);
-}
-
-return std::nullopt;
 }
 
 // CMake-configured resources path (absolute path to project root)
