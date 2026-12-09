@@ -725,6 +725,67 @@ Step 6 (2026-12-05), a machine that holds a view:
     and the documents it imports, generated into the Rust tree by a generation of its own, so the flat tree of
     static datamodels gets no module whose name another fixture already prints.
 
+Step 4 (2026-12-09), the model:
+
+24. **The meaning of a plan is a module of its own.** `docs/formal/View.tla`, written by hand, states the reference
+    evaluator's operators (D11) over one domain of values, each `<<kind, payload>>` with `value.rs`'s numbers of the
+    kinds (absent 0, truth 1, integer 2, text 5, bytes 6, list 7, record 8), a text and bytes by their code points and
+    bytes, a record by its fields in declared order: `VwCmp` is D2's comparison, a join meets each left row with the
+    right rows in order and keeps a left row that meets none on a left join with its right aliases absent, a group
+    takes its keys in D2's order, an order is a stable sort, and a cut keeps `total`. Equality is TLA+'s, which is
+    D2's over these kinds: a floating value is refused where the data is declared (`Construct::Real`). The judge
+    carries the module and stages it beside every run, as it does the semantics, outside the semantics' digest: a
+    module that reads it extends it by name, so no generated module changes when it does.
+25. **Two parts of D6 are constants of it, TRUE in the rule.** `FilterFirst` FALSE moves the filter of the first
+    join's right side after the join, as the mutation casefile's first case does, and `JoinOnViewers` FALSE makes
+    every join meet the rows of every viewer, as its second case does. `Viewers`, the viewers kept, is a constant of
+    it too: a join across viewers reads them.
+26. **A plan is translated for one viewer.** Each operator of the plan of a view a machine holds in `id` is an
+    operator of the machine's module over the data `d` and a viewer `v` (`View_<id>_<n>(d, v)`), the rows of
+    `v`'s partition, and `View_<id>(d, v)` is its value. Each table is read from the variable bound to it, in the
+    form of D11's input: an enum by its declared number, an optional value absent or its value, a record by its
+    fields, a row of a map a record of `key` and `row`, of a set one of `key`; a view the plan reads (D3) is
+    translated under its alias. The relations a filter reads are the perfect model of their rules, each stratum the
+    least fixed point of its rules over the strata before it, a recursive operator of its own; a viewer is the
+    principal of the view's type with the identity `v`.
+27. **What has no translation is refused by name.** A table that declares `at`, whose rows are read against the
+    position the relations were followed to, which no machine holds before step 6's follower; a view read by pages
+    or with parameters (docs/adr/0194); and a shift, a ring operation, a floating conversion and a bitwise operation
+    of an expression.
+28. **A view with a viewer is no field of the data.** Its value is one per viewer (D9), so the model holds none; an
+    expression that reads its variable is refused by name. A view without a viewer stays refused
+    (`Construct::View`): its value is a field every expression reads, which the model would compute again after
+    every statement of every form that writes a bound table, the replay of step 6's scenarios.
+29. **The self-composed model is `<Module>SelfComposed`**, written by `sce-codegen model --self-composed`. It extends
+    the machine's module, the first copy, declares a second copy of each variable of the flat module (`active2`
+    to `services2`), instantiates the module over them (`Two`), and adds `viewer`, chosen from `Viewers` at the
+    start, and `sent1` and `sent2`, the sends out of the session each copy told since the last arrival (a set, as
+    the properties module gathers them). Its steps: a step of either copy (`Start`, `Macrostep`, `External`,
+    `Stop`), the other copy's variables unchanged; one event from outside that comes to both copies at once, when
+    both are settled; and a change of either copy's data alone, when both are settled, that moves none of what a
+    statement holds fixed. A statement's invariant is checked where both copies are quiet (settled, or ended):
+    `ViewNoninterference_<id>`, the viewer's two values equal; `MachineNoninterference`, the published variables
+    (`sce:direction="out"` and those bound to a public table), the sends since the last arrival, and whether the
+    session ended, equal. A machine with a delayed send, a call of a seam, or a value chosen as a turn opens or
+    supplied by its deployment is refused: each copy would choose its own, and the two would differ by what no
+    filtered table holds.
+30. **A change outside the viewer's relations is a removal.** For `<sce:noninterference view>` it is the removal of
+    a row of a filtered table the viewer may not read, or of a relation tuple whose removal leaves `Vis` as it
+    was; for `<sce:noninterference/>`, the removal of any row of a filtered table. Two copies that take the same
+    events and differ by the rows one removed reach every pair of contents the explored events can write that
+    differ outside the viewer's relations, and a removal chooses no value the exploration does not name.
+31. **The properties judge judges each statement on that model.** A statement whose `view` names no view with a
+    viewer the machine holds is refused. Its run is TLC's over a module that extends the self-composed one with the
+    properties' environment, the events from outside and their count, and `Viewers`: every integer the exploration
+    names in an event's data and one it names nowhere, since an identity enters the machine only through the data
+    its events carry and identities no event names are alike to every relation. The verdict holds within the
+    exploration's bounds; T1 is what says D7's statement of every size. A violation is reported with TLC's account
+    of the pair of runs and no scenario: no lane replays two runs as one.
+32. **The examples are in `docs/formal/documents/`.** `view_desk.scxml` holds `view_desk_tasks.scxml`, a left join
+    of public tasks and filtered projects as `task_projects` is; `docs/formal/models.json` enters its model and its
+    self-composed model with a run that holds and a run without each part, which TLC must find. `view_leak.scxml`
+    is the same desk that sends the count of its projects, whose `MachineNoninterference` TLC must find broken.
+
 ## Not in scope
 
 A query a client writes at run time (the plan is the build's, and an ad hoc query is an interpreter, which §10's second
