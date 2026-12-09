@@ -20,12 +20,16 @@
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::cost_term::{document_cost, AlgorithmCost, ImportCost, DEFAULT_CALL_BUDGET};
+use sce_build::forge::budget::DeclaredBudget;
+use sce_build::forge::cost_term::{
+    check, document_cost, AlgorithmCost, ImportCost, DEFAULT_CALL_BUDGET,
+};
 use sce_build::forge::diagnostic::{DiagnosticCode, Stage, ToDiagnostics};
-use sce_build::forge::model::ParsedForge;
+use sce_build::forge::model::{ForgeDocument, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::static_js::lower_algorithm_document;
 use sce_build::generator::Language;
+use sce_build::limits::Limits;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
 const LABEL: DocumentLabel<'static> = DocumentLabel {
@@ -368,11 +372,88 @@ fn the_stable_cut_is_within_the_default_budget_of_a_call() {
     );
 }
 
+/// The walk of `a_walk_costs_its_length_times_one_round` over a byte string
+/// whose bound is the named limit `frame_max`, 64 where no build moves it.
+fn framed_walk(budget: &str) -> String {
+    algorithm(
+        &format!(
+            r#"    <sce:param name="data" type="bytes[frame_max=64]"/>
+    <sce:budget ticks="{budget}"/>"#
+        ),
+        r#"    <sce:foreach item="b" in="data">
+      <sce:assign target="s" expr="s ^ b"/>
+    </sce:foreach>"#,
+    )
+}
+
+/// The budget `text` declares, and the cost judge's verdict on it, read under
+/// `limits`.
+fn judged_under(
+    text: &str,
+    limits: &Limits,
+) -> (
+    DeclaredBudget,
+    Result<(), sce_build::forge::error::ForgeError>,
+) {
+    let _scope = sce_build::limits::scope(limits);
+    let parsed = parse(text);
+    let ForgeDocument::Algorithm(m) = &parsed.document else {
+        panic!("an algorithm: {text}");
+    };
+    let budget = m
+        .signature
+        .budget
+        .clone()
+        .expect("the signature declares a budget");
+    (budget, check(m, &[]))
+}
+
+/// A budget written as a term of named limits is read at the build's limits, as
+/// the bounds that name the limits are: the walk of a frame of `frame_max`
+/// bytes, `5*|data| + 6`, is within `5 * frame_max=64 + 6` at 64 and at the 128
+/// a build moves the limit to, where the same budget written as its number at
+/// 64 refuses it.
+#[test]
+fn a_budget_written_as_a_term_of_a_named_limit_moves_with_the_limit() {
+    let term = "5 * frame_max=64 + 6";
+    let moved = Limits::parse(["frame_max=128"]).expect("a limit");
+    for (limits, ticks) in [(Limits::none(), 5 * 64 + 6), (moved.clone(), 5 * 128 + 6)] {
+        let (budget, verdict) = judged_under(&framed_walk(term), &limits);
+        assert_eq!(budget.ticks, ticks);
+        assert_eq!(budget.term.as_deref(), Some(term));
+        if let Err(refused) = verdict {
+            panic!("the walk is within {term} at {ticks}: {refused}");
+        }
+    }
+
+    let (budget, verdict) = judged_under(&framed_walk(&(5 * 64 + 6).to_string()), &moved);
+    assert_eq!(budget, DeclaredBudget::of(5 * 64 + 6));
+    let refused = verdict.expect_err("a number of ticks does not move with the limit");
+    let record = refused.to_diagnostics().remove(0);
+    assert!(
+        matches!(record.code, DiagnosticCode::ObligationCostOverBudget),
+        "{:?}: {refused}",
+        record.code
+    );
+    assert_eq!(
+        record.actual.as_deref(),
+        Some((5 * 128 + 6).to_string().as_str())
+    );
+}
+
 /// A budget is a positive number of ticks: one that is not is refused where the
 /// signature is read, never read as the default.
 #[test]
 fn a_budget_that_states_no_positive_number_is_refused() {
-    for ticks in ["0", "-1", "many", "18446744073709551616"] {
+    for ticks in [
+        "0",
+        "-1",
+        "many",
+        "18446744073709551616",
+        "8 * 64",
+        "frame_max=64 + frame_max=32",
+        "8 * frame_max",
+    ] {
         let text = algorithm(&format!(r#"    <sce:budget ticks="{ticks}"/>"#), "");
         let refused = match parse_forge_with_imports(&text, LABEL) {
             Ok(_) => panic!("ticks=\"{ticks}\" is read"),

@@ -15575,7 +15575,7 @@ pub(crate) fn parse_algorithm_signature(
     let mut may_fail = false;
     let mut seen_return = false;
     let mut ensures = Vec::new();
-    let mut budget: Option<u64> = None;
+    let mut budget: Option<crate::forge::budget::DeclaredBudget> = None;
 
     let signature: &'static [&'static str] = &["param", "return", "ensure", "budget"];
     for child in sce_children_among(node, signature) {
@@ -15835,13 +15835,13 @@ pub(crate) fn parse_algorithm_signature(
 
 /// `<sce:budget ticks="N"/>`: the most ticks a call of an algorithm, or a
 /// macrostep of a statechart, may cost (docs/adr/0169, D2 item 5), a positive
-/// number held to 64 bits. A budget is the claim a reviewer reads, so a
-/// spelling the number does not take is refused rather than read as the
-/// default.
+/// number held to 64 bits or a term of named limits read at the build's limits
+/// ([`crate::forge::budget`]). A budget is the claim a reviewer reads, so a
+/// spelling neither takes is refused rather than read as the default.
 pub(crate) fn read_budget_ticks(
     node: &roxmltree::Node,
     doc_name: &str,
-) -> Result<u64, Located<ForgeError>> {
+) -> Result<crate::forge::budget::DeclaredBudget, Located<ForgeError>> {
     let Some(raw) = node.attribute("ticks") else {
         return Err(located(
             node,
@@ -15852,25 +15852,18 @@ pub(crate) fn read_budget_ticks(
             },
         ));
     };
-    let digits = raw.trim();
-    digits
-        .bytes()
-        .all(|b| b.is_ascii_digit())
-        .then(|| digits.parse::<u64>().ok())
-        .flatten()
-        .filter(|&ticks| ticks > 0)
-        .ok_or_else(|| {
-            located(
-                node,
-                doc_name,
-                ValidationError::AttributeRuleViolated {
-                    element: "<sce:budget>".into(),
-                    attr: "ticks".into(),
-                    value: raw.into(),
-                    rule: "a positive integer that fits in 64 bits".into(),
-                },
-            )
-        })
+    crate::forge::budget::DeclaredBudget::read(raw).ok_or_else(|| {
+        located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:budget>".into(),
+                attr: "ticks".into(),
+                value: raw.into(),
+                rule: crate::forge::budget::DeclaredBudget::RULE.into(),
+            },
+        )
+    })
 }
 
 fn parse_algorithm_const(

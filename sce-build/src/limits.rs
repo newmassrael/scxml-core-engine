@@ -96,7 +96,9 @@ impl std::fmt::Display for LimitError {
 
 impl std::error::Error for LimitError {}
 
-fn is_name(text: &str) -> bool {
+/// Whether `text` is a limit's name: a lower-case letter, then lower-case
+/// letters, digits and underscores.
+pub(crate) fn is_name(text: &str) -> bool {
     let mut chars = text.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')

@@ -408,3 +408,106 @@ fn a_local_reads_back_with_exactly_the_initializer_its_type_allows() {
         .expect_err("a scalar local written without an initializer must be refused");
     assert!(refusal.why.contains("= <expr>"), "{refusal:?}");
 }
+
+/// A budget written as a term of named limits reads back as that term, its
+/// value with it, from the line the page writes for it (docs/adr/0169, D2 item
+/// 5), and a page whose budget states no positive number nor a term of named
+/// limits is refused rather than read as the default.
+#[test]
+fn a_budget_written_as_a_term_reads_back_as_the_term() {
+    use sce_build::forge::model::ForgeDocument;
+
+    let text = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="framed" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes[frame_max=64]"/>
+    <sce:return type="uint8"/>
+    <sce:budget ticks="5 * frame_max=64 + 6"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint8" init="0"/>
+    <sce:foreach item="b" in="data">
+      <sce:assign target="s" expr="s ^ b"/>
+    </sce:foreach>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>
+"#;
+    let document = sce_build::forge::parser::parse_forge_with_imports(
+        text,
+        DocumentLabel::symmetric("framed"),
+    )
+    .unwrap_or_else(|e| panic!("the document is read: {e:?}"))
+    .expect("a forge document")
+    .document;
+    let ForgeDocument::Algorithm(m) = &document else {
+        panic!("an algorithm");
+    };
+    let budget = m.signature.budget.as_ref().expect("a budget");
+    assert_eq!(budget.ticks, 5 * 64 + 6);
+
+    let rendered =
+        sce_build::forge::pseudo::render(&document).expect("the renderer covers an algorithm");
+    assert!(
+        rendered
+            .lines()
+            .any(|line| line.trim() == "budget 5 * frame_max=64 + 6"),
+        "the budget is written as its term:\n{rendered}"
+    );
+    let read_back = unpseudo::parse(&rendered).unwrap_or_else(|e| {
+        panic!("the reader refused a rendering of its own renderer:\n{rendered}\n{e:?}")
+    });
+    assert_eq!(
+        unpseudo::ir_for_comparison(&document).expect("a model serialises"),
+        unpseudo::ir_for_comparison(&read_back).expect("a model serialises"),
+        "the budget was lost between the renderer and the reader:\n{rendered}"
+    );
+
+    let no_budget = rendered.replace("budget 5 * frame_max=64 + 6", "budget 5 * frame_max");
+    assert_ne!(no_budget, rendered, "the budget line must be rewritten");
+    let refusal = unpseudo::parse(&no_budget).expect_err("a budget that is none is refused");
+    assert!(refusal.why.contains("budget"), "{refusal:?}");
+}
+
+/// A machine's budget written as a term of named limits is written in its head
+/// as that term and reads back as it, and a head whose budget is none is
+/// refused, as an algorithm's is.
+#[test]
+fn a_machines_budget_written_as_a_term_reads_back_as_the_term() {
+    let text = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="null" name="relay">
+  <sce:budget ticks="8 * (room=4 + 2)"/>
+  <state id="a">
+    <transition event="go" target="b"/>
+  </state>
+  <state id="b"/>
+</scxml>
+"#;
+    let model = sce_build::parser::SCXMLParser::new()
+        .parse_string(text, "relay")
+        .unwrap_or_else(|e| panic!("relay is read: {e:?}"));
+    let budget = model.budget.clone().expect("a budget");
+    assert_eq!(budget.ticks, 8 * (4 + 2));
+    assert_eq!(budget.term.as_deref(), Some("8 * (room=4 + 2)"));
+    let document = sce_build::forge::model::ForgeDocument::Statechart(Box::new(model));
+
+    let rendered =
+        sce_build::forge::pseudo::render(&document).expect("the renderer covers a statechart");
+    assert!(
+        rendered.contains("budget: 8 * (room=4 + 2)"),
+        "the budget is written as its term:\n{rendered}"
+    );
+    let read_back = unpseudo::parse(&rendered).unwrap_or_else(|e| {
+        panic!("the reader refused a rendering of its own renderer:\n{rendered}\n{e:?}")
+    });
+    let again =
+        sce_build::forge::pseudo::render(&read_back).expect("the renderer covers a statechart");
+    assert_eq!(again, rendered);
+
+    let no_budget = rendered.replace("budget: 8 * (room=4 + 2)", "budget: 8 * room");
+    assert_ne!(no_budget, rendered, "the budget clause must be rewritten");
+    let refusal = unpseudo::parse(&no_budget).expect_err("a budget that is none is refused");
+    assert!(refusal.why.contains("budget"), "{refusal:?}");
+}

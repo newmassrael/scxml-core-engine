@@ -5687,11 +5687,11 @@ pub struct SCXMLModel {
     pub scheduler_capacity: Option<u32>,
 
     /// `<sce:budget ticks="N"/>`, a child of `<scxml>`: the most ticks one
-    /// macrostep of the machine may cost (docs/adr/0169, D2 item 5), in place
-    /// of the default of a macrostep, 2^26. `None` where the document
-    /// declares none.
+    /// macrostep of the machine may cost (docs/adr/0169, D2 item 5), a number
+    /// or a term of named limits, in place of the default of a macrostep, 2^26.
+    /// `None` where the document declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget: Option<u64>,
+    pub budget: Option<crate::forge::budget::DeclaredBudget>,
 
     /// The budget of a reaction the deployment this model is generated for
     /// declares (`reaction_budget_ticks`), which a macrostep of the machine

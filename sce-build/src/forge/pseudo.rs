@@ -1202,11 +1202,8 @@ fn render_algorithm(m: &AlgorithmModel) -> Vec<Node> {
         }
         // The most ticks a call may cost (docs/adr/0169, D2 item 5), after
         // what it promises, as the signature declares it.
-        if let Some(ticks) = m.signature.budget {
-            out.line_of(vec![
-                Part::Word(Word::Budget),
-                Part::Text(ticks.to_string()),
-            ]);
+        if let Some(budget) = &m.signature.budget {
+            out.line_of(vec![Part::Word(Word::Budget), Part::Text(budget.written())]);
         }
         for c in &m.consts {
             render_const(c, out);
@@ -3674,8 +3671,8 @@ fn render_statechart(
     if let Some(cap) = m.scheduler_capacity {
         clauses.push((Word::ClauseScheduler, cap.to_string()));
     }
-    if let Some(ticks) = m.budget {
-        clauses.push((Word::ClauseBudget, ticks.to_string()));
+    if let Some(budget) = &m.budget {
+        clauses.push((Word::ClauseBudget, budget.written()));
     }
     // The clause list's parentheses and commas are this construct's
     // punctuation and stay text, the same call the algorithm signature
