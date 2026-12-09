@@ -3,7 +3,9 @@
 //
 // An algorithm that builds a `list<T>` and returns it (SCE_FORGE.md §4.12), written
 // for Swift: the buffer is a local `Array` of the element with its capacity
-// reserved, `<sce:append>` is `Array.append`, and the return is the array by value.
+// reserved, `<sce:append>` is `Array.append` where the body is proven within the
+// list's bound and the runtime's `Checked.append`, held to that bound, where it
+// may fail, and the return is the array by value.
 // A list of records holds the schema's struct, which is a value, so the list holds
 // its own copy of what is appended.
 
@@ -51,9 +53,10 @@ fn a_list_of_numbers_is_a_local_array_the_body_appends_to() {
     // The capacity the document declares is reserved, as the C++ buffer's is.
     assert!(code.contains("out.reserveCapacity(8)"), "{code}");
     // The element is the value of the checked sum, narrowed to the element's type
-    // by the sum itself; a sum that overflows throws before anything is appended.
+    // by the sum itself; a sum that overflows throws before anything is appended,
+    // and a ninth day throws at the list's bound, as it does on every backend.
     assert!(
-        code.contains("out.append((try Checked.add(first, i)))"),
+        code.contains("try Checked.append(&out, 8, (try Checked.add(first, i)))"),
         "{code}"
     );
 }
@@ -80,19 +83,25 @@ fn a_list_of_records_holds_the_schemas_struct() {
         "{code}"
     );
     // A record is appended by its name: the struct is a value, so the array keeps a
-    // copy, and a loop's item is appended as it is.
-    assert!(code.contains("out.append(fresh)"), "{code}");
-    assert!(code.contains("out.append(e)"), "{code}");
+    // copy, and a loop's item is appended as it is, each held to the list's bound.
+    assert!(
+        code.contains("try Checked.append(&out, 8, fresh)"),
+        "{code}"
+    );
+    assert!(code.contains("try Checked.append(&out, 8, e)"), "{code}");
 }
 
 #[test]
 fn an_algorithm_that_does_not_declare_may_fail_returns_its_list_without_throwing() {
     // A list return is a plain return of the array: no thrown failure, no local
-    // that a check stands between.
+    // that a check stands between. `pending` states its bound, the output's, so
+    // every append is proven within it and is the array's own.
     let code = swift_of("stdlib/mesh/ordering_prune.scxml");
     assert!(code.contains("-> [OrderingSlotPayload]"), "{code}");
     assert!(!code.contains("throws"), "{code}");
     assert!(!code.contains("sceFailure"), "{code}");
+    assert!(!code.contains("Checked.append"), "{code}");
+    assert!(code.contains("out.append(slot)"), "{code}");
     assert!(code.contains("return out"), "{code}");
 }
 
@@ -104,15 +113,16 @@ fn lists_of_records_are_local_arrays_each_of_its_own_bound() {
     // lists, and the cut in the list it returns (SCE_FORGE.md §4.12,
     // byte-buffer-build v2): arrays of two record types and of two number types,
     // each with the capacity its own declaration states reserved.
+    // `known` may name more members than a list holds, so the cut may fail, and
+    // each append is held to its own list's bound.
     let code = swift_of("stdlib/mesh/causal_cut.scxml");
     assert!(
         code.contains(
             "static func causalCut(_ members: UInt32, _ known: [CausalKnownPayload]) \
-             -> [CausalEntryPayload]"
+             throws(AlgorithmError) -> [CausalEntryPayload]"
         ),
         "{code}"
     );
-    assert!(!code.contains("throws"), "{code}");
     for (list, element, bound) in [
         ("holders", "EnvelopeIdPayload", 64),
         ("bitOf", "UInt64", 4096),
@@ -147,12 +157,19 @@ fn lists_of_records_are_local_arrays_each_of_its_own_bound() {
     // outside that loop; a list of numbers is read at a position.
     assert!(code.contains("for holder in holders {"), "{code}");
     assert!(code.contains("for candidate in stable {"), "{code}");
-    assert!(code.contains("holders.append(member)"), "{code}");
-    assert!(code.contains("bitOf.append(bit)"), "{code}");
-    assert!(code.contains("named.append(column)"), "{code}");
-    assert!(code.contains("stable.append(judged)"), "{code}");
-    assert!(code.contains("firstAt.append(first)"), "{code}");
-    assert!(code.contains("out.append(taken)"), "{code}");
+    for (list, bound, appended) in [
+        ("holders", 64, "member"),
+        ("bitOf", 4096, "bit"),
+        ("named", 64, "column"),
+        ("stable", 64, "judged"),
+        ("firstAt", 64, "first"),
+        ("out", 64, "taken"),
+    ] {
+        assert!(
+            code.contains(&format!("try Checked.append(&{list}, {bound}, {appended})")),
+            "{list}: {code}"
+        );
+    }
     assert!(code.contains("bitOf[Int(t)]"), "{code}");
     assert!(code.contains("firstAt[Int(k)]"), "{code}");
     assert!(code.contains("return out"), "{code}");

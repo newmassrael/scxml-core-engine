@@ -108,9 +108,10 @@ pub struct ScalarOutput {
 /// element and by length. `list_of` names the element's canonical type;
 /// `compare` applies to each element.
 ///
-/// ⚠ Cases stay within the declared capacity. Past it the backends differ
-/// by contract (Rust/C11 fail, the heap backends grow), so an overflowing
-/// case would measure that difference rather than the algorithm.
+/// A case may ask for more elements than the declared capacity: an append
+/// past it fails `capacity-exceeded` on every backend, the bound being part
+/// of the list's type, so such a case names that failure (`fails`) in place
+/// of `expected`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

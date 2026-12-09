@@ -309,12 +309,13 @@ const FOREACH_ITEM_ASSIGN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 
 /// A list of records appended something that is not a record of its
-/// schema by name — there is no record expression.
+/// schema by name — there is no record expression. `xs` states the output's
+/// bound, so the append is proven within it and the element is what is judged.
 const RECORD_LIST_APPEND_VALUE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_record_list_append_value" version="1.0">
   <sce:import kind="event-schema" src="probe_schema_hlc.scxml" as="Hlc"/>
   <sce:signature>
-    <sce:param name="xs" type="list&lt;record:Hlc&gt;[64]"/>
+    <sce:param name="xs" type="list&lt;record:Hlc&gt;[4]"/>
     <sce:return type="list&lt;record:Hlc&gt;" returns-max-size="4"/>
   </sce:signature>
   <sce:body>
@@ -894,7 +895,9 @@ const RECORD_CALL_STD_SCHEMA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 /// A record with a bounded text field, built from a literal, from another
 /// record's text of a smaller or equal bound, updated by a literal, compared
-/// both ways, appended to a list and returned — accepted on every backend.
+/// both ways, appended to a list and returned — accepted on every backend. `all`
+/// states a bound of 3, so the one record made and the three walked are proven
+/// within the output's 4.
 const RECORD_TEXT_USED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_record_text_used" version="1.0">
   <sce:import kind="event-schema" src="probe_schema_text.scxml" as="Text"/>
@@ -902,7 +905,7 @@ const RECORD_TEXT_USED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <sce:signature>
     <sce:param name="t" type="record:Text"/>
     <sce:param name="s" type="record:Short"/>
-    <sce:param name="all" type="list&lt;record:Text&gt;[64]"/>
+    <sce:param name="all" type="list&lt;record:Text&gt;[3]"/>
     <sce:return type="list&lt;record:Text&gt;" returns-max-size="4"/>
   </sce:signature>
   <sce:body>

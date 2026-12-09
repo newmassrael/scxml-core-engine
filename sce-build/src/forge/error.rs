@@ -3428,12 +3428,14 @@ pub enum ValidationError {
 
     /// SCE_FORGE.md §4.12, byte-buffer-build: an `<sce:append>` the range
     /// analysis ([`crate::forge::int_ranges`]) cannot prove keeps its buffer
-    /// within the capacity the buffer's type states, in an algorithm that
-    /// returns a byte string and does not declare
-    /// `<sce:return may-fail="true">`. Such an algorithm answers its bytes and
-    /// nothing else, so an append past the capacity has no failure to become:
-    /// every append is proven and written with no failure to hand on, or the
-    /// algorithm is refused here, before any backend renders.
+    /// within the capacity the buffer's type states, in an algorithm that does
+    /// not declare `<sce:return may-fail="true">`: any append of one that
+    /// returns a byte string, and an append to a list of any (the list's bound
+    /// being part of its type, [`crate::forge::int_ranges::list_appends_are_proven`]).
+    /// Such an algorithm states no failure, so an append past the capacity has
+    /// no failure to become: every such append is proven and written with no
+    /// failure to hand on, or the algorithm is refused here, before any backend
+    /// renders.
     ///
     /// No `fix`: two repairs are right and the record cannot choose — declare
     /// `may-fail` so the failure reaches the caller, or guard the append so

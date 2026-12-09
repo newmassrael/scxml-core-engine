@@ -12,11 +12,20 @@
 //!
 //! The document's three buffers declare three bounds (3, 7 and 5), so a
 //! backend that gave one buffer another's bound, or held a working list where
-//! that backend does not hold one, writes a text this test does not find.
+//! that backend does not hold one, writes a text this test does not find. A
+//! list's bound is part
+//! of its type, so every append is held to it on every backend: the document
+//! declares `may-fail`, and the backends whose lists grow check each append
+//! against the list's own bound and fail `capacity-exceeded` where the
+//! bounded ones do. In a body that declares no `may-fail` every append to a
+//! list is proven within its bound, or the algorithm is refused on every
+//! backend: a working list as long as the list the body walks is proven, and
+//! one element shorter is refused.
 
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::codegen_matrix::emitting_in_part;
+use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::model::ForgeKind;
 use sce_build::generator::Language;
 use sce_build::{compile_forge_file, ForgeCompileOptions};
@@ -35,13 +44,15 @@ const SCHEMA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// of their `hi` as first seen, at most five: a working list of records
 /// (`seen`, bound 3), a working list of numbers (`his`, bound 7) and the
 /// output (`out`, bound 5), each walked by a loop that does not append to it.
+/// `ids` holds up to 64 entries, more than `seen` or `out` can, so an append
+/// may pass its list's bound: the document declares `may-fail`.
 const DISTINCT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_distinct" version="1.0">
   <sce:import kind="event-schema" src="probe_id.scxml" as="Id"/>
   <sce:signature>
     <sce:param name="ids" type="list&lt;record:Id&gt;[64]"/>
-    <sce:return type="list&lt;record:Id&gt;[5]"/>
+    <sce:return type="list&lt;record:Id&gt;[5]" may-fail="true"/>
   </sce:signature>
   <sce:body>
     <sce:var name="seen" type="list&lt;record:Id&gt;[3]"/>
@@ -139,6 +150,7 @@ fn expected(language: Language) -> &'static [&'static str] {
             "let mut his = BoundedList::<u64, 7, SceStorage>::with_capacity(7);",
             "for &s in seen.iter() {",
             "for &h in his.iter() {",
+            "seen.push(given)?;",
         ],
         // The output behind the destination's pointer; each working list a
         // member of the `<symbol>_work_t` the caller hands after it, every
@@ -156,12 +168,19 @@ fn expected(language: Language) -> &'static [&'static str] {
             "if (sce_work_->his.len < 7u)",
             "sce_work_->seen.items[__s_i]",
             "sce_work_->his.items[__h_i]",
+            // The element first, and the bound read after a failure of it.
+            "{ sce_work_->seen.items[sce_work_->seen.len++] = sce_item_; }",
+            "{ sce_work_->his.items[sce_work_->his.len++] = sce_item_; }",
+            "{ (*out).items[(*out).len++] = sce_item_; }",
         ],
         Language::Cpp => &[
             "seen.reserve(3);",
             "his.reserve(7);",
             "out.reserve(5);",
             "uint64_t h : his) {",
+            "SCE::Forge::Checked::append(sce_failure_, seen, 3u, ",
+            "SCE::Forge::Checked::append(sce_failure_, his, 7u, static_cast<",
+            "SCE::Forge::Checked::append(sce_failure_, out, 5u, ",
         ],
         Language::Go => &[
             ", 0, 3)",
@@ -169,6 +188,9 @@ fn expected(language: Language) -> &'static [&'static str] {
             ", 0, 5)",
             "for _, h := range his {",
             "for _, s := range seen {",
+            "seen = scealgorithm.Append(&sceFailure, seen, 3, ",
+            "his = scealgorithm.Append(&sceFailure, his, 7, uint64(",
+            "out = scealgorithm.Append(&sceFailure, out, 5, ",
         ],
         // A list of numbers is a `SceListBuf`, walked through the element's
         // reader of its slots; a list of records an `ArrayList`.
@@ -180,14 +202,20 @@ fn expected(language: Language) -> &'static [&'static str] {
             "for (sceAt_h in 0 until his.size) {",
             "val h = his.getULong(sceAt_h)",
             "for (s in seen) {",
+            "seen.add(com.sce.forge.runtime.SceChecked.roomFor(seen.size, 3, ",
+            "his.add(com.sce.forge.runtime.SceChecked.roomFor(his.size, 7, ",
+            "out.add(com.sce.forge.runtime.SceChecked.roomFor(out.size, 5, ",
         ],
-        // A Python list states no bound: it grows, as the other growable
-        // backends' do (SCE_FORGE.md §4.12).
+        // A Python list states no bound: each append is checked against the
+        // list's own, as on every backend whose lists grow (SCE_FORGE.md §4.12).
         Language::Python => &[
             "seen: list[",
             "his: list[",
             "for h in his:",
             "for s in seen:",
+            "sce_algorithm.append(seen, 3, ",
+            "sce_algorithm.append(his, 7, ",
+            "sce_algorithm.append(out, 5, ",
         ],
         Language::Swift => &[
             "seen.reserveCapacity(3)",
@@ -196,6 +224,9 @@ fn expected(language: Language) -> &'static [&'static str] {
             "out.reserveCapacity(5)",
             "for h in his {",
             "for s in seen {",
+            "try Checked.append(&seen, 3, ",
+            "try Checked.append(&his, 7, ",
+            "try Checked.append(&out, 5, ",
         ],
     }
 }
@@ -288,4 +319,95 @@ fn a_working_list_is_no_parameter_of_the_function() {
     let c11 = generated(&document, Language::C11);
     assert!(!c11.contains("*seen"), "{c11}");
     assert!(!c11.contains("*his"), "{c11}");
+}
+
+/// The ids of `ids`, a list a caller hands of at most 3, whose `hi` is not 0,
+/// kept in a working list of `seen` elements and returned in a list of `out`,
+/// in a body that declares no `may-fail`: each walk of `ids` makes at most 3
+/// rounds of one append each, so each list reaches at most 3 elements.
+fn bounded_walk(seen: u32, out: u32) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_kept" version="1.0">
+  <sce:import kind="event-schema" src="probe_id.scxml" as="Id"/>
+  <sce:signature>
+    <sce:param name="ids" type="list&lt;record:Id&gt;[3]"/>
+    <sce:return type="list&lt;record:Id&gt;[{out}]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="seen" type="list&lt;record:Id&gt;[{seen}]"/>
+    <sce:var name="out" type="list&lt;record:Id&gt;[{out}]"/>
+    <sce:foreach item="given" in="ids">
+      <sce:if cond="given.hi !== 0">
+        <sce:append target="seen" expr="given"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:foreach item="kept" in="seen">
+      <sce:append target="out" expr="kept"/>
+    </sce:foreach>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// What `language` makes of `bounded_walk(seen, out)`: its files, or the
+/// refusal of the document.
+fn compiled(
+    seen: u32,
+    out: u32,
+    language: Language,
+) -> Result<(), sce_build::forge::error::Located<sce_build::forge::error::ForgeError>> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("probe_id.scxml"), SCHEMA).expect("write the schema");
+    let document = dir.path().join("probe_kept.scxml");
+    std::fs::write(&document, bounded_walk(seen, out)).expect("write the algorithm");
+    let mut options = ForgeCompileOptions::default();
+    if matches!(language, Language::Go) {
+        options.go_module_prefix = Some("example.com/probe".to_string());
+    }
+    compile_forge_file(&document, language, &[], &options).map(|_| ())
+}
+
+/// The bound edge, on every backend that generates algorithms. Lists as long
+/// as the list the body walks, which its parameter states, are proven and the
+/// algorithm is written with no failure; a working list or an output one
+/// element shorter is refused at the append that can pass it, by
+/// `algorithm/append-past-capacity`, the same refusal on every backend. Red
+/// if a list append in a body that declares no `may-fail` is let through
+/// unproven (`int_ranges::list_appends_are_proven` answering true for it),
+/// or if a walk of a list parameter is not bounded by the bound it states.
+#[test]
+fn a_list_append_is_proven_up_to_its_bound_and_refused_one_past_it() {
+    let languages: Vec<Language> = emitting_in_part(ForgeKind::Algorithm).collect();
+    for language in languages {
+        let name = language.canonical_name();
+        if let Err(refusal) = compiled(3, 3, language) {
+            panic!(
+                "{name}: lists of the walked list's bound are refused: {}",
+                refusal.error
+            );
+        }
+        for (seen, out, buffer, appended) in [(2, 3, "seen", "given"), (3, 2, "out", "kept")] {
+            let refusal = match compiled(seen, out, language) {
+                Ok(()) => panic!("{name}: `{buffer}` one element short of the walk is generated"),
+                Err(refusal) => refusal,
+            };
+            let record = refusal.error.to_diagnostics().remove(0);
+            let why = refusal.error.to_string();
+            assert!(
+                matches!(record.code, DiagnosticCode::AlgorithmAppendPastCapacity),
+                "{name}: {:?}: {why}",
+                record.code
+            );
+            assert!(
+                why.contains(&format!(
+                    "the append of `{appended}` to `{buffer}` is not proven to keep it within its 2 elements"
+                )),
+                "{name}: {why}"
+            );
+        }
+    }
 }

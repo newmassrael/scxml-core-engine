@@ -123,7 +123,7 @@ fn a_swift_algorithm_reads_walks_and_builds_a_list_of_unions() {
     holds(&widest, "shape.provenRect.width");
     let (_, kept) = unit("algorithm_shapes_kept.scxml");
     holds(&kept, &format!("var kept: [{SHAPE}] = []\n"));
-    holds(&kept, "kept.append(shape)\n");
+    holds(&kept, "try Checked.append(&kept, 8, shape)\n");
 }
 
 /// A file that calls both algorithms, the one's union handed to the other.

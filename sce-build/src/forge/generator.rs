@@ -50228,42 +50228,91 @@ impl<'a> ListSpelling<'a> {
             }
             Language::Kotlin => format!("{pad}val {local} = SceListBuf({cap})\n"),
             // The capacity is reserved up front, as the C++ and Kotlin buffers do;
-            // `Array` grows past it, which the bounded backends refuse instead.
+            // the list is held to it by its append ([`Self::push`]), as on the
+            // bounded backends, though an `Array` could grow past it.
             Language::Swift => {
                 format!("{pad}var {local}: [{t}] = []\n{pad}{local}.reserveCapacity({cap})\n")
             }
         }
     }
 
-    /// Append one element `e`, already lowered into the element's slot.
-    /// Overflow is fallible on the bounded backends and grows the others,
-    /// exactly as for `bytes`; `channel` spells C11's overflow return. A
-    /// record element is a record of the element's own schema (the append
-    /// judged it), so it is stored as it is — no conversion names a struct.
+    /// Append one element `e`, already lowered into the element's slot, to a
+    /// list of capacity `cap` (SCE_FORGE.md §4.12). The bound is part of the
+    /// list's type, so every backend fails `capacity-exceeded` at the same
+    /// append: the bounded backends (Rust, C11) by the list they hold, and the
+    /// backends whose lists grow by a check of the list's length against `cap`
+    /// in a `may-fail` body, the one body whose appends are not all proven
+    /// within the bound ([`crate::forge::int_ranges::list_appends_are_proven`]);
+    /// `channel` spells C11's overflow return. The element is computed before
+    /// the bound is read, so an element that fails is the failure the append
+    /// reports, on every backend, whether or not the list is full. A record
+    /// element is a record of the element's own schema (the append judged it),
+    /// so it is stored as it is — no conversion names a struct.
     fn push(&self, pad: &str, local: &str, e: &str, cap: u32, channel: &ReturnChannel) -> String {
         use crate::generator::Language;
         let t = &self.elem_name;
         let record = self.is_record();
+        let checked = !crate::forge::int_ranges::list_appends_are_proven(channel.may_fail);
         match self.lang {
             Language::Rust => rust_appended(pad, &format!("{local}.push({e})")),
-            Language::Cpp if record => format!("{pad}{local}.push_back({e});\n"),
-            Language::Cpp => format!("{pad}{local}.push_back(static_cast<{t}>({e}));\n"),
             Language::C11 => {
                 let value = if record {
                     e.to_string()
                 } else {
                     format!("({t})({e})")
                 };
-                format!(
-                    "{pad}if ({local}.len < {cap}u) {{ {local}.items[{local}.len++] = {value}; }} else {{ {} }}\n",
-                    channel.c11_capacity_exceeded()
-                )
+                let overflow = channel.c11_capacity_exceeded();
+                if checked {
+                    // The element first, and a failure it recorded returned
+                    // before the bound is read.
+                    let inner = format!("{pad}    ");
+                    format!(
+                        "{pad}{{\n\
+                         {inner}const {t} sce_item_ = {value};\n\
+                         {check}\
+                         {inner}if ({local}.len < {cap}u) {{ {local}.items[{local}.len++] = sce_item_; }} else {{ {overflow} }}\n\
+                         {pad}}}\n",
+                        check = channel.check(&inner),
+                    )
+                } else {
+                    format!(
+                        "{pad}if ({local}.len < {cap}u) {{ {local}.items[{local}.len++] = {value}; }} else {{ {overflow} }}\n"
+                    )
+                }
             }
+            // The runtime appends the element where the list has room for it,
+            // and records a capacity failure where it has none, for the
+            // statement's check after it; nothing is appended past a failure
+            // the element recorded.
+            Language::Cpp if checked && record => format!(
+                "{pad}SCE::Forge::Checked::append(sce_failure_, {local}, {cap}u, {e});\n"
+            ),
+            Language::Cpp if checked => format!(
+                "{pad}SCE::Forge::Checked::append(sce_failure_, {local}, {cap}u, static_cast<{t}>({e}));\n"
+            ),
+            Language::Cpp if record => format!("{pad}{local}.push_back({e});\n"),
+            Language::Cpp => format!("{pad}{local}.push_back(static_cast<{t}>({e}));\n"),
+            Language::Go if checked && record => format!(
+                "{pad}{local} = scealgorithm.Append(&sceFailure, {local}, {cap}, {e})\n"
+            ),
+            Language::Go if checked => format!(
+                "{pad}{local} = scealgorithm.Append(&sceFailure, {local}, {cap}, {t}({e}))\n"
+            ),
             Language::Go if record => format!("{pad}{local} = append({local}, {e})\n"),
             Language::Go => format!("{pad}{local} = append({local}, {t}({e}))\n"),
+            // The runtime throws its failure in place of the append.
+            Language::Python if checked => {
+                format!("{pad}sce_algorithm.append({local}, {cap}, {e})\n")
+            }
             Language::Python => format!("{pad}{local}.append({e})\n"),
+            // A `SceListBuf` takes each element type by an overload of its own,
+            // so the element passes through the check to the list's own `add`.
+            Language::Kotlin if checked => format!(
+                "{pad}{local}.add(com.sce.forge.runtime.SceChecked.roomFor({local}.size, {cap}, {e}))\n"
+            ),
             Language::Kotlin => format!("{pad}{local}.add({e})\n"),
             // A record is a struct, so the list holds its own copy of it.
+            Language::Swift if checked => format!("{pad}try Checked.append(&{local}, {cap}, {e})\n"),
             Language::Swift => format!("{pad}{local}.append({e})\n"),
         }
     }

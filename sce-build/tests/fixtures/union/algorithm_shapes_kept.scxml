@@ -2,7 +2,7 @@
 <!-- The shapes of a list that are no dot, in their order: a list of unions the
      algorithm builds, each item appended whole by the name of the loop's item,
      and returned (docs/adr/0099, "Still open" item 2). Past eight kept shapes
-     the list fails `capacity-exceeded` on the bounded backends. -->
+     the list fails `capacity-exceeded`, on every backend (SCE_FORGE.md §4.12). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="algorithm_shapes_kept" version="1.0">

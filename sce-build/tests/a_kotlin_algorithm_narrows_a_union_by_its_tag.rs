@@ -133,7 +133,10 @@ fn a_kotlin_algorithm_reads_walks_and_builds_a_list_of_unions() {
     holds(&widest, "shape.provenRect().width");
     let (_, kept) = unit("algorithm_shapes_kept.scxml");
     holds(&kept, &format!("val kept = ArrayList<{SHAPE}>(8)"));
-    holds(&kept, "kept.add(shape)");
+    holds(
+        &kept,
+        "kept.add(com.sce.forge.runtime.SceChecked.roomFor(kept.size, 8, shape))",
+    );
     // The fixture declares `may-fail` (the list fails `capacity-exceeded` past
     // its eight), so the list is returned in the result a may-fail algorithm
     // hands its caller (SCE_FORGE.md, the integer arithmetic contract).

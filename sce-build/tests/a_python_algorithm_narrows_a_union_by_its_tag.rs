@@ -166,5 +166,5 @@ fn a_python_algorithm_reads_walks_and_builds_a_list_of_unions() {
     holds(&widest, "shape.proven_rect().width");
     let (_, kept) = unit("algorithm_shapes_kept.scxml");
     holds(&kept, &format!("kept: list[{SHAPE}] = []\n"));
-    holds(&kept, "kept.append(shape)\n");
+    holds(&kept, "sce_algorithm.append(kept, 8, shape)\n");
 }

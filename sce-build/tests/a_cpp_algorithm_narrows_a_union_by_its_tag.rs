@@ -134,7 +134,7 @@ fn a_cpp_algorithm_returns_a_union_it_was_given_or_built() {
 /// checked read, which records `out-of-range` and answers the struct's own
 /// value-initialization for an index outside it (docs/adr/0099, section 2.2),
 /// a loop copies each element, and the list the body builds is a vector each
-/// item is pushed to.
+/// item is appended to, held to the list's bound.
 #[test]
 fn a_cpp_algorithm_reads_walks_and_builds_a_list_of_unions() {
     let (_, at) = unit("algorithm_shape_at.scxml");
@@ -147,5 +147,8 @@ fn a_cpp_algorithm_reads_walks_and_builds_a_list_of_unions() {
     holds(&widest, &format!("for ({SHAPE} shape : shapes) {{"));
     let (_, kept) = unit("algorithm_shapes_kept.scxml");
     holds(&kept, &format!("std::vector<{SHAPE}> kept;"));
-    holds(&kept, "kept.push_back(shape);");
+    holds(
+        &kept,
+        "SCE::Forge::Checked::append(sce_failure_, kept, 8u, shape);",
+    );
 }

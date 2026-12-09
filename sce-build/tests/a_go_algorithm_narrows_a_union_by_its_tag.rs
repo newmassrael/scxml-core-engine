@@ -195,7 +195,10 @@ fn a_go_algorithm_reads_walks_and_builds_a_list_of_unions() {
     holds(&widest, "shape.ProvenRect().Width");
     let (_, kept) = unit("algorithm_shapes_kept.scxml");
     holds(&kept, &format!("kept := make([]{SHAPE}, 0, 8)\n"));
-    holds(&kept, "kept = append(kept, shape)\n");
+    holds(
+        &kept,
+        "kept = scealgorithm.Append(&sceFailure, kept, 8, shape)\n",
+    );
 }
 
 /// A package that calls the algorithms over a list of unions.

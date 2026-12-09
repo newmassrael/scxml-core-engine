@@ -59,7 +59,9 @@
 // reach 32). An algorithm that returns
 // a byte string and does not declare `may-fail` answers its bytes and nothing
 // else, so each of its appends is proven within its buffer's capacity or the
-// algorithm is refused at it ([`appends_are_proven`]). A loop's `max-iter`
+// algorithm is refused at it ([`appends_are_proven`]); so is each append to a
+// list of a body that declares no `may-fail`, whatever it returns
+// ([`list_appends_are_proven`]), a list's bound being part of its type. A loop's `max-iter`
 // bounds no append: it is a build-time fold's budget, and a backend runs the
 // loop as long as its condition holds.
 
@@ -188,6 +190,9 @@ pub(crate) struct UnprovenAppend {
     pub(crate) buffer: String,
     /// What the buffer holds: bytes, or elements of a list.
     pub(crate) unit: &'static str,
+    /// Whether the buffer is a list, whose every append a body that declares
+    /// no `may-fail` proves within its bound ([`list_appends_are_proven`]).
+    pub(crate) list: bool,
     /// The most the buffer holds, `None` where its bound is no number the
     /// build knows (a generic document's `$N`).
     pub(crate) capacity: Option<i128>,
@@ -217,6 +222,20 @@ pub(crate) struct Judgement {
 /// generator and every caller read.
 pub(crate) fn appends_are_proven(may_fail: bool, returned: Option<&SceType>) -> bool {
     !may_fail && returned == Some(&SceType::Bytes)
+}
+
+/// Whether every append to a `list<T>` of a body, the output and each working
+/// list alike, is proven within the list's bound, or the algorithm is refused
+/// (`algorithm/append-past-capacity`): a body that declares no `may-fail`,
+/// whatever it returns, which has no failure to hand its caller. The bound is
+/// part of the list's type (SCE_FORGE.md §4.12), so where this is false, in a
+/// `may-fail` body, every backend checks each append against it when it runs
+/// and fails `capacity-exceeded` at the same append: the bounded backends
+/// (Rust, C11) by the list they hold, the backends whose lists grow by the
+/// check their append is written with. The one answer the analysis and every
+/// backend's append of a list read.
+pub(crate) fn list_appends_are_proven(may_fail: bool) -> bool {
+    !may_fail
 }
 
 /// Every operation of `body` that can fail, given `params` (name and type),
@@ -2002,19 +2021,17 @@ impl Analysis<'_, '_> {
         {
             return;
         }
-        let unit = if matches!(
+        let list = matches!(
             self.declared_type(buffer),
             Some(InferredType::List(_) | InferredType::ListBuffer(_))
-        ) {
-            "elements"
-        } else {
-            "bytes"
-        };
+        );
+        let unit = if list { "elements" } else { "bytes" };
         self.appends.push(UnprovenAppend {
             expr: expr.to_string(),
             spelling: spelling.cloned(),
             buffer: buffer.to_string(),
             unit,
+            list,
             capacity,
             reached,
         });
@@ -2424,9 +2441,10 @@ impl HazardKind {
 
 /// The integer arithmetic contract, enforced (SCE_FORGE.md §3.4.1): an
 /// algorithm that does not declare `may-fail` is refused at the first
-/// operation the analysis cannot prove safe, and one that returns a byte
-/// string besides at the first append it cannot prove within its buffer's
-/// capacity ([`appends_within_capacity`]).
+/// operation the analysis cannot prove safe, and then at the first append to a
+/// list it cannot prove within the list's bound, or, where it returns a byte
+/// string, at the first append to any buffer it cannot prove within the
+/// buffer's capacity ([`appends_within_capacity`]).
 ///
 /// Judged once, before any backend renders, against the scope the renderer
 /// lowers the body in ([`AlgorithmTypes`](crate::forge::generator::AlgorithmTypes)),
@@ -2482,9 +2500,11 @@ pub(crate) fn check(
 /// algorithm that returns a byte string and does not declare `may-fail`
 /// ([`appends_are_proven`]) is refused at the first of `unproven`, the
 /// appends of its body the analysis could not prove within their buffer's
-/// capacity, placed at the appended expression as written. Its signature
-/// states no failure, so no backend may answer one: every append is proven,
-/// or the algorithm is not written.
+/// capacity, and any algorithm that does not declare it at the first of them
+/// that appends to a list ([`list_appends_are_proven`]), placed at the
+/// appended expression as written. Its signature states no failure, so no
+/// backend may answer one: every such append is proven, or the algorithm is
+/// not written.
 fn appends_within_capacity(
     m: &crate::forge::model::AlgorithmModel,
     unproven: Vec<UnprovenAppend>,
@@ -2496,10 +2516,12 @@ fn appends_within_capacity(
         .return_type
         .as_ref()
         .and_then(AlgorithmValueType::scalar);
-    if !appends_are_proven(m.signature.may_fail, returned) {
-        return Ok(());
-    }
-    let Some(first) = unproven.into_iter().next() else {
+    let every = appends_are_proven(m.signature.may_fail, returned);
+    let lists = list_appends_are_proven(m.signature.may_fail);
+    let Some(first) = unproven
+        .into_iter()
+        .find(|append| every || (lists && append.list))
+    else {
         return Ok(());
     };
     let appended = first.expr.trim();

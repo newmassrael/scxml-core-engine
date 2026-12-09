@@ -7609,8 +7609,8 @@ statements write it, both naming it by `target` as E8's does:
 
 The appended value is judged against the element as an assignment is judged
 against its variable. The bound holds on every backend: an append to a full
-list appends nothing and raises `error.execution` (W3C SCXML 3.12.2) — unlike
-an algorithm's list, which grows past its capacity on the heap backends,
+list appends nothing and raises `error.execution` (W3C SCXML 3.12.2) — as an
+algorithm's list fails `capacity-exceeded` at the same append on every backend,
 because a machine must hold the same list wherever it runs — and, as any
 element that raised does, ends the block it stands in (W3C SCXML 4.9: the
 elements after it are not processed). So does an `<assign>` or a `<log>` whose
@@ -10937,7 +10937,7 @@ from type its expressions as they do on every backend. A list is an array and a
 record a plain object, as in a statechart, and a parameter is read-only: a
 `<sce:var type="list<T>">` buffer is an array that starts empty, written again
 with each `<sce:append>` and held to its `capacity` (an append past it fails
-`capacity-exceeded`, as on the bounded backends; the heap backends grow instead),
+`capacity-exceeded`, as on every backend),
 a record is built whole by its `<sce:set>`s and changed a field at a time by
 `<sce:assign target="r.field">`, which writes the record again, and
 `<sce:foreach>` reads each element of a list in order. What is lowered of an

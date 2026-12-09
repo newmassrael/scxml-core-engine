@@ -150,12 +150,14 @@ fn status_kept() -> String {
     )
 }
 
-/// The elements of `xs` that are not `low`, over the open enum.
+/// The elements of `xs` that are not `low`, over the open enum. `xs` states
+/// the bound of the list it takes, 4, the output's, so every append is proven
+/// within the output's bound and the body declares no `may-fail`.
 fn levels_kept() -> String {
     algorithm(
         "levels_kept",
         LEVEL_ONLY,
-        r#"<sce:param name="xs" type="list&lt;enum:Level&gt;[64]"/>
+        r#"<sce:param name="xs" type="list&lt;enum:Level&gt;[4]"/>
     <sce:return type="list&lt;enum:Level&gt;[4]"/>"#,
         r#"<sce:var name="out" type="list&lt;enum:Level&gt;[4]"/>
     <sce:foreach item="l" in="xs">
