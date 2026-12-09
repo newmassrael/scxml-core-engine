@@ -539,6 +539,7 @@ that first emits it.
 | `algorithm/param-unbounded` | `validation` | a parameter of a list, map, set, text or byte string that states no bound (D2.4) |
 | `algorithm/while-unbounded` | `validation` | a `<sce:while>` with neither `max-iter` nor a measure (D2.3) |
 | `obligation/cost-over-budget` | `validation` | a call or a macrostep whose cost term, at the build's limits, passes its budget; the message prints the term, its value and the budget (D2.5) |
+| `obligation/budget-over-unbounded-cost` | `validation` | a budget a document declares over a cost with no value at the build's limits, a macrostep of no length or a term that reads a length no bound states, which the budget would not bind; the message says why the cost has none (D2.5) |
 | `obligation/state-unbounded` | `validation` | a part of a machine's state with no bound (D2.4) |
 | `obligation/property-undeclared` | `validation` | a construct of D3's table used with no declaration of its property, naming both (D3) |
 | `obligation/seam-contract-missing` | `validation` | a seam with no type, range or return declared (D10) |
@@ -1099,9 +1100,11 @@ reaction by. What each built, and what stays owed:
    transition of the configuration (`sce-build/src/macrostep_cost.rs`). The walk of a delayed send's queue is a
    length of the pending sends, and the start of an `<invoke>` has no bound, so a machine that invokes has no
    value and is not judged. A machine whose queue has no proven bound has no length and no term: step 14's
-   `obligation/state-unbounded` is what refuses it. A root declares `<sce:budget ticks="N"/>`, read as a
-   signature's is; else the default of a macrostep holds. A deployment declares `reaction_budget_ticks`, which every
-   machine it places holds beside its own. Both are judged where every lane writes a machine, the document's at
+   `obligation/state-unbounded` is what refuses it, and is owed with the step. A root that declares a budget over a
+   cost with no value is refused now, `obligation/budget-over-unbounded-cost` at `validation`: the budget would read
+   as a bound and bind nothing. A root declares `<sce:budget ticks="N"/>`, read as a signature's is; else the default
+   of a macrostep holds. A deployment declares `reaction_budget_ticks`, which every machine it places holds beside
+   its own. Both are judged where every lane writes a machine, the document's at
    `validation` and the deployment's at `generate` (the review's settlement of Open question 3).
 4. **The listing.** `sce-codegen formal costs <document>...` lists what a call of each algorithm and a macrostep of
    each statechart costs at most: the term, its value at the build's limits, each bound it reads, and each budget
@@ -1126,7 +1129,10 @@ reaction by. What each built, and what stays owed:
    page in `sce-build/tests/a_rendering_reads_back_as_the_same_document.rs`;
    `sce-build/tests/a_call_costs_no_more_than_its_term.rs`;
    `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` (a transition whose call passes the default of a
-   macrostep refused on every backend, a declared budget, a deployment's budget of a reaction);
+   macrostep refused on every backend, a declared budget, a deployment's budget of a reaction, a declared budget
+   over a macrostep of no length refused);
+   `sce-build/tests/a_peer_macrostep_is_held_to_a_budget_of_its_limits.rs` (the peers of the shared fixtures, whose
+   handler of `error.execution` counts by a sum that cannot fail, held to budgets of their limits at a team's 65536);
    `sce-build/tests/a_document_lists_what_it_costs.rs` and the tests of `sce-build/src/formal/costs.rs`;
    `test_real_product_obligations_are_the_commands_manifest` in `tools/authoring/tests/test_pack_free_scxml_mcp.py`.
 
