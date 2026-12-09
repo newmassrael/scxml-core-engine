@@ -560,10 +560,14 @@ impl Body<'_> {
         let bound = dest
             .max_size
             .expect("resolve_record refuses a string field with no bound");
+        // A record the body names, and the element `xs[]` of a list of records
+        // read at an index (SCE_FORGE.md §4.12).
         let record_of = |name: &str| {
-            self.records
-                .get(name)
-                .and_then(|alias| self.imports.record(alias))
+            match name.strip_suffix(crate::forge::value_path::ELEMENT) {
+                Some(list) => self.ctx.indexed_element_alias(list),
+                None => self.records.get(name).copied(),
+            }
+            .and_then(|alias| self.imports.record(alias))
         };
         let source = judge_text_write(rhs, dest, &record_of).map_err(|refusal| match refusal {
             TextRefusal::Unreadable(refusal) => refuse(
@@ -596,6 +600,17 @@ impl Body<'_> {
             // itself, as a proven `.value` reads anywhere (docs/adr/0055).
             TextSource::Field { record, field } | TextSource::PresentField { record, field } => {
                 format!("{record}[{}]", quoted(&field.id))
+            }
+            // The field of the element read at an index, read as the body reads
+            // the element, an index outside the list failing as it fails there.
+            TextSource::ElementField { .. } => {
+                expr::transpile_lent_record_text(rhs, ExprTarget::Js, self.ctx, self.renames)
+                    .map_err(|refusal| {
+                        refuse(
+                            self.algorithm,
+                            format!("`{}`: {}", rhs.trim(), refusal.error),
+                        )
+                    })?
             }
         };
         Ok(format!("{RUNTIME_GLOBAL}.bounded({text}, {bound})"))
