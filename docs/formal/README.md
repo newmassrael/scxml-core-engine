@@ -525,9 +525,21 @@ that wherever every `<sce:always>` guarantee of those machines that reads no mor
 crossed its interface holds, and what came of each event to a machine is at most what its one sender sent, the
 guarantee holds; it holds within the bounds those machines were judged alone within, and is not judged where one of
 their guarantees does not hold alone, where a discharge it rests on does not stand, or where the statement does not
-hold. Refused by name: a guarantee of the deployment that reads several machines in another form or reads an
-integer `<data>` or the data a send carries, an `<sce:possible>`, an `<sce:recurs>` named as
-the assumption of a discharge, a discharging guarantee of another form or one that reads more than what was sent,
+hold. An assumption that an event keeps coming (`<sce:recurs>`, D14) is discharged by the guarantee of each sender a
+discharge names that an observation whose sends meet a condition keeps coming (an `<sce:recurs>` with no `unless`
+over `sent()` alone) and by the channel between them, the third part of the argument: the module states, as
+`Progress<n>x<k>`, that every set of sends the condition admits holds an event to the receiver the assumption says
+keeps coming, and the channel is owed the delivery of what it holds, a wire whose binding declares `receipt: durable`
+or a journal the receiver follows where its pool takes every entry; over one that is not, the discharge does not
+stand, the key the binding lacks named. Progress is discharged in no circle of discharges of progress (Abadi and
+Lamport 1995): a discharge on one is refused, each discharge of the circle named, and the product judges it; a circle
+through a discharge of safety is none, since a guarantee of safety rests on no progress.
+`guard_rung_durable_properties.scxml` discharges the gate's assumption that a check keeps coming by the bell's
+guarantee over the durable wire of `guard_rung_deploy.yaml` (`guard_rung_composed_exploration.scxml`), and
+`guard_rung_properties.scxml`, over `guard_deploy.yaml`, where the wire may drop every check, does not. Refused by
+name: a guarantee of the deployment that reads several machines in another form or reads an integer `<data>` or the
+data a send carries, an `<sce:possible>`, a discharge of an event that keeps coming on a circle of such discharges, a
+discharging guarantee of another form or one that reads more than what was sent,
 an event a member sends that its receiver takes by no transition, and a change a member makes in a causal group
 whose view names another member, which the product judges; an event
 a member sends that its receiver's exploration gives none of is a problem of the declaration. The fixture's

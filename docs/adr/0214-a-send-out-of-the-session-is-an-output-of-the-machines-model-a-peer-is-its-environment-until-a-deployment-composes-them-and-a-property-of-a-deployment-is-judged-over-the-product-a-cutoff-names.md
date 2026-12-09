@@ -449,13 +449,14 @@ are the machines that bind it and the machines whose journal it follows: the sen
 those to its name by the SCXML Event I/O Processor and, of a machine it follows, each fact said. For a
 member no discharge names a guarantee of, the same module states that its document makes no send the assumption
 excludes; a machine of the deployment that binds the receiver, or whose journal it follows, and is no member of
-the exploration is read by nothing, and the assumption then does not stand. Refused by name: an `<sce:recurs>`
-named as the assumption,
-a guarantee of another form than `<sce:always>` (an `<sce:step>` says nothing of the first observation), one
-that reads a state, a `<data>`, `_event` or the data a send carries, and a change a member makes in a causal group
-whose view names another member, which no machine judged alone is given in the order the group keeps: the product
-judges it (D6). A send by a causal binding is no event to the machine its route names, and a machine of the
-deployment that is no member and makes changes in a group whose view names the receiver is read by nothing.
+the exploration is read by nothing, and the assumption then does not stand. An `<sce:recurs>` named as the
+assumption is discharged as D14 says (the amendment of 2026-12-09). Refused by name: a discharge of an
+`<sce:recurs>` on a circle of discharges of progress (D14), a guarantee of another form than `<sce:always>` (an
+`<sce:step>` says nothing of the first observation), one that reads a state, a `<data>`, `_event` or the data a
+send carries, and a change a member makes in a causal group whose view names another member, which no machine judged
+alone is given in the order the group keeps: the product judges it (D6). A send by a causal binding is no event to
+the machine its route names, and a machine of the deployment that is no member and makes changes in a group whose
+view names the receiver is read by nothing.
 
 *The wire between a guarantee and an assumption.* The guarantee is of what was sent and the assumption of what
 comes, and the wire's promise (D6) stands between them. An assumption of this kind says each event that comes is
@@ -463,10 +464,11 @@ among those allowed; a wire that reorders, drops or repeats what it holds brings
 the implication over what was sent carries to what comes over every wire that forges nothing, the weakest channel
 of D6 among them, and the two bindings' promises are not read. A journal forges nothing either: an entry is a
 fact its session said. An assumption of the order in which events come
-would need `ordering: required` of the sender's binding, and one that what was sent does come would need
-`receipt: durable` and the wire's fairness: over a wire that may drop, *may not come* is part of what the
-receiver assumes. Neither is written as an assumption yet, since an assumption reads one event: until one is, a
-guarantee that rests on either is judged over the product, which reads both promises (D6).
+would need `ordering: required` of the sender's binding, and is not written as an assumption yet, since an
+assumption reads one event: until it is, a guarantee that rests on it is judged over the product, which reads the
+promise (D6). One that an event keeps coming needs `receipt: durable` and the wire's fairness: over a wire that may
+drop, *may not come* is part of what the receiver assumes, and D14 (the amendment of 2026-12-09) discharges it over
+the channel's promise.
 The events a member sends a machine are taken to come from the members alone, as the product takes them
 (D7); what the assumption still excludes of the events its machine's exploration gives that no member sends is
 named with the verdict as assumed of what is outside the deployment. An entry of an observed stream the machine
@@ -485,8 +487,9 @@ that does not stand fails the judgement whether or not a guarantee rests on it.
 *Not built.* A guarantee over several machines by composition in another form than `<sce:always>`. (An
 assumption that reads what the machine sent, which a reply to a question needs, is built by counts of what crossed
 the interface: D12; an `<sce:always>` over several machines by what their guarantees say of those counts: D13;
-both amendments of 2026-12-09.) The discharge as an obligation of the manifest of ADR 0169 D3 (`composition`),
-keyed by the two documents and the binding: the judgement is run and reported, and not yet listed there.
+an assumption that an event keeps coming, over the channel's promise: D14; amendments of 2026-12-09.) The discharge
+as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two documents and the binding: the
+judgement is run and reported, and not yet listed there.
 
 **(b) The product at a named cutoff, the cross-check.** D6 to D8. It needs no contract, so it is the first thing to
 run on a pair of machines and the thing that shows a contract wrong. It proves nothing past its cutoff and does not
@@ -605,10 +608,12 @@ of it, refused at that observation with why (ADR 0190, D4).
    `<sce:always>`. *(landed with it)* Then route (a)'s discharge: a judge that reads each machine's properties
    and the discharges the deployment's properties name, and checks that the sender's guarantee implies the
    receiver's assumption of the event that comes. *(landed)* A guarantee of several machines, an `<sce:always>`
-   their guarantees imply over the counts of what crossed each interface (D13). *(landed)* Left of it: a guarantee
-   of several machines in another form (an assumption that reads what the machine sent is D12, step 11); an assumption
-   of the order events come in or that one comes (D9), which the product judges meanwhile; and the obligation as a
-   kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
+   their guarantees imply over the counts of what crossed each interface (D13). *(landed)* An assumption that an
+   event keeps coming, discharged by the sender's guarantee that it keeps sending one and by the channel's promise,
+   in no circle of discharges of progress (D14). *(landed)* Left of it: a guarantee of several machines in another
+   form (an assumption that reads what the machine sent is D12, step 11); an assumption of the order events come in
+   (D9, D14), which the product judges meanwhile; and the obligation as a kind of ADR 0169 D3 (`composition`),
+   keyed by the two documents and the binding.
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
    deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
@@ -1127,3 +1132,69 @@ said by TLC's account alone, which names actions and variables and no line of a 
   lending deployment of `lend_properties.scxml` in the formal models gate, judged over the product and by
   composition, its holder with and without its defect.
 - Migration: none. A guarantee of several machines was refused before.
+
+## Amendment, 2026-12-09: an event that keeps coming, discharged over the channel's promise (D14)
+
+- Requested by: order step 5. D9 refused an `<sce:recurs>` named as the assumption of a discharge, since its
+  discharge needs the wire's fairness and is sound in no circle, and left an assumption that an event comes to the
+  product. The number D14 is this record's own.
+- **D14. An assumption that an event keeps coming is discharged by the sender's guarantee that it keeps sending one
+  and by the channel between them, the third part of the argument, and in no circle of discharges of progress.**
+  - The form. The receiver's `<sce:recurs cond>` with no `unless` (D3) says an event that meets `cond` keeps coming.
+    The guarantee that discharges it is the sender's `<sce:recurs cond>` with no `unless`, its condition over
+    `sent('<destination>', '<event>')` alone, as a guarantee that discharges an `<sce:always>` is: an observation
+    whose sends meet it keeps coming. One with an `unless`, which lets the machine stop, one of another form, and one
+    that reads more than what was sent are refused by name.
+  - The obligation. The module of the discharges states `Progress<n>x<k>`: every set of sends the guarantee's
+    condition admits holds a send that comes to the receiver, by a wire to its name or as a fact of a journal it
+    follows, of an event the assumption says keeps coming (`Recurring<n>`). TLC decides it in the module's one
+    state. The discharge stands where it holds, the guarantee holds as its machine was judged alone, every macrostep
+    of that machine ends, and the channel is owed the delivery of what it holds.
+  - The channel's promise. A wire whose sender's binding declares `receipt: durable` delivers each event it holds
+    (`DurableReceipt.tla`, the fairness D6 gives it over the product); over one whose binding does not, which may
+    drop each, the discharge does not stand, `receipt: durable` named. A member that follows a journal goes on
+    taking its entries (`JournalService.tla`, D5) where its pool takes every entry; a pool whose sessions each take
+    the entries of their own key (`sessions.key_from: data.<field>`) is owed no fact of another key, and the
+    discharge does not stand, the key named. The order the channel keeps is not read: an event that keeps coming
+    comes whatever order the others come in. A causal group stays refused by composition, as D9 says.
+  - The senders. Each member a discharge names is held to it, and no other: another machine's sends exclude no
+    event that keeps coming, so the assumption is held to no sender no discharge names and is assumed of nothing
+    outside the deployment.
+  - The circle. A guarantee of progress holds under the assumptions of progress of its machine, so the discharge of
+    an assumption of `R` by a guarantee of `S` rests on the discharges of the assumptions of progress of `S`, and
+    on theirs in turn. One whose chain leads back to `R` lies on a circle of discharges of progress and is refused
+    by name, each discharge of the circle named in the order it leads (a shortest one), the discharge of a machine's
+    assumption by its own guarantee being a circle of one: the product judges it. A circle that passes through a
+    discharge of safety is none: a guarantee of safety holds of every prefix whatever progress its machine is owed,
+    and whether every macrostep ends rests on no event that comes, since an arrival changes nothing a macrostep
+    under way reads.
+- Why it is sound: Abadi and Lamport 1995, the composition theorem, with D10. Every assumption of safety a discharge
+  names holds of every behaviour of the deployment, around the circles of D9 too. The discharges of progress make no
+  circle, so they order the members: one none of whose assumptions of progress is discharged rests on no other's
+  progress, and what nothing discharges is named as still assumed. Take a discharge of an assumption of `R` by a
+  guarantee of `S` and suppose every assumption of `S` holds of the behaviour, as it does by induction on that
+  order. Its projection on `S` is a behaviour of `S` alone under all of them (D10), so the guarantee holds of it:
+  an observation whose sends meet its condition keeps coming, within the bounds `S` was judged alone within. Each
+  such observation sends `R` an event the assumption says keeps coming (`Progress<n>x<k>`), the channel delivers
+  each event sent over it, and `R` takes what comes, since every macrostep of it ends: an event that meets the
+  assumption keeps coming to `R`. A guarantee that rests on such a discharge holds within the bounds the machines
+  it rests on were judged within, which its verdict names (D9).
+- Left: an assumption of the order events come in. It reads two events, which D12's counts write as a comparison of
+  two counts of one side, refused; the guarantee that would discharge it bounds one count of what was sent by
+  another, which is read where a macrostep ends, while the wire carries each send as it is told inside the
+  macrostep, so the order the receiver is given is the order inside the macrostep, which no guarantee read at its
+  end states; and a count of what was sent is held at one past the most events that come (D12), so two such counts
+  do not compare as they would unheld. It needs a guarantee read at each send, a change of D4's observation. A
+  causal group by composition (step 6) rests on it. The product judges both meanwhile. The obligation as a kind of
+  ADR 0169 D3 (`composition`) is left as D9 leaves it: the binding's promise read here is the one D3's row names,
+  and whether the connector keeps it is that row's obligation, not this judgement's.
+- Tests: `an_event_that_keeps_coming_is_discharged_over_a_channel_that_delivers_it`,
+  `a_fact_said_again_and_again_keeps_coming_to_its_follower`,
+  `a_discharge_of_progress_on_a_circle_of_them_is_the_products_to_judge` and
+  `what_a_discharge_of_progress_cannot_read_is_refused_by_name` (`formal/properties/composition.rs`),
+  `a_discharge_of_progress_is_asked_of_the_event_that_keeps_coming` (`formal/verdicts/composition.rs`), and the
+  yard of `guard_rung_properties.scxml` in the formal models gate, judged by composition over the deployment whose
+  bell declares a durable receipt for the gate (`guard_rung_durable_properties.scxml`), where the gate's assumption
+  that a check keeps coming is discharged, and over the one whose bindings declare none, where that discharge does
+  not stand and neither guarantee of the deployment is judged.
+- Migration: none. An `<sce:recurs>` named as the assumption of a discharge was refused before.

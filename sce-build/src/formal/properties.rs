@@ -628,12 +628,18 @@ pub(super) struct Contract {
     /// Each `<sce:always>` assumption, by its `sce:req`, with the condition
     /// each event that comes meets, over the event `e`.
     pub(super) assumed: Vec<(String, String)>,
-    /// The `sce:req` of each `<sce:recurs>` assumption: an event that keeps
-    /// coming, which no guarantee of a peer discharges.
-    pub(super) recurring: Vec<String>,
+    /// Each `<sce:recurs>` assumption, by its `sce:req`, with the condition
+    /// an event that keeps coming meets, over the event `e`: where no circle
+    /// of discharges of progress passes through it, a guarantee of a peer
+    /// that it keeps sending one discharges it (docs/adr/0214, D14).
+    pub(super) recurring: Vec<(String, String)>,
     /// Each `<sce:always>` guarantee, by its `sce:req`, with its condition
     /// over the observation `obs`.
     pub(super) kept: Vec<(String, String)>,
+    /// Each `<sce:recurs>` guarantee with no `unless`, by its `sce:req`,
+    /// with the condition over the observation `obs` that an observation
+    /// keeps meeting (docs/adr/0214, D14).
+    pub(super) kept_recurring: Vec<(String, String)>,
     /// The counts of what crossed the machine's interface its conditions
     /// read (docs/adr/0214, D12), numbered as the module holds them.
     pub(super) counted: Counted,
@@ -1266,7 +1272,9 @@ fn write_as(
             }
             PropertyForm::Recurs { cond, unless: None } => {
                 if let Some(text) = writer.arrival(&world, &place, cond) {
-                    contract.recurring.push(assumption.req.clone());
+                    contract
+                        .recurring
+                        .push((assumption.req.clone(), text.clone()));
                     recurring.push(text);
                 }
             }
@@ -1333,8 +1341,16 @@ fn write_as(
         let bounded = exploration.most.is_some_and(|most| most > 0) || cuts || !children.is_empty();
         let escape = bounded && judged == Judged::Temporal;
         let texts: Vec<String> = slots.iter().map(|slot| slot.text.clone()).collect();
-        if matches!(property.form, PropertyForm::Always { .. }) {
-            contract.kept.push((property.req.clone(), texts[0].clone()));
+        match &property.form {
+            PropertyForm::Always { .. } => {
+                contract.kept.push((property.req.clone(), texts[0].clone()));
+            }
+            PropertyForm::Recurs { unless: None, .. } => {
+                contract
+                    .kept_recurring
+                    .push((property.req.clone(), texts[0].clone()));
+            }
+            _ => {}
         }
         // Each condition of one machine's guarantee is of its observation.
         let made = vec!["obs.made".to_string(); texts.len()];

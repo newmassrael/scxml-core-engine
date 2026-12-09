@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D14: the three machines of guard_rung_deploy.yaml
+     judged by composition, the post built with no feature on, each with the
+     exploration it is judged alone with in guard_composed_exploration.scxml.
+     -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="guard_rung_composed_exploration">
+  <sce:deployment src="guard_rung_deploy.yaml"/>
+  <sce:member machine="post" exploration="guard_post_exploration.scxml"/>
+  <sce:member machine="gate" exploration="guard_gate_exploration.scxml"/>
+  <sce:member machine="bell" exploration="guard_bell_exploration.scxml"/>
+  <sce:composed/>
+</scxml>

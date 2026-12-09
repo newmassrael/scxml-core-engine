@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D14: guard_rung_properties.scxml of the yard of
+     guard_rung_deploy.yaml, whose bell's binding for the gate declares
+     `receipt: durable`: what the bell keeps sending the gate keeps coming,
+     so the bell's guarantee discharges the gate's assumption of progress.
+     No circle of discharges of progress passes through it: the bell assumes
+     nothing a member discharges, and the circle between the post and the
+     gate is one of safety. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="guard_rung_durable_properties">
+  <sce:deployment src="guard_rung_deploy.yaml"/>
+  <sce:contract machine="post" properties="guard_post_properties.scxml"/>
+  <sce:contract machine="gate" properties="guard_gate_rung_properties.scxml"/>
+  <sce:contract machine="bell" properties="guard_bell_properties.scxml"/>
+  <sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="gate"/>
+  <sce:discharge assume="GATE-ENV-1" of="gate" by="POST-1" from="post"/>
+  <sce:discharge assume="GATE-ENV-2" of="gate" by="BELL-1" from="bell"/>
+  <sce:guarantee>
+    <sce:always req="GUARD-1" cond="!post.In('shut')"/>
+    <sce:always req="GUARD-2" cond="!gate.In('closed')"/>
+  </sce:guarantee>
+</scxml>
