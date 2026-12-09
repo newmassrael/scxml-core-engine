@@ -798,6 +798,51 @@ Step 4 (2026-12-09), the model:
     `ViewSpec_<id> => []ViewNoninterference_<id> /\ []SelfComposedNoOverflow`, which TLC discharges. A statement of
     the machine derives none until step 7 reads which value a machine publishes is computed from a filtered table.
 
+Step 7 (2026-12-09), the certification:
+
+34. **The least labels are the tables that reach a point.** A label is a set of filtered tables, and each rule of D10
+    says that what one point holds flows into another, so the least solution gives each point the filtered tables
+    from which a chain of flows reaches it. `sce-build/src/forge/view/flows.rs` builds the graph of flows once and
+    searches it breadth first from the filtered tables, so the chain a refusal names is a shortest one. Its points
+    are D10's: a variable, read and written whole; a field of an event's data, by the descriptor it is read or
+    written under; an internal event; a state's activity and what a history records; whether a transition is
+    enabled and whether it is taken; and each point where a value leaves.
+35. **A filtered table is read from the plan.** Each table a machine binds carries who the view that declares it
+    shows its rows to (`BoundTable::shown`), read from the plan where the binding is resolved: every viewer
+    (`public="true"`), the viewers its filter lets through (a filtered table), or none, for a table of a document of
+    relations, whose tuples a filter reads.
+36. **Where a value leaves, as a statechart holds it.** A variable declared out; a variable bound to a table a view
+    declares public; a send of any type, but to `#_internal`, which raises an internal event with its data as a
+    `<raise>` does; a `<cancel>`; a send over a link and the end of a handle; an invocation's start, its parameters
+    and namelist, and, with `autoforward`, every external event's data; and the end of the machine at a final state
+    of the top, with its done data, since the self-composed model compares whether the session ended (item 29). A
+    value a deployment lists `subscribable:` is not read: no deployment says one yet (ADR 0152 D1).
+37. **The implicit flows the rules imply.** A statement that fails ends its block, so each runs under what the ones
+    before it in its block read, every expression taken as one that may fail, and a put or an append that names no
+    outcome as one that fails on a full table. A transition is taken only where none that may be chosen in its
+    place is, so whether it is taken reads the enabling of every transition on an event it may share (both take no
+    event, or a descriptor of each overlaps). A transition labels every state below its domain, each state it may
+    exit or enter; a history records the activity of each state below its parent, and a transition to it enters
+    what it recorded.
+38. **An event's data.** A field read under one descriptor is joined to the field of the same name, and to the whole
+    data, under every descriptor some event name matches with it, and a field whose value reaches a filtered table
+    is labelled with it, again until no label grows.
+39. **What it reads no meaning of is refused by name.** A `<script>`, a native action, a test component's statement
+    and an `<invoke>`'s `<finalize>` in a machine that holds a filtered table are `generate/unsupported-feature`.
+    A call of an algorithm labels what it returns and each map it writes with every argument it is given: the reading
+    of its body that certifies which arguments each depends on is not built, and the join of them all is the label
+    that reading is under.
+40. **It runs where the machine is written**, on every lane and in the Interpreter's lowering, before the lane's
+    refusal of a view with a viewer, so a machine that leaks is refused as that on every lane. A model is still
+    written of one, so TLC still finds `view_leak.scxml`'s statement of two runs broken (item 32).
+41. **Tests.** `sce-build/tests/a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table.rs` holds
+    `sce-build/tests/fixtures/view_flows/flows_desk.scxml` certified and each case of this step refused with its
+    chain; the unit tests of `flows.rs` hold a statement refused by name, a read of the event's fields, a failure
+    that ends its block and the events two transitions share. `sce-build/tests/mutations/a_machine_certifies_the_flows_of_its_guards.cases`
+    drops a guard's flow into whether its transition is enabled. The kit's check by self-composition,
+    `a_change_of_a_filtered_row_moves_nothing_that_leaves_the_machine` in `backends/rust/scenarios/tests/view.rs`,
+    waits for a lane that keeps a view with a viewer (ADR 0116 step 4).
+
 ## Not in scope
 
 A query a client writes at run time (the plan is the build's, and an ad hoc query is an interpreter, which §10's second
