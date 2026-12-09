@@ -73,6 +73,13 @@
   <sce:import kind="algorithm" src="sce:std/merge/rga_remove.scxml" as="RgaRemove"/>
   <sce:import kind="algorithm" src="sce:std/merge/sheet_settle.scxml" as="SheetSettle"/>
   <sce:import kind="algorithm" src="sce:std/merge/sheet_show.scxml" as="SheetShow"/>
+  <!-- The most a macrostep costs (docs/adr/0169, D2 item 5): at most 378 microsteps,
+       the most the bound of the internal queue admits (a write, a row or a column queued
+       by a person's change, the recompute each queues, and the error.execution either
+       can raise), each at most a recompute, sheet_settle within its 2^25 ticks and
+       sheet_show within the 2^24 of a call. No list of the sheet is named by a limit,
+       so the cost is the same at every build and a number holds it. -->
+  <sce:budget ticks="34359738368"/>
   <datamodel>
     <data id="node" sce:type="uint64" expr="0" sce:direction="out"/>
     <data id="hub" sce:type="bool" expr="false" sce:direction="out"/>
