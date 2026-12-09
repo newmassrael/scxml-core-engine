@@ -608,6 +608,10 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                 .chain(&stated.guarantees)
                 .any(|known| known.req == property.req)
                 || stated
+                    .invariants
+                    .iter()
+                    .any(|known| known.id == property.req)
+                || stated
                     .refinement
                     .as_ref()
                     .is_some_and(|refinement| refinement.req == property.req);
@@ -1478,14 +1482,36 @@ fn kept_of<'a>(sender: &'a Composed, by: &str) -> Result<&'a str, Undischarged> 
                      too",
                     other.form.element()
                 )),
-                None => Undischarged::Undeclared(format!(
-                    "the properties {} of `{}` guarantee no `{by}`",
-                    sender.documents.properties.path.display(),
-                    sender.name
-                )),
+                None => no_guarantee(sender, by),
             },
         ),
     }
+}
+
+/// Why `by` discharges nothing where the properties of `sender` state no
+/// guarantee of that name: it is an invariant of the machine's own state, on
+/// which no property of another machine rests (docs/adr/0115, D16), or it is
+/// nothing they state.
+fn no_guarantee(sender: &Composed, by: &str) -> Undischarged {
+    if sender
+        .documents
+        .properties
+        .model
+        .invariants
+        .iter()
+        .any(|known| known.id == by)
+    {
+        return Undischarged::Undeclared(format!(
+            "`{by}` is an invariant of `{}`, of its own state, and a property of another \
+             machine rests on none: an assumption is discharged by a guarantee",
+            sender.name
+        ));
+    }
+    Undischarged::Undeclared(format!(
+        "the properties {} of `{}` guarantee no `{by}`",
+        sender.documents.properties.path.display(),
+        sender.name
+    ))
 }
 
 /// The condition of the guarantee `by` of `sender` as its document writes
@@ -1593,11 +1619,7 @@ fn kept_sending(
                          other condition lets the machine stop"
                     ))
                 }
-                None => Undischarged::Undeclared(format!(
-                    "the properties {} of `{}` guarantee no `{by}`",
-                    sender.documents.properties.path.display(),
-                    sender.name
-                )),
+                None => no_guarantee(sender, by),
             },
         );
     };
@@ -4009,6 +4031,42 @@ mod tests {
                  `post` no event by the SCXML Event I/O Processor, so the guarantee discharges \
                  nothing"
             ]
+        );
+    }
+
+    /// docs/adr/0115, D16: an invariant is of its machine's own state, and no
+    /// assumption of another machine is discharged by it. Turns red if a
+    /// discharge whose `by` names an invariant is taken, or refused as a
+    /// guarantee its machine does not state.
+    #[test]
+    fn no_assumption_is_discharged_by_an_invariant() {
+        let guarantee = r#"<sce:guarantee><sce:always req="GUARD-1" cond="!post.In('shut')"/>
+            </sce:guarantee>"#;
+        let mut documents = argued(&format!(
+            r#"<sce:discharge assume="POST-ENV-1" of="post" by="gate_kept" from="gate"/>{guarantee}"#
+        ));
+        let (text, model) = properties(
+            "guard_contract",
+            r#"<sce:machine src="guard_gate.scxml"/>
+            <sce:guarantee>
+                <sce:always req="GATE-1" cond="!sent('#post', 'post.revoke')"/>
+            </sce:guarantee>
+            <sce:invariant id="gate_kept" cond="complaints &gt;= 0"/>"#,
+        );
+        let contract = documents.members[1]
+            .contract
+            .as_mut()
+            .expect("the gate's contract");
+        contract.properties.model = model;
+        contract.properties.text = text;
+        let problems = undeclared(&documents);
+        let expected = "the discharge of `POST-ENV-1` of `post` by `gate_kept` of `gate`: \
+                        `gate_kept` is an invariant of `gate`, of its own state, and a property \
+                        of another machine rests on none: an assumption is discharged by a \
+                        guarantee";
+        assert!(
+            problems.iter().any(|problem| problem == expected),
+            "missing {expected:?} in {problems:?}"
         );
     }
 

@@ -598,6 +598,7 @@ pub(super) fn read(
                         assumptions: Vec::new(),
                         arrives_settled: false,
                         guarantees: Vec::new(),
+                        invariants: Vec::new(),
                         refinement: None,
                         source_location: None,
                     },
@@ -1401,6 +1402,14 @@ pub(super) fn unjudged(properties: &PropertiesModel) -> Vec<String> {
             "`{}` (<sce:refines>) on the properties of a deployment, which has no \
              translation: a refinement is of one machine (docs/adr/0214, D8)",
             refinement.req
+        ));
+    }
+    for invariant in &properties.invariants {
+        refusals.push(format!(
+            "`{}` (<sce:invariant>) on the properties of a deployment, which has no \
+             translation: an invariant is of one machine's own state, and the product reads \
+             what each member publishes (docs/adr/0115, D16; docs/adr/0214, D8)",
+            invariant.id
         ));
     }
     refusals
@@ -5626,8 +5635,9 @@ mod tests {
     /// for is refused by name, never left out. Turns red if an assumption, a
     /// name read of no machine, a machine the product has no member of, a
     /// state a machine has none of, `_event`, a `previous()` outside an
-    /// `<sce:step>` or inside another, or a call of anything else is taken,
-    /// or a condition that reads no machine passes for nothing.
+    /// `<sce:step>` or inside another, a call of anything else or an
+    /// invariant is taken, or a condition that reads no machine passes for
+    /// nothing.
     #[test]
     fn what_a_property_of_a_deployment_cannot_say_is_refused_by_name() {
         let place = "`HOLDERS-1` (<sce:always>)";
@@ -5699,6 +5709,17 @@ mod tests {
                     "{place}: previous() reads the observation before, which only an \
                      <sce:step> condition reads"
                 ),
+            ),
+            // docs/adr/0115, D16.
+            (
+                format!(
+                    r#"<sce:invariant id="kept" cond="first.In('idle')"/>{}"#,
+                    always("!first.In('holding')")
+                ),
+                "`kept` (<sce:invariant>) on the properties of a deployment, which has no \
+                 translation: an invariant is of one machine's own state, and the product reads \
+                 what each member publishes (docs/adr/0115, D16; docs/adr/0214, D8)"
+                    .to_string(),
             ),
         ] {
             let refusals = untranslated(&judged_by(&body));

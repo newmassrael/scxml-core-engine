@@ -4298,8 +4298,10 @@ fn parse_properties(
             },
         ));
     }
+    let invariants = read_invariants(root, doc, &mut seen)?;
     // docs/adr/0156, D6: a document that declares a refinement guarantees
-    // that, and may guarantee nothing more.
+    // that, and may guarantee nothing more; docs/adr/0115, D16: one that
+    // states an invariant may guarantee nothing.
     let guarantees = match guarantee_blocks.first() {
         Some(block) => {
             let guarantees = read_properties_of(block, label, &mut seen)?;
@@ -4319,7 +4321,7 @@ fn parse_properties(
             }
             guarantees
         }
-        None if declares_refinement => Vec::new(),
+        None if declares_refinement || !invariants.is_empty() => Vec::new(),
         None => {
             return Err(located(
                 root,
@@ -4343,9 +4345,58 @@ fn parse_properties(
         assumptions,
         arrives_settled,
         guarantees,
+        invariants,
         refinement,
         source_location: forge_source_location_of(root, doc),
     })
+}
+
+/// The `<sce:invariant id cond>` elements of a properties document
+/// (docs/adr/0115, D16), in document order: each `id` an identifier, taken
+/// by no other invariant and no `sce:req` of the document (`seen`), since a
+/// verdict names each by it.
+fn read_invariants(
+    root: &roxmltree::Node,
+    doc: &str,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Result<Vec<PropertyInvariant>, Located<ForgeError>> {
+    let mut invariants = Vec::new();
+    for node in sce_children(root, "invariant") {
+        let element = "<sce:invariant>";
+        let id = required_text(&node, element, "id", doc)?;
+        if !is_observer_name(&id) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: element.into(),
+                    attr: "id".into(),
+                    value: id,
+                    rule: "an identifier a verdict names the invariant by: an ASCII letter or an \
+                           underscore, then letters, digits and underscores"
+                        .into(),
+                },
+            ));
+        }
+        if !seen.insert(id.clone()) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind: ForgeKind::Properties,
+                    what: "property".into(),
+                    id,
+                },
+            ));
+        }
+        let cond = required_text(&node, element, "cond", doc)?;
+        invariants.push(PropertyInvariant {
+            id,
+            cond,
+            line: Some(row_of(&node)),
+        });
+    }
+    Ok(invariants)
 }
 
 /// The contracts and the discharges of the properties of a deployment
