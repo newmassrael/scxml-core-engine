@@ -71,6 +71,9 @@ pub const MACHINE: Machine = Machine {
                 lease_ms: {{ peer.members.lease_ms }},
                 provisional_ms: {{ peer.members.provisional_ms }},
                 max_instances: {{ peer.members.max_instances }},
+{#- deploy.yaml `members.max_subscriptions` (docs/adr/0152, D8), written for an open machine an
+    audience of a `subscribable:` admits; 0 for one no audience admits, whose members hold none. -#}
+                max_subscriptions: {% if peer.members.max_subscriptions %}{{ peer.members.max_subscriptions }}{% else %}0{% endif %},
             },
             peer:
 {%- endif %}
@@ -133,6 +136,24 @@ pub const MACHINE: Machine = Machine {
                 hold_ms: {{ peer.link.hold_ms }},
                 verify: {{ optional_name(peer.link.verify) }},
                 receipt: {{ receipt(peer.link.receipt) }},
+{#- The values of the peer this machine's instances may subscribe to over the binding
+    (docs/adr/0152, D6), as `subscribable::values` read them against the document: where the
+    publisher reads a session's key, and the record `field.notify.<value>` is read by. -#}
+                subscribed: &[
+{%- for value in peer.link.subscribed %}
+                    sce_rust_mesh::peers::Subscribed {
+                        value: "{{ value.value | escape_rust }}",
+{%- if value.key_from.source == "field" %}
+                        key_from: sce_rust_mesh::peers::KeyFrom::Field("{{ value.key_from.field | escape_rust }}"),
+{%- elif value.key_from.source == "client" %}
+                        key_from: sce_rust_mesh::peers::KeyFrom::Client,
+{%- else %}
+                        key_from: sce_rust_mesh::peers::KeyFrom::One,
+{%- endif %}
+                        record: "{{ value.record | escape_rust }}",
+                    },
+{%- endfor %}
+                ],
             },
 {%- elif peer.link.kind == "https_accept" %}
             link: PeerLink::HttpsAccept {
@@ -215,6 +236,20 @@ pub const MACHINE: Machine = Machine {
 {%- else %}
         position_from: None,
 {%- endif %}
+{#- deploy.yaml `subscribable:` (docs/adr/0152, D1 and D8): the values the sessions publish, as
+    `subscribable::values` read them against the document, each with the description of its
+    record the saved value is written by. -#}
+        subscribable: &[
+{%- for value in published %}
+            sce_rust_mesh::peers::Subscribable {
+                value: "{{ value.value | escape_rust }}",
+                audience: &[{% for machine in value.audience %}"{{ machine | escape_rust }}"{% if not loop.last %}, {% endif %}{% endfor %}],
+                tombstones: {{ value.tombstones }},
+                tombstone_retention_ms: {{ value.tombstone_retention_ms }},
+                record: "{{ value.record | escape_rust }}",
+            },
+{%- endfor %}
+        ],
     }),
 {%- else %}
     sessions: None,

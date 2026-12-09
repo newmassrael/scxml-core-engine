@@ -140,6 +140,7 @@ impl ClientSettings {
             hold_ms,
             verify,
             receipt,
+            subscribed: _,
         } = peer.link
         else {
             return None;
@@ -729,6 +730,7 @@ mod tests {
                 hold_ms: 9_000,
                 verify: None,
                 receipt: Receipt::Transport,
+                subscribed: &[],
             },
         }
     }
@@ -782,6 +784,7 @@ mod tests {
                 hold_ms: 9_000,
                 verify: Some("servers"),
                 receipt: Receipt::Transport,
+                subscribed: &[],
             },
             ..dialed(HttpsAuthenticator::Key)
         };
