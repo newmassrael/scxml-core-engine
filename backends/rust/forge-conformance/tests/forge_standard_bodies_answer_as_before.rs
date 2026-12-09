@@ -25,10 +25,15 @@
 //!   place by a binary search, ending the walk at an ancestor that is a node,
 //!   where the earlier body counted the siblings at each step of the walk over
 //!   the whole digest.
+//! - `undo_field_plan_answers_as_its_rescanning_body`:
+//!   `sce:std/merge/undo_field_plan` reads the batch's writes once and plans a
+//!   step from each, where the earlier body walked every version to find them,
+//!   and every version again to find the earlier writes of each.
 //!
 //! Gated on `alloc`, as the numerical harness is.
 #![cfg(feature = "alloc")]
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use sce_portable_bytes::{Inline, ListStorage};
@@ -46,6 +51,18 @@ mod generated {
     }
     pub mod acl_membership {
         include!(concat!(env!("OUT_DIR"), "/acl_membership.rs"));
+    }
+    pub mod field_version {
+        include!(concat!(env!("OUT_DIR"), "/field_version.rs"));
+    }
+    pub mod field_version_compare {
+        include!(concat!(env!("OUT_DIR"), "/field_version_compare.rs"));
+    }
+    pub mod hlc_compare {
+        include!(concat!(env!("OUT_DIR"), "/hlc_compare.rs"));
+    }
+    pub mod hlc_timestamp {
+        include!(concat!(env!("OUT_DIR"), "/hlc_timestamp.rs"));
     }
     pub mod acl_privilege {
         include!(concat!(env!("OUT_DIR"), "/acl_privilege.rs"));
@@ -65,14 +82,22 @@ mod generated {
     pub mod merkle_prune {
         include!(concat!(env!("OUT_DIR"), "/merkle_prune.rs"));
     }
+    pub mod undo_field_plan {
+        include!(concat!(env!("OUT_DIR"), "/undo_field_plan.rs"));
+    }
+    pub mod undo_step {
+        include!(concat!(env!("OUT_DIR"), "/undo_step.rs"));
+    }
 }
 
 use generated::acl_ace::AclAcePayload;
 use generated::acl_edge::AclEdgePayload;
 use generated::acl_privilege::AclPrivilegePayload;
 use generated::change_entry::ChangeEntryPayload;
+use generated::field_version::FieldVersionPayload;
 use generated::item_version::ItemVersionPayload;
 use generated::merkle_node::MerkleNodePayload;
+use generated::undo_step::UndoStepPayload;
 
 /// What a call answers: the list it returns, or the name of its failure in the
 /// contract (`precondition`, `capacity-exceeded`).
@@ -766,6 +791,224 @@ fn merkle_prune_answers_as_its_counting_body() {
             pruned(&nodes, keep),
             pruned_by_the_earlier_body(&nodes, keep),
             "forty changes over the whole clock, keep {keep}"
+        );
+    }
+}
+
+// sce:std/merge/undo_field_plan
+
+/// A write of a field, as `field_version` holds it.
+#[derive(Clone, Copy, Debug)]
+struct Write {
+    entity: u64,
+    field: u32,
+    wall: i64,
+    counter: u32,
+    node: u64,
+    arrival: u64,
+    batch: u64,
+    origin: u8,
+    reverts: u64,
+    value_wall: i64,
+    value_counter: u32,
+    value_node: u64,
+}
+
+impl Write {
+    /// Which of two writes came later, by their stamps.
+    fn stamp_order(&self, other: &Write) -> Ordering {
+        (self.wall, self.counter, self.node).cmp(&(other.wall, other.counter, other.node))
+    }
+
+    fn same_field(&self, other: &Write) -> bool {
+        self.entity == other.entity && self.field == other.field
+    }
+}
+
+/// A step of a plan, as `undo_step` holds it: the field, the verdict, the
+/// stamp to restore and the winner's stamp.
+type Step = (u64, u32, u8, i64, u32, u64, i64, u32, u64);
+
+/// The plan `sce:std/merge/undo_field_plan` makes to undo `batch` over
+/// `versions`.
+fn planned(versions: &[Write], batch: u64, floor: u64) -> Answer<Step> {
+    let versions: Vec<FieldVersionPayload> = versions
+        .iter()
+        .map(|w| FieldVersionPayload {
+            entity_id: w.entity,
+            field_id: w.field,
+            wall_time: w.wall,
+            counter: w.counter,
+            node_id: w.node,
+            arrival: w.arrival,
+            batch_id: w.batch,
+            origin: w.origin,
+            reverts_batch: w.reverts,
+            value_wall_time: w.value_wall,
+            value_counter: w.value_counter,
+            value_node_id: w.value_node,
+        })
+        .collect();
+    let mut out = <Inline as ListStorage>::empty_list();
+    generated::undo_field_plan::undo_field_plan(&versions, batch, floor, &mut out)
+        .map_err(|failure| failure.contract_name())?;
+    Ok(out
+        .as_slice()
+        .iter()
+        .map(|step: &UndoStepPayload| {
+            (
+                step.entity_id,
+                step.field_id,
+                step.verdict,
+                step.restore_wall_time,
+                step.restore_counter,
+                step.restore_node_id,
+                step.winner_wall_time,
+                step.winner_counter,
+                step.winner_node_id,
+            )
+        })
+        .collect())
+}
+
+/// The plan as the body before the batch's writes were read once made it,
+/// written here as it was: every version walked for the batch's writes, and
+/// for each one every version again for an earlier write of the batch to the
+/// same field, then the field's winner and the write before the batch's first.
+fn planned_by_the_earlier_body(versions: &[Write], batch: u64, floor: u64) -> Answer<Step> {
+    if batch == 0 || versions.iter().filter(|v| v.batch == batch).count() > 256 {
+        return Err(PRECONDITION);
+    }
+    let mut out = Vec::new();
+    for v in versions.iter().filter(|v| v.batch == batch) {
+        let first = !versions
+            .iter()
+            .any(|u| u.batch == batch && u.same_field(v) && u.stamp_order(v) == Ordering::Less);
+        if !first {
+            continue;
+        }
+        let mut winner: Option<Write> = None;
+        let mut base: Option<Write> = None;
+        for w in versions.iter().filter(|w| w.same_field(v)) {
+            if winner.is_none_or(|win| w.stamp_order(&win) == Ordering::Greater) {
+                winner = Some(*w);
+            }
+            if w.stamp_order(v) == Ordering::Less
+                && base.is_none_or(|below| w.stamp_order(&below) == Ordering::Greater)
+            {
+                base = Some(*w);
+            }
+        }
+        let winner = winner.expect("the write itself is of its field");
+        let (code, restore) = if v.arrival <= floor {
+            (3, (0, 0, 0))
+        } else if winner.origin == 2 && winner.reverts == batch {
+            (2, (0, 0, 0))
+        } else if winner.batch == batch {
+            (
+                0,
+                base.map_or((0, 0, 0), |below| {
+                    (below.value_wall, below.value_counter, below.value_node)
+                }),
+            )
+        } else {
+            (1, (0, 0, 0))
+        };
+        let shown = if code == 1 {
+            (winner.wall, winner.counter, winner.node)
+        } else {
+            (0, 0, 0)
+        };
+        out.push((
+            v.entity, v.field, code, restore.0, restore.1, restore.2, shown.0, shown.1, shown.2,
+        ));
+    }
+    Ok(out)
+}
+
+/// A history of up to eleven writes over a few entities and fields, with
+/// stamps close enough to meet, a wall time below 0 among them, and batches,
+/// undos and arrivals at random.
+fn versions_of(rng: &mut Rng) -> Vec<Write> {
+    let (entities, fields) = (1 + rng.below(3), 1 + rng.below(3));
+    (0..rng.below(12))
+        .map(|_| Write {
+            entity: rng.below(entities) as u64,
+            field: rng.below(fields) as u32,
+            wall: rng.below(6) as i64 - 1,
+            counter: rng.below(3) as u32,
+            node: rng.below(3) as u64,
+            arrival: rng.below(20) as u64,
+            batch: rng.below(4) as u64,
+            origin: rng.below(3) as u8,
+            reverts: rng.below(4) as u64,
+            value_wall: rng.below(100) as i64,
+            value_counter: rng.below(3) as u32,
+            value_node: rng.below(5) as u64,
+        })
+        .collect()
+}
+
+/// `sce:std/merge/undo_field_plan` against the body before it on random
+/// histories, every verdict among the answers, a batch of 0 and histories that
+/// meet in their stamps; then histories of 1024 writes whose batch wrote 256
+/// times, the most it may, and 257 times. Red if a write of another batch
+/// counts as an earlier write of the batch (a step goes missing), if the
+/// batch's writes are not taken in the order the history holds them, or if
+/// the winner is sought among the batch's writes alone.
+#[test]
+fn undo_field_plan_answers_as_its_rescanning_body() {
+    let mut rng = Rng(0x5EED_D0F1_0001);
+    let mut verdicts = [0usize; 4];
+    let mut refused = 0;
+    for round in 0..20_000 {
+        let versions = versions_of(&mut rng);
+        let batch = rng.below(4) as u64;
+        let floor = rng.below(10) as u64;
+        let earlier = planned_by_the_earlier_body(&versions, batch, floor);
+        match &earlier {
+            Ok(steps) => {
+                for step in steps {
+                    verdicts[usize::from(step.2)] += 1;
+                }
+            }
+            Err(_) => refused += 1,
+        }
+        assert_eq!(
+            planned(&versions, batch, floor),
+            earlier,
+            "round {round}: versions {versions:?}, batch {batch}, floor {floor}"
+        );
+    }
+    assert!(
+        verdicts[0] > 3_000 && verdicts[1] > 2_000 && verdicts[2] > 400 && verdicts[3] > 2_000,
+        "every verdict is judged often enough: {verdicts:?}"
+    );
+    assert!(
+        refused > 2_500,
+        "a batch of 0 is refused often enough: {refused}"
+    );
+    for written in [256, 257] {
+        let versions: Vec<Write> = (0..1024u64)
+            .map(|at| Write {
+                entity: at % 7,
+                field: (at % 5) as u32,
+                wall: (at / 3) as i64,
+                counter: (at % 3) as u32,
+                node: at % 2,
+                arrival: at % 11,
+                batch: if at < written { 9 } else { at % 9 },
+                origin: (at % 3) as u8,
+                reverts: at % 10,
+                value_wall: at as i64,
+                value_counter: (at % 4) as u32,
+                value_node: at,
+            })
+            .collect();
+        assert_eq!(
+            planned(&versions, 9, 4),
+            planned_by_the_earlier_body(&versions, 9, 4),
+            "a history of 1024 writes, {written} of them the batch's"
         );
     }
 }

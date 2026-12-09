@@ -72,117 +72,123 @@
       </sce:if>
     </sce:foreach>
     <sce:require cond="members &lt;= 256"/>
+    <!-- The batch's writes, read once, in the order `versions` holds them:
+         a step is planned from each, and only they are its earlier writes. -->
+    <sce:var name="writes" type="list&lt;record:Version&gt;[256]"/>
+    <sce:foreach item="b" in="versions">
+      <sce:if cond="b.batchId === batch">
+        <sce:append target="writes" expr="b"/>
+      </sce:if>
+    </sce:foreach>
     <sce:var name="out" type="list&lt;record:Step&gt;[256]"/>
-    <sce:foreach item="v" in="versions">
-      <sce:if cond="v.batchId === batch">
-        <sce:var name="first" type="bool" init="true"/>
-        <sce:foreach item="u" in="versions">
-          <sce:if cond="u.batchId === batch &amp;&amp; u.entityId === v.entityId &amp;&amp; u.fieldId === v.fieldId">
-            <sce:var name="before" type="int32" init="order(u, v)"/>
-            <sce:if cond="before &lt; 0">
-              <sce:assign target="first" expr="false"/>
+    <sce:foreach item="v" in="writes">
+      <sce:var name="first" type="bool" init="true"/>
+      <sce:foreach item="u" in="writes">
+        <sce:if cond="u.entityId === v.entityId &amp;&amp; u.fieldId === v.fieldId">
+          <sce:var name="before" type="int32" init="order(u, v)"/>
+          <sce:if cond="before &lt; 0">
+            <sce:assign target="first" expr="false"/>
+          </sce:if>
+        </sce:if>
+      </sce:foreach>
+      <sce:if cond="first">
+        <sce:var name="hasWinner" type="bool" init="false"/>
+        <sce:var name="winner" type="record:Version">
+          <sce:set name="entityId" expr="0"/>
+          <sce:set name="fieldId" expr="0"/>
+          <sce:set name="wallTime" expr="0"/>
+          <sce:set name="counter" expr="0"/>
+          <sce:set name="nodeId" expr="0"/>
+          <sce:set name="arrival" expr="0"/>
+          <sce:set name="batchId" expr="0"/>
+          <sce:set name="origin" expr="0"/>
+          <sce:set name="revertsBatch" expr="0"/>
+          <sce:set name="valueWallTime" expr="0"/>
+          <sce:set name="valueCounter" expr="0"/>
+          <sce:set name="valueNodeId" expr="0"/>
+        </sce:var>
+        <sce:var name="hasBase" type="bool" init="false"/>
+        <sce:var name="base" type="record:Version">
+          <sce:set name="entityId" expr="0"/>
+          <sce:set name="fieldId" expr="0"/>
+          <sce:set name="wallTime" expr="0"/>
+          <sce:set name="counter" expr="0"/>
+          <sce:set name="nodeId" expr="0"/>
+          <sce:set name="arrival" expr="0"/>
+          <sce:set name="batchId" expr="0"/>
+          <sce:set name="origin" expr="0"/>
+          <sce:set name="revertsBatch" expr="0"/>
+          <sce:set name="valueWallTime" expr="0"/>
+          <sce:set name="valueCounter" expr="0"/>
+          <sce:set name="valueNodeId" expr="0"/>
+        </sce:var>
+        <sce:foreach item="w" in="versions">
+          <sce:if cond="w.entityId === v.entityId &amp;&amp; w.fieldId === v.fieldId">
+            <sce:var name="againstWinner" type="int32" init="0"/>
+            <sce:if cond="hasWinner">
+              <sce:assign target="againstWinner" expr="order(w, winner)"/>
+            </sce:if>
+            <sce:if cond="!hasWinner || againstWinner &gt; 0">
+              <sce:assign target="winner.wallTime" expr="w.wallTime"/>
+              <sce:assign target="winner.counter" expr="w.counter"/>
+              <sce:assign target="winner.nodeId" expr="w.nodeId"/>
+              <sce:assign target="winner.batchId" expr="w.batchId"/>
+              <sce:assign target="winner.origin" expr="w.origin"/>
+              <sce:assign target="winner.revertsBatch" expr="w.revertsBatch"/>
+              <sce:assign target="hasWinner" expr="true"/>
+            </sce:if>
+            <sce:var name="againstFirst" type="int32" init="order(w, v)"/>
+            <sce:if cond="againstFirst &lt; 0">
+              <sce:var name="againstBase" type="int32" init="0"/>
+              <sce:if cond="hasBase">
+                <sce:assign target="againstBase" expr="order(w, base)"/>
+              </sce:if>
+              <sce:if cond="!hasBase || againstBase &gt; 0">
+                <sce:assign target="base.wallTime" expr="w.wallTime"/>
+                <sce:assign target="base.counter" expr="w.counter"/>
+                <sce:assign target="base.nodeId" expr="w.nodeId"/>
+                <sce:assign target="base.valueWallTime" expr="w.valueWallTime"/>
+                <sce:assign target="base.valueCounter" expr="w.valueCounter"/>
+                <sce:assign target="base.valueNodeId" expr="w.valueNodeId"/>
+                <sce:assign target="hasBase" expr="true"/>
+              </sce:if>
             </sce:if>
           </sce:if>
         </sce:foreach>
-        <sce:if cond="first">
-          <sce:var name="hasWinner" type="bool" init="false"/>
-          <sce:var name="winner" type="record:Version">
-            <sce:set name="entityId" expr="0"/>
-            <sce:set name="fieldId" expr="0"/>
-            <sce:set name="wallTime" expr="0"/>
-            <sce:set name="counter" expr="0"/>
-            <sce:set name="nodeId" expr="0"/>
-            <sce:set name="arrival" expr="0"/>
-            <sce:set name="batchId" expr="0"/>
-            <sce:set name="origin" expr="0"/>
-            <sce:set name="revertsBatch" expr="0"/>
-            <sce:set name="valueWallTime" expr="0"/>
-            <sce:set name="valueCounter" expr="0"/>
-            <sce:set name="valueNodeId" expr="0"/>
-          </sce:var>
-          <sce:var name="hasBase" type="bool" init="false"/>
-          <sce:var name="base" type="record:Version">
-            <sce:set name="entityId" expr="0"/>
-            <sce:set name="fieldId" expr="0"/>
-            <sce:set name="wallTime" expr="0"/>
-            <sce:set name="counter" expr="0"/>
-            <sce:set name="nodeId" expr="0"/>
-            <sce:set name="arrival" expr="0"/>
-            <sce:set name="batchId" expr="0"/>
-            <sce:set name="origin" expr="0"/>
-            <sce:set name="revertsBatch" expr="0"/>
-            <sce:set name="valueWallTime" expr="0"/>
-            <sce:set name="valueCounter" expr="0"/>
-            <sce:set name="valueNodeId" expr="0"/>
-          </sce:var>
-          <sce:foreach item="w" in="versions">
-            <sce:if cond="w.entityId === v.entityId &amp;&amp; w.fieldId === v.fieldId">
-              <sce:var name="againstWinner" type="int32" init="0"/>
-              <sce:if cond="hasWinner">
-                <sce:assign target="againstWinner" expr="order(w, winner)"/>
-              </sce:if>
-              <sce:if cond="!hasWinner || againstWinner &gt; 0">
-                <sce:assign target="winner.wallTime" expr="w.wallTime"/>
-                <sce:assign target="winner.counter" expr="w.counter"/>
-                <sce:assign target="winner.nodeId" expr="w.nodeId"/>
-                <sce:assign target="winner.batchId" expr="w.batchId"/>
-                <sce:assign target="winner.origin" expr="w.origin"/>
-                <sce:assign target="winner.revertsBatch" expr="w.revertsBatch"/>
-                <sce:assign target="hasWinner" expr="true"/>
-              </sce:if>
-              <sce:var name="againstFirst" type="int32" init="order(w, v)"/>
-              <sce:if cond="againstFirst &lt; 0">
-                <sce:var name="againstBase" type="int32" init="0"/>
-                <sce:if cond="hasBase">
-                  <sce:assign target="againstBase" expr="order(w, base)"/>
-                </sce:if>
-                <sce:if cond="!hasBase || againstBase &gt; 0">
-                  <sce:assign target="base.wallTime" expr="w.wallTime"/>
-                  <sce:assign target="base.counter" expr="w.counter"/>
-                  <sce:assign target="base.nodeId" expr="w.nodeId"/>
-                  <sce:assign target="base.valueWallTime" expr="w.valueWallTime"/>
-                  <sce:assign target="base.valueCounter" expr="w.valueCounter"/>
-                  <sce:assign target="base.valueNodeId" expr="w.valueNodeId"/>
-                  <sce:assign target="hasBase" expr="true"/>
-                </sce:if>
-              </sce:if>
-            </sce:if>
-          </sce:foreach>
-          <sce:var name="code" type="uint8" init="1"/>
-          <sce:var name="restoreWall" type="int64" init="0"/>
-          <sce:var name="restoreCount" type="uint32" init="0"/>
-          <sce:var name="restoreNode" type="uint64" init="0"/>
-          <sce:if cond="v.arrival &lt;= floor">
-            <sce:assign target="code" expr="3"/>
+        <sce:var name="code" type="uint8" init="1"/>
+        <sce:var name="restoreWall" type="int64" init="0"/>
+        <sce:var name="restoreCount" type="uint32" init="0"/>
+        <sce:var name="restoreNode" type="uint64" init="0"/>
+        <sce:if cond="v.arrival &lt;= floor">
+          <sce:assign target="code" expr="3"/>
+        <sce:else>
+          <sce:if cond="winner.origin === 2 &amp;&amp; winner.revertsBatch === batch">
+            <sce:assign target="code" expr="2"/>
           <sce:else>
-            <sce:if cond="winner.origin === 2 &amp;&amp; winner.revertsBatch === batch">
-              <sce:assign target="code" expr="2"/>
-            <sce:else>
-              <sce:if cond="winner.batchId === batch">
-                <sce:assign target="code" expr="0"/>
-                <sce:if cond="hasBase">
-                  <sce:assign target="restoreWall" expr="base.valueWallTime"/>
-                  <sce:assign target="restoreCount" expr="base.valueCounter"/>
-                  <sce:assign target="restoreNode" expr="base.valueNodeId"/>
-                </sce:if>
+            <sce:if cond="winner.batchId === batch">
+              <sce:assign target="code" expr="0"/>
+              <sce:if cond="hasBase">
+                <sce:assign target="restoreWall" expr="base.valueWallTime"/>
+                <sce:assign target="restoreCount" expr="base.valueCounter"/>
+                <sce:assign target="restoreNode" expr="base.valueNodeId"/>
               </sce:if>
-            </sce:else>
             </sce:if>
           </sce:else>
           </sce:if>
-          <sce:var name="step" type="record:Step">
-            <sce:set name="entityId" expr="v.entityId"/>
-            <sce:set name="fieldId" expr="v.fieldId"/>
-            <sce:set name="verdict" expr="code"/>
-            <sce:set name="restoreWallTime" expr="restoreWall"/>
-            <sce:set name="restoreCounter" expr="restoreCount"/>
-            <sce:set name="restoreNodeId" expr="restoreNode"/>
-            <sce:set name="winnerWallTime" expr="code === 1 ? winner.wallTime : 0"/>
-            <sce:set name="winnerCounter" expr="code === 1 ? winner.counter : 0"/>
-            <sce:set name="winnerNodeId" expr="code === 1 ? winner.nodeId : 0"/>
-          </sce:var>
-          <sce:append target="out" expr="step"/>
+        </sce:else>
         </sce:if>
+        <sce:var name="step" type="record:Step">
+          <sce:set name="entityId" expr="v.entityId"/>
+          <sce:set name="fieldId" expr="v.fieldId"/>
+          <sce:set name="verdict" expr="code"/>
+          <sce:set name="restoreWallTime" expr="restoreWall"/>
+          <sce:set name="restoreCounter" expr="restoreCount"/>
+          <sce:set name="restoreNodeId" expr="restoreNode"/>
+          <sce:set name="winnerWallTime" expr="code === 1 ? winner.wallTime : 0"/>
+          <sce:set name="winnerCounter" expr="code === 1 ? winner.counter : 0"/>
+          <sce:set name="winnerNodeId" expr="code === 1 ? winner.nodeId : 0"/>
+        </sce:var>
+        <sce:append target="out" expr="step"/>
       </sce:if>
     </sce:foreach>
     <sce:return expr="out"/>
