@@ -688,12 +688,19 @@ guarantee's is, and one that still holds is vacuous and refused. A violation is 
 is. Its verdict is reported and recorded by its id apart from the guarantees' (`invariants` of
 `schemas/sce-formal-verdicts.v1.schema.json`).
 
-**No contract.** An invariant is no guarantee. It is not among what a machine keeps for a deployment's composition
-(D12; ADR 0214, D9): a `<sce:discharge>` whose `by` names one is refused by name, so no property of another machine
-rests on it. The properties of a deployment state none, refused by name, since the product reads what each member
-publishes (ADR 0214, D8); a member's invariants are judged where its own properties are. The alterations of the
-machine (D15, coverage) are judged against its guarantees alone, which are what it promises. The obligation manifest
-of ADR 0169 is derived with no input from the author, and lists none.
+**No contract, and an obligation all the same.** An invariant is no guarantee. It is not among what a machine keeps
+for a deployment's composition (D12; ADR 0214, D9): a `<sce:discharge>` whose `by` names one is refused by name, so
+no property of another machine rests on it, and nothing it says is an emission or an assumption of a peer. The
+properties of a deployment state none, refused by name, since the product reads what each member publishes (ADR 0214,
+D8); a member's invariants are judged where its own properties are. Being left out of what composes is not being left
+out of what must be shown: an invariant is an obligation of the machine itself. So the obligation manifest of ADR 0169
+lists each, of a kind of its own (`invariant`), for each exploration of the same machine the set of documents holds,
+by the name `invariant:<properties>:<node>:<id>:<exploration>`; its statement is the invariant as the properties
+module states it, its discharger TLC, and its key the digest of the same inputs a guarantee's verdict is recorded
+with (the properties, the machine, the exploration and the judge's pins), so that whether it was judged can be asked
+of the manifest. A properties document that states an invariant in a set that holds no exploration of its machine is
+refused by name. The alterations of the machine (D15, coverage) are judged against its invariants as against its
+guarantees: an invariant that no alteration breaks holds for nothing, and cannot catch the fault it was written for.
 
 ## Sources
 
