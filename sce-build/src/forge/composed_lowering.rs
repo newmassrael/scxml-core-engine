@@ -320,9 +320,19 @@ impl RecordEnv for StatechartRecords {
             .and_then(|scope| scope.enums.get(alias))
             .ok_or_else(unheld)?;
         // The enum of the same document: an enum of the same values another
-        // document declares is another enum (docs/adr/0086, section 5.1).
+        // document declares is another enum (docs/adr/0086, section 5.1). The
+        // statechart's own aliases are read with their documents' identities
+        // first; the enums the machine holds are held with none
+        // (`import_source::scoped_enum`), so among them a namesake of the same
+        // values would pass for the field's document. A name made for a
+        // document the statechart does not import (docs/adr/0054) is never one
+        // of its aliases, and is found among the rest.
+        if let Some((name, _)) = self.scope.enums.iter().find(|(_, own)| own.is(written)) {
+            return Ok(name.clone());
+        }
         self.enums
             .iter()
+            .filter(|(name, _)| !self.scope.enums.contains_key(name.as_str()))
             .find(|(_, held)| held.is(written))
             .map(|(name, _)| name.clone())
             .ok_or_else(unheld)
@@ -2615,6 +2625,60 @@ fn field_from_unit(
 mod tests {
     use super::test_support::*;
     use super::*;
+
+    /// docs/adr/0086, section 5.1: the enum a record's field holds is named by
+    /// the statechart's alias of that document, and where the statechart
+    /// imports only another document of the same name and values, by the name
+    /// made for the field's own document (docs/adr/0054), never by the alias
+    /// of the namesake. Turns red if `StatechartRecords::enum_name` reads the
+    /// enums the machine holds, which carry no identity, before the
+    /// statechart's own aliases.
+    #[test]
+    fn a_fields_enum_is_named_by_its_document_and_not_by_a_namesake() {
+        use crate::forge::value_type::{ScopedEnum, ScopedRecord, ScopedVariant};
+        let level_of = |identity: &str| ScopedEnum {
+            identity: identity.to_string(),
+            name: "level".to_string(),
+            variants: vec![ScopedVariant {
+                name: "low".to_string(),
+                value: 0,
+            }],
+            underlying: SceType::Uint8,
+            strict: true,
+        };
+        let mut order = ScopedRecord {
+            identity: "/a/order.scxml".to_string(),
+            name: "order".to_string(),
+            ..ScopedRecord::default()
+        };
+        order
+            .scope
+            .enums
+            .insert("Level".to_string(), level_of("/a/level.scxml"));
+        let mut scope = TypeScope::default();
+        scope
+            .enums
+            .insert("Level".to_string(), level_of("/b/level.scxml"));
+        scope.records.insert("Order".to_string(), order);
+        let mut records = StatechartRecords {
+            scope,
+            records: BTreeMap::new(),
+            enums: BTreeMap::from([
+                ("Level".to_string(), level_of("")),
+                ("level_2".to_string(), level_of("")),
+            ]),
+            unions: BTreeMap::new(),
+        };
+        assert_eq!(
+            records.enum_name("Order", "Level"),
+            Ok("level_2".to_string())
+        );
+        records
+            .scope
+            .enums
+            .insert("Mine".to_string(), level_of("/a/level.scxml"));
+        assert_eq!(records.enum_name("Order", "Level"), Ok("Mine".to_string()));
+    }
 
     #[test]
     fn each_record_is_reached_once_an_inner_one_first() {
