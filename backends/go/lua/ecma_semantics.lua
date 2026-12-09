@@ -818,6 +818,45 @@ function Object.keys(t)
     return keys
 end
 
+-- ECMA-262 15.8 the Math object, as the global a document reads it under and
+-- may replace: a `<data>`, an `<assign>` or a script's write puts the
+-- document's own value under the name, as ECMA-262 lets it do to a property of
+-- the global object.
+--
+-- The frontend writes a reference it proves is this object in Lua's own `math`
+-- directly; this table answers a reference it cannot prove, one some write of
+-- the document may have replaced, when no write has. So its members are the
+-- ones that lowering knows (`builtins::MATH_CONSTANTS` and `MATH_FUNCTIONS` in
+-- sce-build), each computed as that lowering computes it.
+Math = {
+    E = _sce_engine.math.exp(1),
+    LN10 = _sce_engine.math.log(10),
+    LN2 = _sce_engine.math.log(2),
+    LOG10E = 1 / _sce_engine.math.log(10),
+    LOG2E = 1 / _sce_engine.math.log(2),
+    PI = _sce_engine.math.pi,
+    SQRT1_2 = _sce_engine.math.sqrt(0.5),
+    SQRT2 = _sce_engine.math.sqrt(2),
+    abs = _sce_engine.math.abs,
+    acos = _sce_engine.math.acos,
+    asin = _sce_engine.math.asin,
+    atan = _sce_engine.math.atan,
+    ceil = _sce_engine.math.ceil,
+    cos = _sce_engine.math.cos,
+    exp = _sce_engine.math.exp,
+    floor = _sce_engine.math.floor,
+    log = _sce_engine.math.log,
+    max = _sce_engine.math.max,
+    min = _sce_engine.math.min,
+    pow = function(base, exponent) return base ^ exponent end,
+    random = _sce_engine.math.random,
+    round = _scxml_round,
+    sin = _sce_engine.math.sin,
+    sqrt = _sce_engine.math.sqrt,
+    tan = _sce_engine.math.tan,
+}
+_sce_engine.Math = Math
+
 -- ECMA-262 15.5.1.1 / 15.7.1.1 / 15.6.1.1: the three constructors CALLED AS
 -- FUNCTIONS, which is how an SCXML author converts a payload that arrived as
 -- text. Each is exactly the corresponding abstract operation, so they are the
