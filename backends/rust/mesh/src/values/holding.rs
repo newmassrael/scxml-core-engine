@@ -38,6 +38,7 @@ use alloc::vec::Vec;
 
 use sce_rust_runtime::json::{self, Value as Json};
 
+use crate::values::taking::takes_page;
 use crate::values::wire::{Asked, Change, Cursor, End, Reset, Subscribe, Value, ValueEndReason};
 
 /// One subscription the client holds.
@@ -78,22 +79,22 @@ pub enum Taken {
 }
 
 /// D7: whether a unit's move of a value from the version `from` to the version `to` is taken
-/// by a client that holds the value whole at `held` (`None`: not whole).
-pub fn takes_move(held: Option<u64>, from: u64, to: u64) -> bool {
-    held == Some(from) && from <= to
-}
+/// by a client that holds the value whole at `held` (`None`: not whole). Proved by Verus, as
+/// the rule [`continues`] takes a page by is (the module `taking`).
+pub use crate::values::taking::takes_move;
 
 /// D7: whether the page `page` continues `held`, the cursor the client holds now, of a
-/// subscription whose cursor its request named as `named` (`None`: the request named none).
+/// subscription whose cursor its request named as `named` (`None`: the request named none):
+/// the rule of `taking::takes_page` over what of the page and the cursors is the same.
 pub fn continues(held: &Cursor, named: Option<&Cursor>, page: &Reset) -> bool {
-    match &page.after {
-        None => named == Some(held),
-        Some(after) => matches!(
-            held,
-            Cursor::Reading { generation, first, after: at }
-                if *generation == page.generation && *first == page.first && at == after
-        ),
-    }
+    let continues_read = matches!(
+        held,
+        Cursor::Reading { generation, first, after }
+            if *generation == page.generation
+                && *first == page.first
+                && page.after.as_ref() == Some(after)
+    );
+    takes_page(page.after.is_none(), named == Some(held), continues_read)
 }
 
 /// The subscriptions a client holds, numbered in rising order from 1.

@@ -39,6 +39,7 @@ use sce_rust_session_store::{
 use crate::peers::Subscribable;
 
 pub mod holding;
+mod taking;
 pub mod wire;
 
 /// The key of the one row of a value that is one row: the deterministic CBOR of the empty array,
