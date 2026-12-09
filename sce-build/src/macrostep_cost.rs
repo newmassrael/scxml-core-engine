@@ -42,7 +42,7 @@ use crate::forge::term::{Atom, Term};
 use crate::forge::value_type::WrittenType;
 use crate::internal_queue_bound::MacrostepLength;
 use crate::microstep_bounds::MicrostepBounds;
-use crate::model::{Action, ContentSite, DoneDataContent, Param, SCXMLModel};
+use crate::model::{Action, ContentSite, Datamodel, DoneDataContent, Param, SCXMLModel};
 
 /// What the length of a `<send>`'s and a `<cancel>`'s walk is named: the delayed
 /// sends pending at once.
@@ -78,20 +78,10 @@ pub struct TransitionCost {
 impl MacrostepCost {
     /// What a macrostep of `model` costs, with what it imports read relative to
     /// `base_dir`. The length is read from the model the static lowering
-    /// lowers, where which statement and which guard can fail is known.
+    /// lowers, where which statement and which guard can fail is known
+    /// ([`lowered_length`]).
     pub fn of(model: &SCXMLModel, base_dir: &Path) -> Self {
-        let mut lowered = model.clone();
-        let (length, pending) =
-            match crate::forge::static_lowering::lower_rust(&mut lowered, &model.name) {
-                Ok(_) => (MacrostepLength::of(&lowered), pending_sends(&lowered)),
-                Err(refused) => (
-                    Err(format!(
-                        "the static lowering refuses the document ({refused}), so which of its \
-                         statements can fail is not known"
-                    )),
-                    Term::atom(Atom::unbounded(PENDING)),
-                ),
-            };
+        let (length, pending) = lowered_length(model);
         let imports = imports_cost(&model.forge_imports, base_dir);
         let mut walk = Walk {
             content: ContentCost::of(&imports),
@@ -184,6 +174,30 @@ impl MacrostepCost {
                 .reaction_budget
                 .and_then(|ticks| over_budget(&subject, &term, Budget::Reaction(ticks)))
         })
+    }
+}
+
+/// How many microsteps a macrostep of `model` takes at most, and the delayed
+/// sends pending at once, each read from the model as the static lowering
+/// leaves it. A document under a data model other than `sce-static` is one the
+/// lowering leaves as it is (`crate::forge::static_lowering::lower`), so it is
+/// read as written, with no copy lowered for nothing; a `sce-static` one is read
+/// from a copy the Rust lowering lowers, the one lowering every lane's verdict
+/// reads, so the verdict is alike on every lane.
+fn lowered_length(model: &SCXMLModel) -> (Result<MacrostepLength, String>, Term) {
+    if model.datamodel != Datamodel::SceStatic {
+        return (MacrostepLength::of(model), pending_sends(model));
+    }
+    let mut lowered = model.clone();
+    match crate::forge::static_lowering::lower_rust(&mut lowered, &model.name) {
+        Ok(_) => (MacrostepLength::of(&lowered), pending_sends(&lowered)),
+        Err(refused) => (
+            Err(format!(
+                "the static lowering refuses the document ({refused}), so which of its \
+                 statements can fail is not known"
+            )),
+            Term::atom(Atom::unbounded(PENDING)),
+        ),
     }
 }
 
