@@ -297,10 +297,20 @@ declared after the function. A call of one that writes a wide value inside an ex
 place holds, are refused by name. A statechart's adapter makes the algorithm's record where it holds it and lends
 it by its address, and writes what the algorithm writes into a local of its own.
 
+Fixed (2026-12-09), an adapter's answer, by the same rule: a statechart's adapter answers the machine as an
+algorithm answers its caller. A record, an optional record or a union it answers is written into the adapter's
+member of the machine's scratch (`answered`, a struct apart from the calls' union, since an expression reads the
+answer after another call it makes has run), which the machine hands it after its storage as `T *out`, and the
+adapter answers that address, which the machine's expression reads the value through; a narrow value it answers
+itself. One that may fail is handed the statement's failure record last and hands it on to the algorithm, and
+answers a zero where the call failed, which no statement writes; its `_result_t` and `_take` are gone. An
+expression that calls one adapter that answers in place twice is refused by name: the second answer would be
+written over the first before the expression read it.
+
 What is left builds a value of a bound in a frame by the contract of what it calls, not by the machine's own
-spelling, each to be removed by its own record: an adapter's own result returned by value to the machine, the
-record an adapter makes in the algorithm's type and the value it takes back, each a local of the adapter while the
-call is made, and a seam's argument and a map's value held in a local while the call is made.
+spelling, each to be removed by its own record: the record an adapter makes in the algorithm's type and the value it
+takes back, each a local of the adapter while the call is made, and a seam's argument and a map's value held in a
+local while the call is made.
 
 Held by tests: `c11_renders_into_a_buffer_of_the_templates_longest_text` (no compound literal of the bound, the
 buffer a member of the scratch), `a_text_is_lifted_into_the_union_by_its_reader` (the lifted value a member of the
@@ -331,7 +341,13 @@ The algorithm's contract: `a_c11_algorithm_is_lent_its_wide_values_and_writes_th
 `a_c11_algorithm_narrows_a_union_by_its_tag`, `an_optional_record_is_held_read_and_written_where_proven`, the
 golden `tests/forge/expected/algorithm_checked_arith.c.h`, and
 `c11_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack`, whose algorithms take, hand on and write
-back a record of a text of 262141 bytes and read a field of it on a thread of a 128 KiB stack.
+back a record of a text of 262141 bytes and read a field of it on a thread of a 128 KiB stack. The adapter's answer:
+`a_c11_machine_lends_an_algorithm_the_record_it_makes_and_names_the_place_it_writes` (the adapter's signature, the
+place the machine hands and reads, no `_take`), `c11_maps_the_machines_union_into_the_units_and_back`,
+`c11_holds_the_optional_record_of_the_scenario_machine_in_the_runtime_struct`,
+`c11_an_adapters_answer_is_a_member_of_its_own_apart_from_the_calls_union`,
+`a_c11_adapter_is_handed_the_failure_record_and_read_through_its_answer` and
+`a_c11_adapter_answering_in_place_is_called_once_in_an_expression`.
 
 ## Alternatives considered
 
