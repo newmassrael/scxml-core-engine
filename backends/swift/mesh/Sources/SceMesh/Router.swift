@@ -641,8 +641,8 @@ public final class Router {
         for change in delivered {
             // These bytes decoded on arrival, and decoding is a function of the bytes alone.
             var reader = SceCursor(change)
-            if let decoded = try? Envelope.decode(&reader) {
-                effects.append(deliver(decoded, peer: peer))
+            if let decoded = try? Envelope.decode(&reader), let effect = deliver(decoded, peer: peer) {
+                effects.append(effect)
             }
         }
         return .done(effects)
@@ -664,16 +664,6 @@ public final class Router {
     /// What the receive half released, as effects, in release order, followed by the rows it observed.
     private func effectsOf(_ outcome: Outcome, peer: String?) -> [Effect] {
         let released = outcome.released.compactMap { envelope -> Effect? in
-            // A causal route's control message never reaches an engine (docs/adr/0085, section
-            // 3.2); one on a binding that is not causal is no message of its route, and is dropped.
-            if envelope.pattern == .causalVector {
-                return nil
-            }
-            // The patterns of a subscription to a published value (docs/adr/0152, D4) are a server's
-            // and a client core's, and never reach an engine; this core carries none, so one is dropped.
-            if valuePatterns.contains(envelope.pattern) {
-                return nil
-            }
             // A reply's responder was checked on arrival.
             if let wireID = replyTo(envelope) {
                 return answer(envelope, wireID: wireID, peer: peer)
@@ -768,6 +758,15 @@ private func saturatingSubtract(_ a: Int64, _ b: Int64) -> Int64 {
     return b < 0 ? Int64.max : Int64.min
 }
 
+/// Whether an envelope of `pattern` is one an engine is told of. A causal route's control message is
+/// not (docs/adr/0085, section 3.2): one on a binding that is not causal is no message of its route, and
+/// is dropped. Nor are the patterns of a subscription to a published value (docs/adr/0152, D4), which
+/// are a server's and a client core's: one that took its place in an order, or passed a duplicate
+/// window, is dropped once it is released.
+private func reachesEngine(_ pattern: PatternKind) -> Bool {
+    pattern != .causalVector && !valuePatterns.contains(pattern)
+}
+
 /// The row an envelope of another epoch, or of a replica the view does not hold, raises.
 private func viewMismatch(_ source: String, _ epoch: UInt64, _ replica: Replica?) -> Signal {
     .causalViewMismatch(source: source, epoch: epoch, replica: replica?.description ?? "")
@@ -777,7 +776,14 @@ private func viewMismatch(_ source: String, _ epoch: UInt64, _ replica: Replica?
 /// sender's engine wrote; a payload in another codec is bytes the engine's text surface cannot be
 /// handed, so it is §mesh-16.7 row 4 naming that codec. `peer` is the binding it arrived on, when a
 /// receipt rather than a tick released it.
-private func deliver(_ envelope: Envelope, peer: String?) -> Effect {
+///
+/// The one place an envelope is handed toward the engine, which every path that releases one passes,
+/// a binding's receive and a causal route's alike: an envelope whose pattern reaches no engine
+/// (`reachesEngine`) is handed nothing here, whichever path released it.
+private func deliver(_ envelope: Envelope, peer: String?) -> Effect? {
+    guard reachesEngine(envelope.pattern) else {
+        return nil
+    }
     switch payloadText(envelope) {
     case let .text(text):
         // §mesh-10.7: `_event.invokeid` of an inbound request is its wire invokeid, as RFC 4122 text.
