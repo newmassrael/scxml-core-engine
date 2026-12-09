@@ -238,7 +238,7 @@ fn every_optional_element_an_algorithm_holds_is_spelled_in_optional_of_its_type(
     ] {
         // The return and the local hold their value, so a text or byte string in
         // them states its bound (docs/adr/0086, section 1.4); the parameter is a
-        // view of its argument and states none.
+        // view of its argument and states the most it takes (docs/adr/0169, D2.4).
         let kept = written
             .replace("string&gt;", "string[16]&gt;")
             .replace("bytes&gt;", "bytes[16]&gt;");
@@ -248,7 +248,7 @@ fn every_optional_element_an_algorithm_holds_is_spelled_in_optional_of_its_type(
        sce:kind="algorithm" name="slot_probe" version="1.0">
 {imports}
   <sce:signature>
-    <sce:param name="given" type="{written}"/>
+    <sce:param name="given" type="{kept}"/>
     <sce:return type="{kept}"/>
   </sce:signature>
   <sce:body>

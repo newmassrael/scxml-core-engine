@@ -110,8 +110,10 @@ fn every_backend() -> Vec<(&'static str, Vec<&'static str>)> {
 /// An algorithm of no import whose one parameter, return and local are declared
 /// `param`, `ret` and `local`, returning `null`. The return and the local hold
 /// their value, so a text or byte string in them states its bound (docs/adr/0086,
-/// section 1.4); the parameter is a view of its argument and states none.
+/// section 1.4); the parameter is a view of its argument and states the most it
+/// takes (docs/adr/0169, D2.4).
 fn slots(param: &str, ret: &str, local: &str) -> String {
+    let param = held(param);
     let ret = held(ret);
     let local = held(local);
     format!(
@@ -131,8 +133,8 @@ fn slots(param: &str, ret: &str, local: &str) -> String {
     )
 }
 
-/// `written` as a slot that holds its value declares it: every text and byte
-/// string inside an optional bounded, at 16 bytes.
+/// `written` as a slot declares it: every text and byte string inside an
+/// optional bounded, at 16 bytes.
 fn held(written: &str) -> String {
     written
         .replace("string&gt;", "string[16]&gt;")
