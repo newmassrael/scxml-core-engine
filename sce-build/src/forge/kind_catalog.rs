@@ -1316,7 +1316,8 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  MAXIMUM, MINIMUM, ABS, NEGATE, CLZ, SELECT, the bitwise, logical and \
                  shift operators and the comparisons, the reductions REDUCE_ALL, REDUCE_ANY, \
                  REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, CAST, TABLE, REVERSE, \
-                 TRANSPOSE, SLICE, PAD, TILE, CONCAT, CONST_SHAPE, GATHER and SCATTER \
+                 TRANSPOSE, SLICE, PAD, TILE, CONCAT, CONST_SHAPE, GATHER, SCATTER, \
+                 AVG_POOL2D and MAX_POOL2D \
                  (tensor-graph/operator-not-admitted); a zero point, a multiplier, a \
                  shift and a table are the outputs of a CONST and a shape_t argument \
                  the output of a CONST_SHAPE (tensor-graph/argument-not-constant); a \
