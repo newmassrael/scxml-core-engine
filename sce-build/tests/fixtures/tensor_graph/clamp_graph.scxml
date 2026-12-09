@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0177, D9: the smallest tensor graph, one CLAMP, which the Rust
-     lane lowers and every other backend refuses to generate by name. -->
+<!-- docs/adr/0177, D9: the smallest tensor graph, one CLAMP, which every
+     backend lowers. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="tensor-graph" name="clamp_graph"

@@ -170,9 +170,8 @@ pub const fn kind_class(kind: ForgeKind) -> KindClass {
         // ([`awaits_runtime`]), not as a missing template.
         ForgeKind::Seam => KindClass::Generic,
         // docs/adr/0177, D9: a tensor graph is read and checked on every
-        // backend and lowered by the lanes of [`TENSOR_GRAPH_BACKENDS`]; every
-        // other backend refuses it by name ([`awaits_runtime`]), not as a
-        // missing template.
+        // backend and lowered by the lanes of [`TENSOR_GRAPH_BACKENDS`], every
+        // backend's.
         ForgeKind::TensorGraph => KindClass::Generic,
     }
 }
@@ -461,10 +460,9 @@ pub const SEAM_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 /// (`forge/<lane>/tensor_graph.<ext>.jinja2`), which spells it; a lane is its
 /// template, its fragment of the numerical harness held to the same oracle,
 /// and the dispatch arm that renders it (the order of work, step 6). Rust is
-/// its first lane, then C11, C++, Go, Kotlin, Python and Swift. Another backend joins this list in the change that gives it
-/// the same, and in no other change; until then it, and the Interpreter,
-/// refuses a tensor graph by name (`generate/unsupported-feature`,
-/// [`crate::forge::tensor_graph::document_ungenerated`]).
+/// its first lane, then C11, C++, Go, Kotlin, Python and Swift, so every
+/// backend lowers a tensor graph; a backend added later joins this list in the
+/// change that gives it the same, and in no other change.
 pub const TENSOR_GRAPH_BACKENDS: &[Language] = &[
     Language::Rust,
     Language::C11,
@@ -1023,8 +1021,7 @@ pub const fn awaits_runtime(kind: ForgeKind, lang: Language) -> bool {
         // its dispatch (`generate/unsupported-feature`).
         ForgeKind::Seam => !lists(SEAM_BACKENDS, lang),
         // docs/adr/0177, D9: a tensor graph is read and checked on every
-        // backend, and a backend that does not lower one refuses it by name in
-        // its dispatch (`generate/unsupported-feature`).
+        // backend, and lowered by the lanes of [`TENSOR_GRAPH_BACKENDS`].
         ForgeKind::TensorGraph => !lists(TENSOR_GRAPH_BACKENDS, lang),
         _ => false,
     }
@@ -1917,21 +1914,16 @@ mod tests {
     }
 
     /// docs/adr/0177, D9: a tensor graph is read and checked on every backend
-    /// and lowered by the lanes that have landed, Rust first, so a lane emits
-    /// it and every other backend lets it through the matrix to the dispatch
-    /// that refuses it by name.
+    /// and lowered by the lanes of [`TENSOR_GRAPH_BACKENDS`], Rust first, and
+    /// every backend has its lane.
     #[test]
-    fn a_tensor_graph_is_refused_by_name_on_every_backend_until_its_lanes_land() {
+    fn every_backend_lowers_a_tensor_graph() {
         assert_eq!(kind_class(ForgeKind::TensorGraph), KindClass::Generic);
         for &lang in Language::ALL {
-            let landed = TENSOR_GRAPH_BACKENDS.contains(&lang);
+            assert!(TENSOR_GRAPH_BACKENDS.contains(&lang), "{lang:?}");
             assert_eq!(
                 lookup(ForgeKind::TensorGraph, lang),
-                if landed {
-                    EmitOutcome::Emit
-                } else {
-                    EmitOutcome::RuntimeMissing
-                },
+                EmitOutcome::Emit,
                 "{lang:?}"
             );
             assert!(check(ForgeKind::TensorGraph, lang).is_ok(), "{lang:?}");
