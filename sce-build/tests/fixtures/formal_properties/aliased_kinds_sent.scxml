@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The event aliased_kinds.scxml sends itself: a mark, a value of the enum of
+     static_shapes_kind.scxml, which this document imports as `Mark`, and the
+     outcomes, a list of values of the union of static_shapes_result.scxml,
+     which this document imports as `Result`, where the machine imports them
+     as `Kind` and `Outcome`. An enum and a union are each of the document
+     that declares it, never of the alias that names it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="aliased_kinds_sent"
+       sce:event-name="aliased_kinds.sent">
+  <sce:import kind="enum" src="static_shapes_kind.scxml" as="Mark"/>
+  <sce:import kind="union" src="static_shapes_result.scxml" as="Result"/>
+  <datamodel>
+    <data id="mark" sce:type="enum:Mark" sce:direction="in"/>
+    <data id="outcomes" sce:type="list&lt;union:Result&gt;[2]" sce:direction="in"/>
+  </datamodel>
+</scxml>

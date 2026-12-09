@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a machine that sends itself an enum value and a list
+     of union values as the fields of an event whose schema imports the enum's
+     and the union's documents under other aliases (`Mark` and `Result`,
+     where the machine names them `Kind` and `Outcome`). An enum and a union
+     are each their document, whatever alias names it, so the event carries
+     the values the machine holds, and the mark it reads back is the one it
+     sent: `wrong` is never entered. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="aliased_kinds" initial="idle">
+  <sce:import kind="enum" src="static_shapes_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="static_shapes_late.scxml" as="Late"/>
+  <sce:import kind="union" src="static_shapes_result.scxml" as="Outcome"/>
+  <sce:import kind="event-schema" src="aliased_kinds_sent.scxml" as="Sent"/>
+  <datamodel>
+    <data id="mark" sce:type="enum:Kind" expr="Kind.late"/>
+    <data id="got" sce:type="enum:Kind" expr="Kind.taken"/>
+    <data id="late" sce:type="union:Outcome">
+      <sce:set name="kind" expr="Kind.late"/>
+      <sce:set name="last" expr="5"/>
+    </data>
+    <data id="outcomes" sce:type="list&lt;union:Outcome&gt;[2]"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="go" target="run"/>
+  </state>
+  <state id="run">
+    <onentry>
+      <sce:append target="outcomes" expr="late"/>
+      <send event="aliased_kinds.sent">
+        <param name="mark" expr="mark"/>
+        <param name="outcomes" expr="outcomes"/>
+      </send>
+    </onentry>
+    <transition event="error.execution" target="wrong"/>
+    <transition event="aliased_kinds.sent" cond="_event.data.mark === Kind.late" target="right">
+      <assign location="got" expr="_event.data.mark"/>
+    </transition>
+    <transition event="aliased_kinds.sent" target="wrong"/>
+  </state>
+  <final id="right"/>
+  <final id="wrong"/>
+</scxml>

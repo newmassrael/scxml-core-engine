@@ -123,7 +123,10 @@ judge() {
 # bound integer-range and ends every macrostep (docs/adr/0156, D17); a record,
 # a union and an optional value, built, read and written in place, whose
 # integer beside them stays in its bound and whose statements never fail
-# (docs/adr/0156, D17); a delayed send to the internal queue, which a cancel
+# (docs/adr/0156, D17); an enum value and a list of union values sent as the
+# fields of an event whose schema names their documents by other aliases,
+# each one kind by its document (docs/adr/0156, D17); a delayed send to the
+# internal queue, which a cancel
 # removes and which may come before an event the external queue holds, and the
 # same send to the external queue, which never can (docs/adr/0156, D17); a
 # send whose delay is computed from the turn's instant, which comes due
@@ -347,6 +350,8 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every macrostep ends: holds within: the most events from outside (4) reached" \
         "SHAPES-1 (<sce:always>): holds within: the most events from outside (4) reached" \
         "SHAPES-2 (<sce:always>): holds within: the most events from outside (4) reached" \
+        "every property holds as judged"
+    judge_properties aliased_kinds_properties.scxml aliased_kinds_exploration.scxml 0 \
         "every property holds as judged"
     # docs/adr/0163, D15, "A violation through a lift": a machine that lifts
     # the text an event carries and keeps a number of what it read, the gauge
