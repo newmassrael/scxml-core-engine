@@ -70,6 +70,10 @@ const PICTURES: &[(&str, &[&str])] = &[
     // with its parameters, failures and contracts nested under it
     // (docs/adr/0170, D1).
     ("seam", &[]),
+    // A tensor graph is its inputs, its outputs and its operators; its
+    // reading is the pseudocode page, where each operator is a line with its
+    // arguments (docs/adr/0177, D5).
+    ("tensor-graph", &[]),
     // The declaration kinds of the test profile are lists and one tree of
     // matchers; their reading is the pseudocode page and the field table.
     ("test-case", &[]),

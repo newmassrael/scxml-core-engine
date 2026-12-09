@@ -382,6 +382,11 @@ fn forge_doc_provenance(doc: &ForgeDocument) -> (&'static str, &str, &Option<Sou
             &m.source_location,
         ),
         ForgeDocument::Seam(m) => ("<scxml sce:kind=\"seam\">", &m.name, &m.source_location),
+        ForgeDocument::TensorGraph(m) => (
+            "<scxml sce:kind=\"tensor-graph\">",
+            &m.name,
+            &m.source_location,
+        ),
     }
 }
 

@@ -68,6 +68,7 @@ on:
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/view-reference/**'
+      - 'backends/rust/tensor-graph-reference/**'
       - 'backends/rust/regexp/**'
       - 'backends/rust/json-text/**'
       - 'backends/rust/contract-observer/**'

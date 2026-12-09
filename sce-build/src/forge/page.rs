@@ -228,6 +228,9 @@ pub enum Word {
     /// and operations are nested under it, so the line names the word a shape
     /// closes the block with.
     Seam,
+    /// A tensor graph's head (docs/adr/0177, D5). Its inputs, outputs and
+    /// operators are nested under it.
+    TensorGraph,
     /// The blocks of a seam document (docs/adr/0170, D1): its world, its init
     /// and each operation. Each opens the block of what it declares, so its
     /// line names the word a shape closes it with. A call of the world is
@@ -545,6 +548,7 @@ impl Word {
         Word::Inductive,
         Word::Record,
         Word::Seam,
+        Word::TensorGraph,
         Word::World,
         Word::Init,
         Word::Operation,
@@ -799,6 +803,7 @@ fn en_word(w: Word) -> &'static str {
         Word::Inductive => "inductive",
         Word::Record => "record",
         Word::Seam => "seam",
+        Word::TensorGraph => "tensor-graph",
         Word::World => "world",
         Word::Init => "init",
         Word::Operation => "operation",
@@ -1458,6 +1463,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Inductive => "귀납형",
         Word::Record => "레코드",
         Word::Seam => "이음매",
+        Word::TensorGraph => "텐서그래프",
         // `초기화` rather than `초기`: `initial` already spends `초기` for the
         // state a machine starts in, and a seam's init is the call that sets
         // its state up, so the two must read apart.

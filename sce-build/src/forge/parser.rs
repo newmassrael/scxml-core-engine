@@ -20,6 +20,7 @@ use crate::read_ledger;
 use crate::DocumentLabel;
 
 mod seam;
+mod tensor_graph;
 
 /// Construct a [`Located<ForgeError>`] from a node + the enclosing
 /// document's diagnostic label.
@@ -1236,6 +1237,9 @@ fn parse_forge_from_node(
         ForgeKind::View => parse_view(root, label).map(ForgeDocument::View),
         ForgeKind::Inductive => parse_inductive(root, label).map(ForgeDocument::Inductive),
         ForgeKind::Seam => seam::parse_seam(root, label).map(ForgeDocument::Seam),
+        ForgeKind::TensorGraph => {
+            tensor_graph::parse_tensor_graph(root, label).map(ForgeDocument::TensorGraph)
+        }
         // A `test-component` is a statechart (docs/SCE_TEST_PROFILE.md
         // §11.5), read by the statechart parser.
         kind @ (ForgeKind::Statechart | ForgeKind::TestComponent) => Err(located(
@@ -22252,6 +22256,9 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     "default-endian",
     "direction",
     "dma-burst-align",
+    // A tensor graph's input or output: its TOSA data type, and its static shape
+    // beside it (docs/adr/0177, D5; `forge::parser::tensor_graph`).
+    "dtype",
     // A codec's statement that its encode can refuse a value (SCE_FORGE.md
     // §4.6, docs/adr/0065).
     "encode-may-fail",
@@ -22349,12 +22356,15 @@ const KNOWN_SCE_ATTRS: &[&str] = &[
     // into a list (docs/adr/0014).
     "separator",
     "service",
+    "shape",
     "since",
     "strict-variants",
     "subfunc",
     // The text a content-line codec writes and reads for an enum variant
     // (docs/adr/0015).
     "text",
+    // The TOSA profile a tensor graph is of, on its root (docs/adr/0177, D2).
+    "tosa-profile",
     // Whether a text hole of a text template is the program's own or came from
     // outside it, which the fence marks (docs/adr/0087, section 3.1).
     "trust",

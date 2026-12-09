@@ -1273,6 +1273,56 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
             ],
             example: Example::Document(include_str!("../../kind-examples/seam.scxml")),
         },
+        K::TensorGraph => KindGuide {
+            role: KindRole::Computation,
+            summary: "One exact integer function written as TOSA's operator graph: typed tensor \
+                      inputs, constants and operators, each value defined once, whose result is \
+                      the one TOSA 1.1.0's integer profile defines on every target.",
+            choose_when: &[
+                "the text gives a quantized network or a fixed integer pipeline over tensors: \
+                 a matrix product, a rescale back to eight bits, a clamp, an argmax",
+                "the function's weights are fixed when the document is written, inline or in a \
+                 file held to its digest, and its answer must agree bit for bit wherever it runs",
+            ],
+            distinct_from: &[
+                apart!(
+                    K::Transform,
+                    "a transform is one expression per scalar output; a tensor graph is a graph \
+                     of TOSA operators over whole tensors of static shape",
+                ),
+                apart!(
+                    K::Interpolation,
+                    "an interpolation reads values off a table of breakpoints; a tensor graph \
+                     computes with its constants through integer operators",
+                ),
+                apart!(
+                    K::Algorithm,
+                    "an algorithm's loops and branches are written by its author; a tensor \
+                     graph's are the operators TOSA defines, and nothing else is written",
+                ),
+            ],
+            notes: &[
+                "sce:tosa-profile=\"PRO-INT\" on the root, the one profile admitted \
+                 (tensor-graph/profile-not-admitted); the extensions its operators need, \
+                 EXT-INT16, EXT-INT4 or EXT-DOUBLEROUND, are read from its types, and an \
+                 experimental one is refused (tensor-graph/extension-not-admitted)",
+                "inputs and outputs are <data id sce:direction sce:type=\"tensor\" sce:dtype \
+                 sce:shape>; operators are <sce:op operator output dtype shape> in static single \
+                 assignment form, each argument an attribute of its TOSA name",
+                "the operators admitted are CONST, IDENTITY, RESHAPE, ADD, CLAMP, MATMUL, \
+                 RESCALE and ARGMAX (tensor-graph/operator-not-admitted); a zero point, a \
+                 multiplier and a shift are the outputs of a CONST \
+                 (tensor-graph/argument-not-constant)",
+                "a value is defined once (tensor-graph/value-redefined) and read below its \
+                 definition (tensor-graph/graph-not-acyclic); each operator is held to TOSA's \
+                 checks of its types and shapes (tensor-graph/shape-mismatch)",
+                "a CONST writes its values as its text, or names a file with src and sha256, the \
+                 digest of its bytes (tensor-graph/constant-digest-mismatch)",
+                "every backend reads and checks it and refuses to generate it by name until a \
+                 lane lowers it (docs/adr/0177, D9)",
+            ],
+            example: Example::Document(include_str!("../../kind-examples/tensor-graph.scxml")),
+        },
     }
 }
 

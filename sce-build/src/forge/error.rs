@@ -1863,6 +1863,116 @@ pub enum ValidationError {
     )]
     SeamModifiesRepeated { element: String, field: String },
 
+    /// docs/adr/0177, D2: a tensor graph that declares TOSA's floating-point
+    /// profile, or writes a data type of it, whose compliance is a tolerance.
+    /// `written` is what the document writes.
+    ///
+    /// Wire code: `tensor-graph/profile-not-admitted`.
+    #[error(
+        "{element}: '{written}' is of TOSA's floating-point profile, whose compliance is a \
+         tolerance; a tensor graph is of the integer profile PRO-INT, whose every operation is \
+         exact, and a floating-point model enters SCE quantized to it (docs/adr/0177, D2)"
+    )]
+    TensorGraphProfileNotAdmitted { element: String, written: String },
+
+    /// docs/adr/0177, D2: a tensor graph that writes a data type, an operator
+    /// or a rounding mode of an experimental extension of TOSA. `written` is
+    /// what the document writes, `extension` the extension it is of.
+    ///
+    /// Wire code: `tensor-graph/extension-not-admitted`.
+    #[error(
+        "{element}: '{written}' is of {extension}, an experimental extension of TOSA whose \
+         compatibility is not guaranteed, which a tensor graph does not admit until its status \
+         is Complete (docs/adr/0177, D2)"
+    )]
+    TensorGraphExtensionNotAdmitted {
+        element: String,
+        written: String,
+        extension: String,
+    },
+
+    /// docs/adr/0177, D4: an operator the accepted set of a tensor graph does
+    /// not hold, an operator of TOSA not admitted yet or a name TOSA does not
+    /// define. `admitted` is the accepted set, in the order its refusal names
+    /// it.
+    ///
+    /// Wire code: `tensor-graph/operator-not-admitted`.
+    #[error(
+        "{element}: '{operator}' is not an operator a tensor graph admits (expected: {}); the \
+         accepted set grows one operator of PRO-INT at a time, and an operator outside it is \
+         never lowered approximately (docs/adr/0177, D4)",
+        .admitted.join(", ")
+    )]
+    TensorGraphOperatorNotAdmitted {
+        element: String,
+        operator: String,
+        admitted: Vec<String>,
+    },
+
+    /// docs/adr/0177, D5: a value of a tensor graph defined twice, by two
+    /// operators, by two inputs, or by an input and an operator.
+    ///
+    /// Wire code: `tensor-graph/value-redefined`.
+    #[error(
+        "{element}: the value '{value}' is defined twice; every value of a tensor graph is \
+         defined once, by one input or by one operator (docs/adr/0177, D5)"
+    )]
+    TensorGraphValueRedefined { element: String, value: String },
+
+    /// docs/adr/0177, D5: an operator that reads a value no input and no
+    /// operator above it defines, which is a use before its definition or a
+    /// cycle, or a graph output that names no value an operator defines.
+    ///
+    /// Wire code: `tensor-graph/graph-not-acyclic`.
+    #[error(
+        "{element}: '{value}' is no value defined above it; an operator reads only the graph's \
+         inputs and the outputs of the operators above it, and a graph output names the output \
+         of an operator, so the graph has no cycle (docs/adr/0177, D5)"
+    )]
+    TensorGraphNotAcyclic { element: String, value: String },
+
+    /// docs/adr/0177, D5: an operator whose arguments its argument table or
+    /// its supported data types do not admit, or for which an `ERROR_IF` holds
+    /// or a `LEVEL_CHECK` fails, judged from the arguments' types, its
+    /// attributes and its compile time constants; or a graph output of
+    /// another type or shape than the value it names. `condition` names the
+    /// operator, the kind of condition and the condition as TOSA writes it.
+    ///
+    /// Wire code: `tensor-graph/shape-mismatch`.
+    #[error("{element}: TOSA refuses it, {condition}; the graph is not valid (docs/adr/0177, D5)")]
+    TensorGraphShapeMismatch { element: String, condition: String },
+
+    /// docs/adr/0177, D5: a constant whose file's bytes do not hash to the
+    /// SHA-256 the document declares for it. `path` is the file as the
+    /// document names it.
+    ///
+    /// Wire code: `tensor-graph/constant-digest-mismatch`.
+    #[error(
+        "{element}: the bytes of '{path}' hash to sha256 {computed}, not to the {declared} the \
+         document declares; a constant's file is the one its digest names (docs/adr/0177, D5)"
+    )]
+    TensorGraphConstantDigestMismatch {
+        element: String,
+        path: String,
+        declared: String,
+        computed: String,
+    },
+
+    /// docs/adr/0177, D5: an input PRO-INT makes a compile time constant that
+    /// reads a value no CONST defines.
+    ///
+    /// Wire code: `tensor-graph/argument-not-constant`.
+    #[error(
+        "{element}: {argument} reads '{value}', which no CONST defines; PRO-INT makes {argument} \
+         a compile time constant, which a conformant graph connects to the output of a CONST \
+         (docs/adr/0177, D5)"
+    )]
+    TensorGraphArgumentNotConstant {
+        element: String,
+        argument: String,
+        value: String,
+    },
+
     /// docs/adr/0151, D2: the key a view's result names is not one the build
     /// infers by the rules of functional dependency (a table's key; a join's
     /// pair of keys, or the left side's alone where it joins on the right

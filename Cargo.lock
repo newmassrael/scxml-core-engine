@@ -3959,6 +3959,7 @@ dependencies = [
  "sce-rust-lua",
  "sce-rust-regexp",
  "sce-rust-runtime",
+ "sce-tensor-graph-reference",
  "sce-ttcn3-validator",
  "sce-view-reference",
  "schemars 0.8.22",

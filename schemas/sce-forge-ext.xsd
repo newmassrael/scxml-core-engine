@@ -125,6 +125,9 @@
            hand: its operations, the abstract state they keep, the world
            below it and their contracts. -->
       <xs:enumeration value="seam"/>
+      <!-- docs/adr/0177, D5: one exact integer function written as TOSA's
+           operator graph, of TOSA 1.1.0's integer profile. -->
+      <xs:enumeration value="tensor-graph"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -404,6 +407,16 @@
        own diagnostic. -->
   <xs:attribute name="transition-function" type="xs:string"/>
   <xs:attribute name="direction" type="sce:directionType"/>
+  <!-- A tensor graph (docs/adr/0177, D2, D5): `sce:tosa-profile` on its
+       `<scxml>` names the TOSA profile it is of, and `sce:dtype` and
+       `sce:shape` on an input's or an output's `<data>` its TOSA data type
+       (`i8_t`) and its static shape (`[1, 4, 8]`). `xs:string` for
+       `sce:capacity`'s reason: the parser refuses a profile, a type or an
+       extension the graph does not admit with its own diagnostic, which a
+       schema type would pre-empt. -->
+  <xs:attribute name="tosa-profile" type="xs:string"/>
+  <xs:attribute name="dtype" type="xs:string"/>
+  <xs:attribute name="shape" type="xs:string"/>
 
   <!-- NL→IR Item C1 Path A — `sce:underlying-type` on a
        `sce:kind="enum"` `<scxml>` root names the fixed-width integer
@@ -4830,6 +4843,28 @@
     <xs:complexType>
       <xs:attribute name="id" type="xs:NCName" use="required"/>
       <xs:anyAttribute namespace="##other" processContents="lax"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- One operator of a tensor graph (docs/adr/0177, D5), a child of its
+       `<scxml>` in static single assignment form: `output` names the value it
+       defines, of `dtype` and `shape`, and every other attribute is an
+       argument of `operator` as TOSA's argument table names it (`A`, `B_zp`,
+       `rounding_mode`), an input naming a value defined above it. A CONST's
+       values are its text, its elements in row-major order separated by white
+       space, or the bytes of the file `src` names, held to `sha256`. Every
+       attribute is optional and the arguments are admitted unnamed for the
+       reason `retention` above is: the parser knows each operator's table,
+       decides which are required and refuses the rest by name. -->
+  <xs:element name="op">
+    <xs:complexType mixed="true">
+      <xs:attribute name="operator" type="xs:string"/>
+      <xs:attribute name="output" type="xs:string"/>
+      <xs:attribute name="dtype" type="xs:string"/>
+      <xs:attribute name="shape" type="xs:string"/>
+      <xs:attribute name="src" type="xs:string"/>
+      <xs:attribute name="sha256" type="xs:string"/>
+      <xs:anyAttribute namespace="##local" processContents="skip"/>
     </xs:complexType>
   </xs:element>
 
