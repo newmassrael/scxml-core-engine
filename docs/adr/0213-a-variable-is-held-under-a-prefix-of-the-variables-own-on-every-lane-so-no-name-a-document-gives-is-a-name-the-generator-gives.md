@@ -267,9 +267,10 @@ An input or a helper `service_handler` is refused before any lane is asked, by t
 
 **Done.** The fields and the parameters carry the prefix. The setter is `set_<snake_case name>`, as it was: it is
 what a host calls, and the one name of the struct's own in that shape is the refused one. An input
-`pending_event_data` has a setter of the name of a function of the runtime's trait, which Rust keeps apart from
-the struct's own: `run_procedure` reaches the trait's, a host that writes `machine.set_pending_event_data(…)`
-reaches the input's. `declared_names.rs` no longer claims a spelling for Rust in the scope of a procedure's
+`pending_event_data` has the setter `set_pending_event_data`. The function of the runtime's trait that takes an
+event's data had that name too, which Rust kept apart from the struct's own (`run_procedure` reached the trait's,
+a host that wrote `machine.set_pending_event_data(…)` the input's); since step 6d it is
+`sce_set_pending_event_data`. `declared_names.rs` no longer claims a spelling for Rust in the scope of a procedure's
 members: the fold is the same behind a prefix its measurement cannot see, as a state's is on Go and C11, and the
 pair `seedKey` beside `seed_key` is refused for every lane as before, by the lanes that are measured.
 
@@ -316,12 +317,13 @@ did not compile or run before this step either, `check` passes it, and it is rec
 not because a name causes it.
 
 **Still shared, a setter.** A setter is the host's name and keeps the author's spelling, so an input or a helper
-named for a setter the class has still meets it. `service_handler` is refused for every lane
-(`validation/reserved-code-identifier`, the rule Python's setter put there). `pendingEventData` is not: the C++
-template declares `setPendingEventData(std::string)` beside the input's `setPendingEventData(<its type>)` (an
-overload, or one function defined twice where the input is text), and Rust keeps the two apart as above. No
-document of the catalog declares one. It is not a member and is not moved by this step; refusing the name for
-every lane is the same rule with one more row, and is recorded here as open.
+named for a setter the class has meets it. `service_handler` is refused for every lane
+(`validation/reserved-code-identifier`, the rule Python's setter put there): the setter is the host's, which a
+host calls. The C++ template also declared `setPendingEventData(std::string)`, the function the runtime hands an
+event's data to, beside an input's `setPendingEventData(<its type>)` (an overload, or one function defined twice
+where the input is text), and Kotlin's base held that data in a property whose protected setter is the JVM method
+of that name. That function is no host's, and step 6d moves it out of the setters' shape ("Amendment,
+2026-12-09: the function the runtime hands an event's data to").
 
 **A held import (step 6c).** A procedure or a validator that imports a kind that keeps state (a codec, a filter)
 holds one unit of it. An earlier text of this record said the unit was a public member under its alias on every
@@ -825,6 +827,7 @@ the three namespaces by name, as it did before this step. That is no change, and
 | 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
 | 6b | A forge Procedure on C++, Go, Kotlin and C11 holds its data and helpers under the variables' prefix, as Rust does; Python's shift off a list and Swift's refusal by name are replaced by the same member; a procedure's data and helpers are one kind of D9 ("A forge Procedure") | Landed |
 | 6c | The unit of a stateful import a procedure or a validator holds is a member under the variables' prefix on all seven lanes, read through its holder; a host that named it by the alias (Rust, Python, a Go validator) reads it by a reader of that name (D1 form 3); an alias is a member of a procedure for D9; Swift's refusal by name is removed ("A forge Procedure", "A held import") | Landed |
+| 6d | The function the runtime hands an event's data to is in the generator's space (`sceSetPendingEventData`, `sce_set_pending_event_data`, `SceSetPendingEventData`), out of the shape of a setter a host calls; Kotlin's base keeps the property's setter private, and no lane refuses `pendingEventData` ("Still shared, a setter"; "Amendment, 2026-12-09: the function the runtime hands an event's data to") | Landed |
 | 7 | The Rust `<assign>` and `<send idlocation>` arms, and the Kotlin `<assign>` arm, that wrote the location as a member of the machine where it has no script engine and no lowered statement: reached by no document, and removed ("The arms nothing reached") | Landed |
 | 8 | The names every lane builds from an invoke's id for the machine that holds the invoke (`child_<id>` and its like), against the lane's fixed members and against each other: read for all seven, and C11's three names that went on behind the id are written with the id last ("What a lane builds from an invoke's id") | Landed |
 | 8b | The typed host-invoke interface, spelled from an invoke's id in names a host writes, under the same rule: the completion behind a half of its own on Rust, C++, Kotlin and C11 (`complete_invoke_<id>`, `completeInvoke<Id>`, `postCompleteInvoke<Id>`) and C11's records behind `invoke_`; the runtime's names, `start_<id>`, `cancel_<id>` and the other lanes keep theirs (D12, "What a lane builds from an invoke's id") | Landed |
@@ -1085,3 +1088,42 @@ The tests, each of which reads the generator's names from the generator:
   (`sce-build/tests/an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it.rs`): `check` refuses the item
   `debugger` for ECMAScript and the key `match` for Rust on every lane that generates algorithms, on the
   attribute's own row.
+
+## Amendment, 2026-12-09: the function the runtime hands an event's data to (step 6d)
+
+- Requested by: "Still shared, a setter", which left it open. Read from the templates and the runtimes, not
+  compiled:
+  - C++: the template declared `setPendingEventData(std::string)`, which `run_procedure`
+    (`sce/forge/ProcedureStateMachine.h`) calls; an input `pendingEventData` has the setter
+    `setPendingEventData(<its type>)` beside it, an overload, or one function defined twice where the input is
+    text.
+  - Rust: the trait `ProcedurePolicy` declared `set_pending_event_data(String)`, and an input
+    `pending_event_data` has an inherent setter of that name; Rust kept the two apart, `run_procedure` reaching
+    the trait's.
+  - Go: the interface `ProcedurePolicy` declared `SetPendingEventData(string)`. A Go procedure has no setter, so
+    nothing met it; the contract is the one the other runtimes mirror.
+  - Kotlin: the base held the data in `protected var pendingEventData`, whose setter is the JVM method
+    `setPendingEventData(String)`. The setter of an input `pendingEventData` of text is the same method, which the
+    Kotlin compiler for the JVM rejects as an accidental override.
+  - Swift, Python and C11 write the data to a property or a field (`pendingEventData`, `_pending_event_data`,
+    `pending_event_data`), which is no setter's name.
+- **The function is the generator's, and is named in the generator's space.** A setter a host calls is `set` and
+  the author's name on every lane that has one. The function the runtime calls with an event's data is no host's,
+  so it takes the first word D13 gave the generator: `sceSetPendingEventData` on C++, `sce_set_pending_event_data`
+  on Rust, `SceSetPendingEventData` on Go. A name whose first word is `sce` does not begin with `set`, so no
+  setter is spelled as it, whatever the document names. Kotlin's base is the property's only writer and makes its
+  setter private, as its `serviceHandler`'s already is, so no JVM method of that name is left to override.
+- Why not a refused row: refusing `pendingEventData` for every lane would take a name from the document for a name
+  the generator chose, the inverse of D8 and D13. The generator's name moves and the document's stays.
+- What the runtime calls on a procedure besides it (`initialState`, `doneData`, `executeEntryActions` and the
+  rest) begins with `set` on no lane. `setServiceHandler` is the host's and stays refused as before.
+- Tests: `an_input_named_for_the_runtimes_function_has_a_setter_of_its_own`
+  (`sce-build/tests/a_procedure_holds_what_its_document_names_under_the_variables_prefix.rs`) generates
+  `procedure_security_access` with its input named `pendingEventData` for C++, Rust and Go, counts one setter of
+  that name on C++ and Rust and none on Go, and reads the runtime's function under its new name.
+  `anInputNamedForTheEventDataHasASetterOfItsOwn` (the Kotlin runtime's `ProcedureStateMachineTest`, a jvmTest)
+  declares the text setter beside the base's property, and does not compile while that property's setter is
+  protected. `RUST_PROCEDURE_FUNCTIONS` lists the trait's new name
+  (`a_reader_is_withheld_for_every_function_a_unit_has`).
+- Migration: the goldens of the seven procedures in `tests/forge/expected` (`.h`, `.rs`, `.go`) are generated
+  again. `ProcedureStateMachine.h` is an embed input and lands with the manifest it moves. No document changes.
