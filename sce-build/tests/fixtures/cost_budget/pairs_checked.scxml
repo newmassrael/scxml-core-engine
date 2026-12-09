@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A call of pairs_budgeted over the 4096 bytes it is handed: the callee's
+  117452806 ticks and a few of its own, within the 2^28 it declares
+  (docs/adr/0169, D2 item 5). It imports what it calls, and the document that
+  calls it imports only it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="pairs_checked" version="1.0">
+  <sce:import kind="algorithm" src="pairs_budgeted.scxml" as="pairs_budgeted"/>
+  <sce:signature>
+    <sce:param name="known" type="bytes[4096]"/>
+    <sce:return type="bool"/>
+    <sce:budget ticks="268435456"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="pairs_budgeted(known)"/>
+  </sce:body>
+</scxml>
