@@ -78,6 +78,9 @@ scan_exclusions = [
     "sce-specs/",
     "sce-ttcn3-validator/",
     "tests/",
+    # The build-script client of the sce-codegen program (`sce-codegen-build`, ADR 0111 D6).
+    # Measured 2026-12-09 over its 10 Rust sources: no citation of any ledger.
+    "sce-codegen-build/",
 ]
 severity_missing = "reject"
 severity_binding = "reject"
