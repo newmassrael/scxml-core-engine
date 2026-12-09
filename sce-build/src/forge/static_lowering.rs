@@ -25526,19 +25526,21 @@ impl StaticTarget for CTarget {
                     ..
                 } => {
                     let algorithm = algorithm_record(alias)?;
-                    // The list is copied into the machine's storage for the call, of the
-                    // largest bound any list the parameter could be lent has, which the
-                    // list handed in fits ([`Self::adapter_storage`]). The count copied
-                    // is the count the view hands on, so the algorithm reads no element
-                    // the copy did not write.
+                    // The list is copied whole into the machine's storage for the call, of
+                    // the largest bound any list the parameter could be lent has
+                    // ([`Self::adapter_storage`]), and the view hands on the count copied.
+                    // The judge lends only a variable `StaticScope::record_list_argument`
+                    // takes, whose bound the storage is sized at, so no list handed in is
+                    // longer. A longer one would be a broken promise between the judge and
+                    // the lowering, which stops at `SCE_UNREACHED` (`sce/portability.h`, which
+                    // the machine's header includes) rather than copy part of it.
                     let bound = c11_record_list_bound(spec, index);
                     declarations.push(format!(
                         "{} {p}",
                         self.record_list_view(&machine_record(alias))?
                     ));
-                    let copied = format!("n{index}");
                     prelude.push_str(&format!(
-                        "    const size_t {copied} = {p}.len < {bound}u ? {p}.len : {bound}u;\n    for (size_t i = 0; i < {copied}; ++i) {{\n        s->a{index}[i] = {};\n    }}\n",
+                        "    /* Every list a call lends is held to {bound}, the bound of this storage. */\n    if ({p}.len > {bound}u) {{\n        SCE_UNREACHED();\n    }}\n    for (size_t i = 0; i < {p}.len; ++i) {{\n        s->a{index}[i] = {};\n    }}\n",
                         record_of(
                             alias,
                             algorithm.clone(),
@@ -25547,7 +25549,7 @@ impl StaticTarget for CTarget {
                         )?
                     ));
                     arguments.push(format!(
-                        "({}_view_t){{ .data = s->a{index}, .len = {copied} }}",
+                        "({}_view_t){{ .data = s->a{index}, .len = {p}.len }}",
                         algorithm.trim_end_matches("_t")
                     ));
                 }
@@ -41490,10 +41492,12 @@ mod tests {
 
     /// A C11 machine copies a list of records it lends an algorithm into storage of
     /// the largest bound a list the parameter could be lent has, a list its
-    /// deployment supplies among them (docs/adr/0109, D12), and hands the algorithm
-    /// a view of as many elements as it copied. Sized from the machine's own lists
-    /// alone, the storage held the two of `recent` and the view said six for
-    /// `table`, so the algorithm read four elements past the copy.
+    /// deployment supplies among them (docs/adr/0109, D12), copies the list whole and
+    /// hands the algorithm a view of as many elements as it copied; a list past the
+    /// storage, which the judge lends none of, stops at `SCE_UNREACHED` and is never
+    /// cut short. Sized from the machine's own lists alone, the storage held the two
+    /// of `recent` and the view said six for `table`, so the algorithm read four
+    /// elements past the copy.
     #[test]
     fn c11_a_list_its_deployment_supplies_is_lent_whole_to_an_algorithm() {
         let dir = tempfile::tempdir().expect("a temporary directory");
@@ -41596,13 +41600,15 @@ mod tests {
         );
         let adapters = lowering.adapter_defs.join("\n");
         assert!(
-            adapters.contains("const size_t n0 = p0.len < 6u ? p0.len : 6u;")
-                && adapters.contains("for (size_t i = 0; i < n0; ++i) {"),
-            "the copy runs over every element the storage holds:\n{adapters}"
+            adapters.contains("    if (p0.len > 6u) {\n        SCE_UNREACHED();\n    }\n")
+                && adapters.contains("for (size_t i = 0; i < p0.len; ++i) {")
+                && !adapters.contains("&& i < "),
+            "the whole list is copied, and one past the storage stops rather than being \
+             cut short:\n{adapters}"
         );
         assert!(
-            adapters.contains(".data = s->a0, .len = n0 }") && !adapters.contains(".len = p0.len"),
-            "the view hands on the count copied, never the count handed in:\n{adapters}"
+            adapters.contains(".data = s->a0, .len = p0.len }"),
+            "the view hands on the count copied:\n{adapters}"
         );
     }
 
