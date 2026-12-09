@@ -247,6 +247,28 @@ pub static POOL_OUTBOX_EXPIRIES: Family = Family {
     buckets: &[],
 };
 
+/// `sce_pool_queue_depth`: [`Gauge::QueueDepth`].
+pub static POOL_QUEUE_DEPTH: Family = Family {
+    name: "sce_pool_queue_depth",
+    kind: Kind::Gauge,
+    unit: "",
+    help: "Envelopes the queues this process sends on over the store hold, as it last counted \
+           them.",
+    labels: &[],
+    buckets: &[],
+};
+
+/// `sce_pool_queue_refusals`: [`Counter::QueueRefusals`].
+pub static POOL_QUEUE_REFUSALS: Family = Family {
+    name: "sce_pool_queue_refusals",
+    kind: Kind::Counter,
+    unit: "",
+    help: "Sends over the store refused at admit: their queue's window was full, or its depth \
+           could not be read.",
+    labels: &[],
+    buckets: &[],
+};
+
 /// `sce_store_commit_duration_seconds`: [`Histogram::CommitDuration`].
 pub static STORE_COMMIT_DURATION: Family = Family {
     name: "sce_store_commit_duration_seconds",
@@ -311,7 +333,7 @@ pub static CLIENT_EXCHANGES: Family = Family {
 };
 
 /// Every family of the registry, in the order an exposition renders them.
-pub static FAMILIES: [&Family; 19] = [
+pub static FAMILIES: [&Family; 21] = [
     &METRICS_INFO,
     &SERVER_EXCHANGES,
     &SERVER_HELD_EXCHANGES,
@@ -325,6 +347,8 @@ pub static FAMILIES: [&Family; 19] = [
     &POOL_LEASE_RENEWALS_REFUSED,
     &POOL_OUTBOX_DEPTH,
     &POOL_OUTBOX_EXPIRIES,
+    &POOL_QUEUE_DEPTH,
+    &POOL_QUEUE_REFUSALS,
     &STORE_COMMIT_DURATION,
     &STORE_COMMIT_BATCH_SIZE,
     &HOST_OPERATION_DURATION,
@@ -673,6 +697,8 @@ pub enum Counter {
     LeaseRenewalsRefused,
     /// An outbox entry deleted unacknowledged past its binding's `retain_ms`.
     OutboxExpiries,
+    /// A send over the store refused at admit, its queue's window full or its depth unread.
+    QueueRefusals,
     /// A start of a standard host operation answered with a failure code, or refused.
     HostOperationFailures {
         operation: HostOperation,
@@ -697,6 +723,7 @@ impl Counter {
             Counter::PoolSheds { .. } => &POOL_SHEDS,
             Counter::LeaseRenewalsRefused => &POOL_LEASE_RENEWALS_REFUSED,
             Counter::OutboxExpiries => &POOL_OUTBOX_EXPIRIES,
+            Counter::QueueRefusals => &POOL_QUEUE_REFUSALS,
             Counter::HostOperationFailures { .. } => &HOST_OPERATION_FAILURES,
             Counter::AuditAppends => &HOST_AUDIT_APPENDS,
             Counter::ClientExchanges { .. } => &CLIENT_EXCHANGES,
@@ -721,15 +748,17 @@ impl Counter {
             Counter::Loads
             | Counter::LeaseRenewalsRefused
             | Counter::OutboxExpiries
+            | Counter::QueueRefusals
             | Counter::AuditAppends => Labels::NONE,
         }
     }
 
     /// The counters of no label, each its family's one series.
-    pub const UNLABELLED: [Counter; 4] = [
+    pub const UNLABELLED: [Counter; 5] = [
         Counter::Loads,
         Counter::LeaseRenewalsRefused,
         Counter::OutboxExpiries,
+        Counter::QueueRefusals,
         Counter::AuditAppends,
     ];
 }
@@ -744,14 +773,17 @@ pub enum Gauge {
     LiveSessions,
     /// Envelopes the process holds of its durable clients' outboxes.
     OutboxDepth,
+    /// Envelopes the queues the process sends on over the store hold, as it last counted them.
+    QueueDepth,
 }
 
 impl Gauge {
     /// Every gauge.
-    pub const ALL: [Gauge; 3] = [
+    pub const ALL: [Gauge; 4] = [
         Gauge::HeldExchanges,
         Gauge::LiveSessions,
         Gauge::OutboxDepth,
+        Gauge::QueueDepth,
     ];
 
     /// The family it is the series of.
@@ -760,6 +792,7 @@ impl Gauge {
             Gauge::HeldExchanges => &SERVER_HELD_EXCHANGES,
             Gauge::LiveSessions => &POOL_LIVE_SESSIONS,
             Gauge::OutboxDepth => &POOL_OUTBOX_DEPTH,
+            Gauge::QueueDepth => &POOL_QUEUE_DEPTH,
         }
     }
 

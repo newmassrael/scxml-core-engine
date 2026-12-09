@@ -94,6 +94,20 @@
       "lanes": ["rust"]
     },
     {
+      "name": "sce_pool_queue_depth",
+      "type": "gauge",
+      "unit": "",
+      "labels": [],
+      "lanes": ["rust"]
+    },
+    {
+      "name": "sce_pool_queue_refusals",
+      "type": "counter",
+      "unit": "",
+      "labels": [],
+      "lanes": ["rust"]
+    },
+    {
       "name": "sce_store_commit_duration_seconds",
       "type": "histogram",
       "unit": "seconds",

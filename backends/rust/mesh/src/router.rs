@@ -720,6 +720,23 @@ impl Router {
         })
     }
 
+    /// How many envelopes this router holds for the sessions of `machine`, bound over the store,
+    /// that no durable checkpoint holds yet (docs/adr/0182, D6): the places they took in the
+    /// window of the queue to `machine`.
+    pub fn held_over_store(&self, machine: &str) -> usize {
+        self.persist.as_ref().map_or(0, |persist| {
+            persist
+                .open
+                .iter()
+                .chain(persist.sealed.iter().flat_map(|(_, batch)| batch.iter()))
+                .filter(|unreleased| {
+                    self.store_target(&unreleased.peer)
+                        .is_some_and(|(of, key)| of == machine && key.is_some())
+                })
+                .count()
+        })
+    }
+
     /// Checkpoint this machine: its deployment says `persistence: checkpoint`
     /// (SCE_MESH.md section 10.11). From now on every envelope the machine
     /// produces, a reply included, is held until the host reports durable a
@@ -1462,9 +1479,11 @@ impl Router {
         };
         let (bytes, sequence) = match write_envelope(peer, envelope) {
             Ok(written) => written,
+            // Told on the binding the envelope would have gone through: a session of a machine
+            // bound over the store is reached through the machine's (docs/adr/0182, D6).
             Err(signal) => {
                 return Ok(alloc::vec![Effect::Raise {
-                    peer: Some(peer_name.to_string()),
+                    peer: Some(bound_name.to_string()),
                     signal,
                 }])
             }
@@ -5792,6 +5811,35 @@ mod tests {
             Err(RouterError::UnknownPeer("rooms".to_string())),
             "a machine bound by no name"
         );
+    }
+
+    /// docs/adr/0182, D6: what the router holds for the sessions of a machine bound over the store
+    /// counts against the window of their queue until a durable checkpoint holds it, and nothing
+    /// held for a peer bound otherwise does. Red if a held envelope is not counted, one made
+    /// durable still is, or one held for another peer is.
+    #[test]
+    fn what_is_held_for_a_machines_sessions_counts_until_it_is_durable() {
+        let mut lobby = over_store("lobby", "rooms", KeyFrom::Field("room"));
+        lobby.add_peer("audit", ORDERED);
+        for (target, data, id) in [
+            ("#rooms", r#"{"room":"r1"}"#, 1),
+            ("mesh://rooms/r2", "{}", 2),
+            ("#audit", "{}", 3),
+        ] {
+            lobby
+                .send(&request(target, "book", data), [id; 16], 0)
+                .unwrap();
+        }
+        assert_eq!(lobby.held_over_store("rooms"), 2);
+        assert_eq!(
+            lobby.held_over_store("audit"),
+            0,
+            "not bound over the store"
+        );
+        lobby.seal(1, CLOCKS).unwrap();
+        assert_eq!(lobby.held_over_store("rooms"), 2, "sealed, not yet durable");
+        lobby.durable(1, 1).unwrap();
+        assert_eq!(lobby.held_over_store("rooms"), 0);
     }
 
     /// docs/adr/0182, D2 and D4: under `client` the key is the sending machine's name; a send to a

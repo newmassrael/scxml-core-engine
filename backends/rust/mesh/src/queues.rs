@@ -2,40 +2,103 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! What the keyed pools of one process that are bound to each other over the store share
-//! (docs/adr/0182, D1): the identity of the one store their sessions and their queues are kept in.
-//! A program makes one [`Queues`] and gives it to every pool it builds with
-//! [`Pool::over_store`](crate::pool::Pool::over_store); the first pool joins it to its store, and a
-//! pool given a handle of another store is refused before anything is sent, since what one pool
-//! appends to a queue another reads only from the store it was appended in.
+//! (docs/adr/0182). A program makes one [`Queues`] and gives it to every pool it builds with
+//! [`Pool::over_store`](crate::pool::Pool::over_store):
+//!
+//! - **One store** (D1). The first pool joins it to its store, and a pool given a handle of another
+//!   store is refused before anything is sent, since what one pool appends to a queue another
+//!   reads only from the store it was appended in.
+//! - **The windows of the queues** (D6). Every session's router takes a place in the window of the
+//!   queue to a peer for each envelope it writes to one of the peer's sessions
+//!   ([`crate::router::Window`]), and one that finds none is refused at admit as SCE_MESH.md
+//!   section 16.7 row 9: a send that was never accepted is told, and nothing accepted is dropped.
+//!   A queue's window counts the queue's depth as this process last read it, the envelopes its
+//!   writes appended since, and the places its sessions took for envelopes no write appended yet.
+//!   The depth is read again when a window looks full and when the process's own reader passed
+//!   what was taken in, so a place comes back once the reader's mark passes its envelope, in this
+//!   process or another; a place taken for an envelope whose session was dropped before a write
+//!   appended it is given back then. What another process reserved and has not appended is not
+//!   seen, so the bound is per process.
+//! - **The wake** (D7). Once a write that appended to a queue is durable, the receiving machine's
+//!   watcher ([`Queues::watch`]) is told the sending machine's name, so a hop within one process
+//!   waits for no poll.
+//!
+//! What the process counts of its queues is reported to the metrics it was given
+//! ([`Queues::observed`]): every depth read or appended moves `sce_pool_queue_depth`, and every
+//! send refused at admit moves `sce_pool_queue_refusals`.
 
-use alloc::string::String;
-use std::sync::{Arc, Mutex, PoisonError};
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::sync::Arc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use sce_rust_metrics::{Counter, Gauge, Metrics};
+use sce_rust_session_store::{Queue, QueueStore};
+
+use crate::router::Window;
+
+/// What a receiving machine's watcher is told when an append to a queue it reads is durable: the
+/// sending machine's name. It is called on the thread that committed the write, while the session
+/// that sent is held, so it schedules the read ([`Pool::read_queues`]) and returns.
+///
+/// [`Pool::read_queues`]: crate::pool::Pool::read_queues
+pub type Wake = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// What the pools of one process bound over one store share. See the module documentation.
-#[derive(Debug, Default)]
 pub struct Queues {
     /// The identity of the store the first pool joined; `None` before.
     identity: Mutex<Option<String>>,
+    /// What the process counts of each queue it sends on, by its sending and receiving machines.
+    counted: Mutex<BTreeMap<(String, String), Counted>>,
+    /// The watcher of each receiving machine, by its name.
+    wakes: Mutex<BTreeMap<String, Wake>>,
+    metrics: Arc<dyn Metrics>,
+}
+
+/// What the process counts of one queue against its window.
+#[derive(Debug, Default)]
+struct Counted {
+    /// The envelopes the queue holds: as last read, with what this process appended since;
+    /// `None` until read.
+    depth: Option<usize>,
+    /// The places taken by envelopes the sessions produced for the queue that no write appended
+    /// yet.
+    reserved: usize,
+}
+
+impl core::fmt::Debug for Queues {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Queues")
+            .field("identity", &self.identity())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Queues {
-    /// Nothing joined yet.
+    /// Nothing joined yet, reporting to no metrics.
     pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+        Self::observed(sce_rust_metrics::none())
+    }
+
+    /// Nothing joined yet, reporting what the process counts of its queues to `metrics`.
+    pub fn observed(metrics: Arc<dyn Metrics>) -> Arc<Self> {
+        Arc::new(Queues {
+            identity: Mutex::new(None),
+            counted: Mutex::new(BTreeMap::new()),
+            wakes: Mutex::new(BTreeMap::new()),
+            metrics,
+        })
     }
 
     /// The identity of the store the pools joined, once one did.
     pub fn identity(&self) -> Option<String> {
-        self.identity
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        lock(&self.identity).clone()
     }
 
     /// Join the store whose identity is `identity`: the first store joined is the one, and
     /// another is refused, as the reason.
     pub(crate) fn join(&self, identity: &str) -> Result<(), String> {
-        let mut joined = self.identity.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut joined = lock(&self.identity);
         match joined.as_deref() {
             None => {
                 *joined = Some(identity.into());
@@ -48,11 +111,159 @@ impl Queues {
             )),
         }
     }
+
+    /// Call `wake` with the sending machine's name whenever a write that appended to a queue to
+    /// `receiver` is durable (D7): the host of `receiver`'s pool reads its queues then. A
+    /// watcher replaces the one before.
+    pub fn watch(&self, receiver: &str, wake: Wake) {
+        lock(&self.wakes).insert(receiver.to_string(), wake);
+    }
+
+    /// The window of the queue from `sender` to `receiver` in `store`, of `window` places, which
+    /// every session's router of `sender` takes a place in for each envelope it writes to a
+    /// session of `receiver` (`Router::bound_window`).
+    pub(crate) fn window(
+        self: &Arc<Self>,
+        store: Arc<dyn QueueStore>,
+        sender: &str,
+        receiver: &str,
+        window: usize,
+    ) -> Arc<dyn Window> {
+        Arc::new(QueueWindow {
+            queues: Arc::clone(self),
+            store,
+            sender: sender.to_string(),
+            receiver: receiver.to_string(),
+            window,
+        })
+    }
+
+    /// Take a place in `queue`'s window of `window` places, or answer how many envelopes it
+    /// counts when it holds its most. The depth is read when it was never read and when the
+    /// window looks full, so that what a reader passed since counts no more; a depth that cannot
+    /// be read is answered as a full window, so that no envelope is accepted that the bound
+    /// cannot be kept for.
+    fn reserve(&self, store: &dyn QueueStore, queue: Queue<'_>, window: usize) -> Result<(), u32> {
+        let full = |depth: usize| u32::try_from(depth).unwrap_or(u32::MAX);
+        let mut counted = lock(&self.counted);
+        let held = counted.entry(key(queue)).or_default();
+        let reserved = held.reserved;
+        if held
+            .depth
+            .is_none_or(|depth| depth.saturating_add(reserved) >= window)
+        {
+            match store.queue_depth(queue) {
+                Ok(depth) => self.count(held, usize::try_from(depth).unwrap_or(usize::MAX)),
+                Err(_) => {
+                    self.metrics.count(Counter::QueueRefusals, 1);
+                    return Err(full(window));
+                }
+            }
+        }
+        let depth = held.depth.unwrap_or(0).saturating_add(reserved);
+        if depth >= window {
+            self.metrics.count(Counter::QueueRefusals, 1);
+            return Err(full(depth));
+        }
+        held.reserved += 1;
+        Ok(())
+    }
+
+    /// Give back `places` taken in `queue`'s window by envelopes no write will append: their
+    /// session was dropped before a durable write held them.
+    pub(crate) fn unreserve(&self, queue: Queue<'_>, places: usize) {
+        if places == 0 {
+            return;
+        }
+        if let Some(held) = lock(&self.counted).get_mut(&key(queue)) {
+            held.reserved = held.reserved.saturating_sub(places);
+        }
+    }
+
+    /// A durable write appended `appended` envelopes to `queue`, each of which took a place at
+    /// admit: the queue holds them now, and the receiving machine's watcher is told.
+    pub(crate) fn committed(&self, queue: Queue<'_>, appended: usize) {
+        if appended == 0 {
+            return;
+        }
+        {
+            let mut counted = lock(&self.counted);
+            let held = counted.entry(key(queue)).or_default();
+            held.reserved = held.reserved.saturating_sub(appended);
+            if let Some(depth) = held.depth {
+                self.count(held, depth.saturating_add(appended));
+            }
+        }
+        let wake = lock(&self.wakes).get(queue.receiver).cloned();
+        if let Some(wake) = wake {
+            wake(queue.sender);
+        }
+    }
+
+    /// The reader of `queue` in this process kept its mark, and the store deleted what the mark
+    /// passed: the depth of a queue this process sends on is read again, so its places come back.
+    pub(crate) fn passed(&self, store: &dyn QueueStore, queue: Queue<'_>) {
+        let mut counted = lock(&self.counted);
+        if let Some(held) = counted.get_mut(&key(queue)) {
+            if let Ok(depth) = store.queue_depth(queue) {
+                self.count(held, usize::try_from(depth).unwrap_or(usize::MAX));
+            }
+        }
+    }
+
+    /// Count `depth` envelopes in the queue `held` is of, and move `sce_pool_queue_depth` by
+    /// what changed.
+    fn count(&self, held: &mut Counted, depth: usize) {
+        let before = held.depth.unwrap_or(0);
+        held.depth = Some(depth);
+        if before != depth {
+            let delta = i64::try_from(depth).unwrap_or(i64::MAX)
+                - i64::try_from(before).unwrap_or(i64::MAX);
+            self.metrics.adjust(Gauge::QueueDepth, delta);
+        }
+    }
+}
+
+/// The window of one queue, as a session's router of its sending machine takes places in it.
+struct QueueWindow {
+    queues: Arc<Queues>,
+    store: Arc<dyn QueueStore>,
+    sender: String,
+    receiver: String,
+    window: usize,
+}
+
+impl Window for QueueWindow {
+    fn reserve(&self) -> Result<(), u32> {
+        let queue = Queue {
+            sender: &self.sender,
+            receiver: &self.receiver,
+        };
+        self.queues.reserve(&*self.store, queue, self.window)
+    }
+}
+
+/// What a queue is counted under: its sending and receiving machines.
+fn key(queue: Queue<'_>) -> (String, String) {
+    (queue.sender.to_string(), queue.receiver.to_string())
+}
+
+/// `mutex`'s value, whatever a thread that panicked while it held it left: every value here is
+/// changed in steps that leave it whole.
+fn lock<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sce_rust_metrics::recording::Recording;
+    use sce_rust_session_store::MemoryStore;
+
+    const LOBBY_TO_ROOMS: Queue<'static> = Queue {
+        sender: "lobby",
+        receiver: "rooms",
+    };
 
     /// docs/adr/0182, D1: the first store joined is the one, a handle on it joins again, and
     /// another store is refused. Red if `join` takes the last store joined, or any store.
@@ -68,5 +279,60 @@ mod tests {
             "{refused}"
         );
         assert_eq!(queues.identity().as_deref(), Some("store-a"));
+    }
+
+    /// docs/adr/0182, D6: a queue's window admits as many envelopes as it has places, less what
+    /// the queue and the sessions hold; one past is refused with the depth counted, and counted
+    /// as a refusal; a place given back by a dropped session admits one more. Red if a window
+    /// admits past its places, or `unreserve` gives nothing back.
+    #[test]
+    fn a_queue_admits_as_many_as_its_window_holds() {
+        let metrics = Arc::new(Recording::new());
+        let queues = Queues::observed(metrics.clone());
+        let store = MemoryStore::new();
+        let window = queues.window(Arc::new(store.of_machine("lobby")), "lobby", "rooms", 2);
+        assert_eq!(window.reserve(), Ok(()));
+        assert_eq!(window.reserve(), Ok(()));
+        assert_eq!(window.reserve(), Err(2), "two places taken");
+        assert_eq!(metrics.counted(Counter::QueueRefusals), 1);
+        queues.unreserve(LOBBY_TO_ROOMS, 1);
+        assert_eq!(window.reserve(), Ok(()), "a place given back");
+        assert_eq!(window.reserve(), Err(2));
+        assert_eq!(metrics.counted(Counter::QueueRefusals), 2);
+    }
+
+    /// docs/adr/0182, D6 and D7: a durable append gives back the places its envelopes took, counts
+    /// them in the queue's depth and tells the receiving machine's watcher the sending machine;
+    /// a window that then looks full reads the store's depth again, so what a reader passed (here,
+    /// all of it: the store holds none) counts no more. Red if the append keeps its places, the
+    /// watcher is not told, or a full-looking window is refused without reading the store.
+    #[test]
+    fn an_append_moves_its_places_into_the_queue_and_wakes_its_receiver() {
+        let metrics = Arc::new(Recording::new());
+        let queues = Queues::observed(metrics.clone());
+        let woken: Arc<Mutex<alloc::vec::Vec<String>>> = Arc::default();
+        let told = Arc::clone(&woken);
+        queues.watch(
+            "rooms",
+            Arc::new(move |sender: &str| lock(&told).push(sender.to_string())),
+        );
+        let store = MemoryStore::new();
+        let window = queues.window(Arc::new(store.of_machine("lobby")), "lobby", "rooms", 2);
+        assert_eq!(window.reserve(), Ok(()));
+        assert_eq!(window.reserve(), Ok(()));
+        queues.committed(LOBBY_TO_ROOMS, 2);
+        assert_eq!(*lock(&woken), ["lobby"]);
+        assert_eq!(metrics.level(Gauge::QueueDepth), 2);
+        queues.committed(
+            Queue {
+                sender: "rooms",
+                receiver: "lobby",
+            },
+            1,
+        );
+        assert_eq!(*lock(&woken), ["lobby"], "no watcher of the lobby");
+        assert_eq!(window.reserve(), Ok(()), "the store's depth read again");
+        assert_eq!(metrics.level(Gauge::QueueDepth), 0);
+        assert_eq!(metrics.counted(Counter::QueueRefusals), 0);
     }
 }
