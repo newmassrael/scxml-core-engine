@@ -77,6 +77,9 @@ use tree::static_map_sm::{StaticMapPersist, StaticMapPolicy};
 use tree::static_map_take_sm::{StaticMapTakePersist, StaticMapTakePolicy};
 use tree::static_code_bits_sm::{StaticCodeBitsPersist, StaticCodeBitsPolicy};
 use tree::static_whole_field_sm::{StaticWholeFieldPersist, StaticWholeFieldPolicy};
+use tree::static_open_frames_sm::{
+    StaticOpenFramesOpen, StaticOpenFramesPersist, StaticOpenFramesPolicy,
+};
 use tree::static_optional_record_sm::{StaticOptionalRecordPersist, StaticOptionalRecordPolicy};
 use tree::static_optional_sm::{StaticOptionalPersist, StaticOptionalPolicy};
 use tree::static_optional_widened_sm::{StaticOptionalWidenedPersist, StaticOptionalWidenedPolicy};
@@ -1149,6 +1152,109 @@ fn static_deployed_table_reads_no_row_of_an_empty_table() {
         replay_static_deployed_table(include_str!(
             "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_deployed_table_empty.json"
         ));
+    });
+}
+
+// A machine opened with values its opener gives (docs/adr/0206, D3 and D4),
+// replayed from `text`: the scenario's `open`, read by the reader the machine's
+// build wrote, opens the machine and the one a restore opens, each over runs made
+// for the replay's life at the lengths the values need, since the saved state holds
+// the maps' entries and neither value.
+fn replay_static_open_frames(text: &str) {
+    const SESSION: sce_rust_runtime::helpers::session_id::SessionId =
+        sce_rust_runtime::helpers::session_id::SessionId::new("replay");
+    let opened = sce_rust_scenarios::open_of(text, StaticOpenFramesOpen::read);
+    let open = || {
+        let lent = opened
+            .needs()
+            .expect("the scenario's `open` is in the range its machine declares")
+            .for_life();
+        StaticOpenFramesPolicy::open(SESSION, opened, lent)
+            .expect("the machine opens over runs of the lengths its values need")
+    };
+    replay_with_hosts(
+        Box::new(Engine::new(open())),
+        |engine| engine.save().expect("saves"),
+        Hosts::none().restorer(|saved| {
+            Box::new(
+                Engine::<StaticOpenFramesPolicy<'static>>::restore_with(
+                    open(),
+                    saved,
+                    SceClock::default(),
+                    0,
+                )
+                .expect("the saved machine restores"),
+            )
+        }),
+        text,
+    );
+}
+
+// Each map keeps its values in stripes of `room` bytes and holds at most `sensors`
+// entries: a put past either writes nothing and raises `error.execution`, a key is
+// asked, read and walked as a map's is, and a restore opens the machine with its own
+// values and takes the entries back.
+#[test]
+fn static_open_frames_holds_its_maps_over_the_runs_its_opener_lends() {
+    on_a_stack_the_machine_fits(|| {
+        replay_static_open_frames(include_str!(
+            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_open_frames.json"
+        ));
+    });
+}
+
+// The same machine opened with other values holds other widths and other counts:
+// what a map holds is bounded by its open, not by the build.
+#[test]
+fn static_open_frames_is_bounded_by_the_values_it_is_opened_with() {
+    on_a_stack_the_machine_fits(|| {
+        replay_static_open_frames(include_str!(
+            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_open_frames_wide.json"
+        ));
+    });
+}
+
+// An open is refused by name, and no machine is opened (docs/adr/0206, D3): a value
+// outside the range its declaration admits before any run is asked for, and a run
+// lent shorter than the values need, named as the machine's `Lent` names it.
+#[test]
+fn static_open_frames_refuses_a_value_out_of_range_and_a_run_lent_short() {
+    on_a_stack_the_machine_fits(|| {
+        use sce_rust_runtime::OpenRefused;
+        const SESSION: sce_rust_runtime::helpers::session_id::SessionId =
+            sce_rust_runtime::helpers::session_id::SessionId::new("replay");
+        let narrow = StaticOpenFramesOpen {
+            room: 3,
+            sensors: 2,
+        };
+        assert_eq!(
+            narrow.needs(),
+            Err(OpenRefused::OutOfRange {
+                value: "room",
+                given: 3,
+                least: 4,
+                most: 64,
+            })
+        );
+        let one = StaticOpenFramesOpen {
+            room: 4,
+            sensors: 1,
+        };
+        let two = StaticOpenFramesOpen {
+            room: 4,
+            sensors: 2,
+        };
+        let short = one.needs().expect("one sensor is in range").for_life();
+        let refused = StaticOpenFramesPolicy::open(SESSION, two, short).err();
+        assert_eq!(
+            refused,
+            Some(OpenRefused::Short {
+                run: "frames_slots",
+                needs: 2,
+                lent: 1,
+            }),
+            "the runs lent for one sensor are short for two"
+        );
     });
 }
 

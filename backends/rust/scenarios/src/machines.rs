@@ -397,6 +397,8 @@ scenarios! {
     "static_list_call" => static_list_call_sm::{StaticListCallPolicy, StaticListCallPersist};
     "static_list_index" => static_list_index_sm::{StaticListIndexPolicy, StaticListIndexPersist};
     "static_list_text" => static_list_text_sm::{StaticListTextPolicy, StaticListTextPersist};
+    "static_open_frames" => static_open_frames_sm::{StaticOpenFramesPolicy, StaticOpenFramesPersist} % StaticOpenFramesOpen;
+    "static_open_frames_wide" => static_open_frames_sm::{StaticOpenFramesPolicy, StaticOpenFramesPersist} % StaticOpenFramesOpen;
     "static_optional" => static_optional_sm::{StaticOptionalPolicy, StaticOptionalPersist};
     "static_optional_record" => static_optional_record_sm::{StaticOptionalRecordPolicy, StaticOptionalRecordPersist};
     "static_optional_widened" => static_optional_widened_sm::{StaticOptionalWidenedPolicy, StaticOptionalWidenedPersist};

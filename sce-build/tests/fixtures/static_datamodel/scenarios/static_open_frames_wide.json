@@ -1,0 +1,14 @@
+{
+  "machine": "static_open_frames",
+  "about": "The machine of static_open_frames opened with other values (docs/adr/0206, D3 and D4): `room` 8 and `sensors` 1. The same document holds a frame of eight bytes here, and a second sensor finds its map full at one entry: what a map holds is bounded by the values it was opened with, not by the build. Expected values are derived from the document and the open, not observed from a backend.",
+  "open": { "room": 8, "sensors": 1 },
+  "steps": [
+    {"note": "opened: both maps empty", "expect": {"state": "taking", "variables": {"frames": [], "labels": [], "held": 0, "errors": 0}}},
+    {"note": "a frame of five bytes, past the four the other open admits and within the eight of this one", "event": "framed.taken", "data": {"sensor": 2, "frame": {"hex": "0102030405"}}, "expect": {"variables": {"frames": [[2, {"hex": "0102030405"}]], "labels": [[2, "seen"]], "held": 1, "errors": 0}}},
+    {"note": "a second sensor finds the map full at the one `sensors` admits", "event": "framed.taken", "data": {"sensor": 4, "frame": {"hex": "01"}}, "expect": {"variables": {"frames": [[2, {"hex": "0102030405"}]], "labels": [[2, "seen"]], "held": 1, "errors": 1}}},
+    {"note": "a frame of eight bytes, the most `room` admits, replaces the one at 2", "event": "framed.taken", "data": {"sensor": 2, "frame": {"hex": "6162636465666768"}}, "expect": {"variables": {"frames": [[2, {"hex": "6162636465666768"}]], "held": 1, "errors": 1}}},
+    {"event": "measure", "expect": {"variables": {"total": 8, "keys": 2, "errors": 1}}},
+    {"event": "ask", "expect": {"variables": {"found": false}}},
+    {"note": "no frame at 3: the read fails", "event": "read", "expect": {"variables": {"last": {"hex": ""}, "label": "", "after": 0, "errors": 2}}}
+  ]
+}

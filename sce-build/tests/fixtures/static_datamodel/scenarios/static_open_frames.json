@@ -1,0 +1,24 @@
+{
+  "machine": "static_open_frames",
+  "about": "A machine opened with two values (docs/adr/0206, D1 to D5): `room`, the most bytes a frame and a label may hold, and `sensors`, the most entries each map holds, given here as 4 and 2. Each map keeps its values in stripes of `room` bytes over runs its opener lends: a put of a key that is absent goes last and one of a key that is present replaces its value where it stands; a put into a full map, and a put of a value longer than `room`, write nothing, raise error.execution and end the block; `has` asks whether a key is held, a read of a key that is absent fails, and a walk meets each entry in its order. A saved state holds the entries and neither value, and a restore opens the machine with its own values again: the width it refuses a frame past is the one it was opened with. A map is stated as the array of its entries, each [key, value], in the order its keys were first put. Expected values are derived from the document and the open, not observed from a backend.",
+  "open": { "room": 4, "sensors": 2 },
+  "steps": [
+    {"note": "opened: both maps empty", "expect": {"state": "taking", "variables": {"frames": [], "labels": [], "held": 0, "found": false, "last": {"hex": ""}, "label": "", "after": 0, "total": 0, "keys": 0, "errors": 0}}},
+    {"note": "an empty map holds no sensor 3", "event": "ask", "expect": {"variables": {"found": false, "errors": 0}}},
+    {"note": "nor a frame at 3: the read fails, error.execution is raised and the block ends before `after` counts it", "event": "read", "expect": {"variables": {"last": {"hex": ""}, "label": "", "after": 0, "errors": 1}}},
+    {"note": "a frame of four bytes, as many as `room` admits", "event": "framed.taken", "data": {"sensor": 3, "frame": {"hex": "61626364"}}, "expect": {"variables": {"frames": [[3, {"hex": "61626364"}]], "labels": [[3, "seen"]], "held": 1, "errors": 1}}},
+    {"event": "framed.taken", "data": {"sensor": 5, "frame": {"hex": "00ff"}}, "expect": {"variables": {"frames": [[3, {"hex": "61626364"}], [5, {"hex": "00ff"}]], "labels": [[3, "seen"], [5, "seen"]], "held": 2, "errors": 1}}},
+    {"note": "a third sensor finds the map full at the two `sensors` admits: nothing is written, and the block ends before the label is put", "event": "framed.taken", "data": {"sensor": 7, "frame": {"hex": "01"}}, "expect": {"variables": {"frames": [[3, {"hex": "61626364"}], [5, {"hex": "00ff"}]], "labels": [[3, "seen"], [5, "seen"]], "held": 2, "errors": 2}}},
+    {"note": "a frame of five bytes is past the four of `room`: it is written nowhere, and sensor 3 keeps the frame it held", "event": "framed.taken", "data": {"sensor": 3, "frame": {"hex": "0102030405"}}, "expect": {"variables": {"frames": [[3, {"hex": "61626364"}], [5, {"hex": "00ff"}]], "held": 2, "errors": 3}}},
+    {"note": "3 is held already: its frame is replaced where it stands, shorter than the one before", "event": "framed.taken", "data": {"sensor": 3, "frame": {"hex": "7a"}}, "expect": {"variables": {"frames": [[3, {"hex": "7a"}], [5, {"hex": "00ff"}]], "labels": [[3, "seen"], [5, "seen"]], "held": 2, "errors": 3}}},
+    {"event": "ask", "expect": {"variables": {"found": true}}},
+    {"event": "read", "expect": {"variables": {"last": {"hex": "7a"}, "label": "seen", "after": 1, "errors": 3}}},
+    {"note": "every frame walked once: their lengths and their sensors added up", "event": "measure", "expect": {"variables": {"total": 3, "keys": 8, "errors": 3}}},
+    {"note": "restored into a machine opened with the same values, which the saved state does not hold: the maps hold the entries they were saved with, and the frame at 3 is read", "restore": true, "event": "read", "expect": {"state": "taking", "variables": {"frames": [[3, {"hex": "7a"}], [5, {"hex": "00ff"}]], "labels": [[3, "seen"], [5, "seen"]], "held": 2, "last": {"hex": "7a"}, "label": "seen", "after": 2, "total": 3, "keys": 8, "errors": 3}}},
+    {"note": "the restored machine refuses a frame past the width it was opened with", "event": "framed.taken", "data": {"sensor": 5, "frame": {"hex": "0102030405"}}, "expect": {"variables": {"frames": [[3, {"hex": "7a"}], [5, {"hex": "00ff"}]], "held": 2, "errors": 4}}},
+    {"event": "remove", "expect": {"variables": {"frames": [[5, {"hex": "00ff"}]], "labels": [[5, "seen"]], "held": 1, "errors": 4}}},
+    {"note": "3 is gone: reading it fails", "event": "read", "expect": {"variables": {"last": {"hex": "7a"}, "after": 2, "errors": 5}}},
+    {"note": "the slot 3 held is free again, and 7 goes last", "event": "framed.taken", "data": {"sensor": 7, "frame": {"hex": "0707"}}, "expect": {"variables": {"frames": [[5, {"hex": "00ff"}], [7, {"hex": "0707"}]], "labels": [[5, "seen"], [7, "seen"]], "held": 2, "errors": 5}}},
+    {"event": "clear", "expect": {"variables": {"frames": [], "labels": [], "held": 0, "errors": 5}}}
+  ]
+}

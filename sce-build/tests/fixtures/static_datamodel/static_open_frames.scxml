@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A value its opener
+  gives"; docs/adr/0206, D1 to D5): a machine opened with two values, whose maps are
+  held over the runs its opener lends.
+
+  `room` is the most bytes a frame may hold, at least 4 and at most 64, and `sensors`
+  the most sensors the machine keeps a frame of, at least 1 and at most 8: whoever
+  opens the machine gives both, once, and it reads them and never writes them.
+  `frames` keeps the last frame of each sensor, a byte string of at most `room`
+  bytes, and `labels` a text of at most `room` bytes for each: each map holds at
+  most `sensors` entries, and each value lies in a stripe of `room` bytes of a
+  run the opener lends.
+
+  `framed.taken` puts the frame at its sensor and the label 'seen' beside it, and
+  counts the entries into `held`. A frame longer than `room` is written nowhere,
+  and a sensor past `sensors` others finds the map full: either raises
+  error.execution, counted in `errors`, and ends the block, so the label is not
+  put and `held` is not counted again. `ask` asks whether sensor 3 is a key;
+  `read` reads its frame into `last` and its label into `label`, which fails for
+  a key that is absent, and the block ends before `after` counts the read.
+  `measure` walks the frames, adding each frame's length to `total` and its sensor
+  to `keys`. `remove` removes sensor 3 from both maps and `clear` empties both.
+
+  A saved state holds each map's entries and neither open value: a machine restored
+  from it is opened with its own values and takes the entries back. Rust opens the
+  machine (docs/adr/0206, "Order of work", step 3); every other backend refuses the
+  open values by name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="taking" datamodel="sce-static" name="static_open_frames">
+  <sce:import kind="event-schema" src="schema_framed.scxml" as="Framed"/>
+  <datamodel>
+    <data id="room" sce:type="uint16" sce:from="open" sce:range-min="4" sce:range-max="64"/>
+    <data id="sensors" sce:type="uint8" sce:from="open" sce:range-min="1" sce:range-max="8"/>
+    <data id="frames" sce:type="map&lt;uint8, bytes[@room]&gt;[@sensors]"/>
+    <data id="labels" sce:type="map&lt;uint8, string[@room]&gt;[@sensors]"/>
+    <data id="held" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="found" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="last" sce:type="bytes[8]" expr="''" sce:direction="out"/>
+    <data id="label" sce:type="string[8]" expr="''" sce:direction="out"/>
+    <data id="after" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="total" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="keys" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="errors" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="taking">
+    <transition event="framed.taken" type="internal">
+      <sce:put target="frames" key="_event.data.sensor" expr="_event.data.frame"/>
+      <sce:put target="labels" key="_event.data.sensor" expr="'seen'"/>
+      <assign location="held" expr="len(frames)"/>
+    </transition>
+    <transition event="ask" type="internal">
+      <assign location="found" expr="has(frames, 3)"/>
+    </transition>
+    <transition event="read" type="internal">
+      <assign location="last" expr="frames[3]"/>
+      <assign location="label" expr="labels[3]"/>
+      <assign location="after" expr="after + 1"/>
+    </transition>
+    <transition event="measure" type="internal">
+      <assign location="total" expr="0"/>
+      <assign location="keys" expr="0"/>
+      <foreach array="frames" item="frame" sce:key="sensor">
+        <assign location="total" expr="total + len(frame)"/>
+        <assign location="keys" expr="keys + sensor"/>
+      </foreach>
+    </transition>
+    <transition event="remove" type="internal">
+      <sce:remove target="frames" key="3"/>
+      <sce:remove target="labels" key="3"/>
+      <assign location="held" expr="len(frames)"/>
+    </transition>
+    <transition event="clear" type="internal">
+      <sce:clear target="frames"/>
+      <sce:clear target="labels"/>
+      <assign location="held" expr="len(frames)"/>
+    </transition>
+    <!-- The count saturates: an add that could overflow would raise
+         error.execution again from the handler that takes it, which no queue
+         of fixed depth holds (docs/adr/0169, D2). -->
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
+    </transition>
+  </state>
+</scxml>
