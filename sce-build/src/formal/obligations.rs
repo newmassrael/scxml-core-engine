@@ -291,6 +291,7 @@ pub fn derive(
                 slots: limits.slots,
                 given: document_model::Given::default(),
                 originated: false,
+                children: false,
             },
         )
         .map_err(Unread::Formal)?;
