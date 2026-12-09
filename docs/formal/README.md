@@ -259,8 +259,10 @@ machine whose queue is within the capacity one deployment gives it and passes th
 An exploration names the values the environment gives a `sce-static` machine (docs/adr/0115, D15, its amendment of
 2026-12-07): the data an event from outside carries (`<sce:value>` under its `<sce:event>`, a byte string written
 `{"hex": "..."}`), the values a `<data>` the deployment supplies may hold (`<sce:deployed>`, chosen once at the start)
-and those an input of the host may hold (`<sce:sampled>`, chosen anew as each turn opens), and the moments a turn may
-open at (`<sce:sampled data="_x.now_ms">`, never below the last turn's, docs/adr/0172, D6). A machine that reads the
+and those an input of the host may hold (`<sce:sampled>`, chosen anew as each turn opens), the moments a turn may
+open at (`<sce:sampled data="_x.now_ms">`, never below the last turn's, docs/adr/0172, D6), and the records a payload a
+host verifies may read as (`<sce:decoded schema>`, by the schema its `sce:payload` names; docs/adr/0170, the amendment
+of 2026-12-09, item 9). A machine that reads the
 instant and makes a send with a delay is judged with one clock (D3): its properties module keeps, by the mark of each
 send pending, the instant the send may come due from (`dueAt`, the instant of the turn that made it and its delay in
 whole milliseconds), and the send comes due only in a turn that has reached it, at any moment named from there on. A
