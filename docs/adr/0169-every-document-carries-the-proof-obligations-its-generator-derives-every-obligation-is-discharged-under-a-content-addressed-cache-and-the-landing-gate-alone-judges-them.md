@@ -1437,6 +1437,38 @@ above), and item 5's code is emitted.
    `sce-build/src/formal/obligations.rs`: the obligation of the desk's view, its node, statement, inputs and listing,
    and the schema refusing the inputs of a view's statement the generator does not write.
 
+## Amended 2026-12-09: the row of a filtered table is derived
+
+ADR 0151 order step 7 lands its certification (`sce-build/src/forge/view/flows.rs`), the reading item 3 of the
+amendment above waits for, and the row of a machine that publishes a value computed from a filtered table no longer
+waits.
+
+1. **The construct is a machine that binds a filtered table.** A filtered table is a variable bound to a table a view
+   reads through `<sce:visible>` (ADR 0151 D10; `BoundTable::shown`, as the certification reads it). Its rows leave
+   the machine as that view's value for a viewer (ADR 0151 D9), so every such machine publishes a value computed
+   from one, and the certification refuses at generation every other way they might leave
+   (`view/filtered-table-flows-out`). The certification proves the statement for every size; the model checks it
+   per document, as ADR 0151 open question 6 asks of D7 and D10 alike, so a certified machine owes the statement as
+   well.
+2. **The refusal.** `sce-codegen formal obligations` refuses a statechart of the set that binds a filtered table where
+   no properties document of it in the set states `<sce:noninterference/>`, as `obligation/property-undeclared` at the
+   first `<data>` that binds one, naming the variable and its table. A machine that lacks the statement of a view
+   with a viewer is refused for that first, under the row of item 1 of the amendment above.
+3. **The obligation.** Each such statement is an obligation of the kind `property` of the machine's root: named
+   `property:<machine>:/scxml:<Module>SelfComposed:<req>`, stated
+   `MachineSpec => []MachineNoninterference /\ []SelfComposedNoOverflow` on the machine's self-composed model, whose
+   change is the removal of any row of a filtered table, discharged by TLC, and read and keyed as a view's statement
+   is. A machine generation refuses as a leak still has a model, so its statement is still an obligation and TLC
+   finds it broken: `view_leak.scxml`'s LEAK-2, whose run `ViewLeakSelfComposed_publishes.cfg` in
+   `docs/formal/models.json` expects a violation.
+4. **Tests.** `sce-build/tests/a_construct_requires_its_property.rs`:
+   `a_filtered_table_is_refused_without_the_statement_of_the_machine` (the step 9 test of red without it, over
+   `projects_desk_properties.scxml`, which states the view's statement alone),
+   `a_machine_that_binds_a_filtered_table_derives_the_statement_of_the_machine`,
+   `the_statement_of_a_machine_that_leaks_is_an_obligation_of_it`, and the row listed among the derived ones. In
+   `sce-build/src/formal/obligations.rs`, the desk's two statements, each of its node and specification on one
+   self-composed model.
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The

@@ -842,6 +842,14 @@ Step 7 (2026-12-09), the certification:
     drops a guard's flow into whether its transition is enabled. The kit's check by self-composition,
     `a_change_of_a_filtered_row_moves_nothing_that_leaves_the_machine` in `backends/rust/scenarios/tests/view.rs`,
     waits for a lane that keeps a view with a viewer (ADR 0116 step 4).
+42. **The statement of the machine is an obligation of the machine** (ADR 0169 D3, its row of a machine that
+    publishes a value computed from a filtered table, amended 2026-12-09). Every machine that binds a filtered table
+    publishes a value computed from it, the view's value for a viewer (D9), and the certification is the theorem for
+    every size while the model is the check per document (open question 6). `sce-codegen formal obligations` refuses
+    such a machine with no `<sce:noninterference/>` in a properties document of the set
+    (`obligation/property-undeclared`), and lists each statement it has as an obligation of the machine's root:
+    `MachineSpec => []MachineNoninterference /\ []SelfComposedNoOverflow`, which TLC discharges, and finds broken for
+    `view_leak.scxml`.
 
 ## Not in scope
 
