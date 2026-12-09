@@ -216,26 +216,28 @@ pub fn held(
     term: Option<&Term>,
     budget: Budget,
     exempt: Option<&Exemption>,
-) -> Result<(), ValidationError> {
+) -> Result<(), Box<ValidationError>> {
     let refusal = term.and_then(|term| over_budget(subject, term, budget));
     match (refusal, exempt) {
-        (Some(refusal), None) => Err(refusal),
+        (Some(refusal), None) => Err(Box::new(refusal)),
         (Some(_), Some(_)) | (None, None) => Ok(()),
-        (None, Some(exemption)) => Err(ValidationError::ObligationExemptionMatchesNothing {
-            subject: subject.to_string(),
-            obligation: exemption.obligation.clone(),
-            why: match term.and_then(Term::at_build) {
-                Some(value) => format!(
-                    "the cost of {} is at most {value} ticks at this build's limits, within {}",
-                    budget.what(),
-                    budget.phrase()
-                ),
-                None => format!(
-                    "the cost of {} has no value at this build's limits, so no budget is judged",
-                    budget.what()
-                ),
+        (None, Some(exemption)) => Err(Box::new(
+            ValidationError::ObligationExemptionMatchesNothing {
+                subject: subject.to_string(),
+                obligation: exemption.obligation.clone(),
+                why: match term.and_then(Term::at_build) {
+                    Some(value) => format!(
+                        "the cost of {} is at most {value} ticks at this build's limits, within {}",
+                        budget.what(),
+                        budget.phrase()
+                    ),
+                    None => format!(
+                        "the cost of {} has no value at this build's limits, so no budget is judged",
+                        budget.what()
+                    ),
+                },
             },
-        }),
+        )),
     }
 }
 
@@ -347,7 +349,7 @@ pub fn check(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeE
 /// operations the term counts as one tick where an instance's argument may be
 /// a text an operation walks: each is judged on its instances alone, and the
 /// caller asks this of none of them.
-pub fn check_generic(m: &AlgorithmModel) -> Result<(), ValidationError> {
+pub fn check_generic(m: &AlgorithmModel) -> Result<(), Box<ValidationError>> {
     let cost = algorithm_cost(m, &[]);
     let declared = m.signature.budget.as_ref();
     let budget = declared.map_or_else(
@@ -358,14 +360,16 @@ pub fn check_generic(m: &AlgorithmModel) -> Result<(), ValidationError> {
     let exempt = exemption::of(&m.signature.exemptions, exemption::COST);
     if within_at_every_instance(&cost.term, &budget) {
         return match exempt {
-            Some(exemption) => Err(ValidationError::ObligationExemptionMatchesNothing {
-                subject,
-                obligation: exemption.obligation.clone(),
-                why: format!(
-                    "the cost of a call, `{}`, is within its budget at every instance",
-                    cost.term
-                ),
-            }),
+            Some(exemption) => Err(Box::new(
+                ValidationError::ObligationExemptionMatchesNothing {
+                    subject,
+                    obligation: exemption.obligation.clone(),
+                    why: format!(
+                        "the cost of a call, `{}`, is within its budget at every instance",
+                        cost.term
+                    ),
+                },
+            )),
             None => Ok(()),
         };
     }
