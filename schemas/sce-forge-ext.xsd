@@ -3168,6 +3168,16 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- docs/adr/0169, D2 item 5: the most ticks a call of an algorithm (inside
+       <sce:signature>) or a macrostep of a statechart (a child of <scxml>) may
+       cost, in place of the default budget of its kind. The parser holds the
+       number to 64 bits. -->
+  <xs:element name="budget">
+    <xs:complexType>
+      <xs:attribute name="ticks" type="xs:positiveInteger" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
   <xs:element name="return">
     <xs:complexType>
       <!-- type=  inside <sce:signature>; expr=  inside body. The two

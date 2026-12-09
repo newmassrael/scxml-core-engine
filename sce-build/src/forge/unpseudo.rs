@@ -1779,6 +1779,7 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
             return_type,
             may_fail,
             ensures: Vec::new(),
+            budget: None,
         },
         consts: Vec::new(),
         body: Vec::new(),
@@ -1804,6 +1805,25 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
                 cond: undo(cond, line.number)?,
                 cond_spelling: None,
             });
+            continue;
+        }
+        // The most ticks a call may cost (docs/adr/0169, D2 item 5), written
+        // after the postconditions, as `pseudo` writes it.
+        if let Some(ticks) = line
+            .text
+            .strip_prefix("budget ")
+            .filter(|_| !signature_ends && m.signature.budget.is_none())
+        {
+            let ticks = ticks
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|&ticks| ticks > 0)
+                .ok_or_else(|| ParseError {
+                    line: line.number,
+                    why: format!("`budget {ticks}` states no positive number of ticks"),
+                })?;
+            m.signature.budget = Some(ticks);
             continue;
         }
         signature_ends = true;

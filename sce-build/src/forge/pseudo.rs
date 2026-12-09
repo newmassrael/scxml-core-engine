@@ -187,6 +187,8 @@
 //!       <param>
 //!
 //!   algorithm <name>(<param>: <type>, ...) [-> <type> [returns-max <n>] [may-fail]]
+//!     ensure <cond>
+//!     budget <ticks>
 //!     const <name>: <type> = <expr>
 //!     const <name>: array<<type>, <n>> = fold <var> in <a>..<b> -> <type>:
 //!       <stmt>...
@@ -1196,6 +1198,14 @@ fn render_algorithm(m: &AlgorithmModel) -> Vec<Node> {
             out.line_of(vec![
                 Part::Word(Word::Ensure),
                 Part::Text(text(&clause.cond).into_owned()),
+            ]);
+        }
+        // The most ticks a call may cost (docs/adr/0169, D2 item 5), after
+        // what it promises, as the signature declares it.
+        if let Some(ticks) = m.signature.budget {
+            out.line_of(vec![
+                Part::Word(Word::Budget),
+                Part::Text(ticks.to_string()),
             ]);
         }
         for c in &m.consts {
