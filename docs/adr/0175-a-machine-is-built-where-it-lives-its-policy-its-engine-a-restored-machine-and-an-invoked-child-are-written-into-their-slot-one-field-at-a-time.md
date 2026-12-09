@@ -321,13 +321,45 @@ Fixed (2026-12-09), the three sites that were left after it, by the same rule:
   no local of the statement holds it and no value is handed to `_put`. A number and a value of an enum stay a
   local of the statement, as narrow as they are.
 
-What is left builds a value of a bound in a frame by the contract of what it calls, not by the machine's own
-spelling, each to be removed by its own record: a map's key, held in a local and handed by value to the functions
-`sce/c/forge/map.h` declares for the map's type, which take a key of `K` by value (an embedded header of the
-runtime); the crossing of a record a map holds into its unit's type and back (`<record>_to_unit`,
-`<record>_of_unit`), each of which takes and answers the record by value; and a record or a union an algorithm
-holds in a local of its own body before its return writes it through `sce_out_`, which is the algorithm's own
-value and none of its caller's.
+Fixed (2026-12-09), the three sites that were left by the contract of what they call, by the same rule:
+
+- A map's key of a text, a byte string or a record is lent by `const K *` to the functions `sce/c/forge/map.h`
+  declares for the map's type (its `*_WIDE_KEY_DECLARE` forms); a key of a number or an enum stays a value. The
+  machine makes the key in the scratch's `made` member of its type and lends its address, and an algorithm lends
+  the place that holds it.
+- The crossing of a record a map holds into its unit's type and back writes through an out pointer and reads
+  through a const pointer (`<record>_to_unit(U *out, const R *value)`, `<record>_of_unit(R *out, const U
+  *value)`), and an expression that reads a whole record out of a map takes the same path.
+- A record, an optional record or a union an algorithm returns from a local of its own body is built where its
+  caller's place stands, `(*sce_out_)`, from the local's declaration on (`c11_returned_in_place`): a local of the
+  returned type that a `<sce:return>` names alone, that no other return reads and that no other such local is in
+  scope beside, in an algorithm that cannot fail. A body writes every wide value part by part where its place
+  stands, by the path a machine's statement takes (`c11_write_whole`, `c11_put`): a record field by field, a text
+  filled in its buffer, an optional value its value and its flag, and a union's case started by its constructor,
+  now `void <stem>_case_<case>(T *value)` for a union's unit as for a machine's own union, the case's record then
+  written into its member. No helper hands such a value back by value into a frame.
+
+Two calls are refused by name, each of which would hand an algorithm that builds its value in place a place it
+cannot write:
+
+- `codegen/c11-unkept-value-has-no-place`: a call made for nothing but its failure hands `NULL`, and an algorithm
+  that builds the local it returns where its caller's place stands, or returns whole the call of one that does,
+  would have nowhere to build it.
+- `codegen/c11-wide-assignment-aliases-argument`: the assignment of a wide value a call returns where an argument
+  the call lends by its address reads the variable assigned. C11 refuses the aliased assignment of a wide value,
+  and the other lanes take it, since they hand values by value: there the argument is a value of its own, and no
+  write of the result reaches what the callee reads, where a C11 callee writes the caller's place while it reads
+  the argument through a pointer into the same storage. A narrow value, and an argument that reads another
+  variable, are written as before. A work area handed with each call was considered and refused: a call of one
+  algorithm by another hands none.
+
+What is left holds a value of a bound in a frame where the value is the algorithm's own, none of its caller's, each
+to be removed by its own record: a key a reader saves in a local before it walks, the `const K sce_key_` and
+`const V sce_value_` an algorithm's map write holds, a record item a list's `<sce:foreach>` copies, the
+`const T sce_value` a link's send holds, a wide local no return names (declared in the frame as before), the local
+an algorithm that may fail returns (a call that fails leaves its caller's place as it was handed, `SCE_FORGE.md`
+§3.4.1), two returned locals in scope together, and the `sce_made_` a statement declares in its block for a whole
+value one part of which reads the place it writes, since a body has no scratch.
 
 Held by tests: `c11_renders_into_a_buffer_of_the_templates_longest_text` (no compound literal of the bound, the
 buffer a member of the scratch), `a_text_is_lifted_into_the_union_by_its_reader` (the lifted value a member of the
@@ -373,7 +405,21 @@ place the machine hands and reads, no `_take`), `c11_maps_the_machines_union_int
 `a_c11_map_write_puts_a_record_as_its_unit_holds_it`,
 `a_c11_map_write_fills_a_text_in_the_scratch_before_the_map_takes_it` and
 `c11_integration_a_wide_map_value_is_put_where_the_map_holds_it`, whose machine puts a text of 262140 bytes into
-a map of texts of that bound and reads it back on a thread of a 128 KiB stack (the map's value).
+a map of texts of that bound and reads it back on a thread of a 128 KiB stack (the map's value). The three sites
+fixed by the contract of what they call: `forge_map_test` (each map shape finds, replaces and removes a lent key),
+`a_c11_walk_lends_a_record_item_and_key_where_the_slot_holds_them`,
+`a_c11_call_lends_each_record_argument_by_an_address`,
+`c11_integration_a_wide_map_key_is_lent_where_the_machine_makes_it` and
+`c11_integration_a_wide_record_crosses_into_a_map_where_it_is_held` (the key and the crossing);
+`a_c11_local_a_return_names_alone_is_built_where_the_callers_place_stands` and the three tests beside it in
+`generator.rs`, `a_c11_algorithm_is_lent_its_wide_values_and_writes_them_where_its_caller_holds_them`,
+`a_c11_algorithm_narrows_a_union_by_its_tag`, `an_optional_record_is_held_read_and_written_where_proven`,
+`a_union_crosses_a_statechart_call_case_by_case` and
+`c11_integration_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it`, whose algorithms build a
+record, an optional record and a union of a text of 262141 bytes where their caller holds them on a thread of a
+128 KiB stack (the returned locals);
+`a_c11_call_made_for_nothing_is_refused_an_algorithm_that_builds_its_value_in_place` and
+`a_c11_assignment_is_refused_a_call_whose_lent_argument_reads_the_place_assigned` (the two refusals).
 
 ## Alternatives considered
 
