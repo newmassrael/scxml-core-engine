@@ -9762,6 +9762,21 @@ local of its declared type first, and the host is called only when none of them
 failed — otherwise `error.execution` is raised in the call's place and the
 function `return`s, which ends the block (docs/adr/0167, D4), as on every
 backend.
+An algorithm generated for C11 holds no record, union or optional record in its frame
+(ADR 0175 D11): it is lent each it takes by a const pointer and writes one it returns
+through the place its caller hands it after the arguments, and a local of the type it
+returns that a `<sce:return>` names alone is built in that place from its declaration,
+in an algorithm that cannot fail. Two rules follow, each refused by name on C11 alone,
+since every other lane returns the value from its function and hands its arguments by
+value. A call made for nothing but its failure (`<sce:call>`) of an algorithm that
+builds its value in its caller's place, itself or through the call it returns whole,
+hands no place to build it in (`codegen/c11-unkept-value-has-no-place`): keep the
+value in a local, an assignment or a return. An assignment of a record or an optional
+record a call returns, where an argument the call is lent by its address reads the
+variable the assigned place is a part of, would write what the call reads before it
+read it (`codegen/c11-wide-assignment-aliases-argument`): assign the call to a local
+first. A narrow argument is copied before the call, and an assignment no argument
+reads the place of takes the value as before.
 A typed payload is read through the data of the event being processed
 (`(*sm->event_data.as.<event>).<field>`, docs/adr/0124): a pointer into the
 payload the machine holds, lifted from the `data` the event carries, or the
@@ -14347,6 +14362,7 @@ and its decode refuses a frame whose gate selects the other.
 ## Appendix — `DiagnosticCode` index (742 codes)
 
 ## Appendix — `DiagnosticCode` index (745 codes)
+## Appendix — `DiagnosticCode` index (747 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -15071,6 +15087,8 @@ or SCE-internal issues.
 | `codegen/inline-decode-codec-not-in-set` | Generate | A build that names, for its body reads to be inlined (`generate --with-imports --inline-decode-for`) or to be kept printed off its hot path (`--printed`, ADR 0180 D1), a codec that is no codec of the set being generated: the name is a build's argument, checked against the set before any document of it is generated, so a name misspelt cannot leave a hot read out of line or a codec a table; the message names the list the name was given in (ADR 0139) |
 | `codegen/inline-decode-codec-ambiguous` | Generate | A build that names, for its body reads to be inlined (`generate --with-imports --inline-decode-for`) or to be kept printed off its hot path (`--printed`, ADR 0180 D1), a codec by a name that names two codecs of the set being generated: the stem of one codec's document and an alias an import gives another, or one alias two imports give two codecs. The name is checked against the set before any document of it is generated, so the hot path the build measured is not read as another codec's; the build names the codec by its document's stem (ADR 0140) |
 | `codegen/text-codec-not-served` | Generate | A machine that holds a text codec, a `<sce:print>` or a `<sce:lift codec>`, generated for a lane, or lowered for the Interpreter (`sce-codegen lower`), whose runtime holds no printer of a type's JSON binding or no reader of a text by the plan of its grammar: Rust's alone holds both, and every other lane refuses the machine by name on the statement (ADR 0185 D8, ADR 0163 D12) |
+| `codegen/c11-unkept-value-has-no-place` | Generate | An algorithm generated for C11 that calls, for nothing but its failure (`<sce:call>`), an algorithm that builds the record, the union or the optional record it returns where its caller's place stands, a local of its own built there or a call it returns whole that hands the place on to one that does: a call made for nothing hands no place, and C11 holds no value of a bound in a frame, so the value would have nowhere to be built. Every other lane returns the value from its function and takes the call (ADR 0175 D11) |
+| `codegen/c11-wide-assignment-aliases-argument` | Generate | An algorithm generated for C11 that assigns a place the record or the optional record a call returns, where an argument the call is lent by its address reads the variable the place is a part of: C11 writes the value where the place stands while the call reads the argument through its address, so the write would change what the call reads. A narrow argument is copied before the call, and a place no argument reads takes the value as before; every other lane hands the value and takes it back by value, and takes the assignment (ADR 0175 D11) |
 | `generate/extern-not-importable` | Generate | A build that names where the unit of a document lives (`generate --extern`, a tree's `[extern]`) for a document whose unit no importer names by its path: only an enum, an event schema and an algorithm are imported by their unit's path, and a statechart or a kind an importer holds an instance of is generated with its importer. The mapping is a build's argument, refused where the build is read or at the import that names the document (ADR 0174 D3) |
 | `generate/extern-unused` | Generate | A build that names where the unit of a document lives for a document no document of the build imports, at any depth: a mapping that names nothing would do nothing, and a stale one would go unseen. Refused before any document is generated (ADR 0174 D3) |
 | `generate/extern-path-malformed` | Generate | A build that names, as where the unit of a document lives, a path the lane cannot spell: a Rust path that does not parse as a path to a module, a header that is not a relative path, a Go import path or a Python module path that is not one, a Kotlin package other than the one the document's unit is generated in, a Swift module that is not one identifier. Refused where it is given (ADR 0174 D3) |

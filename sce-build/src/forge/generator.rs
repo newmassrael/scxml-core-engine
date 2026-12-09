@@ -602,6 +602,18 @@ pub struct ImportContext {
     /// destination. `false` for every other import.
     #[serde(skip)]
     pub holds_work: bool,
+    /// For an imported algorithm a C11 body calls: it builds the record, the
+    /// union or the optional record it returns where its caller's place
+    /// stands, a local of its own built there from its declaration
+    /// ([`c11_returned_in_place`]) or the call it returns whole handed that
+    /// place on to an algorithm that does, the fixed point over the algorithms
+    /// its returns reach ([`crate::forge::static_imports::c11_builds_in_place`]).
+    /// A call of it must hand it a place: one made for nothing but its failure,
+    /// which hands none, is refused (`codegen/c11-unkept-value-has-no-place`,
+    /// docs/adr/0175, D11). The return as the algorithm writes it where it
+    /// does so; `None` for every other import.
+    #[serde(skip)]
+    pub c11_builds_in_place: Option<String>,
 
     /// For an import the renderer holds to judge the body against but no
     /// backend's code spells, so that no include, `use` or import line names
@@ -2321,6 +2333,7 @@ fn resolve_single_import(
         takes_map_seed: false,
         cost: None,
         holds_work: false,
+        c11_builds_in_place: None,
         unspelled: false,
         swift_unlowered: None,
         member_field_types: Vec::new(),
@@ -45519,6 +45532,12 @@ pub(crate) struct LangCtx {
     /// through the pointer ([`LangCtx::local_id`]). Empty on every other
     /// backend and for every other render.
     lent: std::collections::BTreeSet<String>,
+    /// The locals a C11 algorithm builds where its caller's place stands from
+    /// their declarations ([`c11_returned_in_place`], docs/adr/0175, D11): each
+    /// is spelled as that place, `(*sce_out_)` ([`LangCtx::local_id`]), and
+    /// is never declared. Empty on every other backend and for every other
+    /// render.
+    in_place: std::collections::BTreeSet<String>,
 }
 
 impl LangCtx {
@@ -45565,6 +45584,7 @@ impl LangCtx {
             enum_types,
             origin: "LangCtx::new",
             lent: std::collections::BTreeSet::new(),
+            in_place: std::collections::BTreeSet::new(),
         }
     }
 
@@ -45573,6 +45593,20 @@ impl LangCtx {
     fn lending(mut self, names: impl IntoIterator<Item = String>) -> Self {
         self.lent.extend(names);
         self
+    }
+
+    /// This context, spelling each of `names` as the place a C11 algorithm's
+    /// caller hands it to write the value it returns in ([`LangCtx::in_place`]).
+    fn building_in_place(mut self, names: impl IntoIterator<Item = String>) -> Self {
+        self.in_place.extend(names);
+        self
+    }
+
+    /// Whether the local `name` is built where the caller's place stands
+    /// ([`LangCtx::in_place`]), and so is declared nowhere and returned by
+    /// nothing more than the return itself.
+    fn builds_in_place(&self, name: &str) -> bool {
+        self.in_place.contains(name)
     }
 
     /// A context for a render whose types are primitive BY CONSTRUCTION —
@@ -45590,6 +45624,7 @@ impl LangCtx {
             enum_types: Vec::new(),
             origin: "LangCtx::primitive",
             lent: std::collections::BTreeSet::new(),
+            in_place: std::collections::BTreeSet::new(),
         }
     }
 
@@ -45622,6 +45657,7 @@ impl LangCtx {
                 .collect(),
             origin: "LangCtx::with_static_enums",
             lent: std::collections::BTreeSet::new(),
+            in_place: std::collections::BTreeSet::new(),
         }
     }
 
@@ -46016,6 +46052,9 @@ impl LangCtx {
     /// read of one spells it: a parameter a C11 algorithm is lent by a const
     /// pointer is read through it, `(*name)` ([`LangCtx::lent`]).
     fn local_id(&self, id: &str) -> String {
+        if self.in_place.contains(id) {
+            return c11_destination(C11_OUT);
+        }
         let local = forge_local_id(id, self.lang);
         if self.lent.contains(id) {
             format!("(*{local})")
@@ -48683,6 +48722,171 @@ fn c11_lends(ty: &AlgorithmValueType) -> bool {
     ty.record_alias().is_some()
         || ty.union_alias().is_some()
         || matches!(ty.optional_elem(), Some(AlgorithmValueType::Record { .. }))
+}
+
+/// The locals of the algorithm `m` a C11 body builds where its caller's place
+/// stands, `(*sce_out_)`, from their declarations (docs/adr/0175, D11), so that
+/// no frame holds the record, the union or the optional record it returns:
+/// each local of the very type the algorithm returns that a `<sce:return>`
+/// names alone, that no other `<sce:return>` reads, and that no other such
+/// local is in scope beside, since every one of them stands where the one
+/// place does; a local of that type no return names is held in the frame and
+/// stands beside them freely. The caller hands a place no argument it lends overlaps
+/// (`codegen/c11-wide-assignment-aliases-argument`), so a local built there
+/// writes nothing the body still reads.
+///
+/// None in an algorithm that may fail: a call that fails leaves its caller's
+/// place as it was handed (SCE_FORGE.md §3.4.1), which a local built there
+/// would have written. None in a body that holds a statement of a static
+/// block, whose locals this does not read.
+pub(crate) fn c11_returned_in_place(m: &AlgorithmModel) -> std::collections::BTreeSet<String> {
+    let mut built = std::collections::BTreeSet::new();
+    let Some(returned) = m.signature.return_type.as_ref() else {
+        return built;
+    };
+    if m.signature.may_fail || !c11_lends(returned) {
+        return built;
+    }
+    let mut walk = InPlaceWalk {
+        returned,
+        named: std::collections::BTreeSet::new(),
+        read: std::collections::BTreeSet::new(),
+        declared: Vec::new(),
+        scopes: vec![Vec::new()],
+        overlapping: Vec::new(),
+        opaque: false,
+    };
+    walk.block(&m.body);
+    if walk.opaque {
+        return built;
+    }
+    let candidates: std::collections::BTreeSet<&String> = walk
+        .declared
+        .iter()
+        .filter(|name| walk.named.contains(*name) && !walk.read.contains(*name))
+        .collect();
+    built.extend(
+        candidates
+            .iter()
+            .filter(|name| {
+                !walk.overlapping.iter().any(|(one, other)| {
+                    (one == **name && candidates.contains(other))
+                        || (other == **name && candidates.contains(one))
+                })
+            })
+            .copied()
+            .cloned(),
+    );
+    built
+}
+
+/// What [`c11_returned_in_place`] reads of a body in one walk: the names
+/// `<sce:return>` names alone, the names any other `<sce:return>` reads, the
+/// locals of the returned type in the order they are declared, the ones of
+/// them open in each enclosing block, each two of them in scope together, and
+/// whether a statement of a static block was met.
+struct InPlaceWalk<'a> {
+    returned: &'a AlgorithmValueType,
+    named: std::collections::BTreeSet<String>,
+    read: std::collections::BTreeSet<String>,
+    declared: Vec<String>,
+    scopes: Vec<Vec<String>>,
+    overlapping: Vec<(String, String)>,
+    opaque: bool,
+}
+
+impl InPlaceWalk<'_> {
+    fn block(&mut self, stmts: &[AlgorithmStmt]) {
+        for stmt in stmts {
+            self.statement(stmt);
+        }
+    }
+
+    /// `stmts`, a block of its own: the locals it declares go out of scope
+    /// where it ends.
+    fn nested(&mut self, stmts: &[AlgorithmStmt]) {
+        self.scopes.push(Vec::new());
+        self.block(stmts);
+        self.scopes.pop();
+    }
+
+    /// The local `name` declared here: one of the returned type when `held`,
+    /// in scope together with each such local open here.
+    fn declare(&mut self, name: &str, held: bool) {
+        if !held {
+            return;
+        }
+        let open: Vec<String> = self.scopes.iter().flatten().cloned().collect();
+        self.overlapping
+            .extend(open.into_iter().map(|other| (name.to_string(), other)));
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push(name.to_string());
+        }
+        self.declared.push(name.to_string());
+    }
+
+    fn statement(&mut self, stmt: &AlgorithmStmt) {
+        match stmt {
+            AlgorithmStmt::Var {
+                name,
+                sce_type,
+                init,
+                ..
+            } => self.declare(
+                name,
+                sce_type == self.returned
+                    && !crate::forge::model::is_buffer_local(sce_type, init.as_deref()),
+            ),
+            AlgorithmStmt::RecordVar { name, alias, .. }
+            | AlgorithmStmt::RecordFromCall { name, alias, .. } => {
+                self.declare(name, self.returned.record_alias() == Some(alias.as_str()));
+            }
+            AlgorithmStmt::UnionVar { name, alias, .. }
+            | AlgorithmStmt::UnionCopied { name, alias, .. } => {
+                self.declare(name, self.returned.union_alias() == Some(alias.as_str()));
+            }
+            AlgorithmStmt::Return {
+                expr: Some(expr), ..
+            } => {
+                let expr = expr.trim();
+                if crate::forge::expr::read_identifiers(expr)
+                    .is_ok_and(|names| names.len() == 1 && names[0] == expr)
+                {
+                    self.named.insert(expr.to_string());
+                } else {
+                    // A name this cannot read out of the expression is read
+                    // by it, as far as this knows: the body builds none in
+                    // place.
+                    match crate::forge::expr::read_identifiers(expr) {
+                        Ok(names) => self.read.extend(names),
+                        Err(_) => self.opaque = true,
+                    }
+                }
+            }
+            AlgorithmStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                self.nested(then_body);
+                if let Some(else_body) = else_body {
+                    self.nested(else_body);
+                }
+            }
+            AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
+                self.nested(body);
+            }
+            AlgorithmStmt::Static(_) => self.opaque = true,
+            AlgorithmStmt::Return { expr: None, .. }
+            | AlgorithmStmt::Assign { .. }
+            | AlgorithmStmt::Append { .. }
+            | AlgorithmStmt::Put { .. }
+            | AlgorithmStmt::Remove { .. }
+            | AlgorithmStmt::Clear { .. }
+            | AlgorithmStmt::Call { .. }
+            | AlgorithmStmt::Require { .. } => {}
+        }
+    }
 }
 
 /// The type a parameter of `ty`, held in `held`, is declared in on `lang`:
@@ -52283,17 +52487,24 @@ fn lower_algorithm_stmt(
             };
             let site = ExpressionSite::new(init, init_spelling.as_ref());
             // docs/adr/0175, D11: an optional record a call returns whole is
-            // written by the call into the local, declared first.
+            // written by the call into the local, declared first, or where
+            // the caller's place stands for a local built there
+            // ([`c11_returned_in_place`]), which is declared nowhere.
             let local = l.local_id(name);
+            let in_place = l.builds_in_place(name);
             if let Some(call) = c11_written_call(
                 ctx,
                 type_ctx,
                 pad,
                 (init, &site),
                 slot,
-                &format!("&{local}"),
+                &c11_place_of(&local, in_place),
             )? {
-                out.push_str(&format!("{pad}{ty} {local};\n{call}"));
+                if in_place {
+                    out.push_str(&call);
+                } else {
+                    out.push_str(&format!("{pad}{ty} {local};\n{call}"));
+                }
                 return Ok(());
             }
             // A local OWNS what it is given. Rust holds a `string` there as a
@@ -52341,6 +52552,8 @@ fn lower_algorithm_stmt(
                     "{pad}let {mut_kw}{local}: {ty} = {init_lowered};\n",
                     mut_kw = rust_mut,
                 ),
+                // docs/adr/0175, D11: written where the caller's place stands.
+                Language::C11 if in_place => format!("{pad}{local} = {init_lowered};\n"),
                 Language::Cpp | Language::C11 => {
                     format!("{pad}{ty} {local} = {init_lowered};\n")
                 }
@@ -52413,6 +52626,14 @@ fn lower_algorithm_stmt(
                     let positional = cpp_positional_init(&inits);
                     format!("{pad}{ty} {local}{{{positional}}};\n")
                 }
+                // docs/adr/0175, D11: a local built where the caller's place
+                // stands ([`c11_returned_in_place`]) is written there field by
+                // field, every field of the schema given once, so no compound
+                // literal of it stands in the frame.
+                Language::C11 if l.builds_in_place(name) => inits
+                    .iter()
+                    .map(|(field, value)| format!("{pad}{local}.{field} = {value};\n"))
+                    .collect(),
                 Language::C11 => {
                     let designated = inits
                         .iter()
@@ -52494,16 +52715,23 @@ fn lower_algorithm_stmt(
             let local = l.local_id(name);
             let ty = &record.qualified_type;
             // docs/adr/0175, D11: the record a generated algorithm returns is
-            // written by the call into the local, declared first.
+            // written by the call into the local, declared first, or where the
+            // caller's place stands for a local built there
+            // ([`c11_returned_in_place`]), which is declared nowhere.
+            let in_place = l.builds_in_place(name);
             if let Some(call) = c11_written_call(
                 ctx,
                 type_ctx,
                 pad,
                 (init, &site),
                 InferredType::Record(record.id),
-                &format!("&{local}"),
+                &c11_place_of(&local, in_place),
             )? {
-                out.push_str(&format!("{pad}{ty} {local};\n{call}"));
+                if in_place {
+                    out.push_str(&call);
+                } else {
+                    out.push_str(&format!("{pad}{ty} {local};\n{call}"));
+                }
                 return Ok(());
             }
             // SCE_FORGE.md §4.12: or copied whole from the element of a list of
@@ -52555,6 +52783,7 @@ fn lower_algorithm_stmt(
                     };
                     format!("{pad}let {rust_mut}{local}: {ty} = {value};\n")
                 }
+                Language::C11 if in_place => format!("{pad}{local} = {value};\n"),
                 Language::Cpp | Language::C11 => format!("{pad}{ty} {local} = {value};\n"),
                 Language::Go => format!("{pad}{local} := {value}\n"),
                 Language::Python => format!("{pad}{local} = {value}\n"),
@@ -52643,6 +52872,9 @@ fn lower_algorithm_stmt(
             // union's class, which its name is bound to.
             let line = match lang {
                 Language::Kotlin => format!("{pad}val {local}: {union_type} = {value}\n"),
+                // docs/adr/0175, D11: written where the caller's place stands
+                // ([`c11_returned_in_place`]).
+                Language::C11 if l.builds_in_place(name) => format!("{pad}{local} = {value};\n"),
                 Language::Cpp | Language::C11 => {
                     format!("{pad}const {union_type} {local} = {value};\n")
                 }
@@ -52687,6 +52919,9 @@ fn lower_algorithm_stmt(
             let local = l.local_id(name);
             let line = match lang {
                 Language::Kotlin => format!("{pad}val {local}: {union_type} = {value}\n"),
+                // docs/adr/0175, D11: written where the caller's place stands
+                // ([`c11_returned_in_place`]).
+                Language::C11 if l.builds_in_place(name) => format!("{pad}{local} = {value};\n"),
                 Language::Cpp | Language::C11 => {
                     format!("{pad}const {union_type} {local} = {value};\n")
                 }
@@ -53003,7 +53238,9 @@ fn lower_algorithm_stmt(
             }
             let rhs_site = ExpressionSite::new(rhs, expr_spelling.as_ref());
             // docs/adr/0175, D11: an optional record a call returns whole is
-            // written by the call into the place assigned.
+            // written by the call into the place assigned, which no argument
+            // the call is lent by its address may read: the write would change
+            // what the call reads before it read it.
             if let Some(call) = c11_written_call(
                 ctx,
                 type_ctx,
@@ -53012,6 +53249,21 @@ fn lower_algorithm_stmt(
                 lhs_ty,
                 &format!("&{lhs}"),
             )? {
+                let root = c11_place_root(trimmed_target);
+                if let Some(argument) = expr::c11_lent_argument_reading(rhs, type_ctx, root) {
+                    let refusal: ForgeError =
+                        GenerateError::CodegenC11WideAssignmentAliasesArgument {
+                            target: trimmed_target.to_string(),
+                            callee: expr::whole_call_callee(rhs).unwrap_or_default(),
+                            argument,
+                            root: root.to_string(),
+                        }
+                        .into();
+                    return Err(crate::forge::expression_site::WrittenAt::value(
+                        target_spelling.as_ref(),
+                    )
+                    .place(refusal));
+                }
                 out.push_str(&call);
                 return Ok(());
             }
@@ -54133,6 +54385,10 @@ fn lower_algorithm_stmt(
             expr_spelling,
         } => {
             let line = match e {
+                // docs/adr/0175, D11: a local built where the caller's place
+                // stands ([`c11_returned_in_place`]) is there already: the
+                // return says only that it was written.
+                Some(rhs) if l.builds_in_place(rhs.trim()) => channel.c11_returned(pad),
                 // `null` given whole to a return of an element whose type an
                 // expression cannot name is the return's own absent value
                 // ([`TypedAbsences`]).
@@ -54528,6 +54784,23 @@ fn lower_algorithm_stmt(
                 // docs/adr/0175, D11: C11 hands the algorithm the place it writes
                 // its value through, which a call made for its failure alone
                 // hands as none ([`c11_called_for_nothing`]).
+                // ... and one that builds its value where its caller's place
+                // stands is handed none to build it in, so it is refused
+                // ([`ImportContext::c11_builds_in_place`]).
+                CallTarget::Algorithm(ImportContext {
+                    c11_builds_in_place: Some(returned),
+                    ..
+                }) if lang == Language::C11 => {
+                    let refusal: ForgeError = GenerateError::CodegenC11UnkeptValueHasNoPlace {
+                        callee: target.trim().to_string(),
+                        returned: returned.clone(),
+                    }
+                    .into();
+                    return Err(crate::forge::expression_site::WrittenAt::value(
+                        target_spelling.as_ref(),
+                    )
+                    .place(refusal));
+                }
                 CallTarget::Algorithm(imp) if lang == Language::C11 => {
                     out.push_str(&c11_called_for_nothing(pad, imp, &lowered_args));
                     return Ok(());
@@ -56665,6 +56938,29 @@ fn c11_destination(local: &str) -> String {
     format!("(*{local})")
 }
 
+/// The variable the place `target`, as an `<sce:assign target>` writes it,
+/// is a part of: its name before the first field or index (`next` of
+/// `next.total` and of `next[i]`).
+fn c11_place_root(target: &str) -> &str {
+    let target = target.trim();
+    target
+        .find(['.', '['])
+        .map_or(target, |at| &target[..at])
+        .trim()
+}
+
+/// The pointer a C11 statement hands the call that writes the value of the
+/// local `local`: the local's address, or the caller's place itself,
+/// [`C11_OUT`], for a local built there ([`c11_returned_in_place`],
+/// docs/adr/0175, D11).
+fn c11_place_of(local: &str, in_place: bool) -> String {
+    if in_place {
+        C11_OUT.to_string()
+    } else {
+        format!("&{local}")
+    }
+}
+
 /// The Rust statement that makes the append `call`, whose `Result` is the
 /// capacity failure of what the body writes (§4.12): handed on by `?`, a
 /// buffer of the body's own frame or the room of a collection its caller
@@ -58582,7 +58878,16 @@ fn render_algorithm(
     } else {
         None
     };
-    let l = LangCtx::new(lang, imports).lending(lent.iter().cloned());
+    // docs/adr/0175, D11: the locals a C11 body builds where its caller's place
+    // stands from their declarations ([`c11_returned_in_place`]).
+    let in_place = if lang == Language::C11 {
+        c11_returned_in_place(m)
+    } else {
+        std::collections::BTreeSet::new()
+    };
+    let l = LangCtx::new(lang, imports)
+        .lending(lent.iter().cloned())
+        .building_in_place(in_place.iter().cloned());
     let mut ctx = l.base_context(&m.name);
     // docs/adr/0108, D4 "Storage" and D6 on C11: every map the algorithm holds
     // is in its caller's storage ([`C11AlgorithmMaps`]).
@@ -59814,6 +60119,9 @@ fn render_algorithm(
     // A parameter a C11 algorithm is lent by a const pointer is read through it
     // whole ([`LangCtx::lent`]), as a record's fields are above.
     const_renames_owned.extend(lent.iter().map(|name| (name.clone(), l.local_id(name))));
+    // ... and a local it builds where its caller's place stands through that
+    // place, `(*sce_out_)`.
+    const_renames_owned.extend(in_place.iter().map(|name| (name.clone(), l.local_id(name))));
     const_renames_owned.extend(record_renames.iter().cloned());
     // C11 reads each buffer where its caller's storage holds it (docs/adr/0082,
     // [`AppendBufferDecl::held`]): the output through the destination, the
@@ -62401,6 +62709,7 @@ mod tests {
             takes_map_seed: false,
             cost: None,
             holds_work: false,
+            c11_builds_in_place: None,
             unspelled: false,
             swift_unlowered: None,
             member_field_types: Vec::new(),
@@ -63371,6 +63680,7 @@ mod tests {
                 takes_map_seed: false,
                 cost: None,
                 holds_work: false,
+                c11_builds_in_place: None,
                 unspelled: false,
                 swift_unlowered: None,
                 member_field_types: Vec::new(),
@@ -63470,6 +63780,7 @@ mod tests {
                 takes_map_seed: false,
                 cost: None,
                 holds_work: false,
+                c11_builds_in_place: None,
                 unspelled: false,
                 swift_unlowered: None,
                 member_field_types: Vec::new(),
@@ -64079,5 +64390,126 @@ for src in sys.argv[1:]:
         let listed: std::collections::BTreeSet<&str> =
             KOTLIN_PROCEDURE_WRAPPER_NAMES.iter().copied().collect();
         assert_eq!(bound, listed, "{template}");
+    }
+
+    /// The locals a C11 body of the probe algorithm builds where its caller's
+    /// place stands ([`c11_returned_in_place`]): its signature returns
+    /// `returns` (a `<sce:return>` of the signature) and its body is `body`.
+    fn c11_built_in_place(returns: &str, body: &str) -> Vec<String> {
+        let text = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe" version="1.0">
+  <sce:import kind="event-schema" src="page.scxml" as="Page"/>
+  <sce:signature>
+    <sce:param name="page" type="record:Page"/>
+    {returns}
+  </sce:signature>
+  <sce:body>
+{body}
+  </sce:body>
+</scxml>
+"#
+        );
+        let parsed =
+            crate::forge::parser::parse_forge(&text, crate::DocumentLabel::symmetric("probe"))
+                .unwrap_or_else(|e| panic!("the probe does not parse: {e:?}"))
+                .expect("an algorithm document");
+        let crate::forge::model::ForgeDocument::Algorithm(algorithm) = parsed else {
+            panic!("the probe is not an algorithm");
+        };
+        c11_returned_in_place(&algorithm).into_iter().collect()
+    }
+
+    const RETURNS_OPTIONAL_PAGE: &str = r#"<sce:return type="optional&lt;record:Page&gt;"/>"#;
+
+    /// docs/adr/0175, D11: a local of the type the algorithm returns that a
+    /// return names alone is built in place; one no return names is not, and
+    /// neither is a local of another type. Turns red where the walk stops
+    /// asking that the return name the local alone.
+    #[test]
+    fn a_c11_local_a_return_names_alone_is_built_where_the_callers_place_stands() {
+        let built = c11_built_in_place(
+            RETURNS_OPTIONAL_PAGE,
+            r#"    <sce:var name="count" type="uint32" init="0"/>
+    <sce:var name="kept" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:var name="found" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:if cond="page.count &gt; 0">
+      <sce:assign target="found" expr="page"/>
+    </sce:if>
+    <sce:return expr="found"/>"#,
+        );
+        assert_eq!(built, vec!["found".to_string()]);
+    }
+
+    /// An algorithm that may fail builds nothing in place: a call that fails
+    /// leaves its caller's place as it was handed. Turns red where
+    /// [`c11_returned_in_place`] stops asking whether the algorithm may fail.
+    #[test]
+    fn a_c11_algorithm_that_may_fail_builds_nothing_where_the_callers_place_stands() {
+        let built = c11_built_in_place(
+            r#"<sce:return type="optional&lt;record:Page&gt;" may-fail="true"/>"#,
+            r#"    <sce:var name="found" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:require cond="page.count &lt; 100"/>
+    <sce:return expr="found"/>"#,
+        );
+        assert!(built.is_empty(), "{built:?}");
+    }
+
+    /// A local another return reads beside other names is read where the place
+    /// may already hold what that return writes, so it is built in no place.
+    /// Turns red where the walk stops collecting what other returns read.
+    #[test]
+    fn a_c11_local_another_return_reads_is_built_in_no_place() {
+        let built = c11_built_in_place(
+            RETURNS_OPTIONAL_PAGE,
+            r#"    <sce:var name="found" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:var name="other" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:if cond="page.count &gt; 1">
+      <sce:return expr="page.count &gt; 2 ? found : other"/>
+    </sce:if>
+    <sce:return expr="found"/>"#,
+        );
+        assert!(built.is_empty(), "{built:?}");
+    }
+
+    /// Two locals of the returned type in scope together would both stand where
+    /// the one place does, so neither is built there; two in sibling blocks are
+    /// never in scope together, and each is. Turns red where the walk stops
+    /// keeping the locals open in each enclosing block.
+    #[test]
+    fn a_c11_local_in_scope_beside_another_is_built_in_no_place() {
+        let overlapping = c11_built_in_place(
+            RETURNS_OPTIONAL_PAGE,
+            r#"    <sce:var name="found" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:if cond="page.count &gt; 1">
+      <sce:var name="inner" type="optional&lt;record:Page&gt;" init="null"/>
+      <sce:return expr="inner"/>
+    </sce:if>
+    <sce:return expr="found"/>"#,
+        );
+        assert!(overlapping.is_empty(), "{overlapping:?}");
+        let apart = c11_built_in_place(
+            RETURNS_OPTIONAL_PAGE,
+            r#"    <sce:if cond="page.count &gt; 1">
+      <sce:var name="first" type="optional&lt;record:Page&gt;" init="null"/>
+      <sce:return expr="first"/>
+    </sce:if>
+    <sce:if cond="page.count &gt; 2">
+      <sce:var name="second" type="optional&lt;record:Page&gt;" init="null"/>
+      <sce:return expr="second"/>
+    </sce:if>
+    <sce:return expr="null"/>"#,
+        );
+        assert_eq!(apart, vec!["first".to_string(), "second".to_string()]);
+    }
+
+    /// The variable an assigned place is a part of, before its first field or
+    /// index. Turns red where [`c11_place_root`] keeps a field or an index.
+    #[test]
+    fn a_c11_place_is_rooted_at_its_variable() {
+        assert_eq!(c11_place_root("held"), "held");
+        assert_eq!(c11_place_root(" next.total "), "next");
+        assert_eq!(c11_place_root("rows[i].value"), "rows");
     }
 }

@@ -293,6 +293,75 @@ fn calls_one_that_takes_map_seed_within(
         .any(|import| imported_takes_map_seed(import, base_dir, within))
 }
 
+/// The return, as written, of the algorithm `document` (whose own imports are
+/// `imports`, written relative to `base_dir`) where a C11 body of it builds the
+/// value it returns where its caller's place stands (docs/adr/0175, D11): a
+/// local of its own built there
+/// ([`crate::forge::generator::c11_returned_in_place`]), or a call it returns
+/// whole, which it hands that place on to, of an algorithm that does. `None`
+/// for any other document: a call made for nothing but its failure hands such
+/// an algorithm no place ([`crate::forge::generator::ImportContext::c11_builds_in_place`]).
+///
+/// The answer turns on the algorithms its returns call, so it is the least
+/// fixed point over them, each read from where it is, as
+/// [`takes_map_seed`] is: a callee the walk is already inside answers `None`.
+pub(crate) fn c11_builds_in_place(
+    document: &ForgeDocument,
+    imports: &[ForgeImport],
+    base_dir: &Path,
+) -> Option<String> {
+    c11_builds_in_place_within(document, imports, base_dir, &mut Vec::new())
+}
+
+/// [`c11_builds_in_place`], with `within` the documents the walk is inside.
+fn c11_builds_in_place_within(
+    document: &ForgeDocument,
+    imports: &[ForgeImport],
+    base_dir: &Path,
+    within: &mut Vec<std::path::PathBuf>,
+) -> Option<String> {
+    let ForgeDocument::Algorithm(algorithm) = document else {
+        return None;
+    };
+    let returned = algorithm.signature.return_type.as_ref()?.as_attr();
+    if !crate::forge::generator::c11_returned_in_place(algorithm).is_empty() {
+        return Some(returned);
+    }
+    let handed_on = algorithm.returned_calls();
+    imports
+        .iter()
+        .filter(|import| import.kind == ForgeKind::Algorithm && handed_on.contains(&import.alias))
+        .any(|import| imported_builds_in_place(import, base_dir, within))
+        .then_some(returned)
+}
+
+/// Whether the algorithm `import` names, read relative to `base_dir`, builds
+/// its value where its caller's place stands ([`c11_builds_in_place`]);
+/// `false` for one the walk is already inside (`within`) and for one that
+/// cannot be read, which the resolution of its import refuses.
+fn imported_builds_in_place(
+    import: &ForgeImport,
+    base_dir: &Path,
+    within: &mut Vec<std::path::PathBuf>,
+) -> bool {
+    let Ok(crate::forge::import_source::Imported {
+        source,
+        parsed: Some(parsed),
+    }) = crate::forge::import_source::imported(base_dir, import)
+    else {
+        return false;
+    };
+    if within.contains(&source.path) {
+        return false;
+    }
+    let callee_base = source.path.parent().unwrap_or(base_dir);
+    within.push(source.path.clone());
+    let builds = c11_builds_in_place_within(&parsed.document, &parsed.imports, callee_base, within)
+        .is_some();
+    within.pop();
+    builds
+}
+
 /// What of the algorithm `document` (whose own imports are `imports`, written relative
 /// to `base_dir`) the Swift backend does not write, as the clause a caller's refusal
 /// names it by — `holds a <sce:return> of …` — or `None` when it writes all of it.

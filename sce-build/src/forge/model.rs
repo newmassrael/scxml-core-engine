@@ -7139,6 +7139,63 @@ impl AlgorithmModel {
         !self.holds_map_seed() && (self.builds_map() || calls_one_that_takes())
     }
 
+    /// The names each `<sce:return>` of the body, at any depth, is a whole call
+    /// of, in the order they are first returned: the algorithms a lane that
+    /// writes the value an algorithm returns where its caller's place stands
+    /// hands that place on to (docs/adr/0175, D11). A name may be an import's
+    /// alias or no callable at all; the caller asks of the ones it imports.
+    pub fn returned_calls(&self) -> Vec<String> {
+        fn walk(stmts: &[AlgorithmStmt], into: &mut Vec<String>) {
+            for stmt in stmts {
+                match stmt {
+                    AlgorithmStmt::Return {
+                        expr: Some(expr), ..
+                    } => {
+                        if let Some(callee) = crate::forge::expr::whole_call_callee(expr) {
+                            if !into.contains(&callee) {
+                                into.push(callee);
+                            }
+                        }
+                    }
+                    AlgorithmStmt::If {
+                        then_body,
+                        else_body,
+                        ..
+                    } => {
+                        walk(then_body, into);
+                        if let Some(else_body) = else_body {
+                            walk(else_body, into);
+                        }
+                    }
+                    AlgorithmStmt::While { body, .. } | AlgorithmStmt::Foreach { body, .. } => {
+                        walk(body, into);
+                    }
+                    AlgorithmStmt::Var { .. }
+                    | AlgorithmStmt::RecordVar { .. }
+                    | AlgorithmStmt::RecordFromCall { .. }
+                    | AlgorithmStmt::UnionVar { .. }
+                    | AlgorithmStmt::UnionCopied { .. }
+                    | AlgorithmStmt::Assign { .. }
+                    | AlgorithmStmt::Append { .. }
+                    | AlgorithmStmt::Put { .. }
+                    | AlgorithmStmt::Remove { .. }
+                    | AlgorithmStmt::Clear { .. }
+                    | AlgorithmStmt::Return { expr: None, .. }
+                    | AlgorithmStmt::Call { .. }
+                    | AlgorithmStmt::Require { .. } => {}
+                    AlgorithmStmt::Static(_) => {
+                        for body in stmt.static_bodies() {
+                            walk(body, into);
+                        }
+                    }
+                }
+            }
+        }
+        let mut calls = Vec::new();
+        walk(&self.body, &mut calls);
+        calls
+    }
+
     /// Whether the algorithm holds a union anywhere: a parameter, a local, a
     /// list of them or its return (docs/adr/0092, Landing order step 5;
     /// docs/adr/0099, "Still open" item 2).

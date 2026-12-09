@@ -836,6 +836,8 @@ references against a real document and drift silently.
 | `codec/variant-duplicate-default-arm` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-feature-on-required-arm` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-no-default-arm` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
+| `codegen/c11-unkept-value-has-no-place` | `generate` | no | ADR 0175 D11 |
+| `codegen/c11-wide-assignment-aliases-argument` | `generate` | no | ADR 0175 D11 |
 | `codegen/feature-lifting-mismatch` | `generate` | no |  |
 | `codegen/feature-selection-required` | `generate` | no |  |
 | `codegen/generic-kind-backend-emit-missing` | `generate` | no |  |

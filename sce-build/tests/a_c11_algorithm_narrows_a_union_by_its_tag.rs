@@ -21,7 +21,7 @@
 //!   pointer its caller hands it after the arguments: the one it was given, by
 //!   name, or a union local it builds as the case its tag names, by the
 //!   constructor of the case around a compound literal of the record's payload
-//!   struct.
+//!   struct, built where that pointer names (docs/adr/0175, D11).
 //!
 //! What the generated units do when they run is not run here, as on the other
 //! lanes: no committed tree and no CMake target holds these documents.
@@ -114,7 +114,8 @@ fn a_c11_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
 }
 
 /// Pinned by the C11 arms of `algorithm_union_case` and of the union local's
-/// lowering (`lower_algorithm_stmt`, `sce-build/src/forge/generator.rs`).
+/// lowering (`lower_algorithm_stmt`, `sce-build/src/forge/generator.rs`), and
+/// by `c11_returned_in_place`.
 #[test]
 fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
     let (_, text) = unit("algorithm_shape_grown.scxml");
@@ -130,16 +131,16 @@ fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
         &text,
         "if (sce_out_ != NULL) {\n            (*sce_out_) = (*shape);\n        }\n        return;",
     );
+    // docs/adr/0175, D11: the union local it returns is built where its
+    // caller's place stands, and returned by nothing more than a return.
     holds(
         &text,
-        &format!(
-            "const {SHAPE} grown = union_shape_minimal_case_circle((ShapeRadiusMinimalPayload_t){{ \
-             .radius = "
-        ),
+        "(*sce_out_) = union_shape_minimal_case_circle((ShapeRadiusMinimalPayload_t){ .radius = ",
     );
-    holds(
-        &text,
-        "if (sce_out_ != NULL) {\n        (*sce_out_) = grown;\n    }\n    return;",
+    holds(&text, ";\n    return;\n}");
+    assert!(
+        !text.contains(&format!("{SHAPE} grown")) && !text.contains("(*sce_out_) = grown;"),
+        "no union local in the frame:\n{text}"
     );
     holds(
         &text,

@@ -9236,6 +9236,47 @@ pub enum GenerateError {
         at: Option<SourceLocation>,
     },
 
+    /// An algorithm generated for C11 calls the algorithm `callee` for nothing
+    /// but its failure (`<sce:call>`), and `callee` builds the record, the
+    /// union or the optional record it returns where its caller's place stands
+    /// ([`crate::forge::generator::ImportContext::c11_builds_in_place`]): a call
+    /// made for nothing hands no place, and C11 holds no value of a bound in a
+    /// frame (docs/adr/0175, D11), so the value would have nowhere to be built.
+    /// A lane that returns a value from its function holds it there and takes
+    /// the call. Producer: the C11 lowering of `<sce:call>` in an algorithm's
+    /// body, placed at its `target`. `returned` is the callee's return as
+    /// written.
+    #[error(
+        "<sce:call target=\"{callee}\">: `{callee}` builds the {returned} it returns where its \
+         caller's place stands, and a call made for nothing but its failure hands no place: C11 \
+         holds no value of a bound in a frame (docs/adr/0175, D11), so the value would have \
+         nowhere to be built; keep it in a local, an assignment or a return"
+    )]
+    CodegenC11UnkeptValueHasNoPlace { callee: String, returned: String },
+
+    /// An algorithm generated for C11 assigns `target` the record or the
+    /// optional record a call of `callee` returns, and an argument of the
+    /// call that C11 lends by its address reads `root`, the variable `target`
+    /// is a part of: the call writes the value where `target` stands while it
+    /// reads the argument through the address it was lent, so the write would
+    /// change what the call reads before it has read it (docs/adr/0175, D11).
+    /// A lane that hands the argument and takes the value back by value takes
+    /// the assignment. Producer: the C11 lowering of `<sce:assign>` in an
+    /// algorithm's body, placed at its `target`. `argument` is the argument
+    /// as written.
+    #[error(
+        "<sce:assign target=\"{target}\">: the call of `{callee}` writes the value it returns \
+         where `{target}` stands, and its argument `{argument}` reads `{root}`, which C11 lends \
+         the call by its address (docs/adr/0175, D11): the write would change what the call \
+         reads; assign the call to a local first, then the local to `{target}`"
+    )]
+    CodegenC11WideAssignmentAliasesArgument {
+        target: String,
+        callee: String,
+        argument: String,
+        root: String,
+    },
+
     /// A machine runs an `<invoke>` of a standard host operation whose
     /// records, at the bounds this build resolved them to (`--limit`), break
     /// a relation of the table of standard types: the bound of the object the

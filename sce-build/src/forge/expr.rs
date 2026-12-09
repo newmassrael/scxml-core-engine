@@ -3541,6 +3541,60 @@ pub(crate) fn transpile_c11_written_call(
     })
 }
 
+/// The name `written` is a whole call of, the identifier its callee is, or
+/// `None` for an expression that is no such call, one that does not parse
+/// among them: what a C11 return hands its own place on to
+/// (docs/adr/0175, D11, [`crate::forge::static_imports::c11_builds_in_place`]).
+pub(crate) fn whole_call_callee(written: &str) -> Option<String> {
+    let ast = parse_to_ast(written.trim()).ok()?;
+    let ExprKind::Call { callee, .. } = &ast.kind else {
+        return None;
+    };
+    let ExprKind::Ident(name) = &callee.kind else {
+        return None;
+    };
+    Some(name.clone())
+}
+
+/// The argument of `written`, a whole call of a generated algorithm, that a
+/// C11 call lends by its address, a record or an optional record
+/// ([`lend_c11_argument`]), and that reads the variable `root`, as written;
+/// `None` where no such argument reads it, and for any other expression
+/// (docs/adr/0175, D11): the call writes its value where a place of `root`
+/// stands while it reads such an argument through the address it was lent,
+/// which the write would change. A narrow argument is copied before the call
+/// and reads nothing the write changes.
+pub(crate) fn c11_lent_argument_reading(
+    written: &str,
+    ctx: &TypeCtx<'_>,
+    root: &str,
+) -> Option<String> {
+    fn reads(node: &TypedExpr, root: &str) -> bool {
+        matches!(&node.kind, ExprKind::Ident(name) if name == root)
+            || node.children().into_iter().any(|child| reads(child, root))
+    }
+    let source = written.trim();
+    let ast = parse_to_ast(source).ok()?;
+    let ExprKind::Call { callee, args, .. } = &ast.kind else {
+        return None;
+    };
+    let ExprKind::Ident(name) = &callee.kind else {
+        return None;
+    };
+    let signature = ctx.lookup_func(name)?;
+    args.iter()
+        .zip(&signature.params)
+        .filter(|(_, param)| c11_written_whole(**param))
+        .find(|(arg, _)| reads(arg, root))
+        .map(|(arg, _)| {
+            arg.span
+                .clone()
+                .and_then(|span| source.get(span))
+                .unwrap_or(root)
+                .to_string()
+        })
+}
+
 /// The type of `written` where it is lent whole to a reader that keeps none
 /// of it: a record's text field is a `string` there, as
 /// [`transpile_argument`] lends it to a `string` parameter, and an
@@ -24461,5 +24515,62 @@ mod tests {
         let text = js("level + 3");
         assert!(text.starts_with("$SceStatic."), "{text}");
         assert!(!ExprTarget::ALL.contains(&ExprTarget::Js));
+    }
+
+    /// The callee a whole call names, and nothing for an expression that is
+    /// no call of a name. Turns red where `whole_call_callee` reads a call
+    /// inside another expression, or a method, as a call it hands its place to.
+    #[test]
+    fn a_whole_call_names_its_callee_and_nothing_else_does() {
+        assert_eq!(
+            whole_call_callee("again(held, n)").as_deref(),
+            Some("again")
+        );
+        assert_eq!(
+            whole_call_callee(" picked(page) ").as_deref(),
+            Some("picked")
+        );
+        assert_eq!(whole_call_callee("held"), None);
+        assert_eq!(whole_call_callee("again(held, n) === null"), None);
+        assert_eq!(whole_call_callee("table.find(n)"), None);
+        assert_eq!(whole_call_callee("again("), None);
+    }
+
+    /// An argument C11 lends by its address, an optional record here, that
+    /// reads the root of the place assigned is named as written; a narrow
+    /// argument that reads it is copied before the call and names nothing, and
+    /// so does an argument that reads another variable (docs/adr/0175, D11).
+    /// Turns red where `c11_lent_argument_reading` stops filtering by the
+    /// parameter, or stops reading below the argument's top node.
+    #[test]
+    fn a_lent_argument_that_reads_the_place_assigned_is_named() {
+        use crate::forge::types::OptionalElem;
+        let optional_record = InferredType::Optional(OptionalElem::Record);
+        let mut ctx = TypeCtx::new();
+        ctx.insert_func(
+            "again",
+            FuncSig::new(vec![optional_record, int(true, 32)], optional_record),
+        );
+        assert_eq!(
+            c11_lent_argument_reading("again(held, n)", &ctx, "held").as_deref(),
+            Some("held")
+        );
+        assert_eq!(
+            c11_lent_argument_reading("again(pick ? held : first, n)", &ctx, "held").as_deref(),
+            Some("pick ? held : first")
+        );
+        assert_eq!(
+            c11_lent_argument_reading("again(first, held.value.count)", &ctx, "held"),
+            None
+        );
+        assert_eq!(
+            c11_lent_argument_reading("again(first, n)", &ctx, "held"),
+            None
+        );
+        assert_eq!(c11_lent_argument_reading("held", &ctx, "held"), None);
+        assert_eq!(
+            c11_lent_argument_reading("unknown(held)", &ctx, "held"),
+            None
+        );
     }
 }

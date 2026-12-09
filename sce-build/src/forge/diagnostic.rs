@@ -1969,6 +1969,18 @@ pub enum DiagnosticCode {
     /// (docs/adr/0185, D8) — see [`GenerateError::CodegenTextCodecNotServed`].
     #[serde(rename = "codegen/text-codec-not-served")]
     CodegenTextCodecNotServed,
+    /// A C11 algorithm's call made for nothing but its failure of an algorithm
+    /// that builds the value it returns where its caller's place stands
+    /// (docs/adr/0175, D11) — see
+    /// [`GenerateError::CodegenC11UnkeptValueHasNoPlace`].
+    #[serde(rename = "codegen/c11-unkept-value-has-no-place")]
+    CodegenC11UnkeptValueHasNoPlace,
+    /// A C11 algorithm's assignment of a wide value a call writes where the
+    /// assigned place stands, an argument the call is lent by its address
+    /// reading that place's variable (docs/adr/0175, D11) — see
+    /// [`GenerateError::CodegenC11WideAssignmentAliasesArgument`].
+    #[serde(rename = "codegen/c11-wide-assignment-aliases-argument")]
+    CodegenC11WideAssignmentAliasesArgument,
 
     // ── §synth-5-P Queue (the `queue` kind). Four document-level codes the
     //    selection table decides, and one codegen refusal for a storage mode a
@@ -5326,6 +5338,10 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodegenInlineDecodeCodecAmbiguous,
         // ADR 0185, D8: a text codec on a lane that holds no printer
         CodegenTextCodecNotServed,
+        // ADR 0175, D11: a C11 value with no place to be built, and an
+        // assignment whose place an argument lent by address reads
+        CodegenC11UnkeptValueHasNoPlace,
+        CodegenC11WideAssignmentAliasesArgument,
         // Queue kind (SCE Protocol-Synthesis RFC §synth-5-P)
         QueueStorageNotExactlyOne,
         QueueAllocatorProgressMissing,
@@ -6277,6 +6293,11 @@ impl DiagnosticCode {
 
             // ── A text codec on a lane that holds no printer (docs/adr/0185) ──
             CodegenTextCodecNotServed => Some("ADR 0185 D8"),
+
+            // ── What C11 holds in no frame (docs/adr/0175, D11) ──
+            CodegenC11UnkeptValueHasNoPlace | CodegenC11WideAssignmentAliasesArgument => {
+                Some("ADR 0175 D11")
+            }
 
             // ── Where a build says an imported document's unit lives (docs/adr/0174) ──
             GenerateExternNotImportable | GenerateExternUnused | GenerateExternPathMalformed => {
@@ -7539,6 +7560,8 @@ impl DiagnosticCode {
             | CodegenInlineDecodeCodecNotInSet
             | CodegenInlineDecodeCodecAmbiguous
             | CodegenTextCodecNotServed
+            | CodegenC11UnkeptValueHasNoPlace
+            | CodegenC11WideAssignmentAliasesArgument
             | GenerateExternNotImportable
             | GenerateExternUnused
             | GenerateExternPathMalformed
@@ -8310,6 +8333,10 @@ impl DiagnosticCode {
             CodegenInlineDecodeCodecNotInSet => "codegen/inline-decode-codec-not-in-set",
             CodegenInlineDecodeCodecAmbiguous => "codegen/inline-decode-codec-ambiguous",
             CodegenTextCodecNotServed => "codegen/text-codec-not-served",
+            CodegenC11UnkeptValueHasNoPlace => "codegen/c11-unkept-value-has-no-place",
+            CodegenC11WideAssignmentAliasesArgument => {
+                "codegen/c11-wide-assignment-aliases-argument"
+            }
             CodegenNoStdScriptNotSupported => "codegen/no-std-script-not-supported",
             CodegenNoStdHttpNotSupported => "codegen/no-std-http-not-supported",
             CodegenNoStdFsLoadNotSupported => "codegen/no-std-fs-load-not-supported",
@@ -16126,6 +16153,33 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![construct.clone(), lane.wire_name().to_string()],
         },
+        // docs/adr/0175, D11: where the author holds the value instead, a
+        // local, an assignment or a return, is theirs to choose, so no `Fix`
+        // spells it; the callee is the key, as the row the record is placed
+        // on names the call.
+        GenerateError::CodegenC11UnkeptValueHasNoPlace { callee, returned } => DiagnosticPayload {
+            code: DiagnosticCode::CodegenC11UnkeptValueHasNoPlace,
+            stage: Stage::Generate,
+            expected: None,
+            actual: Some(returned.clone()),
+            fix: None,
+            key_fragments: vec![callee.clone()],
+        },
+        // docs/adr/0175, D11: the argument that reads the assigned variable is
+        // what the author moves into a local of its own.
+        GenerateError::CodegenC11WideAssignmentAliasesArgument {
+            target,
+            callee,
+            argument,
+            root: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodegenC11WideAssignmentAliasesArgument,
+            stage: Stage::Generate,
+            expected: None,
+            actual: Some(argument.clone()),
+            fix: None,
+            key_fragments: vec![target.clone(), callee.clone()],
+        },
         GenerateError::QueueStorageRuntimeMissing {
             queue_name,
             storage,
@@ -21850,6 +21904,31 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:a980a56beaa31e2e","code":"codegen/text-codec-not-served","stage":"generate","spec":"ADR 0185 D8","message":"<sce:print schema=\"Answer\"> is a text codec (docs/adr/0163, D16), which the go lane does not serve: it is served on rust"}"#,
+            ),
+            (
+                // A C11 call made for nothing of an algorithm that builds the
+                // value it returns where its caller's place stands
+                // (docs/adr/0175, D11).
+                "codegen/c11-unkept-value-has-no-place",
+                GenerateError::CodegenC11UnkeptValueHasNoPlace {
+                    callee: "kept".into(),
+                    returned: "record:Page".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:dc19bbbfb1747063","code":"codegen/c11-unkept-value-has-no-place","stage":"generate","spec":"ADR 0175 D11","message":"<sce:call target=\"kept\">: `kept` builds the record:Page it returns where its caller's place stands, and a call made for nothing but its failure hands no place: C11 holds no value of a bound in a frame (docs/adr/0175, D11), so the value would have nowhere to be built; keep it in a local, an assignment or a return","actual":"record:Page"}"#,
+            ),
+            (
+                // A C11 assignment of a call's wide value whose place an
+                // argument lent by its address reads (docs/adr/0175, D11).
+                "codegen/c11-wide-assignment-aliases-argument",
+                GenerateError::CodegenC11WideAssignmentAliasesArgument {
+                    target: "next.total".into(),
+                    callee: "bump".into(),
+                    argument: "next".into(),
+                    root: "next".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:081823fb025219b3","code":"codegen/c11-wide-assignment-aliases-argument","stage":"generate","spec":"ADR 0175 D11","message":"<sce:assign target=\"next.total\">: the call of `bump` writes the value it returns where `next.total` stands, and its argument `next` reads `next`, which C11 lends the call by its address (docs/adr/0175, D11): the write would change what the call reads; assign the call to a local first, then the local to `next.total`","actual":"next"}"#,
             ),
             // ── §synth-5-P Queue kind ──
             (
@@ -27961,6 +28040,10 @@ mod tests {
             // ADR 0185, D8: the repair is the build's choice of lane, not a closed
             // candidate set.
             | CodegenTextCodecNotServed
+            // ADR 0175, D11: the repair is where the author holds the value, a
+            // local, an assignment or a return, which no closed set names.
+            | CodegenC11UnkeptValueHasNoPlace
+            | CodegenC11WideAssignmentAliasesArgument
             // ADR 0174, D3: the repair is a build's mapping, which no document
             // holds, so no `Fix` of a document spells it; the message names the
             // documents the build imports or what the path lacks.
@@ -29075,6 +29158,8 @@ mod tests {
                 | CodegenInlineDecodeCodecNotInSet
                 | CodegenInlineDecodeCodecAmbiguous
                 | CodegenTextCodecNotServed
+                | CodegenC11UnkeptValueHasNoPlace
+                | CodegenC11WideAssignmentAliasesArgument
                 | GenerateExternNotImportable
                 | GenerateExternUnused
                 | GenerateExternPathMalformed
@@ -29531,9 +29616,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            751,
+            753,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 751 distinct variants to match the DiagnosticCode \
+             expected 753 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30382,6 +30467,11 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // scenario builds a print for a lane that holds no printer
             // (docs/adr/0185, D8).
             | CodegenTextCodecNotServed
+            // Raised on an algorithm's statement, a Forge document, which holds
+            // no provenance; no scenario generates such an algorithm for C11
+            // (docs/adr/0175, D11).
+            | CodegenC11UnkeptValueHasNoPlace
+            | CodegenC11WideAssignmentAliasesArgument
             // Raised over a build's mapping of extern units, before any
             // document is generated or at the import that names one, and no
             // scenario generates with a mapping (docs/adr/0174).

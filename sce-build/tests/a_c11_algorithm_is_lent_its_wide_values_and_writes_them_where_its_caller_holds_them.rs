@@ -188,6 +188,81 @@ fn documents() -> Vec<(&'static str, String)> {
     <sce:return expr="0"/>"#,
             ),
         ),
+        (
+            "page_again",
+            algorithm(
+                "page_again",
+                &[],
+                r#"    <sce:param name="page" type="optional&lt;record:Page&gt;"/>
+    <sce:return type="optional&lt;record:Page&gt;"/>"#,
+                r#"    <sce:return expr="page"/>"#,
+            ),
+        ),
+        (
+            "page_dropped",
+            algorithm(
+                "page_dropped",
+                &[("page_picked", "picked")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="uint32"/>"#,
+                r#"    <sce:call target="picked" args="page"/>
+    <sce:return expr="page.count"/>"#,
+            ),
+        ),
+        (
+            "page_forwarded",
+            algorithm(
+                "page_forwarded",
+                &[("page_picked", "picked")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="optional&lt;record:Page&gt;"/>"#,
+                r#"    <sce:return expr="picked(page)"/>"#,
+            ),
+        ),
+        (
+            "page_forward_dropped",
+            algorithm(
+                "page_forward_dropped",
+                &[("page_forwarded", "forwarded")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="uint32"/>"#,
+                r#"    <sce:call target="forwarded" args="page"/>
+    <sce:return expr="page.count"/>"#,
+            ),
+        ),
+        (
+            "page_repicked",
+            algorithm(
+                "page_repicked",
+                &[("page_again", "again")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="uint32"/>"#,
+                r#"    <sce:var name="held" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:assign target="held" expr="page"/>
+    <sce:assign target="held" expr="again(held)"/>
+    <sce:if cond="held !== null">
+      <sce:return expr="held.value.count"/>
+    </sce:if>
+    <sce:return expr="0"/>"#,
+            ),
+        ),
+        (
+            "page_picked_apart",
+            algorithm(
+                "page_picked_apart",
+                &[("page_again", "again")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="uint32"/>"#,
+                r#"    <sce:var name="first" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:var name="held" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:assign target="first" expr="page"/>
+    <sce:assign target="held" expr="again(first)"/>
+    <sce:if cond="held !== null">
+      <sce:return expr="held.value.count"/>
+    </sce:if>
+    <sce:return expr="0"/>"#,
+            ),
+        ),
     ]
 }
 
@@ -364,7 +439,7 @@ fn a_c11_caller_names_the_place_each_record_a_call_returns_is_written_in() {
 }
 
 /// An optional record returned: written through the place, which a caller's
-/// local is.
+/// local is, and a local of it the algorithm returns built in that place.
 #[test]
 fn a_c11_caller_names_the_place_an_optional_record_a_call_returns_is_written_in() {
     let picked = c11("page_picked");
@@ -373,7 +448,22 @@ fn a_c11_caller_names_the_place_an_optional_record_a_call_returns_is_written_in(
         "static inline void page_picked(const WidePagePayload_t *page, \
          sce_optional_record_WidePagePayload_t *sce_out_) {",
     );
-    holds(&picked, "(*sce_out_) = found;");
+    // docs/adr/0175, D11: the local it returns is built where its caller's
+    // place stands from its declaration on, so no frame holds it, and its
+    // return writes nothing more (`c11_returned_in_place`).
+    holds(
+        &picked,
+        "    (*sce_out_) = sce_optional_record_WidePagePayload_none();\n",
+    );
+    holds(
+        &picked,
+        "(*sce_out_) = sce_optional_record_WidePagePayload_some(",
+    );
+    holds(&picked, "    return;\n}");
+    assert!(
+        !picked.contains("WidePagePayload_t found") && !picked.contains("= found;"),
+        "no optional record in the frame:\n{picked}"
+    );
     let text = c11("page_first_count");
     holds(&text, "sce_optional_record_WidePagePayload_t first;\n");
     holds(&text, "page_picked(page, &first);\n");
@@ -392,6 +482,58 @@ fn a_c11_call_of_an_algorithm_that_writes_a_wide_value_is_refused_inside_an_expr
     );
     generated("page_tested", Language::Rust)
         .unwrap_or_else(|why| panic!("Rust takes the call where it stands: {why}"));
+}
+
+/// A call made for nothing but its failure hands no place, so an algorithm that
+/// builds the value it returns where its caller's place stands, a local of its
+/// own (`page_picked`) or the call it returns whole of one that does
+/// (`page_forwarded`), would have nowhere to build it: C11 refuses the call by
+/// name (`codegen/c11-unkept-value-has-no-place`), where a lane that returns
+/// the value takes it. Pinned by the refusal in the call statement of
+/// `lower_algorithm_stmt` and by `static_imports::c11_builds_in_place`.
+#[test]
+fn a_c11_call_made_for_nothing_is_refused_an_algorithm_that_builds_its_value_in_place() {
+    for (caller, callee) in [
+        ("page_dropped", "picked"),
+        ("page_forward_dropped", "forwarded"),
+    ] {
+        let why =
+            generated(caller, Language::C11).expect_err("C11 refuses the call made for nothing");
+        assert!(
+            why.contains(&format!(
+                "`{callee}` builds the optional<record:Page> it returns"
+            )) && why.contains("a call made for nothing but its failure hands no place"),
+            "{caller}: the refusal names the call and the value: {why}"
+        );
+        generated(caller, Language::Rust)
+            .unwrap_or_else(|why| panic!("{caller}: Rust takes the call: {why}"));
+    }
+    // One that hands its place on to an algorithm that builds nothing in it is
+    // still called for nothing, handed no place.
+    let touched = c11("page_touched");
+    holds(&touched, "(void)page_relayed(page, NULL, &sce_failure_);");
+}
+
+/// An assignment of an optional record a call returns, whose argument lent by
+/// its address reads the variable assigned, would have the call write what it
+/// reads: C11 refuses it by name
+/// (`codegen/c11-wide-assignment-aliases-argument`), where a lane that hands
+/// the value takes it; an argument that reads another variable is written as
+/// before. Pinned by the refusal in the assignment of `lower_algorithm_stmt`
+/// and by `expr::c11_lent_argument_reading`.
+#[test]
+fn a_c11_assignment_is_refused_a_call_whose_lent_argument_reads_the_place_assigned() {
+    let why = generated("page_repicked", Language::C11).expect_err("C11 refuses the assignment");
+    assert!(
+        why.contains("the call of `again` writes the value it returns where `held` stands")
+            && why.contains("its argument `held` reads `held`"),
+        "the refusal names the place, the call and the argument: {why}"
+    );
+    generated("page_repicked", Language::Rust)
+        .unwrap_or_else(|why| panic!("Rust takes the assignment: {why}"));
+    let apart = c11("page_picked_apart");
+    holds(&apart, "page_again(");
+    holds(&apart, ", &held);\n");
 }
 
 /// An optional record no place holds, a conditional over two, has no address

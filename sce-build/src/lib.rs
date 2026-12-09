@@ -10591,6 +10591,16 @@ fn validate_and_enrich_imports(
                 // where it is, as a statechart's callee answers it.
                 ctx.takes_map_seed =
                     forge::static_imports::takes_map_seed(&doc, &parsed.imports, &callee_base);
+                // docs/adr/0175, D11: whether a C11 callee builds its value where
+                // its caller's place stands, the fixed point over the algorithms
+                // its returns call, read from where it is.
+                if *language == generator::Language::C11 {
+                    ctx.c11_builds_in_place = forge::static_imports::c11_builds_in_place(
+                        &doc,
+                        &parsed.imports,
+                        &callee_base,
+                    );
+                }
                 // A Swift caller names the unit the callee is written as, which is
                 // written only when the callee is lowered for Swift, itself read through
                 // the algorithms it calls.

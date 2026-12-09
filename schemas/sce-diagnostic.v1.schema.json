@@ -306,6 +306,8 @@
         "codegen/inline-decode-codec-not-in-set",
         "codegen/inline-decode-codec-ambiguous",
         "codegen/text-codec-not-served",
+        "codegen/c11-unkept-value-has-no-place",
+        "codegen/c11-wide-assignment-aliases-argument",
         "queue/storage-not-exactly-one",
         "queue/allocator-progress-missing",
         "queue/progress-unreachable",

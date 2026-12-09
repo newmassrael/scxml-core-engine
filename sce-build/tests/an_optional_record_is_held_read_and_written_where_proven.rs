@@ -1332,7 +1332,8 @@ fn c11_holds_the_optional_record_of_the_scenario_machine_in_the_runtime_struct()
 /// C11 declares the optional value of an algorithm's own record beside the schema's
 /// struct it includes, under a guard every unit that holds one shares, and holds an
 /// optional local that starts absent, takes a record by name, is tested and is
-/// returned in it (docs/adr/0055, step 9).
+/// returned in it (docs/adr/0055, step 9), built where its caller's place stands
+/// (docs/adr/0175, D11, `c11_returned_in_place`).
 #[test]
 fn c11_spells_an_algorithms_optional_record_local_and_return() {
     let (ok, out, written) = run(
@@ -1347,14 +1348,18 @@ fn c11_spells_an_algorithms_optional_record_local_and_return() {
             "#ifndef SCE_OPTIONAL_RECORD_SCHEMAITEMPICKPAYLOAD\n\
              #define SCE_OPTIONAL_RECORD_SCHEMAITEMPICKPAYLOAD\n",
             "SCE_OPTIONAL_DECLARE_RECORD(record_SchemaItemPickPayload, SchemaItemPickPayload_t)",
-            "sce_optional_record_SchemaItemPickPayload_t found = \
-             sce_optional_record_SchemaItemPickPayload_none();",
-            "!found.present",
+            // docs/adr/0175, D11: the local the algorithm returns is built
+            // where its caller's place stands, from its declaration on.
+            "(*sce_out_) = sce_optional_record_SchemaItemPickPayload_none();",
+            "!(*sce_out_).present",
             // The record by name is lifted into the place that names the type.
-            "found = sce_optional_record_SchemaItemPickPayload_some(it);",
-            // docs/adr/0175, D11: written through the caller's pointer.
-            "(*sce_out_) = found;",
+            "(*sce_out_) = sce_optional_record_SchemaItemPickPayload_some(it);",
+            "    return;\n}",
         ],
+    );
+    assert!(
+        !written.contains("SchemaItemPickPayload_t found") && !written.contains("= found;"),
+        "the local is declared nowhere and returned by no copy:\n{written}"
     );
 }
 
