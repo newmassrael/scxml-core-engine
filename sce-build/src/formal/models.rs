@@ -65,7 +65,7 @@
 //! the manifest records, so a lane judges them apart (docs/adr/0156, D17).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::{BufRead, BufReader};
+use std::io::BufRead;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1887,8 +1887,8 @@ pub(crate) fn decided_over_graph(
 
 /// Decide what each of `asked` asks of the predicate its variable carries in
 /// the module `carried`, over the whole graph TLC writes of it, read a line
-/// at a time as it is written ([`labelled`]) and gone with the run's
-/// directory once it is read ([`tlc::run_reading`]).
+/// at a time ([`labelled`]) out of the pipe TLC writes it into, while TLC
+/// writes it ([`tlc::run_reading`]).
 fn decided_over(
     tools: tlc::Tools<'_>,
     sources: &Path,
@@ -1902,7 +1902,7 @@ fn decided_over(
     extra.extend_from_slice(beside);
     let variables: Vec<String> = asked.iter().map(|(variable, _)| variable.clone()).collect();
     let over: Vec<Over> = asked.iter().map(|(_, over)| *over).collect();
-    let (_, decided) = tlc::run_reading(
+    let (answer, read) = tlc::run_reading(
         &tlc::Run {
             tools,
             sources,
@@ -1913,25 +1913,26 @@ fn decided_over(
             resources,
             write_graph: true,
         },
-        |answer, graph| {
-            if answer.status != tlc::HOLDS {
-                return Err(unwritten(answer));
-            }
-            let file =
-                std::fs::File::open(graph).map_err(|e| format!("TLC wrote no graph: {e}"))?;
-            let read = labelled(BufReader::new(file), &variables, &over)?;
-            let count = answer.distinct_states();
-            if count != Some(read.states) {
-                let found = count.map_or("no".to_string(), |n| n.to_string());
-                return Err(format!(
-                    "TLC found {found} states and wrote {}",
-                    read.states
-                ));
-            }
-            Ok(read.held)
-        },
+        |graph| labelled(graph, &variables, &over),
     )?;
-    Ok(decided)
+    // What was read is of a graph TLC wrote whole only where its search ended
+    // with no violation; else the graph ends where TLC stopped.
+    if answer.status != tlc::HOLDS {
+        return Ok(Err(unwritten(&answer)));
+    }
+    let read = match read {
+        Ok(read) => read,
+        Err(why) => return Ok(Err(why)),
+    };
+    let count = answer.distinct_states();
+    if count != Some(read.states) {
+        let found = count.map_or("no".to_string(), |n| n.to_string());
+        return Ok(Err(format!(
+            "TLC found {found} states and wrote {}",
+            read.states
+        )));
+    }
+    Ok(Ok(read.held))
 }
 
 /// Why a run asked for its graph wrote none to read: TLC's status, and

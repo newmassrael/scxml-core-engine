@@ -428,7 +428,7 @@ fn alive(process: u32) -> bool {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::formal::{progress, tlc, WorkDir};
 
@@ -486,7 +486,7 @@ mod tests {
     /// Write, into `dir`, a tool that prints as TLC starts and as it says how
     /// far its search has gone, writes its process's number into `started`
     /// in the directory it is run in, and then runs `then`.
-    fn fake_tlc(dir: &Path, then: &str) -> PathBuf {
+    pub(crate) fn fake_tlc(dir: &Path, then: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join("java");
         std::fs::write(
@@ -504,7 +504,7 @@ mod tests {
 
     /// A directory the tool is written into, beside the test binary: a
     /// temporary directory may be mounted where nothing is run from it.
-    fn tool_dir() -> WorkDir {
+    pub(crate) fn tool_dir() -> WorkDir {
         let binary = std::env::current_exe().expect("the test binary");
         WorkDir::new_in(
             binary.parent().expect("the test binary's directory"),

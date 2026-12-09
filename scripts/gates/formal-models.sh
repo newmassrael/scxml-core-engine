@@ -837,9 +837,11 @@ fi
 # names one property of several, the Houdini fixture's fixed point and its
 # record, each printed form of `tla_print` read by TLC as the formula it
 # means, the one graph of the turnstile's states, which decides each check
-# as a run of TLC that makes it alone does, and the deployment verdicts' run
-# without discarding stale frames, whose lines come back as the documents'.
-# The fixture of event runs is formal-traces' (its test is run there).
+# as a run of TLC that makes it alone does, the deployment verdicts' run
+# without discarding stale frames, whose lines come back as the documents',
+# and the graph TLC writes into the pipe the judge reads, which decides each
+# check of a module as the file TLC wrote did. The fixture of event runs is
+# formal-traces' (its test is run there).
 if [[ "$FIRST_PART" == 1 ]]; then
     source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
     sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
@@ -848,5 +850,6 @@ if [[ "$FIRST_PART" == 1 ]]; then
         every_printed_form_is_the_formula_it_means
     sce_gate_ignored_tests -p sce-build --features cli --lib -- \
         formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
-        formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines
+        formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines \
+        formal::tlc::tests::a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did
 fi

@@ -55,7 +55,19 @@
 //! (`super::WorkDir`), and the virtual machine writes no file of its performance
 //! data under the machine's `/tmp` (`-XX:-UsePerfData`), which it names by a
 //! process number two containers may both have.
+//!
+//! The state graph a run is asked for (`-dump dot`) never reaches the disk.
+//! The pinned TLC (1.7.4, `tlc2.util.DotStateWriter`) writes each state as
+//! its label, every variable as it prints the state, and a line for every
+//! step; it applies no `ALIAS` (1.7.4 has none), and a `VIEW` would be the
+//! state's fingerprint too, so a graph of fewer values is a graph of fewer
+//! states. So the graph is as large as TLC makes it, 21 GB of one consumer's
+//! in 16 minutes, of which a judgement reads the fingerprints, the steps and
+//! the predicates the states carry. TLC writes it into a pipe in the run's
+//! directory, and the judge reads it as it is written
+//! ([`graph_read_as_written`]).
 
+use std::io::{BufRead, BufReader};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -628,29 +640,30 @@ pub struct Run<'a> {
 /// Run TLC as `run` says, in a directory of its own. A run whose virtual
 /// machine ran out of memory judged nothing, and is no answer but
 /// `formal/tool-out-of-memory` (`answer`). The graph it was asked to write
-/// (`Run::write_graph`) is its answer's, whole.
+/// (`Run::write_graph`) is its answer's, whole: none where TLC wrote none,
+/// or wrote what is not text.
 pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
-    let (mut answer, graph) = run_reading(run, |_, graph| {
-        if run.write_graph {
-            std::fs::read_to_string(graph).ok()
-        } else {
-            None
+    let (mut answer, graph) = run_reading(run, |graph| {
+        let mut text = String::new();
+        match std::io::Read::read_to_string(graph, &mut text) {
+            Ok(_) if !text.is_empty() => Some(text),
+            _ => None,
         }
     })?;
     answer.graph = graph;
     Ok(answer)
 }
 
-/// Run TLC as [`run`] does, and give `read` its answer and the path of the
-/// graph it was asked to write (`Run::write_graph`), which may not be there,
-/// while the run's directory still holds it: the answer's own graph is
-/// none. The graph goes with the directory as soon as `read` returns, and
-/// with every other a judge makes where a signal ends it
-/// ([`super::ending`]), so a graph a reader takes a line at a time is never
-/// held whole, in memory or on the disk past the run.
-pub fn run_reading<T>(
+/// Run TLC as [`run`] does, and give `read` the graph it was asked to
+/// write (`Run::write_graph`) as TLC writes it, on a thread of its own while
+/// TLC runs ([`graph_read_as_written`]): the answer's own graph is none, and
+/// the graph is never held whole, in memory or on the disk. A run asked for
+/// no graph, or whose TLC wrote none, gives `read` an empty one; what `read`
+/// returned is read with the answer, whose status says whether TLC wrote the
+/// graph whole.
+pub fn run_reading<T: Send>(
     run: &Run<'_>,
-    read: impl FnOnce(&Answer, &Path) -> T,
+    read: impl FnOnce(&mut dyn BufRead) -> T + Send,
 ) -> Result<(Answer, T), FormalError> {
     let work = WorkDir::new("tlc")?;
     let mut staged = run.extra.to_vec();
@@ -664,10 +677,25 @@ pub fn run_reading<T>(
     // Each run is shown as it starts, and what TLC says of how far its
     // search has gone as it says it (`super::progress`).
     let number = progress::tlc_started(run.module, run.config_name);
-    let ran = ending::output(&mut java_command(run, work.path()), &|line: &str| {
-        progress::tlc_printed(number, line)
-    })
-    .map_err(|e| FormalError::ToolUnavailable {
+    let mut command = java_command(run, work.path());
+    let mut tool = || {
+        ending::output(&mut command, &|line: &str| {
+            progress::tlc_printed(number, line)
+        })
+    };
+    let (ran, read) = if run.write_graph {
+        let graph = work.path().join(GRAPH_FILE);
+        graph_read_as_written(&graph, tool, read).map_err(|e| FormalError::ToolUnavailable {
+            tool: "a working directory".to_string(),
+            detail: format!(
+                "cannot make the pipe TLC writes its graph into, {}: {e}",
+                graph.display()
+            ),
+        })?
+    } else {
+        (tool(), read(&mut std::io::empty()))
+    };
+    let ran = ran.map_err(|e| FormalError::ToolUnavailable {
         tool: "Java".to_string(),
         detail: format!(
             "cannot run the pinned runtime's {}: {e}",
@@ -686,12 +714,79 @@ pub fn run_reading<T>(
         None,
         run.resources.memory,
     )?;
-    let read = read(&answer, &work.path().join(GRAPH_FILE));
     Ok((answer, read))
 }
 
-/// The file a run asked for its graph writes it into, in its directory.
+/// The name TLC is told to write its graph into, in the run's directory: a
+/// pipe the judge reads ([`graph_read_as_written`]).
 const GRAPH_FILE: &str = "graph.dot";
+
+/// What a read of the graph takes of it at once, in bytes.
+const GRAPH_BUFFER: usize = 1 << 20;
+
+/// Run `tool`, which runs TLC told to write its graph into `path`, while
+/// `read` reads the graph on a thread of its own as TLC writes it, and give
+/// what each returned.
+///
+/// `path` is made a pipe (a FIFO), so what TLC writes passes through the
+/// pipe's buffer and never reaches the disk, and the judgement is read while
+/// TLC searches, not after. The judge holds the pipe open for writing
+/// as well until `tool` returns: TLC's open of it never waits for a reader,
+/// `read` sees the graph end only once TLC has ended, and a TLC that ended
+/// before it opened the graph leaves `read` an empty one, never a wait for
+/// a writer that will not come. On Linux a FIFO opened for reading and
+/// writing at once opens without waiting for another end (fifo(7)). What
+/// `read` leaves unread is read and let go before its thread ends, whether
+/// it returned early or panicked, so TLC never waits on a pipe no one reads.
+#[cfg(target_os = "linux")]
+fn graph_read_as_written<R, T: Send>(
+    path: &Path,
+    tool: impl FnOnce() -> R,
+    read: impl FnOnce(&mut dyn BufRead) -> T + Send,
+) -> std::io::Result<(R, T)> {
+    use rustix::fs::{mkfifoat, Mode, CWD};
+    mkfifoat(CWD, path, Mode::RUSR | Mode::WUSR)?;
+    let held_open = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?;
+    let written = std::fs::File::open(path)?;
+    let (ran, reading) = std::thread::scope(|scope| {
+        let reading = scope.spawn(move || {
+            let mut graph = BufReader::with_capacity(GRAPH_BUFFER, written);
+            let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&mut graph)));
+            let _ = std::io::copy(&mut graph, &mut std::io::sink());
+            read
+        });
+        let ran = tool();
+        drop(held_open);
+        (ran, reading.join())
+    });
+    let read = match reading {
+        Ok(Ok(read)) => read,
+        Ok(Err(panicked)) | Err(panicked) => std::panic::resume_unwind(panicked),
+    };
+    Ok((ran, read))
+}
+
+/// Run `tool`, which runs TLC told to write its graph into `path`, then
+/// give `read` the file TLC wrote, or an empty graph where it wrote none.
+/// POSIX leaves a FIFO opened for reading and writing at once undefined, which
+/// the pipe of Linux rests on, so elsewhere the graph is a file of the run's
+/// directory, read once TLC has ended and removed with the directory.
+#[cfg(not(target_os = "linux"))]
+fn graph_read_as_written<R, T: Send>(
+    path: &Path,
+    tool: impl FnOnce() -> R,
+    read: impl FnOnce(&mut dyn BufRead) -> T + Send,
+) -> std::io::Result<(R, T)> {
+    let ran = tool();
+    let read = match std::fs::File::open(path) {
+        Ok(written) => read(&mut BufReader::with_capacity(GRAPH_BUFFER, written)),
+        Err(_) => read(&mut std::io::empty()),
+    };
+    Ok((ran, read))
+}
 
 /// What the run numbered `number` that ended with `status`, printed `output`
 /// and wrote `graph` answered, given `memory`: a run whose virtual machine
@@ -1744,5 +1839,226 @@ Finished in 00s at (2026-12-05 02:30:00)";
             unassigned_variables("Model checking completed. No error has been found."),
             None
         );
+    }
+
+    /// A run of `java` as TLC over the modules of `sources`, asked for its
+    /// graph.
+    #[cfg(target_os = "linux")]
+    fn graph_run<'a>(java: &'a Path, sources: &'a Path) -> Run<'a> {
+        Run {
+            tools: Tools {
+                java,
+                jar: Path::new("tla2tools.jar"),
+                library: None,
+            },
+            sources,
+            module: "M",
+            config_name: "M.cfg",
+            config_text: "",
+            extra: &[],
+            resources: Resources {
+                workers: NonZeroUsize::MIN,
+                memory: Memory::of_total(4096),
+            },
+            write_graph: true,
+        }
+    }
+
+    /// Turns red if the graph a run is asked for is written to the disk (the
+    /// defect: TLC wrote it whole into a file of the run's directory, 21 GB
+    /// of one consumer's in 16 minutes, read once TLC had ended), or if what
+    /// TLC writes into it is not read whole and in its order, as lines or as
+    /// the answer's text.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_graph_is_read_out_of_a_pipe_as_tlc_writes_it() {
+        let tools = ending::tests::tool_dir();
+        let java = ending::tests::fake_tlc(
+            tools.path(),
+            "if [ -p graph.dot ]; then echo 'the graph is a pipe'; fi\n\
+             printf 'strict digraph DiskGraph {\\n1 [label=\"x = 1\"]\\n1 -> 1;\\n}' > graph.dot",
+        );
+        let sources = WorkDir::new("test-graph-sources").expect("a working directory");
+        let asked = graph_run(&java, sources.path());
+        let (answer, lines) = run_reading(&asked, |graph| {
+            graph
+                .lines()
+                .collect::<Result<Vec<String>, _>>()
+                .expect("text")
+        })
+        .expect("an answer");
+        assert_eq!(answer.status, HOLDS, "{}", answer.output);
+        assert!(
+            answer.output.contains("the graph is a pipe"),
+            "{}",
+            answer.output
+        );
+        assert_eq!(
+            lines,
+            [
+                "strict digraph DiskGraph {",
+                "1 [label=\"x = 1\"]",
+                "1 -> 1;",
+                "}"
+            ]
+        );
+        assert_eq!(
+            run(&asked).expect("an answer").graph.as_deref(),
+            Some("strict digraph DiskGraph {\n1 [label=\"x = 1\"]\n1 -> 1;\n}")
+        );
+    }
+
+    /// Turns red if a run whose TLC ends before it opens the graph it was
+    /// asked for (a virtual machine that does not start, a jar it does not
+    /// find) leaves its reader waiting on the pipe for a writer that will not
+    /// come, so the run never ends, gives the reader anything to read, or
+    /// gives the answer a graph.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_run_that_writes_no_graph_gives_an_empty_one_and_ends() {
+        let tools = ending::tests::tool_dir();
+        let java = ending::tests::fake_tlc(tools.path(), "exit 1");
+        let sources = WorkDir::new("test-graph-sources").expect("a working directory");
+        let asked = graph_run(&java, sources.path());
+        let (answer, read) = run_reading(&asked, |graph| {
+            let mut text = String::new();
+            std::io::Read::read_to_string(graph, &mut text).map(|_| text)
+        })
+        .expect("an answer");
+        assert_eq!(answer.status, 1, "{}", answer.output);
+        assert!(read.expect("text").is_empty());
+        assert_eq!(run(&asked).expect("an answer").graph, None);
+    }
+
+    /// Turns red if what a reader of the graph leaves unread, where it
+    /// returns early or panics, stays in the pipe: TLC, writing on, waits on
+    /// it once it is full and the run never ends. The graph here is many
+    /// times what a pipe holds; a reader's panic is the run's.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reader_that_stops_early_leaves_tlc_to_end() {
+        let tools = ending::tests::tool_dir();
+        let java = ending::tests::fake_tlc(
+            tools.path(),
+            "seq 1 200000 > graph.dot\necho 'the graph is written'",
+        );
+        let sources = WorkDir::new("test-graph-sources").expect("a working directory");
+        let asked = graph_run(&java, sources.path());
+        let (answer, first) = run_reading(&asked, |graph| {
+            let mut line = String::new();
+            graph.read_line(&mut line).map(|_| line)
+        })
+        .expect("an answer");
+        assert_eq!(first.expect("a line"), "1\n");
+        assert_eq!(answer.status, HOLDS, "{}", answer.output);
+        assert!(
+            answer.output.contains("the graph is written"),
+            "{}",
+            answer.output
+        );
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_reading(&asked, |_| -> usize {
+                panic!("the reader of the graph fails")
+            })
+        }));
+        assert!(panicked.is_err(), "the reader's panic is lost");
+    }
+
+    /// docs/adr/0115, D15: the graph TLC writes into the pipe decides each
+    /// check of a module as the graph TLC wrote whole into a file, read once
+    /// it had ended, decides it. The module is a dial that counts to 3 and
+    /// stays there: `x = 3` stays possible from every state and `x = 0` does
+    /// not, `x <= 3` holds in every state and `x < 3` does not. Turns red if
+    /// a line of the graph is lost, added or moved on its way through the
+    /// pipe, so a predicate is decided or a state counted otherwise than over
+    /// the file. The gate formal-models runs it by name with `--ignored`,
+    /// where the pinned tools are (`ignored_tests` in its registry entry).
+    #[test]
+    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+    fn a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did() {
+        use crate::formal::models::{
+            carrying_module_each, decided_over_graph, labelled, Labelled, Over,
+        };
+        let admitted =
+            Admitted::pinned(&toolchain::pinned(), false).expect("the pinned TLC is installed");
+        let sources = WorkDir::new("test-graph-dial").expect("a working directory");
+        std::fs::write(
+            sources.path().join("Dial.tla"),
+            "---- MODULE Dial ----\nEXTENDS Naturals\nVARIABLE x\nvars == <<x>>\n\
+             Init == x = 0\nNext == x' = IF x < 3 THEN x + 1 ELSE 3\n====\n",
+        )
+        .expect("the module is written");
+        let predicates = ["x = 3", "x = 0", "x <= 3", "x < 3"];
+        let over = [Over::Possible, Over::Possible, Over::Every, Over::Every];
+        let carried = "DialPossible";
+        let text = carrying_module_each(carried, "Dial", &predicates, ("Init", "Next", "vars"));
+        let config = "SPECIFICATION PossibleSpec\n";
+        let resources = Resources {
+            workers: NonZeroUsize::MIN,
+            memory: Memory::of_total(2048),
+        };
+        let piped = decided_over_graph(
+            admitted.tools(),
+            sources.path(),
+            (carried, text.as_str()),
+            config,
+            resources,
+            &over,
+        )
+        .expect("TLC runs")
+        .expect("a graph is read");
+
+        // The graph as TLC wrote it before it was given a pipe: whole, into a
+        // file of the run's directory, read once TLC had ended.
+        let work = WorkDir::new("test-graph-file").expect("a working directory");
+        stage_modules(
+            sources.path(),
+            work.path(),
+            &[
+                (format!("{carried}.tla"), text.clone()),
+                (format!("{carried}.cfg"), config.to_string()),
+            ],
+        )
+        .expect("the modules are staged");
+        std::fs::create_dir(work.path().join(TEMPORARY_DIR)).expect("a temporary directory");
+        let config_name = format!("{carried}.cfg");
+        let asked = Run {
+            tools: admitted.tools(),
+            sources: sources.path(),
+            module: carried,
+            config_name: &config_name,
+            config_text: config,
+            extra: &[],
+            resources,
+            write_graph: true,
+        };
+        let ran = java_command(&asked, work.path())
+            .output()
+            .expect("TLC runs");
+        let output = String::from_utf8_lossy(&ran.stdout);
+        assert_eq!(ran.status.code(), Some(HOLDS), "{output}");
+        let written = work.path().join(GRAPH_FILE);
+        assert!(
+            std::fs::metadata(&written).expect("a graph").is_file(),
+            "the graph is a file"
+        );
+        let variables: Vec<String> = (1..=predicates.len())
+            .map(|n| format!("sce_holds_{n}"))
+            .collect();
+        let filed = labelled(
+            BufReader::new(std::fs::File::open(&written).expect("a graph")),
+            &variables,
+            &over,
+        )
+        .expect("a graph is read");
+        assert_eq!(
+            filed,
+            Labelled {
+                states: 4,
+                held: vec![true, false, true, false]
+            }
+        );
+        assert_eq!(distinct_states(&output), Some(4), "{output}");
+        assert_eq!(piped, filed.held);
     }
 }
