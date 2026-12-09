@@ -9691,8 +9691,7 @@ fn what_cannot_hold_a_list_with_no_bound_refuses_it() {
     );
 
     let refused = compile(Language::C11, golden_options(Language::C11))
-        .err()
-        .expect("C11 refuses a list it holds no number of");
+        .expect_err("C11 refuses a list it holds no number of");
     assert_eq!(
         refused.diagnostic_payload().code.as_str(),
         "codec/capacity-invalid"
@@ -9899,8 +9898,7 @@ fn what_cannot_hold_a_byte_string_with_no_bound_refuses_it() {
         )
     };
     let refused = compile(Language::C11, golden_options(Language::C11))
-        .err()
-        .expect("C11 refuses a byte string it holds no number of");
+        .expect_err("C11 refuses a byte string it holds no number of");
     assert_eq!(
         refused.diagnostic_payload().code.as_str(),
         "codec/capacity-invalid"
@@ -10016,9 +10014,8 @@ fn a_gated_byte_string_with_no_bound_generates_on_every_backend_that_grows() {
             panic!("{language:?} grows a gated byte string with no bound: {e}")
         });
     }
-    let refused = compile(Language::C11)
-        .err()
-        .expect("C11 refuses a byte string it holds no number of");
+    let refused =
+        compile(Language::C11).expect_err("C11 refuses a byte string it holds no number of");
     assert!(
         refused
             .to_string()
@@ -10367,8 +10364,7 @@ fn what_cannot_hold_a_content_line_text_with_no_bound_refuses_it() {
         dir.path(),
         &golden_options(Language::C11),
     )
-    .err()
-    .expect("C11 refuses a text it holds no number of");
+    .expect_err("C11 refuses a text it holds no number of");
     assert!(
         refused.to_string().contains("'description'")
             && refused.to_string().contains("sce:max-size"),
@@ -11555,8 +11551,7 @@ fn forge_codec_repeat_present_if_count_predicate_mismatch_rejects() {
         &resource_dir(),
         &sce_build::ForgeCompileOptions::default(),
     )
-    .err()
-    .expect("must reject co-gating contract violation");
+    .expect_err("must reject co-gating contract violation");
     assert!(
         matches!(
             err.error,
@@ -11599,8 +11594,7 @@ fn forge_codec_repeat_unconditional_with_gated_count_rejects() {
         &resource_dir(),
         &sce_build::ForgeCompileOptions::default(),
     )
-    .err()
-    .expect("an unconditional repeat with a gated count must be rejected");
+    .expect_err("an unconditional repeat with a gated count must be rejected");
     assert!(
         matches!(
             err.error,
@@ -11675,8 +11669,7 @@ fn forge_codec_length_present_if_predicate_mismatch_rejects() {
         &resource_dir(),
         &sce_build::ForgeCompileOptions::default(),
     )
-    .err()
-    .expect("a length gated apart from the field it measures must be rejected");
+    .expect_err("a length gated apart from the field it measures must be rejected");
     assert!(
         matches!(
             err.error,
@@ -11716,8 +11709,7 @@ fn forge_codec_length_gated_for_an_unconditional_field_rejects() {
         &resource_dir(),
         &sce_build::ForgeCompileOptions::default(),
     )
-    .err()
-    .expect("an unconditional field with a gated length must be rejected");
+    .expect_err("an unconditional field with a gated length must be rejected");
     assert!(
         matches!(
             err.error,

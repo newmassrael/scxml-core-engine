@@ -660,8 +660,7 @@ fn a_cbor_entry_past_the_largest_size_is_refused_as_an_overflow() {
     let text = document("", &one_entry(HUGE));
     let refused =
         compile_forge_with_imports(&text, label(), Language::Rust, &imports_dir(), &options())
-            .err()
-            .expect("a codec of no size the build counts is refused");
+            .expect_err("a codec of no size the build counts is refused");
     assert_eq!(
         code_of(&refused.error),
         "validation/encoded-size-overflow",
@@ -699,8 +698,7 @@ fn an_event_payload_past_the_largest_size_is_refused_as_an_overflow() {
     };
     let refused =
         compile_forge_with_imports(&text, label, Language::Rust, &imports_dir(), &options())
-            .err()
-            .expect("a payload of no size the build counts is refused");
+            .expect_err("a payload of no size the build counts is refused");
     assert_eq!(
         code_of(&refused.error),
         "validation/encoded-size-overflow",

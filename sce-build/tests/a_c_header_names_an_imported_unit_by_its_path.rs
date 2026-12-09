@@ -237,8 +237,7 @@ fn a_header_path_that_is_not_relative_is_refused() {
             ..ForgeCompileOptions::default()
         };
         let refused = compile_forge_file(&algorithm_path, lane.language, &[], &options)
-            .err()
-            .expect("an absolute header is refused");
+            .expect_err("an absolute header is refused");
         let text = format!("{refused:?}");
         assert!(text.contains("ExternPathMalformed"), "{text}");
     }
