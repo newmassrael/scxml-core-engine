@@ -125,10 +125,15 @@ fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
     let (_, text) = unit("algorithm_shape_grown.scxml");
     holds(&text, "#include \"shape_radius_minimal.h\"\n");
     // docs/adr/0175, D11: lent the union, and handed the place to write the
-    // one it returns in after it.
+    // one it returns in after it, a `restrict` pointer: no argument overlaps
+    // the place, which the header says.
     holds(
         &text,
-        &format!("const {SHAPE} *shape, uint16_t radius, {SHAPE} *sce_out_)"),
+        &format!("const {SHAPE} *shape, uint16_t radius, {SHAPE} *restrict sce_out_)"),
+    );
+    holds(
+        &text,
+        "/* docs/adr/0175, D11: no argument overlaps the place `sce_out_` points to.\n",
     );
     holds(&text, "(*shape).tag != SHAPE_KIND_DOT");
     holds(

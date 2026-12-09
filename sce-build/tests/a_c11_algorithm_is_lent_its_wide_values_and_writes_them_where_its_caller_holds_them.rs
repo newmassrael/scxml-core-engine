@@ -309,7 +309,25 @@ fn a_c11_algorithm_is_lent_a_record_and_writes_the_one_it_returns_through_its_ca
     let text = c11("page_kept");
     holds(
         &text,
-        "static inline void page_kept(const WidePagePayload_t *page, WidePagePayload_t *sce_out_) {",
+        "static inline void page_kept(const WidePagePayload_t *page, \
+         WidePagePayload_t *restrict sce_out_) {",
+    );
+    // docs/adr/0175, D11: the place is `restrict`, the record lent is not, and
+    // the header states the rule the place carries, before the function: no
+    // argument overlaps the place it writes. Pinned by `c_declaration`, the
+    // declaration of `C11_OUT` in `render_algorithm` and the
+    // `c11_out_declared` arm of
+    // `tools/codegen/templates/forge/c/algorithm.h.jinja2`.
+    holds(
+        &text,
+        "/* docs/adr/0175, D11: no argument overlaps the place `sce_out_` points to.\n \
+         * The function writes that place part by part while it still reads its\n \
+         * arguments, so `sce_out_` is restrict. */\n\
+         static inline void page_kept(",
+    );
+    assert!(
+        !text.contains("*restrict page"),
+        "a record lent is no restrict pointer:\n{text}"
     );
     holds(
         &text,
@@ -337,7 +355,8 @@ fn a_c11_algorithm_that_may_fail_hands_its_place_on_to_the_algorithm_it_returns_
     let text = c11("page_relayed");
     holds(
         &text,
-        "static inline bool page_relayed(const WidePagePayload_t *page, WidePagePayload_t *sce_out_, \
+        "static inline bool page_relayed(const WidePagePayload_t *page, \
+         WidePagePayload_t *restrict sce_out_, \
          sce_forge_algorithm_failure_t *sce_caller_failure_) {",
     );
     holds(&text, "page_kept(page, sce_out_);\n");
@@ -360,7 +379,8 @@ fn a_c11_algorithm_that_may_fail_writes_a_number_through_its_place_and_declares_
     let text = c11("page_counted");
     holds(
         &text,
-        "static inline bool page_counted(const WidePagePayload_t *page, uint32_t stamp, uint32_t *sce_out_, \
+        "static inline bool page_counted(const WidePagePayload_t *page, uint32_t stamp, \
+         uint32_t *restrict sce_out_, \
          sce_forge_algorithm_failure_t *sce_caller_failure_) {",
     );
     holds(&text, "(*page).count");
@@ -397,7 +417,8 @@ fn a_c11_algorithm_that_may_fail_writes_a_record_by_name_as_its_last_statement()
     let text = c11("page_checked");
     holds(
         &text,
-        "static inline bool page_checked(const WidePagePayload_t *page, WidePagePayload_t *sce_out_, \
+        "static inline bool page_checked(const WidePagePayload_t *page, \
+         WidePagePayload_t *restrict sce_out_, \
          sce_forge_algorithm_failure_t *sce_caller_failure_) {",
     );
     holds(
@@ -446,7 +467,7 @@ fn a_c11_caller_names_the_place_an_optional_record_a_call_returns_is_written_in(
     holds(
         &picked,
         "static inline void page_picked(const WidePagePayload_t *page, \
-         sce_optional_record_WidePagePayload_t *sce_out_) {",
+         sce_optional_record_WidePagePayload_t *restrict sce_out_) {",
     );
     // docs/adr/0175, D11: the local it returns is built where its caller's
     // place stands from its declaration on, so no frame holds it, and its
@@ -566,6 +587,11 @@ fn a_c11_caller_hands_on_the_pointer_it_was_lent() {
     holds(
         &text,
         "static inline bool page_present(const sce_optional_record_WidePagePayload_t *page) {",
+    );
+    // It writes through no `sce_out_`, so its header states no rule of one.
+    assert!(
+        !text.contains("no argument overlaps the place"),
+        "no rule of a place the function does not write:\n{text}"
     );
     let relayed = c11("page_relayed");
     assert!(
