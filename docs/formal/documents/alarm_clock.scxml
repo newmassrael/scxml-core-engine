@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A chart that reads the turn's instant and waits a delay on it, the document
+  whose timed module docs/formal/models.json judges with the instant on the
+  clock (docs/adr/0172, D3 and D6). Its model is written by sce-codegen model
+  with the exploration beside it, which names the moments its turns open at.
+
+  On start it keeps the instant of its first turn (set_ms) and sends itself
+  ring a second later. ring comes due in a turn of its own, and passes where
+  the instant of that turn is a second past set_ms or more, and fails where it
+  is below that. With the one clock the turn ring comes due in opens at the
+  instant on the clock, a tick of a second past the start, so the session
+  never fails. Where that turn may open at any moment the exploration names
+  that is not below the last, ring may come due at the start's own instant,
+  and the session fails.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="alarm_clock" initial="set">
+  <datamodel>
+    <data id="set_ms" sce:type="uint64" expr="0"/>
+  </datamodel>
+  <state id="set">
+    <onentry>
+      <assign location="set_ms" expr="_x.now_ms"/>
+      <send event="ring" delay="1s"/>
+    </onentry>
+    <transition event="ring" cond="_x.now_ms &lt; set_ms + 1000" target="fail"/>
+    <transition event="ring" target="pass"/>
+  </state>
+  <final id="pass"/>
+  <final id="fail"/>
+</scxml>

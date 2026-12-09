@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0172, D3 and D6: the alarm clock with nothing from outside, each
+     turn opening at one of two moments a second apart and never before the
+     last. A start at the later moment, the last, sets ring past it: the
+     model's time ends there, and ring waits for ever, excused the coming due
+     each send is owed (LeftAtClockEnd in the timed module). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="alarm_clock_exploration">
+  <sce:machine src="alarm_clock.scxml"/>
+  <sce:sampled data="_x.now_ms">
+    <sce:value>0</sce:value>
+    <sce:value>1000</sce:value>
+  </sce:sampled>
+</scxml>
