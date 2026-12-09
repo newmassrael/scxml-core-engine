@@ -1758,13 +1758,16 @@ pub fn compare_read(
         BTreeMap::new(),
         Callees::new(),
     );
+    let types = TypeScope::default();
     let reading = Reading {
         variables: &variables,
         unheld: &unheld,
         inputs: &[],
         payload: None,
+        origin: None,
         states: &states,
         enums: &enums,
+        types: &types,
         algorithms: &algorithms,
         locals: &NO_LOCALS,
         state: NO_STATE_CALLS,
