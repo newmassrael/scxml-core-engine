@@ -28,7 +28,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::attestation::{self, Executors, Found, Verdict};
+use super::attestation::{self, Executors, Held};
 use super::derived::Read;
 use super::discharge::Store;
 use super::discharges::{self, Derived, Manifests};
@@ -160,15 +160,13 @@ pub fn judge(case: &Case<'_>, report: &mut Report<'_>) -> Result<(), FormalError
     let mut undischarged = Vec::new();
     let mut grandfathered = 0usize;
     for obligation in case.derived {
-        let held = match attestation::find(case.store, obligation.key, case.trust) {
-            Ok(Some(Found::Admitted(judgment))) if judgment.verdict == Verdict::Holds => {
+        let held = match attestation::held(case.store, obligation.key, case.trust) {
+            Held::Passes => {
                 passing.insert(obligation.name);
                 continue;
             }
-            Ok(Some(Found::Admitted(judgment))) => judgment.concluded(),
-            Ok(Some(Found::Void(why))) => format!("its record is void: {why}"),
-            Ok(None) => "no record under its key".to_string(),
-            Err(err) => {
+            Held::Refuted(why) | Held::Unjudged(why) => why,
+            Held::Refused(err) => {
                 let why = format!("its record is refused: {err}");
                 refusals.push(err);
                 why

@@ -982,12 +982,16 @@ pub struct ApalacheChecker<'a> {
     pub constants: String,
 }
 
-impl Checker for ApalacheChecker<'_> {
-    fn check(
-        &mut self,
+impl ApalacheChecker<'_> {
+    /// Apalache's answer to `obligation` of the candidates `checked`, as it
+    /// ended and printed it: what [`Checker::check`] reads, and what the
+    /// discharger of an inductive obligation keeps a judgment of
+    /// (`super::discharger`).
+    pub fn ask(
+        &self,
         obligation: Obligation<'_>,
         checked: &[String],
-    ) -> Result<Answer, FormalError> {
+    ) -> Result<apalache::Answer, FormalError> {
         let assumed: &[String] = match obligation {
             Obligation::Base => &[],
             Obligation::Step { assumed, .. } | Obligation::Next { assumed } => assumed,
@@ -997,7 +1001,7 @@ impl Checker for ApalacheChecker<'_> {
         let mut extra = vec![(format!("{name}.tla"), text)];
         extra.extend_from_slice(self.imported);
         let invariants = [CHECKED.to_string()];
-        let answer = apalache::run(&apalache::Run {
+        apalache::run(&apalache::Run {
             tools: self.tools,
             memory: self.memory,
             sources: self.formal,
@@ -1009,7 +1013,17 @@ impl Checker for ApalacheChecker<'_> {
             invariants: &invariants,
             length,
             disabled: apalache::Disabled::Kept,
-        })?;
+        })
+    }
+}
+
+impl Checker for ApalacheChecker<'_> {
+    fn check(
+        &mut self,
+        obligation: Obligation<'_>,
+        checked: &[String],
+    ) -> Result<Answer, FormalError> {
+        let answer = self.ask(obligation, checked)?;
         Ok(match answer.status {
             apalache::HOLDS => Answer::Holds,
             apalache::VIOLATED => Answer::Refuted(answer.output),

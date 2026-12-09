@@ -53,8 +53,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::document_index::Doc;
 use super::document_model::{
-    done_event, event_tag, event_tokens, state_field, tla_string, wrapped, Capacities, ModelTables,
-    QueueBound, DEPLOYED_QUEUE_CAPACITY, DOCUMENT_PREFIX, EXTENDED, PARTS, SEAMS_KEEP_CONTRACTS,
+    done_event, event_tag, event_tokens, event_value, state_field, tla_string, wrapped, Capacities,
+    ModelTables, QueueBound, CUT_TO_TLC, DEPLOYED_QUEUE_CAPACITY, DOCUMENT_PREFIX, EXTENDED, PARTS,
+    SEAMS_KEEP_CONTRACTS, VALUE_PARTS,
 };
 use super::houdini::Houdini;
 use super::seam_model::{BYTE_VALUES, INT_VALUES, MAX_BYTES_LENGTH};
@@ -236,6 +237,54 @@ pub(crate) fn capacity_constants(capacities: Capacities) -> String {
         "    {QUEUE_CAPACITY} = {}\n    {DELAYED_CAPACITY} = {}\n",
         capacities.events.slots, capacities.delayed.slots
     )
+}
+
+/// The CONSTANTS of the run that discharges an inductive obligation of a
+/// document's flat module at the build's limits (docs/adr/0169, D2, "the
+/// generic obligations are inductive"), which the obligation's key reads:
+/// the `<scxml>` element, every part of the semantics and of the value
+/// modules in, as the recommendation's semantics is, the queues' capacities,
+/// and the seams' contracts kept where the document calls a seam. `Outside`
+/// is given beside them, by the module that states the events of the limits
+/// (`super::outside::stage`).
+///
+/// Events arrive whenever they come (`ArriveSettled` false), which admits
+/// every step of `Arrive` the settled arrival admits and more. `MaxOutside`
+/// is 1: the one-step check starts from every state of the type, the count
+/// of arrivals among them, and the model reads the count only to admit a
+/// step of `Arrive` (`arrived < MaxOutside`) and to count it, so every
+/// arrival is checked as a step from a state that has had none, with every
+/// other variable free.
+///
+/// None, and why, where a seam the document calls explores integers or byte
+/// strings: the values it explores are no limit of the build, and no key
+/// reads them.
+pub(crate) fn obligation_constants(tables: &ModelTables) -> Result<String, String> {
+    let mut unstated = Vec::new();
+    if tables.seam_integers {
+        unstated.push(INT_VALUES);
+    }
+    if tables.seam_bytes {
+        unstated.extend([BYTE_VALUES, MAX_BYTES_LENGTH]);
+    }
+    if !unstated.is_empty() {
+        return Err(format!(
+            "a seam the document calls explores values the build's limits do not give ({})",
+            unstated.join(", ")
+        ));
+    }
+    let mut text = String::from(
+        "CONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 1\n    ArriveSettled = FALSE\n",
+    );
+    for part in PARTS.iter().chain(VALUE_PARTS.iter()) {
+        text.push_str(&format!("    {part} = TRUE\n"));
+    }
+    text.push_str(&format!("    {CUT_TO_TLC} = TRUE\n"));
+    text.push_str(&capacity_constants(tables.capacities));
+    if !tables.invokers.is_empty() {
+        text.push_str(&format!("    {SEAMS_KEEP_CONTRACTS} = TRUE\n"));
+    }
+    Ok(text)
 }
 
 /// What a flat module is written with beside the tables.
@@ -3735,6 +3784,51 @@ mod tests {
             capacity_constants(written(BARE).tables.capacities),
             "    QueueCapacity = 64\n    DelayedCapacity = 32\n"
         );
+    }
+
+    /// The run that discharges an inductive obligation gives every constant
+    /// the flat module, its assumptions and the value modules declare but
+    /// `Outside`, each once, and a document whose seam explores integers or
+    /// byte strings has none. Turns red if a part of `PARTS` or
+    /// `VALUE_PARTS` is left out of `obligation_constants`, if `MaxOutside`
+    /// is 0 (no arrival would be checked), if the seams' contract is not
+    /// given where the document calls one, or if the refusal of a seam's
+    /// explored values is dropped.
+    #[test]
+    fn an_inductive_obligation_is_discharged_at_every_constant_its_modules_declare() {
+        let mut tables = written(BARE).tables;
+        let constants = obligation_constants(&tables).expect("a document that calls no seam");
+        assert!(constants.starts_with("CONSTANTS\n"), "{constants}");
+        let given: Vec<&str> = constants
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split('=').next())
+            .map(str::trim)
+            .collect();
+        let expected: Vec<&str> = ["Root", "MaxOutside", "ArriveSettled"]
+            .into_iter()
+            .chain(PARTS)
+            .chain(VALUE_PARTS)
+            .chain([CUT_TO_TLC, "QueueCapacity", "DelayedCapacity"])
+            .collect();
+        assert_eq!(given, expected);
+        assert!(
+            constants.contains("    MaxOutside = 1\n    ArriveSettled = FALSE\n"),
+            "{constants}"
+        );
+        tables.invokers.push("calling".to_string());
+        let calling = obligation_constants(&tables).expect("a seam that explores nothing");
+        assert!(
+            calling.ends_with(&format!("    {SEAMS_KEEP_CONTRACTS} = TRUE\n")),
+            "{calling}"
+        );
+        tables.seam_integers = true;
+        let refused = obligation_constants(&tables).expect_err("integers are explored");
+        assert!(refused.contains(INT_VALUES), "{refused}");
+        tables.seam_integers = false;
+        tables.seam_bytes = true;
+        let refused = obligation_constants(&tables).expect_err("byte strings are explored");
+        assert!(refused.contains(MAX_BYTES_LENGTH), "{refused}");
     }
 
     /// The capacity a deployment gives the event queue of a machine whose

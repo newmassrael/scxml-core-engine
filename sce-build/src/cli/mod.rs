@@ -18668,8 +18668,17 @@ enum FormalCommand {
     /// another kind than it names, is refused as `formal/grandfather-stale`;
     /// with `--base` and `--base-obligations`, an entry the base's list does
     /// not have is refused as `formal/grandfather-grew`, but of a kind the
-    /// base derives no obligation of. Whether an entry's obligation passes now
-    /// is read from its discharge by `formal judge`.
+    /// base derives no obligation of. With `--store`, an entry whose
+    /// obligation has a passing attested discharge there is stale too.
+    ///
+    /// With `--write`, the list is written instead, from the discharges in
+    /// `--store` that an executor of `--executors` attests: every entry of the
+    /// list (none where the file is not there yet) whose obligation is still
+    /// derived and does not pass, and, of each kind the base derives no
+    /// obligation of (`--base-obligations`), every obligation that fails, with
+    /// what refutes it, in the order of their names. An obligation of such a
+    /// kind with no verdict is `formal/obligation-undischarged` (exit 1) and
+    /// nothing is written.
     Grandfather {
         /// The documents, each by its path.
         #[arg(required = true)]
@@ -18682,8 +18691,18 @@ enum FormalCommand {
         base: Option<PathBuf>,
         /// The obligation manifest the base's generator writes of the
         /// documents (`sce-codegen formal obligations` at the base).
-        #[arg(long, requires = "base")]
+        #[arg(long)]
         base_obligations: Option<PathBuf>,
+        /// Write the list from the discharges, rather than hold it to them.
+        #[arg(long, requires = "store")]
+        write: bool,
+        /// The discharge cache whose integrator's namespace is read.
+        #[arg(long)]
+        store: Option<PathBuf>,
+        /// The keys of the integrator's executors and what is revoked
+        /// (`schemas/sce-formal-executors.v1.schema.json`), read with `--store`.
+        #[arg(long, default_value = "docs/formal/executors.json")]
+        executors: PathBuf,
         #[command(flatten)]
         limits: ObligationLimitsArgs,
         #[command(flatten)]
@@ -18743,6 +18762,56 @@ enum FormalCommand {
         /// (`schemas/sce-formal-executors.v1.schema.json`).
         #[arg(long, default_value = "docs/formal/executors.json")]
         executors: PathBuf,
+        #[command(flatten)]
+        limits: ObligationLimitsArgs,
+        #[command(flatten)]
+        reading: ReadingArgs,
+    },
+    /// Discharge the generator's inductive obligations of the documents by the
+    /// pinned Apalache (docs/adr/0169, D2 and D6), and write the judgment of
+    /// each that reaches a verdict
+    /// (`schemas/sce-discharge-judgment.v1.schema.json`), in the order of the
+    /// obligation manifest; `--obligation` chooses some. A person reads one
+    /// line per obligation; under `--error-format=json` each judgment is one
+    /// line of JSON on stdout. With `--store` and `--signing-key`, each
+    /// judgment is signed by the executor `--executor` names and kept under its
+    /// obligation's key in the integrator's namespace of the store, the
+    /// records numbered from `--sequence`: what an executor of the integrator
+    /// runs. A name that is no inductive obligation of the documents, or a
+    /// signing key that is none, is `formal/declaration` (exit 1); no Apalache
+    /// or no Java is `formal/tool-unavailable` (exit 15), and so is an
+    /// obligation whose run reached no verdict, which keeps no record, once
+    /// every other is written.
+    Discharge {
+        /// The documents, each by its path.
+        #[arg(required = true)]
+        documents: Vec<PathBuf>,
+        /// An obligation to discharge, by the name `formal obligations` gives
+        /// it, one flag per obligation; every inductive obligation where none
+        /// is named.
+        #[arg(long)]
+        obligation: Vec<String>,
+        /// The executor the judgments name and are signed by, by its key id
+        /// in the executors file.
+        #[arg(long)]
+        executor: String,
+        /// The executor's count of the records it signed before these: the
+        /// first judgment written is numbered so, and each next one more.
+        #[arg(long, default_value_t = 0)]
+        sequence: u64,
+        /// The discharge cache whose integrator's namespace the signed
+        /// judgments are kept in.
+        #[arg(long, requires = "signing_key")]
+        store: Option<PathBuf>,
+        /// The file of the executor's signing key: its Ed25519 seed, 32 bytes
+        /// in lowercase hex.
+        #[arg(long, requires = "store")]
+        signing_key: Option<PathBuf>,
+        /// The memory each run is given, megabytes or `auto` (what this
+        /// process may use): Apalache's heap and its solver's, one run at a
+        /// time.
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
+        memory: crate::formal::tlc::Memory,
         #[command(flatten)]
         limits: ObligationLimitsArgs,
         #[command(flatten)]
@@ -18991,6 +19060,19 @@ fn cmd_formal(judge: FormalCommand) {
         limits: &ObligationLimitsArgs,
         reading: &ReadingArgs,
     ) -> crate::formal::obligations::Manifest {
+        derived_written(documents, limits, reading).0
+    }
+
+    /// [`derived`], with the model of each statechart the obligations were
+    /// derived from, which their discharger runs.
+    fn derived_written(
+        documents: &[PathBuf],
+        limits: &ObligationLimitsArgs,
+        reading: &ReadingArgs,
+    ) -> (
+        crate::formal::obligations::Manifest,
+        Vec<crate::formal::obligations::Written>,
+    ) {
         use crate::formal::{obligations, properties::Unread};
         let features = selected_features(limits.features.clone());
         let at = obligations::Limits {
@@ -19001,8 +19083,8 @@ fn cmd_formal(judge: FormalCommand) {
                 delayed: limits.delayed_slots,
             },
         };
-        match obligations::derive(documents, at, reading.reading()) {
-            Ok(manifest) => manifest,
+        match obligations::derive_written(documents, at, reading.reading()) {
+            Ok(derived) => derived,
             Err(Unread::Document(refused)) => current_error_format().emit_and_exit(&*refused, ""),
             Err(Unread::Formal(err)) => leave(err),
         }
@@ -19503,38 +19585,94 @@ fn cmd_formal(judge: FormalCommand) {
             list,
             base,
             base_obligations,
+            write,
+            store,
+            executors,
             limits,
             reading,
         } => {
-            use crate::formal::{derived as written, discharges, grandfather};
+            use crate::formal::attestation::{self, Held};
+            use crate::formal::{derived as written, discharge, discharges, grandfather};
             let manifest = derived(&documents, &limits, &reading);
             let obligations = discharges::Derived::of(&manifest);
-            let candidate = grandfather::read(&list).unwrap_or_else(|err| leave(err));
-            let base_list = base
-                .as_deref()
-                .map(grandfather::read)
-                .transpose()
-                .unwrap_or_else(|err| leave(err));
+            let shown = list.display().to_string();
+            let read_store = store.as_ref().map(|root| {
+                let trust =
+                    attestation::read_executors(&executors).unwrap_or_else(|err| leave(err));
+                (discharge::Store::at(root), trust)
+            });
             let base_manifest = base_obligations
                 .as_deref()
                 .map(written::read)
                 .transpose()
                 .unwrap_or_else(|err| leave(err));
             let base_kinds = base_manifest.as_ref().map(written::Read::kinds);
+            if let (true, Some((store, trust))) = (write, &read_store) {
+                let current = if list.exists() {
+                    grandfather::read(&list).unwrap_or_else(|err| leave(err))
+                } else {
+                    grandfather::List::of(Vec::new())
+                };
+                let introduced = base_kinds
+                    .as_ref()
+                    .map(|kinds| grandfather::introduced(&obligations, kinds))
+                    .unwrap_or_default();
+                let concluded = |obligation: &discharges::Derived<'_>| -> grandfather::Concluded {
+                    match attestation::held(store, obligation.key, trust) {
+                        Held::Passes => Ok(None),
+                        Held::Refuted(why) => Ok(Some(why)),
+                        Held::Unjudged(why) => Err(why),
+                        Held::Refused(err) => Err(format!("its record is refused: {err}")),
+                    }
+                };
+                let rewritten = grandfather::written(
+                    &current,
+                    &obligations,
+                    &introduced,
+                    &store.root().display().to_string(),
+                    &concluded,
+                )
+                .unwrap_or_else(|err| leave(err));
+                if let Err(e) = std::fs::write(&list, rewritten.text()) {
+                    leave(FormalError::Declaration {
+                        manifest: shown,
+                        problems: vec![format!("cannot be written: {e}")],
+                    });
+                }
+                out_line(&format!(
+                    "{shown}: {} obligation(s) grandfathered, of {} derived, written",
+                    rewritten.grandfathered.len(),
+                    obligations.len()
+                ));
+                return;
+            }
+            let candidate = grandfather::read(&list).unwrap_or_else(|err| leave(err));
+            let base_list = base
+                .as_deref()
+                .map(grandfather::read)
+                .transpose()
+                .unwrap_or_else(|err| leave(err));
             let against = base_list
                 .as_ref()
                 .zip(base_kinds.as_ref())
                 .map(|(list, kinds)| grandfather::Base { list, kinds });
-            let shown = list.display().to_string();
+            // An entry whose obligation has a passing attested discharge in
+            // the store given is stale; with no store, none is read so.
+            let passes = |name: &str| {
+                read_store.as_ref().is_some_and(|(store, trust)| {
+                    obligations
+                        .iter()
+                        .find(|obligation| obligation.name == name)
+                        .is_some_and(|obligation| {
+                            matches!(
+                                attestation::held(store, obligation.key, trust),
+                                Held::Passes
+                            )
+                        })
+                })
+            };
             if let Err(err) = judged(|report| {
-                grandfather::judge(
-                    &shown,
-                    &candidate,
-                    against,
-                    &obligations,
-                    &|_: &str| false,
-                    report,
-                )
+                grandfather::judge(&shown, &candidate, against, &obligations, &passes, report)
             }) {
                 leave(err);
             }
@@ -19621,6 +19759,97 @@ fn cmd_formal(judge: FormalCommand) {
             };
             if let Err(err) = judged(|report| judgment::judge(&case, report)) {
                 leave(err);
+            }
+        }
+        FormalCommand::Discharge {
+            documents,
+            obligation,
+            executor,
+            sequence,
+            store,
+            signing_key,
+            memory,
+            limits,
+            reading,
+        } => {
+            use crate::formal::{apalache, attestation, discharge, discharger};
+            let (manifest, written) = derived_written(&documents, &limits, &reading);
+            let chosen = discharger::chosen(&manifest, &written, &obligation)
+                .unwrap_or_else(|err| leave(err));
+            let signer = store
+                .as_ref()
+                .zip(signing_key.as_deref())
+                .map(|(root, key)| {
+                    let pair = discharger::signing_key(key).unwrap_or_else(|err| leave(err));
+                    (discharge::Store::at(root), pair)
+                });
+            let pins = toolchain::pinned();
+            let tool =
+                toolchain::admitted_apalache(&pins.apalache).unwrap_or_else(|err| leave(err));
+            let java_home = toolchain::admitted_java(&pins.java).unwrap_or_else(|err| leave(err));
+            let with = discharger::Discharging {
+                tools: apalache::Tools {
+                    tool: &tool,
+                    java_home: &java_home,
+                },
+                memory,
+                outside: &limits.outside,
+            };
+            let made_by = discharger::apalache_tool();
+            let mut next = sequence;
+            let mut unjudged = Vec::new();
+            for one in &chosen {
+                let name = &one.obligation.name;
+                let ended = discharger::discharge(one, with).unwrap_or_else(|err| leave(err));
+                let Some(judgment) = discharger::judgment(
+                    name,
+                    &one.obligation.key,
+                    &ended,
+                    &made_by,
+                    &executor,
+                    next,
+                ) else {
+                    let why = ended.why.unwrap_or_default();
+                    if matches!(current_error_format(), ErrorFormat::Human) {
+                        out_line(&format!("{name}: no verdict, no record: {why}"));
+                    }
+                    unjudged.push(format!("{name}: {why}"));
+                    continue;
+                };
+                next += 1;
+                let kept = signer.as_ref().map(|(store, pair)| {
+                    let envelope = attestation::attest(&judgment, pair);
+                    attestation::put(store, &one.obligation.key, &envelope).unwrap_or_else(
+                        |detail| {
+                            leave(FormalError::ToolUnavailable {
+                                tool: "the discharge cache".to_string(),
+                                detail,
+                            })
+                        },
+                    )
+                });
+                match current_error_format() {
+                    ErrorFormat::Human => {
+                        out_line(&format!("{name}: {}", judgment.concluded()));
+                        if let Some(at) = kept {
+                            out_line(&format!("  kept at {}", at.display()));
+                        }
+                    }
+                    ErrorFormat::Json => out_line(
+                        &serde_json::to_string(&judgment)
+                            .expect("a judgment is JSON: texts, numbers and maps"),
+                    ),
+                }
+            }
+            if !unjudged.is_empty() {
+                leave(FormalError::ToolUnavailable {
+                    tool: "Apalache".to_string(),
+                    detail: format!(
+                        "{} obligation(s) reached no verdict and keep no record: {}",
+                        unjudged.len(),
+                        unjudged.join("; ")
+                    ),
+                });
             }
         }
         FormalCommand::Toolchain => out_line(toolchain::TOOLCHAIN_JSON.trim_end()),

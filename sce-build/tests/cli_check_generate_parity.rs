@@ -964,6 +964,7 @@ const MODEL_READERS: &[(&[&str], &[&str])] = &[
     (&["formal", "discharges"], &[]),
     (&["formal", "grandfather"], &[]),
     (&["formal", "judge"], &[]),
+    (&["formal", "discharge"], &[]),
     (&["formal", "costs"], &[]),
     (&["formal", "properties"], &["--features"]),
     (&["formal", "paths"], &["--features"]),

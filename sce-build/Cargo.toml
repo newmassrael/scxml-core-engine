@@ -2578,6 +2578,14 @@ name = "the_judge_names_every_undischarged_obligation"
 path = "tests/the_judge_names_every_undischarged_obligation.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen formal discharge` and `formal grandfather --write`,
+# and signs records through the attestation module (the `cli` feature's),
+# so it carries the `cli` gate.
+[[test]]
+name = "a_judgment_and_a_grandfather_list_are_written_by_the_generator"
+path = "tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen materialize` and `formal allowlist` in a downstream
 # checkout it builds and commits, so it carries the `cli` gate.
 [[test]]

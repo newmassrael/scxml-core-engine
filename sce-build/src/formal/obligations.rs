@@ -72,8 +72,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::discharge::{sha256_hex, KeyInputs};
-use super::document_flat::capacity_constants;
-use super::document_model::{self, Options, Slots, SEMANTICS_MODULES};
+use super::document_flat::obligation_constants;
+use super::document_model::{self, DocumentModel, Options, Slots, SEMANTICS_MODULES};
 use super::properties::composition::{self, By, Kept, SPEC};
 use super::properties::deployment::{self, Member};
 use super::properties::{self, read_composition, Unread};
@@ -508,6 +508,15 @@ pub struct Underived {
     pub why: &'static str,
 }
 
+/// The model of a statechart its obligations were derived from: what the
+/// discharger of each runs (`super::discharger`).
+#[derive(Debug, Clone)]
+pub struct Written {
+    /// The document, as the manifest names it.
+    pub document: String,
+    pub model: DocumentModel,
+}
+
 /// The obligations of `documents` at `limits`, in the order the documents are
 /// given, with the exemptions each writes; or the parser's refusal of a
 /// document, a document with no model (`formal/no-translation`), or one that
@@ -517,6 +526,17 @@ pub fn derive(
     limits: Limits<'_>,
     reading: document_model::Reading<'_>,
 ) -> Result<Manifest, Unread> {
+    derive_written(documents, limits, reading).map(|(manifest, _)| manifest)
+}
+
+/// [`derive`], with the model of each statechart the obligations were
+/// derived from, in the order of the documents.
+pub fn derive_written(
+    documents: &[PathBuf],
+    limits: Limits<'_>,
+    reading: document_model::Reading<'_>,
+) -> Result<(Manifest, Vec<Written>), Unread> {
+    let mut models = Vec::new();
     let semantics = semantics_digest();
     let pins = toolchain::pinned();
     // TLC by everything its jar is built from: a jar built twice is not the
@@ -687,7 +707,11 @@ pub fn derive(
                 ("types", record.types.clone().unwrap_or_default()),
                 ("flat", written.flat.clone()),
                 ("assumptions", written.assumptions.clone()),
-                ("constants", capacity_constants(written.tables.capacities)),
+                (
+                    "constants",
+                    obligation_constants(&written.tables)
+                        .unwrap_or_else(|why| format!("unstated: {why}")),
+                ),
                 ("semantics", semantics.clone()),
                 ("limits", limits_text.clone()),
             ],
@@ -714,6 +738,10 @@ pub fn derive(
             model: Some(record),
             composition: None,
             state_bound: Some(StateBound::of(&model)),
+        });
+        models.push(Written {
+            document: shown,
+            model: written,
         });
     }
     // docs/adr/0214, D15: the properties of a deployment with the one
@@ -754,7 +782,13 @@ pub fn derive(
         manifest.documents[at].composition = Some(record);
         manifest.obligations.extend(obligations);
     }
-    Ok(manifest)
+    Ok((manifest, models))
+}
+
+/// The name of the inductive obligation that `candidate` holds in `case` (the
+/// case [`INITIAL`] or an action of `Next`) of the machine of `document`.
+pub fn inductive_name(document: &str, candidate: &str, case: &str) -> String {
+    format!("{INDUCTIVE}:{document}:{ROOT_NODE}:{candidate}:{case}")
 }
 
 /// Whether the document at `path` is a deployment: a `.yaml` or `.yml`

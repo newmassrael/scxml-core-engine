@@ -1231,6 +1231,40 @@ Order steps 5 to 8 land in this repository's judge. What each built, and what st
    `sce-build/tests/a_discharge_is_found_by_the_hash_of_what_it_read.rs`, with `a_bounded_discharge_names_its_bounds`
    (step 7); `sce-build/tests/the_judge_names_every_undischarged_obligation.rs` (step 8).
 
+## Amended 2026-12-09: the generator writes the judgment and the grandfather list
+
+A judgment or a list written by hand is an input with no provenance, so item 5 of the amendment above no longer owes
+either:
+
+1. **The judgment.** `sce-codegen formal discharge <document>...` runs the pinned Apalache on each inductive obligation
+   of the documents (`--obligation` chooses some, by name) and writes the judgment of each run that reaches a verdict,
+   in the order of the obligation manifest: a line of JSON each under `--error-format=json`, the judgment schema's.
+   With `--store` and `--signing-key` (an Ed25519 seed in hex) each is signed for `--executor` and kept under the
+   obligation's key, numbered from `--sequence`: what an executor of the integrator runs. An obligation is asked as
+   Houdini asks a candidate, its base from `Init` and its step of one action from a state of the type that satisfies
+   every candidate (`houdini::ApalacheChecker::ask`, which Houdini's check now reads too). A run with no verdict keeps
+   no record and leaves `formal/tool-unavailable` once every other is written (`sce-build/src/formal/discharger.rs`).
+2. **The constants of the run are the key's.** Item 3 of the obligations amendment keyed the capacity constants alone,
+   and a discharge needs every constant the flat module, its assumptions and the value modules declare. The key now
+   reads the whole CONSTANTS section of the run (`document_flat::obligation_constants`): every part of the semantics
+   and of the value modules in, `ArriveSettled` false, which admits every arrival the settled one does and more, and
+   `MaxOutside` 1, since the model reads the count of arrivals only to admit a step of `Arrive` and to count it, so
+   every arrival is checked as a step from a state that has had none; `Outside` is the limits' events
+   (`outside::stage`). A document whose seam explores integers or byte strings has values no limit gives: its key reads
+   why, and its discharge reaches no verdict until the limits give them.
+3. **The grandfather list.** `formal grandfather --write --store <cache>` writes the list from the attested discharges:
+   each entry still derived, of its kind and not passing, as it was grandfathered, and, of each kind
+   `--base-obligations` shows introduced, each obligation that fails, with what refutes it. An obligation of a kind
+   introduced that no discharge judged is `formal/obligation-undischarged` and nothing is written, so a kind is never
+   introduced over what was not run. With `--store` the check reads a passing discharge as a stale entry, as the judge
+   does (`attestation::held`, the one reading of a record both make).
+4. **Tests.** `sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs` (the list written,
+   refused and shrunk; a discharge refused by name, by its key and by its tool; and, with the pinned tools, the lamp
+   discharged and judged by its own records), the unit tests
+   `a_judgment_is_written_once_for_one_run_and_read_back_as_written`,
+   `apalaches_answer_is_the_outcome_of_the_run`, `the_list_written_holds_what_fails_of_the_kinds_introduced` and
+   `an_inductive_obligation_is_discharged_at_every_constant_its_modules_declare`.
+
 ## Amended 2026-12-09: a machine's state with no bound is refused
 
 The `obligation/state-unbounded` part of order step 14 lands. What it built, and what stays owed:

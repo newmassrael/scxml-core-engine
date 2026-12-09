@@ -975,7 +975,11 @@ grandfathered.json` refuses an entry whose obligation the generator derives no m
 as `formal/grandfather-stale`, and with `--base <the base's list> --base-obligations <the manifest the base's
 generator writes>` an entry the base's list does not have as `formal/grandfather-grew`, but of a kind the base derives
 no obligation of: the commit that introduces a kind's derivation may grandfather what fails of it, and no other. An
-entry whose obligation passes now is stale too; that is read from its discharge, by the judge.
+entry whose obligation passes now is stale too; that is read from its discharge, by the judge, and by `formal
+grandfather` given `--store <cache> --executors executors.json`. The list is never written by hand: `--write` with the
+store writes it from the attested discharges, every entry that still fails as it was grandfathered and, of each kind
+`--base-obligations` shows introduced, every obligation that fails with what refutes it; an obligation of such a kind
+that no discharge judged is `formal/obligation-undischarged`, and nothing is written.
 
 A discharge is evidence only in the integrator's namespace of the discharge cache (docs/adr/0169, D6): the judgment of
 one obligation (`schemas/sce-discharge-judgment.v1.schema.json`), kept under the obligation's key, as an in-toto
@@ -990,8 +994,11 @@ for one `--list grandfathered.json` holds, which is reported; with `--base-oblig
 writes>`, an obligation the base derives and the candidate does not is `formal/derivation-narrowed`, unless every commit
 of `--range <base>..<head>` that changes the deriver (`--deriver`) changes nothing else and says why in a bullet
 `- Spec: <why>`; `--models`, `--proofs` and `--traces` are held as `formal discharges` holds them, and `--base-list`
-as `formal grandfather` does. Every refusal is a diagnostic of its own. Running the discharges, signing them and
-recomputing one record in 32 is the integrator's.
+as `formal grandfather` does. Every refusal is a diagnostic of its own. A judgment is written by `sce-codegen formal
+discharge <document>... --executor <keyid> --store <cache> --signing-key <seed file> --sequence <n>`, which runs the
+pinned Apalache on each inductive obligation (`--obligation <name>` chooses some) at the constants its key reads and
+keeps the judgment of each that reaches a verdict, signed, under the obligation's key; under `--error-format=json` each
+judgment is a line on stdout. Which host runs it, with which key, recomputing one record in 32, is the integrator's.
 
 What a call of each algorithm and a macrostep of each statechart costs at most is listed by `sce-codegen formal costs
 <document>...` (docs/adr/0169, D2 item 5), at the build's limits and the variant `--features` selects, read as

@@ -4,7 +4,7 @@
 //! The formal judges of ADR 0115, as one command of the code generator
 //! (docs/adr/0146): `sce-codegen formal models`, `theorems`, `proofs`,
 //! `traces`, `properties`, `paths`, `schedules`, `obligations`, `discharges`, `allowlist`,
-//! `grandfather`, `judge`, `toolchain` and `install`, run by any
+//! `grandfather`, `judge`, `discharge`, `toolchain` and `install`, run by any
 //! repository on a manifest or the documents it is given, this one included.
 //!
 //! - [`toolchain`]: the tools the judges run, pinned by the judge and compiled
@@ -109,6 +109,9 @@
 //! - `judge` (the `cli` feature's): what a judgment decides of a
 //!   candidate, every obligation discharged, the derivation monotone, the
 //!   manifests agreeing and the grandfather list shrinking (ADR 0169, D7).
+//! - `discharger` (the `cli` feature's): the run of an inductive obligation
+//!   by the pinned Apalache and the judgment written of it, which an
+//!   executor signs: `sce-codegen formal discharge` (ADR 0169, D6).
 //! - [`obligations`]: the obligations the generator derives of a set of
 //!   documents, each by its name, its statement, its dischargers, its inputs
 //!   and its key: `sce-codegen formal obligations` (ADR 0169, D5).
@@ -140,6 +143,8 @@ pub mod costs;
 pub mod coverage;
 pub mod derived;
 pub mod discharge;
+#[cfg(feature = "cli")]
+pub mod discharger;
 pub mod discharges;
 mod document_flat;
 mod document_index;

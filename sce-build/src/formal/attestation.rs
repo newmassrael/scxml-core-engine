@@ -578,6 +578,32 @@ pub fn find(store: &Store, key: &str, trust: &Executors) -> Result<Option<Found>
     }
 }
 
+/// What the store holds of one obligation, as a judgment reads it.
+#[derive(Debug)]
+pub enum Held {
+    /// An attested judgment that it holds.
+    Passes,
+    /// An attested judgment that it is refuted, as it concludes.
+    Refuted(String),
+    /// No judgment that concludes: no record under its key, or one void, and
+    /// why.
+    Unjudged(String),
+    /// A record that is no evidence, with its refusal.
+    Refused(FormalError),
+}
+
+/// What `store` holds of the obligation keyed `key`, read as [`find`] reads
+/// it: what the judge and the writer of the grandfather list both decide by.
+pub fn held(store: &Store, key: &str, trust: &Executors) -> Held {
+    match find(store, key, trust) {
+        Ok(Some(Found::Admitted(judgment))) if judgment.verdict == Verdict::Holds => Held::Passes,
+        Ok(Some(Found::Admitted(judgment))) => Held::Refuted(judgment.concluded()),
+        Ok(Some(Found::Void(why))) => Held::Unjudged(format!("its record is void: {why}")),
+        Ok(None) => Held::Unjudged("no record under its key".to_string()),
+        Err(err) => Held::Refused(err),
+    }
+}
+
 /// Keep `envelope` as the record of `key`, written whole beside its place
 /// and moved into it: what an executor does with a judgment it signed.
 pub fn put(store: &Store, key: &str, envelope: &Envelope) -> Result<PathBuf, String> {

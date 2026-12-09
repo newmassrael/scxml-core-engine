@@ -212,6 +212,72 @@ pub fn stale(list: &List, derived: &[Derived<'_>], passes: &dyn Fn(&str) -> bool
     found
 }
 
+/// What the discharge of one obligation concludes, as a list is written from
+/// it: none where it passes, what refutes it where it fails, or why it has
+/// no verdict.
+pub type Concluded = Result<Option<String>, String>;
+
+/// The list a candidate commits, written from the discharges of its
+/// obligations: each entry of `current` whose obligation is still derived,
+/// of the kind it names, and does not pass, as it was grandfathered; and,
+/// of each kind of `introduced`, each obligation that fails and is not
+/// listed yet, with what refutes it. `concluded` says what the discharge of
+/// an obligation concludes. An obligation of a kind introduced whose
+/// discharge reached no verdict is refused as
+/// `formal/obligation-undischarged` (`store` the cache it was read from):
+/// a kind is introduced with every one of its obligations judged, and the
+/// list never holds what was not. With no kind introduced the list only
+/// shrinks.
+pub fn written(
+    current: &List,
+    derived: &[Derived<'_>],
+    introduced: &BTreeSet<&str>,
+    store: &str,
+    concluded: &dyn Fn(&Derived<'_>) -> Concluded,
+) -> Result<List, FormalError> {
+    let mut entries: Vec<Entry> = Vec::new();
+    for entry in &current.grandfathered {
+        let Some(obligation) = derived
+            .iter()
+            .find(|obligation| obligation.name == entry.name)
+        else {
+            continue;
+        };
+        if obligation.kind == entry.kind && !matches!(concluded(obligation), Ok(None)) {
+            entries.push(entry.clone());
+        }
+    }
+    let mut undischarged = Vec::new();
+    for obligation in derived
+        .iter()
+        .filter(|obligation| introduced.contains(obligation.kind))
+    {
+        if entries.iter().any(|entry| entry.name == obligation.name) {
+            continue;
+        }
+        match concluded(obligation) {
+            Ok(None) => {}
+            Ok(Some(verdict)) => entries.push(Entry {
+                name: obligation.name.to_string(),
+                kind: obligation.kind.to_string(),
+                verdict,
+            }),
+            Err(why) => undischarged.push(format!(
+                "{}: {why}, and its kind is introduced here: discharge it before it is grandfathered",
+                obligation.name
+            )),
+        }
+    }
+    if undischarged.is_empty() {
+        Ok(List::of(entries))
+    } else {
+        Err(FormalError::ObligationUndischarged {
+            store: store.to_string(),
+            obligations: undischarged,
+        })
+    }
+}
+
 /// The base a candidate's list is held to: its list, and the kinds of the
 /// obligations its generator derives.
 #[derive(Debug, Clone, Copy)]
@@ -600,5 +666,70 @@ mod tests {
             }
         }
         assert!(parse(r#"{"v": 1, "grandfathered": [], "note": "x"}"#).is_err());
+    }
+
+    /// The list written from the discharges keeps each entry that still
+    /// fails, as it was grandfathered, drops one that passes now or is
+    /// derived no more, adds each failing obligation of a kind introduced and
+    /// of no other kind, and is refused where a kind introduced has an
+    /// obligation with no verdict. Turns red if `written` adds a failing
+    /// obligation of a kind not introduced (the list would grow), keeps an
+    /// entry that passes, or writes a list over an obligation not judged.
+    #[test]
+    fn the_list_written_holds_what_fails_of_the_kinds_introduced() {
+        const DIM: &str = "property:deploy.yaml:/lamp:Lamp:Dim";
+        const GONE: &str = "inductive:gone.scxml:/scxml:Safe:On";
+        let entry = |name: &str| Entry {
+            name: name.to_string(),
+            kind: "inductive".to_string(),
+            verdict: "refuted: when it was grandfathered".to_string(),
+        };
+        let current = List::of([entry(ON), entry(OFF), entry(GONE)]);
+        let obligations = derived(&[
+            (ON, "inductive"),
+            (OFF, "inductive"),
+            (HELD, "property"),
+            (DIM, "property"),
+        ]);
+        let judged = |obligation: &Derived<'_>| -> Concluded {
+            match obligation.name {
+                ON => Ok(Some("refuted: now".to_string())),
+                HELD => Ok(Some("refuted: too dark".to_string())),
+                _ => Ok(None),
+            }
+        };
+        let none = BTreeSet::new();
+        let shrunk = written(&current, &obligations, &none, "cache", &judged).expect("a list");
+        assert_eq!(shrunk, List::of([entry(ON)]));
+        let introduced = BTreeSet::from(["property"]);
+        let grown = written(&current, &obligations, &introduced, "cache", &judged).expect("a list");
+        assert_eq!(
+            grown.grandfathered,
+            vec![
+                entry(ON),
+                Entry {
+                    name: HELD.to_string(),
+                    kind: "property".to_string(),
+                    verdict: "refuted: too dark".to_string(),
+                },
+            ]
+        );
+        let again = written(&current, &obligations, &introduced, "cache", &judged).expect("a list");
+        assert_eq!(grown.text(), again.text());
+        assert_eq!(parse(&grown.text()), Ok(grown));
+        let unjudged = |obligation: &Derived<'_>| -> Concluded {
+            match obligation.name {
+                DIM => Err("no record under its key".to_string()),
+                _ => judged(obligation),
+            }
+        };
+        match written(&current, &obligations, &introduced, "cache", &unjudged) {
+            Err(FormalError::ObligationUndischarged { store, obligations }) => {
+                assert_eq!(store, "cache");
+                assert_eq!(obligations.len(), 1, "{obligations:?}");
+                assert!(obligations[0].starts_with(DIM), "{obligations:?}");
+            }
+            other => panic!("a kind introduced with an obligation not judged: {other:?}"),
+        }
     }
 }
