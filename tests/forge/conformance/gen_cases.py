@@ -4593,10 +4593,15 @@ def list_sum_args(rng: SplitMix64):
 #: a bounded backend fails past it and a growable one grows (SCE_FORGE.md §4.12).
 LIST_BELOW_BOUND = 4
 
+#: The most elements a case gives `algorithm_list_below` and
+#: `algorithm_list_call_whole`: the bound their parameter `xs` states
+#: (docs/adr/0169, D2.4).
+LIST_BELOW_GIVEN = 8
+
 
 def list_below_args(rng: SplitMix64):
     """A limit at an edge of the precondition or of int32, or near the elements;
-    up to eight elements, at most `LIST_BELOW_BOUND` of them below the limit,
+    up to `LIST_BELOW_GIVEN` elements, at most `LIST_BELOW_BOUND` of them below the limit,
     many of them near 0 so that both answers and the sum's threshold are
     reached."""
     if rng.below(3) == 0:
@@ -4605,7 +4610,7 @@ def list_below_args(rng: SplitMix64):
         limit = rng.between(-20, 40)
     values: list = []
     below = 0
-    for _ in range(rng.between(0, 8)):
+    for _ in range(rng.between(0, LIST_BELOW_GIVEN)):
         x = rng.pick(I32_EDGES) if rng.below(4) == 0 else rng.between(-20, 40)
         if x < limit:
             if below == LIST_BELOW_BOUND:

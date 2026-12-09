@@ -6,8 +6,9 @@
   a failure `algorithm_list_call_whole` takes from it and passes on.
 
   The callee of `algorithm_list_call_whole`, and a conformance fixture of its
-  own, so the harness builds both. Its cases never hold more than four
-  elements below the limit: past its bound a bounded backend fails and a
+  own, so the harness builds both. `xs` states the most a case gives it,
+  eight elements (docs/adr/0169, D2.4), and its cases never hold more than
+  four elements below the limit: past its bound a bounded backend fails and a
   growable one grows (SCE_FORGE.md §4.12), which no case of a list returned
   asks of every backend alike.
 -->
@@ -18,7 +19,7 @@
        sce:kind="algorithm"
        version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[8]"/>
     <sce:param name="limit" type="int32"/>
     <sce:return type="list&lt;int32&gt;[4]" may-fail="true"/>
   </sce:signature>

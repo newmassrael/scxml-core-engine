@@ -500,7 +500,7 @@ fn a_c11_caller_holds_the_storage_of_each_call_it_takes_a_list_from() {
        sce:kind="algorithm" name="probe_outer" version="1.0">
   <sce:import kind="algorithm" src="probe_caller.scxml" as="Caller"/>
   <sce:signature>
-    <sce:param name="extra" type="list&lt;uint16&gt;"/>
+    <sce:param name="extra" type="list&lt;uint16&gt;[64]"/>
     <sce:return type="list&lt;uint16&gt;[4]" may-fail="true"/>
   </sce:signature>
   <sce:body>

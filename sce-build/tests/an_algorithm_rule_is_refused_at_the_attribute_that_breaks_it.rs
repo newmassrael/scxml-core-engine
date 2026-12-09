@@ -1086,7 +1086,7 @@ const SUPPORT: &[(&str, &str)] = &[
 const LOOP_ITEM_KEYWORD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_loop_item_keyword" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[64]"/>
     <sce:return type="uint8"/>
   </sce:signature>
   <sce:body>
@@ -1106,7 +1106,7 @@ const LOOP_ITEM_KEYWORD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 const LOOP_KEY_KEYWORD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_loop_key_keyword" version="1.0">
   <sce:signature>
-    <sce:param name="m" type="map&lt;uint32, uint32&gt;" inout="true"/>
+    <sce:param name="m" type="map&lt;uint32, uint32&gt;[64]" inout="true"/>
     <sce:return type="uint32"/>
   </sce:signature>
   <sce:body>
