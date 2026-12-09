@@ -602,13 +602,14 @@ CLAMP, MATMUL, RESCALE and ARGMAX, and the elementwise operators of PRO-INT: ADD
 INTDIV, MAXIMUM, MINIMUM, the bitwise, logical and shift operators, the comparisons EQUAL,
 GREATER and GREATER_EQUAL, ABS, BITWISE_NOT, CLZ, LOGICAL_NOT, NEGATE and SELECT, the
 reductions REDUCE_ALL, REDUCE_ANY, REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, CAST between
-the integer types and `bool_t`, and TABLE
+the integer types and `bool_t`, TABLE, REVERSE and TRANSPOSE (its `perms` written as a list,
+`perms="[1, 0]"`)
 (`tensor-graph/operator-not-admitted`, with the admitted set as the fix's candidates). The extensions a graph needs, EXT-INT16, EXT-INT4 and
 EXT-DOUBLEROUND, are read from the types and the rounding modes its operators use; a type, an
 operator or a mode of an experimental extension is `tensor-graph/extension-not-admitted`. A
 value is defined once (`tensor-graph/value-redefined`), an input names a value defined above
-it (`tensor-graph/graph-not-acyclic`), and a zero point, a multiplier and a shift name the
-output of a CONST (`tensor-graph/argument-not-constant`). A CONST writes its values as its
+it (`tensor-graph/graph-not-acyclic`), and a zero point, a multiplier, a shift and a table
+name the output of a CONST (`tensor-graph/argument-not-constant`). A CONST writes its values as its
 text, in row-major order, or names the file of their bytes with `src` and `sha256`, read
 through the document's directory and held to that digest
 (`tensor-graph/constant-digest-mismatch`). Each operator, and each graph output, is held to

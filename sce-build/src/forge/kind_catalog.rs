@@ -1315,10 +1315,11 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  ARGMAX and the elementwise operators of PRO-INT, ADD, SUB, MUL, INTDIV, \
                  MAXIMUM, MINIMUM, ABS, NEGATE, CLZ, SELECT, the bitwise, logical and \
                  shift operators and the comparisons, the reductions REDUCE_ALL, REDUCE_ANY, \
-                 REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, CAST and TABLE \
-                 (tensor-graph/operator-not-admitted); \
-                 a zero point, a multiplier and a shift are the outputs of a CONST \
-                 (tensor-graph/argument-not-constant)",
+                 REDUCE_MAX, REDUCE_MIN and REDUCE_SUM, CAST, TABLE, REVERSE and \
+                 TRANSPOSE (tensor-graph/operator-not-admitted); a zero point, a \
+                 multiplier, a shift and a table are the outputs of a CONST \
+                 (tensor-graph/argument-not-constant), and a list attribute such as \
+                 TRANSPOSE's perms is written [1, 0]",
                 "a value is defined once (tensor-graph/value-redefined) and read below its \
                  definition (tensor-graph/graph-not-acyclic); each operator is held to TOSA's \
                  checks of its types and shapes (tensor-graph/shape-mismatch)",
