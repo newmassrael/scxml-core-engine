@@ -35,14 +35,13 @@
 use std::path::Path;
 
 use crate::forge::cost_term::{
-    contract, held, imports_cost, length, over_budget, unbounded_under_budget, Budget, ContentCost,
-    Shape,
+    contract, held, imports_cost, length, over_budget, record_fields, record_of,
+    unbounded_under_budget, Budget, ContentCost, ImportCost, Shape,
 };
 use crate::forge::error::ValidationError;
 use crate::forge::exemption;
 use crate::forge::intrinsic_registry::Operation;
 use crate::forge::term::{Atom, Term};
-use crate::forge::value_type::WrittenType;
 use crate::internal_queue_bound::MacrostepLength;
 use crate::microstep_bounds::MicrostepBounds;
 use crate::model::{Action, ContentSite, Datamodel, DoneDataContent, Param, SCXMLModel};
@@ -50,6 +49,12 @@ use crate::model::{Action, ContentSite, Datamodel, DoneDataContent, Param, SCXML
 /// What the length of a `<send>`'s and a `<cancel>`'s walk is named: the delayed
 /// sends pending at once.
 pub const PENDING: &str = "pending delayed sends";
+
+/// The name a transition reads the event it takes by.
+const EVENT: &str = "_event";
+
+/// The field of that event that holds its payload.
+const DATA: &str = "data";
 
 /// What a macrostep of a statechart costs.
 #[derive(Debug, Clone)]
@@ -95,12 +100,16 @@ impl MacrostepCost {
             .iter()
             .chain(model.states.values().flat_map(|state| &state.datamodel))
         {
-            match WrittenType::read_admitting_open(&variable.var_type) {
-                Ok(ty) => walk.content.declare_typed(&variable.id, &ty),
-                Err(_) => walk.content.declare(&variable.id, Shape::Unknown),
+            // The type the document writes (`sce:type`), as the parser read
+            // it; `var_type` is the classification a reader of the value
+            // takes, never a type of the grammar.
+            match &variable.value_type {
+                Some(ty) => walk.content.declare_typed(&variable.id, ty),
+                None => walk.content.declare(&variable.id, Shape::Unknown),
             }
         }
 
+        let received = model.received_events();
         let mut blocks = Term::zero();
         let mut taken = Term::zero();
         let mut tests = Term::zero();
@@ -110,8 +119,18 @@ impl MacrostepCost {
                 blocks = blocks.plus(&walk.block(block.actions()));
                 continue;
             };
+            // A transition's test and content read `_event.data` as the record
+            // of the schema its event carries, each field at the bound its
+            // declaration states, as every reader of a transition types it
+            // (`crate::forge::type_ctx::StaticScope::event_data`).
+            let mark = walk.content.mark();
+            if let Some(data) = event_data(model, &imports, transition.payload_event(&received)) {
+                walk.content
+                    .declare(EVENT, Shape::Record(vec![(DATA.to_string(), data)]));
+            }
             let test = Term::constant(1).plus(&walk.written(&transition.cond));
             let content = walk.block(&transition.actions);
+            walk.content.release(mark);
             if let ContentSite::Transition(index) = block.site {
                 transitions.push(TransitionCost {
                     state: block.state.to_string(),
@@ -244,6 +263,26 @@ fn pending_sends(model: &SCXMLModel) -> Term {
         limit: None,
         over: None,
     })
+}
+
+/// What `_event.data` holds on a transition taken on `event`: a record of the
+/// schema the event carries, each field as its declaration bounds it; `None`
+/// for an event that carries none, whose payload no declaration bounds. The
+/// record is read where the document imports the schema, by the alias it
+/// imports it under (`crate::forge::value_path::payload_place`), so a record
+/// one of its fields holds is read with the schema's own imports; a schema the
+/// document does not import as a record (the row of a link, the end of a host
+/// handle) gives its fields with no record of theirs read.
+fn event_data(model: &SCXMLModel, imports: &[(String, ImportCost)], event: &str) -> Option<Shape> {
+    let schema = model.imported_event_schemas.get(event)?;
+    let imported = model
+        .imported_records
+        .iter()
+        .find(|(_, held)| held.name == schema.name)
+        .and_then(|(alias, _)| record_of(imports, alias));
+    Some(Shape::Record(
+        imported.unwrap_or_else(|| record_fields(schema, &[])),
+    ))
 }
 
 /// The walk of a statechart's content: what each variable holds, and the

@@ -23,12 +23,20 @@
 //! bind nothing, and is refused (`obligation/budget-over-unbounded-cost`): a
 //! machine whose handler of `error.execution` can raise its own event has a
 //! macrostep of no length, refused with a budget and generated without one.
+//!
+//! Every value a transition reads is costed at the type its declaration
+//! states: a variable at its `sce:type`, and a field of `_event.data` at the
+//! type the schema of the transition's event gives it, so a comparison of two
+//! of them has a value at the build.
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::cost_term::{unbounded_under_budget, Budget, DEFAULT_MACROSTEP_BUDGET};
+use sce_build::forge::cost_term::{
+    contract, unbounded_under_budget, Budget, DEFAULT_MACROSTEP_BUDGET,
+};
 use sce_build::forge::diagnostic::{DiagnosticCode, Stage, ToDiagnostics};
 use sce_build::forge::error::ValidationError;
+use sce_build::forge::intrinsic_registry::Operation;
 use sce_build::forge::term::{Atom, Term};
 use sce_build::generator::Language;
 use sce_build::internal_queue_bound::MacrostepLength;
@@ -416,4 +424,91 @@ fn only_a_declared_budget_over_a_cost_with_no_value_is_refused() {
             );
         }
     }
+}
+
+/// The schema of the event `pair.sent`: two numbers, and two texts of 16 and 8
+/// bytes.
+const PAIR: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="pair" sce:event-name="pair.sent">
+  <datamodel>
+    <data id="left" sce:type="uint32" sce:direction="in"/>
+    <data id="right" sce:type="uint32" sce:direction="in"/>
+    <data id="who" sce:type="string[16]" sce:direction="in"/>
+    <data id="whom" sce:type="string[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A machine that compares two fields of `pair.sent`'s payload, two numbers
+/// and then two texts, and two of its own variables.
+const PAIRED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="paired">
+  <sce:import kind="event-schema" src="pair.scxml" as="Pair"/>
+  <datamodel>
+    <data id="seen" sce:type="uint32" expr="0"/>
+    <data id="wanted" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="a">
+    <transition event="pair.sent" cond="_event.data.left === _event.data.right" type="internal"/>
+    <transition event="pair.sent" cond="_event.data.who === _event.data.whom" type="internal"/>
+    <transition event="tick" cond="seen === wanted" type="internal">
+      <assign location="seen" expr="seen + 1"/>
+    </transition>
+  </state>
+</scxml>
+"#;
+
+/// The value at the build of the term of the transition of `paired` at
+/// `index` among its state's: `None` where the term reads a length no bound
+/// states.
+fn paired_transition(index: usize) -> Option<u128> {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    std::fs::write(dir.path().join("pair.scxml"), PAIR).expect("write the schema");
+    let path = dir.path().join("paired.scxml");
+    std::fs::write(&path, PAIRED).expect("write the machine");
+    let model = sce_build::parser::SCXMLParser::new()
+        .parse_file(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("paired is read: {e:?}"));
+    let cost = MacrostepCost::of(&model, dir.path());
+    let transition = cost
+        .transitions
+        .iter()
+        .find(|transition| transition.state == "a" && transition.index == index)
+        .unwrap_or_else(|| {
+            panic!(
+                "transition {index} of `a` is listed: {:?}",
+                cost.transitions
+            )
+        });
+    transition.term.at_build()
+}
+
+/// A comparison of two numbers of an event's payload costs its tick: each
+/// field is read at the type the schema of the transition's event states, not
+/// as a value of any kind, which could be a text of any length. The test is
+/// its own tick, each read of `_event.data.<field>` three and the comparison
+/// one.
+#[test]
+fn a_field_of_an_events_payload_is_read_at_the_type_its_schema_states() {
+    assert_eq!(paired_transition(0), Some(1 + 3 + 3 + 1));
+}
+
+/// A comparison of two texts of an event's payload walks the shorter, at the
+/// bound the schema states for it: 8 bytes.
+#[test]
+fn a_text_of_an_events_payload_is_read_at_the_bound_its_schema_states() {
+    let compared = contract(Operation::TextComparison, &Term::constant(8))
+        .at_build()
+        .expect("a comparison of 8 bytes has a value");
+    assert_eq!(paired_transition(1), Some(1 + 3 + 3 + compared));
+}
+
+/// A variable is read at the type its `sce:type` states: a comparison of two
+/// numbers of the machine's own costs its tick, and the store of one a tick
+/// and the sum it stores.
+#[test]
+fn a_variable_is_read_at_the_type_it_declares() {
+    assert_eq!(paired_transition(2), Some(1 + 3 + 1 + 3));
 }
