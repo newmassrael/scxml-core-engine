@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0214, D7 and D15: the sender of order_deploy.yaml, searched with
+<!-- docs/adr/0214, D7 and D16: the sender of order_deploy.yaml, searched with
      at most two requests arriving. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"

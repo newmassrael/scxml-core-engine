@@ -1,4 +1,4 @@
-# docs/adr/0214, D6 and D15: a sender and the receiver it tells a first and
+# docs/adr/0214, D6 and D16: a sender and the receiver it tells a first and
 # then a second. The sender's binding for the receiver declares the order sent
 # and a durable receipt, which both machines keep a checkpoint for, so the
 # receiver is given what the sender sent in the order sent, none lost.
