@@ -4,7 +4,7 @@
 //! The formal judges of ADR 0115, as one command of the code generator
 //! (docs/adr/0146): `sce-codegen formal models`, `theorems`, `proofs`,
 //! `traces`, `properties`, `paths`, `schedules`, `obligations`, `discharges`, `allowlist`,
-//! `toolchain` and `install`, run by any
+//! `grandfather`, `judge`, `toolchain` and `install`, run by any
 //! repository on a manifest or the documents it is given, this one included.
 //!
 //! - [`toolchain`]: the tools the judges run, pinned by the judge and compiled
