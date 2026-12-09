@@ -9,6 +9,7 @@
 #endif
 
 #include "sce/standard_host.h"
+#include "sce/text.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -900,48 +901,6 @@ static bool http_acceptable(const char *method, const char *url, const char *hea
     return true;
 }
 
-/* Whether `bytes` is well-formed UTF-8: no overlong form, no surrogate, nothing
-   past U+10FFFF. */
-static bool valid_utf8(const unsigned char *bytes, size_t n) {
-    size_t i = 0;
-    while (i < n) {
-        const unsigned char b = bytes[i];
-        size_t extra;
-        uint32_t code;
-        if (b < 0x80u) {
-            ++i;
-            continue;
-        }
-        if (b >= 0xC2u && b <= 0xDFu) {
-            extra = 1u;
-            code = b & 0x1Fu;
-        } else if (b >= 0xE0u && b <= 0xEFu) {
-            extra = 2u;
-            code = b & 0x0Fu;
-        } else if (b >= 0xF0u && b <= 0xF4u) {
-            extra = 3u;
-            code = b & 0x07u;
-        } else {
-            return false;
-        }
-        if (i + extra >= n) {
-            return false;
-        }
-        for (size_t k = 1u; k <= extra; ++k) {
-            if ((bytes[i + k] & 0xC0u) != 0x80u) {
-                return false;
-            }
-            code = (code << 6) | (bytes[i + k] & 0x3Fu);
-        }
-        if ((extra == 2u && code < 0x800u) || (extra == 3u && code < 0x10000u) || code > 0x10FFFFu ||
-            (code >= 0xD800u && code <= 0xDFFFu)) {
-            return false;
-        }
-        i += extra + 1u;
-    }
-    return true;
-}
-
 static void http_fetch(sce_hf_host_t *host, const char *id, const char *method, const char *url, const char *headers,
                        const char *body, sce_hf_outcome_t *out) {
     sce_hf_header_t *lines = NULL;
@@ -987,7 +946,7 @@ static void http_fetch(sce_hf_host_t *host, const char *id, const char *method, 
     const size_t body_len = strcmp(method, "HEAD") == 0 ? 0u : response.body_len;
     if (joined.len > HEADERS_BOUND || body_len > BODY_BOUND) {
         failure("sce-host-http-fetch", "response_too_large", out);
-    } else if (!valid_utf8(response.body, body_len)) {
+    } else if (!sce_text_is_utf8((const char *)response.body, body_len)) {
         failure("sce-host-http-fetch", "invalid_body", out);
     } else {
         record_t r;
