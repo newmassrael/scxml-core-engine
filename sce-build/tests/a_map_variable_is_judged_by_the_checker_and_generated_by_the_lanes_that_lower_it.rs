@@ -4231,14 +4231,17 @@ fn a_c11_machine_that_holds_no_map_takes_a_seed_for_the_algorithm_it_calls() {
 /// docs/adr/0108, D4 "Storage" and D8 on C11: an algorithm a statechart calls
 /// by its own name that takes its caller's seed holds maps of its own, in
 /// storage the machine holds for the call: a member of its `scratch` of the
-/// struct of the algorithm's maps, handed after the seed the machine keeps for
-/// its algorithms (`ScratchSite::Maps`).
+/// struct of the algorithm's maps, in a union of their own (`call_maps`) apart
+/// from the destination of a call that returns a list, which the same call
+/// writes, handed after the seed the machine keeps for its algorithms
+/// (`ScratchSite::Maps`).
 #[test]
 fn a_c11_machine_holds_the_maps_of_an_algorithm_it_calls_by_its_own_name() {
     let code = seed_by_name_c11();
     for held in [
         "distinct_pair_maps_t maps_distinct_pair;",
-        "sm->map_seed, &sm->scratch.call.maps_distinct_pair",
+        "sm->map_seed, &sm->scratch.call_maps.maps_distinct_pair",
+        "        distinct_pair_maps_t maps_distinct_pair;\n    } call_maps;",
     ] {
         assert!(code.contains(held), "no `{held}` in the machine:\n{code}");
     }
