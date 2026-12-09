@@ -27,7 +27,7 @@
 #   2. The build: `cmake --install` installs built artifacts, so every
 #      installable target is built first.
 #   3. `tests/install_tree_consumer/run.sh` against that tree: install to a
-#      scratch prefix, then six probe projects that find the package there.
+#      scratch prefix, then seven probe projects that find the package there.
 #      Three include each tier's headers; the fourth generates a statechart
 #      with the INSTALLED SCECodegen.cmake and sce-codegen, links SCE::sce_base
 #      alone, compiles at C++17 with warnings as errors, and runs; the fifth
@@ -37,9 +37,9 @@
 #      `tests/seam_consumer` through `sce_add_forge` with their limits
 #      moved, one of them of a byte string that includes the C forge runtime,
 #      compiles the seams' bodies and worlds against them with warnings as
-#      errors, and runs them. Last, a target that links the C++ tier and the C
-#      forge runtime, whose `sce/forge/*.h` share their names, must be
-#      refused when its build is generated.
+#      errors, and runs them; the seventh is a C++ target that links the C++
+#      tier and the C forge runtime and includes headers of both, the C
+#      runtime's `sce/c/forge/*.h` beside the C++ runtime's `sce/forge/*.h`.
 #   4. `tests/subproject_consumer/run.sh`: a project that adds the checkout
 #      with add_subdirectory (README.md, "Method 2"), configured with the
 #      options of a project that reported it could not: SCE's CMake named its
