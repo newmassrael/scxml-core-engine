@@ -16,8 +16,9 @@
 //! * The Interpreter's lowering holds the list as the array of its elements'
 //!   declared names.
 //! * A statechart holds no such list and takes none from a call.
-//! * Another algorithm is lent one, on Rust alone, by a list parameter whose
-//!   element is a value of the same enum.
+//! * Another algorithm is lent one, on Rust alone, the one backend that holds
+//!   such a list, by a list parameter whose element is a value of the same
+//!   enum.
 
 mod common;
 
@@ -526,9 +527,9 @@ fn status_caller(callee_name: &str, callee: &str) -> (tempfile::TempDir, PathBuf
 
 /// A list of enum values is lent to another algorithm's list parameter as a
 /// list of numbers is (SCE_FORGE.md §4.12, "Where a list crosses"), on the
-/// backends that lend a list across: on Rust the caller lends its parameter, the
-/// slice it is, to the callee's, and every other backend refuses the caller,
-/// naming `list<enum:Status>`. Pinned by the list arm of
+/// backends that hold one (`ALGORITHM_ENUM_LIST_BACKENDS`): on Rust the caller
+/// lends its parameter, the slice it is, to the callee's, and every other
+/// backend refuses the caller, naming `list<enum:Status>`. Pinned by the list arm of
 /// `algorithm_record_slots` (`sce-build/src/lib.rs`) and `handed_list`
 /// (`sce-build/src/forge/expr.rs`): with the slot mapped to no list, Rust
 /// refuses the call as one a host alone makes.
