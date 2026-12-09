@@ -96,17 +96,23 @@ case "$status" in
 esac
 
 # The fixture of event runs, whole, by the first part alone: five runs and
-# their altered runs, which TLC judges in seconds.
-EVENTS_MANIFEST=sce-build/tests/fixtures/formal_events/formal/trace/traces.json
+# their altered runs, which TLC judges in seconds. Then, by the same part, the
+# event runs of this repository's own code (docs/formal/runs/traces.json): the
+# run of the server's subscriptions against docs/formal/Subscriptions.tla
+# (docs/adr/0152, D10), which the Rust lane's
+# `the_run_of_the_subscriptions_is_the_one_the_model_judges` holds to the code.
 if [[ "$FIRST_PART" == 1 ]]; then
-    status=0
-    target/debug/sce-codegen formal traces --workers "$(sce_build_jobs)" \
-        --memory 14000 --manifest "$EVENTS_MANIFEST" || status=$?
-    case "$status" in
-        0) ;;
-        15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
-        *) sce_gate_fail "an event run is not as $EVENTS_MANIFEST declares it" ;;
-    esac
+    for EVENTS_MANIFEST in sce-build/tests/fixtures/formal_events/formal/trace/traces.json \
+        docs/formal/runs/traces.json; do
+        status=0
+        target/debug/sce-codegen formal traces --workers "$(sce_build_jobs)" \
+            --memory 14000 --manifest "$EVENTS_MANIFEST" || status=$?
+        case "$status" in
+            0) ;;
+            15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
+            *) sce_gate_fail "an event run is not as $EVENTS_MANIFEST declares it" ;;
+        esac
+    done
 fi
 
 # The test of the judge of event runs the Rust lanes cannot run, since it needs

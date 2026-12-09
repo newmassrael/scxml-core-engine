@@ -256,6 +256,13 @@
         # (docs/adr/0169, D6), which
         # `an_executors_file_validates_against_the_wire_schema` compiles in.
         "docs/formal/executors.json",
+        # The event runs of this repository's code and their manifest: the
+        # run of the server's subscriptions, which
+        # `the_run_of_the_subscriptions_is_the_one_the_model_judges` holds
+        # to the code, and which
+        # `this_repositorys_event_runs_are_instances_of_their_schemas` holds
+        # to the schemas the judge reads them by.
+        "docs/formal/runs/**",
         # The generated diff's renderer and the locator it resolves the
         # generator through, which
         # `a_change_shows_what_it_does_to_the_generated_code` copies into

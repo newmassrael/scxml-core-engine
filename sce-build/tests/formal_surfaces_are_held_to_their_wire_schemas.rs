@@ -977,11 +977,32 @@ fn the_traces_schema_holds_an_event_run_as_the_judge_does() {
 /// refuses a run the judge is given, or the fixture holds a run that is none.
 #[test]
 fn the_event_runs_of_the_fixture_validate_a_line_at_a_time() {
+    runs_validate_a_line_at_a_time(EVENTS_MANIFEST);
+}
+
+/// This repository's own event runs (docs/formal/runs/traces.json, docs/adr/0211, D9): the run
+/// of the server's subscriptions its Rust test writes. The manifest is an instance of the traces
+/// schema the judge reads it by, and each run validates a line at a time. Turns red if the
+/// manifest declares what the judge refuses to read, or the recorder writes a line that is no
+/// event of the schema.
+#[test]
+fn this_repositorys_event_runs_are_instances_of_their_schemas() {
+    const MANIFEST: &str = "docs/formal/runs/traces.json";
+    let whole = instance(MANIFEST);
+    let found = errors(&compile(TRACES_SCHEMA), &whole);
+    assert!(found.is_empty(), "{MANIFEST}: {}", found.join("\n"));
+    sce_build::formal::traces::parse(&whole.to_string()).expect("the judge reads it");
+    runs_validate_a_line_at_a_time(MANIFEST);
+}
+
+/// Each event run `manifest` declares is read by the reader and validates against the event
+/// run's schema, a line at a time.
+fn runs_validate_a_line_at_a_time(manifest: &str) {
     let schema = compile(EVENT_RUN_SCHEMA);
-    let manifest = instance(EVENTS_MANIFEST);
-    let dir = repo_root().join(EVENTS_MANIFEST);
+    let declared = instance(manifest);
+    let dir = repo_root().join(manifest);
     let dir = dir.parent().expect("the manifest's directory");
-    let runs = manifest["events"].as_array().expect("the event runs");
+    let runs = declared["events"].as_array().expect("the event runs");
     assert!(!runs.is_empty());
     for run in runs {
         let name = run["trace"].as_str().expect("a run's file");
