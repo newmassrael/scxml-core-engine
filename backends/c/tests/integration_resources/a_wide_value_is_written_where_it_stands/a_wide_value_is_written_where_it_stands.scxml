@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15): a text of 262141
+  bytes and an optional value of one, each started at its literal, and a step
+  that assigns the optional value its absence. Each value is written where its
+  variable stands, its bytes zeroed and the literal copied in (docs/adr/0175,
+  D11), so the start and the step run on a thread whose stack is half the text.
+
+  A document of the C11 channel alone, beside its driver
+  `integration/test_a_wide_value_is_written_where_it_stands.c`: it measures where a C11 machine
+  writes a value of a struct type whole, which no other lane builds beside its
+  place.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static"
+       name="a_wide_value_is_written_where_it_stands">
+  <datamodel>
+    <data id="title" sce:type="string[262141]" expr="'wide'" sce:direction="out"/>
+    <data id="maybe" sce:type="optional&lt;string[262141]&gt;" expr="'held'"/>
+    <data id="was_held" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="cleared" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="clear" type="internal">
+      <assign location="was_held" expr="maybe !== null"/>
+      <assign location="maybe" expr="null"/>
+      <assign location="cleared" expr="maybe === null"/>
+    </transition>
+  </state>
+</scxml>
