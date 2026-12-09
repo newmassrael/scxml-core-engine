@@ -7464,6 +7464,10 @@ document states, and the build holds its value at the build's limits to a budget
   `obligation/budget-over-unbounded-cost` at `validation`, why the cost has none in the message and the budget as
   written in `actual`: such a budget would read as a bound and bind nothing. Bound the cost, or remove the
   `<sce:budget>`; a machine that declares none is not refused for it.
+- `sce:std/shared/record_list` counts a refusal with `saturatingAdd` in its handler of `error.execution`: at
+  4294967295 refusals the count stays there, where the handler raised `error.execution` again for each refusal past
+  it and the macrostep did not end. A generated tree's `source-hash` moves, and every count below the largest is
+  unchanged.
 - A deployment may declare `reaction_budget_ticks:`, the most ticks one macrostep of any machine it places may
   cost; a machine past it is refused with the same code at `generate`, so the code's `stage` is `validation` or
   `generate`.
