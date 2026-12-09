@@ -1762,8 +1762,15 @@ rule the lanes already read, so the model cannot hold a value no lane holds.
    agree, as every lane's judge holds a record by the document its `RecordId` is interned by. The data of an event
    carries its schema's identity. A record the model makes of its own (a lift's, a union case's within its predicate)
    is named by what it is. So a `list<record:Tag>` sent as a field the event's schema types `list<record:Grant>`,
-   both aliases of one document, fits it, as it does on every lane. An enum and a union are still one kind by their
-   alias in the model, which no report has met; that is lifted by a step of its own.
+   both aliases of one document, fits it, as it does on every lane. An enum and a union are one kind by their documents
+   too, by the one rule every lane's judge and the model hold all three to (`value_type::same_declaration`): the
+   model's kind of an enum (`Held::Enum`) carries the identity of its document, and its kind of a union
+   (`Held::Union`) the identity of the union's document and of its tag enum's, each read as a record's is
+   (`static_terms::enum_identity`, `union_identity`); a lane's judge reads an enum's document
+   (`ScopedEnum::identity`, `ScopedEnum::is`) where it read its values alone before, as an enum is identified in
+   `docs/SCE_ACCEPTED_SUBSET.md`. So an `enum:Kind` and a `list<union:Outcome>` sent as the fields the event's schema
+   types `enum:Mark` and `list<union:Result>`, aliases of the same two documents, fit them, and an enum or a union of
+   the same values another document declares is another kind.
 4. **A record `<data>` with no value starts where every lane starts it.** `FieldStart::of` (`forge::model`) is the
    one rule of a field's start, which `SchemaField::start` reads, so the judge that refuses a field with no start
    (`static_datamodel::composed_record`), each lane's lowering that spells each start and the model read one rule. A
@@ -1776,7 +1783,13 @@ rule the lanes already read, so the model cannot hold a value no lane holds.
    `a_record_locals_text_field_is_written_from_a_text_field_and_a_literal`; `formal::document_model`'s
    `a_record_is_one_kind_by_its_document_whatever_alias_names_it`; `formal::properties`'s
    `a_machine_that_holds_constants_text_fields_and_one_schema_twice_has_its_model`, over the fixture
-   `held_values.scxml` and the documents it imports, which the formal-models gate also judges under TLC.
+   `held_values.scxml` and the documents it imports, which the formal-models gate also judges under TLC. For an enum
+   and a union: `formal::document_model`'s
+   `an_enum_and_a_union_are_one_kind_by_their_document_whatever_alias_names_them`, `forge::value_type`'s
+   `an_enum_is_its_document_whatever_alias_names_it`, `forge::static_datamodel`'s
+   `a_returned_list_fits_by_the_document_its_element_names`, and `formal::properties`'s
+   `an_enum_and_a_union_sent_under_other_aliases_of_their_documents_have_their_model`, over the fixture
+   `aliased_kinds.scxml`, which the gate also judges under TLC.
 
 ## Sources
 
