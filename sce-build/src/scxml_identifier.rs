@@ -288,6 +288,16 @@ pub const SCE_IDENTIFIER_ATTRIBUTES: &[(&str, &str, Grammar)] = &[
     // An algorithm's parameter: a name in the same function as its variables,
     // spelled by the same rule, and held to the same grammar and reserved words.
     ("param", "name", Grammar::CodeIdentifier),
+    // What an algorithm's loop binds: the item, and over a map the key, are
+    // locals of the same function, declared and read by the rule its variables
+    // are (`forge_local_id`), so held to the same grammar and reserved words
+    // where the document is read, and not by each backend where it generates
+    // (docs/adr/0213, step 5d). Measured 2026-12-09 over every tracked file:
+    // 249 such attributes and 81 names, each a code identifier, and none a word
+    // a language of the rule reserves outside a test that writes one to be
+    // refused.
+    ("foreach", "item", Grammar::CodeIdentifier),
+    ("foreach", "key", Grammar::CodeIdentifier),
     // ── References to one name of this document or its imports. ──
     ("flag-bind", "input", Grammar::CodeIdentifier),
     ("entry-flag-bind", "input", Grammar::CodeIdentifier),
@@ -978,9 +988,9 @@ pub const STATIC_DATA: crate::reader_names::Spellings = [
 /// [`crate::generator::Language::ALL`] order (Rust, C++, Kotlin, Go,
 /// Python, C11, Swift), and last the ECMAScript document the Interpreter
 /// runs, which writes an identifier from a variable of a static statechart
-/// ([`STATIC_DATA`]) and from a parameter, a local and a constant of an
-/// algorithm (`forge::static_js_algorithm`, each as written) and from
-/// nothing else a document names. Swift has no emitter yet, so its column states the
+/// ([`STATIC_DATA`]) and from a parameter, a local, a constant and what a
+/// loop binds of an algorithm (`forge::static_js_algorithm`, each as written)
+/// and from nothing else a document names. Swift has no emitter yet, so its column states the
 /// spelling its templates will give each declaration (the API Design
 /// Guidelines: lowerCamelCase for values and cases), which is what a name is
 /// refused against now so that a document accepted today is not refused the
@@ -1081,6 +1091,7 @@ fn spellings_of(
     // An algorithm is the one forge kind the Interpreter runs: a statechart
     // that imports it calls the function `forge::static_js_algorithm` lowers
     // it to, whose parameters and locals are the document's names as written.
+    // The item and the key a `<sce:foreach>` binds are locals of it too.
     const ALGORITHM_VAR: Spellings = [
         &[Snake],
         &[Verbatim],
@@ -1216,6 +1227,8 @@ fn spellings_of(
             // one rule in every backend (`LangCtx::place_param`, `forge_local_id`).
             ("var" | "param", "name") if in_an_algorithm(node) => &ALGORITHM_VAR,
             ("var" | "param", "name") => &VAR,
+            // Only an algorithm's body holds a loop (`parse_algorithm_stmt`).
+            ("foreach", "item" | "key") if in_an_algorithm(node) => &ALGORITHM_VAR,
             ("const", "name") if in_an_algorithm(node) => &ALGORITHM_CONST,
             ("const", "name") => &CONST,
             ("helper", "name") => &HELPER,
@@ -1624,8 +1637,9 @@ mod tests {
 
     /// The Interpreter is the eighth lane `validation/reserved-code-identifier`
     /// asks (docs/adr/0213, D11): the ECMAScript document it runs holds a
-    /// variable of a static statechart, and a parameter, a local and a constant
-    /// of an algorithm, under the name written. No other kind of name reaches
+    /// variable of a static statechart, and a parameter, a local, a constant and
+    /// what a loop binds of an algorithm (the last in the test below), under
+    /// the name written. No other kind of name reaches
     /// that document as an identifier, and a script data model's id is its
     /// engine's matter. Turns red where a table's eighth column is not read, and
     /// where an algorithm's names are asked as every forge kind's are.
@@ -1698,6 +1712,64 @@ mod tests {
             assert_eq!(line, Some(2));
             // The Interpreter runs no other forge kind.
             assert_eq!(refusal(&forge("procedure", declared)), None, "{declared}");
+        }
+    }
+
+    /// What an algorithm's `<sce:foreach>` binds, its item and over a map its
+    /// key, is a local of the function its variables are, so it is held where
+    /// the document is read to the code identifier and to the words each
+    /// language of the rule reserves, as a variable of the algorithm is
+    /// (docs/adr/0213, step 5d): `debugger` for the Interpreter, `match` as
+    /// Rust spells it. Turns red where the two `foreach` rows of
+    /// `SCE_IDENTIFIER_ATTRIBUTES` are dropped (nothing is refused), or where
+    /// `spellings_of` gives them no columns (only `a-b` is).
+    #[test]
+    fn what_a_loop_of_an_algorithm_binds_is_held_as_its_variables_are() {
+        let refusal = |head: &str| -> Option<(String, Option<u32>)> {
+            let document = format!(
+                "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" xmlns:sce=\"http://sce.dev/ext\" \
+                 sce:kind=\"algorithm\" name=\"t\" version=\"1.0\">\n<sce:body>\n{head}\n\
+                 <sce:return expr=\"0\"/>\n</sce:foreach>\n</sce:body>\n</scxml>"
+            );
+            let parsed = roxmltree::Document::parse(&document).expect("a well-formed document");
+            let root = parsed.root_element();
+            reject_malformed(&root, "t", Dialect::of(&root))
+                .err()
+                .map(|refused| (refused.error.to_string(), refused.location.line))
+        };
+        for (head, said) in [
+            (
+                r#"<sce:foreach item="debugger" in="xs">"#,
+                "<sce:foreach item=\"debugger\">: 'debugger' is a reserved word in ecmascript, \
+                 so the document the Interpreter runs cannot declare it",
+            ),
+            (
+                r#"<sce:foreach item="v" in="m" key="function">"#,
+                "<sce:foreach key=\"function\">: 'function' is a reserved word in ecmascript",
+            ),
+            (
+                r#"<sce:foreach item="match" in="xs">"#,
+                "<sce:foreach item=\"match\">: 'match' is a reserved word in rust",
+            ),
+            (
+                r#"<sce:foreach item="v" in="m" key="a-b">"#,
+                "<sce:foreach key=\"a-b\">: ",
+            ),
+        ] {
+            let (message, line) = refusal(head).unwrap_or_else(|| panic!("{head} is taken"));
+            assert!(message.starts_with(said), "{head}: {message}");
+            assert_eq!(line, Some(3), "{head}: {message}");
+        }
+        let (message, _) =
+            refusal(r#"<sce:foreach item="a-b" in="xs">"#).expect("a name with a hyphen");
+        assert!(message.contains("is not a valid"), "{message}");
+        for head in [
+            r#"<sce:foreach item="x" in="xs">"#,
+            r#"<sce:foreach item="Math" in="xs">"#,
+            r#"<sce:foreach item="v" in="m" key="at">"#,
+            r#"<sce:foreach item="total" in="m" key="k">"#,
+        ] {
+            assert_eq!(refusal(head), None, "{head}");
         }
     }
 

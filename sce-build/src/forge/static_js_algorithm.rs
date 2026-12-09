@@ -248,10 +248,11 @@ fn consts(m: &AlgorithmModel) -> Result<String, GenerateError> {
 }
 
 /// A name of the function an algorithm becomes is no word ECMAScript
-/// reserves. A parameter, a local and a constant are asked where the document
-/// is read (`validation/reserved-code-identifier`, the Interpreter's column of
-/// `scxml_identifier::spellings_of`); what a loop binds is asked by no rule
-/// of the document, so this is the answer for it, and the guard for the rest.
+/// reserves. A parameter, a local, a constant and what a loop binds are asked
+/// where the document is read (`validation/reserved-code-identifier`, the
+/// Interpreter's column of `scxml_identifier::spellings_of`, docs/adr/0213
+/// step 5d), so a document that reaches the lowering holds none; this is the
+/// guard that keeps a model built some other way from being written as one.
 ///
 /// No other name is kept: the function reads the library, and through it each
 /// object of the language it needs, under a name no parameter or local can
@@ -2187,10 +2188,10 @@ mod tests {
             "{bytes}"
         );
 
-        // A word ECMAScript reserves, as the item of a loop: a parameter, a
-        // local and a constant of that name are refused where the document is
-        // read, for every backend, and what a loop binds is refused here.
-        let keyword = lowered(
+        // A word ECMAScript reserves, as the item of a loop: it is refused where
+        // the document is read, as a parameter, a local and a constant of that
+        // name are, for every backend, and never reaches the lowering.
+        let text = document(
             true,
             r#"<sce:param name="xs" type="list&lt;int32&gt;"/>"#,
             r#"<sce:var name="total" type="uint8" init="0"/>
@@ -2198,10 +2199,14 @@ mod tests {
       <sce:assign target="total" expr="total + 1"/>
     </sce:foreach>
     <sce:return expr="total"/>"#,
-        )
-        .expect_err("a keyword cannot be the item of a loop");
+        );
+        let keyword =
+            crate::forge::parser::parse_forge(&text, crate::DocumentLabel::symmetric("probe"))
+                .expect_err("a keyword cannot be the item of a loop")
+                .error
+                .to_string();
         assert!(
-            keyword.contains("the name `debugger` is one ECMAScript keeps"),
+            keyword.contains("'debugger' is a reserved word in ecmascript"),
             "{keyword}"
         );
         for kept in ["debugger", "function", "undefined"] {
