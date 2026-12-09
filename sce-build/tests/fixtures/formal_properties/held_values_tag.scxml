@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a tag, a short name and a rank. held_values.scxml
+     holds three of these and a list of them, and held_values_granted.scxml
+     imports this document under another alias, so a record of it is one
+     kind under both names. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="held_values_tag"
+       sce:event-name="held_values.tag">
+  <datamodel>
+    <data id="name" sce:type="string[8]" sce:direction="in"/>
+    <data id="rank" sce:type="uint8" sce:direction="in"/>
+  </datamodel>
+</scxml>

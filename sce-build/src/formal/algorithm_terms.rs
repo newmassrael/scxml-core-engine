@@ -19,8 +19,11 @@
 //! `<sce:foreach>` over a byte string a fold of as many passes as the bound
 //! of the string, and one over a list a parameter takes a fold over the list
 //! itself (Apalache's `ApaFoldSeqLeft`), as long as its argument is. A record
-//! local is the record its `<sce:set>` children build or a call answers. No
-//! operator is recursive, and no fold is of a set.
+//! local is the record its `<sce:set>` children build or a call answers, and a
+//! text field of one is written as every lane's route judges the write. A
+//! constant (`<sce:const>`) is a definition of the value the build folds it
+//! to, the one evaluator every lane's constant is folded by. No operator is
+//! recursive, and no fold is of a set.
 //!
 //! What has no translation is refused by name, never approximated: the
 //! refusal is the reason a call of the algorithm gives where it is written
@@ -29,11 +32,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use crate::forge::const_fold::{self, ConstSite, ConstValue};
 use crate::forge::expr::{self, Expected, TypedExpr};
-use crate::forge::generator::{import_type_scope, AlgorithmTypes};
+use crate::forge::generator::{
+    import_type_scope, judge_text_write, AlgorithmTypes, RecordField, RecordImport, TextRefusal,
+    TextSource, TEXT_WRITE_SOURCES,
+};
 use crate::forge::model::{
-    AlgorithmBinding, AlgorithmModel, AlgorithmStmt, AlgorithmValueType, EnumModel, ForgeDocument,
-    ForgeImport, ForgeKind, RecordFieldInit,
+    AlgorithmBinding, AlgorithmConstType, AlgorithmModel, AlgorithmStmt, AlgorithmValueType,
+    EnumModel, ForgeDocument, ForgeImport, ForgeKind, RecordFieldInit, SceType,
 };
 use crate::forge::narrowing::{self, Chain, Facts};
 use crate::forge::static_js::{read_algorithm, ReadAlgorithm};
@@ -43,7 +50,9 @@ use crate::forge::value_type::{TypeOf, TypeScope};
 use crate::model::SCXMLModel;
 
 use super::document_model::{fitted_value, is_tla_identifier, record_type, Held, Width};
-use super::static_terms::{self, At, Computation, Printed, Printer, Reading, Unheld, Untranslated};
+use super::static_terms::{
+    self, At, Computation, Local, Locals, Printed, Printer, Reading, Unheld, Untranslated,
+};
 
 /// What a call of an imported algorithm is written as: the operator its body
 /// becomes, and the kind of the value it returns.
@@ -186,9 +195,7 @@ impl Translator<'_> {
     ) -> Result<Callee, String> {
         let resolved = Imports::resolve(&m.name, imports, dir).map_err(|e| e.to_string())?;
         static_js_algorithm::judge(m, &resolved).map_err(|e| e.to_string())?;
-        if let Some(constant) = m.consts.first() {
-            return Err(unwritten(format!("the constant `{}`", constant.name)));
-        }
+        let constants = self.constants(m)?;
         // The algorithms it calls, each written before it.
         let mut callees = Callees::new();
         for import in imports
@@ -206,6 +213,14 @@ impl Translator<'_> {
         let types = AlgorithmTypes::collect(m, contexts).map_err(|e| e.to_string())?;
         let ctx = types.type_ctx(m, contexts);
         let scope = import_type_scope(contexts);
+        // The schema of each record parameter, local and loop item of the
+        // body, by its name, as every lane's route reads a write to a text
+        // field of one ([`Body::text_written`]).
+        let text_records: BTreeMap<String, &RecordImport> = types
+            .records
+            .iter()
+            .map(|&(name, _, record)| (name.to_string(), record))
+            .collect();
 
         let Some(return_type) = &m.signature.return_type else {
             return Err(unwritten("a return of no value".to_string()));
@@ -293,11 +308,12 @@ impl Translator<'_> {
                 states: &states,
                 enums: &enums,
                 algorithms: &callees,
-                locals: &static_terms::NO_LOCALS,
+                locals: &constants.read,
                 state: static_terms::NO_STATE_CALLS,
             },
             locals: &locals,
             records: &records,
+            text_records: &text_records,
             returns: &returns,
             answer_type: &answer_type,
             prefix: self.prefix,
@@ -316,6 +332,8 @@ impl Translator<'_> {
         };
         let taken: Vec<String> = params.iter().map(|(_, held)| held.snowcat()).collect();
         let gives = format!("Ok({}) | Fail(Str) | Beyond(UNIT)", returns.snowcat());
+        self.written.text.push_str(&constants.text);
+        self.written.past_tlc.extend(constants.past_tlc);
         self.written.text.push_str(&format!(
             "\\* The algorithm `{}` (docs/adr/0156, D17): what each lane's function\n\
              \\* answers of the same arguments, its value or its failure.\n\
@@ -337,6 +355,133 @@ impl Translator<'_> {
     fn fresh(&mut self, what: &str) -> String {
         Printer::new(self.prefix, &mut *self.fresh).fresh(what)
     }
+
+    /// The constants of `m` (`<sce:const>`), each the value the build folds
+    /// it to ([`const_fold`]), the one evaluator every backend's constant and
+    /// the Interpreter's are folded by, so the value is the one every lane
+    /// holds: a scalar its value, and a table the sequence of its elements,
+    /// read by index as a list is (`ElementAt`, `out-of-range` outside it).
+    /// Each is written as a definition of its own and read in the body as that
+    /// definition ([`Local`]); none is a value of the body's state, since no
+    /// statement writes one. A constant of a binary floating number has no
+    /// form here, as a value of its type has none, and a fold that fails
+    /// refuses the algorithm by the words it refuses the build by.
+    fn constants(&mut self, m: &AlgorithmModel) -> Result<Constants, String> {
+        let mut budget = const_fold::Budget::default();
+        let mut constants = Constants::default();
+        for constant in &m.consts {
+            let name = constant.name.as_str();
+            let site = ConstSite {
+                algorithm: &m.name,
+                const_name: name,
+            };
+            let (held, values) = match (&constant.sce_type, &constant.fold, &constant.init) {
+                (AlgorithmConstType::Array { elem, len }, Some(fold), None) => {
+                    let elem = constant_kind(name, elem)?;
+                    let values = const_fold::evaluate_fold(fold, &mut budget, site)
+                        .map_err(|e| e.to_string())?;
+                    if u32::try_from(values.len()).ok() != Some(*len) {
+                        return Err(format!(
+                            "the constant `{name}`, whose fold gives {} elements where it \
+                             declares {len}",
+                            values.len()
+                        ));
+                    }
+                    let held = Held::List {
+                        elem: Box::new(elem),
+                        bound: *len,
+                    };
+                    (held, values)
+                }
+                (AlgorithmConstType::Scalar(ty), None, Some(init)) => {
+                    let held = constant_kind(name, ty)?;
+                    let value = const_fold::evaluate_scalar_init(init, ty, site)
+                        .map_err(|e| e.to_string())?;
+                    (held, vec![value])
+                }
+                _ => {
+                    return Err(format!(
+                        "the constant `{name}`, which is neither a fold nor a scalar"
+                    ))
+                }
+            };
+            let mut terms = Vec::with_capacity(values.len());
+            for value in values {
+                let (term, integer) = folded_term(value).ok_or_else(|| real_constant(name))?;
+                if let Some(n) = integer.filter(|n| i32::try_from(*n).is_err()) {
+                    constants.past_tlc.push(n);
+                }
+                terms.push(term);
+            }
+            let value = match held {
+                Held::List { .. } => format!("<<{}>>", terms.join(", ")),
+                _ => terms.join(""),
+            };
+            let term = self.fresh("Const");
+            constants.text.push_str(&format!(
+                "\\* The constant `{name}` of the algorithm `{}`: the value the build folds\n\
+                 \\* it to, which every lane holds.\n\
+                 \\* @type: {};\n\
+                 {term} == {value}\n\n",
+                m.name,
+                held.snowcat(),
+            ));
+            constants
+                .read
+                .insert(name.to_string(), Local { term, held });
+        }
+        Ok(constants)
+    }
+}
+
+/// The constants of an algorithm, written ([`Translator::constants`]): each
+/// by its name as the body reads it, the definitions that hold them, and each
+/// integer among their values TLC cannot hold
+/// ([`Computation::literals_past_tlc`]).
+#[derive(Default)]
+struct Constants {
+    read: Locals,
+    text: String,
+    past_tlc: Vec<i128>,
+}
+
+/// What a constant `name` of the scalar type `ty`, or an element of a table
+/// of it, holds: an integer of its width or a boolean, the values the build
+/// folds a constant to.
+fn constant_kind(name: &str, ty: &SceType) -> Result<Held, String> {
+    if let Some(width) = Width::of_scalar(ty) {
+        return Ok(Held::Integer(width));
+    }
+    match ty {
+        SceType::Bool => Ok(Held::Boolean),
+        SceType::Float32 | SceType::Float64 => Err(real_constant(name)),
+        _ => Err(format!(
+            "the constant `{name}`, of a type no constant the build folds holds"
+        )),
+    }
+}
+
+/// Why a constant of a binary floating number has no form here.
+fn real_constant(name: &str) -> String {
+    format!("the constant `{name}`, a binary floating number, which the model holds no form of")
+}
+
+/// A value the build folded a constant to, as TLA+ writes it, with the
+/// integer it is where it is one; none for a binary floating number.
+fn folded_term(value: ConstValue) -> Option<(String, Option<i128>)> {
+    let integer = match value {
+        ConstValue::U8(v) => i128::from(v),
+        ConstValue::U16(v) => i128::from(v),
+        ConstValue::U32(v) => i128::from(v),
+        ConstValue::U64(v) => i128::from(v),
+        ConstValue::I8(v) => i128::from(v),
+        ConstValue::I16(v) => i128::from(v),
+        ConstValue::I32(v) => i128::from(v),
+        ConstValue::I64(v) => i128::from(v),
+        ConstValue::Bool(v) => return Some((if v { "TRUE" } else { "FALSE" }.to_string(), None)),
+        ConstValue::F32(_) | ConstValue::F64(_) => return None,
+    };
+    Some((integer.to_string(), Some(integer)))
 }
 
 /// Why a construct of a body has no translation.
@@ -519,6 +664,10 @@ struct Body<'b, 'c> {
     /// The record locals among them, a field of which an assignment may
     /// write.
     records: &'b BTreeSet<String>,
+    /// The schema of each record parameter, local and loop item, by its
+    /// name: what a write to a text field of one is judged by
+    /// ([`Self::text_written`]).
+    text_records: &'b BTreeMap<String, &'b RecordImport>,
     /// The kind the algorithm returns.
     returns: &'b Held,
     /// The type of the answer of a statement, as Snowcat writes it.
@@ -537,7 +686,7 @@ struct Fold {
     turn: String,
 }
 
-impl Body<'_, '_> {
+impl<'b> Body<'b, '_> {
     /// The statements `stmts` run from the state `state` names, entered where
     /// `entry` is proven (docs/adr/0055): the answer of the last, or of the
     /// first that fails, or the state of the first that returned.
@@ -764,7 +913,11 @@ impl Body<'_, '_> {
                     "the record local `{name}` gives its field `{field}` no value"
                 ));
             };
-            built.push((field.clone(), self.value(kind, &set.expr, proven)?));
+            let value = match self.text_field(name, field) {
+                Some(dest) => self.text_written(dest, kind, &set.expr, proven)?,
+                None => self.value(kind, &set.expr, proven)?,
+            };
+            built.push((field.clone(), value));
         }
         let printed = self.print(&Computation::Record(built), state);
         Ok(self
@@ -797,7 +950,10 @@ impl Body<'_, '_> {
                 "an assignment to `{record}.{field}`, which is no field of the record local"
             )));
         };
-        let value = self.value(&kind, text, proven)?;
+        let value = match self.text_field(record, field) {
+            Some(dest) => self.text_written(dest, &kind, text, proven)?,
+            None => self.value(&kind, text, proven)?,
+        };
         let printed = self.print(&value, state);
         Ok(self
             .sequence(vec![printed], |values| {
@@ -807,6 +963,68 @@ impl Body<'_, '_> {
                 ))
             })
             .as_answer())
+    }
+
+    /// The field `field` of the record `record` names, where it holds a text
+    /// (`string[N]` or `optional<string[N]>`): a write to it is judged by
+    /// the one rule every lane's route judges it by
+    /// ([`Self::text_written`]). None for a field of any other type.
+    fn text_field(&self, record: &str, field: &str) -> Option<&'b RecordField> {
+        let records = self.text_records;
+        records
+            .get(record)
+            .copied()
+            .and_then(|schema| schema.field(field))
+            .filter(|dest| dest.holds_text())
+    }
+
+    /// What `text` writes to the text field `dest` of a record, of the kind
+    /// `held` (SCE_FORGE.md section 4.12): judged as every lane's route
+    /// judges the write ([`judge_text_write`]), which reads a record's text
+    /// field as the value written and as nothing else. A string literal is
+    /// the text it spells, the text field of a record (`r.f`) its value, the
+    /// present value of a record's `optional<string>` field (`r.f.value`,
+    /// where a test proves it present) that value, and `null` the absent
+    /// value of an optional field. Any other value is refused by the words
+    /// the lanes refuse it by, and so is a text whose bound is past the
+    /// field's.
+    fn text_written(
+        &mut self,
+        dest: &RecordField,
+        held: &Held,
+        text: &str,
+        proven: &Facts,
+    ) -> Result<Computation, String> {
+        let records = self.text_records;
+        let record_of = move |name: &str| records.get(name).copied();
+        let source = judge_text_write(text, dest, &record_of).map_err(|refusal| match refusal {
+            TextRefusal::Unreadable(refusal) => format!("`{}`: {}", text.trim(), refusal.error),
+            TextRefusal::Shape(what) => format!(
+                "{what} written to the string field `{}` ({TEXT_WRITE_SOURCES})",
+                dest.id
+            ),
+            TextRefusal::TooLong { held, what } => format!(
+                "{what} of up to {held} bytes written to the string field `{}`, which holds at \
+                 most {}",
+                dest.id,
+                dest.max_size.unwrap_or_default()
+            ),
+        })?;
+        let field_of = |record: String, field: &RecordField| {
+            Computation::Field(Box::new(Computation::Data(record)), field.id.clone())
+        };
+        let value = match source {
+            TextSource::Absent => Computation::Absent,
+            TextSource::Literal => self.computed(text, proven, None)?,
+            TextSource::Field { record, field } => field_of(record, field),
+            TextSource::PresentField { record, field } => {
+                Computation::Value(Box::new(field_of(record, field)))
+            }
+        };
+        let kind = value.held(&self.reading);
+        let ty = value.snowcat(&self.reading);
+        fitted_value(held, &value, kind.as_ref(), &ty)
+            .ok_or_else(|| format!("`{}` is no {}", text.trim(), held.word()))
     }
 
     /// The byte or the bytes `text` computes appended to the byte string buffer
@@ -1139,10 +1357,13 @@ mod tests {
     /// The algorithms the fixture `name` of the static data model imports and
     /// calls, written as `sce-codegen model` writes them.
     fn translated(name: &str) -> Translated {
-        let dir = format!(
-            "{}/tests/fixtures/static_datamodel",
-            env!("CARGO_MANIFEST_DIR")
-        );
+        translated_in("static_datamodel", name)
+    }
+
+    /// The algorithms the fixture `name` under `tests/fixtures/{set}`
+    /// imports and calls, written as `sce-codegen model` writes them.
+    fn translated_in(set: &str, name: &str) -> Translated {
+        let dir = format!("{}/tests/fixtures/{set}", env!("CARGO_MANIFEST_DIR"));
         let path = format!("{dir}/{name}");
         let mut model = SCXMLParser::new()
             .parse_file(&path)
@@ -1178,6 +1399,7 @@ mod tests {
         let algorithms = Callees::new();
         let locals = BTreeSet::new();
         let records = BTreeSet::new();
+        let text_records = BTreeMap::new();
         let returns = Held::Boolean;
         let mut fresh = 0;
         let mut body = Body {
@@ -1196,6 +1418,7 @@ mod tests {
             },
             locals: &locals,
             records: &records,
+            text_records: &text_records,
             returns: &returns,
             answer_type: "Ok(Bool) | Fail(Str) | Beyond(UNIT)",
             prefix: "Doc",
@@ -1235,6 +1458,78 @@ mod tests {
             ".vars.b.id])",
             " EXCEPT !.vars.out.amount = ",
             ".vars.out])",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+    }
+
+    /// docs/adr/0156, D17: each constant of an algorithm is a definition of
+    /// the value the build folds it to, typed as its kind, a scalar the
+    /// integer its `init` folds to and a table the sequence its fold yields,
+    /// and the body reads each by that definition. Turns red if a constant is
+    /// refused again, folded by another evaluator than every lane's
+    /// (`Translator::constants`), or read as anything but its definition.
+    #[test]
+    fn an_algorithms_constants_are_the_values_the_build_folds() {
+        let written = translated_in("formal_properties", "held_values.scxml");
+        let lifetime = operator(&written, "Lifetime");
+        let definition = |value: &str| {
+            written
+                .text
+                .lines()
+                .find(|line| line.ends_with(&format!(" == {value}")))
+                .and_then(|line| line.split(" == ").next())
+                .map(str::to_string)
+                .unwrap_or_else(|| panic!("no definition of {value} in\n{}", written.text))
+        };
+        let default = definition("604800");
+        let most = definition("1209600");
+        let steps = definition("<<0, 60, 120, 180>>");
+        for expected in [
+            "\\* @type: Int;\n".to_string() + &default,
+            "\\* @type: Seq(Int);\n".to_string() + &steps,
+        ] {
+            assert!(
+                written.text.contains(&expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+        let at = written
+            .text
+            .find(&format!("{lifetime}("))
+            .expect("the operator");
+        let body = &written.text[at..];
+        for read in [&default, &most, &steps] {
+            assert!(
+                body.contains(read.as_str()),
+                "{read} is not read in\n{body}"
+            );
+        }
+    }
+
+    /// docs/adr/0156, D17: a record local's text field is written as every
+    /// lane's route judges the write (`judge_text_write`): from the text
+    /// field of a record parameter, its value, and from a string literal,
+    /// the text it spells. Turns red if a record's text field read as a value
+    /// is refused again (`Body::text_written`), or written as anything but
+    /// the field it reads.
+    #[test]
+    fn a_record_locals_text_field_is_written_from_a_text_field_and_a_literal() {
+        let written = translated_in("formal_properties", "held_values.scxml");
+        assert_eq!(
+            operator(&written, "Larger"),
+            "DocAlgorithm_held_values_larger"
+        );
+        for expected in [
+            " EXCEPT !.vars.out = [name |-> ",
+            ".vars.a.name, rank |-> ",
+            " EXCEPT !.vars.out.name = ",
+            ".vars.b.name])",
         ] {
             assert!(
                 written.text.contains(expected),
