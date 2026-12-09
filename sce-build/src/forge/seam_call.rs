@@ -2086,10 +2086,10 @@ pub(crate) fn c11_call_sites(
     model: &SCXMLModel,
     machine: &str,
     raises_error: bool,
-) -> Result<BTreeMap<String, serde_json::Value>, GenerateError> {
+) -> Result<C11CallSites, GenerateError> {
     let mut sites = BTreeMap::new();
     let Some(scope) = crate::forge::type_ctx::StaticScope::of(model) else {
-        return Ok(sites);
+        return Ok(C11CallSites { sites, joined: 0 });
     };
     let held_enums = model.held_enums();
     let proven = crate::forge::narrowing::Facts::none();
@@ -2097,6 +2097,9 @@ pub(crate) fn c11_call_sites(
         let Some(call) = info.seam_call.as_deref() else {
             continue;
         };
+        // A site is a statement of its own: its arguments read their joins
+        // before any other statement runs (docs/adr/0175, D11).
+        scope.joins.open_statement();
         let id = &info.base.invoke_id;
         let construct = format!("<invoke type=\"{SEAM_INVOKE_TYPE}\" id=\"{id}\">");
         let refused = |what: String| {
@@ -2196,7 +2199,22 @@ pub(crate) fn c11_call_sites(
             }),
         );
     }
-    Ok(sites)
+    Ok(C11CallSites {
+        sites,
+        joined: scope.joins.held(),
+    })
+}
+
+/// The sites that start the calls of seams a C11 machine makes as invocations
+/// ([`c11_call_sites`]), with the buffer for joins their arguments take.
+pub(crate) struct C11CallSites {
+    /// Each site, by its invocation's id.
+    pub sites: BTreeMap<String, serde_json::Value>,
+    /// The bytes of the buffer the sites' arguments write their joins of
+    /// strings into, the most any one site takes (docs/adr/0175, D11): a C11
+    /// machine holds it in its one buffer for joins
+    /// ([`crate::forge::static_lowering::StaticLowering::joined`]).
+    pub joined: usize,
 }
 
 /// The accessor of a C++ machine's host that answers the checked caller of
