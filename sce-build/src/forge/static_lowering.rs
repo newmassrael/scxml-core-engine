@@ -41993,15 +41993,17 @@ mod tests {
             .expect("parses");
         crate::analyzer::analyze(&mut model, "m.scxml");
         let lowering = lower_c11(&mut model, "").expect("C11 lends a list its deployment supplies");
-        let members = lowering
+        // The copy is a member of the storage the adapter is handed, which the
+        // machine's header declares before the machine.
+        let storage = lowering
             .scratch
             .as_ref()
             .expect("a machine that lends a list holds storage for the copy")
-            .members
+            .defs
             .join("\n");
         assert!(
-            members.contains(" a0[6u];") && !members.contains(" a0[2u];"),
-            "the copy is held at the bound of the table, the larger list lent:\n{members}"
+            storage.contains(" a0[6u];") && !storage.contains(" a0[2u];"),
+            "the copy is held at the bound of the table, the larger list lent:\n{storage}"
         );
         let adapters = lowering.adapter_defs.join("\n");
         assert!(
