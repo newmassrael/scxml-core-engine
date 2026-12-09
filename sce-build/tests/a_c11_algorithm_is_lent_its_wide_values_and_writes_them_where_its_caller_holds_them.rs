@@ -236,7 +236,10 @@ fn a_c11_algorithm_is_lent_a_record_and_writes_the_one_it_returns_through_its_ca
         &text,
         "static inline void page_kept(const WidePagePayload_t *page, WidePagePayload_t *sce_out_) {",
     );
-    holds(&text, "    (*sce_out_) = (*page);\n    return;\n}");
+    holds(
+        &text,
+        "    if (sce_out_ != NULL) {\n        (*sce_out_) = (*page);\n    }\n    return;\n}",
+    );
     // The name a caller that keeps none of the value declares its place by.
     holds(&text, "typedef WidePagePayload_t page_kept_value_t;");
     assert!(
@@ -312,8 +315,8 @@ fn a_c11_algorithm_that_may_fail_writes_a_number_through_its_place_and_declares_
 
 /// A record returned by name by one that may fail: a name records no failure,
 /// so the place takes it as the last statement and the body answers that it
-/// wrote it, with no failure read after the place was written. Pinned by the
-/// wide arm of `ReturnChannel::value`.
+/// wrote it, with no failure read after the place was written, where its
+/// caller hands one. Pinned by the wide arm of `ReturnChannel::value`.
 #[test]
 fn a_c11_algorithm_that_may_fail_writes_a_record_by_name_as_its_last_statement() {
     let text = c11("page_checked");
@@ -322,7 +325,10 @@ fn a_c11_algorithm_that_may_fail_writes_a_record_by_name_as_its_last_statement()
         "static inline bool page_checked(const WidePagePayload_t *page, WidePagePayload_t *sce_out_, \
          sce_forge_algorithm_failure_t *sce_caller_failure_) {",
     );
-    holds(&text, "    (*sce_out_) = (*page);\n    return true;\n}");
+    holds(
+        &text,
+        "    if (sce_out_ != NULL) {\n        (*sce_out_) = (*page);\n    }\n    return true;\n}",
+    );
 }
 
 /// A wide value returned whole by an expression that can fail has no place to
@@ -339,8 +345,8 @@ fn a_c11_algorithm_is_refused_a_wide_return_whose_expression_can_fail() {
 }
 
 /// A caller writes the record a callee returns into the local it declares, and a
-/// call made for its failure alone writes the record into a place of a block of
-/// its own, of the type the callee names it by. Pinned by `c11_written_call` and
+/// call made for its failure alone hands the callee no place, so no frame holds
+/// a record the caller keeps none of. Pinned by `c11_written_call` and
 /// `c11_called_for_nothing`.
 #[test]
 fn a_c11_caller_names_the_place_each_record_a_call_returns_is_written_in() {
@@ -349,8 +355,11 @@ fn a_c11_caller_names_the_place_each_record_a_call_returns_is_written_in() {
     holds(&text, "page_kept(page, &copy);\n");
     holds(
         &text,
-        "{\n        page_relayed_value_t sce_discarded_;\n        \
-         (void)page_relayed(page, &sce_discarded_, &sce_failure_);\n    }\n",
+        "    (void)page_relayed(page, NULL, &sce_failure_);\n",
+    );
+    assert!(
+        !text.contains("sce_discarded_") && !text.contains("page_relayed_value_t"),
+        "no place of the record a call is made for nothing but its failure:\n{text}"
     );
 }
 

@@ -126,7 +126,10 @@ fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
         &format!("const {SHAPE} *shape, uint16_t radius, {SHAPE} *sce_out_)"),
     );
     holds(&text, "(*shape).tag != SHAPE_KIND_DOT");
-    holds(&text, "(*sce_out_) = (*shape);\n        return;");
+    holds(
+        &text,
+        "if (sce_out_ != NULL) {\n            (*sce_out_) = (*shape);\n        }\n        return;",
+    );
     holds(
         &text,
         &format!(
@@ -134,7 +137,10 @@ fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
              .radius = "
         ),
     );
-    holds(&text, "(*sce_out_) = grown;\n    return;");
+    holds(
+        &text,
+        "if (sce_out_ != NULL) {\n        (*sce_out_) = grown;\n    }\n    return;",
+    );
     holds(
         &text,
         &format!("typedef {SHAPE} algorithm_shape_grown_value_t;"),

@@ -7535,7 +7535,8 @@ regenerated with it, and the committed C11 trees name no algorithm a consumer ca
   string, a list and a map are passed as the views they were.
 - **The value is written through `T *sce_out_`, after the arguments, where it is a record, an optional record or a
   union, and wherever the algorithm declares `may-fail`.** A list, a byte string, a text built in a buffer and a map
-  are written into the caller's destination as before, and `sce_out_` is not declared then.
+  are written into the caller's destination as before, and `sce_out_` is not declared then. A caller that keeps none
+  of a record, an optional record or a union hands `NULL` for `sce_out_`, and the algorithm writes nothing there.
 - **A `may-fail` function answers `bool`** and takes `sce_forge_algorithm_failure_t *` last, where it records the
   error (`.failed`, `.error`) when it answers `false`. A call that answers `false` leaves `*sce_out_` as
   its caller handed it: a narrow value is computed and its failure read before the place takes it. An algorithm that cannot fail and writes through `sce_out_` answers `void`; any other answers
