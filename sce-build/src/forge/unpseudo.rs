@@ -1689,8 +1689,21 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
             why: format!("`{ptype}` is not an sce:type"),
         })?;
         // A bound the parameter states is held beside its type, which stays a
-        // view's (docs/adr/0192, D3), as the document's reader holds it.
+        // view's (docs/adr/0192, D3), as the document's reader holds it. A
+        // parameter of a type with a length states one (docs/adr/0169, D2.4),
+        // and one that states none is refused as that reader refuses it
+        // (`algorithm/param-unbounded`).
         let (sce_type, bound) = written.split_outer_bound();
+        if bound.is_none() && sce_type.outermost_bounded().is_some() {
+            return Err(ParseError {
+                line: head.number,
+                why: format!(
+                    "`{pname}: {ptype}` states no bound: a parameter of a list, a map, a \
+                     set, a text or a byte string states the most its argument holds \
+                     (docs/adr/0169, D2)"
+                ),
+            });
+        }
         params.push(AlgorithmParam {
             name: undo(pname, head.number)?,
             sce_type,
@@ -2180,20 +2193,25 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
     }
     if let Some(rest) = t.strip_prefix("while ") {
         let rest = rest.trim_end_matches(':');
+        // Every loop states the most passes it makes (docs/adr/0169, D2), so
+        // a while that states none is refused as the document's reader
+        // refuses it (`algorithm/while-unbounded`).
         let needs = || ParseError {
             line: line.number,
-            why: "a while bound needs `max <n> <cond>` or `max [<bound>] <cond>`".to_string(),
+            why: "a while states the most passes it makes (docs/adr/0169, D2): \
+                  `max <n> <cond>` or `max [<bound>] <cond>`"
+                .to_string(),
         };
         // A bound of bound parameters (docs/adr/0192, D1) or a named limit
         // (docs/adr/0050) is written in its brackets, a number as it is.
         let (max_iter, cond) = if let Some(after) = rest.strip_prefix("max [") {
             let (written, c) = after.split_once("] ").ok_or_else(needs)?;
-            (Some(Bound::read(written).map_err(|_| needs())?), c)
+            (Bound::read(written).map_err(|_| needs())?, c)
         } else if let Some(after) = rest.strip_prefix("max ") {
             let (n, c) = after.split_once(' ').ok_or_else(needs)?;
-            (n.parse().ok().map(Bound::of), c)
+            (n.parse().map(Bound::of).map_err(|_| needs())?, c)
         } else {
-            (None, rest)
+            return Err(needs());
         };
         return Ok(AlgorithmStmt::While {
             cond: undo(cond, line.number)?,

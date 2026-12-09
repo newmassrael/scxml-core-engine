@@ -64,7 +64,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::forge::check_once::{self, BodyTyping, Slot};
+use crate::forge::check_once::{self, BodyTyping};
 use crate::forge::diagnostic::{DiagnosticCode, SingleDiagnostic};
 use crate::forge::error::{
     ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError, XmlError,
@@ -1409,7 +1409,6 @@ impl At {
             };
             edits.push((range, written));
         }
-        let kind = generic.parsed.document.kind();
         for node in root.descendants().filter(roxmltree::Node::is_element) {
             if node
                 .ancestors()
@@ -1422,7 +1421,7 @@ impl At {
                     continue;
                 }
                 let written = self
-                    .attribute(kind, &node, &attr, typing)
+                    .attribute(&node, &attr, typing)
                     .map_err(|past| NotWritten::PastRange(past.placed(&node, &attr)))?;
                 let Some(written) = written.filter(|written| written != attr.value()) else {
                     continue;
@@ -1450,11 +1449,10 @@ impl At {
         Ok((text, recursions))
     }
 
-    /// `attr` of `node`, in a generic of `kind`, as the instance writes it:
-    /// `None` where it writes it as it is.
+    /// `attr` of `node` in a generic, as the instance writes it: `None`
+    /// where it writes it as it is.
     fn attribute(
         &self,
-        kind: ForgeKind,
         node: &roxmltree::Node,
         attr: &roxmltree::Attribute,
         typing: Option<&BodyTyping<'_>>,
@@ -1468,20 +1466,11 @@ impl At {
             let Ok(ty) = WrittenType::read(value) else {
                 return Ok(None);
             };
-            let written = self.substituted(&ty)?;
-            // D3: an algorithm's parameter is a view of its argument, which
-            // writes no outermost bound, seen through every `optional<…>` as
-            // the reader reads a parameter: where the generic wrote none
-            // (`$T`, `optional<$T>`), the bound an argument brings is not
-            // written.
-            let viewed = check_once::slot_of(kind, node, sce_element) == Some(Slot::Param)
-                && ty.clone().split_outer_bound().1.is_none();
-            let written = if viewed {
-                written.without_outer_bound()
-            } else {
-                written
-            };
-            return Ok(Some(written.to_string()));
+            // Every slot writes its argument whole, an algorithm's parameter
+            // too: a parameter of `$T` or `optional<$T>` states the bound its
+            // argument brings, the most a call hands it, beside the view of
+            // its argument the reader makes of it (docs/adr/0169, D2.4).
+            return Ok(Some(self.substituted(&ty)?.to_string()));
         }
         let local = node.tag_name().name();
         // The bound a generic hands its own import, and the most passes a

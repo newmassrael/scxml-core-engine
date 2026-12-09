@@ -187,6 +187,8 @@
         "algorithm/codec-call-without-may-fail",
         "algorithm/inout-on-may-fail",
         "algorithm/statement-after-else",
+        "algorithm/param-unbounded",
+        "algorithm/while-unbounded",
         "codec/undeclared-encode-refusal",
         "codec/encode-may-fail-without-refusal",
         "codec/capacity-invalid",

@@ -5941,8 +5941,10 @@ pub struct AlgorithmParam {
     /// passes only an argument that fits it, and the range analysis reads
     /// `len` of the parameter as at most it. The parameter is still a view of
     /// its argument, so [`Self::sce_type`] writes no outermost bound and is
-    /// passed as it always was; `None` for a parameter that states none,
-    /// which takes an argument of any bound.
+    /// passed as it always was. Every parameter of a list, a map, a set, a
+    /// text or a byte string states one (docs/adr/0169, D2.4), which the
+    /// document's reader holds; `None` for a parameter of a type with no
+    /// length.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bound: Option<crate::forge::value_type::Bound>,
 }
@@ -6379,17 +6381,17 @@ pub enum AlgorithmStmt {
         else_body: Option<Vec<AlgorithmStmt>>,
     },
     /// `<sce:while cond="..." max-iter="N">...</sce:while>`: a loop of at
-    /// most `max_iter` passes (docs/adr/0169, D2). The bound is a number, or
-    /// in a generic an expression of its bound parameters (docs/adr/0192, D1),
-    /// which each instance writes as its number (D4). `None` where the loop
-    /// states none, which no model of the algorithm is written for.
+    /// most `max_iter` passes (docs/adr/0169, D2). The bound is a number, a
+    /// named limit (docs/adr/0050), or in a generic an expression of its bound
+    /// parameters (docs/adr/0192, D1), which each instance writes as its number
+    /// (D4). Every loop states one: a loop that states none is refused where it
+    /// is read (`algorithm/while-unbounded`).
     While {
         cond: String,
         #[serde(skip)]
         cond_spelling: Option<crate::attribute_spelling::AttributeSpelling>,
         body: Vec<AlgorithmStmt>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_iter: Option<crate::forge::value_type::Bound>,
+        max_iter: crate::forge::value_type::Bound,
     },
     /// `<sce:foreach item="b" in="data">...</sce:foreach>` — iterate
     /// over a collection. Lowers to a counted byte-loop on `bytes`-typed
