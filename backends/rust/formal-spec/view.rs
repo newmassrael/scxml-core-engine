@@ -34,7 +34,11 @@
 //! - T1 ([`lemma_t1`]): for every plan the rule admits, every operator but a
 //!   scan, and every viewer, the viewer's rows there are the same over two
 //!   contents whose [`vis`] of that viewer are the same. It is proved by
-//!   induction on the plan, the operator's position (D7).
+//!   induction on the plan, the operator's position (D7). It is carried over
+//!   the strata of a document of relations ([`lemma_t1_over_strata`]): where
+//!   the visibility is the least fixed point the relations derive by strata
+//!   ([`strata`]) from the table of tuples, T1 holds of it as of every
+//!   visibility, since it is one the tuples alone give.
 //! - T3 ([`lemma_t3`], docs/adr/0194, D9): the selection a parameter makes of
 //!   its column ([`part`]) commutes with every operator after it the rule of
 //!   [`lets_pass`] admits: one that gives rows of each row, each holding the
@@ -345,6 +349,158 @@ pub proof fn lemma_one_partition(parts: Seq<Seq<Row>>, k: int)
 {
     assert(gather(parts, k, k) == Seq::<Row>::empty());
     assert(gather(parts, k, k + 1) =~= parts[k]);
+}
+
+/// A pair a document of relations derives (D5): the relation, the object and
+/// the subject, each as a number.
+pub type Pair = (int, int, int);
+
+/// What one round of a stratum derives: given the stratum, the rows of the
+/// table of tuples, the pairs the strata before it derived and the pairs the
+/// stratum derived the round before, the pairs its rules derive (D5's
+/// rewrites, whatever they are).
+pub type Rules = spec_fn(int, Seq<Row>, Set<Pair>, Set<Pair>) -> Set<Pair>;
+
+/// The pairs the stratum `s` derives after `m` rounds over the tuples
+/// `tuples` and the pairs `below` the strata before it derived: no pair, and
+/// then each round what its rules derive of the round before. A rule of `s`
+/// excludes only a relation of a stratum before it (D5), so `below` holds
+/// still while `s` rounds.
+pub open spec fn rounds(rules: Rules, s: int, tuples: Seq<Row>, below: Set<Pair>, m: nat) -> Set<Pair>
+    decreases m,
+{
+    if m == 0 {
+        Set::empty()
+    } else {
+        rules(s, tuples, below, rounds(rules, s, tuples, below, (m - 1) as nat))
+    }
+}
+
+/// The pairs the first `count` strata derive over the tuples `tuples`, each
+/// stratum rounded `bound` times over the pairs of the strata before it: the
+/// least fixed point of each stratum by strata, where `bound` is at least the
+/// count of pairs a derived relation may hold (D5).
+pub open spec fn strata(rules: Rules, tuples: Seq<Row>, count: nat, bound: nat) -> Set<Pair>
+    decreases count,
+{
+    if count == 0 {
+        Set::empty()
+    } else {
+        let below = strata(rules, tuples, (count - 1) as nat, bound);
+        below.union(rounds(rules, (count - 1) as int, tuples, below, bound))
+    }
+}
+
+/// The visibility the strata derive over the tuples `tuples`: a row of the
+/// table `table` is visible to the viewer `viewer` where the pair of the
+/// relation the table's filter names (`relation_of`), the object the row is
+/// (`object_of`) and the viewer is derived.
+pub open spec fn derived_visible(
+    rules: Rules,
+    tuples: Seq<Row>,
+    count: nat,
+    bound: nat,
+    relation_of: spec_fn(int) -> int,
+    object_of: spec_fn(int, Row) -> int,
+) -> spec_fn(int, int, Row) -> bool {
+    |viewer: int, table: int, row: Row|
+        strata(rules, tuples, count, bound).contains(
+            (relation_of(table), object_of(table, row), viewer),
+        )
+}
+
+/// The visibility the strata derive reads the table of tuples alone: two
+/// contents whose tables of tuples hold the same rows derive the same.
+pub proof fn lemma_strata_read_the_tuples_alone(
+    rules: Rules,
+    rows: spec_fn(int) -> Seq<Row>,
+    other_rows: spec_fn(int) -> Seq<Row>,
+    tuples_table: int,
+    count: nat,
+    bound: nat,
+    relation_of: spec_fn(int) -> int,
+    object_of: spec_fn(int, Row) -> int,
+)
+    requires
+        rows(tuples_table) == other_rows(tuples_table),
+    ensures
+        derived_visible(rules, rows(tuples_table), count, bound, relation_of, object_of)
+            == derived_visible(rules, other_rows(tuples_table), count, bound, relation_of, object_of),
+{
+}
+
+/// T1 carried over the strata (docs/adr/0151, D5 and D7, step 8 of its order):
+/// where the visibility the filters of a lifted plan read is the one the
+/// strata derive from the rows of the table of tuples `tuples_table`, two
+/// contents the viewer at `k` reads alike, each under the visibility it
+/// derives, give that viewer the same rows at every operator but a scan. T1
+/// holds for every visibility a content derives, and the strata derive one of
+/// the content's tuples alone ([`lemma_strata_read_the_tuples_alone`]).
+pub proof fn lemma_t1_over_strata(
+    n: int,
+    step: spec_fn(int) -> Shape,
+    i: int,
+    rows: spec_fn(int) -> Seq<Row>,
+    other_rows: spec_fn(int) -> Seq<Row>,
+    rules: Rules,
+    tuples_table: int,
+    count: nat,
+    bound: nat,
+    relation_of: spec_fn(int) -> int,
+    object_of: spec_fn(int, Row) -> int,
+    viewers: Seq<int>,
+    on: spec_fn(int, Row, Row) -> bool,
+    outer: spec_fn(int) -> bool,
+    local: spec_fn(int, Seq<Row>) -> Seq<Row>,
+    k: int,
+)
+    requires
+        0 <= i < n,
+        0 <= k < viewers.len(),
+        built(n, step, true),
+        !is_scan(step(i)),
+        agree(
+            rows,
+            derived_visible(rules, rows(tuples_table), count, bound, relation_of, object_of),
+            other_rows,
+            derived_visible(rules, other_rows(tuples_table), count, bound, relation_of, object_of),
+            viewers[k],
+        ),
+    ensures
+        evaluate(
+            step,
+            i,
+            rows,
+            derived_visible(rules, rows(tuples_table), count, bound, relation_of, object_of),
+            viewers,
+            on,
+            outer,
+            local,
+        )[k] == evaluate(
+            step,
+            i,
+            other_rows,
+            derived_visible(rules, other_rows(tuples_table), count, bound, relation_of, object_of),
+            viewers,
+            on,
+            outer,
+            local,
+        )[k],
+{
+    lemma_t1(
+        n,
+        step,
+        i,
+        rows,
+        derived_visible(rules, rows(tuples_table), count, bound, relation_of, object_of),
+        other_rows,
+        derived_visible(rules, other_rows(tuples_table), count, bound, relation_of, object_of),
+        viewers,
+        on,
+        outer,
+        local,
+        k,
+    );
 }
 
 
