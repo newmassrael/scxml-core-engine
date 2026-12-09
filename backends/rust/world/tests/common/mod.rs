@@ -722,6 +722,8 @@ pub fn diagnosis(world: &mut World) -> String {
             Fate::Cut => cut += 1,
             Fate::Lost => lost += 1,
             Fate::Duplicated { .. } => duplicated += 1,
+            // The queues of the store are no part of the network.
+            Fate::Queued { .. } | Fate::Taken => {}
         }
     }
     // Whether an envelope that was cut in flight ever arrived: the same bytes, from
