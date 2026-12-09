@@ -302,6 +302,24 @@ def esc(text) -> str:
     return html.escape(str(text), quote=True)
 
 
+# What a JSON text written into a `<script>` element must not hold as it is. The element's text ends at the first
+# `</script`, and a `<!--` in it changes where that end is (HTML, "script data" states), so `<` is never written; `>`
+# and `&` go with it, so that no reading of the text as markup finds a tag or an entity in it. U+2028 and U+2029
+# end a line of JavaScript in an engine that predates ES2019, where a string literal may not hold one. Each is
+# written as the JSON escape of the same character, which JSON allows only inside a string, so the value read back
+# is the value written.
+_SCRIPT_UNSAFE = str.maketrans({"<": "\\u003c", ">": "\\u003e", "&": "\\u0026",
+                                "\u2028": "\\u2028", "\u2029": "\\u2029"})
+
+
+def script_json(value) -> str:
+    """`value` as a JavaScript expression that can stand in a page's `<script>` element whatever its strings hold.
+
+    A label and a note are free text the owner of the words writes, and a page puts them in its script as data:
+    a label that holds `</script>` must stay a label and never end the script, nor start markup of its own."""
+    return json.dumps(value, ensure_ascii=False).translate(_SCRIPT_UNSAFE)
+
+
 def duration(ms: int, lang: str) -> str:
     if ms < 1000:
         return f"{ms} {TEXT[lang]['ms']}"
@@ -940,7 +958,7 @@ def simulator_html(machine: Machine, graph: dict, labels: Labels, lang: str = "k
     model = simulator_model(machine, graph, labels, lang)
     _instance[0] += 1
     ident = f"sv-sim-{_instance[0]}"
-    script = SIMULATOR_SCRIPT.replace("__ID__", ident).replace("__DATA__", json.dumps(model, ensure_ascii=False))
+    script = SIMULATOR_SCRIPT.replace("__ID__", ident).replace("__DATA__", script_json(model))
     check = say(lang, "checked", steps=graph["checked"]["steps"], bad=graph["checked"]["differences"])
     return (f'<div class="sv sv-sim" id="{ident}"><p class="sv-note">{esc(say(lang, "press"))}</p>'
             f'<div class="sim-lanes"></div><div class="sim-data"></div>'
