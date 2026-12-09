@@ -59,7 +59,7 @@ use alloc::vec::Vec;
 use core::convert::Infallible;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -102,9 +102,15 @@ use crate::peers::{
     instance_of, EdgeRate, EdgeRates, HttpsAuthenticator, Machine, Members, PeerLink,
 };
 use crate::router::Standing;
+use crate::values::wire::{self as value_wire, Subscribe, Value as WireValue, ValueEndReason};
+use crate::values::PublishedValues;
 use sce_rust_crypto::equal::same_secret;
 use sce_rust_runtime::Principal;
 use sce_rust_session_store::{MembershipStore, Terms};
+
+use self::subscriptions::{Live, Owes, Refused, Subscriptions};
+
+mod subscriptions;
 
 // The credentials an authenticator reads (ADR 0109, D3): the pin store of `install`, its memory
 // implementation, and the reference check of `bearer` over a credential store. The store contract
@@ -864,6 +870,9 @@ struct Shared {
     members: OnceLock<OpenMembers>,
     /// The port and terms of the people behind instances ([`HttpsServer::keep_principals`]).
     principals: OnceLock<Principals>,
+    /// The subscriptions to the values the server's sessions publish
+    /// ([`HttpsServer::keep_subscriptions`]).
+    subscriptions: OnceLock<Arc<Subscriptions>>,
 }
 
 /// The members of the open machines a server binds the instances of (docs/adr/0113, D4): the
@@ -1082,6 +1091,7 @@ impl HttpsServer {
                 metrics,
                 members: OnceLock::new(),
                 principals: OnceLock::new(),
+                subscriptions: OnceLock::new(),
             }),
         })
     }
@@ -1155,6 +1165,26 @@ impl HttpsServer {
             terms,
             server: machine.name.to_string(),
         });
+    }
+
+    /// Serve the subscriptions of the instances of the open machines `machine` is bound to, to the
+    /// values its sessions publish, kept in `values` (`Pool::values`; docs/adr/0152, D3 to D5 and
+    /// D9): each `valueSubscribe` a request carries is judged in the store under the instance's
+    /// incarnation and its audience, a response carries what each subscription it names is owed
+    /// after the mailbox, in one budget, and a change a write keeps wakes the held exchange of
+    /// each client whose cursor is below it. Needs the members ([`Self::keep_members`]); a machine
+    /// that is no keyed pool publishes nothing, and the call is ignored. Given once, before the
+    /// server serves; a second call is ignored.
+    pub fn keep_subscriptions(&self, values: Arc<PublishedValues>, machine: &Machine) {
+        let mailboxes = Arc::clone(&self.shared.mailboxes);
+        let wake = move |client: &str| {
+            if let Some(held) = mailboxes.lock().get(client) {
+                held.arrived.notify_waiters();
+            }
+        };
+        if let Some(subscriptions) = Subscriptions::new(values, machine, wake) {
+            let _ = self.shared.subscriptions.set(subscriptions);
+        }
     }
 
     /// Judge the proofs of a person an instance's join says will follow (`Sce-Mesh-Joining:
@@ -1423,6 +1453,12 @@ impl HttpsServer {
             // none is removed between an exchange deciding its client ready and the host being
             // told.
             self.shared.mailboxes.sweep();
+            // docs/adr/0152, D5: an absent client costs its subscriptions' records and no more.
+            if let Some(subscriptions) = self.shared.subscriptions.get() {
+                let present: HashSet<String> =
+                    self.shared.mailboxes.lock().keys().cloned().collect();
+                subscriptions.keep_only(&present);
+            }
         }
     }
 }
@@ -2423,10 +2459,60 @@ async fn exchange(
         }
     }
 
+    // The body is split as §mesh-22.2 frames it, a CBOR sequence whose unreadable tail reaches the
+    // core as one last envelope. docs/adr/0152, D4: its value envelopes are none of the mailbox's:
+    // they reach no engine and pass no window; each `valueSubscribe` names a subscription and the
+    // cursor the client holds of it, and what a client states of the other three is dropped.
+    let (envelopes, subscribes) = if proof_taken {
+        (Vec::new(), Vec::new())
+    } else {
+        taken_apart(split_sequence(&body), version)
+    };
+    let incarnation = judged.as_ref().map(|judged| judged.incarnation);
+    let (ends, live) = match (shared.subscriptions.get(), incarnation) {
+        _ if subscribes.is_empty() => (Vec::new(), Vec::new()),
+        // docs/adr/0152, D9: a subscription is served only over a binding whose requests and
+        // responses are signed, since its cursors and what it is owed are not numbered.
+        _ if !signs(&shared) => (
+            subscriptions::unserved(&subscribes, ValueEndReason::NotSigned),
+            Vec::new(),
+        ),
+        (Some(subscriptions), Some(incarnation)) => {
+            let subscriptions = Arc::clone(subscriptions);
+            let subscriber = name.clone();
+            let now = unix_millis();
+            let judging = tokio::task::spawn_blocking(move || {
+                subscriptions.judge(&subscriber, incarnation, &subscribes, now)
+            })
+            .await;
+            match judging {
+                Ok(Ok(judging)) => (judging.ends, judging.live),
+                Ok(Err(Refused::Fenced)) => return fenced(&shared, answered.as_ref()),
+                _ => {
+                    return shared.shed(
+                        ServerShed::Store,
+                        ResponseStatus::ServiceUnavailable,
+                        settings.retry_after,
+                    )
+                }
+            }
+        }
+        // An audience lists only the instances of open machines, and a server that serves no
+        // subscription lists none.
+        _ => (
+            subscriptions::unserved(&subscribes, ValueEndReason::NotInAudience),
+            Vec::new(),
+        ),
+    };
+    // D3 and D5: what the request named is what a change makes due, in place of what the client
+    // named before.
+    if let Some(subscriptions) = shared.subscriptions.get() {
+        subscriptions.name(&name, &live);
+    }
+
     // Taken in: the acknowledgement, readiness and the envelopes, told in the order decided
     // (§mesh-22.3), under the client's own order (docs/adr/0109, D15): the exchanges of other
-    // clients reach the host at once. The body is split as §mesh-22.2 frames it, a CBOR sequence
-    // whose unreadable tail reaches the core as one last envelope.
+    // clients reach the host at once.
     let (arrived, held_by) = {
         let telling = order.lock().await;
         let (became_ready, arrived) = {
@@ -2448,11 +2534,6 @@ async fn exchange(
             let became_ready = !client.ready;
             client.ready = true;
             (became_ready, Arc::clone(&client.arrived))
-        };
-        let envelopes = if proof_taken {
-            Vec::new()
-        } else {
-            split_sequence(&body)
         };
         let carried = !envelopes.is_empty();
         let mut events = Vec::new();
@@ -2499,13 +2580,15 @@ async fn exchange(
         );
     }
 
-    // Held while the mailbox is empty, for at most the shorter of the two bounds: the long poll
-    // of §mesh-22.3, answered as soon as an envelope arrives.
+    // Held while the mailbox is empty and nothing is owed, for at most the shorter of the two
+    // bounds: the long poll of §mesh-22.3, answered as soon as an envelope arrives or a
+    // subscription becomes due.
     let hold = Duration::from_millis(hold_ms).min(settings.max_hold);
     let until = tokio::time::Instant::now() + hold;
     // docs/adr/0109, D16: counted held from its first wait until it is answered, or dropped
     // with its connection.
     let mut holding: Option<Holding> = None;
+    let mut owes = Owes::default();
     loop {
         let notified = arrived.notified();
         tokio::pin!(notified);
@@ -2523,7 +2606,25 @@ async fn exchange(
                 .get(&name)
                 .is_some_and(|client| !client.entries.is_empty()),
         };
-        if waiting || shared.stopping.load(Ordering::SeqCst) || tokio::time::Instant::now() >= until
+        // docs/adr/0152, D4: what the subscriptions the request named are owed, each session read
+        // at one version, read once the wait is armed, so a change a write keeps meanwhile wakes
+        // it: a subscription that becomes due answers the exchange as an envelope that arrives
+        // does.
+        if !live.is_empty() {
+            let Some(read) = owed(&shared, &live, settings.max_response_bytes).await else {
+                return shared.shed(
+                    ServerShed::Store,
+                    ResponseStatus::ServiceUnavailable,
+                    settings.retry_after,
+                );
+            };
+            owes = read;
+        }
+        let owing = !ends.is_empty() || !owes.is_empty();
+        if waiting
+            || owing
+            || shared.stopping.load(Ordering::SeqCst)
+            || tokio::time::Instant::now() >= until
         {
             break;
         }
@@ -2541,7 +2642,7 @@ async fn exchange(
     // At most `max_response_bytes` of the mailbox (docs/adr/0109, D1); the rest at the next
     // exchange, which the numbering of §mesh-22.3 allows. A durable client's is its outbox
     // (docs/adr/0109, D10), numbered in the outbox's incarnation.
-    let (epoch, first, body) = match &durable_outboxes {
+    let (epoch, first, mut body) = match &durable_outboxes {
         Some(outboxes) => match outboxes.response(&name, settings.max_response_bytes) {
             Some(carried) => (
                 Some(carried.incarnation),
@@ -2573,9 +2674,15 @@ async fn exchange(
             settings.retry_after,
         );
     };
+    // docs/adr/0152, D4: what is owed follows the mailbox, in what remains of one budget, each
+    // part whole and always the first, so neither starves the other; it is numbered by nothing.
+    if let Some(source) = value_source(&shared) {
+        let room = settings.max_response_bytes.saturating_sub(body.len());
+        body.extend(subscriptions::carry(source, &ends, owes, room, version));
+    }
     // §mesh-22.2: the body is the unacknowledged envelopes it carries as a CBOR sequence,
     // `Sce-Mesh-First` numbers its first (absent when it is empty), and every `200` names its
-    // incarnation.
+    // incarnation; the value envelopes after them are numbered by nothing.
     // §mesh-22.9: under `sign:`, a `200` answering a request that carries a nonce is
     // signed over its status, its body's digest and its numbering, and over the request's method,
     // target, acknowledgement and nonce, so that it answers that request alone.
@@ -2628,6 +2735,60 @@ async fn exchange(
         }
     }
     answered
+}
+
+/// The messages of a request's body apart from the `valueSubscribe`s they carry (docs/adr/0152,
+/// D4), each message of a link of `version` read for the envelope it carries: the messages that
+/// are no value envelope, which reach the host, and the subscribes. A value envelope of another
+/// pattern, or one whose record does not decode, is dropped: a client sends none, and a repeat
+/// states nothing a later request does not.
+fn taken_apart(messages: Vec<Vec<u8>>, version: LinkVersion) -> (Vec<Vec<u8>>, Vec<Subscribe>) {
+    let mut envelopes = Vec::with_capacity(messages.len());
+    let mut subscribes = Vec::new();
+    for message in messages {
+        let read = match version {
+            LinkVersion::Framed => value_wire::read_envelope(&frame::envelope_of(&message)),
+            LinkVersion::Bare => value_wire::read_envelope(&message),
+        };
+        match read {
+            None => envelopes.push(message),
+            Some((_, Ok(WireValue::Subscribe(subscribe)))) => subscribes.push(subscribe),
+            Some(_) => {}
+        }
+    }
+    (envelopes, subscribes)
+}
+
+/// Whether the server's binding signs its requests and its responses (docs/adr/0152, D9): the
+/// `key` authenticator, and a signer of its responses.
+fn signs(shared: &Shared) -> bool {
+    matches!(shared.authenticator, Authenticator::Key(_)) && shared.settings.signer.is_some()
+}
+
+/// What `live` is owed (docs/adr/0152, D4), read on the blocking pool, a page of a reset holding
+/// no more rows than `budget` bytes could; nothing for a server that serves no subscription.
+/// `None` when the store did not answer.
+async fn owed(shared: &Shared, live: &[Live], budget: usize) -> Option<Owes> {
+    let subscriptions = match shared.subscriptions.get() {
+        Some(subscriptions) if !live.is_empty() => Arc::clone(subscriptions),
+        _ => return Some(Owes::default()),
+    };
+    let live = live.to_vec();
+    tokio::task::spawn_blocking(move || subscriptions.owe(&live, budget))
+        .await
+        .ok()?
+        .ok()
+}
+
+/// The machine whose name the value envelopes of a response carry as their source: the server
+/// machine, as the subscriptions or the members it serves name it. A server that serves neither
+/// is bound to no instance, which alone subscribes (docs/adr/0152, D9), and sends none.
+fn value_source(shared: &Shared) -> Option<&str> {
+    shared
+        .subscriptions
+        .get()
+        .map(|subscriptions| subscriptions.machine())
+        .or_else(|| shared.members.get().map(|members| members.server.as_str()))
 }
 
 /// A TLS configuration for the server: `chain` (each certificate DER, the server's own first)
