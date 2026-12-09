@@ -8346,8 +8346,19 @@ impl<'m> Writer<'m> {
         if action.expr.trim().is_empty() {
             return Some(format!("Unchanged({d})"));
         }
+        // A value read from a field its schema marks, or computed from one,
+        // is written as the mark's marker and computed by no lane
+        // (docs/adr/0109, Open question 9), so the model reads the
+        // expression every lane lowers.
+        let marks = crate::forge::sensitivity::Marks::of_statechart(self.model);
+        let marker = self
+            .typed_here(trigger, |_, ctx| {
+                crate::forge::sensitivity::logged_marker(&action.expr, ctx, &marks)
+            })
+            .flatten();
+        let logged = marker.as_deref().unwrap_or(action.expr.as_str());
         let value = self
-            .computed_by(place, &action.expr, trigger, None, static_terms::logged)?
+            .computed_by(place, logged, trigger, None, static_terms::logged)?
             .value;
         let printed = self.print(&value, d);
         if printed.answer {
@@ -16005,6 +16016,41 @@ topology:
              IsFail(DocAnswer) THEN Fail(FailureOf(DocAnswer)) ELSE Beyond) ELSE IF \
              IsFail(DocAnswer) THEN Fail(FailureOf(DocAnswer)) ELSE Beyond), LAMBDA DocGot: \
              Unchanged(data), <<Variant(\"Ev_error_2eexecution\", UNIT)>>)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09, and docs/adr/0109, Open
+    /// question 9: a `<log>` of a value read from a field its schema marks is
+    /// written by every lane as the mark's marker, and computes nothing, so it
+    /// cannot fail; the same operation on an unmarked value is computed for
+    /// its failure. Turns red if a marked value a log reads is computed, so
+    /// that the model raises error.execution where no lane does.
+    #[test]
+    fn a_log_of_a_marked_value_computes_nothing() {
+        let text = unnumbered(&both(&static_fixture(
+            r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema" src="schema_password_attempt.scxml" as="Attempt"/>
+                <datamodel>
+                    <data id="n" sce:type="uint8" expr="0"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="password.attempt" type="internal">
+                        <log label="x" expr="'left=' + (len(_event.data.password) - 1)"/>
+                    </transition>
+                    <transition event="go" type="internal">
+                        <log label="x" expr="'left=' + (n - 1)"/>
+                    </transition>
+                    <transition event="error.execution" type="internal"/>
+                </state>
+            </scxml>"##,
+        )));
+        for expected in [
+            "block = \"states.a.transitions[0]\" -> Unchanged(data)",
+            "block = \"states.a.transitions[1]\" -> Computed(data, (LET DocAnswer == \
+             Sub(\"uint8\", data.n, 1) IN",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }

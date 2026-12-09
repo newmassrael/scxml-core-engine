@@ -5015,11 +5015,12 @@ the model keeps of it only whether computing its expression fails, which raises
 texts (`'id=' + cfg.id + ' n=' + n`) is its operands, a join among them taken
 apart too, computed in the order every lane computes them: the join itself never
 fails, since the text of a text is itself, the text of an integer its decimal
-digits, and no lane bounds a logged text. An operand a join does not carry (a
-boolean, a real, an optional value, a byte string) is refused, and so is an
-operand whose computation the model has no translation for, by name
-(`formal/no-translation`). A join whose value a place reads (an `<assign>`, a
-`<param>`, a condition) stays refused until its form is written.
+digits, and no lane bounds a logged text. A log of a marked value (above) is the
+marker's literal, as every lane lowers it, and computes nothing. An operand a
+join does not carry (a boolean, a real, an optional value, a byte string) is
+refused, and so is an operand whose computation the model has no translation
+for, by name (`formal/no-translation`). A join whose value a place reads (an
+`<assign>`, a `<param>`, a condition) stays refused until its form is written.
 
 **An enum field of a payload.** An event whose schema declares an enum field
 (`<data id="layout" sce:type="enum:ViewMode" sce:direction="in"/>`) is read as

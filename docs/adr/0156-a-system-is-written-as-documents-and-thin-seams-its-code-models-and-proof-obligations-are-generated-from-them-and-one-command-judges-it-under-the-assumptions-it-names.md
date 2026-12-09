@@ -1713,7 +1713,11 @@ refused for that construct alone, a concatenation of texts having no form in D17
    text, a `<param>`, a comparison) is not a `<log>`'s and keeps D17's refusal until the join's form is written, which
    needs a text's decimal digits of either sign (Values.tla's `DecimalText` spells a natural number) and the bound of
    the place it lands in.
-4. **Tests.** `formal::document_model`'s `a_log_that_joins_texts_is_computed_for_its_failures_alone` (a join of a
+4. **A log of a marked value computes nothing.** Every lane writes a `<log>` that reads a field its schema marks
+   (docs/adr/0109, Open question 9) as the mark's marker, the expression lowered being the marker's literal, so it never
+   fails there; the model reads the same expression (`forge::sensitivity::logged_marker`), and its step is `Unchanged`.
+   Held by `formal::document_model`'s `a_log_of_a_marked_value_computes_nothing`.
+5. **Tests.** `formal::document_model`'s `a_log_that_joins_texts_is_computed_for_its_failures_alone` (a join of a
    record's field and a variable with texts is `Unchanged`, a join of checked operations, one in a nested join, is
    computed in order) and `a_log_that_joins_a_boolean_is_refused_by_what_it_joins`; `formal::properties`'s
    `a_machine_that_logs_joined_texts_has_its_model`, over the fixture `logged_joins.scxml`, which the formal-models
