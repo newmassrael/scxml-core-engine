@@ -979,7 +979,7 @@ impl Product {
     /// invariant of its specification, a property of the specification with
     /// what its progress guarantees are judged with, or nothing, of the
     /// specification whose states carry a predicate
-    /// ([`Product::possibles_module`]). The product extends the value
+    /// ([`Product::carrying_module`]). The product extends the value
     /// modules, whose parts a run gives as the members' own runs do; every
     /// other constant of a member is given where the product instantiates
     /// it. Each run checks beside that no queue of a member is given more
@@ -1022,12 +1022,13 @@ impl Product {
         format!("SPECIFICATION {spec}\n{constants}{checked}CHECK_DEADLOCK FALSE\n")
     }
 
-    /// The module whose states carry whether each of `predicates` holds,
-    /// for the one graph `AG EF` of each is decided over (docs/adr/0115,
-    /// D9): its name and its text.
-    pub fn possibles_module(&self, predicates: &[&str]) -> (String, String) {
+    /// The module whose states carry whether each of `predicates` holds, for
+    /// the one graph whether each holds in every state, or `AG EF` of it, is
+    /// decided over (docs/adr/0115, D9 and D15, "One search for many
+    /// checks"): its name and its text.
+    pub fn carrying_module(&self, predicates: &[&str]) -> (String, String) {
         let name = format!("{}Possible", self.module);
-        let text = crate::formal::models::possible_module_each(
+        let text = crate::formal::models::carrying_module_each(
             &name,
             &self.module,
             predicates,
@@ -5371,7 +5372,7 @@ mod tests {
             "{graph}"
         );
         assert_eq!(
-            product.possibles_module(&["Guarantee5"]),
+            product.carrying_module(&["Guarantee5"]),
             (
                 "holders_propertiesProductPossible".to_string(),
                 "---- MODULE holders_propertiesProductPossible ----\nEXTENDS \

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
-//! The checks a judgement asks of one state graph, made by as few runs of TLC
-//! as TLC's answers allow (docs/adr/0115, D15, "One search for many checks").
+//! The checks a judgement asks of the behaviours of one specification, made
+//! by as few runs of TLC as TLC's answers allow (docs/adr/0115, D15, "One
+//! search for many checks").
 //!
 //! A model checker builds the state graph of a specification once and checks
 //! every property asked of it over that graph (Clarke, Grumberg and Peled,
@@ -11,8 +12,15 @@
 //! the run at the first it finds broken. So the checks of one specification
 //! are made in one run; a run that breaks one is read as that check's answer,
 //! and the others are run again without it. A run that breaks nothing
-//! answers every check it made, and a document none of whose checks is
-//! broken is judged by one run.
+//! answers every check it made.
+//!
+//! A check that only asks whether a predicate holds in every reachable state
+//! is decided over the one graph of the states instead ([`super::states`]),
+//! which no check broken ends. What is settled here is what needs TLC's run:
+//! the temporal properties, whose violation is a behaviour; the witness of
+//! each `<sce:possible>` that holds, a run from the start to a state where it
+//! holds, each run ended at the first such state; and the invariants of a
+//! judgement whose graph was not read.
 //!
 //! What TLC names decides what a run that breaks a check says:
 //!
