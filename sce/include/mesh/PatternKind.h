@@ -3,10 +3,11 @@
 //
 // SCE Mesh PatternKind — wire-stable communication pattern discriminator.
 //
-// Values are IMMUTABLE once shipped. Range 1-9 is in use; 10-13 is reserved
-// for future Stream patterns — wire-layer optimizations on EventSubscribe /
-// EventNotification that pair an initial state snapshot with delta-encoded
-// change events (SCE_MESH.md §mesh-8.1). 14-20 cover the full remote invoke
+// Values are IMMUTABLE once shipped. Range 1-9 is in use; 10-13 carry a
+// subscription to a published value (docs/adr/0152, D4: valueSubscribe,
+// valueReset, valueChange, valueEnd), which the C++ router does not carry and
+// its build refuses, so this set leaves them out as it leaves out 22, and
+// dispatchEnvelope drops one as a value it does not know. 14-20 cover the full remote invoke
 // lifecycle (§mesh-9.6.2, Session F) — all seven wires are active and carry
 // the parent/child session lifecycle: wire 14 `InvokeStart` (P→C) starts
 // a child session, wire 15 `InvokeStarted` (C→P) stashes the child's
@@ -37,8 +38,8 @@ enum class PatternKind : uint16_t {
     FieldRead = 7,
     FieldWrite = 8,
     FieldNotify = 9,
-    // 10-13 RESERVED for Stream* variants (snapshot + delta wire-layer optimization, SCE_MESH.md §mesh-8.1). Do not
-    // assign. SCE_MESH.md §mesh-9.6.2 — full remote invoke lifecycle (Session F). All seven wires (14-20) are active;
+    // 10-13 are a subscription's patterns (docs/adr/0152, D4), which the C++ router does not carry. SCE_MESH.md
+    // §mesh-9.6.2 — full remote invoke lifecycle (Session F). All seven wires (14-20) are active;
     // each carries one edge of the §scxml-6.4 parent/child session lifecycle over same-device shm.
     InvokeStart = 14,
     InvokeStarted = 15,
