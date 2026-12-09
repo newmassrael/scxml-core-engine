@@ -637,12 +637,12 @@ of it, refused at that observation with why (ADR 0190, D4).
      `sce:targets` (S9 to S12): the session's id chosen once as it starts, among the ids its targets name and one
      no target names, a send to it the session's own and a send to any other id failing as the runtime fails it
      (`error.communication`). There is no route by a session's id between the members of a deployment, and the
-     product makes none.
+     product makes none. *(S9 to S12; landed)*
    - (d) A child session an `<invoke>` of a SCXML document starts, inside its parent's model (D6): the child's
      document a copy for each `<invoke>` element, which holds at most one child at once, started when its state is
      entered and cancelled when it is left; `#_<invokeid>` taken to the copy, the child's `#_parent` to the parent,
      its end the parent's `done.invoke.<id>`. A document that invokes itself, at any depth, has no finite family and
-     is refused by name. *(S20 to S28)*
+     is refused by name. *(S20 to S28; landed)*
 12. Left, for a reason of its own:
    - An assumption that reads what the machine sent (D3) and a guarantee over two machines (D9): a wire's history
      in the contract.
