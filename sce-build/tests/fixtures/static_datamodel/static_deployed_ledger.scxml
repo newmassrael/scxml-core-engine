@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "A value the deployment
+  supplies" and "State an algorithm takes and gives back"; docs/adr/0109, D12): a
+  machine lends an imported algorithm a table its deployment supplies, a list of
+  records of a larger bound than any list of those records the machine keeps itself.
+
+  `table` is a list of at most six records of `schema_entry.scxml`, the deployment's,
+  and `recent` a list of at most two of the machine's own, which each `ledger.entry`
+  appends its line to. `totals` asks `TotalOf` (algorithm_ledger_total.scxml) of the
+  table and of the recent lines, and holds each answer. Both calls hand a list of the
+  same records to the same parameter, so a backend that copies a lent list into storage
+  of a bound sizes that storage for the table: the algorithm is handed every line of
+  it and none it was not.
+
+  The C11 driver (backends/c/tests/integration/test_static_scalars.c) reads a table
+  of six lines with the machine's own reader, starts the machine from it, and holds
+  the two totals to the lines each list holds.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="static_deployed_ledger">
+  <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
+  <sce:import kind="event-schema" src="schema_total.scxml" as="Total"/>
+  <sce:import kind="algorithm" src="algorithm_ledger_total.scxml" as="TotalOf"/>
+  <datamodel>
+    <data id="table" sce:type="list&lt;record:Entry&gt;[6]" sce:from="deployment"/>
+    <data id="recent" sce:type="list&lt;record:Entry&gt;[2]" sce:direction="out"/>
+    <data id="line" sce:type="record:Entry">
+      <sce:set name="id" expr="0"/>
+      <sce:set name="amount" expr="0"/>
+    </data>
+    <data id="table_total" sce:type="record:Total" sce:direction="out">
+      <sce:set name="count" expr="0"/>
+      <sce:set name="sum" expr="0"/>
+    </data>
+    <data id="recent_total" sce:type="record:Total" sce:direction="out">
+      <sce:set name="count" expr="0"/>
+      <sce:set name="sum" expr="0"/>
+    </data>
+    <data id="refusals" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="ledger.entry" type="internal">
+      <assign location="line" expr="_event.data"/>
+      <sce:append target="recent" expr="line"/>
+    </transition>
+    <transition event="totals" type="internal">
+      <assign location="table_total" expr="TotalOf(table)"/>
+      <assign location="recent_total" expr="TotalOf(recent)"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="refusals" expr="refusals + 1"/>
+    </transition>
+  </state>
+</scxml>
