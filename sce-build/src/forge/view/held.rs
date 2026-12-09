@@ -69,6 +69,9 @@ pub struct ResolvedView {
     /// names them: what the cursor of a subscription to the value names a row
     /// by (docs/adr/0152, D3).
     pub key: Vec<String>,
+    /// Whether the view declares parameters (docs/adr/0194, D1): a value per
+    /// binding of them, which no subscription names (D10).
+    pub parameters: bool,
     /// Each table of the view and of the views it reads, in the order the
     /// documents declare them, with the variable bound to it.
     pub tables: Vec<BoundTable>,
@@ -293,6 +296,7 @@ fn resolve_one(
             row: row.0,
             viewer: typed.plan.viewer.is_some(),
             key: query.result.key.clone(),
+            parameters: !typed.plan.parameters.is_empty(),
             tables,
         },
         record,

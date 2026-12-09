@@ -635,6 +635,9 @@ fn subscribed_key(
 /// say together of the values the machine publishes to subscribers
 /// (docs/adr/0152, D1, D4 and D9), in the order its `subscribable:` lists them:
 ///
+/// * a value that names a variable holding a view with parameters, a value
+///   per binding a client chooses (docs/adr/0194, D10;
+///   [`CodegenError::ParameterizedViewSubscribed`]);
 /// * a value the document does not hold as the entry says
 ///   ([`CodegenError::SubscribableMismatch`]);
 /// * the cursors of the subscriptions an instance of an open machine the
@@ -657,6 +660,15 @@ pub fn check_document(
         return Ok(());
     };
     for entry in own.subscribable.iter().flatten() {
+        if let Some(held) = model.views.iter().find(|held| {
+            held.id == entry.value && held.resolved.as_ref().is_some_and(|view| view.parameters)
+        }) {
+            return Err(CodegenError::ParameterizedViewSubscribed {
+                machine: machine.to_string(),
+                value: entry.value.clone(),
+                view: held.view.clone(),
+            });
+        }
         let key =
             subscribed_key(model, entry).map_err(|reason| CodegenError::SubscribableMismatch {
                 machine: machine.to_string(),
@@ -1344,6 +1356,7 @@ topology:
                     row: "Task".to_string(),
                     viewer,
                     key: vec!["id".to_string()],
+                    parameters: false,
                     tables: Vec::new(),
                 }),
                 ..HeldView::default()
@@ -1367,6 +1380,43 @@ topology:
             },
         );
         model
+    }
+
+    /// docs/adr/0194, D10: a value that names a variable holding a view with
+    /// parameters is refused as `view/parameterized-view-subscribed`, before
+    /// what else the entry says is asked, and the same view without them
+    /// passes. Red if the view's parameters are not read, or are read after
+    /// the checks a view without them passes.
+    #[test]
+    fn a_view_with_parameters_is_not_subscribed() {
+        let cfg =
+            parse_deploy_str(&subscribing(&[entry("my_tasks", "viewer")])).expect("a deployment");
+        let passed = check_document("rooms", &document(Vec::new(), true), &cfg);
+        assert!(passed.is_ok(), "{passed:?}");
+        let mut model = document(Vec::new(), true);
+        if let Some(view) = model.views[0].resolved.as_mut() {
+            view.parameters = true;
+        }
+        match check_document("rooms", &model, &cfg) {
+            Err(CodegenError::ParameterizedViewSubscribed {
+                machine,
+                value,
+                view,
+            }) => {
+                assert_eq!(machine, "rooms");
+                assert_eq!(value, "my_tasks");
+                assert_eq!(view, "Tasks");
+            }
+            other => panic!("expected ParameterizedViewSubscribed, got {other:?}"),
+        }
+        // A list of machines for a view with a viewer is a mismatch of its
+        // own, and the parameters are said first.
+        let listed =
+            parse_deploy_str(&subscribing(&[entry("my_tasks", "[phone]")])).expect("a deployment");
+        assert!(matches!(
+            check_document("rooms", &model, &listed),
+            Err(CodegenError::ParameterizedViewSubscribed { .. })
+        ));
     }
 
     /// docs/adr/0152, D1: the value an entry names is a variable of the

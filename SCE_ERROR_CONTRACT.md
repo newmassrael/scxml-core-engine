@@ -1498,6 +1498,7 @@ references against a real document and drift silently.
 | `mesh/topology-uncovered-events` | `mesh-topology` | no | SCE Mesh §9 |
 | `mesh/topology-unresolved-targets` | `mesh-topology` | no | SCE Mesh §9 |
 | `timer/slot-overflow` | `mesh-deploy` | no | SCE Protocol-Synthesis RFC §5.D |
+| `view/parameterized-view-subscribed` | `mesh-codegen` | no | ADR 0194 D10 |
 
 ### 5.4 Formal
 

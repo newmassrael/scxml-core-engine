@@ -4448,6 +4448,18 @@ pub enum CodegenError {
         reason: String,
     },
 
+    /// A value of a machine's `subscribable:` that names a variable holding
+    /// a view with parameters (docs/adr/0194, D10): a subscription names one
+    /// value and keeps its changelog (docs/adr/0152, D2), and such a view has
+    /// a value per binding of its parameters, which a client chooses. Read
+    /// where the machine is generated with its deployment.
+    #[error("machine '{machine}': `subscribable:` entry '{value}' in deploy.yaml names a variable that holds the view '{view}', which has parameters: a subscription names one value and keeps its changelog, and the view has a value per binding of its parameters (docs/adr/0194, D10). Remove the entry, or hold a view without parameters in the variable.")]
+    ParameterizedViewSubscribed {
+        machine: String,
+        value: String,
+        view: String,
+    },
+
     /// The cursors of the subscriptions an instance holds do not fit, at their
     /// largest, in the body of the one request that carries them
     /// (docs/adr/0152, D4 and D9): `max_subscriptions` `ValueSubscribe`
@@ -7553,6 +7565,20 @@ fn codegen_fields(e: &CodegenError) -> DiagnosticPayload {
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), value.clone(), reason.clone()],
+        },
+        CodegenError::ParameterizedViewSubscribed {
+            machine,
+            value,
+            view,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ViewParameterizedViewSubscribed,
+            stage: Stage::MeshCodegen,
+            // The value as the deployment names it.
+            actual: Some(value.clone()),
+            // Remove the entry or hold another view: the author's.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), value.clone(), view.clone()],
         },
         CodegenError::SubscribableCursorsExceedBody {
             machine,

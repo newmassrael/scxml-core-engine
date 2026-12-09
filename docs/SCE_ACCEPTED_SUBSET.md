@@ -859,7 +859,8 @@ two, in a bound of another column than the seek column, or in a document of rela
 (`view/parameter-type-mismatch`); parameters with no page, and a page or an `after`
 record of another shape (`view/page-mismatch`); a page of a view that states no order
 (`view/bound-without-order`); and a view that reads a view with parameters as a table
-(`view/parameterized-view-read`). A page is the rows of the binding whose seek key is
+(`view/parameterized-view-read`); where the machine is generated with its
+deployment, a `subscribable:` value that holds one (`view/parameterized-view-subscribed`). A page is the rows of the binding whose seek key is
 after `after`, the first `min(limit, bound)` of them, `total` the count of the binding's
 rows and `next` the seek key of the last row read where a row follows it: the reference
 evaluator answers it, and `sce-codegen view eval --param NAME=JSON --after JSON
@@ -2204,7 +2205,9 @@ Where the machine is generated with its deployment, the document is read
 (`mesh/codegen-subscribable-mismatch`): the value names a variable of the
 document that is published (`sce:direction="out"`) and typed, or that holds a
 view; `audience: viewer` names a view with a viewer, and a list of machines a
-published variable or a view with none. The cursors of the subscriptions one
+published variable or a view with none. A view with parameters is a value per
+binding a client chooses, and no subscription names one
+(`view/parameterized-view-subscribed`, docs/adr/0194 D10). The cursors of the subscriptions one
 instance holds travel in the body of each of its requests (D4), so
 `max_subscriptions` `ValueSubscribe` records, each at its largest (the value's
 name, a session key of 256 bytes, a generation, a version, and the key the next
@@ -14285,7 +14288,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (736 codes)
+## Appendix — `DiagnosticCode` index (737 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14653,6 +14656,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `view/parameter-type-mismatch` | Validation |
 | `view/page-mismatch` | Validation |
 | `view/parameterized-view-read` | Validation |
+| `view/parameterized-view-subscribed` | Mesh Codegen |
 | `view/backend-unsupported` | Generate |
 | `view/binding-mismatch` | Validation |
 | `view/assigned` | Validation |
