@@ -3966,7 +3966,12 @@ fn absent(against: &Ty) -> Result<Typed<Tla>, String> {
 /// D17), written as the model writes a field of a record of the machine's
 /// own, of the type its kind is read as ([`Ty::of_held`]).
 fn field_of(read: Typed<Tla>, field: &str) -> Result<Typed<Tla>, String> {
-    let Ty::Value(Held::Record { alias, fields }) = &read.ty else {
+    let Ty::Value(Held::Record {
+        alias,
+        identity,
+        fields,
+    }) = &read.ty
+    else {
         return Err(format!(
             "`.{field}` of {}, and a property reads a field of a record alone",
             read.ty.word()
@@ -3980,6 +3985,7 @@ fn field_of(read: Typed<Tla>, field: &str) -> Result<Typed<Tla>, String> {
         term: read.term.written().operand(),
         held: Held::Record {
             alias: alias.clone(),
+            identity: identity.clone(),
             fields: fields.clone(),
         },
     };
