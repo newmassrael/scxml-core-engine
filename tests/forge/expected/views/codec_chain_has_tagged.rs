@@ -526,7 +526,7 @@ pub trait CodecChainHasTaggedForm: ::sce_forge_runtime::__private::Form {
     /// The `header` field.
     fn header(&self) -> u8;
     /// The fields `entries.has(0x7) || entries.has(0x9) || header.wide` decides, held together (docs/adr/0065 §6 R4).
-    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>>;
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -538,7 +538,7 @@ impl<T: CodecChainHasTaggedForm + ?Sized> CodecChainHasTaggedForm for &T {
     fn header(&self) -> u8 {
         (**self).header()
     }
-    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
         (**self).entries_has_0x7_has_0x9_header_wide()
     }
     #[inline]
@@ -583,7 +583,7 @@ pub struct CodecChainHasTaggedParts<'a> {
 impl<'a> ::sce_forge_runtime::__private::Form for CodecChainHasTaggedParts<'a> {}
 
 impl<'a> CodecChainHasTaggedForm for CodecChainHasTaggedParts<'a> {
-    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
         match &self.entries_has_0x7_has_0x9_header_wide {
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries: entries.iter(), priority: *priority },
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries: entries.iter(), priority: *priority },
@@ -627,7 +627,7 @@ impl<'a> CodecChainHasTaggedParts<'a> {
 impl<S: CodecChainHasTaggedWrite> ::sce_forge_runtime::__private::Form for CodecChainHasTaggedOwned<S> {}
 
 impl<S: CodecChainHasTaggedWrite> CodecChainHasTaggedForm for CodecChainHasTaggedOwned<S> {
-    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
         match &self.entries_has_0x7_has_0x9_header_wide {
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries: entries.list_iter(), priority: *priority },
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries: entries.list_iter(), priority: *priority },
@@ -651,7 +651,7 @@ impl<S: CodecChainHasTaggedWrite> CodecChainHasTaggedForm for CodecChainHasTagge
 impl<'a> ::sce_forge_runtime::__private::Form for CodecChainHasTaggedView<'a> {}
 
 impl<'a> CodecChainHasTaggedForm for CodecChainHasTaggedView<'a> {
-    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
+    fn entries_has_0x7_has_0x9_header_wide(&self) -> CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryForm> + Clone, 3>> {
         match &self.entries_has_0x7_has_0x9_header_wide {
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9Wide { entries: entries.iter(), priority: *priority },
             CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries, priority } => CodecChainHasTaggedEntriesHas0x7Has0x9HeaderWide::Has0x7Has0x9 { entries: entries.iter(), priority: *priority },

@@ -399,7 +399,7 @@ pub trait CodecZenohMsgPutForm: ::sce_forge_runtime::__private::Form {
     /// The `encoding` field.
     fn encoding(&self) -> Option<&impl super::codec_zenoh_encoding::CodecZenohEncodingForm>;
     /// The `extensions` field.
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
     /// The `payload` field.
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>;
 
@@ -419,7 +419,7 @@ impl<T: CodecZenohMsgPutForm + ?Sized> CodecZenohMsgPutForm for &T {
     fn encoding(&self) -> Option<&impl super::codec_zenoh_encoding::CodecZenohEncodingForm> {
         (**self).encoding()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         (**self).extensions()
     }
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
@@ -484,7 +484,7 @@ impl<'a> CodecZenohMsgPutForm for CodecZenohMsgPutParts<'a> {
     fn encoding(&self) -> Option<&impl super::codec_zenoh_encoding::CodecZenohEncodingForm> {
         self.encoding.as_option()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
@@ -531,7 +531,7 @@ impl<S: CodecZenohMsgPutWrite> CodecZenohMsgPutForm for CodecZenohMsgPutOwned<S>
     fn encoding(&self) -> Option<&impl super::codec_zenoh_encoding::CodecZenohEncodingForm> {
         self.encoding.as_option()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.list_iter())
     }
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
@@ -555,7 +555,7 @@ impl<'a> CodecZenohMsgPutForm for CodecZenohMsgPutView<'a> {
     fn encoding(&self) -> Option<&impl super::codec_zenoh_encoding::CodecZenohEncodingForm> {
         self.encoding.as_option()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
     fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {

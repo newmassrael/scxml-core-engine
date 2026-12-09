@@ -544,7 +544,7 @@ pub trait CodecZenohRequestEnvelopeForm: ::sce_forge_runtime::__private::Form {
     /// The `keyexpr` field.
     fn keyexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm;
     /// The `extensions` field.
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
 }
 
 /// The forms of `CodecZenohRequest` its printed body writes: their fields
@@ -582,7 +582,7 @@ impl<T: CodecZenohRequestEnvelopeForm + ?Sized> CodecZenohRequestEnvelopeForm fo
     fn keyexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         (**self).keyexpr()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         (**self).extensions()
     }
 }
@@ -688,7 +688,7 @@ impl<'a> CodecZenohRequestEnvelopeForm for CodecZenohRequestParts<'a> {
     fn keyexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         &self.keyexpr
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
 }
@@ -718,7 +718,7 @@ impl<'a> CodecZenohRequestEnvelopeForm for CodecZenohRequestEnvelopeParts<'a> {
     fn keyexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         &self.keyexpr
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
 }
@@ -773,7 +773,7 @@ impl<S: CodecZenohRequestWrite> CodecZenohRequestEnvelopeForm for CodecZenohRequ
     fn keyexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         &self.keyexpr
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.list_iter())
     }
 }
@@ -805,7 +805,7 @@ impl<'a> CodecZenohRequestEnvelopeForm for CodecZenohRequestView<'a> {
     fn keyexpr(&self) -> &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm {
         &self.keyexpr
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
 }
@@ -874,7 +874,7 @@ impl CodecZenohRequestWire {
     /// returned it: one copy for the values whose fields have these types,
     /// whatever arm each holds (docs/adr/0126).
     #[inline(never)]
-    fn write_envelope<K: SceSink>(_s_header: u8, _s_rid: u64, _s_keyexpr: &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm, _s_extensions: Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>, w: &mut K, over: &CodecZenohRequestOverrides) -> Result<(), K::Error> {
+    fn write_envelope<K: SceSink>(_s_header: u8, _s_rid: u64, _s_keyexpr: &impl super::codec_zenoh_wireexpr::CodecZenohWireexprForm, _s_extensions: Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>, w: &mut K, over: &CodecZenohRequestOverrides) -> Result<(), K::Error> {
         let _k_extensions: usize = _s_extensions.clone().map_or(0, |_l| _l.len());
         let _n_d_header_n_0: usize = usize::from(super::codec_zenoh_wireexpr::CodecZenohWireexprWire::input_n(_s_keyexpr));
         let _p_header_z_0: bool = _s_extensions.clone().is_some();

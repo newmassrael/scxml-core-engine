@@ -285,7 +285,7 @@ impl<S: CodecNestedBodyStorage> CodecNestedBodyIn<S> {
 #[doc(hidden)]
 pub trait CodecNestedBodyForm: ::sce_forge_runtime::__private::Form {
     /// The `locs` field.
-    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4>;
+    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -294,7 +294,7 @@ pub trait CodecNestedBodyForm: ::sce_forge_runtime::__private::Form {
 }
 
 impl<T: CodecNestedBodyForm + ?Sized> CodecNestedBodyForm for &T {
-    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4> {
+    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4> {
         (**self).locs()
     }
     #[inline]
@@ -331,7 +331,7 @@ pub struct CodecNestedBodyParts<'a> {
 impl<'a> ::sce_forge_runtime::__private::Form for CodecNestedBodyParts<'a> {}
 
 impl<'a> CodecNestedBodyForm for CodecNestedBodyParts<'a> {
-    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4> {
+    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4> {
         self.locs.iter()
     }
     #[inline]
@@ -362,7 +362,7 @@ impl<'a> CodecNestedBodyParts<'a> {
 impl<S: CodecNestedBodyWrite> ::sce_forge_runtime::__private::Form for CodecNestedBodyOwned<S> {}
 
 impl<S: CodecNestedBodyWrite> CodecNestedBodyForm for CodecNestedBodyOwned<S> {
-    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4> {
+    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4> {
         self.locs.list_iter()
     }
     #[inline]
@@ -374,7 +374,7 @@ impl<S: CodecNestedBodyWrite> CodecNestedBodyForm for CodecNestedBodyOwned<S> {
 impl<'a> ::sce_forge_runtime::__private::Form for CodecNestedBodyView<'a> {}
 
 impl<'a> CodecNestedBodyForm for CodecNestedBodyView<'a> {
-    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4> {
+    fn locs(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_locator::CodecZenohLocatorForm> + Clone, 4> {
         self.locs.iter()
     }
     #[inline]

@@ -380,7 +380,7 @@ pub trait CodecZenohMsgDelForm: ::sce_forge_runtime::__private::Form {
     /// The `timestamp` field.
     fn timestamp(&self) -> Option<&impl super::codec_zenoh_timestamp::CodecZenohTimestampForm>;
     /// The `extensions` field.
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>>;
 
     /// [`Self::write_form`] with the flags a parent sets in place of the
     /// ones the value holds.
@@ -402,7 +402,7 @@ impl<T: CodecZenohMsgDelForm + ?Sized> CodecZenohMsgDelForm for &T {
     fn timestamp(&self) -> Option<&impl super::codec_zenoh_timestamp::CodecZenohTimestampForm> {
         (**self).timestamp()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         (**self).extensions()
     }
     #[inline]
@@ -453,7 +453,7 @@ impl<'a> CodecZenohMsgDelForm for CodecZenohMsgDelParts<'a> {
     fn timestamp(&self) -> Option<&impl super::codec_zenoh_timestamp::CodecZenohTimestampForm> {
         self.timestamp.as_option()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
     #[inline]
@@ -492,7 +492,7 @@ impl<S: CodecZenohMsgDelWrite> CodecZenohMsgDelForm for CodecZenohMsgDelOwned<S>
     fn timestamp(&self) -> Option<&impl super::codec_zenoh_timestamp::CodecZenohTimestampForm> {
         self.timestamp.as_option()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.list_iter())
     }
     #[inline]
@@ -510,7 +510,7 @@ impl<'a> CodecZenohMsgDelForm for CodecZenohMsgDelView<'a> {
     fn timestamp(&self) -> Option<&impl super::codec_zenoh_timestamp::CodecZenohTimestampForm> {
         self.timestamp.as_option()
     }
-    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntryForm> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_option().map(|_l| _l.iter())
     }
     #[inline]

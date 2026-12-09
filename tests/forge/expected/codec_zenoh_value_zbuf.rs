@@ -366,7 +366,7 @@ impl<Slices: Default, Value: Default> Default for CodecZenohValueZbufAfterShm<Sl
 #[doc(hidden)]
 pub trait CodecZenohValueZbufForm: ::sce_forge_runtime::__private::Form {
     /// The fields `after_shm` decides, held together (docs/adr/0065 §6 R4).
-    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>>;
+    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -375,7 +375,7 @@ pub trait CodecZenohValueZbufForm: ::sce_forge_runtime::__private::Form {
 }
 
 impl<T: CodecZenohValueZbufForm + ?Sized> CodecZenohValueZbufForm for &T {
-    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
+    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
         (**self).after_shm()
     }
     #[inline]
@@ -416,7 +416,7 @@ pub struct CodecZenohValueZbufParts<'a> {
 impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohValueZbufParts<'a> {}
 
 impl<'a> CodecZenohValueZbufForm for CodecZenohValueZbufParts<'a> {
-    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
+    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
         match &self.after_shm {
             CodecZenohValueZbufAfterShm::AfterShm { encoding, slices, value_len } => CodecZenohValueZbufAfterShm::AfterShm { encoding: *encoding, slices: slices.iter(), value_len: *value_len },
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => CodecZenohValueZbufAfterShm::NotAfterShm { value: *value },
@@ -450,7 +450,7 @@ impl<'a> CodecZenohValueZbufParts<'a> {
 impl<S: CodecZenohValueZbufWrite> ::sce_forge_runtime::__private::Form for CodecZenohValueZbufOwned<S> {}
 
 impl<S: CodecZenohValueZbufWrite> CodecZenohValueZbufForm for CodecZenohValueZbufOwned<S> {
-    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
+    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
         match &self.after_shm {
             CodecZenohValueZbufAfterShm::AfterShm { encoding, slices, value_len } => CodecZenohValueZbufAfterShm::AfterShm { encoding: *encoding, slices: slices.list_iter(), value_len: *value_len },
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => CodecZenohValueZbufAfterShm::NotAfterShm { value: value.as_bytes() },
@@ -465,7 +465,7 @@ impl<S: CodecZenohValueZbufWrite> CodecZenohValueZbufForm for CodecZenohValueZbu
 impl<'a> ::sce_forge_runtime::__private::Form for CodecZenohValueZbufView<'a> {}
 
 impl<'a> CodecZenohValueZbufForm for CodecZenohValueZbufView<'a> {
-    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
+    fn after_shm(&self) -> CodecZenohValueZbufAfterShm<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_zenoh_value_slice::CodecZenohValueSliceForm> + Clone, { usize::MAX }>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>> {
         match &self.after_shm {
             CodecZenohValueZbufAfterShm::AfterShm { encoding, slices, value_len } => CodecZenohValueZbufAfterShm::AfterShm { encoding: *encoding, slices: slices.iter(), value_len: *value_len },
             CodecZenohValueZbufAfterShm::NotAfterShm { value } => CodecZenohValueZbufAfterShm::NotAfterShm { value: *value },

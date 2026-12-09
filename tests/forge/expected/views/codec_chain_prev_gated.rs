@@ -387,7 +387,7 @@ pub trait CodecChainPrevGatedForm: ::sce_forge_runtime::__private::Form {
     /// The `head` field.
     fn head(&self) -> u8;
     /// The `entries` field.
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>>;
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -399,7 +399,7 @@ impl<T: CodecChainPrevGatedForm + ?Sized> CodecChainPrevGatedForm for &T {
     fn head(&self) -> u8 {
         (**self).head()
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>> {
         (**self).entries()
     }
     #[inline]
@@ -443,7 +443,7 @@ impl<'a> CodecChainPrevGatedForm for CodecChainPrevGatedParts<'a> {
     fn head(&self) -> u8 {
         self.head
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>> {
         self.entries.as_option().map(|_l| _l.walk())
     }
     #[inline]
@@ -478,7 +478,7 @@ impl<S: CodecChainPrevGatedWrite> CodecChainPrevGatedForm for CodecChainPrevGate
     fn head(&self) -> u8 {
         self.head
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>> {
         self.entries.as_option().map(|_l| _l.list_walk())
     }
     #[inline]
@@ -493,7 +493,7 @@ impl<'a> CodecChainPrevGatedForm for CodecChainPrevGatedView<'a> {
     fn head(&self) -> u8 {
         self.head
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_prev_entry::CodecChainPrevEntryForm> + Clone, 4, 1>, CodecChainPrevGatedEntriesLaw>> {
         self.entries.as_option().map(|_l| _l.walk())
     }
     #[inline]

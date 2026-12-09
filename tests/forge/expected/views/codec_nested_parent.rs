@@ -325,7 +325,7 @@ pub trait CodecNestedParentForm: ::sce_forge_runtime::__private::Form {
     /// The `optional_body` field.
     fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodyForm>;
     /// The `body_list` field.
-    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4>;
+    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -343,7 +343,7 @@ impl<T: CodecNestedParentForm + ?Sized> CodecNestedParentForm for &T {
     fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodyForm> {
         (**self).optional_body()
     }
-    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
+    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
         (**self).body_list()
     }
     #[inline]
@@ -401,7 +401,7 @@ impl<'a> CodecNestedParentForm for CodecNestedParentParts<'a> {
     fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodyForm> {
         self.optional_body.as_option()
     }
-    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
+    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
         self.body_list.iter()
     }
     #[inline]
@@ -444,7 +444,7 @@ impl<S: CodecNestedParentWrite> CodecNestedParentForm for CodecNestedParentOwned
     fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodyForm> {
         self.optional_body.as_option()
     }
-    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
+    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
         self.body_list.list_iter()
     }
     #[inline]
@@ -465,7 +465,7 @@ impl<'a> CodecNestedParentForm for CodecNestedParentView<'a> {
     fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodyForm> {
         self.optional_body.as_option()
     }
-    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
+    fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_nested_body::CodecNestedBodyForm> + Clone, 4> {
         self.body_list.iter()
     }
     #[inline]

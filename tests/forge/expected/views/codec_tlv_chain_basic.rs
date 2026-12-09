@@ -294,7 +294,7 @@ pub trait CodecTlvChainBasicForm: ::sce_forge_runtime::__private::Form {
     /// The `header_flags` field.
     fn header_flags(&self) -> u8;
     /// The `extensions` field.
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8>;
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -306,7 +306,7 @@ impl<T: CodecTlvChainBasicForm + ?Sized> CodecTlvChainBasicForm for &T {
     fn header_flags(&self) -> u8 {
         (**self).header_flags()
     }
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8> {
         (**self).extensions()
     }
     #[inline]
@@ -350,7 +350,7 @@ impl<'a> CodecTlvChainBasicForm for CodecTlvChainBasicParts<'a> {
     fn header_flags(&self) -> u8 {
         self.header_flags
     }
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8> {
         self.extensions.iter()
     }
     #[inline]
@@ -385,7 +385,7 @@ impl<S: CodecTlvChainBasicWrite> CodecTlvChainBasicForm for CodecTlvChainBasicOw
     fn header_flags(&self) -> u8 {
         self.header_flags
     }
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8> {
         self.extensions.list_iter()
     }
     #[inline]
@@ -400,7 +400,7 @@ impl<'a> CodecTlvChainBasicForm for CodecTlvChainBasicView<'a> {
     fn header_flags(&self) -> u8 {
         self.header_flags
     }
-    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8> {
+    fn extensions(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_tlv_entry::CodecTlvEntryForm> + Clone, 8> {
         self.extensions.iter()
     }
     #[inline]

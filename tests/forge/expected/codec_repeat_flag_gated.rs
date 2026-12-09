@@ -352,7 +352,7 @@ pub trait CodecRepeatFlagGatedForm: ::sce_forge_runtime::__private::Form {
     /// The `head` field.
     fn head(&self) -> u8;
     /// The `entries` field.
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4>, CodecRepeatFlagGatedEntriesLaw>>;
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4>, CodecRepeatFlagGatedEntriesLaw>>;
 
     /// Write the value into `w` by the form the build gives the codec: its
     /// printed body, or its table. A parent writes a value it holds
@@ -364,7 +364,7 @@ impl<T: CodecRepeatFlagGatedForm + ?Sized> CodecRepeatFlagGatedForm for &T {
     fn head(&self) -> u8 {
         (**self).head()
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4>, CodecRepeatFlagGatedEntriesLaw>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4>, CodecRepeatFlagGatedEntriesLaw>> {
         (**self).entries()
     }
     #[inline]
@@ -408,7 +408,7 @@ impl<'a> CodecRepeatFlagGatedForm for CodecRepeatFlagGatedParts<'a> {
     fn head(&self) -> u8 {
         self.head
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4>, CodecRepeatFlagGatedEntriesLaw>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4>, CodecRepeatFlagGatedEntriesLaw>> {
         self.entries.as_option().map(|_l| _l.walk())
     }
     #[inline]
@@ -443,7 +443,7 @@ impl<S: CodecRepeatFlagGatedWrite> CodecRepeatFlagGatedForm for CodecRepeatFlagG
     fn head(&self) -> u8 {
         self.head
     }
-    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4>, CodecRepeatFlagGatedEntriesLaw>> {
+    fn entries(&self) -> Option<::sce_forge_runtime::codec::Lawful<::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl super::codec_chain_flag_entry::CodecChainFlagEntryForm> + Clone, 4>, CodecRepeatFlagGatedEntriesLaw>> {
         self.entries.as_option().map(|_l| _l.list_walk())
     }
     #[inline]
