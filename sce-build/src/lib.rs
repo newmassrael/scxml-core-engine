@@ -10356,9 +10356,11 @@ fn validate_and_enrich_imports(
                 ctx.enum_underlying = Some(em.underlying_type.clone());
                 ctx.enum_is_open = !em.strict_variants;
                 // The enum as the one type grammar reads it, which a type that
-                // holds it is sized by (docs/adr/0086).
-                ctx.enum_type = Some(forge::import_source::scoped_enum(em));
+                // holds it is sized by (docs/adr/0086): the document it is,
+                // which the scope of a record or a union that names the same
+                // document holds it as, so the two are one enum.
                 ctx.enum_identity = Some(source.identity());
+                ctx.enum_type = Some(forge::import_source::scoped_enum_of(em, source.identity()));
                 // A union whose tag is a value of the enum takes its revision
                 // (docs/adr/0092, section 8.1).
                 ctx.enum_revision = Some(em.revision());
