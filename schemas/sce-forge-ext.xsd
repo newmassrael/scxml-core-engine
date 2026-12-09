@@ -3189,6 +3189,21 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- docs/adr/0169, D4: an obligation the element it stands on waives, by its
+       kind (cost, in <sce:signature> for a call of an algorithm and as a child
+       of <scxml> for a macrostep of a statechart), with the reason it is waived
+       and the record or open debt that answers it. reason is optional here so
+       that one absent and one empty are refused alike, by the parser
+       (obligation/exemption-without-reason), as is a kind no exemption may
+       name (sce-build/src/forge/exemption.rs). -->
+  <xs:element name="exempt">
+    <xs:complexType>
+      <xs:attribute name="obligation" type="xs:string" use="required"/>
+      <xs:attribute name="reason" type="xs:string"/>
+      <xs:attribute name="answers" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
   <xs:element name="return">
     <xs:complexType>
       <!-- type=  inside <sce:signature>; expr=  inside body. The two

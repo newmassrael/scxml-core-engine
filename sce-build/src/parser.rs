@@ -491,6 +491,28 @@ fn root_budget(
     crate::forge::parser::read_budget_ticks(&first, diag_label, false).map(Some)
 }
 
+/// The obligations of the machine the `<sce:exempt>` children of `root` waive
+/// (docs/adr/0169, D4), read as a signature's are.
+fn root_exemptions(
+    root: &roxmltree::Node<'_, '_>,
+    diag_label: &str,
+) -> Result<
+    Vec<crate::forge::exemption::Exemption>,
+    crate::forge::error::Located<crate::forge::error::ForgeError>,
+> {
+    let mut exemptions = Vec::new();
+    for exempt in crate::forge::parser::sce_children(root, "exempt") {
+        crate::forge::parser::read_exemption(
+            &exempt,
+            diag_label,
+            crate::forge::model::ForgeKind::Statechart,
+            "<scxml>",
+            &mut exemptions,
+        )?;
+    }
+    Ok(exemptions)
+}
+
 /// Whether `name` may name a kind of host handle (docs/adr/0111, D3): an
 /// ASCII letter, then ASCII letters, digits or `_`, the one spelling every
 /// backend's identifiers take as written.
@@ -4066,6 +4088,9 @@ impl SCXMLParser {
         // default of a macrostep, read by the reader an algorithm's signature
         // reads its own with.
         let budget = root_budget(&root, diag_label)?;
+        // docs/adr/0169, D4: `<sce:exempt obligation reason>` under the root
+        // waives an obligation of the machine, with its reason.
+        let exemptions = root_exemptions(&root, diag_label)?;
 
         // SCE Accepted Subset §2.16: `<scxml sce:interface="closed">`
         // declares that every event crossing the statechart's boundary is
@@ -4214,6 +4239,7 @@ impl SCXMLParser {
             event_queue_capacity,
             scheduler_capacity,
             budget,
+            exemptions,
             interface_closed,
             transition_table_declared,
             transition_function_declared,

@@ -12,7 +12,8 @@
     "limits",
     "documents",
     "obligations",
-    "underived"
+    "underived",
+    "exemptions"
   ],
   "additionalProperties": false,
   "properties": {
@@ -394,6 +395,47 @@
             "pattern": "^ADR [0-9]{4} D[0-9]+(\\.[0-9]+)?$"
           },
           "why": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "exemptions": {
+      "description": "The exemption ledger (docs/adr/0169, D4): every `<sce:exempt>` the documents write, in the order the documents are given, each with the obligation it waives, the element it stands on, its reason and the record or open debt that answers it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "document",
+          "node",
+          "obligation",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "type": "string",
+            "minLength": 1
+          },
+          "node": {
+            "description": "The element the exemption stands on: `/scxml` for a machine's, `/scxml/sce:signature` for one of a call of an algorithm.",
+            "enum": [
+              "/scxml",
+              "/scxml/sce:signature"
+            ]
+          },
+          "obligation": {
+            "description": "The kind of obligation it waives: `cost`, the one kind an exemption may waive that the generator derives.",
+            "enum": [
+              "cost"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "answers": {
             "type": "string",
             "minLength": 1
           }

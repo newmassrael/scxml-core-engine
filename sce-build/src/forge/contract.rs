@@ -327,6 +327,7 @@ pub(crate) fn check_algorithm(
             may_fail: false,
             ensures: Vec::new(),
             budget: None,
+            exemptions: Vec::new(),
         },
         consts: m.consts.clone(),
         body: Vec::new(),

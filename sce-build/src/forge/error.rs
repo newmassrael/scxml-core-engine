@@ -3612,6 +3612,61 @@ pub enum ValidationError {
         by_deployment: bool,
     },
 
+    /// docs/adr/0169, D4: an exemption states why the obligation it names is
+    /// waived (`<sce:exempt reason>`), so a reviewer reads the reason where the
+    /// obligation stands and the obligation manifest lists it. One whose reason
+    /// is absent or empty waives nothing and is refused where it is read.
+    ///
+    /// No `fix`: the reason is the author's to write.
+    ///
+    /// Wire code: `obligation/exemption-without-reason`.
+    #[error(
+        "<sce:exempt obligation=\"{obligation}\">: an exemption states why the obligation is waived, and this one states no reason — write reason=\"...\", and answers=\"...\" where a record or an open debt answers it (docs/adr/0169, D4)"
+    )]
+    ObligationExemptionWithoutReason { obligation: String },
+
+    /// docs/adr/0169, D4: an exemption waives an obligation the generator
+    /// derives, so one that waives none is refused, and a stale one cannot
+    /// outlive its cause: a cost exemption of a call or a macrostep within its
+    /// budget, or whose cost has no value at the build's limits, and an
+    /// exemption of a kind no obligation is derived of. `subject` is what it
+    /// stands on, `why` what the generator derives there. `actual` is the
+    /// obligation it names.
+    ///
+    /// No `fix`: the repair is to remove it, or to make the obligation it names
+    /// one the document fails, and the record cannot tell which.
+    ///
+    /// Wire code: `obligation/exemption-matches-nothing`.
+    #[error(
+        "{subject}: the exemption of `{obligation}` waives no obligation the generator derives — {why}; remove it, so that an exemption cannot outlive its cause (docs/adr/0169, D4)"
+    )]
+    ObligationExemptionMatchesNothing {
+        subject: String,
+        obligation: String,
+        why: String,
+    },
+
+    /// docs/adr/0169, D4: well-formedness, totality, termination and a bound
+    /// (D2 items 1 to 4) are never exempted, since the generated code relies on
+    /// each for its memory and its progress, and no decision lets an author
+    /// waive the inductive obligations of a machine's state or a seam's
+    /// contract: only a cost budget and a property a construct requires (D3)
+    /// may be. `what` is the obligation as a reader names it, `decision` the
+    /// one that derives it; `actual` is the kind the exemption names.
+    ///
+    /// No `fix`: the repair is to discharge the obligation, which the record
+    /// cannot write.
+    ///
+    /// Wire code: `obligation/exemption-not-exemptible`.
+    #[error(
+        "<sce:exempt obligation=\"{obligation}\">: {what} ({decision}) is never exempted, since the generated code relies on it — only a cost budget (`cost`) and a property a construct requires (docs/adr/0169, D3) may be (docs/adr/0169, D4)"
+    )]
+    ObligationExemptionNotExemptible {
+        obligation: String,
+        what: String,
+        decision: String,
+    },
+
     /// SCE_FORGE.md §4.6, docs/adr/0065 §3: a codec that does not declare
     /// `sce:encode-may-fail="true"` states that its encode is total, and the
     /// encode refuses a value its source admits at `element`. Reported once

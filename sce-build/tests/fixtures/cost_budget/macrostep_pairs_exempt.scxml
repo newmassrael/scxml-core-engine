@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The machine of macrostep_pairs.scxml, whose macrostep passes the default
+  budget of a macrostep, 2^26, by the call of pairs_budgeted its transition
+  makes, and whose root waives that budget with its reason in place of
+  declaring the budget it needs (docs/adr/0169, D4).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="macrostep_pairs_exempt">
+  <sce:import kind="algorithm" src="pairs_budgeted.scxml" as="Pairs"/>
+  <sce:exempt obligation="cost" reason="a test of the exemption ledger: one check walks every pair"/>
+  <datamodel>
+    <data id="frame" sce:type="bytes[4096]" expr="''"/>
+    <data id="repeated" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="check" type="internal">
+      <assign location="repeated" expr="Pairs(frame)"/>
+    </transition>
+  </state>
+</scxml>

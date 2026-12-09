@@ -189,6 +189,9 @@
 //!   algorithm <name>(<param>: <type>, ...) [-> <type> [returns-max <n>] [may-fail]]
 //!     ensure <cond>
 //!     budget <ticks>
+//!     exempt <obligation>
+//!       reason <text>
+//!       answers <text>
 //!     const <name>: <type> = <expr>
 //!     const <name>: array<<type>, <n>> = fold <var> in <a>..<b> -> <type>:
 //!       <stmt>...
@@ -1205,6 +1208,11 @@ fn render_algorithm(m: &AlgorithmModel) -> Vec<Node> {
         if let Some(budget) = &m.signature.budget {
             out.line_of(vec![Part::Word(Word::Budget), Part::Text(budget.written())]);
         }
+        // The obligations of a call the document waives (docs/adr/0169, D4),
+        // after the budget one of them may waive.
+        for exemption in &m.signature.exemptions {
+            render_exemption(exemption, out);
+        }
         for c in &m.consts {
             render_const(c, out);
         }
@@ -1217,6 +1225,28 @@ fn render_algorithm(m: &AlgorithmModel) -> Vec<Node> {
     });
 
     out.nodes
+}
+
+/// An obligation an element waives (docs/adr/0169, D4): `exempt <obligation>`,
+/// with its `reason` and what `answers` it nested under it, so a reason of any
+/// text reads back whole.
+fn render_exemption(exemption: &crate::forge::exemption::Exemption, out: &mut Out<'_>) {
+    out.line_of(vec![
+        Part::Word(Word::Exempt),
+        Part::Text(text(&exemption.obligation).into_owned()),
+    ]);
+    out.nested(|out| {
+        out.line_of(vec![
+            Part::Word(Word::Reason),
+            Part::Text(text(&exemption.reason).into_owned()),
+        ]);
+        if let Some(answers) = &exemption.answers {
+            out.line_of(vec![
+                Part::Word(Word::Answers),
+                Part::Text(text(answers).into_owned()),
+            ]);
+        }
+    });
 }
 
 fn render_const(c: &AlgorithmConst, out: &mut Out<'_>) {
@@ -3702,6 +3732,11 @@ fn render_statechart(
         // the document says, so a reader meets the deployment before
         // the behaviour it reinterprets rather than after it.
         out.annotate_machine();
+        // The obligations of the machine its document waives (docs/adr/0169,
+        // D4), each with its reason.
+        for exemption in &m.exemptions {
+            render_exemption(exemption, out);
+        }
         // ⚠ Only `href`, and that is the whole of a `DriverRef` the
         // author wrote: `resolved_path` is `None` until the
         // compile-time resolver runs, `document_order` is this loop's
