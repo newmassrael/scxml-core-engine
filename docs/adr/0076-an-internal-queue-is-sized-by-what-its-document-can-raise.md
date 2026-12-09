@@ -70,6 +70,18 @@
   element and naming the reason; neither `sce:capacity`, which is the external queue's, nor `MAX_EVENT_QUEUE_DEPTH`
   sizes its internal queue, since a push past either stops the program while it runs. The hosted profile's queue
   grows, and keeps the external rule of decision 1.
+- Amended (2026-12-09, fifth): two readings the third amendment left open. A delayed `<send>` to `#_internal`
+  waits in the delayed-send queue (ADR 0132) and joins the internal queue only when it comes due, which the
+  bare-metal drain (`Engine::tick`) and the hosted one (`deliver_routed`) do between macrosteps, one entry at a time,
+  onto an empty internal queue: its event starts a macrostep of its own, as an external event does, whose first
+  microstep is any transition that takes it. So it is not held in the macrostep that arms it, and is counted as the
+  one slot it takes when it comes due; a timer that arms itself again from the transition that takes it is a chain of
+  macrosteps, and its depth is proven. A delayed send to any other target is still not proven. And an event raised in
+  the content of a transition with no target is read from the states beside that transition's state with every state
+  a transition selected in the same microstep can enter: one with no target exits nothing, so no transition conflicts
+  with it, and one selected for an atomic state in another region of a `<parallel>` (eventless where it is, with an
+  event where it has one) can exit its state and enter what does not lie beside it
+  (`sce-build/src/internal_queue_bound.rs`, `co_selected`).
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no

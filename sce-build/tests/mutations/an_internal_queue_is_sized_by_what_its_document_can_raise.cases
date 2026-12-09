@@ -178,8 +178,9 @@ PY
 # length of one pass, and the queue it grows without end a depth.
 mutation_case "a cycle of internal events is not refused" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            let reach = chains.follow(start, active).map_err(|at| {''',
-     r'''            let reach = Ok::<Reach, usize>(Reach { chain: active.len().min(1), held: 1, after: 0 }).map_err(|at| {''')
+     r'''                .start(event, one.active, &ahead, &every)''',
+     r'''                .start(event, one.active, &ahead, &every)
+                .or(Ok::<Reach, usize>(Reach { chain: 1, held: 1, after: 0 }))''')
 PY
 
 # A transition is taken to take an internal event whatever states are active
@@ -195,8 +196,8 @@ PY
 # a handler left is still read as able to take the error it raised.
 mutation_case "a microstep along a chain exits nothing" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            .filter(|state| !exited.contains(state))''',
-     r'''            .filter(|state| exited.contains(state) || true)''')
+     r'''        .filter(|state| !exited.contains(state))''',
+     r'''        .filter(|state| exited.contains(state) || true)''')
 PY
 
 # The events queued before the next one are taken to enter nothing, so an
@@ -204,10 +205,35 @@ PY
 # missed, and a chain without end is given a depth.
 mutation_case "the events queued before the next enter no state" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''                if active.contains(source) {
-                    active.extend(enters.iter().copied());''',
-     r'''                if active.contains(source) && false {
-                    active.extend(enters.iter().copied());''')
+     r'''                if taken && active.contains(step.source) {''',
+     r'''                if taken && active.contains(step.source) && false {''')
+PY
+
+# Every transition on an event the queue can hold is taken to move the states
+# before the next event is dequeued, whatever is queued ahead of it: a region
+# that leaves on the head of what its entry raised is read as taken back by
+# the sibling it moves to, and given no depth.
+mutation_case "what is queued ahead of an event is not read" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                    .is_none_or(|takes| takes.iter().any(|event| ahead.contains(event)));''',
+     r'''                    .is_none_or(|takes| takes.iter().any(|event| ahead.contains(event)) || true);''')
+PY
+
+# A statement's own event is taken to be queued ahead of itself, so the head
+# of what an entry raises is read as dequeued after the rest.
+mutation_case "a raise is queued ahead of itself" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                let alone = events.len() == 1 && cost.worst() <= 1;''',
+     r'''                let alone = events.len() == 1 && cost.worst() <= 1 && false;''')
+PY
+
+# Every eventless transition is taken to follow the microstep of an internal
+# event, wherever its state is: one whose state the microstep leaves inactive,
+# and whose entry raises, is read as raising after every internal event.
+mutation_case "an eventless transition follows an internal microstep from any state" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            if !chains.after_internal.contains(id.as_str()) {''',
+     r'''            if !chains.after_internal.contains(id.as_str()) && false {''')
 PY
 
 # Each link of a chain of internal events is counted once, not as a multiple of
@@ -341,13 +367,62 @@ edit("sce-build/src/bound_reading.rs",
      r'''    list.map(|_| 4u32)''')
 PY
 
-# A delayed send to `#_internal` is counted as delivered nowhere.
-mutation_case "a delayed internal send is not refused" <<'PY'
+# A delayed send to any target is counted as one to `#_internal`, whose
+# event comes due between macrosteps: one to another target, delivered into a
+# macrostep under way, is not refused.
+mutation_case "a delayed send to another target is not refused" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            if !to_own_external {
-                let target = if computed_target {''',
-     r'''            if !to_own_external && false {
-                let target = if computed_target {''')
+     r'''            if to_internal && !journal && !computed_target {''',
+     r'''            if true {''')
+PY
+
+# A delayed send to `#_internal` is counted as delivered nowhere: the slot its
+# event takes when it comes due is not held.
+mutation_case "a delayed internal send is not counted" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                1
+            } else if to_own_external {''',
+     r'''                0
+            } else if to_own_external {''')
+PY
+
+# A delayed send to `#_internal` is read as raised in the macrostep that arms
+# it, so a timer that arms itself again from the transition that takes it is
+# read as a cycle of internal events.
+mutation_case "a delayed internal send is held in the macrostep that arms it" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                1
+            } else if to_own_external {''',
+     r'''                {
+                    self.held.insert(action.event.clone());
+                    1
+                }
+            } else if to_own_external {''')
+PY
+
+# A transition with no target is read as leaving active only what lies beside
+# its state, so what a transition selected with it for another region enters
+# is missed.
+mutation_case "a transition beside a targetless one is not read" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                (ContentSite::Transition(_), Some(transition)) if transition.targets.is_empty() => {''',
+     r'''                (ContentSite::Transition(_), Some(transition)) if transition.targets.is_empty() && false => {''')
+PY
+
+# A state and one below it are taken to be selected together only when they
+# lie in no line, so a `<parallel>` between them is not read.
+mutation_case "a parallel between a state and one below it is not read" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            parallel |= state.is_parallel;''',
+     r'''            parallel |= false;''')
+PY
+
+# Two states in two regions of a `<parallel>`, neither above the other, are
+# taken never to be selected together.
+mutation_case "two regions are never selected together" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''    between(b, a).or_else(|| between(a, b)).unwrap_or(true)''',
+     r'''    between(b, a).or_else(|| between(a, b)).unwrap_or(false)''')
 PY
 
 # A document a script engine evaluates is counted as if none did.
