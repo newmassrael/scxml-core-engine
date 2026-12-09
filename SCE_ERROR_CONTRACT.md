@@ -965,7 +965,7 @@ references against a real document and drift silently.
 | `mem/reassembly-pool-variant-missing-timeout` | `validation` | no | SCE Protocol-Synthesis RFC §5.M |
 | `mem/reassembly-slot-size-below-declared-mtu` | `validation` | no | SCE Protocol-Synthesis RFC §5.M |
 | `mem/slot-size-not-alignment-multiple` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.E |
-| `obligation/cost-over-budget` | `validation` | no | ADR 0169 D2 |
+| `obligation/cost-over-budget` | `generate` / `validation` | no | ADR 0169 D2 |
 | `pool/cache-maintenance-misplaced` | `validation` | no | SCE Protocol-Synthesis RFC §5.E |
 | `pool/cache-pre-arm-invalidate-missing-on-speculative-core` | `validation` | no | SCE Protocol-Synthesis RFC §5.E |
 | `pool/sample-callback-signature-non-borrow` | `validation` | no | SCE Protocol-Synthesis RFC §5.E |
