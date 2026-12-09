@@ -55,6 +55,7 @@ pub mod encode_plan;
 pub mod enum_naming;
 pub mod error;
 pub mod event_schema_check;
+pub mod exemption;
 pub mod expr;
 pub mod expression_site;
 pub mod extern_emit;

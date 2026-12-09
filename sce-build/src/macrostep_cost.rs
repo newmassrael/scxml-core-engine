@@ -34,9 +34,10 @@
 use std::path::Path;
 
 use crate::forge::cost_term::{
-    contract, imports_cost, length, over_budget, Budget, ContentCost, Shape,
+    contract, held, imports_cost, length, over_budget, Budget, ContentCost, Shape,
 };
 use crate::forge::error::ValidationError;
+use crate::forge::exemption;
 use crate::forge::intrinsic_registry::Operation;
 use crate::forge::term::{Atom, Term};
 use crate::forge::value_type::WrittenType;
@@ -163,22 +164,24 @@ impl MacrostepCost {
     }
 
     /// The refusal of a macrostep of `model` past the budget its document
-    /// declares, or the default of a macrostep, or past the budget of a
-    /// reaction its deployment declares; `None` where it holds both, and where
-    /// its cost has no value at the build.
+    /// declares, or the default of a macrostep, unless a `cost` exemption of
+    /// its root waives it, or past the budget of a reaction its deployment
+    /// declares, which no exemption of the document waives; `None` where it
+    /// holds both. An exemption is refused where the macrostep is within the
+    /// budget it names, or its cost has no value at the build, since it then
+    /// waives nothing (docs/adr/0169, D4).
     pub fn refusal(&self, model: &SCXMLModel) -> Option<ValidationError> {
-        let term = self.term()?;
         let subject = format!("machine '{}'", model.name);
-        over_budget(
-            &subject,
-            &term,
-            Budget::Macrostep(model.budget.as_ref().map(|budget| budget.ticks)),
-        )
-        .or_else(|| {
-            model
-                .reaction_budget
-                .and_then(|ticks| over_budget(&subject, &term, Budget::Reaction(ticks)))
-        })
+        let own = Budget::Macrostep(model.budget.as_ref().map(|budget| budget.ticks));
+        let exempt = exemption::of(&model.exemptions, exemption::COST);
+        let term = self.term();
+        if let Err(refused) = held(&subject, term.as_ref(), own, exempt) {
+            return Some(refused);
+        }
+        let term = term?;
+        model
+            .reaction_budget
+            .and_then(|ticks| over_budget(&subject, &term, Budget::Reaction(ticks)))
     }
 }
 

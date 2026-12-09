@@ -87,6 +87,11 @@ pub enum Word {
     /// The most ticks a call of an algorithm may cost (docs/adr/0169, D2
     /// item 5): `budget <ticks>`.
     Budget,
+    /// An obligation an element waives (docs/adr/0169, D4):
+    /// `exempt <obligation>`, its `reason` and what `answers` it nested
+    /// under it.
+    Exempt,
+    Answers,
     Send,
     Log,
     /// ⚠ These three are spelled with a space. The reader matches them
@@ -448,6 +453,8 @@ impl Word {
         Word::Require,
         Word::Ensure,
         Word::Budget,
+        Word::Exempt,
+        Word::Answers,
         Word::Send,
         Word::Log,
         Word::OnEntry,
@@ -695,6 +702,8 @@ fn en_word(w: Word) -> &'static str {
         Word::Require => "require",
         Word::Ensure => "ensure",
         Word::Budget => "budget",
+        Word::Exempt => "exempt",
+        Word::Answers => "answers",
         Word::Send => "send",
         Word::Log => "log",
         Word::OnEntry => "on entry",
@@ -1363,6 +1372,8 @@ fn ko_word(w: Word) -> &'static str {
         Word::Require => "전제",
         Word::Ensure => "사후조건",
         Word::Budget => "예산",
+        Word::Exempt => "면제",
+        Word::Answers => "응답",
         Word::Send => "전송",
         Word::Log => "출력",
         Word::OnEntry => "진입 시",

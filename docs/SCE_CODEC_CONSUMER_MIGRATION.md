@@ -7482,3 +7482,32 @@ build's limits as every bound that names the limit is.
   refusal where it used to read it as no budget.
 - The grammar takes `ticks` as text of digits, lower-case letters, `_`, `=`, `+`, `*`, parentheses and spaces; the
   parser refuses a spelling that is neither a number nor a term (`validation/attribute-rule-violated`).
+
+## A generic's budget may be a term of its bound parameters (ADR 0169, D2 item 5)
+
+Landing: the commits that add this section. A generic algorithm's `<sce:budget ticks>` may name its bound parameters
+as a bound of it does, `ticks="8 * $N + 16"`, and each instance writes it as its number at its arguments.
+
+- A generic that imports nothing and takes only bound parameters is compared with its budget once, where it is read:
+  within it coefficient by coefficient, every instance is; with neither its cost nor its budget reading a parameter,
+  a cost past the budget is refused at the generic as `obligation/cost-over-budget`, with no instance. Every other
+  generic is judged on each instance, as before.
+- `DeclaredBudget::ticks` of a budget of parameters is the least value it takes at any instance, each parameter at 1;
+  `DeclaredBudget::over_parameters` says which budget that is. The grammar's `ticks` takes `$` as well.
+
+## An obligation may be exempted with its reason (ADR 0169, D4)
+
+Landing: the commits that add this section. `<sce:exempt obligation="cost" reason="..." answers="..."/>` in an
+algorithm's `<sce:signature>` waives the budget a call of it is held to, and as a child of `<scxml>` the budget of a
+macrostep of the machine its root declares or the default; a deployment's `reaction_budget_ticks` still holds.
+
+- Three new codes, each at `validation`: `obligation/exemption-without-reason` (a reason absent or empty),
+  `obligation/exemption-not-exemptible` (`well-formed`, `total`, `ends`, `bounded`, `inductive` or
+  `seam-contract`, never waived), and `obligation/exemption-matches-nothing` (a kind no obligation is derived of,
+  or a cost exemption of a call or a macrostep within its budget, or whose cost has no value at the build: remove it).
+- The obligation manifest (`sce-codegen formal obligations`) carries `exemptions`, every exemption of the documents
+  with the obligation, the element it stands on, the reason and what answers it, and the listing counts them.
+- Rust code that builds an `AlgorithmSignature` or an `SCXMLModel` field by field gives it `exemptions`
+  (`Vec::new()`); a `match` over `DiagnosticCode` names the three codes; a `match` over the page's `Word` names
+  `Word::Exempt` and `Word::Answers`. The forge-AST carries `exemptions` on a signature and a machine that declare
+  one, and a pseudo page writes each as `exempt <obligation>` with its `reason` and `answers` nested under it.

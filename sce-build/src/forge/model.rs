@@ -6007,6 +6007,14 @@ pub struct AlgorithmSignature {
     /// declares none, and the default budget of a call holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<crate::forge::budget::DeclaredBudget>,
+    /// `<sce:exempt obligation reason>` inside `<sce:signature>`
+    /// (docs/adr/0169, D4): the obligations of a call of the algorithm the
+    /// document waives, each with its reason, in document order. A `cost`
+    /// exemption waives the budget a call is held to
+    /// ([`crate::forge::cost_term::check`]) where its cost passes it, and is
+    /// refused where it does not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exemptions: Vec<crate::forge::exemption::Exemption>,
 }
 
 /// One clause of a contract (docs/adr/0170, D1; docs/adr/0115, D10): a

@@ -335,6 +335,7 @@ fn a_local_reads_back_with_exactly_the_initializer_its_type_allows() {
             may_fail: false,
             ensures: Vec::new(),
             budget: None,
+            exemptions: Vec::new(),
         },
         consts: Vec::new(),
         body: vec![
@@ -510,4 +511,101 @@ fn a_machines_budget_written_as_a_term_reads_back_as_the_term() {
     assert_ne!(no_budget, rendered, "the budget clause must be rewritten");
     let refusal = unpseudo::parse(&no_budget).expect_err("a budget that is none is refused");
     assert!(refusal.why.contains("budget"), "{refusal:?}");
+}
+
+/// An exemption reads back as written, its reason and what answers it nested
+/// under its line (docs/adr/0169, D4), on an algorithm's page and on a
+/// machine's, and a page whose exemption states no reason is refused.
+#[test]
+fn an_exemption_reads_back_with_its_reason() {
+    use sce_build::forge::model::ForgeDocument;
+
+    let text = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="framed" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes[64]"/>
+    <sce:return type="uint8"/>
+    <sce:budget ticks="16"/>
+    <sce:exempt obligation="cost" reason="one walk, read: by a host, once" answers="docs/adr/0169"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint8" init="0"/>
+    <sce:foreach item="b" in="data">
+      <sce:assign target="s" expr="s ^ b"/>
+    </sce:foreach>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>
+"#;
+    let document = sce_build::forge::parser::parse_forge_with_imports(
+        text,
+        DocumentLabel::symmetric("framed"),
+    )
+    .unwrap_or_else(|e| panic!("the document is read: {e:?}"))
+    .expect("a forge document")
+    .document;
+    let ForgeDocument::Algorithm(m) = &document else {
+        panic!("an algorithm");
+    };
+    assert_eq!(m.signature.exemptions.len(), 1);
+
+    let rendered =
+        sce_build::forge::pseudo::render(&document).expect("the renderer covers an algorithm");
+    for line in [
+        "exempt cost",
+        "reason one walk, read: by a host, once",
+        "answers docs/adr/0169",
+    ] {
+        assert!(
+            rendered.lines().any(|written| written.trim() == line),
+            "no line {line:?}:\n{rendered}"
+        );
+    }
+    let read_back = unpseudo::parse(&rendered).unwrap_or_else(|e| {
+        panic!("the reader refused a rendering of its own renderer:\n{rendered}\n{e:?}")
+    });
+    assert_eq!(
+        unpseudo::ir_for_comparison(&document).expect("a model serialises"),
+        unpseudo::ir_for_comparison(&read_back).expect("a model serialises"),
+        "the exemption was lost between the renderer and the reader:\n{rendered}"
+    );
+    let no_reason: String = rendered
+        .lines()
+        .filter(|line| !line.trim().starts_with("reason "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(no_reason, rendered, "the reason line must be removed");
+    let refusal = unpseudo::parse(&no_reason).expect_err("an exemption with no reason is refused");
+    assert!(refusal.why.contains("reason"), "{refusal:?}");
+
+    let machine = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="null" name="relay">
+  <sce:exempt obligation="cost" reason="a machine's reason"/>
+  <state id="a">
+    <transition event="go" target="b"/>
+  </state>
+  <state id="b"/>
+</scxml>
+"#;
+    let model = sce_build::parser::SCXMLParser::new()
+        .parse_string(machine, "relay")
+        .unwrap_or_else(|e| panic!("relay is read: {e:?}"));
+    assert_eq!(model.exemptions.len(), 1);
+    let document = ForgeDocument::Statechart(Box::new(model));
+    let rendered =
+        sce_build::forge::pseudo::render(&document).expect("the renderer covers a statechart");
+    assert!(
+        rendered
+            .lines()
+            .any(|line| line.trim() == "reason a machine's reason"),
+        "the machine's exemption is written:\n{rendered}"
+    );
+    let read_back = unpseudo::parse(&rendered).unwrap_or_else(|e| {
+        panic!("the reader refused a rendering of its own renderer:\n{rendered}\n{e:?}")
+    });
+    let again =
+        sce_build::forge::pseudo::render(&read_back).expect("the renderer covers a statechart");
+    assert_eq!(again, rendered);
 }

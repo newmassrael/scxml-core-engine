@@ -890,7 +890,9 @@ name, `inductive:<document>:/scxml:<candidate>:<case>`, stable while the documen
 its dischargers (Apalache's one-step check, then TLC's exploration within the bounds), the digests of what it reads,
 and its key, the digest of everything its discharge is a function of, the pinned tools' among them, by which the
 discharge cache finds its record. A document of another kind is listed with its source hash, and the kinds of
-obligation the generator does not derive yet are listed apart, each with the step that derives it. A person reads one
+obligation the generator does not derive yet are listed apart, each with the step that derives it. Every exemption the
+documents write (`<sce:exempt obligation reason answers>`, docs/adr/0169, D4) is listed in `exemptions`, with the
+obligation it waives, the element it stands on and its reason, and the listing counts them. A person reads one
 line per obligation; under `--error-format=json` the manifest is one line of JSON on stdout
 (`schemas/sce-obligations.v1.schema.json`), a build output that is never committed. No tool is run. A statechart
 with no model is `formal/no-translation` (exit 7).
