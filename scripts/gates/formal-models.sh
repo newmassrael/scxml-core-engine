@@ -849,8 +849,9 @@ fi
 # carrying module's ALIAS, which decides each as the whole states did, and
 # the pinned TLC read by the codes of its messages (docs/adr/0217, D5), and
 # the imports fixture's client refining the service it imports, its digest
-# written by --record (docs/adr/0220). The fixture of event runs is
-# formal-traces' (its test is run there).
+# written by --record (docs/adr/0220), and the lamp's obligations discharged
+# under Apalache, their judgments written, judged and recomputed
+# (docs/adr/0169, D6 and D9). The fixture of event runs is formal-traces' (its test is run there).
 if [[ "$FIRST_PART" == 1 ]]; then
     source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
     sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
@@ -864,4 +865,8 @@ if [[ "$FIRST_PART" == 1 ]]; then
         formal::tlc::tests::a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did \
         formal::tlc::tests::the_graph_labelled_by_the_alias_decides_as_the_whole_states_did \
         formal::tlc::tests::the_pinned_tlc_is_read_by_the_codes_of_its_messages
+    sce_gate_ignored_tests -p sce-build --features cli \
+        --test a_judgment_and_a_grandfather_list_are_written_by_the_generator -- \
+        the_lamps_obligations_are_discharged_and_judged_by_their_records \
+        a_recomputation_voids_the_record_whose_verdict_it_does_not_reach
 fi

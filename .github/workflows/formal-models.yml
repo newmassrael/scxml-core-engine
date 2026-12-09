@@ -46,6 +46,7 @@ on:
       - 'scripts/gates/formal-models.sh'
       - 'scripts/gates/formal-parse.sh'
       - 'sce-build/tests/formal_judge.rs'
+      - 'sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs'
       - 'scripts/lib/ignored_tests.sh'
       - '.github/workflows/formal-models.yml'
   pull_request:
@@ -65,6 +66,7 @@ on:
       - 'scripts/gates/formal-models.sh'
       - 'scripts/gates/formal-parse.sh'
       - 'sce-build/tests/formal_judge.rs'
+      - 'sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs'
       - 'scripts/lib/ignored_tests.sh'
       - '.github/workflows/formal-models.yml'
   # A clock beside the change set. The lane is audited after landing (the gate

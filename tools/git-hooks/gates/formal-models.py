@@ -46,6 +46,7 @@
               # what runs them by name (the deployment verdicts' unit test is
               # under sce-build/src/formal, above).
               "sce-build/tests/formal_judge.rs",
+              "sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs",
               "scripts/lib/ignored_tests.sh"],
     # The tests marked `#[ignore]` that the first part runs by name with
     # `--ignored`, by the file each is in: they need the pinned Java runtime,
@@ -69,6 +70,10 @@
             "a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did",
             "the_graph_labelled_by_the_alias_decides_as_the_whole_states_did",
             "the_pinned_tlc_is_read_by_the_codes_of_its_messages",
+        ],
+        "sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs": [
+            "the_lamps_obligations_are_discharged_and_judged_by_their_records",
+            "a_recomputation_voids_the_record_whose_verdict_it_does_not_reach",
         ],
     },
     "ci_only": "Every model is explored whole (the largest, BroadcastLog, 15.4 million "

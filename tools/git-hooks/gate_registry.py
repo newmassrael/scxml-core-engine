@@ -4172,6 +4172,8 @@ SKIP_CONDITIONS = {
     "sce-build/tests/a_configure_asks_each_plan_once_per_input_state.rs": (("tool",), "cmake 3.20 or later"),
     "sce-build/tests/a_forge_declaration_is_spelled_the_way_the_collision_rule_says.rs": (
         ("declared",), "a measuring instrument for adding a row to the table, run by name"),
+    "sce-build/tests/a_judgment_and_a_grandfather_list_are_written_by_the_generator.rs": (
+        ("tool",), "the pinned Java and Apalache (sce-codegen formal install)"),
     "sce-build/tests/a_plan_names_the_machine_a_hyphenated_stem_spells.rs": (("tool",), "cmake 3.20 or later"),
     "sce-build/tests/c11_log_without_script_engine.rs": (("tool",), "a C compiler"),
     "sce-build/tests/c11_session_identity.rs": (("tool",), "a C compiler"),
