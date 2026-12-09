@@ -1441,6 +1441,32 @@ mod tests {
         assert_eq!(of(&before, kept).key, of(&after, kept).key);
     }
 
+    /// docs/adr/0214, D15 and D17: what the asker and the answerer send the
+    /// reader comes by `#talk`, a route of the causal group whose view names
+    /// the reader; neither binds the reader by its name. The key of the
+    /// reader's assumption by each reads that group and that route. Turns
+    /// red if what carries the events is read only from the sender's binding
+    /// for the receiver's own name (`Member::carried_to`), which says
+    /// `none` here.
+    #[test]
+    fn a_composition_obligation_over_a_causal_group_is_keyed_by_its_route() {
+        let properties = guard("talk_properties.scxml");
+        let manifest = derived(&[properties.clone(), guard("talk_composed_exploration.scxml")]);
+        let shown = properties.to_string_lossy().into_owned();
+        let carried = "causal group talk of asker, answerer, reader by #talk";
+        for sender in ["asker", "answerer"] {
+            let obligation = named(
+                &manifest,
+                &format!("composition:{shown}:/scxml:reader.READER-ENV-1:{sender}"),
+            );
+            assert_eq!(
+                composition_inputs(obligation).binding,
+                sha256_hex(carried.as_bytes()),
+                "the binding of {sender}"
+            );
+        }
+    }
+
     /// docs/adr/0214, D15: a set of documents states each discharge of a
     /// deployment once. Turns red if two explorations that compose one
     /// properties document are both taken.
