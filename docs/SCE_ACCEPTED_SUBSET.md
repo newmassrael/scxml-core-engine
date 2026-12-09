@@ -5204,6 +5204,20 @@ refused, and so is an operand whose computation the model has no translation
 for, by name (`formal/no-translation`). A join whose value a place reads (an
 `<assign>`, a `<param>`, a condition) stays refused until its form is written.
 
+**An algorithm's constants and a record's values in the model of a machine**
+(docs/adr/0156, D17, amended 2026-12-09). `sce-codegen model` writes each
+`<sce:const>` of an algorithm a document calls as the value the build folds it to,
+the one evaluator every lane folds it by; a constant of a binary floating number is
+refused by name. A write to a record's text field in an algorithm is judged as every
+lane judges it (a string literal, another record's text field, the present value of
+an `optional<string>` field, `null`), and refused in the lanes' words otherwise. A
+record is one type by the document of its schema, whatever alias a document imports
+it under, so a list of records sent as a field whose schema names that document by
+another alias fits it. A record `<data>` declared with no `expr` is built from its
+`<sce:set>` children, none where every field starts without one: absent for an
+optional composition, empty for a list of no lower count, a map or a set, the start
+every lane gives it.
+
 **An enum field of a payload.** An event whose schema declares an enum field
 (`<data id="layout" sce:type="enum:ViewMode" sce:direction="in"/>`) is read as
 `_event.data.layout`, a value of the enum as a variable of it is: compared with `===`

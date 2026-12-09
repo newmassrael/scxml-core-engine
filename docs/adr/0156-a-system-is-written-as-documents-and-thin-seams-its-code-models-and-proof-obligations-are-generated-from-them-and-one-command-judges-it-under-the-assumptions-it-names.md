@@ -58,6 +58,10 @@
   textbook in its foundations, cost ignored), at a consumer's report: a `<log>` whose expression joins texts is
   translated as the step it is, one that changes nothing and fails where an operand fails ("Amended: a log keeps only
   whether its expression fails (2026-12-09)").
+- Amended 2026-12-09 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), at a consumer's report: an algorithm's constants, a write to a record's
+  text field, a record schema imported under two aliases and a record `<data>` with no value are each modelled as every
+  lane holds them ("Amended: an algorithm's constants, a record's text writes, identity and start (2026-12-09)").
 - Date: 2026-11-28
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
@@ -1727,6 +1731,52 @@ refused for that construct alone, a concatenation of texts having no form in D17
    computed in order) and `a_log_that_joins_a_boolean_is_refused_by_what_it_joins`; `formal::properties`'s
    `a_machine_that_logs_joined_texts_has_its_model`, over the fixture `logged_joins.scxml`, which the formal-models
    gate also judges under TLC with its deployed record.
+
+## Amended: an algorithm's constants, a record's text writes, identity and start (2026-12-09)
+
+Decided by the main session under the owner's standing rule (the most long-term correct structure, textbook in its
+foundations, cost ignored), at a consumer's report that four constructs the generator accepts on every lane refused the
+models of its machines: a constant an algorithm declares, a record's text field read as the value written to another,
+one record schema imported under two aliases, and a record `<data>` declared with no value. Each is modelled by the one
+rule the lanes already read, so the model cannot hold a value no lane holds.
+
+1. **An algorithm's constant** (`<sce:const>`) is the value `forge::const_fold` folds it to
+   (`evaluate_scalar_init` for a scalar, `evaluate_fold` for a table), the one evaluator every backend and the
+   Interpreter fold a constant by. It is written as a definition of its own before the algorithm's operator, typed as
+   its kind (`Int` or `Bool`, a table `Seq` of its element), and the body reads it by that definition
+   (`static_terms::Local`); a table is read by index as a list is (`ElementAt`, `out-of-range` outside it). No
+   statement writes a constant, so none is a value of the body's state. An integer TLC cannot hold refuses TLC's run as
+   a literal of the document does. Refused by name: a constant of a binary floating number, which has no form here as
+   no value of its type has, and a fold the build refuses, in the build's words. This lifts "a constant" from the list
+   of 2026-12-07 above.
+2. **A write to a record's text field** (a `<sce:set>` of a record local, an `<sce:assign>` to `r.f`) is judged by
+   `generator::judge_text_write`, the rule every lane's route judges it by: a string literal is the text it spells,
+   the text field of a record its value, the present value of a record's `optional<string>` field, where a test proves
+   it present, that value, and `null` the absent value of an optional field. Any other value is refused in the words
+   the lanes refuse it by (`TEXT_WRITE_SOURCES`), and so is a text whose bound is past the field's. The model typed
+   such a value as an expression before, which refuses a record's text field read as a value: a rule for the places
+   an expression is read, not for a write the lanes judge by the field.
+3. **A record is one kind by its schema's document**, never by the alias a document imports it under. The model's kind
+   of a record (`Held::Record`) carries the identity of its schema's document, as the statechart's or the algorithm's
+   scope reads it (`ScopedRecord::identity`), and two kinds of record are one where their identities and their fields
+   agree, as every lane's judge holds a record by the document its `RecordId` is interned by. The data of an event
+   carries its schema's identity. A record the model makes of its own (a lift's, a union case's within its predicate)
+   is named by what it is. So a `list<record:Tag>` sent as a field the event's schema types `list<record:Grant>`,
+   both aliases of one document, fits it, as it does on every lane. An enum and a union are still one kind by their
+   alias in the model, which no report has met; that is lifted by a step of its own.
+4. **A record `<data>` with no value starts where every lane starts it.** `FieldStart::of` (`forge::model`) is the
+   one rule of a field's start, which `SchemaField::start` reads, so the judge that refuses a field with no start
+   (`static_datamodel::composed_record`), each lane's lowering that spells each start and the model read one rule. A
+   record `<data>` with no `expr` is built from its `<sce:set>` children, none where every field starts without one
+   (ADR 0087, "Decided while landing item 8", decision 10): a field of one entry is given by its `<sce:set>`, a
+   composed one starts absent where it is optional and empty where it is a list of no lower count, a map or a set,
+   each read from the field's type in the statechart's scope and not from the model's kind of it. A field with no
+   start is refused, as the judge refuses it.
+5. **Tests.** `formal::algorithm_terms`'s `an_algorithms_constants_are_the_values_the_build_folds` and
+   `a_record_locals_text_field_is_written_from_a_text_field_and_a_literal`; `formal::document_model`'s
+   `a_record_is_one_kind_by_its_document_whatever_alias_names_it`; `formal::properties`'s
+   `a_machine_that_holds_constants_text_fields_and_one_schema_twice_has_its_model`, over the fixture
+   `held_values.scxml` and the documents it imports, which the formal-models gate also judges under TLC.
 
 ## Sources
 
