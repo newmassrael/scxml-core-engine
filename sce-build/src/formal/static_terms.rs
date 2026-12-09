@@ -496,6 +496,10 @@ pub enum Computation {
         args: Vec<Computation>,
         returns: Held,
     },
+    /// The operands of a text a `<log>` joins, computed in order for their
+    /// failures alone ([`logged`]): the joined text is shown to no one and
+    /// changes nothing, so its value is none, `UNIT`.
+    Evaluated(Vec<Computation>),
 }
 
 impl Computation {
@@ -539,6 +543,7 @@ impl Computation {
                 fields.iter().flatten().map(|(_, value)| value).collect()
             }
             Computation::Call { args, .. } => args.iter().collect(),
+            Computation::Evaluated(parts) => parts.iter().collect(),
         }
     }
 
@@ -646,6 +651,7 @@ impl Computation {
             }
             Computation::Choose(_, yes, _) => yes.snowcat(reading),
             Computation::Absent => ABSENT_TYPE.to_string(),
+            Computation::Evaluated(_) => "UNIT".to_string(),
             _ => "Int".to_string(),
         }
     }
@@ -840,6 +846,54 @@ pub enum Untranslated {
 
 fn why(reason: impl Into<String>) -> Untranslated {
     Untranslated::Why(reason.into())
+}
+
+/// How an expression is read into what it computes: [`computation`] for a
+/// value some place reads, [`logged`] for the expression of a `<log>`.
+pub type Reader =
+    for<'e, 'r, 'd> fn(&'e TypedExpr, &'r Reading<'d>) -> Result<Computation, Untranslated>;
+
+/// `expr`, the expression of a `<log>`, as what the model computes of it
+/// (docs/adr/0156, D17, amended 2026-12-09). A `<log>` changes no value of
+/// the datamodel and its text is shown to no one, so what the model keeps of
+/// it is whether computing it fails, which raises error.execution and ends
+/// the block. A join of texts fails only where an operand fails: the text of
+/// a text is itself and of an integer its decimal digits, and no lane bounds
+/// a logged text (the one that joins into a buffer sizes it from its
+/// operands' bounds). So a concatenation is its operands, the nested joins
+/// among them taken apart too, computed in order ([`Computation::Evaluated`]),
+/// and an operand no lowering carries into a text is refused in the words
+/// every lowering refuses it by. Any other expression is [`computation`]
+/// of it.
+pub fn logged(expr: &TypedExpr, reading: &Reading<'_>) -> Result<Computation, Untranslated> {
+    if crate::forge::expr::concatenation_operands(expr).is_none() {
+        return computation(expr, reading);
+    }
+    let mut parts = Vec::new();
+    joined(expr, reading, &mut parts)?;
+    Ok(Computation::Evaluated(parts))
+}
+
+/// Each operand of the join `expr`, in the order it is computed, onto
+/// `into`: a join among them taken apart in turn ([`logged`]).
+fn joined(
+    expr: &TypedExpr,
+    reading: &Reading<'_>,
+    into: &mut Vec<Computation>,
+) -> Result<(), Untranslated> {
+    let Some(operands) = crate::forge::expr::concatenation_operands(expr) else {
+        if let Some(what) = crate::forge::expr::concatenation_refuses(expr.ty) {
+            return Err(why(format!(
+                "a concatenation of texts with {what}, whose text is not the same on every lane"
+            )));
+        }
+        into.push(computation(expr, reading)?);
+        return Ok(());
+    };
+    for operand in operands {
+        joined(operand, reading, into)?;
+    }
+    Ok(())
 }
 
 /// `expr` as what it computes over `reading`, or why it has no computation.
@@ -1860,6 +1914,10 @@ impl<'n> Printer<'n> {
                         })
                     }
                 }
+            }
+            Computation::Evaluated(parts) => {
+                let printed = parts.iter().map(|part| self.print(part, at)).collect();
+                self.sequence(printed, |_| Printed::value("UNIT".to_string()))
             }
         }
     }

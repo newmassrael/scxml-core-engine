@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the machine that logs searched with at most four
+     steps from outside, under each of the two deployments named here. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="logged_joins_exploration">
+  <sce:machine src="logged_joins.scxml"/>
+  <sce:outside most="4">
+    <sce:event name="step"/>
+  </sce:outside>
+  <sce:deployed data="cfg">
+    <sce:value>{"id": 7}</sce:value>
+    <sce:value>{"id": 200}</sce:value>
+  </sce:deployed>
+</scxml>

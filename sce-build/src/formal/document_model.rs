@@ -6371,7 +6371,19 @@ impl<'m> Writer<'m> {
         trigger: Option<&str>,
         expected: Option<InferredType>,
     ) -> Option<Computed> {
-        match self.computation_of(text, trigger, expected)? {
+        self.computed_by(place, text, trigger, expected, static_terms::computation)
+    }
+
+    /// [`Self::computed`], `text` read into what it computes by `read`.
+    fn computed_by(
+        &mut self,
+        place: &str,
+        text: &str,
+        trigger: Option<&str>,
+        expected: Option<InferredType>,
+        read: static_terms::Reader,
+    ) -> Option<Computed> {
+        match self.computation_by(text, trigger, expected, read)? {
             Ok(computed) => Some(computed),
             Err(construct) => {
                 self.refuse(place, construct);
@@ -6388,6 +6400,19 @@ impl<'m> Writer<'m> {
         text: &str,
         trigger: Option<&str>,
         expected: Option<InferredType>,
+    ) -> Option<Result<Computed, Construct>> {
+        self.computation_by(text, trigger, expected, static_terms::computation)
+    }
+
+    /// [`Self::computation_of`], the typed expression read into what it
+    /// computes by `read`: [`static_terms::computation`] for a value a place
+    /// reads, [`static_terms::logged`] for a `<log>`'s.
+    fn computation_by(
+        &mut self,
+        text: &str,
+        trigger: Option<&str>,
+        expected: Option<InferredType>,
+        read: static_terms::Reader,
     ) -> Option<Result<Computed, Construct>> {
         let model = self.model;
         // A record, a list, a union or a map the document hands an algorithm
@@ -6458,7 +6483,7 @@ impl<'m> Writer<'m> {
                             args: &rewrite.args,
                         },
                     };
-                    static_terms::computation(&tree, &reading).map(|value| Computed {
+                    read(&tree, &reading).map(|value| Computed {
                         ty: value.snowcat(&reading),
                         kind: value.held(&reading),
                         inferred: tree.ty,
@@ -8309,7 +8334,8 @@ impl<'m> Writer<'m> {
     }
 
     /// A `<log>`: its expression computed for its failure alone, the value
-    /// shown to no one.
+    /// shown to no one and the datamodel unchanged (docs/adr/0156, D17): a
+    /// join of texts as its operands ([`static_terms::logged`]).
     fn static_log(
         &mut self,
         place: &str,
@@ -8320,7 +8346,9 @@ impl<'m> Writer<'m> {
         if action.expr.trim().is_empty() {
             return Some(format!("Unchanged({d})"));
         }
-        let value = self.computed(place, &action.expr, trigger, None)?.value;
+        let value = self
+            .computed_by(place, &action.expr, trigger, None, static_terms::logged)?
+            .value;
         let printed = self.print(&value, d);
         if printed.answer {
             Some(self.with_value(printed, d, |_| format!("Unchanged({d})")))
@@ -15919,6 +15947,96 @@ topology:
         ];
         expected.sort();
         assert_eq!(found, expected);
+    }
+
+    /// `text` with the number each fresh name the printer gives a computed
+    /// answer ends in taken away, so an expectation reads the shape of a
+    /// computation and not how many names were given before it.
+    fn unnumbered(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        for c in text.chars() {
+            if c.is_ascii_digit() && (out.ends_with("DocAnswer") || out.ends_with("DocGot")) {
+                continue;
+            }
+            out.push(c);
+        }
+        out
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09: a `<log>` whose expression
+    /// joins texts has its model, a step that changes nothing and whose one
+    /// outcome is error.execution where an operand can fail. A join of a
+    /// field of a record and of a variable with texts (`'id=' + r.f + ' n=' +
+    /// n`) cannot fail and leaves the datamodel as it was; a join whose
+    /// operands are checked operations, one of them inside a nested join,
+    /// computes each in order and raises error.execution where one fails.
+    /// Turns red if a log that joins texts is refused, its value is written
+    /// where nothing reads it, an operand's failure is not computed, the
+    /// operands are computed out of order, or a nested join is refused.
+    #[test]
+    fn a_log_that_joins_texts_is_computed_for_its_failures_alone() {
+        let text = unnumbered(&both(&static_fixture(
+            r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <sce:import kind="event-schema" src="event_member.scxml" as="Member"/>
+                <datamodel>
+                    <data id="n" sce:type="uint8" expr="0"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="calendar.member" cond="n === 0" type="internal">
+                        <log label="x" expr="'id=' + _event.data.role + ' step: a'"/>
+                    </transition>
+                    <transition event="calendar.member" type="internal">
+                        <log label="x" expr="'id=' + _event.data.role + ' n=' + n"/>
+                    </transition>
+                    <transition event="past" type="internal">
+                        <log label="x" expr="'n+1=' + (n + 1) + (' n*2=' + n * 2)"/>
+                    </transition>
+                    <transition event="error.execution" type="internal"/>
+                </state>
+            </scxml>"##,
+        )));
+        for expected in [
+            "block = \"states.a.transitions[0]\" -> Unchanged(data)",
+            "block = \"states.a.transitions[1]\" -> Unchanged(data)",
+            "block = \"states.a.transitions[2]\" -> Computed(data, (LET DocAnswer == \
+             Add(\"uint8\", data.n, 1) IN IF IsOk(DocAnswer) THEN (LET DocAnswer == \
+             Mul(\"uint8\", data.n, 2) IN IF IsOk(DocAnswer) THEN Ok(UNIT) ELSE IF \
+             IsFail(DocAnswer) THEN Fail(FailureOf(DocAnswer)) ELSE Beyond) ELSE IF \
+             IsFail(DocAnswer) THEN Fail(FailureOf(DocAnswer)) ELSE Beyond), LAMBDA DocGot: \
+             Unchanged(data), <<Variant(\"Ev_error_2eexecution\", UNIT)>>)",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09: an operand a join of texts
+    /// does not carry, whose text is not the same on every lane, is refused
+    /// in a `<log>` as every lowering refuses it. Turns red if a log that
+    /// joins a boolean is given a model, or refused by other words.
+    #[test]
+    fn a_log_that_joins_a_boolean_is_refused_by_what_it_joins() {
+        let found = refusals(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="n" sce:type="uint8" expr="0"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="go" type="internal">
+                        <log label="x" expr="'on=' + (n === 0)"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
+        assert_eq!(
+            found,
+            [
+                "transition 0 of state `a`: `'on=' + (n === 0)`: a concatenation of texts with \
+              a boolean, whose text is not the same on every lane"
+            ]
+        );
     }
 
     /// docs/adr/0156, D17: every delayed send of the fixtures, its id written

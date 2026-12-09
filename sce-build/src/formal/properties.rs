@@ -4193,6 +4193,31 @@ mod tests {
         }
     }
 
+    /// docs/adr/0156, D17, amended 2026-12-09: a machine whose 19 `<log>`s
+    /// each join texts with a field of the record the deployment supplies,
+    /// a variable or a checked operation of them has its model, each log a
+    /// step that changes nothing and computes each operation it joins, at the
+    /// width it is typed at, for its failure. The gate judges the fixture
+    /// under TLC too. Turns red if a log that joins texts is refused again,
+    /// or an operation a log joins is not computed.
+    #[test]
+    fn a_machine_that_logs_joined_texts_has_its_model() {
+        let module = written_of(
+            "logged_joins_properties.scxml",
+            "logged_joins_exploration.scxml",
+        );
+        let model = format!("{}{}", module.machine.text, module.machine.flat);
+        for expected in [
+            "Add(\"uint8\", data.n, 250)",
+            "Quot(\"uint8\", data.cfg.id, 2)",
+            "Sub(\"uint8\", data.cfg.id, data.n)",
+            "Add(\"uint8\", data.cfg.id, data.n)",
+            "Mul(\"uint8\", data.n, 50)",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+    }
+
     /// The desk of the fixture read with its exploration, judged by the
     /// properties whose guarantees and assumptions are `body`.
     fn desk_with(body: &str) -> Documents {
