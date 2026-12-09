@@ -50,21 +50,21 @@ mutation_oracles sce-build/tests/ecmascript_semantics.rs
 
 mutation_case "a numeric index is read one element short" <<'PY'
 edit("sce-build/src/ecmascript/lua.rs",
-     'return Ok(format!("{}[{}]", operand(object)?, n + 1));',
-     'return Ok(format!("{}[{}]", operand(object)?, n));')
+     'return Ok(format!("{}[{}]", self.operand(object)?, n + 1));',
+     'return Ok(format!("{}[{}]", self.operand(object)?, n));')
 PY
 
 mutation_case "concat keeps only its first argument" <<'PY'
 edit("sce-build/src/ecmascript/lua.rs",
-     """                let mut folded = receiver;
-                for arg in emitted {
-                    folded = format!("_concat({folded}, {arg})");
-                }""",
-     """                let mut folded = receiver;
-                for arg in emitted {
-                    folded = format!("_concat({folded}, {arg})");
-                    break;
-                }""")
+     """                    let mut folded = receiver;
+                    for arg in emitted {
+                        folded = format!("_concat({folded}, {arg})");
+                    }""",
+     """                    let mut folded = receiver;
+                    for arg in emitted {
+                        folded = format!("_concat({folded}, {arg})");
+                        break;
+                    }""")
 PY
 
 mutation_case "push answers nothing where the length was promised" <<'PY'

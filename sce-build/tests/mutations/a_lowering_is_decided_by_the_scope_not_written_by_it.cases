@@ -55,11 +55,15 @@ edit("sce-build/src/ecmascript/scope.rs",
      """    pub fn declare(&mut self, name: &str) {
         if !name.is_empty() {
             self.declared.insert(name.to_string());
+            self.own.insert(name.to_string());
         }
     }""",
      """    pub fn declare(&mut self, name: &str) {
-        if !name.is_empty() && !self.declared.insert(name.to_string()) {
-            self.declared.remove(name);
+        if !name.is_empty() {
+            if !self.declared.insert(name.to_string()) {
+                self.declared.remove(name);
+            }
+            self.own.insert(name.to_string());
         }
     }""")
 PY
@@ -74,12 +78,14 @@ edit("sce-build/src/ecmascript/scope.rs",
      """    pub fn declare(&mut self, name: &str) {
         if !name.is_empty() {
             self.declared.insert(name.to_string());
+            self.own.insert(name.to_string());
         }
     }""",
      """    pub fn declare(&mut self, name: &str) {
         if !name.is_empty() {
             self.declared.clear();
             self.declared.insert(name.to_string());
+            self.own.insert(name.to_string());
         }
     }""")
 PY

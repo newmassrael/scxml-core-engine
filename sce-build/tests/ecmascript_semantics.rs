@@ -31,7 +31,7 @@
 mod common;
 
 use sce_build::ecmascript::{
-    to_lua_condition, to_lua_script, to_lua_value, DocumentScope, ExprError,
+    resolve, to_lua_condition, to_lua_script, to_lua_value, DocumentScope, ExprError,
 };
 use sce_rust_lua::LuaEngine;
 use sce_rust_runtime::scripting::{IScriptEngine, ScriptValue};
@@ -589,23 +589,30 @@ fn every_forge_expression_also_parses_as_ecmascript() {
 // Calling the two halves directly rather than through
 // `to_lua_value` is what keeps the distinction honest: a sweep handed
 // `DocumentScope::installed()` would report every `Var1` in the corpus as
-// undeclared and would be measuring the absence of its own input.
+// undeclared and would be measuring the absence of its own input. The one
+// thing the emitter takes from name resolution, which references are the
+// language's `Math`, `JSON`, `Object` and `Array`, is asked with no
+// document declaring any of them, which is the reading every one of these
+// sources had before the emitter took it.
 
 // Where a refusal was raised is not what these sweeps judge, so the range
 // each half carries is dropped here.
 fn compiles_as_value(source: &str) -> Result<String, ExprError> {
     let ast = sce_build::ecmascript::parser::parse_expression(source).map_err(|r| r.error)?;
-    sce_build::ecmascript::lua::emit_value(&ast).map_err(|r| r.error)
+    let objects = resolve::language_objects_in_expression(&ast, &DocumentScope::installed());
+    sce_build::ecmascript::lua::emit_value(&ast, &objects).map_err(|r| r.error)
 }
 
 fn compiles_as_condition(source: &str) -> Result<String, ExprError> {
     let ast = sce_build::ecmascript::parser::parse_expression(source).map_err(|r| r.error)?;
-    sce_build::ecmascript::lua::emit_condition(&ast).map_err(|r| r.error)
+    let objects = resolve::language_objects_in_expression(&ast, &DocumentScope::installed());
+    sce_build::ecmascript::lua::emit_condition(&ast, &objects).map_err(|r| r.error)
 }
 
 fn compiles_as_script(source: &str) -> Result<String, ExprError> {
     let stmts = sce_build::ecmascript::parser::parse_script(source).map_err(|r| r.error)?;
-    sce_build::ecmascript::lua::emit_script(&stmts).map_err(|r| r.error)
+    let objects = resolve::language_objects_in_script(&stmts, &DocumentScope::installed());
+    sce_build::ecmascript::lua::emit_script(&stmts, &objects).map_err(|r| r.error)
 }
 
 fn repo_root() -> std::path::PathBuf {

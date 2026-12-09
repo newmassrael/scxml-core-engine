@@ -5,12 +5,30 @@
 //!
 //! [`super::lua`] decides *shape*: what Lua an AST node becomes. This
 //! decides *names*: whether the node is allowed to name what it names.
-//! The two are separate walks on purpose. Shape is answerable from the
-//! expression alone, which is why the emitter takes nothing but an AST;
-//! a name is answerable only with the document's declarations and the
-//! bindings the expression itself introduces, which is state the emitter
-//! would have to thread through forty functions to reach a question it
-//! never asks.
+//! The two are separate walks on purpose. A name is answerable only with
+//! the document's declarations and the bindings the expression itself
+//! introduces, which is state the emitter has no reason to hold, so this
+//! walk answers it once and hands the emitter what the emitter's shape
+//! depends on: which references to an object of the language are provably
+//! that object ([`LanguageObjects`]). Name resolution annotates, and the
+//! lowering consumes the annotation.
+//!
+//! # The objects of the language
+//!
+//! `Math`, `JSON` and `Object` are writable properties of ECMA-262's
+//! global object, and the Lua runtime installs them as ordinary globals
+//! (`sce/include/scripting/ecma_semantics.lua`, `json_builtins.lua`). A
+//! document variable of one of those names IS that global: a `<data>`
+//! replaces it when the data model is initialised, an `<assign>` or a
+//! `<foreach item>` when it runs, and a parameter or a `var` of a function
+//! hides it. A reference the walk proves is the language's object (no
+//! enclosing function binds the name, the document declares none of it, and
+//! the source writes none of it) is written by the emitter in its own
+//! vocabulary, and only there are the vocabulary's refusals asked
+//! (`Math.TAU`, `JSON.serialize`, `Math` as a value). Any other reference
+//! is an ordinary read of whatever the name holds when it runs, which is
+//! the language's object until something replaces it, so no flow of the
+//! document has to be followed to answer it.
 //!
 //! # What is refused
 //!
@@ -50,40 +68,107 @@
 use std::collections::BTreeSet;
 
 use super::builtins;
-use super::scope::DocumentScope;
+use super::scope::{children, DocumentScope};
 use super::{BinOp, Expr, ExprKind, Refusal, Span, Stmt};
 use crate::forge::error::ExprError;
 
-/// Resolve every identifier an expression reads.
-pub fn expression(expr: &Expr, scope: &DocumentScope) -> Result<(), Refusal> {
-    let mut frames = Frames::new(scope);
-    frames.expression(expr)
+/// The references a source makes to an object of the language that are
+/// provably that object, by where each is written.
+///
+/// The objects are the three namespaces this datamodel installs
+/// ([`builtins::Namespace`]) and `Array`, which `instanceof` reads. A
+/// reference is proved when no function around it binds the name, the
+/// document declares none of it ([`DocumentScope::binds`]), and the source
+/// writes none of it. [`super::lua`] writes a proved reference in its own
+/// vocabulary and asks the vocabulary's refusals of it; any other reference
+/// is an ordinary read of the name.
+#[derive(Debug, Clone, Default)]
+pub struct LanguageObjects {
+    at: BTreeSet<(usize, usize)>,
 }
 
-/// Resolve every identifier a statement list reads.
+impl LanguageObjects {
+    /// Whether the reference written at `span` is provably the language's
+    /// object.
+    pub fn proves(&self, span: &Span) -> bool {
+        self.at.contains(&(span.start, span.end))
+    }
+
+    fn note(&mut self, span: &Span) {
+        self.at.insert((span.start, span.end));
+    }
+}
+
+/// Whether `name` names an object of the language a reference may be proved
+/// to be.
+fn names_a_language_object(name: &str) -> bool {
+    builtins::Namespace::from_ident(name).is_some() || name == "Array"
+}
+
+/// Resolve every identifier an expression reads, and say which of its
+/// references are provably an object of the language.
+pub fn expression(expr: &Expr, scope: &DocumentScope) -> Result<LanguageObjects, Refusal> {
+    let mut frames = Frames::new(scope, names_written_in_expression(expr), true);
+    frames.expression(expr)?;
+    Ok(frames.objects)
+}
+
+/// Resolve every identifier a statement list reads, and say which of its
+/// references are provably an object of the language.
 ///
 /// The chunk's own top level is a binding frame: a `<script>`'s `var` is
 /// emitted as a datamodel global, so it binds here as well as in the
 /// [`DocumentScope`] the model built.
-pub fn script(stmts: &[Stmt], scope: &DocumentScope) -> Result<(), Refusal> {
-    let mut frames = Frames::new(scope);
+pub fn script(stmts: &[Stmt], scope: &DocumentScope) -> Result<LanguageObjects, Refusal> {
+    let mut frames = Frames::new(scope, names_written_in(stmts), true);
     frames.enter(bindings_hoisted_into(stmts));
     for stmt in stmts {
         frames.statement(stmt)?;
     }
-    Ok(())
+    Ok(frames.objects)
+}
+
+/// Which references of an expression are provably an object of the
+/// language, for a caller that reads the expression without the document it
+/// stands in and asks nothing else: no name is refused.
+pub fn language_objects_in_expression(expr: &Expr, scope: &DocumentScope) -> LanguageObjects {
+    let mut frames = Frames::new(scope, names_written_in_expression(expr), false);
+    let walked = frames.expression(expr);
+    debug_assert!(walked.is_ok(), "a walk that judges no name refuses none");
+    frames.objects
+}
+
+/// [`language_objects_in_expression`] for a statement list.
+pub fn language_objects_in_script(stmts: &[Stmt], scope: &DocumentScope) -> LanguageObjects {
+    let mut frames = Frames::new(scope, names_written_in(stmts), false);
+    frames.enter(bindings_hoisted_into(stmts));
+    for stmt in stmts {
+        let walked = frames.statement(stmt);
+        debug_assert!(walked.is_ok(), "a walk that judges no name refuses none");
+    }
+    frames.objects
 }
 
 struct Frames<'a> {
     scope: &'a DocumentScope,
     lexical: Vec<BTreeSet<String>>,
+    /// The names the source writes as a whole anywhere in it
+    /// ([`names_written_in`]).
+    written: BTreeSet<String>,
+    /// Whether a name nothing declares is refused, or only the language's
+    /// objects are found.
+    judging: bool,
+    objects: LanguageObjects,
 }
 
 impl<'a> Frames<'a> {
-    fn new(scope: &'a DocumentScope) -> Self {
+    fn new(scope: &'a DocumentScope, written: BTreeSet<String>, judging: bool) -> Self {
         Self {
             scope,
             lexical: Vec::new(),
+            written,
+            judging,
+            objects: LanguageObjects::default(),
         }
     }
 
@@ -105,9 +190,24 @@ impl<'a> Frames<'a> {
         self.lexical.iter().any(|frame| frame.contains(name))
     }
 
+    /// Whether anything but the language holds `name` where it is read: a
+    /// function around the read, the document, or a write of the source.
+    fn held_otherwise(&self, name: &str) -> bool {
+        self.bound(name) || self.scope.binds(name) || self.written.contains(name)
+    }
+
+    /// Note the reference to `name` written at `at` when it is provably an
+    /// object of the language.
+    fn note(&mut self, name: &str, at: &Span) {
+        if names_a_language_object(name) && !self.held_otherwise(name) {
+            self.objects.note(at);
+        }
+    }
+
     /// A name read for its value, written at `at`.
-    fn read(&self, name: &str, at: &Span) -> Result<(), Refusal> {
-        if self.bound(name) || self.scope.declares(name) {
+    fn read(&mut self, name: &str, at: &Span) -> Result<(), Refusal> {
+        self.note(name, at);
+        if !self.judging || self.bound(name) || self.scope.declares(name) {
             return Ok(());
         }
         if let Some(kind) = self.scope.inline_kind(name) {
@@ -167,10 +267,11 @@ impl<'a> Frames<'a> {
                 // one read that does not throw — it answers `"undefined"`.
                 // It is how a document asks whether something exists, so
                 // refusing it would refuse the question.
-                if matches!(op, super::UnaryOp::TypeOf)
-                    && matches!(operand.kind, ExprKind::Ident(_))
-                {
-                    return Ok(());
+                if matches!(op, super::UnaryOp::TypeOf) {
+                    if let ExprKind::Ident(name) = &operand.kind {
+                        self.note(name, &operand.span);
+                        return Ok(());
+                    }
                 }
                 self.expression(operand)
             }
@@ -180,9 +281,14 @@ impl<'a> Frames<'a> {
                 self.expression(left)?;
                 // `x instanceof Array` names the one constructor this
                 // datamodel represents, and [`super::lua`] consumes the
-                // name rather than reading it. Every other spelling is
-                // already refused there as a construct.
+                // name rather than reading it, where the name is proved to
+                // be the language's `Array`. Every other spelling, a
+                // document's own `Array` among them, is refused there as a
+                // construct.
                 if matches!(op, BinOp::InstanceOf) {
+                    if let ExprKind::Ident(name) = &right.kind {
+                        self.note(name, &right.span);
+                    }
                     return Ok(());
                 }
                 self.expression(right)
@@ -305,6 +411,111 @@ impl<'a> Frames<'a> {
                 result
             }
         }
+    }
+}
+
+/// Every name a statement list writes as a whole, at any depth: the target
+/// of an assignment, plain or compound, and of an update, and the variable
+/// of a `for-in`.
+///
+/// Where nothing nearer binds it, such a write creates or replaces the
+/// global of that name (ECMA-262 10.2.1, 11.13, 12.6.4), so a reference to
+/// an object of the language anywhere in the same source may read what the
+/// write left, in a later turn of a loop as in a later statement, and is not
+/// proved. A write a nearer binding takes is counted too: that costs a
+/// reference its own vocabulary, and the ordinary read it gets instead
+/// answers the same.
+fn names_written_in(stmts: &[Stmt]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for stmt in stmts {
+        written_by_statement(stmt, &mut out);
+    }
+    out
+}
+
+/// [`names_written_in`] for an expression.
+fn names_written_in_expression(expr: &Expr) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    written_by_expression(expr, &mut out);
+    out
+}
+
+fn written_by_statement(stmt: &Stmt, out: &mut BTreeSet<String>) {
+    match stmt {
+        Stmt::Expr(expr) | Stmt::Return(Some(expr)) => written_by_expression(expr, out),
+        Stmt::VarDecl(bindings) => {
+            for (_, init) in bindings {
+                if let Some(expr) = init {
+                    written_by_expression(expr, out);
+                }
+            }
+        }
+        Stmt::If {
+            condition,
+            consequent,
+            alternate,
+        } => {
+            written_by_expression(condition, out);
+            for nested in consequent.iter().chain(alternate) {
+                written_by_statement(nested, out);
+            }
+        }
+        Stmt::While { condition, body } => {
+            written_by_expression(condition, out);
+            for nested in body {
+                written_by_statement(nested, out);
+            }
+        }
+        Stmt::For {
+            init,
+            test,
+            update,
+            body,
+        } => {
+            if let Some(init) = init {
+                written_by_statement(init, out);
+            }
+            for expr in test.iter().chain(update) {
+                written_by_expression(expr, out);
+            }
+            for nested in body {
+                written_by_statement(nested, out);
+            }
+        }
+        Stmt::ForIn {
+            name, object, body, ..
+        } => {
+            out.insert(name.text.clone());
+            written_by_expression(object, out);
+            for nested in body {
+                written_by_statement(nested, out);
+            }
+        }
+        Stmt::FunctionDecl { body, .. } => {
+            for nested in body {
+                written_by_statement(nested, out);
+            }
+        }
+        Stmt::Return(None) | Stmt::Break | Stmt::Continue | Stmt::Empty => {}
+    }
+}
+
+fn written_by_expression(expr: &Expr, out: &mut BTreeSet<String>) {
+    match &expr.kind {
+        ExprKind::Assign { target, .. } | ExprKind::Update { target, .. } => {
+            if let ExprKind::Ident(name) = &target.kind {
+                out.insert(name.clone());
+            }
+        }
+        ExprKind::Function { body, .. } => {
+            for nested in body {
+                written_by_statement(nested, out);
+            }
+        }
+        _ => {}
+    }
+    for child in children(expr) {
+        written_by_expression(child, out);
     }
 }
 

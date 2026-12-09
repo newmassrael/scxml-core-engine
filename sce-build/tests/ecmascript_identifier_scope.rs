@@ -23,7 +23,7 @@
 //!   including its hoisting, `for…in`, implicit globals — and refuses
 //!   what nothing binds.
 
-use sce_build::ecmascript::builtins::{INSTALLED_GLOBALS, UNINSTALLED_GLOBALS};
+use sce_build::ecmascript::builtins::{Namespace, INSTALLED_GLOBALS, UNINSTALLED_GLOBALS};
 use sce_build::ecmascript::{to_lua_script, to_lua_value, DocumentScope, ExprError};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -80,10 +80,10 @@ fn globals_the_library_installs() -> BTreeSet<String> {
 /// Every global the shared library installs is one the frontend knows
 /// about, so a document may name it.
 ///
-/// The reverse direction is deliberately not asserted: `Math` is
-/// rewritten by the emitter to Lua's own `math` and `In` plus the
+/// The reverse direction is deliberately not asserted: `In` plus the
 /// §scxml-5.10 system variables are bound per session by each engine, so
-/// they are legitimately absent from the library file.
+/// they are legitimately absent from the library file. The namespaces are
+/// not, and `every_namespace_is_a_global_the_library_installs` holds them.
 #[test]
 fn every_global_the_library_installs_is_in_the_frontends_vocabulary() {
     let installed: BTreeSet<&str> = INSTALLED_GLOBALS.iter().copied().collect();
@@ -260,4 +260,127 @@ fn a_declaration_that_is_not_a_lua_identifier_is_still_a_declaration() {
     let scope = DocumentScope::declaring(["end"]);
     let lua = to_lua_value("end", &scope).expect("a Lua keyword is a legal <data id>");
     assert_eq!(lua, "_ENV[\"end\"]");
+}
+
+// ── The objects of the language ────────────────────────────────────
+//
+// `Math`, `JSON` and `Object` are globals a document may replace, and
+// `instanceof` names `Array`. A reference the resolver proves is the
+// language's object is written in Lua's own library and asked the
+// vocabulary's questions; one a document or a function may hold is a read
+// of the name.
+
+/// Nothing replaces the namespaces, so each is written in its own
+/// vocabulary, and the vocabulary's refusals stand.
+#[test]
+fn a_namespace_nothing_replaces_is_written_in_its_own_vocabulary() {
+    let scope = DocumentScope::declaring(["x"]);
+    for (source, lua) in [
+        ("Math.PI", "_sce_engine.math.pi"),
+        ("Math.floor(x)", "_sce_engine.math.floor(x)"),
+        ("JSON.stringify(x)", "_sce_engine.JSON.stringify(x)"),
+        ("Object.keys(x)", "_sce_engine.Object.keys(x)"),
+        ("x instanceof Array", "_isArray(x)"),
+    ] {
+        let lowered = to_lua_value(source, &scope)
+            .unwrap_or_else(|e| panic!("{source} names the language's object, refused: {e}"));
+        assert_eq!(lowered, lua, "{source} names the language's object");
+    }
+    assert!(matches!(
+        to_lua_value("Math.TAU", &scope),
+        Err(ExprError::UnsupportedBuiltin { .. })
+    ));
+    assert!(matches!(
+        to_lua_value("Math", &scope),
+        Err(ExprError::NamespaceNotAValue { .. })
+    ));
+    assert!(matches!(
+        to_lua_value("Object()", &scope),
+        Err(ExprError::NamespaceNotCallable { .. })
+    ));
+}
+
+/// A document that declares a namespace's name holds its own variable
+/// there, as `<data id="Math">` replaces ECMA-262's global, so every
+/// reference is a read of the variable and no question of the namespace's
+/// vocabulary is asked of it.
+#[test]
+fn a_namespace_the_document_declares_is_its_variable() {
+    let scope = DocumentScope::declaring(["Math", "JSON", "Object", "Array", "a"]);
+    for (source, lua) in [
+        ("Math.PI", "Math.PI"),
+        ("Math.TAU", "Math.TAU"),
+        ("Math", "Math"),
+        ("JSON.serialize(a)", "JSON.serialize(a)"),
+        ("Object()", "Object()"),
+    ] {
+        let lowered = to_lua_value(source, &scope)
+            .unwrap_or_else(|e| panic!("{source} reads the document's variable, refused: {e}"));
+        assert_eq!(lowered, lua, "{source} reads the document's variable");
+    }
+    // The one constructor `instanceof` answers is the language's `Array`;
+    // a document's `Array` is a value, so the question is refused.
+    assert!(matches!(
+        to_lua_value("a instanceof Array", &scope),
+        Err(ExprError::UnsupportedConstruct { .. })
+    ));
+}
+
+/// A function's parameter of a namespace's name is that parameter inside
+/// the function, and the namespace outside it.
+#[test]
+fn a_parameter_named_like_a_namespace_hides_it_inside_its_function() {
+    let scope = DocumentScope::declaring(["a"]);
+    let lua = to_lua_value("[function (Math) { return Math.PI; }, Math.PI, a]", &scope)
+        .expect("a parameter may take any name the language allows");
+    assert!(
+        lua.contains("return Math.PI"),
+        "inside the function `Math` is the parameter: {lua}"
+    );
+    assert_eq!(
+        lua.matches("_sce_engine.math.pi").count(),
+        1,
+        "outside the function `Math` is the namespace: {lua}"
+    );
+}
+
+/// A source that writes a namespace's name may have replaced it wherever
+/// it reads it, before the write as well as after, since a later turn or a
+/// later run of the same chunk reads what the write left.
+#[test]
+fn a_source_that_writes_a_namespace_reads_the_name() {
+    let scope = DocumentScope::installed();
+    let written = to_lua_script("var r = Math.PI; Math = {PI: 3};", &scope)
+        .expect("a script may replace a global");
+    assert!(
+        written.contains("r = Math.PI") && !written.contains("_sce_engine.math"),
+        "a source that writes `Math` reads the name: {written}"
+    );
+    // The control: the same read with no write is the namespace's.
+    let read = to_lua_script("var r = Math.PI;", &scope).expect("the read lowers");
+    assert!(
+        read.contains("_sce_engine.math.pi"),
+        "with no write `Math` is the namespace: {read}"
+    );
+}
+
+/// Every namespace is a global the shared library installs.
+///
+/// A reference the resolver cannot prove is the namespace is emitted as a
+/// read of the global, which is the namespace until a document replaces
+/// it, so the library has to put each one there for that read to answer
+/// what the proved reference does.
+#[test]
+fn every_namespace_is_a_global_the_library_installs() {
+    let installed = globals_the_library_installs();
+    let missing: Vec<&str> = Namespace::ALL
+        .iter()
+        .map(|namespace| namespace.name())
+        .filter(|name| !installed.contains(*name))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "the shared Lua library installs no global {missing:?}, so a read of \
+         the name the frontend could not prove answers nil"
+    );
 }
