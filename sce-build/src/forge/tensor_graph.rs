@@ -22,9 +22,9 @@
 //! interval analysis (`sce_tensor_graph_reference::bounds`), and an operator
 //! whose `REQUIRE` they do not show to hold is refused, with an input that
 //! fails it where a search of the extreme inputs finds one ([`witness`]). The
-//! Rust lane lowers a graph it admits ([`rust`]), from the constants
-//! [`checked`] built; every other backend refuses to generate one by name
-//! ([`document_ungenerated`]).
+//! lanes of `codegen_matrix::TENSOR_GRAPH_BACKENDS` lower a graph it admits
+//! ([`lowering`]), from the constants [`checked`] built; every other backend
+//! refuses to generate one by name ([`document_ungenerated`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -45,13 +45,13 @@ use crate::forge::model::{
     TensorGraphModel, TensorOp, TensorPort,
 };
 
-pub mod rust;
+pub mod lowering;
 
-/// Why a backend other than the Rust lane refuses to generate a tensor graph.
+/// Why a backend that has no lane of a tensor graph refuses to generate one.
 pub const NOT_GENERATED: &str = "a tensor graph is read and checked on every backend and \
-                                 lowered by the Rust lane alone: another backend lowers one \
-                                 when it is held to the numerical harness's oracle too \
-                                 (docs/adr/0177, D9)";
+                                 lowered by the backends that have its lane: another backend \
+                                 lowers one when it is held to the numerical harness's oracle \
+                                 too (docs/adr/0177, D9)";
 
 /// The refusal of a tensor graph by a backend that does not lower one: the
 /// document is read and checked, and generating it is refused by name

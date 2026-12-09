@@ -1,0 +1,1506 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The lowering of a tensor graph every lane prints (docs/adr/0177, D9 and
+//! the order of work, step 6): the function the graph is, as straight-line
+//! code over one array per value, each operator computed as its operation
+//! function in TOSA 1.1.0 computes it. What the function computes is decided
+//! here, once, for every lane: which values are printed, the offset each
+//! argument of an operator is read at, each operator's arithmetic with its
+//! zero points, its rounding and its clip, and the check of the domain at the
+//! entry. A lane's template only spells it ([`Unit`]), and a lane's names are
+//! its own spelling of the document's.
+//!
+//! Every value is an array of its elements in row-major order, of the integer
+//! type a lane holds its data type in ([`held`]): `bool` for `bool_t`, `i8`
+//! for `i4_t` and `i8_t`, `i16`, `i32`, and `i64` for `i48_t`. A graph input
+//! is a parameter, a CONST a constant of the unit, and every other value a
+//! local built element by element from the offset of the element, `o`.
+//!
+//! [`super::check`] proved that no `REQUIRE` of an operator fails on an input
+//! of the graph's domain, so each operator is lowered to what it computes
+//! where none fails: a sum, a difference, a product and a scale each in a
+//! type it cannot leave there, and a clip. An operator whose result reads no
+//! element of its arguments (a value of no element, an empty inner dimension
+//! of MATMUL or axis of ARGMAX, a RESCALE whose every multiplier is 0) is
+//! lowered to its constant, and a value no graph output reads is not printed.
+//!
+//! Where an element of an input has a domain narrower than the values of the
+//! type it is held in (D7, [`super::checks_its_domain`]), the function checks
+//! its inputs at its entry and reports the forge runtime's precondition
+//! failure, the failure an algorithm reports for an input outside its domain
+//! (`SCE_FORGE.md` §3.4.1), and its outputs otherwise.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use sce_tensor_graph_reference::bounds::Interval;
+use sce_tensor_graph_reference::{tensor_size, DType, Operator, RoundingMode, Tensor};
+use serde::Serialize;
+
+use super::{
+    axis, boolean, checked_elements, checks_its_domain, dtype_of, held_in, integer, operator_of,
+    rounding_of, value_named, Constants,
+};
+use crate::filters;
+use crate::forge::error::{ForgeError, GenerateError};
+use crate::forge::generator::{forge_algorithm_symbol, forge_local_id, ImportContext, LangCtx};
+use crate::forge::model::{TensorGraphModel, TensorOp, TensorPort};
+use crate::generator::Language;
+use crate::rust_derive_policy::RustDeriveCategory;
+
+/// The unit of the tensor graph `model` in `language`, from the constants
+/// `options` carries ([`crate::ForgeCompileOptions::tensor_graph`]), rendered
+/// by the lane's template `tensor_graph`.
+pub(crate) fn render(
+    env: &minijinja::Environment,
+    model: &TensorGraphModel,
+    imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
+    language: Language,
+) -> Result<String, ForgeError> {
+    let refused = |why: String| -> ForgeError {
+        GenerateError::unsupported_at(
+            format!("tensor-graph '{}': {why}", model.name),
+            model.source_location.clone(),
+        )
+        .into()
+    };
+    let Some(constants) = options
+        .tensor_graph
+        .as_ref()
+        .filter(|constants| constants.graph() == model.name)
+    else {
+        return Err(refused(
+            "its constants are built where its document's directory is known, and this \
+             route compiles the document's text alone"
+                .to_string(),
+        ));
+    };
+    let unit = Unit::lower(model, constants, language).map_err(&refused)?;
+    let lang = LangCtx::new(language, imports);
+    let mut ctx = lang.base_context(&model.name);
+    ctx.insert(
+        "unit".into(),
+        serde_json::to_value(&unit).map_err(|e| refused(e.to_string()))?,
+    );
+    if language == Language::Rust {
+        ctx.insert(
+            "outputs_derives_attr".into(),
+            RustDeriveCategory::TensorGraphOutputs.derives_attr().into(),
+        );
+    }
+    lang.render(env, "tensor_graph", ctx)
+}
+
+/// The function a lane prints for a tensor graph, as a caller names it: what
+/// the numerical harness calls it by (docs/adr/0177, D9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signature {
+    /// The function, in the graph's unit.
+    pub function: String,
+    /// The type of its outputs, in the graph's unit.
+    pub outputs_type: String,
+    /// Whether it checks its inputs at its entry, so reports a failure.
+    pub fails: bool,
+    /// Each graph input, in the order of the parameters.
+    pub inputs: Vec<Port>,
+    /// Each graph output, in the order of the fields of the outputs.
+    pub outputs: Vec<Port>,
+}
+
+/// A graph input or output as a lane spells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Port {
+    /// Its name in the document.
+    pub name: String,
+    /// The parameter or the field it is.
+    pub ident: String,
+    /// The integer type its elements are held in ([`held`]).
+    pub element: &'static str,
+}
+
+/// The function `language`'s lane prints for `model`, or why it refuses to
+/// print one.
+pub fn signature(model: &TensorGraphModel, language: Language) -> Result<Signature, String> {
+    let names = Names::of(model, language)?;
+    let port = |port: &TensorPort, ident: &str| Port {
+        name: port.name.clone(),
+        ident: ident.to_string(),
+        element: held(dtype_of(&port.dtype)),
+    };
+    Ok(Signature {
+        function: names.function.clone(),
+        outputs_type: names.outputs.clone(),
+        fails: checks_its_domain(model),
+        inputs: model
+            .inputs
+            .iter()
+            .map(|input| port(input, &names.locals[&input.name]))
+            .collect(),
+        outputs: model
+            .outputs
+            .iter()
+            .map(|output| port(output, &names.fields[&output.name]))
+            .collect(),
+    })
+}
+
+/// The integer type an element of `dtype` is held in ([`super::held_in`]),
+/// named as Rust names it; a lane's template spells it in its own language.
+pub fn held(dtype: DType) -> &'static str {
+    match dtype {
+        DType::Bool => "bool",
+        DType::I4 | DType::I8 => "i8",
+        DType::I16 => "i16",
+        DType::I32 => "i32",
+        DType::I48 => "i64",
+    }
+}
+
+/// How a lane's diagnostics name the language it prints.
+fn language_name(language: Language) -> &'static str {
+    match language {
+        Language::Rust => "Rust",
+        Language::C11 => "C",
+        Language::Cpp => "C++",
+        Language::Go => "Go",
+        Language::Kotlin => "Kotlin",
+        Language::Python => "Python",
+        Language::Swift => "Swift",
+    }
+}
+
+/// The names a lane's code calls bare in the body of the function a graph
+/// is, which a local of that spelling would hide: Python's `range` and
+/// Swift's `precondition`. Every other name a lane's body writes is a type,
+/// is written through its package or its namespace, or is one the language's
+/// spelling of a local already keeps apart ([`forge_local_id`]).
+fn lane_words(language: Language) -> &'static [&'static str] {
+    match language {
+        Language::Python => &["range"],
+        Language::Swift => &["precondition"],
+        Language::Rust | Language::C11 | Language::Cpp | Language::Go | Language::Kotlin => &[],
+    }
+}
+
+/// How `language` spells a parameter or a local the document names `name`:
+/// the language's spelling of a local of a forge kind, with one more trailing
+/// `_` where its stem is one of [`lane_words`]. A shift, as every spelling of
+/// a local is, so no two names meet.
+fn local_spelling(name: &str, language: Language) -> String {
+    let spelled = forge_local_id(name, language);
+    if lane_words(language).contains(&spelled.trim_end_matches('_')) {
+        format!("{spelled}_")
+    } else {
+        spelled
+    }
+}
+
+/// How `language` spells the field of the graph output `name`: Go's is
+/// exported, so the caller's package reads it.
+fn field_spelling(name: &str, language: Language) -> String {
+    match language {
+        Language::Go => filters::to_pascal_case(name.to_string()),
+        Language::Rust
+        | Language::C11
+        | Language::Cpp
+        | Language::Kotlin
+        | Language::Python
+        | Language::Swift => forge_local_id(name, language),
+    }
+}
+
+/// The type of the outputs of the graph `graph` in `language`: Swift's is a
+/// member of the unit's caseless enum, and C's a typedef of the unit's own
+/// prefix, since C has one scope for every header a unit includes.
+fn outputs_spelling(graph: &str, language: Language) -> String {
+    match language {
+        Language::C11 => format!("{}_outputs_t", filters::to_snake_case(graph.to_string())),
+        Language::Swift => "Outputs".to_string(),
+        Language::Rust | Language::Cpp | Language::Go | Language::Kotlin | Language::Python => {
+            format!("{}Outputs", filters::to_pascal_case(graph.to_string()))
+        }
+    }
+}
+
+/// A name of the unit's own scope, `upper` in upper snake case: C and C++
+/// prefix it with the graph's own, since C has one scope for every header a
+/// unit includes and the macros those headers define are spelled the same
+/// way.
+fn module_spelling(graph: &str, upper: String, language: Language) -> String {
+    match language {
+        Language::C11 | Language::Cpp => {
+            format!(
+                "{}_{upper}",
+                filters::to_upper_snake_case(graph.to_string())
+            )
+        }
+        Language::Rust | Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
+            upper
+        }
+    }
+}
+
+/// The names a unit writes in one scope, each held apart from the others and
+/// from the words its language reserves.
+#[derive(Clone)]
+struct Scope {
+    language: Language,
+    taken: BTreeMap<String, String>,
+}
+
+impl Scope {
+    fn new(language: Language) -> Scope {
+        Scope {
+            language,
+            taken: BTreeMap::new(),
+        }
+    }
+
+    /// Take `spelled` for `what`.
+    fn take(&mut self, spelled: &str, what: String) -> Result<(), String> {
+        let language = language_name(self.language);
+        if crate::reader_names::is_reserved_word(self.language, spelled) {
+            return Err(format!(
+                "{what} is `{spelled}` in {language}, a word {language} reserves"
+            ));
+        }
+        if let Some(first) = self.taken.get(spelled) {
+            return Err(format!(
+                "{first} and {what} are both `{spelled}` in {language}"
+            ));
+        }
+        self.taken.insert(spelled.to_string(), what);
+        Ok(())
+    }
+}
+
+/// The names the unit of a graph writes, each a lane's spelling of a name of
+/// the document.
+struct Names {
+    /// The function the graph is.
+    function: String,
+    /// The type of its outputs.
+    outputs: String,
+    /// The parameter or the local of each value that no CONST defines, by its
+    /// name.
+    locals: BTreeMap<String, String>,
+    /// The constant of each CONST, by the value it defines.
+    constants: BTreeMap<String, String>,
+    /// The constants of the least and the most value of each element of a
+    /// graph input whose elements' domains differ, by its name.
+    bounds: BTreeMap<String, (String, String)>,
+    /// The field of each graph output, by its name.
+    fields: BTreeMap<String, String>,
+}
+
+impl Names {
+    /// The names of `model`'s unit in `language`, or why two names of the
+    /// document are one name there, or a name is a word it reserves. The
+    /// function, the type of the outputs and the constants share the unit's
+    /// scope; a parameter or a local may not hide a name of the unit the
+    /// function reads; a field is of the outputs' own scope.
+    fn of(model: &TensorGraphModel, language: Language) -> Result<Names, String> {
+        let function = forge_algorithm_symbol(&model.name, language);
+        let outputs = outputs_spelling(&model.name, language);
+        let mut module = Scope::new(language);
+        module.take(
+            &function,
+            format!("the function of the graph {}", model.name),
+        )?;
+        module.take(&outputs, format!("the outputs of the graph {}", model.name))?;
+        let mut constants = BTreeMap::new();
+        for op in &model.ops {
+            if operator_of(&op.operator) == Operator::Const {
+                let spelled = module_spelling(&model.name, constant_spelling(&op.output), language);
+                module.take(&spelled, format!("the CONST {}", op.output))?;
+                constants.insert(op.output.clone(), spelled);
+            }
+        }
+        let mut bounds = BTreeMap::new();
+        for port in &model.inputs {
+            let elements = checked_elements(port);
+            if elements.iter().any(Option::is_some) && uniform(&elements).is_none() {
+                let upper = filters::to_upper_snake_case(port.name.clone());
+                let (least, most) = (
+                    module_spelling(&model.name, format!("SCE_LEAST_{upper}"), language),
+                    module_spelling(&model.name, format!("SCE_MOST_{upper}"), language),
+                );
+                module.take(
+                    &least,
+                    format!("the least of each element of {}", port.name),
+                )?;
+                module.take(&most, format!("the most of each element of {}", port.name))?;
+                bounds.insert(port.name.clone(), (least, most));
+            }
+        }
+        let mut body = module.clone();
+        body.taken.remove(&function);
+        let mut locals = BTreeMap::new();
+        let defined = model.ops.iter().filter_map(|op| {
+            (operator_of(&op.operator) != Operator::Const).then_some(op.output.as_str())
+        });
+        for name in model
+            .inputs
+            .iter()
+            .map(|port| port.name.as_str())
+            .chain(defined)
+        {
+            let spelled = local_spelling(name, language);
+            body.take(&spelled, format!("the value {name}"))?;
+            locals.insert(name.to_string(), spelled);
+        }
+        let mut scope = Scope::new(language);
+        let mut fields = BTreeMap::new();
+        for port in &model.outputs {
+            let spelled = field_spelling(&port.name, language);
+            scope.take(&spelled, format!("the output {}", port.name))?;
+            fields.insert(port.name.clone(), spelled);
+        }
+        Ok(Names {
+            function,
+            outputs,
+            locals,
+            constants,
+            bounds,
+            fields,
+        })
+    }
+}
+
+/// The constant of the CONST that defines `name`: its name in upper snake
+/// case, held apart from the constants the unit names itself, which begin
+/// `SCE_`.
+fn constant_spelling(name: &str) -> String {
+    let upper = filters::to_upper_snake_case(name.to_string());
+    if upper.trim_end_matches('_').starts_with("SCE_") {
+        format!("{upper}_")
+    } else {
+        upper
+    }
+}
+
+/// The one interval every element of an input is checked to, where there is
+/// one.
+fn uniform(elements: &[Option<Interval>]) -> Option<Interval> {
+    let first = (*elements.first()?)?;
+    elements
+        .iter()
+        .all(|element| *element == Some(first))
+        .then_some(first)
+}
+
+/// The low `width` bits of `value` read unsigned (`zero_extend`).
+fn zero_extend(value: i64, width: u32) -> i64 {
+    value & ((1i64 << width) - 1)
+}
+
+/// The low `width` bits of `value` read signed (`static_cast` to a narrower
+/// type).
+fn truncate(value: i64, width: u32) -> i64 {
+    let above = 64 - width;
+    (value << above) >> above
+}
+
+/// The stride of each dimension of `shape` in row-major order.
+fn strides(shape: &[usize]) -> Vec<usize> {
+    let mut strides: Vec<usize> = shape
+        .iter()
+        .rev()
+        .scan(1usize, |next, &extent| {
+            let stride = *next;
+            *next = next.saturating_mul(extent);
+            Some(stride)
+        })
+        .collect();
+    strides.reverse();
+    strides
+}
+
+/// The number of elements of a value of `shape`.
+fn size_of(shape: &[usize]) -> Result<usize, String> {
+    tensor_size(shape).ok_or_else(|| format!("a value of shape {shape:?} has too many elements"))
+}
+
+/// Where a lane holds a value of the graph, and by what name.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Source {
+    /// The parameter, the constant or the local.
+    pub ident: String,
+    /// `parameter` for a graph input, `constant` for the output of a CONST
+    /// and `local` for the output of any other operator.
+    pub held_as: &'static str,
+}
+
+/// One term of an offset: `variable` divided by `divisor`, taken modulo
+/// `modulus` where there is one, times `step`. The variable is `o`, the
+/// offset of the element computed, or the variable of an operator's loop
+/// (`c` along MATMUL's inner dimension, `i` along ARGMAX's axis); each is at
+/// least 0, so its division and its modulus are the same in every language.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Part {
+    pub variable: &'static str,
+    pub divisor: usize,
+    pub modulus: Option<usize>,
+    pub step: usize,
+}
+
+/// An element of an argument: the value it is of, the type its elements are
+/// held in, and the terms of its offset, whose sum it is at (0 where there is
+/// none).
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Read {
+    pub from: Source,
+    pub held: &'static str,
+    pub offset: Vec<Part>,
+}
+
+/// An operand of MATMUL and its zero point, which is subtracted from it.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Operand {
+    pub read: Read,
+    pub zero_point: i64,
+}
+
+/// A number of RESCALE each channel may have its own of: `one` where every
+/// channel has the same, and the channels' own in `each`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PerChannel {
+    pub one: Option<i64>,
+    pub each: Vec<i64>,
+}
+
+impl PerChannel {
+    fn of(values: &[i64]) -> PerChannel {
+        let one = values
+            .first()
+            .copied()
+            .filter(|&first| values.iter().all(|&value| value == first));
+        PerChannel {
+            one,
+            each: values.to_vec(),
+        }
+    }
+}
+
+/// How RESCALE's scaled result is written to its output (`apply_add_s` of the
+/// output's zero point, then `apply_clip_s`, or `apply_clip_u` and the
+/// truncation where the output is read unsigned).
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum RescaleOutput {
+    /// The result plus the zero point, zero-extended, is kept where its bits
+    /// under `low_bits` read unsigned are below `most`, and is `most`
+    /// otherwise; then truncated to the output's width.
+    Unsigned {
+        zero_point: i64,
+        low_bits: i64,
+        most: i64,
+    },
+    /// The result plus the zero point, clipped to `least` and `most` where
+    /// `clip`; an `i32_t` output is proved to hold it unclipped.
+    Signed {
+        zero_point: i64,
+        least: i64,
+        most: i64,
+        clip: bool,
+    },
+}
+
+/// RESCALE, an element of its input at a time, in 64 bits, which hold every
+/// product of a 32-bit value and multiplier with its rounding: the element
+/// (its bits under `mask` read unsigned where there is one) less the input's
+/// zero point, times its channel's multiplier, plus `round` where that value
+/// is at least 0 and `round_below` where it is below, if they differ, shifted
+/// right by its channel's shift; then the output. A channel is the offset of
+/// the element modulo `channels`, or the offset itself where every element
+/// is a channel and no modulus is given; where every number is one, no
+/// channel is read.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Rescale {
+    pub input: Read,
+    pub mask: Option<i64>,
+    pub input_zp: i64,
+    pub per_channel: bool,
+    pub channels: Option<usize>,
+    pub multiplier: PerChannel,
+    pub shift: PerChannel,
+    pub round: PerChannel,
+    pub round_below: Option<PerChannel>,
+    pub output: RescaleOutput,
+}
+
+/// The check of an input's domain at the function's entry (D7).
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum Check {
+    /// Every element from `least` to `most`; `least_narrows` and
+    /// `most_narrows` say which of them is within the type the element is
+    /// held in, the other being that type's own.
+    Each {
+        least: i64,
+        most: i64,
+        least_narrows: bool,
+        most_narrows: bool,
+    },
+    /// Each element from its value in the constant `least_ident` to its
+    /// value in the constant `most_ident`.
+    Table {
+        least_ident: String,
+        most_ident: String,
+    },
+}
+
+/// What a step computes, each element of its value at the offset `o`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum Compute {
+    /// Every element `value`, read from no argument.
+    Fill { value: i64 },
+    /// A copy of the array of `from`.
+    Copy { from: Source },
+    /// The sum of two elements (ADD).
+    Add {
+        first: Read,
+        second: Read,
+        reads_offset: bool,
+    },
+    /// An element clipped to `least` and `most` (CLAMP).
+    Clamp {
+        input: Read,
+        least: i64,
+        most: i64,
+        reads_offset: bool,
+    },
+    /// The sum over `c` below `inner` of the products of the operands less
+    /// their zero points, in `accumulator` (MATMUL).
+    Matmul {
+        first: Operand,
+        second: Operand,
+        inner: usize,
+        accumulator: &'static str,
+        reads_offset: bool,
+    },
+    /// The first `i` below `length` whose element is above every element
+    /// before it, starting from `least`, the least value of the input's type
+    /// (ARGMAX).
+    Argmax {
+        input: Read,
+        length: usize,
+        least: i64,
+        reads_offset: bool,
+    },
+    /// RESCALE.
+    Rescale {
+        rescale: Box<Rescale>,
+        reads_offset: bool,
+    },
+}
+
+/// A parameter of the function, a graph input.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Param {
+    pub name: String,
+    pub ident: String,
+    pub held: &'static str,
+    pub size: usize,
+    pub dtype: String,
+    pub shape: String,
+    pub check: Option<Check>,
+}
+
+/// A constant of the unit: a CONST's tensor, or the least or the most value
+/// of each element of an input whose elements' domains differ.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Table {
+    pub ident: String,
+    pub held: &'static str,
+    pub size: usize,
+    pub values: Vec<i64>,
+    pub doc: String,
+}
+
+/// One operator the function computes, in the order the document writes
+/// them.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Step {
+    pub name: String,
+    pub ident: String,
+    pub operator: &'static str,
+    pub held: &'static str,
+    pub size: usize,
+    pub compute: Compute,
+}
+
+/// A field of the outputs, a graph output, and the value it is.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Field {
+    pub name: String,
+    pub ident: String,
+    pub held: &'static str,
+    pub size: usize,
+    pub dtype: String,
+    pub shape: String,
+    pub value: Source,
+}
+
+/// The unit of a graph, as a lane's template spells it.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Unit {
+    pub graph: String,
+    pub function: String,
+    pub outputs_type: String,
+    pub fails: bool,
+    pub params: Vec<Param>,
+    /// The bounds of each input whose elements' domains differ, before the
+    /// CONSTs.
+    pub bounds: Vec<Table>,
+    pub constants: Vec<Table>,
+    pub steps: Vec<Step>,
+    pub fields: Vec<Field>,
+    /// Each parameter no step and no check reads.
+    pub unread: Vec<String>,
+}
+
+/// A value of the graph as the unit holds it.
+struct Value<'a> {
+    dtype: DType,
+    shape: &'a [usize],
+    source: Source,
+}
+
+impl Value<'_> {
+    /// Its element at `offset`.
+    fn read(&self, offset: &Offset) -> Read {
+        Read {
+            from: self.source.clone(),
+            held: held(self.dtype),
+            offset: offset.parts.clone(),
+        }
+    }
+}
+
+/// Each value of a graph as the unit holds it, by its name.
+type Values<'m> = BTreeMap<&'m str, Value<'m>>;
+
+/// What an operator computes, and the values it reads.
+type Lowered<'m> = (Compute, BTreeSet<&'m str>);
+
+/// One dimension of the value an operator computes, as an argument is read
+/// along it: its stride in the value, its extent, and the stride the
+/// argument's offset steps by along it, 0 where the argument is broadcast
+/// along it or does not have it.
+struct Dimension {
+    stride: usize,
+    extent: usize,
+    step: usize,
+}
+
+/// The offset an argument is read at for the element of the value at `o`,
+/// and whether it reads `o`.
+struct Offset {
+    parts: Vec<Part>,
+    reads_offset: bool,
+}
+
+/// The offset of the element of an argument that the element at `o` of a
+/// value of `size` elements reads, along `dimensions`, and along each of
+/// `terms`, a variable of a loop of the operator with the stride it steps by.
+/// A dimension of extent 1 or of step 0 is left out, and two the argument
+/// holds in the order the value holds them are read as one, so an argument
+/// of the value's own shape is read at `o`.
+fn offset(size: usize, dimensions: Vec<Dimension>, terms: &[(&'static str, usize)]) -> Offset {
+    let mut kept: Vec<Dimension> = dimensions
+        .into_iter()
+        .filter(|dimension| dimension.extent > 1 && dimension.step > 0)
+        .collect();
+    kept.sort_by_key(|dimension| dimension.stride);
+    let mut merged: Vec<Dimension> = Vec::new();
+    for dimension in kept {
+        match merged.last_mut() {
+            Some(inner)
+                if dimension.stride == inner.stride * inner.extent
+                    && dimension.step == inner.step * inner.extent =>
+            {
+                inner.extent *= dimension.extent;
+            }
+            _ => merged.push(dimension),
+        }
+    }
+    let mut parts: Vec<Part> = merged
+        .iter()
+        .rev()
+        .map(|dimension| Part {
+            variable: "o",
+            divisor: dimension.stride,
+            modulus: (dimension.stride * dimension.extent < size).then_some(dimension.extent),
+            step: dimension.step,
+        })
+        .collect();
+    let reads_offset = !parts.is_empty();
+    parts.extend(
+        terms
+            .iter()
+            .filter(|&&(_, step)| step != 0)
+            .map(|&(variable, step)| Part {
+                variable,
+                divisor: 1,
+                modulus: None,
+                step,
+            }),
+    );
+    Offset {
+        parts,
+        reads_offset,
+    }
+}
+
+/// The offset of an argument of the value's own shape.
+fn same(shape: &[usize], size: usize) -> Offset {
+    offset(
+        size,
+        shape
+            .iter()
+            .zip(strides(shape))
+            .map(|(&extent, stride)| Dimension {
+                stride,
+                extent,
+                step: stride,
+            })
+            .collect(),
+        &[],
+    )
+}
+
+/// The offset of an argument of `shape` broadcast to the value's shape
+/// `out`, of the same rank (`apply_broadcast`).
+fn broadcast(out: &[usize], shape: &[usize], size: usize) -> Offset {
+    offset(
+        size,
+        out.iter()
+            .zip(strides(out))
+            .zip(shape.iter().zip(strides(shape)))
+            .map(|((&extent, stride), (&argument, step))| Dimension {
+                stride,
+                extent,
+                step: if argument == extent { step } else { 0 },
+            })
+            .collect(),
+        &[],
+    )
+}
+
+/// The step along the batch dimension `at` of MATMUL's output `out` of the
+/// operand of `shape`, whose batch dimensions are right-aligned in the
+/// output's (`right_align_matmul_batch_shape`), and 0 where it has none there
+/// or is broadcast along it.
+fn batch_step(out: &[usize], shape: &[usize], at: usize) -> usize {
+    let (batches, own) = (out.len() - 2, shape.len() - 2);
+    let lead = batches - own;
+    if at < lead || shape[at - lead] != out[at] {
+        0
+    } else {
+        strides(shape)[at - lead]
+    }
+}
+
+/// The tensor the CONST that defines `value`, an argument of `op` or `op`
+/// itself, holds.
+fn constant_of<'c>(
+    constants: &'c Constants,
+    op: &TensorOp,
+    value: &str,
+) -> Result<&'c Tensor, String> {
+    constants.of(value).ok_or_else(|| {
+        format!(
+            "the value {value} <sce:op output=\"{}\"> reads is no CONST the check built",
+            op.output
+        )
+    })
+}
+
+/// The one value of the compile time constant `name` of `op`.
+fn scalar(constants: &Constants, op: &TensorOp, name: &str) -> Result<i64, String> {
+    constant_of(constants, op, value_named(op, name))?
+        .values()
+        .first()
+        .copied()
+        .ok_or_else(|| format!("{name} of <sce:op output=\"{}\"> has no value", op.output))
+}
+
+/// The value the input `name` of `op` reads, by its name.
+fn argument<'m, 'v>(
+    op: &'m TensorOp,
+    values: &'v Values<'m>,
+    name: &str,
+) -> (&'m str, &'v Value<'m>) {
+    let value = value_named(op, name);
+    (value, &values[value])
+}
+
+/// What `op`, an operator other than CONST, computes, and the values it
+/// reads.
+fn lower<'m>(
+    op: &'m TensorOp,
+    operator: Operator,
+    values: &Values<'m>,
+    constants: &Constants,
+) -> Result<Lowered<'m>, String> {
+    let size = size_of(&op.shape)?;
+    if size == 0 {
+        return Ok((Compute::Fill { value: 0 }, BTreeSet::new()));
+    }
+    let shape = op.shape.as_slice();
+    let named = |name: &str| argument(op, values, name);
+    match operator {
+        Operator::Const => Err("a CONST is a constant of the unit, not a step".to_string()),
+        Operator::Identity | Operator::Reshape => {
+            let (read, input) = named("input1");
+            Ok((
+                Compute::Copy {
+                    from: input.source.clone(),
+                },
+                BTreeSet::from([read]),
+            ))
+        }
+        Operator::Add => {
+            let ((first, input1), (second, input2)) = (named("input1"), named("input2"));
+            let (offset1, offset2) = (
+                broadcast(shape, input1.shape, size),
+                broadcast(shape, input2.shape, size),
+            );
+            Ok((
+                Compute::Add {
+                    first: input1.read(&offset1),
+                    second: input2.read(&offset2),
+                    reads_offset: offset1.reads_offset || offset2.reads_offset,
+                },
+                BTreeSet::from([first, second]),
+            ))
+        }
+        Operator::Clamp => {
+            let (read, input) = named("input");
+            let at = same(shape, size);
+            Ok((
+                Compute::Clamp {
+                    input: input.read(&at),
+                    least: integer(op, "min_val"),
+                    most: integer(op, "max_val"),
+                    reads_offset: at.reads_offset,
+                },
+                BTreeSet::from([read]),
+            ))
+        }
+        Operator::Matmul => matmul(op, named("A"), named("B"), size, constants),
+        Operator::Rescale => rescale(op, named("input"), size, constants),
+        Operator::Argmax => {
+            let (read, input) = named("input");
+            let along = usize::try_from(axis(op))
+                .map_err(|_| "ARGMAX's axis is no dimension of its input".to_string())?;
+            let length = input.shape[along];
+            if length == 0 {
+                return Ok((Compute::Fill { value: 0 }, BTreeSet::new()));
+            }
+            let least = match input.dtype {
+                DType::I8 | DType::I16 => input.dtype.minimum_s(),
+                other => return Err(format!("ARGMAX reads no {}", other.name())),
+            };
+            let input_strides = strides(input.shape);
+            let at = offset(
+                size,
+                shape
+                    .iter()
+                    .zip(strides(shape))
+                    .enumerate()
+                    .map(|(dimension, (&extent, stride))| Dimension {
+                        stride,
+                        extent,
+                        step: input_strides[if dimension < along {
+                            dimension
+                        } else {
+                            dimension + 1
+                        }],
+                    })
+                    .collect(),
+                &[("i", input_strides[along])],
+            );
+            Ok((
+                Compute::Argmax {
+                    input: input.read(&at),
+                    length,
+                    least,
+                    reads_offset: at.reads_offset,
+                },
+                BTreeSet::from([read]),
+            ))
+        }
+    }
+}
+
+/// MATMUL: each element of the output the sum over the inner dimension of
+/// the products of `A`'s and `B`'s elements less their zero points, in the
+/// accumulator's type, `i32` for `i8_t` and `i64` for `i16_t` (whose
+/// `i48_t` every partial sum is proved to stay in).
+fn matmul<'m>(
+    op: &TensorOp,
+    (first, a): (&'m str, &Value<'m>),
+    (second, b): (&'m str, &Value<'m>),
+    size: usize,
+    constants: &Constants,
+) -> Result<Lowered<'m>, String> {
+    let accumulator = match a.dtype {
+        DType::I8 => "i32",
+        DType::I16 => "i64",
+        other => return Err(format!("MATMUL reads no {}", other.name())),
+    };
+    let shape = op.shape.as_slice();
+    let inner = a.shape[a.shape.len() - 1];
+    if inner == 0 {
+        return Ok((Compute::Fill { value: 0 }, BTreeSet::new()));
+    }
+    let (a_strides, b_strides) = (strides(a.shape), strides(b.shape));
+    let rank = shape.len();
+    let along = |of: &[usize], height: usize, width: usize| -> Vec<Dimension> {
+        shape
+            .iter()
+            .zip(strides(shape))
+            .enumerate()
+            .map(|(dimension, (&extent, stride))| Dimension {
+                stride,
+                extent,
+                step: if dimension + 2 < rank {
+                    batch_step(shape, of, dimension)
+                } else if dimension + 2 == rank {
+                    height
+                } else {
+                    width
+                },
+            })
+            .collect()
+    };
+    let a_at = offset(
+        size,
+        along(a.shape, a_strides[a.shape.len() - 2], 0),
+        &[("c", a_strides[a.shape.len() - 1])],
+    );
+    let b_at = offset(
+        size,
+        along(b.shape, 0, b_strides[b.shape.len() - 1]),
+        &[("c", b_strides[b.shape.len() - 2])],
+    );
+    Ok((
+        Compute::Matmul {
+            first: Operand {
+                read: a.read(&a_at),
+                zero_point: scalar(constants, op, "A_zp")?,
+            },
+            second: Operand {
+                read: b.read(&b_at),
+                zero_point: scalar(constants, op, "B_zp")?,
+            },
+            inner,
+            accumulator,
+            reads_offset: a_at.reads_offset || b_at.reads_offset,
+        },
+        BTreeSet::from([first, second]),
+    ))
+}
+
+/// RESCALE's output element for the scaled `result`, computed here where no
+/// element is read ([`RescaleOutput`]).
+fn rescaled_constant(result: i64, out_t: DType, output_zp: i64, output_unsigned: bool) -> i64 {
+    if output_unsigned {
+        let result = result + zero_extend(output_zp, out_t.width());
+        let most = out_t.maximum_u();
+        truncate(
+            if zero_extend(result, 32) < most {
+                result
+            } else {
+                most
+            },
+            out_t.width(),
+        )
+    } else {
+        (result + output_zp).clamp(out_t.minimum_s(), out_t.maximum_s())
+    }
+}
+
+/// RESCALE ([`Rescale`]): each element less the input's zero point, scaled
+/// by its channel's multiplier and shift with its rounding, plus the output's
+/// zero point and clipped to the output's type.
+fn rescale<'m>(
+    op: &TensorOp,
+    (read, input): (&'m str, &Value<'m>),
+    size: usize,
+    constants: &Constants,
+) -> Result<Lowered<'m>, String> {
+    let (in_t, out_t) = (input.dtype, dtype_of(&op.dtype));
+    let multiplier = constant_of(constants, op, value_named(op, "multiplier"))?.values();
+    let shift = constant_of(constants, op, value_named(op, "shift"))?.values();
+    let (input_zp, output_zp) = (
+        scalar(constants, op, "input_zp")?,
+        scalar(constants, op, "output_zp")?,
+    );
+    let output_unsigned = boolean(op, "output_unsigned");
+    let double_round = boolean(op, "scale32") && rounding_of(op) == RoundingMode::DoubleRound;
+    // The rounding of each channel where the value is at least 0, and where
+    // it is below: one half of the shift, and with DOUBLE_ROUND past a shift
+    // of 31 that and 2^30 more toward the value's sign.
+    let (up, down): (Vec<i64>, Vec<i64>) = shift
+        .iter()
+        .map(|&shift| {
+            let half = 1i64 << (shift - 1);
+            if double_round && shift > 31 {
+                (half + (1 << 30), half - (1 << 30))
+            } else {
+                (half, half)
+            }
+        })
+        .unzip();
+    if multiplier.iter().all(|&multiplier| multiplier == 0) {
+        // Every rounding is at least 0 and below 2^shift, so a scale by 0 is 0.
+        return Ok((
+            Compute::Fill {
+                value: rescaled_constant(0, out_t, output_zp, output_unsigned),
+            },
+            BTreeSet::new(),
+        ));
+    }
+    let mask = if boolean(op, "input_unsigned") {
+        match in_t {
+            DType::I8 | DType::I16 => Some(zero_extend(-1, in_t.width())),
+            other => return Err(format!("RESCALE reads no {} unsigned", other.name())),
+        }
+    } else {
+        None
+    };
+    let input_zp = if mask.is_some() {
+        zero_extend(input_zp, in_t.width())
+    } else {
+        input_zp
+    };
+    let (multiplier, shift, round, below) = (
+        PerChannel::of(multiplier),
+        PerChannel::of(shift),
+        PerChannel::of(&up),
+        PerChannel::of(&down),
+    );
+    let per_channel = [&multiplier, &shift, &round, &below]
+        .into_iter()
+        .any(|values| values.one.is_none());
+    let channels = multiplier.each.len();
+    let output = if output_unsigned {
+        RescaleOutput::Unsigned {
+            zero_point: zero_extend(output_zp, out_t.width()),
+            low_bits: zero_extend(-1, 32),
+            most: out_t.maximum_u(),
+        }
+    } else {
+        RescaleOutput::Signed {
+            zero_point: output_zp,
+            least: out_t.minimum_s(),
+            most: out_t.maximum_s(),
+            // The sum is proved to be a value of i32_t, so clipping it to
+            // i32_t leaves it.
+            clip: out_t != DType::I32,
+        }
+    };
+    let at = same(&op.shape, size);
+    Ok((
+        Compute::Rescale {
+            rescale: Box::new(Rescale {
+                input: input.read(&at),
+                mask,
+                input_zp,
+                per_channel,
+                channels: (per_channel && channels != size).then_some(channels),
+                multiplier,
+                shift,
+                round_below: (round != below).then_some(below),
+                round,
+                output,
+            }),
+            reads_offset: at.reads_offset || per_channel,
+        },
+        BTreeSet::from([read]),
+    ))
+}
+
+impl Unit {
+    /// The unit of `model` in `language`, whose constants are `constants`.
+    pub(crate) fn lower(
+        model: &TensorGraphModel,
+        constants: &Constants,
+        language: Language,
+    ) -> Result<Unit, String> {
+        let names = Names::of(model, language)?;
+        let mut values: Values<'_> = BTreeMap::new();
+        for port in &model.inputs {
+            values.insert(
+                port.name.as_str(),
+                Value {
+                    dtype: dtype_of(&port.dtype),
+                    shape: &port.shape,
+                    source: Source {
+                        ident: names.locals[&port.name].clone(),
+                        held_as: "parameter",
+                    },
+                },
+            );
+        }
+        for op in &model.ops {
+            let source = match names.constants.get(&op.output) {
+                Some(spelled) => Source {
+                    ident: spelled.clone(),
+                    held_as: "constant",
+                },
+                None => Source {
+                    ident: names.locals[&op.output].clone(),
+                    held_as: "local",
+                },
+            };
+            values.insert(
+                op.output.as_str(),
+                Value {
+                    dtype: dtype_of(&op.dtype),
+                    shape: &op.shape,
+                    source,
+                },
+            );
+        }
+
+        // The entry: each input with an element held to its domain there.
+        let mut live: BTreeSet<&str> = model
+            .outputs
+            .iter()
+            .map(|port| port.name.as_str())
+            .collect();
+        let mut bounds = Vec::new();
+        let mut params = Vec::new();
+        for port in &model.inputs {
+            let dtype = dtype_of(&port.dtype);
+            let elements = checked_elements(port);
+            let whole = held_in(dtype);
+            let check = if !elements.iter().any(Option::is_some) {
+                None
+            } else if let Some(interval) = uniform(&elements) {
+                Some(Check::Each {
+                    least: interval.least,
+                    most: interval.most,
+                    least_narrows: interval.least != whole.least,
+                    most_narrows: interval.most != whole.most,
+                })
+            } else {
+                let (least, most) = &names.bounds[&port.name];
+                for (spelled, end) in [(least, "least"), (most, "most")] {
+                    bounds.push(Table {
+                        ident: spelled.clone(),
+                        held: held(dtype),
+                        size: elements.len(),
+                        values: elements
+                            .iter()
+                            .map(|element| {
+                                let interval = element.unwrap_or(whole);
+                                if end == "least" {
+                                    interval.least
+                                } else {
+                                    interval.most
+                                }
+                            })
+                            .collect(),
+                        doc: format!(
+                            "The {end} value of each element of the input `{}`.",
+                            port.name
+                        ),
+                    });
+                }
+                Some(Check::Table {
+                    least_ident: least.clone(),
+                    most_ident: most.clone(),
+                })
+            };
+            if check.is_some() {
+                live.insert(port.name.as_str());
+            }
+            params.push(Param {
+                name: port.name.clone(),
+                ident: names.locals[&port.name].clone(),
+                held: held(dtype),
+                size: size_of(&port.shape)?,
+                dtype: port.dtype.clone(),
+                shape: format!("{:?}", port.shape),
+                check,
+            });
+        }
+
+        // Each operator whose value a graph output reads, from the last; a
+        // CONST is a constant of the unit.
+        let mut steps = Vec::new();
+        let mut held_constants = Vec::new();
+        for op in model.ops.iter().rev() {
+            if !live.contains(op.output.as_str()) {
+                continue;
+            }
+            let value = &values[op.output.as_str()];
+            let size = size_of(&op.shape)?;
+            let operator = operator_of(&op.operator);
+            if operator == Operator::Const {
+                held_constants.push(Table {
+                    ident: value.source.ident.clone(),
+                    held: held(value.dtype),
+                    size,
+                    values: constant_of(constants, op, &op.output)?.values().to_vec(),
+                    doc: format!("The CONST `{}`.", op.output),
+                });
+                continue;
+            }
+            let (compute, reads) = lower(op, operator, &values, constants)?;
+            live.extend(reads);
+            steps.push(Step {
+                name: op.output.clone(),
+                ident: value.source.ident.clone(),
+                operator: operator.name(),
+                held: held(value.dtype),
+                size,
+                compute,
+            });
+        }
+        steps.reverse();
+        held_constants.reverse();
+
+        let unread = model
+            .inputs
+            .iter()
+            .filter(|port| !live.contains(port.name.as_str()))
+            .map(|port| names.locals[&port.name].clone())
+            .collect();
+        let fields = model
+            .outputs
+            .iter()
+            .map(|port| {
+                let value = &values[port.name.as_str()];
+                Ok(Field {
+                    name: port.name.clone(),
+                    ident: names.fields[&port.name].clone(),
+                    held: held(value.dtype),
+                    size: size_of(&port.shape)?,
+                    dtype: port.dtype.clone(),
+                    shape: format!("{:?}", port.shape),
+                    value: value.source.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Unit {
+            graph: model.name.clone(),
+            function: names.function,
+            outputs_type: names.outputs,
+            fails: checks_its_domain(model),
+            params,
+            bounds,
+            constants: held_constants,
+            steps,
+            fields,
+            unread,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::forge::model::ForgeDocument;
+
+    /// The graph of every operator the numerical harness holds to its oracle,
+    /// and the constants its check built.
+    fn mlp() -> (TensorGraphModel, Constants) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
+        let text = std::fs::read_to_string(dir.join("tensor_graph_mlp.scxml")).expect("reads");
+        let parsed = crate::forge::parser::parse_forge_with_imports(
+            &text,
+            crate::DocumentLabel {
+                identifier: "tensor_graph_mlp",
+                diagnostic_label: "tensor_graph_mlp.scxml",
+            },
+        )
+        .unwrap_or_else(|e| panic!("the graph is read: {e:?}"))
+        .expect("a forge document");
+        let constants = super::super::checked(&parsed, &dir, "tensor_graph_mlp.scxml")
+            .unwrap_or_else(|e| panic!("the graph is admitted: {e:?}"))
+            .expect("a tensor graph");
+        let ForgeDocument::TensorGraph(model) = parsed.document else {
+            panic!("a tensor graph document");
+        };
+        (model, constants)
+    }
+
+    /// `value` without the names a lane spells.
+    fn without_names(mut value: serde_json::Value) -> serde_json::Value {
+        match &mut value {
+            serde_json::Value::Object(map) => {
+                map.retain(|key, _| key != "ident" && !key.ends_with("_ident"));
+                for entry in map.values_mut() {
+                    *entry = without_names(entry.take());
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items.iter_mut() {
+                    *item = without_names(item.take());
+                }
+            }
+            _ => {}
+        }
+        value
+    }
+
+    /// What a unit computes, apart from its names.
+    fn computed(unit: &Unit) -> serde_json::Value {
+        without_names(serde_json::json!({
+            "fails": unit.fails,
+            "params": unit.params,
+            "bounds": unit.bounds,
+            "constants": unit.constants,
+            "steps": unit.steps,
+            "fields": unit.fields,
+        }))
+    }
+
+    /// The lowering is one for every lane: what each step of the unit
+    /// computes, its checks and its constants are the same in every language,
+    /// and only the names differ.
+    #[test]
+    fn every_lane_prints_one_lowering() {
+        let (model, constants) = mlp();
+        let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
+        for &language in Language::ALL {
+            let unit = Unit::lower(&model, &constants, language)
+                .unwrap_or_else(|why| panic!("{language:?} lowers it: {why}"));
+            assert_eq!(computed(&unit), computed(&rust), "{language:?}");
+        }
+    }
+
+    /// The lowering of the harness's graph decides each rule of the integer
+    /// profile once: the per-channel DOUBLE_ROUND scale rounds by the value's
+    /// sign past a shift of 31, the unsigned output clips its low 32 bits read
+    /// unsigned to 255, and each input is checked to its domain.
+    #[test]
+    fn the_lowering_decides_the_profiles_arithmetic() {
+        let (model, constants) = mlp();
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let step = |name: &str| {
+            unit.steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("the step {name}"))
+        };
+        let Compute::Rescale { rescale, .. } = &step("q1").compute else {
+            panic!("q1 is a RESCALE");
+        };
+        assert!(rescale.per_channel);
+        assert_eq!(rescale.channels, None, "q1 has a channel per element");
+        assert_eq!(rescale.shift.each, [31_i64, 36, 33]);
+        assert_eq!(
+            rescale.round.each,
+            [
+                1_i64 << 30,
+                (1_i64 << 35) + (1 << 30),
+                (1_i64 << 32) + (1 << 30)
+            ]
+        );
+        assert_eq!(
+            rescale.round_below.as_ref().map(|below| below.each.clone()),
+            Some(vec![
+                1_i64 << 30,
+                (1_i64 << 35) - (1 << 30),
+                (1_i64 << 32) - (1 << 30)
+            ])
+        );
+        let Compute::Rescale { rescale, .. } = &step("level").compute else {
+            panic!("level is a RESCALE");
+        };
+        assert!(!rescale.per_channel);
+        assert_eq!(rescale.round_below.as_ref().map(|below| below.one), None);
+        assert!(matches!(
+            rescale.output,
+            RescaleOutput::Unsigned {
+                zero_point: 128,
+                low_bits: 0xFFFF_FFFF,
+                most: 255,
+            }
+        ));
+        assert!(matches!(
+            unit.params[0].check,
+            Some(Check::Each {
+                least: -100,
+                most: 100,
+                least_narrows: true,
+                most_narrows: true,
+            })
+        ));
+        assert!(matches!(unit.params[1].check, Some(Check::Table { .. })));
+        assert_eq!(unit.bounds.len(), 2);
+    }
+
+    /// Each lane spells the function and its outputs in its own language,
+    /// and holds a local apart from a name its body calls bare.
+    #[test]
+    fn each_lane_spells_the_units_names_its_own_way() {
+        let (model, _) = mlp();
+        let spelled = |language| {
+            let names = Names::of(&model, language).expect("every name is apart");
+            (names.function, names.outputs, names.fields["cls"].clone())
+        };
+        assert_eq!(
+            spelled(Language::Rust),
+            (
+                "tensor_graph_mlp".to_string(),
+                "TensorGraphMlpOutputs".to_string(),
+                "cls".to_string()
+            )
+        );
+        assert_eq!(
+            spelled(Language::C11),
+            (
+                "tensor_graph_mlp".to_string(),
+                "tensor_graph_mlp_outputs_t".to_string(),
+                "cls".to_string()
+            )
+        );
+        assert_eq!(
+            spelled(Language::Go),
+            (
+                "TensorGraphMlp".to_string(),
+                "TensorGraphMlpOutputs".to_string(),
+                "Cls".to_string()
+            )
+        );
+        assert_eq!(
+            spelled(Language::Swift),
+            (
+                "tensorGraphMlp".to_string(),
+                "Outputs".to_string(),
+                "cls".to_string()
+            )
+        );
+        let names = Names::of(&model, Language::C11).expect("every name is apart");
+        assert_eq!(names.constants["w1"], "TENSOR_GRAPH_MLP_W1");
+        assert_eq!(
+            names.bounds["offset"],
+            (
+                "TENSOR_GRAPH_MLP_SCE_LEAST_OFFSET".to_string(),
+                "TENSOR_GRAPH_MLP_SCE_MOST_OFFSET".to_string()
+            )
+        );
+        assert_eq!(local_spelling("range", Language::Python), "range_");
+        assert_eq!(
+            local_spelling("precondition_", Language::Swift),
+            "precondition__"
+        );
+        assert_eq!(
+            local_spelling("precondition", Language::Swift),
+            "precondition_"
+        );
+        assert_eq!(local_spelling("range", Language::Rust), "range");
+    }
+}

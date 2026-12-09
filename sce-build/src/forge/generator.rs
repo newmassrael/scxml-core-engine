@@ -34900,10 +34900,15 @@ pub fn generate_rust_with_imports_and_externs(
         // (`seam_interface`).
         ForgeDocument::Seam(m) => seam_interface::render_seam_rust(&env, m, imports)?,
         // docs/adr/0177, D9: the function a tensor graph is, one array per
-        // value, from the constants its check built (`tensor_graph::rust`).
-        ForgeDocument::TensorGraph(m) => {
-            crate::forge::tensor_graph::rust::render(&env, m, imports, options)?
-        }
+        // value, from the constants its check built, lowered once for every
+        // lane (`tensor_graph::lowering`) and spelled by the Rust template.
+        ForgeDocument::TensorGraph(m) => crate::forge::tensor_graph::lowering::render(
+            &env,
+            m,
+            imports,
+            options,
+            crate::generator::Language::Rust,
+        )?,
         // docs/adr/0092, section 7: Rust lowers a union to an enum, one
         // variant per variant of its tag's enum.
         ForgeDocument::Union(m) => render_union_rust(&env, m, imports, options)?,

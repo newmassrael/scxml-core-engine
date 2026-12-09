@@ -1430,12 +1430,14 @@ pub enum FixtureSpec {
 
 /// The function a lane prints for a tensor graph, as a fragment calls it
 /// (docs/adr/0177, D9), read from the graph's document by the lane's own
-/// naming (`forge::tensor_graph::rust::signature`).
+/// naming (`forge::tensor_graph::lowering::signature`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TensorGraphSignature {
     /// The function, in the graph's unit.
     pub function: String,
+    /// The type of its outputs, in the graph's unit.
+    pub outputs_type: String,
     /// Whether it checks its inputs at its entry and reports the failure of
     /// one outside the domain, which a case's `fails` names.
     pub fails: bool,
@@ -1454,7 +1456,8 @@ pub struct TensorGraphPortFixture {
     pub name: String,
     /// The parameter or the field it is.
     pub ident: String,
-    /// The type its elements are held in.
+    /// The integer type its elements are held in, as Rust names it (`bool`,
+    /// `i8`, `i16`, `i32` or `i64`), which a lane's fragment spells.
     pub element: String,
 }
 
@@ -3076,9 +3079,11 @@ pub fn c11_supported_kind(spec: &FixtureSpec) -> bool {
         // `union` of the cases' records (docs/adr/0092, section 7), which the
         // fragment bakes each value of and reads the tag of.
         FixtureSpec::Union { .. } => true,
-        // A tensor graph is lowered by the Rust lane alone
-        // (`codegen_matrix::TENSOR_GRAPH_BACKENDS`, docs/adr/0177, D9).
-        FixtureSpec::TensorGraph { .. } => false,
+        // A tensor graph is lowered by the lanes of
+        // `codegen_matrix::TENSOR_GRAPH_BACKENDS` (docs/adr/0177, D9).
+        FixtureSpec::TensorGraph { .. } => {
+            crate::forge::codegen_matrix::TENSOR_GRAPH_BACKENDS.contains(&Language::C11)
+        }
     }
 }
 
@@ -4088,23 +4093,22 @@ fn read_tensor_graph_signature(
             ))
         }
     };
-    let signature = match language {
-        Language::Rust => crate::forge::tensor_graph::rust::signature(&model)
-            .map_err(|why| format!("fixture {fixture_name}: {why}"))?,
-        other => {
-            return Err(format!(
-                "fixture {fixture_name}: the {} lane lowers no tensor graph",
-                other.canonical_name()
-            ))
-        }
-    };
-    let port = |port: crate::forge::tensor_graph::rust::Port| TensorGraphPortFixture {
+    if !crate::forge::codegen_matrix::TENSOR_GRAPH_BACKENDS.contains(&language) {
+        return Err(format!(
+            "fixture {fixture_name}: the {} lane lowers no tensor graph",
+            language.canonical_name()
+        ));
+    }
+    let signature = crate::forge::tensor_graph::lowering::signature(&model, language)
+        .map_err(|why| format!("fixture {fixture_name}: {why}"))?;
+    let port = |port: crate::forge::tensor_graph::lowering::Port| TensorGraphPortFixture {
         name: port.name,
         ident: port.ident,
         element: port.element.to_string(),
     };
     Ok(TensorGraphSignature {
         function: signature.function,
+        outputs_type: signature.outputs_type,
         fails: signature.fails,
         inputs: signature.inputs.into_iter().map(port).collect(),
         outputs: signature.outputs.into_iter().map(port).collect(),

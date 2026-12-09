@@ -25,7 +25,7 @@ use sce_build::forge::model::{
     TensorDomain, TensorGraphModel,
 };
 use sce_build::forge::parser::parse_forge_with_imports;
-use sce_build::forge::tensor_graph::{self, rust as rust_lane, Evaluation};
+use sce_build::forge::tensor_graph::{self, lowering, Evaluation};
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -990,10 +990,10 @@ fn a_domain_narrower_than_its_type_is_checked_at_the_entry() {
     let graph = model(&parsed);
     assert!(tensor_graph::checks_its_domain(graph));
 
-    let signature = rust_lane::signature(graph).expect("every name is apart");
+    let signature = lowering::signature(graph, Language::Rust).expect("every name is apart");
     assert_eq!(signature.function, MLP);
     assert!(signature.fails);
-    let ports = |ports: &[rust_lane::Port]| -> Vec<(String, String, &'static str)> {
+    let ports = |ports: &[lowering::Port]| -> Vec<(String, String, &'static str)> {
         ports
             .iter()
             .map(|p| (p.name.clone(), p.ident.clone(), p.element))
@@ -1051,7 +1051,8 @@ fn two_names_one_in_rust_are_refused_by_name() {
   <sce:op operator="CONST" output="aB" dtype="i8_t" shape="[1]">2</sce:op>
 {CLAMP_Y}"#
     ));
-    let why = rust_lane::signature(model(&parsed(&text))).expect_err("the statics collide");
+    let why = lowering::signature(model(&parsed(&text)), Language::Rust)
+        .expect_err("the statics collide");
     assert_eq!(why, "the CONST a_b and the CONST aB are both `A_B` in Rust");
 
     // A CONST whose name is a static the unit names itself is held apart.
@@ -1059,7 +1060,7 @@ fn two_names_one_in_rust_are_refused_by_name() {
         r#"  <sce:op operator="CONST" output="sce_least_x" dtype="i8_t" shape="[1]">1</sce:op>
 {CLAMP_Y}"#
     ));
-    rust_lane::signature(model(&parsed(&text))).expect("SCE_LEAST_X_ is apart");
+    lowering::signature(model(&parsed(&text)), Language::Rust).expect("SCE_LEAST_X_ is apart");
 }
 
 /// The oracle of the numerical harness (`tensor_graphs` of
