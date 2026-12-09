@@ -401,6 +401,10 @@ enum Position {
     /// Anywhere a borrowed value serves — an operand, an argument, a
     /// guard.
     Operand,
+    /// The search of a map a C11 algorithm makes once, before the statements
+    /// that read through it (docs/adr/0161, D3, [`transpile_c_map_search`]):
+    /// the `has(m, k)` it stands for, made the search itself.
+    Searched,
     /// Returned from a function, in the type its signature declares.
     Returned,
     /// Stored in a place that owns it — a statechart's variable, a record's
@@ -1091,6 +1095,9 @@ fn resolve_then_rename(
     }
     if matches!(target, ExprTarget::C) {
         lower_keyed_reads_for_c(ast, ctx)?;
+        if position == Position::Searched {
+            open_c_map_search(ast)?;
+        }
     }
     // docs/adr/0092, section 6.1: a read of a union's member, judged above
     // where its case is proven, spelled by the cases the facts leave, on the
@@ -9443,6 +9450,14 @@ const C_MAP_HOLDS: &str = "sce_map_holds";
 /// What finds the value `m[k]` reads, a call that may fail, whose failure its
 /// `_take` records ([`pass_failure_on`]).
 const C_MAP_LOOKUP: &str = "sce_map_lookup";
+/// What searches a map for a key once (docs/adr/0161, D3): the search the
+/// reads and the put of the key that follow go through.
+const C_MAP_FIND: &str = "sce_map_find";
+/// What `has(m, k)` reads through a search made once.
+const C_MAP_FOUND_HOLDS: &str = "sce_map_found_holds";
+/// What finds the value `m[k]` reads through a search made once, as
+/// [`C_MAP_LOOKUP`] finds it.
+const C_MAP_FOUND_LOOKUP: &str = "sce_map_found_lookup";
 /// What takes the value a lookup found where the read is proven to find its
 /// key, in a body that receives no failure.
 const C_MAP_FOUND: &str = "sce_map_lookup_found";
@@ -9512,6 +9527,18 @@ fn lower_keyed_reads_for_c(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<()
         ExprKind::Call { callee, args, .. } => keyed_builtin(callee, args, ctx),
         _ => None,
     };
+    // docs/adr/0161, D3: `has(m, k)` of a search the algorithm made once before
+    // the statement reads what it found.
+    if matches!(builtin, Some((KeyedBuiltin::Has, _))) {
+        let searched = match &expr.kind {
+            ExprKind::Call { args, .. } if args.len() == 2 => ctx.found_search(&args[0], &args[1]),
+            _ => None,
+        };
+        if let Some(local) = searched {
+            expr.kind = ExprKind::Raw(format!("{C_MAP_FOUND_HOLDS}({local})"));
+            return Ok(());
+        }
+    }
     // The key of a `has` is lowered as the probe it is handed as
     // ([`c_map_probe`]), and its map where the call is lowered below.
     if !matches!(builtin, Some((KeyedBuiltin::Has, _))) {
@@ -9563,6 +9590,45 @@ fn lower_keyed_reads_for_c(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<()
     Ok(())
 }
 
+/// The search a C11 algorithm makes once of a map for a key (docs/adr/0161,
+/// D3): `source`, the `has(m, k)` it stands for, lowered as every `has` is
+/// ([`lower_keyed_reads_for_c`]) and made the [`C_MAP_FIND`] of the same
+/// address, probe and feed, so the search finds what each read it stands for
+/// would. Read where `ctx` holds, the scope before the statement that first
+/// makes the search.
+pub(crate) fn transpile_c_map_search(
+    source: &str,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+) -> Result<String, Refusal> {
+    transpile_at(
+        source,
+        ExprTarget::C,
+        ctx,
+        renames,
+        Expected::Hint(InferredType::Unknown),
+        Position::Searched,
+    )
+}
+
+/// `ast`, a `has(m, k)` lowered to [`C_MAP_HOLDS`], made the [`C_MAP_FIND`]
+/// of the same arguments ([`transpile_c_map_search`]); anything else is
+/// refused, a search being only ever made of a `has`.
+fn open_c_map_search(ast: &mut TypedExpr) -> Result<(), Refusal> {
+    match &mut ast.kind {
+        ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Raw(called) if called == C_MAP_HOLDS) =>
+        {
+            **callee = TypedExpr::new(ExprKind::Raw(C_MAP_FIND.to_string()));
+            Ok(())
+        }
+        _ => Err(ExprError::UnsupportedConstruct {
+            construct: "a search of a map made of anything but a `has` of it".to_string(),
+            observed: None,
+        }
+        .at(ast.span.clone())),
+    }
+}
+
 /// How `node` is held where it reads a record a map holds in the type the
 /// record's own unit declares (docs/adr/0108, D6 item 4,
 /// [`TypeCtx::map_units`]): the value at a key of a map of such records
@@ -9600,8 +9666,10 @@ fn c_unit_record<'c>(
 
 /// `node`, when it reads the value at a key of a map (`m[k]`), as the read of
 /// the value [`C_MAP_LOOKUP`] finds there, its key lowered as the probe it is
-/// handed as ([`c_map_probe`]); `false`, and `node` as it was, for any other
-/// node.
+/// handed as ([`c_map_probe`]), or, where the algorithm made the search once
+/// before the statement (docs/adr/0161, D3), the value [`C_MAP_FOUND_LOOKUP`]
+/// reads where that search found it; `false`, and `node` as it was, for any
+/// other node.
 fn c_keyed_value(node: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<bool, Refusal> {
     let held = match &node.kind {
         ExprKind::Index { object, .. } => keyed_place(object, ctx),
@@ -9609,6 +9677,10 @@ fn c_keyed_value(node: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<bool, Refusa
     };
     let Some(held) = held else {
         return Ok(false);
+    };
+    let searched = match &node.kind {
+        ExprKind::Index { object, index } => ctx.found_search(object, index).map(str::to_string),
+        _ => None,
     };
     let ExprKind::Index { object, index } = std::mem::replace(&mut node.kind, ExprKind::NullLit)
     else {
@@ -9626,16 +9698,25 @@ fn c_keyed_value(node: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<bool, Refusa
     // itself the value a read finds: it is read first, where the map that
     // holds it holds it, and its lookup's failure is the read's.
     lower_keyed_reads_for_c(&mut map, ctx)?;
-    let (probe, feed) = c_map_probe(key, &held, ctx)?;
     let mut address = map.clone();
     let address_ty = address.ty;
     wrap_in_call(&mut address, "&", address_ty);
+    let (find, args) = match searched {
+        Some(local) => (
+            C_MAP_FOUND_LOOKUP,
+            vec![address, TypedExpr::new(ExprKind::Raw(local))],
+        ),
+        None => {
+            let (probe, feed) = c_map_probe(key, &held, ctx)?;
+            (C_MAP_LOOKUP, vec![address, probe, feed])
+        }
+    };
     // A body that receives no failure is one whose every read at a key the
     // analysis proved present (`algorithm/undeclared-integer-failure`), so the
     // value is the one the lookup found, read with no failure to record.
     let lookup = TypedExpr::new(ExprKind::Call {
-        callee: Box::new(TypedExpr::new(ExprKind::Raw(C_MAP_LOOKUP.to_string()))),
-        args: vec![address, probe, feed],
+        callee: Box::new(TypedExpr::new(ExprKind::Raw(find.to_string()))),
+        args,
         params: Vec::new(),
         fails: ctx.receives_failures,
         into_destination: false,
