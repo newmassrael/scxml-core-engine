@@ -193,6 +193,7 @@
         "obligation/exemption-without-reason",
         "obligation/exemption-matches-nothing",
         "obligation/exemption-not-exemptible",
+        "obligation/budget-over-unbounded-cost",
         "codec/undeclared-encode-refusal",
         "codec/encode-may-fail-without-refusal",
         "codec/capacity-invalid",

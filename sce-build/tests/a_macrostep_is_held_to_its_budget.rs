@@ -18,11 +18,18 @@
 //! * `macrostep_xor`: a call of 86 ticks, refused at `generate` by a
 //!   deployment whose budget of a reaction is below it, and generated under one
 //!   above it.
+//!
+//! A budget a document declares over a cost with no value at the build would
+//! bind nothing, and is refused (`obligation/budget-over-unbounded-cost`): a
+//! machine whose handler of `error.execution` can raise its own event has a
+//! macrostep of no length, refused with a budget and generated without one.
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::cost_term::DEFAULT_MACROSTEP_BUDGET;
+use sce_build::forge::cost_term::{unbounded_under_budget, Budget, DEFAULT_MACROSTEP_BUDGET};
 use sce_build::forge::diagnostic::{DiagnosticCode, Stage, ToDiagnostics};
+use sce_build::forge::error::ValidationError;
+use sce_build::forge::term::{Atom, Term};
 use sce_build::generator::Language;
 use sce_build::internal_queue_bound::MacrostepLength;
 use sce_build::macrostep_cost::MacrostepCost;
@@ -281,5 +288,132 @@ fn a_deployment_holds_a_machine_to_its_budget_of_a_reaction() {
             "macrostep_xor is refused under a budget of a reaction of 10^6: {}",
             refusal.error
         );
+    }
+}
+
+/// A machine whose handler of `error.execution` can fail, and so raise the
+/// event it takes again: no bound of its internal queue is proven, its
+/// macrostep has no length and its cost no value at the build. It declares a
+/// budget of 4096 ticks.
+const UNBOUNDED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="unbounded">
+  <sce:budget ticks="4096"/>
+  <datamodel>
+    <data id="refusals" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="a">
+    <transition event="error.execution" type="internal">
+      <assign location="refusals" expr="refusals + 1"/>
+    </transition>
+  </state>
+</scxml>
+"#;
+
+/// The budget [`UNBOUNDED`] declares, as written.
+const UNBOUNDED_BUDGET: &str = r#"  <sce:budget ticks="4096"/>
+"#;
+
+/// The machine `text`, written in a scratch directory, generated for
+/// `language`.
+fn generated_text(
+    text: &str,
+    language: Language,
+) -> Result<sce_build::generator::GeneratedOutput, sce_build::CompileError> {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let path = dir.path().join("unbounded.scxml");
+    std::fs::write(&path, text).expect("write the machine");
+    sce_build::compile_scxml_lang_typed(
+        path.to_str().expect("a utf-8 path"),
+        &sce_build::find_template_dir_for(language),
+        language,
+    )
+}
+
+/// A budget declared over a macrostep of no length is refused on every
+/// backend, at `validation`, with why the macrostep has none and the budget
+/// as written; the same machine with no budget generates.
+#[test]
+fn a_budget_over_a_macrostep_of_no_length_is_refused() {
+    for &language in Language::ALL {
+        let refusal = match generated_text(UNBOUNDED, language) {
+            Ok(_) => panic!("unbounded generated on {}", language.canonical_name()),
+            Err(refusal) => refusal,
+        };
+        let record = refusal.error.to_diagnostics().remove(0);
+        let why = refusal.error.to_string();
+        assert!(
+            matches!(
+                record.code,
+                DiagnosticCode::ObligationBudgetOverUnboundedCost
+            ),
+            "{}: {:?}: {why}",
+            language.canonical_name(),
+            record.code
+        );
+        assert!(matches!(record.stage, Stage::Validation), "{why}");
+        for held in [
+            "machine 'unbounded'",
+            "a macrostep has no length",
+            "error.execution",
+            "the budget it declares, 4096",
+        ] {
+            assert!(why.contains(held), "no `{held}` in: {why}");
+        }
+        assert_eq!(record.actual.as_deref(), Some("4096"));
+    }
+    assert!(UNBOUNDED.contains(UNBOUNDED_BUDGET));
+    if let Err(refusal) = generated_text(&UNBOUNDED.replace(UNBOUNDED_BUDGET, ""), Language::Rust) {
+        panic!("unbounded with no budget is refused: {}", refusal.error);
+    }
+}
+
+/// A budget a document declares over a cost with no value, a term that reads
+/// a length no bound states or a macrostep of no length, is refused, for a
+/// call and a macrostep alike; a cost with a value is not, and neither is a
+/// budget no document declares, its kind's default or a deployment's.
+#[test]
+fn only_a_declared_budget_over_a_cost_with_no_value_is_refused() {
+    let unbounded = Term::atom(Atom::unbounded("the start of an <invoke> of `s`"));
+    let bounded = Term::constant(92);
+    let no_length: Result<&Term, &str> = Err("a macrostep has no length: no bound is proven");
+    for (budget, what) in [
+        (Budget::Macrostep(Some(4096)), "a macrostep"),
+        (Budget::Call(Some(4096)), "a call"),
+    ] {
+        for (cost, held) in [
+            (Ok(&unbounded), "`|the start of an <invoke> of `s`|`"),
+            (no_length, "a macrostep has no length: no bound is proven"),
+        ] {
+            let refusal = unbounded_under_budget("subject 'm'", cost, budget, "4096")
+                .unwrap_or_else(|| panic!("{what}: a declared budget over {held} is refused"));
+            assert!(
+                matches!(
+                    refusal,
+                    ValidationError::ObligationBudgetOverUnboundedCost { .. }
+                ),
+                "{refusal:?}"
+            );
+            let why = refusal.to_string();
+            for expected in ["subject 'm'", what, held, "the budget it declares, 4096"] {
+                assert!(why.contains(expected), "no `{expected}` in: {why}");
+            }
+        }
+        assert!(
+            unbounded_under_budget("subject 'm'", Ok(&bounded), budget, "4096").is_none(),
+            "{what}: a cost with a value is judged against its budget, not refused here"
+        );
+    }
+    for budget in [
+        Budget::Macrostep(None),
+        Budget::Call(None),
+        Budget::Reaction(10),
+    ] {
+        for cost in [Ok(&unbounded), no_length] {
+            assert!(
+                unbounded_under_budget("subject 'm'", cost, budget, "").is_none(),
+                "{budget:?}: a budget no document declares refuses nothing"
+            );
+        }
     }
 }

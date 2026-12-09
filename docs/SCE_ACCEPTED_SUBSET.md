@@ -14156,7 +14156,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (726 codes)
+## Appendix — `DiagnosticCode` index (727 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14377,6 +14377,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `obligation/exemption-without-reason` | Validation |
 | `obligation/exemption-matches-nothing` | Validation |
 | `obligation/exemption-not-exemptible` | Validation |
+| `obligation/budget-over-unbounded-cost` | Validation |
 | `codec/undeclared-encode-refusal` | Validation |
 | `codec/encode-may-fail-without-refusal` | Validation |
 | `codec/capacity-invalid` | Validation |

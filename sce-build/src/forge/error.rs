@@ -3667,6 +3667,34 @@ pub enum ValidationError {
         decision: String,
     },
 
+    /// docs/adr/0169, D2 item 5: a document declares a budget
+    /// (`<sce:budget ticks>`), and the cost it holds has no value at the
+    /// build's limits: a macrostep whose length the bound of its internal
+    /// queue does not bound, or a term that reads a length no bound states. A
+    /// cost with no value is never compared with a budget, so the budget would
+    /// read as a bound and bind nothing. `why` says what leaves the cost
+    /// without a value, `written` is the budget as the document writes it, the
+    /// record's `actual`.
+    ///
+    /// No `fix`: two repairs are right and the record cannot choose — a cost
+    /// the build bounds, or no budget.
+    ///
+    /// Wire code: `obligation/budget-over-unbounded-cost`.
+    #[error(
+        "{subject}: the cost of {what} has no value at this build, so {budget} holds nothing: {why} — bound the cost, or remove the <sce:budget> (docs/adr/0169, D2)"
+    )]
+    ObligationBudgetOverUnboundedCost {
+        /// `algorithm 'name'` or `machine 'name'`.
+        subject: String,
+        /// `a call` or `a macrostep`.
+        what: String,
+        /// The budget and where it comes from.
+        budget: String,
+        /// What leaves the cost without a value at this build.
+        why: String,
+        written: String,
+    },
+
     /// SCE_FORGE.md §4.6, docs/adr/0065 §3: a codec that does not declare
     /// `sce:encode-may-fail="true"` states that its encode is total, and the
     /// encode refuses a value its source admits at `element`. Reported once

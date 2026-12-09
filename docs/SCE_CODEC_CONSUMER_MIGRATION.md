@@ -7460,6 +7460,10 @@ document states, and the build holds its value at the build's limits to a budget
   at the callee's term. The default budget of a macrostep is 2^26 ticks; a machine that needs more declares it as a
   child of `<scxml>`, `<sce:budget ticks="N"/>`. A cost that reads a length with no value at the build (a script,
   the start of an `<invoke>`, a queue whose bound is not proven) is not judged.
+- A machine that declares a budget over a cost with no value at the build is refused with
+  `obligation/budget-over-unbounded-cost` at `validation`, why the cost has none in the message and the budget as
+  written in `actual`: such a budget would read as a bound and bind nothing. Bound the cost, or remove the
+  `<sce:budget>`; a machine that declares none is not refused for it.
 - A deployment may declare `reaction_budget_ticks:`, the most ticks one macrostep of any machine it places may
   cost; a machine past it is refused with the same code at `generate`, so the code's `stage` is `validation` or
   `generate`.
