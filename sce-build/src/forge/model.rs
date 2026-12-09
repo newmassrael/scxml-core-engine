@@ -11828,6 +11828,81 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
+    /// docs/adr/0087, "Decided while landing item 8", decision 10: a field of a
+    /// record a `<data>` declares with no writer of it starts as its type says,
+    /// by the one rule the judge, every lane's lowering and the formal model
+    /// read (`FieldStart::of`): one entry is given by its `<sce:set>`, an
+    /// optional composition starts absent, a list of no lower count, a map and
+    /// a set start empty, and a list of a lower count above 0, a record and a
+    /// union have no start, named as a refusal names them. Turns red where an
+    /// arm of `FieldStart::of` starts a field otherwise.
+    #[test]
+    fn a_field_with_no_writer_starts_as_its_type_says() {
+        use crate::forge::value_type::{Bound, MapOrder, ValueType};
+        let number = || ValueType::Scalar(SceType::Uint8);
+        let list = |min: u32| ValueType::List {
+            elem: Box::new(number()),
+            max: Bound::of(4).at_least(min),
+        };
+        for given in [
+            number(),
+            ValueType::Text { max: Bound::of(8) },
+            ValueType::Bytes { max: Bound::of(8) },
+            ValueType::Optional {
+                elem: Box::new(number()),
+            },
+        ] {
+            assert!(
+                matches!(FieldStart::of(&given), FieldStart::Given),
+                "{given:?} is one entry, given by its <sce:set>"
+            );
+        }
+        let absent = ValueType::Optional {
+            elem: Box::new(list(0)),
+        };
+        assert!(
+            matches!(FieldStart::of(&absent), FieldStart::Absent),
+            "an optional list starts absent"
+        );
+        for empty in [
+            list(0),
+            ValueType::Map {
+                key: Box::new(number()),
+                value: Box::new(number()),
+                max: Bound::of(4),
+                order: MapOrder::Put,
+            },
+            ValueType::Set {
+                key: Box::new(number()),
+                max: Bound::of(4),
+                order: MapOrder::Put,
+            },
+        ] {
+            assert!(
+                matches!(FieldStart::of(&empty), FieldStart::Empty),
+                "{empty:?} starts empty"
+            );
+        }
+        let unstarted = |ty: ValueType| match FieldStart::of(&ty) {
+            FieldStart::Unstarted(what) => what,
+            other => panic!("{ty:?} starts as {other:?}"),
+        };
+        assert_eq!(unstarted(list(1)), "a list of at least 1 element");
+        assert_eq!(unstarted(list(2)), "a list of at least 2 elements");
+        assert_eq!(
+            unstarted(ValueType::Record {
+                alias: "Kept".to_string()
+            }),
+            "a record"
+        );
+        assert_eq!(
+            unstarted(ValueType::Union {
+                alias: "Shape".to_string()
+            }),
+            "a union"
+        );
+    }
+
     /// `as_attr` and `from_attr` are inverses, and `ALL_ATTR_NAMES` is
     /// the same set.
     ///
