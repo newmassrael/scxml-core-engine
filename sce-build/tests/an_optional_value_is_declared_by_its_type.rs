@@ -939,11 +939,12 @@ fn c11_declares_the_optional_text_and_enum_of_a_schema_in_its_unit() {
 }
 
 /// An algorithm of C11 holds an optional text only as the field of a record: its
-/// own parameter, return and local declare no bound for the buffer, so each is
-/// refused by name, as is an optional byte string, which no algorithm holds.
+/// own parameter, a view of its argument whatever bound it states, is no buffer
+/// the optional text is held in, so it is refused by name, as is an optional
+/// byte string, which no algorithm holds.
 #[test]
 fn c11_refuses_an_algorithms_own_optional_text_and_bytes_by_name() {
-    for written in ["optional&lt;string&gt;", "optional&lt;bytes&gt;"] {
+    for written in ["optional&lt;string[16]&gt;", "optional&lt;bytes[16]&gt;"] {
         let algorithm = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"

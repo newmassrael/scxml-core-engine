@@ -305,7 +305,7 @@ fn a_map_key_is_refused_where_its_type_is_read() {
             "{ty}: {sentence}"
         );
         let refused =
-            parse_forge(&algorithm(&format!("set<{key}>"), "int64"), label()).expect_err(&ty);
+            parse_forge(&algorithm(&format!("set<{key}>[4]"), "int64"), label()).expect_err(&ty);
         assert_eq!(code_of(&refused), "validation/map-key-type", "set<{key}>");
     }
     let refused =
@@ -548,14 +548,15 @@ fn a_map_variable_is_checked_and_a_map_inside_another_type_is_refused_by_name() 
 }
 
 /// docs/adr/0108, D5 and D10: an algorithm's slot holds a map or a set whole,
-/// a parameter as a local does, and is read with the type as written; one held
-/// inside another type, a list's element, is refused by name with the record
-/// that lands it.
+/// a parameter as a local does, and is read with the type as written, a
+/// parameter's as the view it is passed as, beside the bound it states
+/// (docs/adr/0169, D2.4); one held inside another type, a list's element, is
+/// refused by name with the record that lands it.
 #[test]
 fn an_algorithm_slot_holds_a_map_whole_and_refuses_one_inside_another_type() {
     for (param, local) in [
-        ("map<uint32, int64>", "int64"),
-        ("set<uint32>", "int64"),
+        ("map<uint32, int64>[4]", "int64"),
+        ("set<uint32>[4]", "int64"),
         ("int64", "map<uint32, int64>[4]"),
     ] {
         let held = match parse_forge(&algorithm(param, local), label()) {
@@ -570,13 +571,14 @@ fn an_algorithm_slot_holds_a_map_whole_and_refuses_one_inside_another_type() {
                 _ => None,
             })
             .expect("the local");
+        let viewed = param.strip_suffix("[4]").unwrap_or(param);
         assert_eq!(
             (held.signature.params[0].sce_type.to_string(), local_type),
-            (param.to_string(), local.to_string()),
+            (viewed.to_string(), local.to_string()),
         );
     }
     for (param, local) in [
-        ("list<map<uint8, bool>[2]>", "int64"),
+        ("list<map<uint8, bool>[2]>[3]", "int64"),
         ("int64", "list<set<uint8>[2]>[3]"),
     ] {
         let refused = parse_forge(&algorithm(param, local), label()).expect_err(param);
