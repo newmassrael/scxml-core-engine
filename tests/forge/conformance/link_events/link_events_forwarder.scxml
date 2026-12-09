@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  link_events_copier.scxml with a child it forwards every event to
+  (docs/adr/0111, D2, amendment of 2026-12-09, "A machine that reads text").
+  The child is started with autoforward, so the machine's own readers read
+  the text of every event: the post of a row writes that text beside the
+  record, a row under the drive is processed with it, and a row handed to the
+  machine as text alone is lifted out of it. The record of a row holds the
+  user data, of at most 262140 bytes, on the heap at the length it has, and
+  the lift reads it out of the text onto the heap, so neither holds an array
+  of the bound and the machine runs on a stack far smaller than the bound.
+
+  The child names `stop` alone; the rows' events it is forwarded match no
+  event of its document and are dropped there, as a child is not required to
+  name every event its parent forwards.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static"
+       name="link_events_forwarder" initial="forwarding">
+  <sce:import kind="link" src="link_events_copied.scxml" as="copied"/>
+  <datamodel>
+    <data id="alive" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="asked" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="stated" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="kept" sce:type="bytes[262140]" expr="''"/>
+  </datamodel>
+  <state id="forwarding">
+    <invoke type="scxml" id="listener" autoforward="true">
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="listening" datamodel="sce-static">
+          <state id="listening">
+            <transition event="stop" target="heard"/>
+          </state>
+          <final id="heard"/>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="copied.alive">
+      <assign location="alive" expr="alive + 1"/>
+    </transition>
+    <transition event="copied.asked">
+      <assign location="asked" expr="asked + 1"/>
+      <assign location="stated" expr="_event.data.payload_length"/>
+    </transition>
+    <transition event="copied.can">
+      <sce:action name="put_can" effect="duty">
+        <sce:arg name="can_id" expr="_event.data.can_id"/>
+        <sce:arg name="frame" expr="_event.data.frame"/>
+      </sce:action>
+    </transition>
+    <transition event="copied.data">
+      <sce:action name="forward" effect="duty">
+        <sce:arg name="source" expr="_event.data.source"/>
+        <sce:arg name="target" expr="_event.data.target"/>
+        <sce:arg name="user_data" expr="_event.data.user_data"/>
+      </sce:action>
+      <assign location="kept" expr="_event.data.user_data"/>
+      <sce:action name="keep" effect="duty">
+        <sce:arg name="kept" expr="kept"/>
+      </sce:action>
+    </transition>
+    <transition event="stop" target="stopped"/>
+  </state>
+  <final id="stopped"/>
+</scxml>
