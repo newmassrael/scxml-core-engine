@@ -25,6 +25,13 @@ pub struct {{ struct_name }}Value<SceStorage: ::sce_forge_runtime::portable::Lis
     pub total: {{ total_type }},
 }
 
+{% if lifted %}
+/// The identity of a viewer of the view `{{ view_name }}`, of the type a
+/// tuple's subject is (docs/adr/0151, D5): what a machine that holds the view
+/// holds a viewer by.
+pub type {{ struct_name }}Viewer = {{ viewer_type }};
+
+{% endif %}
 /// The circuit that maintains the view `{{ view_name }}` (docs/adr/0151, D4): each
 /// change of a table it reads is carried through its operators, which hold
 /// the state they look a change up in. The state is derived and never saved:

@@ -2455,6 +2455,15 @@ impl<P: StatePolicy> Engine<P> {
         &self.policy
     }
 
+    /// Change the inner policy between two host calls, with no step run: what
+    /// an extension trait of a generated machine changes of what its policy
+    /// keeps for a host and nothing of the machine reads, the viewers a host
+    /// holds of a view (docs/adr/0151, D9). The configuration and the queues
+    /// are the engine's and out of reach.
+    pub fn policy_mut(&mut self) -> &mut P {
+        &mut self.policy
+    }
+
     // ════════════════════════════════════════
     // Event submission (matches C++ raise / raiseExternal overloads)
     // ════════════════════════════════════════

@@ -1120,6 +1120,37 @@ pub trait {{ machine_name }}Observe {
     /// The machine as the host sees it now: one [`{{ machine_name }}Snapshot`],
     /// never a state between two microsteps.
     fn snapshot(&self) -> {{ machine_name }}Snapshot;
+{% for view in static_views %}
+{% if view.viewer %}
+
+    /// docs/adr/0151, D8 and D9: hold `viewer` of the view `{{ view.id }}`, whose
+    /// value the machine keeps for it while a hold of it is held. Refused, and
+    /// no viewer kept let go, where the viewer is not kept and the machine keeps
+    /// {{ view.viewer.max_viewers }} (`max_viewers`) already.
+    fn {{ view.viewer.hold }}(
+        &mut self,
+        viewer: &{{ view.viewer.identity }},
+    ) -> Result<
+        ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+        ::sce_forge_runtime::view_maintenance::ViewersFull,
+    >;
+
+    /// docs/adr/0151, D9: the value of the view `{{ view.id }}` for the viewer
+    /// `hold` holds, as the tables are now: the first rows it may read and the
+    /// count of them all. No variable of the machine holds it.
+    fn {{ view.viewer.view }}(
+        &self,
+        hold: &::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+    ) -> {{ view.viewer.value_type }}<{{ machine_name }}Storage>;
+
+    /// docs/adr/0151, D9: give `hold` back; its viewer's value is no longer kept
+    /// where no other hold keeps it.
+    fn {{ view.viewer.release }}(
+        &mut self,
+        hold: ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+    );
+{% endif %}
+{% endfor %}
 }
 
 impl{{ policy_generics_decl }} {{ machine_name }}Observe for Engine<{{ machine_name }}Policy{{ policy_generics_use }}> {
@@ -1139,6 +1170,48 @@ impl{{ policy_generics_decl }} {{ machine_name }}Observe for Engine<{{ machine_n
             truncated: self.last_macrostep_truncated(),
         }
     }
+{% for view in static_views %}
+{% if view.viewer %}
+
+    fn {{ view.viewer.hold }}(
+        &mut self,
+        viewer: &{{ view.viewer.identity }},
+    ) -> Result<
+        ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+        ::sce_forge_runtime::view_maintenance::ViewersFull,
+    > {
+        let policy = self.policy_mut();
+        let (hold, first) = policy
+            .{{ view.viewer.field }}
+            .hold({{ view.circuit_type }}::viewer_atom(viewer))?;
+        if first {
+            // The first hold of the viewer costs one evaluation of what it
+            // may read (docs/adr/0151, D8).
+            let _ = policy.{{ view.circuit_field }}.keep(hold.viewer().clone());
+        }
+        Ok(hold)
+    }
+
+    fn {{ view.viewer.view }}(
+        &self,
+        hold: &::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+    ) -> {{ view.viewer.value_type }}<{{ machine_name }}Storage> {
+        self.policy()
+            .{{ view.circuit_field }}
+            .value::<{{ machine_name }}Storage>(hold.viewer())
+    }
+
+    fn {{ view.viewer.release }}(
+        &mut self,
+        hold: ::sce_forge_runtime::view_maintenance::ViewHold<{{ view.circuit_type }}>,
+    ) {
+        let policy = self.policy_mut();
+        if let Some(viewer) = policy.{{ view.viewer.field }}.release(hold) {
+            let _ = policy.{{ view.circuit_field }}.release(&viewer);
+        }
+    }
+{% endif %}
+{% endfor %}
 }
 
 {# docs/SCE_TEST_PROFILE.md §11.8: a test component's module parameter of an
@@ -1743,9 +1816,15 @@ impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_n
                         policy.invoke_starts_{{ invoke_info.field_suffix }} = saved.invoke_start("{{ invoke_info.invoke_id | escape_rust }}");
 {% endfor %}
 {% for view in static_views %}
+{% if view.viewer %}
+                        // docs/adr/0151, D9: the circuit is never saved, so it is
+                        // built again from the tables restored, and keeps again
+                        // each viewer still held.
+{% else %}
                         // docs/adr/0151, D9: the circuit is never saved, so it is
                         // built again from the tables restored, and the value it
                         // publishes is the one saved.
+{% endif %}
                         policy.{{ view.rebuild }}();
 {% endfor %}
                         Ok(())
@@ -2075,6 +2154,12 @@ pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
     /// its view over the tables bound to it. Derived and never saved: the machine
     /// builds it again where it is built, given its parameters and restored.
     {{ view.circuit_field }}: {{ view.circuit_type }},
+{% if view.viewer %}
+    /// docs/adr/0151, D8 and D9: the viewers of `{{ view.id }}` a host holds, each
+    /// with the count of its holds, at most {{ view.viewer.max_viewers }} (`max_viewers`).
+    /// Never saved: a hold is the host's, and outlives no run.
+    {{ view.viewer.field }}: ::sce_forge_runtime::view_maintenance::Viewers,
+{% endif %}
 {% endfor %}
 {% if static_graph_store %}
     /// docs/adr/0165, D6: the working storage each statement over a graph is
@@ -2470,6 +2555,9 @@ Default::default()
 {% endfor %}
 {% for view in static_views %}
 {{ policy_field(form, view.circuit_field, view.circuit_type ~ "::new()") }}
+{% if view.viewer %}
+{{ policy_field(form, view.viewer.field, "::sce_forge_runtime::view_maintenance::Viewers::new(" ~ view.viewer.max_viewers ~ ")") }}
+{% endif %}
 {% endfor %}
 {# docs/adr/0165, D6: the working storage of the machine's graphs starts empty,
    written where the policy stands so a storage reserved in place never
@@ -2971,10 +3059,18 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% endfor %}
 {% for view in static_views %}
 
+{% if view.viewer %}
+    /// docs/adr/0151, D9: the circuit of the view `{{ view.id }}` holds built again
+    /// from every row of its tables, and each viewer held kept again: where the
+    /// machine is built, given its parameters and restored, and after a
+    /// statement that writes a table other than by a put or a remove of its
+    /// variable.
+{% else %}
     /// docs/adr/0151, D9: the circuit of the view `{{ view.id }}` holds built again
     /// from every row of its tables, and its value published: where the machine
     /// is built, given its parameters and restored, and after a statement that
     /// writes a table other than by a put or a remove of its variable.
+{% endif %}
     fn {{ view.rebuild }}(&mut self) {
         self.{{ view.circuit_field }} = {{ view.circuit_type }}::new();
 {% for table in view.tables %}
@@ -2988,6 +3084,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
         }
 {% endif %}
 {% endfor %}
+{% if view.viewer %}
+        for viewer in self.{{ view.viewer.field }}.kept() {
+            let _ = self.{{ view.circuit_field }}.keep(viewer.clone());
+        }
+    }
+{% else %}
         self.{{ view.publish }}();
     }
 
@@ -3003,6 +3105,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
             let _ = self.{{ view.field }}.{{ view.rows }}.push({{ view.row }});
         }
     }
+{% endif %}
 {% endfor %}
 
 {% include 'utility_methods.rs.jinja2' %}

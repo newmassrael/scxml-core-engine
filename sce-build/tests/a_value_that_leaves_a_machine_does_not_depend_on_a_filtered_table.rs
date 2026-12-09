@@ -14,7 +14,12 @@
 // is certified; each case that is refused is that machine with one thing
 // changed, beside the desk's documents of
 // `sce-build/tests/fixtures/formal_properties`. A certified machine goes on to
-// the lane's own refusal of a view with a viewer, which no lane keeps yet.
+// what its lane says of a view with a viewer: the Rust lane keeps it for at
+// most `max_viewers` viewers, a bound the build gives (`--limit`), and refuses
+// it by that name where the build gives none; every other lane refuses it as a
+// view it does not keep. An expression that reads the value of a view with a
+// viewer is refused on every lane: the value is one per viewer, read through a
+// hold.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -126,16 +131,58 @@ fn refused(case: &str, doc: &str, leaves: &str, through: &str) {
 }
 
 /// D10: a machine whose filtered table is read only by its view with a viewer,
-/// and whose event data kept in it is read nowhere else, is certified, and is
-/// refused only as a view with a viewer, which no lane keeps yet. Red if the
-/// certification reads a flow the machine does not have.
+/// and whose event data kept in it is read nowhere else, is certified. The Rust
+/// lane keeps it where the build gives `max_viewers` and refuses it by that
+/// name where it gives none (D8); the Interpreter's lane refuses it as a view it
+/// does not keep. Red if the certification reads a flow the machine does not
+/// have.
 #[test]
 fn a_machine_whose_filtered_tables_are_read_only_by_its_views_is_certified() {
-    for args in [&["check", "-l", "rust"][..], &["lower"][..]] {
-        let (ok, out) = run(args, &desk());
+    let (ok, out) = run(
+        &["check", "-l", "rust", "--limit", "max_viewers=4"],
+        &desk(),
+    );
+    assert!(
+        ok && !out.contains("view/filtered-table-flows-out"),
+        "certified, and kept on the Rust lane for four viewers:\n{out}"
+    );
+    let (ok, out) = run(&["check", "-l", "rust"], &desk());
+    assert!(
+        !ok && !out.contains("view/filtered-table-flows-out")
+            && out.contains("has a viewer")
+            && out.contains("max_viewers"),
+        "certified, and refused on the Rust lane for the bound it is not given:\n{out}"
+    );
+    let (ok, out) = run(&["lower"], &desk());
+    assert!(
+        !ok && !out.contains("view/filtered-table-flows-out")
+            && out.contains("\"code\":\"view/backend-unsupported\""),
+        "certified, and refused on the Interpreter's lane as a view it does not keep:\n{out}"
+    );
+}
+
+/// D9: an expression that reads the value of a view with a viewer is refused,
+/// on every lane and before the lane says whether it keeps the view, naming
+/// the view's variable and where its value flows. Red if the certification reads no
+/// flow out of a view with a viewer.
+#[test]
+fn a_read_of_the_value_of_a_view_with_a_viewer_is_refused() {
+    let doc = with_transitions(
+        r#"    <transition event="peek" type="internal">
+      <assign location="seen" expr="desk.total"/>
+    </transition>
+"#,
+    );
+    for args in [
+        &["check", "-l", "rust", "--limit", "max_viewers=4"][..],
+        &["lower"][..],
+    ] {
+        let (ok, out) = run(args, &doc);
         assert!(
-            !ok && !out.contains("view/filtered-table-flows-out") && out.contains("has a viewer"),
-            "{args:?}: certified, and refused as a view with a viewer:\n{out}"
+            !ok && out.contains("<data id=\\\"desk\\\" sce:view=\\\"Desk\\\">")
+                && out.contains("read through a hold")
+                && out.contains("it flows into 'seen'"),
+            "{args:?}: refused as a read of the view with a viewer:\n{out}"
         );
     }
 }

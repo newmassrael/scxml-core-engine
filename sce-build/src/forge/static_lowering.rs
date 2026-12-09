@@ -2243,8 +2243,9 @@ pub struct ViewFeed {
     /// and whether it is, and not the value before and after.
     pub set: bool,
     /// The machine's function that writes the circuit's value into the
-    /// variable that holds the view ([`StaticView::publish`]).
-    pub publish: String,
+    /// variable that holds the view ([`StaticView::publish`]); `None` for a
+    /// view with a viewer, whose values are read through the holds.
+    pub publish: Option<String>,
 }
 
 /// A view a `sce-static` machine holds in a variable (docs/adr/0151, D9), as a
@@ -2267,7 +2268,9 @@ pub struct StaticView {
     /// The function that builds the circuit again from the tables and
     /// publishes its value.
     pub rebuild: String,
-    /// The function that writes the circuit's value into [`Self::field`].
+    /// The function that writes the circuit's value into [`Self::field`]; for
+    /// a view with a viewer, which no field holds, a function that is never
+    /// declared.
     pub publish: String,
     /// The field of the value that holds its first rows.
     pub rows: String,
@@ -2278,6 +2281,32 @@ pub struct StaticView {
     pub row: String,
     /// Each table, with the variable bound to it.
     pub tables: Vec<StaticViewTable>,
+    /// Its viewers, where it has a viewer (D9): its value is one per viewer
+    /// kept, read through a hold, and no field of the machine holds it.
+    pub viewer: Option<StaticViewer>,
+}
+
+/// The viewers of a [`StaticView`] with a viewer (docs/adr/0151, D8 and D9):
+/// the table of the viewers kept and the methods of the machine's observer
+/// that hold one, read its value and let it go.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StaticViewer {
+    /// The field that holds the viewers kept and their holds.
+    pub field: String,
+    /// The most viewers kept at once, `max_viewers` (D8).
+    pub max_viewers: u32,
+    /// The type of a viewer's identity, as the circuit's `viewer_atom` takes
+    /// it: the alias the unit of the view declares.
+    pub identity: String,
+    /// The type of the view's value for one viewer, through the unit of the
+    /// view's document.
+    pub value_type: String,
+    /// The observer's method that holds a viewer.
+    pub hold: String,
+    /// The observer's method that reads a held viewer's value.
+    pub view: String,
+    /// The observer's method that lets a hold go.
+    pub release: String,
 }
 
 /// A table of a [`StaticView`] and the map or the set variable bound to it.
@@ -8927,14 +8956,22 @@ impl StaticTarget for RustTarget {
                 MapOp::Remove => format!("{map}.remove(&sce_key)"),
             };
             prelude.push(format!("let sce_done = {done};"));
-            let mut published: Vec<&str> = Vec::new();
             for feed in write.feeds {
                 prelude.push(format!(
                     "let _ = self.{}.{}(&sce_key, {was}, {now});",
                     feed.circuit, feed.method
                 ));
-                if !published.contains(&feed.publish.as_str()) {
-                    published.push(&feed.publish);
+            }
+            // A view with a viewer publishes nothing: each viewer's value is
+            // read through its hold (D9).
+            let mut published: Vec<&str> = Vec::new();
+            for publish in write
+                .feeds
+                .iter()
+                .filter_map(|feed| feed.publish.as_deref())
+            {
+                if !published.contains(&publish) {
+                    published.push(publish);
                 }
             }
             prelude.extend(published.iter().map(|publish| format!("self.{publish}();")));
@@ -9090,6 +9127,24 @@ impl StaticTarget for RustTarget {
                 set: table.set,
             })
             .collect();
+        // docs/adr/0151, D8 and D9: a view with a viewer keeps the viewers its
+        // holds keep, at most `max_viewers`, which the build gives; a viewer
+        // is named by its identity, of the type a tuple's subject is.
+        // The unit of the view names the type of the identity
+        // (`<circuit>Viewer`) and of the value for one viewer.
+        let viewer = match &view.viewer_identity {
+            _ if !view.viewer => None,
+            None => return None,
+            Some(_) => Some(StaticViewer {
+                field: format!("sce_viewers_{stem}"),
+                max_viewers: crate::forge::view::held::max_viewers()?,
+                identity: format!("{}::{}Viewer", identity.module, identity.type_name),
+                value_type: format!("{}::{}Value", identity.module, identity.type_name),
+                hold: format!("hold_{stem}"),
+                view: format!("view_{stem}"),
+                release: format!("release_{stem}"),
+            }),
+        };
         Some(StaticView {
             id: id.to_string(),
             circuit_field: format!("sce_view_{stem}"),
@@ -9101,6 +9156,7 @@ impl StaticTarget for RustTarget {
             row,
             field,
             tables,
+            viewer,
         })
     }
     fn rebuild_view(&self, rebuild: &str) -> Option<String> {
@@ -12363,6 +12419,28 @@ pub fn lower(
     machine: &str,
     target: &dyn StaticTarget,
 ) -> Result<StaticLowering, GenerateError> {
+    // docs/adr/0151, D9: a view with a viewer is one value per viewer kept,
+    // which its circuit holds and the machine's observer reads through a hold:
+    // no field of the machine holds it, so neither a saved state nor a
+    // snapshot carries it, and the certification refused every expression that
+    // reads it (`forge::view::flows`). The model is the clone this lowering
+    // renders.
+    let viewed: Vec<String> = model
+        .views
+        .iter()
+        .filter(|held| held.resolved.as_ref().is_some_and(|view| view.viewer))
+        .map(|held| held.id.clone())
+        .collect();
+    if !viewed.is_empty() {
+        model
+            .variables
+            .retain(|variable| !viewed.contains(&variable.id));
+        for state in model.states.values_mut() {
+            state
+                .datamodel
+                .retain(|variable| !viewed.contains(&variable.id));
+        }
+    }
     let Some(scope) = StaticScope::of(model) else {
         return Ok(StaticLowering::default());
     };
@@ -12860,7 +12938,7 @@ pub fn lower(
                     circuit: view.circuit_field.clone(),
                     method: table.method.clone(),
                     set: table.set,
-                    publish: view.publish.clone(),
+                    publish: view.viewer.is_none().then(|| view.publish.clone()),
                 });
             let rebuilds = view_rebuilds.entry(table.variable.clone()).or_default();
             if !rebuilds.contains(&view.rebuild) {

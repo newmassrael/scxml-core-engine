@@ -62,8 +62,8 @@ use crate::event_descriptor::{attribute_matches, EventDescriptor};
 use crate::forge::error::{ForgeError, GenerateError, Located, SourceLocation, ValidationError};
 use crate::forge::expr::{ExprKind, TypedExpr, WrittenStep};
 use crate::model::{
-    Action, BlockContent, ContentBlock, ContentSite, DoneDataContent, Invoke, MeshRpcTarget,
-    SCXMLModel,
+    Action, BlockContent, ContentBlock, ContentSite, DoneDataContent, HeldView, Invoke,
+    MeshRpcTarget, SCXMLModel,
 };
 
 /// The descriptor of a read of `_event` where no transition's event names
@@ -80,7 +80,12 @@ const ERROR_EXECUTION: &str = "error.execution";
 /// no filtered table is certified as it is.
 pub fn certify(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<ForgeError>> {
     let filtered = filtered_tables(model);
-    if filtered.is_empty() {
+    let viewed: Vec<&HeldView> = model
+        .views
+        .iter()
+        .filter(|held| held.resolved.as_ref().is_some_and(|view| view.viewer))
+        .collect();
+    if filtered.is_empty() && viewed.is_empty() {
         return Ok(());
     }
     let mut flows = Flows::new(model);
@@ -89,6 +94,36 @@ pub fn certify(model: &SCXMLModel, diag_label: &str) -> Result<(), Located<Forge
     flows.views();
     flows.content();
     flows.control();
+    // D9: the value of a view with a viewer is one per viewer kept, read
+    // through a hold; nothing of the machine reads it, so its point is the
+    // source of no flow.
+    for held in viewed {
+        let point = flows.var(&held.id);
+        if let Some(edge) = flows.out[point].first() {
+            let at = held.source_location.as_ref();
+            return Err(Located::new(
+                GenerateError::unsupported_at(
+                    format!(
+                        "<data id=\"{}\" sce:view=\"{}\">: the view has a viewer, whose value is \
+                         one per viewer kept and read through a hold, so no expression of the \
+                         machine reads it (docs/adr/0151, D9); it flows into {} ({})",
+                        held.id,
+                        held.view,
+                        flows.describe(edge.to),
+                        edge.how
+                    ),
+                    at.cloned(),
+                )
+                .into(),
+                diag_label,
+                at.and_then(|at| at.line),
+                at.and_then(|at| at.col),
+            ));
+        }
+    }
+    if filtered.is_empty() {
+        return Ok(());
+    }
     if let Some((what, at)) = flows.refused.take() {
         let at = at.as_ref();
         return Err(Located::new(

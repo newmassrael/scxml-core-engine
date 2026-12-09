@@ -1561,7 +1561,9 @@ topology:
                     viewer,
                     key: vec!["id".to_string()],
                     parameters: false,
+                    viewer_identity: None,
                     tables: Vec::new(),
+                    reference: Err("the test resolves no plan of the view".to_string()),
                 }),
                 ..HeldView::default()
             }],

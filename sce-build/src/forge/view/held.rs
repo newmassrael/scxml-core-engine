@@ -19,9 +19,11 @@
 //! - **Nothing else writes it** ([`refuse_assigned`], `view/assigned`).
 //! - **A lane keeps it** where it prints the view's circuit, the Rust lane
 //!   ([`refuse_unkept`]); every other lane refuses it by name
-//!   (`view/backend-unsupported`), and a view with a viewer, whose value is
-//!   published to each viewer kept, is refused on every lane until a person may
-//!   be one (docs/adr/0116).
+//!   (`view/backend-unsupported`). A view with a viewer is kept there for each
+//!   viewer a host holds, at most `max_viewers` of them ([`max_viewers`]), a
+//!   bound with no default that the build gives; its value is no variable of
+//!   the machine, and an expression that reads it is refused
+//!   (`forge::view::flows`).
 
 use std::path::Path;
 
@@ -72,6 +74,11 @@ pub struct ResolvedView {
     /// Whether the view declares parameters (docs/adr/0194, D1): a value per
     /// binding of them, which no subscription names (D10).
     pub parameters: bool,
+    /// The type of a viewer's identity, where it has a viewer: a tuple's
+    /// `subject_id` in the first document of relations it or a view it reads
+    /// reads ([`viewer_identity`]); `None` where it has none, and where it
+    /// reads no relations.
+    pub viewer_identity: Option<ValueType>,
     /// Each table of the view and of the views it reads, in the order the
     /// documents declare them, with the variable bound to it.
     pub tables: Vec<BoundTable>,
@@ -319,11 +326,52 @@ fn resolve_one(
             viewer: typed.plan.viewer.is_some(),
             key: query.result.key.clone(),
             parameters: !query.parameters.is_empty(),
+            viewer_identity: typed
+                .plan
+                .viewer
+                .and_then(|_| viewer_identity(&typed.plan, &typed.typing)),
             tables,
             reference: super::reference::plan(&typed.plan),
         },
         record,
     ))
+}
+
+/// The name of the bound of the viewers a machine keeps of one view with a
+/// viewer (D8; docs/adr/0152, D8).
+pub const MAX_VIEWERS: &str = "max_viewers";
+
+/// The most viewers a machine keeps of one view with a viewer, as the build
+/// gives it (`--limit max_viewers=N`), or `None` where it gives none: the
+/// bound has no default, a deployment writes it (D8).
+pub fn max_viewers() -> Option<u32> {
+    match crate::limits::resolve(MAX_VIEWERS, 0) {
+        0 => None,
+        given => Some(given),
+    }
+}
+
+/// The type of a viewer's identity of the view `plan`: a tuple's `subject_id`
+/// in the first document of relations it, or a view it reads, reads (D5).
+fn viewer_identity(plan: &ViewPlan, typing: &Typing) -> Option<ValueType> {
+    plan.reads.iter().find_map(|read| {
+        let read_typing = typing
+            .reads
+            .iter()
+            .find(|(alias, _)| *alias == read.alias)
+            .map(|(_, typing)| typing)?;
+        match &read.plan.body {
+            PlanBody::Relations(relations) => read_typing
+                .types
+                .records
+                .get(&relations.tuples.record)?
+                .fields
+                .iter()
+                .find(|(name, _)| name == "subject_id")
+                .map(|(_, ty)| ty.clone()),
+            PlanBody::Query(_) => viewer_identity(&read.plan, read_typing),
+        }
+    })
 }
 
 /// The bound a plan names, as a type states it.
@@ -648,22 +696,35 @@ fn unkept(held: &HeldView, lane: HostLane) -> Result<(), GenerateError> {
             held.source_location.clone(),
         ));
     };
-    if view.viewer {
-        return Err(GenerateError::unsupported_at(
-            format!(
-                "{construct}: the view '{}' has a viewer, whose value is published to each viewer \
-                 a machine keeps, and a viewer is a person no lane holds yet (docs/adr/0151, D9; \
-                 docs/adr/0116)",
-                view.document
-            ),
-            held.source_location.clone(),
-        ));
-    }
     if lane != HostLane::Generated(Language::Rust) {
         return Err(GenerateError::ViewBackendUnsupported {
             view: view.document.clone(),
             language: lane.wire_name().to_string(),
         });
     }
-    Ok(())
+    if !view.viewer {
+        return Ok(());
+    }
+    // D8 and D9: the value is one per viewer a host holds, named by its
+    // identity, at most `max_viewers` of them.
+    let why = if view.viewer_identity.is_none() {
+        format!(
+            "the view '{}' has a viewer and reads no document of relations, whose tuples' \
+             subject is of the type a viewer's identity is (docs/adr/0151, D5 and D9)",
+            view.document
+        )
+    } else if max_viewers().is_none() {
+        format!(
+            "the view '{}' has a viewer, and a machine keeps at most `{MAX_VIEWERS}` of them, \
+             a bound with no default that the build gives (`--limit {MAX_VIEWERS}=N`; \
+             docs/adr/0151, D8)",
+            view.document
+        )
+    } else {
+        return Ok(());
+    };
+    Err(GenerateError::unsupported_at(
+        format!("{construct}: {why}"),
+        held.source_location.clone(),
+    ))
 }
