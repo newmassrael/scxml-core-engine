@@ -82,6 +82,28 @@
   with it, and one selected for an atomic state in another region of a `<parallel>` (eventless where it is, with an
   event where it has one) can exit its state and enter what does not lie beside it
   (`sce-build/src/internal_queue_bound.rs`, `co_selected`).
+- Amended (2026-12-09, sixth): the standard shared list (`stdlib/shared/record_list.scxml`, ADR 0046) is not built for
+  bare metal, and the refusal of the fourth amendment is its answer there: its depth is not proven, and no telling
+  that keeps the list's protocol can make it so. The list takes a change in by one `record_list.take` for each
+  operation, all queued at once (ADR 0046, sections 1 and 3: no copy holds half a change), in four blocks (the close,
+  the verdict, the delivery of a peer's or a recalled change, and a restore), each over `taking`, of `shared_parts`
+  (64). So `R` holds at least `4 x 64`, and a close, which a command queues, is an event of the first generation whose
+  fan-out is at least 64: `R x H` is at least `256 x 64 = 16384` before a take leads anywhere, which leaves a factor
+  of four under 65535 for all a take leads to. What a take leads to is the telling: every register the change moved is
+  told to the parent, `record_list.register` for each and `record_list.value` for each further value (ADR 0046,
+  section 5), each a send that can fail onto the internal queue. As written that is `64 x (1 + 2 x 512)` sends in one
+  block, past 65535 alone, and any telling of a message for each register, of which there are up to `shared_moved`
+  (64), gives at least `(256 + 64) x 64 x 64`. Three tellings were weighed: gathering the values told into one list
+  before sending, at most `shared_moved + merge_values` sends, still multiplies the close's 64 takes by them; telling
+  one register for each event and raising the next is a chain that leads back to itself, which is never proven; and
+  telling the whole change in one message is the only telling small enough, but it is another protocol for every
+  parent and every lane that replays one, and the factor of four would still have to hold every error a take, its
+  telling and a refusal raise. A run holds far fewer (ADR 0046, section 6, measured about four events for each
+  operation), and no bare-metal statechart invokes the list (`codegen/no-std-invoke-not-supported`), so there its
+  `announce` stays false and it tells no one; but the bound reads no condition, and a depth the author declares is
+  what the fourth amendment refuses. So a `--no-std` build of the list is `codegen/no-std-internal-queue-unbounded`,
+  naming the count past 65535 (`sce-build/tests/a_bare_metal_build_of_the_shared_list_is_refused.rs`); its hosted
+  builds, whose queues grow, are what they were.
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no

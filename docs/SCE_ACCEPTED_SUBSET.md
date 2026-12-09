@@ -13639,7 +13639,13 @@ over a list of no stated bound, a delayed send to another target) is
 `codegen/no-std-internal-queue-unbounded`, located on the `<scxml>` element:
 the declared `sce:capacity` states what the host delivers to the external queue
 and does not size this one. The hosted profile's internal queue grows, and its
-policy says why no depth is proven.
+policy says why no depth is proven. The standard shared list
+(`sce:std/shared/record_list.scxml`) is such a document: a change is taken in by
+an event for each of its operations, queued at once, and each can lead to the
+telling of every register the change moved to the parent, a message for each
+value, so what one close leads to multiplies past 65535 as the bound reads it,
+and a bare-metal build of the list is refused (docs/adr/0076, the amendment of
+2026-12-09, sixth).
 
 ---
 

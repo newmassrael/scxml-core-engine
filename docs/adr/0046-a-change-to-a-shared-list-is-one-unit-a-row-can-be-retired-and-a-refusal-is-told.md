@@ -6,7 +6,8 @@
 - Amends: ADR 0042 (the shared record list is a standard part); its section 4 rule that the
   protocol is changed in both copies at once is amended in section 7 below
 - Amended by: ADR 0052 (section 5: the command at fault is the enum `record_command`, and
-  `record_refusal` declares `none`, the value a parent holds before the first refusal)
+  `record_refusal` declares `none`, the value a parent holds before the first refusal); ADR 0076
+  (the amendment of 2026-12-09, sixth: a bare-metal Rust build of the list is refused, section 6)
 - Scope: `stdlib/shared/record_list.scxml` and its schemas under `stdlib/shared/` (`record_edit`,
   `record_write` and `record_supersede` at revision 2; `record_clear`, `record_retire`,
   `record_take`, `record_refused` and the enum `record_refusal`, new);
@@ -272,7 +273,12 @@ does (docs/SCE_ACCEPTED_SUBSET.md, "An event schema that grows").
   7 for a change of two operations, 112 for one of 32). The C11 backend's internal queue holds
   `SCE_MAX_EVENTS` events (32 by default) and drops what does not fit, so a C11 build that lets a
   change have more than eight operations sets `SCE_MAX_EVENTS` to at least four times
-  `shared_parts`. Every other backend's queue grows on the heap.
+  `shared_parts`. Every other backend's queue grows on the heap. *Amended 2026-12-09:* but for a
+  bare-metal Rust machine's, which holds only the depth its generator proves from the document and
+  stops the program on a push past it (ADR 0076, the fourth amendment). The list's depth is not
+  proven, and no telling that keeps section 5's protocol makes it so (ADR 0076, the sixth
+  amendment), so a `--no-std` Rust build of the list is refused,
+  `codegen/no-std-internal-queue-unbounded`.
 
 ### 7. The protocol, ADR 0042's two copies, and the saved shape
 

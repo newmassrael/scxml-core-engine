@@ -107,6 +107,10 @@
   it calls move together. Every copy of one list is built with the same numbers. A change
   of n operations queues about 2n internal events at once while it is taken in, which a
   C11 build's `SCE_MAX_EVENTS` has to hold (docs/adr/0046, section 6).
+  A bare-metal Rust build of the list is refused (`codegen/no-std-internal-queue-unbounded`,
+  docs/adr/0076): its internal queue holds only a depth the build proves, and what a close
+  leads to, a take for each operation and the telling each take can lead to, is past the
+  65535 events such a queue counts as the proof reads it.
 
   What the list tells its parent. A statechart that invokes the list hands it `announce`
   (`<param name="announce" expr="true"/>`), and from then on the list tells it, once for
