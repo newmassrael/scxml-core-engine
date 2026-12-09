@@ -1604,7 +1604,7 @@ impl{{ variant_owned_generics_impl }} {{ struct_name }}OwnedVariant{{ variant_ow
     /// projection that returns one copies the declared maximum at every layer
     /// it passes through. A caller on a path where that shows projects into a
     /// destination it owns. On `Err`, `_out` holds what was projected so far.
-    pub fn {{ variant_as_borrowed_into_fn }}<'o>(&'o self, _out: &mut {% if variant_lifetime %}{{ struct_name }}VariantIn<{{ runtime_codec }}::Lent<'o, S>>{% else %}{{ struct_name }}Variant{% endif %}){{ variant_as_borrowed_into_ret }} {
+    pub fn {{ variant_as_borrowed_into_fn }}{% if variant_lifetime %}<'o>(&'o self{% else %}(&self{% endif %}, _out: &mut {% if variant_lifetime %}{{ struct_name }}VariantIn<{{ runtime_codec }}::Lent<'o, S>>{% else %}{{ struct_name }}Variant{% endif %}){{ variant_as_borrowed_into_ret }} {
 {% set gated_ab = namespace(gated=false) %}
 {% for arm in variant.arms %}{% if arm.rust_cfg %}{% set gated_ab.gated = true %}{% endif %}{% endfor %}
         match self {
