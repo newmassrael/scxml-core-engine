@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use sce_build::forge::codegen_matrix::{self, EmitOutcome};
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
-use sce_build::forge::error::{ForgeError, GenerateError, Located, ValidationError};
+use sce_build::forge::error::{ForgeError, Located, ValidationError};
 use sce_build::forge::model::{
     ForgeDocument, ForgeKind, ParsedForge, RuntimeDep, TensorArgumentValue, TensorConstant,
     TensorDomain, TensorGraphModel,
@@ -856,7 +856,7 @@ fn a_constant_is_written_or_named_never_both() {
     }
 }
 
-// ── Its lanes lower it, every other backend refuses it by name (D9) ──
+// ── Every backend lowers it (D9) ──
 
 /// The unit the lane of `language` writes for the graph at `path`.
 fn unit_in(path: &Path, language: Language) -> String {
@@ -877,8 +877,11 @@ fn rust_unit(path: &Path) -> String {
     unit_in(path, Language::Rust)
 }
 
+/// Every backend lowers a tensor graph (D9): each is a lane of
+/// `codegen_matrix::TENSOR_GRAPH_BACKENDS`, which the matrix answers with the
+/// lane's template, and each generates the graph.
 #[test]
-fn the_rust_lane_lowers_a_tensor_graph_and_every_other_backend_refuses_it_by_name() {
+fn every_backend_lowers_a_tensor_graph() {
     let options = ForgeCompileOptions {
         go_module_prefix: Some("example.com/generated".to_string()),
         ..Default::default()
@@ -896,46 +899,18 @@ fn the_rust_lane_lowers_a_tensor_graph_and_every_other_backend_refuses_it_by_nam
         ]
     );
     for language in Language::ALL.iter().copied() {
-        let generated = sce_build::compile_forge_file(
+        assert_eq!(
+            codegen_matrix::lookup(ForgeKind::TensorGraph, language),
+            EmitOutcome::Emit,
+            "{language:?}"
+        );
+        if let Err(refusal) = sce_build::compile_forge_file(
             &fixture_dir().join("clamp_graph.scxml"),
             language,
             &[],
             &options,
-        );
-        if codegen_matrix::TENSOR_GRAPH_BACKENDS.contains(&language) {
-            assert_eq!(
-                codegen_matrix::lookup(ForgeKind::TensorGraph, language),
-                EmitOutcome::Emit,
-                "{language:?}"
-            );
-            if let Err(refusal) = generated {
-                panic!("{language:?} refused a tensor graph: {refusal}");
-            }
-            continue;
-        }
-        assert_eq!(
-            codegen_matrix::lookup(ForgeKind::TensorGraph, language),
-            EmitOutcome::RuntimeMissing,
-            "{language:?}"
-        );
-        let refusal = match generated {
-            Ok(_) => panic!("{language:?} generated a tensor graph"),
-            Err(refusal) => refusal,
-        };
-        assert_eq!(
-            code_of(&refusal.error),
-            DiagnosticCode::GenerateUnsupportedFeature,
-            "{language:?}"
-        );
-        match refusal.error {
-            ForgeError::Generate(boxed) => match *boxed {
-                GenerateError::UnsupportedFeature { detail, .. } => {
-                    assert!(detail.starts_with("tensor-graph 'clamp_graph'"), "{detail}");
-                    assert!(detail.contains(tensor_graph::NOT_GENERATED), "{detail}");
-                }
-                other => panic!("{other:?}"),
-            },
-            other => panic!("{other:?}"),
+        ) {
+            panic!("{language:?} refused a tensor graph: {refusal}");
         }
     }
 }
