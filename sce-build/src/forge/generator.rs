@@ -9001,6 +9001,15 @@ carries none is not read. */\n        \
         if crate::forge::typed_invoke::is_completion_binding(event) {
             continue;
         }
+        // An event of a link's table that no coupling raises (a kind's
+        // `opened` or `closed`, a dial's completion or failure) is posted by
+        // the table, once, for an instance it minted or closed, with its data
+        // written from the runtime's record (`sce_link_opened_json` and its
+        // kin), and has no inject seam: nothing calls a writer of the
+        // machine's own for it, so none is written (docs/adr/0111, D1).
+        if model.is_link_table_event(event) && !raised_by_a_link {
+            continue;
+        }
         let wire_fn = c11_payload_wire_fn(&sm, event);
         // The writer of an event a link's coupling raises, for a row, for a
         // refusal or for its backpressure, is called where the text is read
@@ -9077,11 +9086,6 @@ record, lent for this call alone\n   \
                     c11_row_lend(&sm, event)
                 ))
             ));
-            continue;
-        }
-        // Nor an event of a link's table, which the table posts, once, for an
-        // instance it minted or closed (docs/adr/0111, D1).
-        if model.is_link_table_event(event) {
             continue;
         }
         // Per-event typed inject entry: binds the event enum, the tag, and
