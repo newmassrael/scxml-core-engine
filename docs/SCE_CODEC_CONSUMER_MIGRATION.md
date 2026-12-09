@@ -7410,3 +7410,24 @@ working list beside its output (SCE_FORGE.md §4.12, v2): in the standard librar
   of 64), about 340 bytes for `sha256_work_t`. That storage was the function's frame; a host that calls on a small
   stack holds it in static storage or in the object that makes the call, as a generated machine holds it in its
   `scratch`. Nothing in it outlives the call, so one work serves every call that is not live at the same time.
+## An algorithm states the bound of every parameter and loop (ADR 0169, D2)
+
+Landing: the commits that add this section. Every loop of an algorithm and every value it is handed now has a bound
+the build knows.
+
+- A parameter of a text, a byte string, a list, a map or a set, an optional one among them, that states no bound is
+  refused at its type with the new code `algorithm/param-unbounded`. Write the most the argument holds in the type's
+  outermost bracket: a number (`bytes[256]`, `list<uint16>[64]`, `optional<string[32]>`), a named limit
+  (`list<record:Entry>[merge_entries=1024]`) or, in a generic, a bound parameter (`bytes[$N]`).
+- A `<sce:while>` that states no `max-iter` is refused on its `cond` with the new code `algorithm/while-unbounded`,
+  whose fix adds the attribute. Write the most passes the loop makes: a number, a named limit
+  (`max-iter="merge_values=512"`) or, in a generic, an expression of its bound parameters.
+- A call hands a parameter only an argument whose bound is at most the one the parameter states, from an algorithm
+  (`expression/type-mismatch`) and from a statechart that lends its variable (`expression/unsupported-construct`).
+  The parameters of the standard library state their bounds now: a document that hands one of them a list or a byte
+  string declared larger is refused at the call, and states a smaller bound or a matching named limit there.
+- A `match` over `DiagnosticCode` names `AlgorithmParamUnbounded` and `AlgorithmWhileUnbounded`. Rust code that
+  builds an `AlgorithmStmt::While` gives `max_iter` a `Bound`, no longer an `Option`; the forge-AST carries
+  `max_iter` on every `while` statement.
+- A generated tree changes only where a standard algorithm's loop was rewritten (`register_values` counts its values
+  first, `merkle_diff` walks a node's children by digit); what each returns is unchanged.

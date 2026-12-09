@@ -462,8 +462,11 @@ fn an_algorithm_reads_a_buffer_bound_in_either_spelling_and_refuses_both() {
     }
 }
 
+/// A parameter is a view of its argument, and the bound in its type is the
+/// most the argument holds (docs/adr/0169, D2.4): it is held beside the view
+/// the parameter is passed as, not in it.
 #[test]
-fn a_parameter_takes_its_arguments_bound_and_writes_none() {
+fn a_parameter_states_its_arguments_bound_beside_its_view() {
     let document = algorithm(
         r#"type="list&lt;int64&gt;[4]""#,
         r#"type="list&lt;int64&gt;[4]""#,
@@ -472,11 +475,17 @@ fn a_parameter_takes_its_arguments_bound_and_writes_none() {
         r#"<sce:param name="n" type="int64"/>"#,
         r#"<sce:param name="n" type="int64"/><sce:param name="seen" type="list&lt;int64&gt;[4]"/>"#,
     );
-    let refusal = parse_forge(&document, label()).expect_err("a bounded parameter");
-    assert_eq!(code_of(&refusal), "validation/attribute-rule-violated");
-    assert!(
-        refusal.to_string().contains("view of its argument"),
-        "{refusal}"
+    let model = match parse_forge(&document, label()) {
+        Ok(Some(ForgeDocument::Algorithm(model))) => model,
+        other => panic!("a bounded parameter is read: {other:?}"),
+    };
+    let seen = &model.signature.params[1];
+    assert_eq!(
+        (
+            seen.sce_type.to_string(),
+            seen.bound.as_ref().map(|bound| bound.max)
+        ),
+        ("list<int64>".to_string(), Some(4))
     );
 }
 
@@ -536,11 +545,11 @@ fn held_bounds(document: &str) -> Result<(Option<u32>, Option<u32>), (String, St
 }
 
 #[test]
-fn a_held_text_states_its_bound_and_a_parameter_states_none() {
-    // Each text and byte string a return or a local may hold, with no bound and
-    // with one: the oracle is that the one with no bound is refused at the type,
-    // naming the text, and the other is held at its bound (docs/adr/0086,
-    // section 1.4).
+fn a_held_text_and_a_parameter_each_state_their_bound() {
+    // Each text and byte string a return, a local or a parameter may hold, with
+    // no bound and with one: the oracle is that the one with no bound is refused
+    // at the type, naming the text, and the other is held at its bound
+    // (docs/adr/0086, section 1.4; docs/adr/0169, D2.4).
     for (bare, bounded, init, place) in [
         ("string", "string[8]", "'a'", "`string` has no bound"),
         (
@@ -580,9 +589,25 @@ fn a_held_text_states_its_bound_and_a_parameter_states_none() {
             };
             assert_eq!(bounds, want, "{slot} {bounded}");
         }
-        // A parameter is a view of its argument, of any bound, and states none.
-        let viewed = text_algorithm(&format!(r#"type="{bare}""#), number, number, "0", "0");
-        assert_eq!(held_bounds(&viewed), Ok((None, None)), "a parameter {bare}");
+        // A parameter is a view of its argument, and states the most it takes:
+        // one that states none is refused at its type, naming the parameter.
+        let unbounded = text_algorithm(&format!(r#"type="{bare}""#), number, number, "0", "0");
+        match held_bounds(&unbounded) {
+            Err((code, said)) => {
+                assert_eq!(code, "algorithm/param-unbounded", "a parameter {bare}");
+                assert!(
+                    said.contains(r#"<sce:param name="given""#) && said.contains("states no bound"),
+                    "a parameter {bare}: {said}"
+                );
+            }
+            Ok(bounds) => panic!("a parameter {bare} states no bound and was held: {bounds:?}"),
+        }
+        let viewed = text_algorithm(&format!(r#"type="{bounded}""#), number, number, "0", "0");
+        assert_eq!(
+            held_bounds(&viewed),
+            Ok((None, None)),
+            "a parameter {bounded}"
+        );
     }
     // The attributes that stated a text's bound before are its synonyms.
     let legacy = text_algorithm(

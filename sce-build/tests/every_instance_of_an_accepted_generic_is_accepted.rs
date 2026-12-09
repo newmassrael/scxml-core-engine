@@ -607,20 +607,6 @@ impl Spelling {
         }
     }
 
-    /// `ty` as an algorithm's parameter of it is written: a view of its
-    /// argument, which writes no outermost bound, through an optional (D3).
-    fn view(&self, ty: &Ty) -> String {
-        match ty {
-            Ty::Text(_) => "string".to_string(),
-            Ty::Bytes(_) => "bytes".to_string(),
-            Ty::Optional(elem) => format!("optional<{}>", self.view(elem)),
-            Ty::List(elem, _) => format!("list<{}>", self.ty(elem)),
-            Ty::Map(key, value, _) => format!("map<{}, {}>", self.ty(key), self.ty(value)),
-            Ty::Set(key, _) => format!("set<{}>", self.ty(key)),
-            other => self.ty(other),
-        }
-    }
-
     /// The imports of the documents in `docs`, each by its alias.
     fn imports(&self, docs: &BTreeSet<Doc>) -> String {
         docs.iter()
@@ -1356,9 +1342,10 @@ impl Generic {
     /// The document the arguments `drawn` written into the generic's text make
     /// (docs/adr/0166, C5): the declarations taken out, each document an
     /// argument names imported, and each parameter written as its argument,
-    /// as `at` spells it. Plain substitution of the text, but for what D2 and
-    /// D3 define an instance to write: a key's comparison at a record field
-    /// by field, and an algorithm's parameter of `$T` as a view.
+    /// as `at` spells it. Plain substitution of the text, but for what D2
+    /// defines an instance to write: a key's comparison at a record field by
+    /// field. An algorithm's parameter of `$T` is written as its argument
+    /// whole, the bound it states (docs/adr/0169, D2.4).
     fn oracle(&self, drawn: &Drawn, at: &Spelling, added: &str) -> String {
         let rows = "\n".repeat(self.declarations.matches('\n').count());
         let mut text = format!("{}{}", self.form.imports, self.form.content());
@@ -1394,32 +1381,6 @@ impl Generic {
         }
         if let Some(bound) = drawn.n {
             text = replace_word(&text, "_x.limits.$N", &bound.to_string());
-        }
-        if self.form.sort == Sort::Algorithm {
-            text = text
-                .split_inclusive('\n')
-                .map(|line| {
-                    if line.contains("<sce:param ") {
-                        // A parameter is a view of its argument seen through
-                        // every optional (SCE_FORGE.md §4.12): the bound the
-                        // argument brings is not written where the generic
-                        // wrote none.
-                        line.replace(
-                            r#"type="$T""#,
-                            &format!(r#"type="{}""#, escaped(&at.view(&drawn.t))),
-                        )
-                        .replace(
-                            r#"type="optional&lt;$T&gt;""#,
-                            &format!(
-                                r#"type="{}""#,
-                                escaped(&at.view(&Ty::Optional(Box::new(drawn.t.clone()))))
-                            ),
-                        )
-                    } else {
-                        line.to_string()
-                    }
-                })
-                .collect();
         }
         let case = match &drawn.t {
             Ty::Named(doc) if doc.prefix() == "record" => at.alias(*doc).to_string(),
@@ -1564,9 +1525,9 @@ fn importer(name: &str, generic: &Generic, drawn: &Drawn, pred: Option<&str>) ->
     )
 }
 
-/// The algorithm an importer passes as `f`: one parameter, a view of `T`'s
-/// argument in the importer's names, so its signature is the declared one at
-/// the arguments (D3), and it answers `true`.
+/// The algorithm an importer passes as `f`: one parameter of `T`'s argument
+/// in the importer's names, which states the argument's bound as the declared
+/// one does at the arguments (D3; docs/adr/0169, D2.4), and it answers `true`.
 fn predicate(name: &str, drawn: &Drawn) -> String {
     let spelling = &drawn.spelling;
     let mut docs = BTreeSet::new();
@@ -1585,7 +1546,7 @@ fn predicate(name: &str, drawn: &Drawn) -> String {
 </scxml>
 "#,
         spelling.imports(&docs),
-        escaped(&spelling.view(&drawn.t))
+        escaped(&spelling.ty(&drawn.t))
     )
 }
 

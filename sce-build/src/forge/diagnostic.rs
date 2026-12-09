@@ -1419,6 +1419,13 @@ pub enum DiagnosticCode {
     // belongs to neither branch as written (SCE_FORGE.md §4.12).
     #[serde(rename = "algorithm/statement-after-else")]
     AlgorithmStatementAfterElse,
+    // ── Every collection an algorithm receives and every loop it runs is
+    //    bounded (docs/adr/0169, D2): a parameter that states no bound,
+    //    and a `<sce:while>` that states no `max-iter`. ──────────────────
+    #[serde(rename = "algorithm/param-unbounded")]
+    AlgorithmParamUnbounded,
+    #[serde(rename = "algorithm/while-unbounded")]
+    AlgorithmWhileUnbounded,
     // ── A codec's statement of its encode's totality (SCE_FORGE.md §4.6,
     //    docs/adr/0065): the statement disagrees with the refusals the
     //    build finds. ───────────────────────────────────────────────────
@@ -5028,6 +5035,9 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         AlgorithmInoutOnMayFail,
         // The shape of an algorithm's `<sce:if>` (SCE_FORGE.md §4.12)
         AlgorithmStatementAfterElse,
+        // A bounded parameter and a bounded loop (docs/adr/0169, D2)
+        AlgorithmParamUnbounded,
+        AlgorithmWhileUnbounded,
         // A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065)
         CodecUndeclaredEncodeRefusal,
         CodecEncodeMayFailWithoutRefusal,
@@ -6289,6 +6299,9 @@ impl DiagnosticCode {
             // ── The shape of an algorithm's `<sce:if>` (SCE_FORGE.md §4.12) ──
             AlgorithmStatementAfterElse => Some("SCE Forge §4.12"),
 
+            // ── A bounded parameter and a bounded loop (docs/adr/0169, D2) ──
+            AlgorithmParamUnbounded | AlgorithmWhileUnbounded => Some("ADR 0169 D2"),
+
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ──
             CodecCapacityInvalid => Some("ADR 0077 §7"),
             // ── A tag with flags left out, and a dispatch at every use of an
@@ -7199,6 +7212,8 @@ impl DiagnosticCode {
             | AlgorithmCodecCallWithoutMayFail
             | AlgorithmInoutOnMayFail
             | AlgorithmStatementAfterElse
+            | AlgorithmParamUnbounded
+            | AlgorithmWhileUnbounded
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -7922,6 +7937,8 @@ impl DiagnosticCode {
             AlgorithmCodecCallWithoutMayFail => "algorithm/codec-call-without-may-fail",
             AlgorithmInoutOnMayFail => "algorithm/inout-on-may-fail",
             AlgorithmStatementAfterElse => "algorithm/statement-after-else",
+            AlgorithmParamUnbounded => "algorithm/param-unbounded",
+            AlgorithmWhileUnbounded => "algorithm/while-unbounded",
             CodecUndeclaredEncodeRefusal => "codec/undeclared-encode-refusal",
             CodecEncodeMayFailWithoutRefusal => "codec/encode-may-fail-without-refusal",
             CodecCapacityInvalid => "codec/capacity-invalid",
@@ -12085,6 +12102,35 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             // `<sce:else>` or before it — so the record names neither.
             fix: None,
             key_fragments: vec![statement.clone()],
+        },
+        ValidationError::AlgorithmParamUnbounded {
+            algorithm,
+            param,
+            ty,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::AlgorithmParamUnbounded,
+            stage: Stage::Validation,
+            expected: None,
+            // The type as written, on the row of its `type`.
+            actual: Some(ty.clone()),
+            // The bound is the most any caller hands the parameter, which the
+            // author chooses (docs/adr/0169, D9): no number is the repair.
+            fix: None,
+            key_fragments: vec![algorithm.clone(), param.clone()],
+        },
+        ValidationError::AlgorithmWhileUnbounded { algorithm, cond } => DiagnosticPayload {
+            code: DiagnosticCode::AlgorithmWhileUnbounded,
+            stage: Stage::Validation,
+            expected: None,
+            // The loop's condition as written, on the row of its `cond`.
+            actual: Some(cond.clone()),
+            // The loop is repaired by the attribute that states its bound;
+            // the number is the author's.
+            fix: Some(Fix::AddAttribute {
+                element: "sce:while".to_string(),
+                attr: "max-iter".to_string(),
+            }),
+            key_fragments: vec![algorithm.clone(), cond.clone()],
         },
         ValidationError::CodecVariantArmUnreachable {
             codec,
@@ -22343,6 +22389,26 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:46cfd23517249b45","code":"algorithm/statement-after-else","stage":"validation","spec":"SCE Forge §4.12","message":"<sce:if> is written after <sce:else> in the same <sce:if>: the else branch is what <sce:else> contains, not what follows it (unlike SCXML's <else/>, which separates the branches) — move the statement inside <sce:else>, or before it","actual":"sce:if"}"#,
             ),
+            // ── A bounded parameter and a bounded loop (docs/adr/0169, D2) ─
+            (
+                "forge/algorithm-param-unbounded",
+                ValidationError::AlgorithmParamUnbounded {
+                    algorithm: "murmur3_32".into(),
+                    param: "data".into(),
+                    ty: "bytes".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:262fc0f1bfe3af03","code":"algorithm/param-unbounded","stage":"validation","spec":"ADR 0169 D2","message":"algorithm 'murmur3_32': <sce:param name=\"data\" type=\"bytes\"> states no bound — a parameter of a list, a map, a set, a text or a byte string states the most its argument holds, which every call is held to (docs/adr/0169, D2): write it in the type's outermost bracket, a number, a named limit (`name=N`) or a bound parameter (`list<T>[N]`, `bytes[N]`, `optional<string[N]>`)","actual":"bytes"}"#,
+            ),
+            (
+                "forge/algorithm-while-unbounded",
+                ValidationError::AlgorithmWhileUnbounded {
+                    algorithm: "register_values".into(),
+                    cond: "more".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f7e43127e9c53c39","code":"algorithm/while-unbounded","stage":"validation","spec":"ADR 0169 D2","message":"algorithm 'register_values': <sce:while cond=\"more\"> states no max-iter — every loop of an algorithm states the most passes it makes (docs/adr/0169, D2): add max-iter, a number, a named limit (`name=N`) or, in a generic, an expression of its bound parameters","actual":"more","fix":{"kind":"add_attribute","element":"sce:while","attr":"max-iter"}}"#,
+            ),
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ─
             (
                 "forge/codec-undeclared-encode-refusal",
@@ -26775,6 +26841,8 @@ mod tests {
             | AlgorithmCodecCallWithoutMayFail
             | AlgorithmInoutOnMayFail
             | AlgorithmStatementAfterElse
+            | AlgorithmParamUnbounded
+            | AlgorithmWhileUnbounded
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -28150,6 +28218,8 @@ mod tests {
                 | AlgorithmCodecCallWithoutMayFail
                 | AlgorithmInoutOnMayFail
                 | AlgorithmStatementAfterElse
+                | AlgorithmParamUnbounded
+                | AlgorithmWhileUnbounded
                 | CodecUndeclaredEncodeRefusal
                 | CodecEncodeMayFailWithoutRefusal
                 | CodecCapacityInvalid
@@ -28682,9 +28752,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            720,
+            722,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 720 distinct variants to match the DiagnosticCode \
+             expected 722 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -29422,6 +29492,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | AlgorithmCodecCallWithoutMayFail
             | AlgorithmInoutOnMayFail
             | AlgorithmStatementAfterElse
+            | AlgorithmParamUnbounded
+            | AlgorithmWhileUnbounded
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid

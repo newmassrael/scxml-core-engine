@@ -186,6 +186,40 @@ const MAX_ITER_OVERFLOW: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// A `<sce:while>` that states no `max-iter`: refused on its `cond`, the
+/// row the loop is read from (docs/adr/0169, D2).
+const WHILE_UNBOUNDED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_while_unbounded" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="uint16"/>
+    <sce:return type="uint16"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="x" type="uint16" init="0"/>
+    <sce:while
+               cond="x !== data">
+      <sce:assign target="x" expr="x + 1"/>
+    </sce:while>
+    <sce:return expr="x"/>
+  </sce:body>
+</scxml>
+"#;
+
+/// A byte string parameter that states no bound: refused at its `type`
+/// (docs/adr/0169, D2.4).
+const PARAM_UNBOUNDED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_param_unbounded" version="1.0">
+  <sce:signature>
+    <sce:param name="data"
+               type="bytes"/>
+    <sce:return type="uint32"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="len(data)"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// A procedure helper returning a scalar, with a `returns-max-size`.
 const HELPER_CAP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="procedure" name="probe_helper_cap" initial="start">
@@ -1147,6 +1181,22 @@ const CASES: &[Case] = &[
         line: 10,
         col: 16,
         actual: Some("4294967296"),
+    },
+    Case {
+        file: "probe_while_unbounded.scxml",
+        document: WHILE_UNBOUNDED,
+        code: "algorithm/while-unbounded",
+        line: 10,
+        col: 16,
+        actual: Some("x !== data"),
+    },
+    Case {
+        file: "probe_param_unbounded.scxml",
+        document: PARAM_UNBOUNDED,
+        code: "algorithm/param-unbounded",
+        line: 5,
+        col: 16,
+        actual: Some("bytes"),
     },
     Case {
         file: "probe_helper_cap.scxml",

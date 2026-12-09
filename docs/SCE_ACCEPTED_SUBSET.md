@@ -7051,8 +7051,11 @@ type that lacks it, an event schema's field included; so is a bracket on a type
 with no length and an optional inside an optional. An algorithm's return and
 local hold their value, so a text or byte string in either states its bound
 (`string[N]`, `optional<bytes[N]>`) or is refused at the type. A parameter is a
-view of its argument, of any bound, and holds the argument's, so its outermost
-type writes none; every bound inside it is stated. An event schema's field holds
+view of its argument, and its outermost type states the most the argument holds
+(docs/adr/0169, D2.4), which every call is held to; a parameter that states none
+is refused at its type (`algorithm/param-unbounded`), and every bound inside it
+is stated. Every `<sce:while>` states the most passes it makes in `max-iter`, or
+is refused on its `cond` (`algorithm/while-unbounded`). An event schema's field holds
 any type of the grammar, a list, a record and an optional over either included,
 and its schema unit declares it. A statechart imports such a schema and takes its
 event on every target, holding the schema whole.
@@ -8492,7 +8495,7 @@ signature takes or returns a `list<T>` or a `record:` is not called from a
 statechart unless the statechart can hand it what it takes and receive what it
 returns — a host calls it, and another algorithm when its slots are records or
 unions it is handed by name, or, on Rust, lists, a list parameter a view of a
-list of any bound held to its element (SCE_FORGE.md §4.12, "Where a list
+list held to its element and to the bound the parameter states (SCE_FORGE.md §4.12, "Where a list
 crosses") — and is refused where it is
 called, with two exceptions: an algorithm that takes scalars only, declares `may-fail` and
 returns a `list<T>` of numbers or bools (never of enum values) with a `returns-max-size` is taken
@@ -14153,7 +14156,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (720 codes)
+## Appendix — `DiagnosticCode` index (722 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14368,6 +14371,8 @@ Codes that the author can avoid by writing a better SCXML /
 | `algorithm/codec-call-without-may-fail` | Validation |
 | `algorithm/inout-on-may-fail` | Validation |
 | `algorithm/statement-after-else` | Validation |
+| `algorithm/param-unbounded` | Validation |
+| `algorithm/while-unbounded` | Validation |
 | `codec/undeclared-encode-refusal` | Validation |
 | `codec/encode-may-fail-without-refusal` | Validation |
 | `codec/capacity-invalid` | Validation |

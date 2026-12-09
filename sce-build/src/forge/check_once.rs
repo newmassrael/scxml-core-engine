@@ -2941,11 +2941,16 @@ fn signature_at(signature: &AlgorithmSignature, arguments: &Arguments) -> Algori
     };
     let mut signature = signature.clone();
     for param in &mut signature.params {
-        param.sce_type = at(&param.sce_type);
+        // A parameter of `$T` states the bound its argument brings, as the
+        // instance writes it (docs/adr/0169, D2.4): the substituted type's
+        // outermost bound is the parameter's, beside the view it is passed as.
+        let (view, brought) = at(&param.sce_type).split_outer_bound();
+        param.sce_type = view;
         param.bound = param
             .bound
             .as_ref()
-            .map(|bound| bound_at(bound, &arguments.bounds));
+            .map(|bound| bound_at(bound, &arguments.bounds))
+            .or(brought);
     }
     signature.return_type = signature.return_type.as_ref().map(at);
     signature
@@ -2976,8 +2981,8 @@ fn bound_at(bound: &Bound, arguments: &[BoundArgument]) -> Bound {
 
 /// Why `given` does not fit `declared` at the arguments `arguments`
 /// (docs/adr/0166, D3), or `None` where it fits: each parameter of the
-/// declared parameter's type (a parameter is a view, its outermost bound its
-/// argument's), the return the declared return, and `may-fail` only where the
+/// declared parameter's type (a parameter is a view, its outermost bound the
+/// most its argument holds), the return the declared return, and `may-fail` only where the
 /// declared signature declares it. A parameter of `given` that states a bound
 /// takes only an argument that fits it, so the declared parameter states one
 /// that fits it in turn (docs/adr/0192, D3): every argument a call of the
