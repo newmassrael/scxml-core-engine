@@ -15,7 +15,8 @@
   (sabre/dav DAVACL/Plugin.php getCurrentUserPrivilegeSet and getAcl.)
 
   One difference from the reference, a fix: each privilege is decided once,
-  by walking up from it. The reference expands every granted aggregate into
+  in tree order, from the entries that grant it and the verdict of its
+  parent, which stands earlier. The reference expands every granted aggregate into
   its children on a stack, pushing a shared subtree again for every path to
   it and removing the repeats only at the end — work that grows with the
   number of paths, not of privileges. The set is the same; its order here
@@ -23,8 +24,8 @@
 
   `tree` holds each privilege once, DAV:all (0) first as its own parent,
   every other parent earlier in the list; otherwise it fails
-  `precondition`. It holds at most 256 privileges, and the climb from one
-  takes at most one pass more than the privileges before it: at most 256.
+  `precondition`. Each entry of `acl` is judged once, and at most 256 of
+  them apply to the user; more fail `capacity-exceeded`.
 
   tree {all, read⊂all, read-acl⊂read, write⊂all}, acl {authenticated:
   read}, user 7 → {read, read-acl} · user 0 → {}.
@@ -41,14 +42,30 @@
     <sce:param name="groups" type="list&lt;uint32&gt;[256]"/>
     <sce:param name="owner" type="uint32"/>
     <sce:return type="list&lt;uint32&gt;[256]" may-fail="true"/>
-    <!-- A call costs at most about |tree| * 256 * |acl| * |groups| * 8 ticks,
-         3.1e10 at the bounds its parameters state (docs/adr/0169, D2 item 5):
-         past the default budget of a call, so the budget it needs is declared.
-         -->
-    <sce:budget ticks="68719476736"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;uint32&gt;[256]"/>
+    <!-- The privilege each entry of acl that applies to the user grants, each
+         entry judged once. -->
+    <sce:var name="grants" type="list&lt;uint32&gt;[256]"/>
+    <sce:foreach item="a" in="acl">
+      <sce:var name="applies" type="bool"
+               init="a.principal === 4294967295 || (a.principal === 4294967294 ? user !== 0 : (a.principal === 4294967293 ? user === 0 : false))"/>
+      <sce:var name="who" type="uint32" init="a.principal === 4294967292 ? owner : a.principal"/>
+      <sce:if cond="who !== 0 &amp;&amp; user !== 0 &amp;&amp; who &lt; 4294967292">
+        <sce:if cond="who === user">
+          <sce:assign target="applies" expr="true"/>
+        </sce:if>
+        <sce:foreach item="g" in="groups">
+          <sce:if cond="g === who">
+            <sce:assign target="applies" expr="true"/>
+          </sce:if>
+        </sce:foreach>
+      </sce:if>
+      <sce:if cond="applies">
+        <sce:append target="grants" expr="a.privilege"/>
+      </sce:if>
+    </sce:foreach>
     <sce:var name="n" type="uint32" init="0"/>
     <sce:foreach item="p" in="tree">
       <!-- The tree's shape: the root first, each parent before its child. -->
@@ -65,44 +82,20 @@
         <sce:assign target="k" expr="k + 1"/>
       </sce:foreach>
       <sce:require cond="parentEarlier"/>
-      <!-- Walk up from p: granted when any privilege on the way is. -->
-      <sce:var name="at" type="uint32" init="p.id"/>
-      <sce:var name="up" type="uint32" init="p.parent"/>
+      <!-- Granted when an entry that applies grants p itself, or when its
+           parent is: the parent stands earlier, so it was decided before p,
+           and `out` holds it when it was granted. -->
       <sce:var name="granted" type="bool" init="false"/>
-      <sce:var name="climbing" type="bool" init="true"/>
-      <sce:var name="steps" type="uint32" init="0"/>
-      <sce:while cond="climbing" max-iter="256">
-        <sce:foreach item="a" in="acl">
-          <sce:if cond="a.privilege === at">
-            <sce:var name="applies" type="bool"
-                     init="a.principal === 4294967295 || (a.principal === 4294967294 ? user !== 0 : (a.principal === 4294967293 ? user === 0 : false))"/>
-            <sce:var name="who" type="uint32" init="a.principal === 4294967292 ? owner : a.principal"/>
-            <sce:if cond="who !== 0 &amp;&amp; user !== 0 &amp;&amp; who &lt; 4294967292">
-              <sce:if cond="who === user">
-                <sce:assign target="applies" expr="true"/>
-              </sce:if>
-              <sce:foreach item="g" in="groups">
-                <sce:if cond="g === who">
-                  <sce:assign target="applies" expr="true"/>
-                </sce:if>
-              </sce:foreach>
-            </sce:if>
-            <sce:if cond="applies">
-              <sce:assign target="granted" expr="true"/>
-            </sce:if>
-          </sce:if>
-        </sce:foreach>
-        <sce:assign target="climbing" expr="!granted &amp;&amp; at !== 0 &amp;&amp; steps &lt; n"/>
-        <sce:if cond="climbing">
-          <sce:assign target="at" expr="up"/>
-          <sce:foreach item="r" in="tree">
-            <sce:if cond="r.id === at">
-              <sce:assign target="up" expr="r.parent"/>
-            </sce:if>
-          </sce:foreach>
-          <sce:assign target="steps" expr="steps + 1"/>
+      <sce:foreach item="grant" in="grants">
+        <sce:if cond="grant === p.id">
+          <sce:assign target="granted" expr="true"/>
         </sce:if>
-      </sce:while>
+      </sce:foreach>
+      <sce:foreach item="prior" in="out">
+        <sce:if cond="prior === p.parent">
+          <sce:assign target="granted" expr="true"/>
+        </sce:if>
+      </sce:foreach>
       <sce:if cond="granted">
         <sce:append target="out" expr="p.id"/>
       </sce:if>
