@@ -10531,8 +10531,17 @@ Refines == Promise!Spec /\\ []Agrees
 /// moment the exploration names, time passes whether or not a send waits, up
 /// to the last moment, and a send left waiting where the clock ends is excused
 /// the fairness each send is owed, as the properties module excuses it
-/// (`TimeEnded`).
+/// (`TimeEnded`). That a turn opens at the instant on the clock is a part of
+/// the module (`ClockOpensTurns`, docs/adr/0115, D5), so a run that takes it
+/// out shows what the one clock keeps: a turn may then open at any moment the
+/// exploration names that is not below the last.
 fn timed_operators(last_moment: Option<i128>) -> String {
+    let clock_part = if last_moment.is_some() {
+        ",\n    \\* a turn opens at the instant on the clock (docs/adr/0172, D3)\n    \
+         \\* @type: Bool;\n    ClockOpensTurns"
+    } else {
+        ""
+    };
     let clock_var = if last_moment.is_some() {
         ",\n    \\* the turn's instant on the clock: its milliseconds since its origin,\n    \
          \\* DelayUnit more at each tick (docs/adr/0172, D3)\n    \\* @type: Int;\n    clockNow"
@@ -10544,7 +10553,7 @@ fn timed_operators(last_moment: Option<i128>) -> String {
             ", clockNow",
             " /\\ UNCHANGED clockNow",
             "<<left, clockNow>>",
-            " /\\ TurnOnClock",
+            " /\\ (ClockOpensTurns => TurnOnClock)",
             " /\\ clockNow' = clockNow + DelayUnit",
             "(DocClock!Ticking \\/ clockNow' # clockNow)",
         )
@@ -10552,7 +10561,7 @@ fn timed_operators(last_moment: Option<i128>) -> String {
         ("", "", "left", "", "", "DocClock!Ticking")
     };
     let opens = if last_moment.is_some() {
-        "\n    /\\ TurnOnClock\n    /\\ UNCHANGED clockNow"
+        "\n    /\\ (ClockOpensTurns => TurnOnClock)\n    /\\ UNCHANGED clockNow"
     } else {
         ""
     };
@@ -10585,7 +10594,7 @@ fn timed_operators(last_moment: Option<i128>) -> String {
     DueAtZero,
     \\* no tick passes a send that is due
     \\* @type: Bool;
-    TickBounded
+    TickBounded{clock_part}
 
 VARIABLES
     \\* [the mark of each send pending -> the ticks left before it is due]
@@ -18378,8 +18387,9 @@ topology:
     /// the clock is not at, a step of the interpreter or a call moves the
     /// clock, a tick does not, the clock passes the last moment or waits for
     /// a send to tick, the start's instant is not the clock's origin, a send
-    /// the clock's end strands is owed its coming due, or the clock is
-    /// written for a model that holds no instant.
+    /// the clock's end strands is owed its coming due, the one clock is no
+    /// part a run may take out (`ClockOpensTurns`), or the clock or its part
+    /// is written for a model that holds no instant.
     #[test]
     fn a_timed_module_reads_the_turns_instant_on_its_clock() {
         let model = instant_delays_model();
@@ -18409,7 +18419,10 @@ topology:
              co_d._x_now_ms = clockNow\n",
             "\nTurnOnClock == Settled /\\ ~(Settled') => datamodel'._x_now_ms = clockNow\n",
             "\nTimedInit == Init /\\ left = DocClock!NoTicks /\\ clockNow = datamodel._x_now_ms\n",
-            "\nTimedArrive(e) == Arrive(e) /\\ UNCHANGED <<left, clockNow>> /\\ TurnOnClock\n",
+            "    TickBounded,\n    \\* a turn opens at the instant on the clock",
+            "\n    \\* @type: Bool;\n    ClockOpensTurns\n\nVARIABLES\n",
+            "\nTimedArrive(e) == Arrive(e) /\\ UNCHANGED <<left, clockNow>> /\\ \
+             (ClockOpensTurns => TurnOnClock)\n",
             "\nTimedCall == Call /\\ UNCHANGED <<left, clockNow>>\n",
             "\nTick == TickReady /\\ DocClock!Ticked /\\ clockNow' = clockNow + DelayUnit \
              /\\ UNCHANGED vars\n",
@@ -18429,8 +18442,9 @@ topology:
             );
         }
         assert!(
-            definition("TimedDue(i)")
-                .ends_with("\n    /\\ TurnOnClock\n    /\\ UNCHANGED clockNow"),
+            definition("TimedDue(i)").ends_with(
+                "\n    /\\ (ClockOpensTurns => TurnOnClock)\n    /\\ UNCHANGED clockNow"
+            ),
             "{}",
             definition("TimedDue(i)")
         );
@@ -18457,6 +18471,7 @@ topology:
         .expect("a model");
         for model in [timers, modelled(BARE)] {
             assert!(!model.timed.contains("clockNow"), "{}", model.timed);
+            assert!(!model.timed.contains("ClockOpensTurns"), "{}", model.timed);
             assert!(!model.timed.contains("LastMoment"), "{}", model.timed);
             assert!(
                 model
