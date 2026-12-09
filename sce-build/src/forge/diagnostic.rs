@@ -25921,7 +25921,7 @@ mod tests {
                     },
                 ))
                 .into(),
-                r#"{"v":1,"id":"fnv1a:63cba09fa4ee0dec","code":"mesh/codegen-subscribable-cursors-exceed-body","stage":"mesh-codegen","spec":"ADR 0152 D4","message":"machine 'rooms': binding '#phone' in deploy.yaml takes in one request body the cursors of the subscriptions an instance of 'phone' holds, and its `max_subscriptions` (4) cursors of `subscribable:` entry 'board', each of 300 bytes at its largest, are 1200 bytes, past the binding's `max_body_bytes` (1000): raise `max_body_bytes`, or lower `max_subscriptions` (docs/adr/0152, D4 and D9).","actual":"#phone"}"#,
+                r##"{"v":1,"id":"fnv1a:63cba09fa4ee0dec","code":"mesh/codegen-subscribable-cursors-exceed-body","stage":"mesh-codegen","spec":"ADR 0152 D4","message":"machine 'rooms': binding '#phone' in deploy.yaml takes in one request body the cursors of the subscriptions an instance of 'phone' holds, and its `max_subscriptions` (4) cursors of `subscribable:` entry 'board', each of 300 bytes at its largest, are 1200 bytes, past the binding's `max_body_bytes` (1000): raise `max_body_bytes`, or lower `max_subscriptions` (docs/adr/0152, D4 and D9).","actual":"#phone"}"##,
             ),
             (
                 "mesh/codegen-journal-read-refused",
