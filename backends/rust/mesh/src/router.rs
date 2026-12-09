@@ -1364,11 +1364,7 @@ impl Router {
             .ok_or_else(|| RouterError::UnknownPeer(peer.to_string()))?;
         let causal = causal_of(peer, bound)?;
         let tag = causal.layer.summary();
-        let partner = causal
-            .layer
-            .next_partner()
-            .map_err(RouterError::Rule)?
-            .map(|replica| replica.0);
+        let partner = causal.layer.next_partner().map(|replica| replica.0);
         causal.announced_ms = Some(now_ms);
         let envelope = Envelope {
             id: (&id).into(),

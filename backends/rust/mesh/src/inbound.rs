@@ -378,10 +378,11 @@ impl Sender {
         let still_held = self.held.split_off(&drained);
         out.released
             .extend(core::mem::replace(&mut self.held, still_held).into_values());
-        rewrite(&mut self.pending, &mut self.pending_next, |pending, out| {
-            ordering_prune(pending, drained, out)
-        })
-        .map_err(|_| AdmitError::HoldFull)?;
+        // The rule declares no `may-fail`, and every append it makes is proven
+        // within the bound of the list it returns (SCE_FORGE.md §4.12), so it
+        // writes the next list whole and answers nothing.
+        ordering_prune(self.pending.as_slice(), drained, &mut self.pending_next);
+        core::mem::swap(&mut self.pending, &mut self.pending_next);
         self.next = Some(drained);
         Ok(())
     }

@@ -403,18 +403,20 @@ impl<M: Clone> CausalLayer<M> {
     /// last vector named, in replica-identity order, and the first again
     /// after the last (`causal_partner`); `None` while it has heard from no
     /// other member, when the vector is a mark alone. Each call is one step
-    /// of the rotation, so the host takes one for each vector it sends.
-    pub fn next_partner(&mut self) -> Result<Option<Replica>, AlgorithmError> {
+    /// of the rotation, so the host takes one for each vector it sends. The
+    /// rule declares no `may-fail` and its one append is proven within the
+    /// bound of the list it returns (SCE_FORGE.md §4.12), so the step cannot
+    /// fail.
+    pub fn next_partner(&mut self) -> Option<Replica> {
         let members: Vec<EnvelopeIdPayload> = self.known.keys().copied().map(id_of).collect();
         let last = self.partner.map_or(NIL, id_of);
         let mut chosen: BoundedList<EnvelopeIdPayload, 1, Heap> = BoundedList::new();
-        causal_partner(&members, id_of(self.replica), last, &mut chosen)
-            .map_err(|_| AlgorithmError::CapacityExceeded)?;
+        causal_partner(&members, id_of(self.replica), last, &mut chosen);
         let partner = chosen.as_slice().first().copied().map(replica_of_id);
         if partner.is_some() {
             self.partner = partner;
         }
-        Ok(partner)
+        partner
     }
 
     /// A member's `causalVector`, naming `partner` as its repair partner:
@@ -817,14 +819,14 @@ mod tests {
     #[test]
     fn a_vector_names_each_member_heard_from_in_turn_by_identity() {
         let mut p = layer(VIEW, 1, 16);
-        assert_eq!(p.next_partner(), Ok(None));
+        assert_eq!(p.next_partner(), None);
         let r = layer(VIEW, 3, 16);
         let q = layer(VIEW, 2, 16);
         mark(&r, &mut p);
         mark(&q, &mut p);
-        assert_eq!(p.next_partner(), Ok(Some(replica(2))));
-        assert_eq!(p.next_partner(), Ok(Some(replica(3))));
-        assert_eq!(p.next_partner(), Ok(Some(replica(2))));
+        assert_eq!(p.next_partner(), Some(replica(2)));
+        assert_eq!(p.next_partner(), Some(replica(3)));
+        assert_eq!(p.next_partner(), Some(replica(2)));
     }
 
     /// Only the partner answers. A vector that lacks a change two members
@@ -1479,7 +1481,7 @@ mod tests {
                     3 => {
                         let from = rng.below(3);
                         let tag = copies[from].summary();
-                        let partner = copies[from].next_partner().expect("a partner");
+                        let partner = copies[from].next_partner();
                         for to in (0..3).filter(|&to| to != from) {
                             let packet = Packet::Vector {
                                 from,
@@ -1502,7 +1504,7 @@ mod tests {
             for _ in 0..20 {
                 let vectors: Vec<(Tag, Option<Replica>)> = copies
                     .iter_mut()
-                    .map(|copy| (copy.summary(), copy.next_partner().expect("a partner")))
+                    .map(|copy| (copy.summary(), copy.next_partner()))
                     .collect();
                 for (from, (tag, partner)) in vectors.into_iter().enumerate() {
                     for to in (0..3).filter(|&to| to != from) {
