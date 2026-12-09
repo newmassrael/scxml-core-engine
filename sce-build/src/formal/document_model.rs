@@ -54,7 +54,7 @@ use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
 use crate::forge::delay_count::{DelayCount, DelayUnit};
 use crate::forge::error::{ForgeError, Located, SourceLocation};
-use crate::forge::model::{ExploredOrigins, ExploredValues, RecordFieldInit, SceType};
+use crate::forge::model::{ExploredOrigins, ExploredValues, FieldStart, RecordFieldInit, SceType};
 use crate::forge::narrowing::{self, Writes};
 use crate::forge::quantity::NumericBaseType;
 use crate::forge::type_ctx::{
@@ -7214,7 +7214,12 @@ impl<'m> Writer<'m> {
 
     /// The effect of binding the `<data>` `variable`, of kind `held`, over the
     /// datamodel `d`: the value its `expr` computes, or the record or the union
-    /// its `<sce:set>` children build ([`Self::built`]).
+    /// its `<sce:set>` children build ([`Self::built`]). A record no `expr`
+    /// names is built from its `<sce:set>` children however many there are,
+    /// none where each of its fields starts without one (docs/adr/0087,
+    /// "Decided while landing item 8", decision 10): the record every lane's
+    /// machine starts it at, each field as its schema's start
+    /// ([`crate::forge::model::SchemaField::start`]) says, absent or empty.
     fn bind(&mut self, variable: &Variable, held: &Held, d: &str) -> Option<String> {
         let place = format!("the <data> `{}`", variable.id);
         // A record's or a union's `<sce:set>` children are its content as
@@ -7228,7 +7233,8 @@ impl<'m> Writer<'m> {
             );
             return None;
         }
-        let value = if !variable.record_fields.is_empty() {
+        let built_whole = matches!(held, Held::Record { .. }) && variable.expr.trim().is_empty();
+        let value = if !variable.record_fields.is_empty() || built_whole {
             self.built(&place, variable, held)?
         } else if variable.expr.trim().is_empty() {
             self.refuse(
@@ -7266,10 +7272,14 @@ impl<'m> Writer<'m> {
     fn built(&mut self, place: &str, variable: &Variable, held: &Held) -> Option<Computation> {
         let sets: Vec<&RecordFieldInit> = variable.record_fields.iter().collect();
         match held {
-            Held::Record { fields, .. } => self
-                .built_fields(place, &sets, fields)
-                .map(Computation::Record),
-            Held::Union { tag, cases, .. } => {
+            Held::Record { alias, fields, .. } => {
+                let types = self.field_types(alias, None);
+                self.built_fields(place, &sets, fields, &types)
+                    .map(Computation::Record)
+            }
+            Held::Union {
+                alias, tag, cases, ..
+            } => {
                 let unnamed = Construct::Data(
                     "a union whose <sce:set> of its tag names no variant of its cases as a literal",
                 );
@@ -7293,8 +7303,9 @@ impl<'m> Writer<'m> {
                     .copied()
                     .filter(|set| set.name != *tag)
                     .collect();
+                let types = self.field_types(alias, Some(case.variant.as_str()));
                 let fields = match &case.fields {
-                    Some(fields) => Some(self.built_fields(place, &rest, fields)?),
+                    Some(fields) => Some(self.built_fields(place, &rest, fields, &types)?),
                     None => None,
                 };
                 Some(Computation::Case {
@@ -7312,26 +7323,64 @@ impl<'m> Writer<'m> {
         }
     }
 
+    /// The type of each field, in the schema's order, of the record the import
+    /// `alias` names, or, given a `variant`, of the record of that case of the
+    /// union `alias` names, read in the union's own scope: as the statechart's
+    /// scope reads them, the one every `<data>`'s kind is read in. None where
+    /// the scope reads no such record.
+    fn field_types(
+        &self,
+        alias: &str,
+        variant: Option<&str>,
+    ) -> Vec<(String, crate::forge::value_type::ValueType)> {
+        let Some(scope) = self
+            .statics
+            .as_ref()
+            .map(|statics| &statics.scope.type_scope)
+        else {
+            return Vec::new();
+        };
+        let record = match variant {
+            None => scope.records.get(alias),
+            Some(variant) => scope.unions.get(alias).and_then(|union| {
+                let case = union
+                    .cases
+                    .iter()
+                    .find(|case| case.variant.name == variant)?;
+                union.scope.records.get(case.record.as_deref()?)
+            }),
+        };
+        record
+            .map(|record| record.fields.clone())
+            .unwrap_or_default()
+    }
+
     /// Each of `fields`, in the schema's order, the value the `<sce:set>` of
-    /// its name among `sets` computes, held to the field's kind; an optional
-    /// field no `<sce:set>` names absent. None, each refusal recorded, where
-    /// a field has no value.
+    /// its name among `sets` computes, held to the field's kind. A field no
+    /// `<sce:set>` names starts as its type, among `types`, says
+    /// ([`FieldStart::of`], the rule the judge and every lane's lowering read):
+    /// absent where it is an optional composition, empty where it is a list of
+    /// no lower count, a map or a set (docs/adr/0087, "Decided while landing
+    /// item 8", decision 10). None, each refusal recorded, where a field has no
+    /// value.
     fn built_fields(
         &mut self,
         place: &str,
         sets: &[&RecordFieldInit],
         fields: &[(String, Held)],
+        types: &[(String, crate::forge::value_type::ValueType)],
     ) -> Option<Vec<(String, Computation)>> {
         let mut built = Vec::with_capacity(fields.len());
         let mut whole = true;
         for (field, held) in fields {
             let Some(set) = sets.iter().find(|set| set.name == *field) else {
-                if matches!(held, Held::Optional(_)) {
+                let start = types
+                    .iter()
+                    .find(|(id, _)| id == field)
+                    .map(|(_, ty)| FieldStart::of(ty));
+                if matches!(start, Some(FieldStart::Absent)) {
                     built.push((field.clone(), Computation::Absent));
-                } else if held.is_collection() {
-                    // A list, a map and a set no `<sce:set>` builds start
-                    // empty (docs/adr/0087, "Decided while landing item 8",
-                    // decision 10).
+                } else if matches!(start, Some(FieldStart::Empty)) {
                     built.push((field.clone(), Computation::Empty(held.clone())));
                 } else {
                     self.refuse(
