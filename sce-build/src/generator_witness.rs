@@ -56,6 +56,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "backends/rust/json-text/Cargo.toml",
     "backends/rust/contract-observer/Cargo.toml",
     "backends/rust/view-reference/Cargo.toml",
+    "backends/rust/tensor-graph-reference/Cargo.toml",
     "backends/go/tests/go.sum",
     "backends/go/tests/harness/harness.go",
     "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
@@ -128,7 +129,9 @@ pub const WITNESS_FILES: &[&str] = &[
 /// document writes is read, built and printed by them (`forge::regexp_literal`).
 /// So is the JSON text writer the runtime's `json` module delegates its escapes
 /// and its number text to, and the observer of a host's contract the runtime's
-/// door reports to.
+/// door reports to. So is the evaluator of a tensor graph: its checks and its
+/// interval analysis decide which graph the generator admits, and its types
+/// what the lowering of one prints (`forge::tensor_graph`).
 pub const WITNESS_TREES: &[&str] = &[
     "sce-build/src",
     "sce-build/kind-examples",
@@ -141,6 +144,7 @@ pub const WITNESS_TREES: &[&str] = &[
     "backends/rust/json-text/src",
     "backends/rust/contract-observer/src",
     "backends/rust/view-reference/src",
+    "backends/rust/tensor-graph-reference/src",
 ];
 
 /// The directory of the run-time files the binary compiles in without the
@@ -454,7 +458,7 @@ mod tests {
     }
 
     /// One file in each tree of the local packages the generator links.
-    const LINKED_PACKAGE_SOURCES: [&str; 8] = [
+    const LINKED_PACKAGE_SOURCES: [&str; 9] = [
         "backends/rust/runtime/src/lib.rs",
         "backends/rust/runtime/generated/mod.rs",
         "backends/rust/portable-bytes/src/lib.rs",
@@ -463,6 +467,7 @@ mod tests {
         "backends/rust/json-text/src/lib.rs",
         "backends/rust/contract-observer/src/lib.rs",
         "backends/rust/view-reference/src/lib.rs",
+        "backends/rust/tensor-graph-reference/src/lib.rs",
     ];
 
     #[test]
