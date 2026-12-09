@@ -64,7 +64,7 @@ public enum {{ union_type }}: Equatable, Sendable {
     /// The record of the case `{{ c.variant }}`, read where a test of the tag proved the value is in it.
     public var {{ c.read }}: {{ c.record }} {
         guard case .{{ c.ident }}(let value) = self else {
-            preconditionFailure("a {{ union_name | escape_swift }} read as {{ c.variant | escape_swift }} is in \({{ kind_member }}.declaredName)")
+            Swift.preconditionFailure("a {{ union_name | escape_swift }} read as {{ c.variant | escape_swift }} is in \({{ kind_member }}.declaredName)")
         }
         return value
     }

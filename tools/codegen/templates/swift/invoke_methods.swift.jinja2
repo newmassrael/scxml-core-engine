@@ -697,7 +697,7 @@
         var soonest: Duration?
 {% for invoke_info in child_invokes %}
         if !sceInvokeDone{{ invoke_info.field_suffix | to_pascal_case }}, let due = sceInvokeChild{{ invoke_info.field_suffix | to_pascal_case }}?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
 {% endfor %}
         return soonest
