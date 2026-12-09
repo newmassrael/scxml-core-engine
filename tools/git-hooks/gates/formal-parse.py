@@ -34,8 +34,10 @@
               "sce-build/tests/fixtures/formal_houdini/**",
               "sce-build/tests/fixtures/formal_properties/**",
               "scripts/gates/formal-models.sh",
-              # The suite of the test named in `ignored_tests` below.
-              "sce-build/tests/formal_judge.rs"],
+              # The suite of the test named in `ignored_tests` below, and
+              # what runs it by name.
+              "sce-build/tests/formal_judge.rs",
+              "scripts/lib/ignored_tests.sh"],
     # The tests marked `#[ignore]` that this gate runs by name with
     # `--ignored`, by the file each is in: they need the pinned Java runtime,
     # TLC and Apalache, which no Rust lane has and this gate installs, so none

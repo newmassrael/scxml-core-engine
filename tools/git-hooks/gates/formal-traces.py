@@ -38,7 +38,21 @@
     "extra": ["docs/formal/**", "sce-build/src/formal/**", "sce-build/src/run_trace.rs",
               # The fixture of event runs (docs/adr/0211, D9), which the first
               # part judges whole: a model a person wrote, its maps and its runs.
-              "sce-build/tests/fixtures/formal_events/**"],
+              "sce-build/tests/fixtures/formal_events/**",
+              # The suite of the test named in `ignored_tests` below, and
+              # what runs it by name.
+              "sce-build/tests/formal_judge.rs",
+              "scripts/lib/ignored_tests.sh"],
+    # The test marked `#[ignore]` that the first part runs by name with
+    # `--ignored`: it judges the fixture of event runs with the pinned Java
+    # runtime, TLC and Apalache this gate installs, which no Rust lane has.
+    # The self-test (`ignored-tests-are-run`) holds it to being ignored in
+    # its file, the file to this gate's triggers, and the script to naming it.
+    "ignored_tests": {
+        "sce-build/tests/formal_judge.rs": [
+            "the_events_fixture_is_judged_as_declared_and_within_its_model",
+        ],
+    },
     "ci_only": "Each run TLC accepts is validated again by Apalache over the "
                "behaviour TLC printed: measured 2026-12-06 on a build machine, "
                "one document's run alone, from about 100 s (StaticOverflow) to "
@@ -57,7 +71,9 @@
     # The lanes' runs of a document ask the same runs of the checkers and are
     # judged in one part, so they add none. A unit of one part is its share;
     # the longest part, W3CTest570, is about 1300 s. Its first run reads it
-    # (UNMEASURED_COST_CEILING in gate_registry.py).
+    # (UNMEASURED_COST_CEILING in gate_registry.py). Nor is the first part's
+    # build of sce-build's `formal_judge` suite and its one test by name, a
+    # few runs of TLC and Apalache over a fixture of five runs.
     "cost_s": 3200,
     "summary": "recorded runs of the code under TLC and Apalache, with each altered run refused",
     # TLC explores the whole trace module, and the verdict is the state graph's,
