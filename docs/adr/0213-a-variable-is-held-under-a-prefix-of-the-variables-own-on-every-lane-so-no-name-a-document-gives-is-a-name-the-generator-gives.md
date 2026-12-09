@@ -1,8 +1,8 @@
 # ADR 0213 — A variable is held under a prefix of the variables' own on every lane, so no name a document gives is a name the generator gives
 
-- Status: Accepted (2026-12-08), under the owner's standing rule: the most long-term correct, textbook structure,
-  cost ignored, decided and not asked. "Order of work" lists the steps; steps 1 to 3 land with this record, and
-  step 4 (D9) after it.
+- Status: Accepted (2026-12-08) and implemented, under the owner's standing rule: the most long-term correct,
+  textbook structure, cost ignored, decided and not asked. Every step of "Order of work" has landed, 1 to 8d
+  (2026-12-08 to 2026-12-09), and so have the amendments D13 and D14.
 - Requested by: a downstream consumer's claim, its item 29. A `datamodel="sce-static"` machine that declares
   `<data id="session_id" sce:type="string[36]" expr="''"/>` passes `sce-codegen check`, and the Rust machine
   generated from it does not compile: one struct declares `session_id` twice (E0124). The consumer renamed its
@@ -819,9 +819,9 @@ objects of the language under the Lua runtime").
 
 | Step | What | State |
 |---|---|---|
-| 1 | This record | Lands here |
-| 2 | Rust: the member under `v_` (D2), the host's names from the id (D3), `rust_policy_methods` and `rust_policy_fields` (D4), the reader withheld (D6); the tests of D5 over every lane; the claim's document as the fixture `static_session_named` | Lands here |
-| 3 | Kotlin, Swift, Python and C++: a reader spelled as a variable's member is withheld (D7); the Rust policy's fixed field `child_session_id` is removed | Lands here |
+| 1 | This record | Landed |
+| 2 | Rust: the member under `v_` (D2), the host's names from the id (D3), `rust_policy_methods` and `rust_policy_fields` (D4), the reader withheld (D6); the tests of D5 over every lane; the claim's document as the fixture `static_session_named` | Landed |
+| 3 | Kotlin, Swift, Python and C++: a reader spelled as a variable's member is withheld (D7); the Rust policy's fixed field `child_session_id` is removed | Landed |
 | 4 | Two ids one fold makes equal, and an id a fold empties: refused where the document is read, for every lane, by a rule of the document language (D9): variables, host actions, arguments and import aliases, `validation/folded-code-identifier` | Landed |
 | 4b | An enum's variants under the same rule, in place of the refusal each lane gave a union's cases | Landed |
 | 5 | The Interpreter: the variables apart from the names the lowering, the library and the engine put in the script's scope, which hold a `$`; the installing `<data>` under an id the document does not write; the two refusals by name removed (D11) | Landed |
