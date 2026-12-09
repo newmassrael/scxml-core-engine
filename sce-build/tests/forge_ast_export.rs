@@ -1234,10 +1234,12 @@ const STATECHARTS_THE_SWEEP_EXPORTS: &[&str] = &[
 /// The schema is generated from the producer's types (`schema_drift` holds
 /// the file to the generation), so the two can part only where what is
 /// serialized is not what the types declare to the generator: a field the
-/// generator is told to skip (`schemars(skip)`) and serde still writes. Turns
-/// red if `statechart_parsed_forge` stops clearing the fields the parse and
-/// the analysis write for the generators (`clear_codegen_fields`), or if a
-/// pass before the export starts writing one it does not clear.
+/// generator is told to skip (`schemars(skip)`) and serde still writes, which
+/// [`a_field_the_schema_leaves_out_is_written_for_a_template_alone`] refuses
+/// by its attributes. This holds the same on what the producer writes. Turns
+/// red if a field the parse or the analysis writes before the export, such as
+/// `needs_auto_send_id` or a static child's `child_is_static`, is serialized
+/// outside a template again.
 #[test]
 fn every_export_of_the_corpus_names_only_what_its_schema_declares() {
     let schema = load_schema();
@@ -1426,4 +1428,161 @@ fn a_type_schema_written_by_hand_names_what_its_serializer_writes() {
         .map(|ty| serde_json::to_value(ty).expect("a type serializes"))
         .collect();
     holds_the_type_schema_to_its_serializer(&schema, "ValueType", &values);
+}
+
+/// Every Rust source of `sce-build/src` (where the forge-AST types live), as
+/// paths, however deep.
+fn rust_sources_under(dir: &Path, into: &mut Vec<PathBuf>) {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+    for entry in entries {
+        let path = entry.expect("a directory entry reads").path();
+        if path.is_dir() {
+            rust_sources_under(&path, into);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            into.push(path);
+        }
+    }
+}
+
+/// The attribute lines around line `at` of `lines`: the attributes of the
+/// item that line marks, the item itself left out.
+fn item_attributes(lines: &[&str], at: usize) -> String {
+    let is_attribute = |line: &str| line.trim_start().starts_with("#[");
+    let mut first = at;
+    while first > 0 && is_attribute(lines[first - 1]) {
+        first -= 1;
+    }
+    let mut last = at;
+    while last + 1 < lines.len() && is_attribute(lines[last + 1]) {
+        last += 1;
+    }
+    lines[first..=last].join("\n")
+}
+
+/// What a `schemars(..)` attribute may say: leave a field out (held below to
+/// a serde attribute that leaves it out too), close an object, and title and
+/// describe the schema. None of them changes which fields an object has.
+const SCHEMA_ONLY_WORDS: &[&str] = &["skip", "deny_unknown_fields", "title", "description"];
+
+/// The words of the `schemars(..)` attribute that starts at line `at` of
+/// `lines`, read to its closing `)]` with its quoted values left out: `skip`
+/// for `schemars(skip)`, `title` for `title = "..."`. Empty for a line that
+/// starts no such attribute.
+fn schema_only_words(lines: &[&str], at: usize) -> Vec<String> {
+    let opening = lines[at].trim_start();
+    if !opening.starts_with("#[") || !opening.contains("schemars(") {
+        return Vec::new();
+    }
+    let mut text = String::new();
+    for line in &lines[at..] {
+        text.push_str(line);
+        text.push('\n');
+        if line.trim_end().ends_with(")]") {
+            break;
+        }
+    }
+    let mut unquoted = String::new();
+    let mut quoted = false;
+    for c in text.chars() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if !quoted {
+            unquoted.push(c);
+        }
+    }
+    let Some((_, said)) = unquoted.split_once("schemars(") else {
+        return Vec::new();
+    };
+    said.split(',')
+        .map(|item| {
+            item.split('=')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .trim_end_matches([')', ']'])
+                .trim()
+                .to_string()
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// What the schema leaves out, serde writes for a template alone or not at
+/// all, and what serde writes for a template alone the schema leaves out: the
+/// field sets of the generated schema and of every serialization but a
+/// template's are one, for every type the derive reads.
+///
+/// The schema and the serialization are derived from one attribute list, and
+/// the derives part only where an attribute speaks to one of them: a
+/// `schemars(..)` the serializer does not read, or a `skip_serializing_if`
+/// whose answer the schema cannot see. So each item's attributes are held:
+/// every `schemars(skip)` stands with `#[serde(skip)]` or with a helper of
+/// `for_templates` (`model.rs`), every helper of `for_templates` stands with
+/// a `schemars(skip)`, and a `schemars(..)` says nothing that changes a field
+/// set ([`SCHEMA_ONLY_WORDS`]). The
+/// four types whose `Serialize` and schema are written by hand are held by
+/// [`a_type_schema_written_by_hand_names_what_its_serializer_writes`].
+///
+/// Turns red if a field outside the contract keeps `skip_serializing_if =
+/// "String::is_empty"` beside its `schemars(skip)` (the drift that let
+/// `needs_auto_send_id` into the export), if a helper of `for_templates`
+/// marks a field the schema names, or if a `schemars(rename = ..)` appears.
+#[test]
+fn a_field_the_schema_leaves_out_is_written_for_a_template_alone() {
+    let left_out = "schemars(skip)";
+    let for_templates = "skip_serializing_if = \"for_templates::";
+    let mut sources = Vec::new();
+    rust_sources_under(&repo_root().join("sce-build/src"), &mut sources);
+    sources.sort();
+    let (mut left_out_count, mut for_templates_count) = (0usize, 0usize);
+    let mut wrong: Vec<String> = Vec::new();
+    for path in &sources {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let lines: Vec<&str> = text.lines().collect();
+        let shown = path
+            .strip_prefix(repo_root())
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        for (at, line) in lines.iter().enumerate() {
+            let code = line.trim_start();
+            if !code.starts_with("#[") {
+                continue;
+            }
+            let place = format!("{shown}:{}", at + 1);
+            for said in schema_only_words(&lines, at) {
+                if !SCHEMA_ONLY_WORDS.contains(&said.as_str()) {
+                    wrong.push(format!(
+                        "{place}: tells the schema what serde is not told: {said}"
+                    ));
+                }
+            }
+            if code.contains(left_out) {
+                left_out_count += 1;
+                let attributes = item_attributes(&lines, at);
+                if !attributes.contains("#[serde(skip)]") && !attributes.contains(for_templates) {
+                    wrong.push(format!(
+                        "{place}: left out of the schema and serialized outside a template"
+                    ));
+                }
+            }
+            if code.contains(for_templates) {
+                for_templates_count += 1;
+                if !item_attributes(&lines, at).contains(left_out) {
+                    wrong.push(format!(
+                        "{place}: written for a template alone and named by the schema"
+                    ));
+                }
+            }
+        }
+    }
+    // Floors: a walk that read no source, or that no longer recognises the
+    // attributes, would find nothing wrong.
+    assert!(
+        left_out_count >= 100 && for_templates_count >= 80,
+        "the walk read {left_out_count} schemars(skip) and {for_templates_count} \
+         for_templates attributes, fewer than the sources hold"
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

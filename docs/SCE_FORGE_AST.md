@@ -536,11 +536,12 @@ treat the SCE-emitted form as the canonical baseline for v1:
   `"key": null`). Consumers that need a uniform shape should treat
   absent keys as `None`.
 * **Generator-only fields.** A statechart model carries fields the
-  generators read and the schema leaves out (what the parse derives
-  from a child, what the analyzer counts for one backend). The export
-  clears them (`SCXMLModel::clear_codegen_fields`), so every key an
+  templates read and the schema leaves out (what the parse derives
+  from a child, what the analyzer counts for one backend). Each is
+  serialized only while the model is serialized for a template
+  (`for_templates` in `sce-build/src/model.rs`), so every key an
   envelope carries is one the schema declares; `forge_ast_export`
-  holds the corpus to that.
+  holds every such field's attributes, and the corpus, to that.
 
 Consumers requiring a stricter canonical form (e.g. RFC 8785) MUST
 re-serialise through a canonicalisation library; SCE does not

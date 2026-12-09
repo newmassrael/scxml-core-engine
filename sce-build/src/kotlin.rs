@@ -356,6 +356,14 @@ pub fn to_event_ref(event_name: &str, branch_events: &HashSet<String>) -> String
     }
 }
 
+/// `value` as a template reads it: serialized for a template
+/// ([`minijinja::Value::from_serialize`]), so the fields only a template reads
+/// are there, a `<param>`'s lowered value and a candidate's seeds among them,
+/// and then held as the JSON an entry is built of.
+fn as_a_template_reads<T: serde::Serialize>(value: &T) -> serde_json::Value {
+    serde_json::to_value(minijinja::Value::from_serialize(value)).unwrap_or_default()
+}
+
 /// §scxml-6.4: Compute invoke entries for each state with language-agnostic data.
 ///
 /// Returns invoke info per state. Each entry contains child_name (raw SCXML name);
@@ -386,7 +394,7 @@ pub fn compute_invoke_entries(model: &SCXMLModel) -> BTreeMap<String, Vec<serde_
                     model.events.contains(&done_event) || model.events.contains("done.invoke");
 
                 // Serialize params via serde
-                let params_json = serde_json::to_value(&si.params).unwrap_or_default();
+                let params_json = as_a_template_reads(&si.params);
 
                 // §scxml-6.4: child_class is PascalCase for Kotlin type-safe instantiation
                 let child_class = if !si.child_name.is_empty() {
@@ -457,7 +465,7 @@ pub fn compute_invoke_entries(model: &SCXMLModel) -> BTreeMap<String, Vec<serde_
                 let has_done_event =
                     model.events.contains(&done_event) || model.events.contains("done.invoke");
 
-                let params_json = serde_json::to_value(&hi.params).unwrap_or_default();
+                let params_json = as_a_template_reads(&hi.params);
 
                 // §scxml-6.4: the child a hybrid `<invoke>` runs is the stub
                 // codegen fixed at build time, the same one the other five AOT
@@ -500,7 +508,7 @@ pub fn compute_invoke_entries(model: &SCXMLModel) -> BTreeMap<String, Vec<serde_
                     // §scxml-6.4 + SCE_ACCEPTED_SUBSET.md §2.13: the documents
                     // the value may choose between. Empty when none were
                     // declared, which is the build-time stub as before.
-                    "candidates": hi.candidates,
+                    "candidates": as_a_template_reads(&hi.candidates),
                 }));
             }
         }
@@ -552,7 +560,7 @@ pub fn compute_invoke_entries(model: &SCXMLModel) -> BTreeMap<String, Vec<serde_
                     "native_content": ui.native_content.as_str(),
                     "native_content_fails": ui.native_content_fails,
                     "idlocation": ui.base.idlocation.as_str(),
-                    "params": serde_json::to_value(&ui.base.params).unwrap_or_default(),
+                    "params": as_a_template_reads(&ui.base.params),
                 }));
             }
         }
