@@ -54,7 +54,10 @@ Landing: `9584ab3731`, trees `a1046ed4da`.
   declarations.
 - The source trait's list accessor returns `BoundedIter<I, MAX>`. A hand-written source builds it with
   `BoundedIter::new(iter)` (checked, `None` past the bound), from a held `Bounded` with `.iter()`, or keeps the count
-  of one it has with `.map(..)` (`self.list.iter().map(Entry)`).
+  of one it has with `.map(..)` (`self.list.iter().map(Entry)`). Since ADR 0204's amendment of 2026-12-09, `I` is an
+  `ExactSizeIterator` whose length is the count: `new` takes one, and an iterator that does not count its own
+  entries is taken by `BoundedIter::counting(iter)`, which counts it once and stops the program where its walk then
+  disagrees.
 - `{Codec}Parts`, the owned form and the view hold a list as `Bounded<L, MAX>`. Build it with `Bounded::new(list)`
   (checked), `From<&[T; N]>` for an array within the bound, or `From<heapless::Vec<T, N>>` with `N <= MAX` (both
   checked when compiled). Read it through `Deref`, `.iter()`, `.len()`, `.inner()`, `.into_inner()`; an owned list

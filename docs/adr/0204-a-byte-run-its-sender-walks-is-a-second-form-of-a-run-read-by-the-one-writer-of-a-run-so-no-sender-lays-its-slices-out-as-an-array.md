@@ -10,6 +10,8 @@
 - Amends: ADR 0171 decision 7 (a bytes field presented as a run of slices): a run's slices are handed in order by a
   walk every run answers, not iterated; ADR 0180 D5 (a sender's parts are the value): the place of a run holds either
   form, by the amendment of 2026-12-07 recorded there.
+- Amended 2026-12-09 (section "Amendment of 2026-12-09"): section 4's two refused exits stand, and the exactness a
+  list's walk had to be checked for is now carried by its type wherever its entries count themselves.
 - Related: ADR 0061 section 3 (a list whose walk is not its count panics, by one function), ADR 0065 (what an encode
   can refuse), ADR 0173 decision 3 (a cold body's field forms out of line), ADR 0200 (the size of a codec's value,
   which reads a run's length).
@@ -210,6 +212,33 @@ guide's section of this record).
 - `nostd-mcu` (`scripts/codec_frame_probe.sh`): a reply's encode and the encode of an entry whose byte body is
   walked are each read to a worst-case stack on `thumbv7em-none-eabihf` with every call through a walker stated and
   no allowance, and no frame of either chain holds a whole inline list.
+
+## Amendment of 2026-12-09: a list's walk counts its own entries
+
+A downstream consumer measures that a C library it ships holds no panic path, and found the stop of a list's walk
+(`entries_changed`) in every encode of a list it writes, though each of those lists is a slice whose walk cannot
+disagree with its count. The walk held a count beside its entries and tested the one against the other at every
+entry, so the stop was in the code of every walk, whatever the walk was.
+
+Section 4's analysis stands, and both exits it refuses stay refused. An error cannot be carried: the printed
+writer's error is the sink's own, `Infallible` for a counter, a growing buffer and a measured window. A walk that ends
+early or late in silence writes a frame no reader takes, which is worse than a stop.
+
+What changes is where the count is read. `BoundedIter` holds no count of its own: it walks an `ExactSizeIterator`, and
+its length is that walk's own, so the count a codec writes before the entries and the entries it then writes come
+from one walk and agree by construction. A source's list accessor is typed so
+(`BoundedIter<impl ExactSizeIterator<Item = impl EntryForm> + Clone, MAX>`), the walk of a slice, of a profile's list
+read through its slice, of a run of entries a frame lends, and every walk mapped from one is such a walk, and the
+walks of a chain (`Slots`, `SkipAt`, `PlacedEntries`) report what their own state has left. None of them tests a
+count, so none holds the stop.
+
+Entries whose own walk does not count them keep the stop of section 4 and ADR 0061 section 3, in one adapter,
+`CountedEntries`: a hand-written source's iterator, which `BoundedIter::counting` counts once from a clone, a view's
+list, whose walk reads each entry again from the frame's bytes and ends where a read is refused, and a run's bytes
+walked one by one. A walk built from a slice never instantiates it, and the runtime's tests hold that by its type.
+
+The byte run's own stop of section 4 (`run_changed`) is unchanged by this amendment: a walked run's length is still the
+sender's answer, read apart from the bytes its walk hands.
 
 ## Measured
 
