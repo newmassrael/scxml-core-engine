@@ -2148,17 +2148,19 @@ mod tests {
         }
         let written = translated_at(dir.path(), "probe_tag_at.scxml");
         assert_eq!(operator(&written, "TagAt"), "DocAlgorithm_tag_at");
+        let fresh = regex::Regex::new(r"(Doc[A-Z][a-z]+)[0-9]+").expect("a valid pattern");
+        let text = fresh.replace_all(&written.text, "${1}#").into_owned();
+        // The record is built of the fields of the element at `pos`, each read
+        // through the sequence's element, then given to `out` whole; the return
+        // reads the label it was given.
         for expected in [
-            " EXCEPT !.vars.out = [",
-            "ElementAt(",
-            ".label",
-            ".vars.entries",
+            "ElementAt(DocStart#.vars.entries, DocStart#.vars.pos) IN IF IsOk(DocAnswer#) \
+             THEN Ok(ValueOf(DocAnswer#).label)",
+            "Ok([label |-> ValueOf(DocAnswer#), kind |-> ValueOf(DocAnswer#)])",
+            "Ok([DocStart# EXCEPT !.vars.out = ValueOf(DocAnswer#)])",
+            "!.ret = (DocState#.vars.out.label = <<120>>)",
         ] {
-            assert!(
-                written.text.contains(expected),
-                "missing {expected:?} in\n{}",
-                written.text
-            );
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
     }
 
