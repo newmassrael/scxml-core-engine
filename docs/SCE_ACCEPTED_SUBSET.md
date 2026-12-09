@@ -732,9 +732,8 @@ composes the verdicts; it holds the rest: that a contract is of a member and of 
 member's document, that a discharge names an assumption and a guarantee the two
 contracts state, that an event a member sends, or a fact it says into a journal
 another follows, is one the receiver's exploration gives (`formal/declaration`), and
-that a guarantee of the deployment reads one machine and is no `<sce:possible>`, or reads
-several and is an `<sce:always>`, an assumption discharged is an `<sce:always>`, and a
-guarantee that discharges one is an `<sce:always>` over `sent('<destination>', '<event>')`
+that a guarantee of the deployment is no `<sce:possible>`, an assumption discharged is an
+`<sce:always>`, and a guarantee that discharges one is an `<sce:always>` over `sent('<destination>', '<event>')`
 alone (`formal/no-translation`). An assumption that an event keeps coming (`<sce:recurs>`,
 docs/adr/0214, D14) is discharged by an `<sce:recurs>` with no `unless` over `sent()` alone,
 over a channel that delivers what it holds: a wire whose binding declares `receipt:
@@ -774,8 +773,11 @@ deployment that reads several machines (docs/adr/0214, D13) holds where what the
 are refused by name (`formal/no-translation`). An `<sce:recurs>` or an
 `<sce:leads-to>` of the deployment that reads several machines holds where a guarantee
 of progress of one of them, with what their `<sce:always>` guarantees admit, implies it
-(docs/adr/0214, D18), and is not judged where none does (`formal/verdict`); an
-`<sce:step>` of several machines is refused by name (`formal/no-translation`).
+(docs/adr/0214, D18), and is not judged where none does (`formal/verdict`). An
+`<sce:step>` of the deployment that reads several machines holds where their guarantees
+imply it of each one's last observation and the one before it (docs/adr/0214, D19): their
+`<sce:always>` guarantees of the last, those that read no count of the one before too, and
+their own `<sce:step>` guarantees of the two.
 
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one

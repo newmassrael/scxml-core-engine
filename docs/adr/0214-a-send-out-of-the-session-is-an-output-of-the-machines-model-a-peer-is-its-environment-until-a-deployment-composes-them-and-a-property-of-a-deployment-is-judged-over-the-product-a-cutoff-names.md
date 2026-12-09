@@ -437,7 +437,8 @@ properties that reads it. A guarantee of the deployment reads one machine by its
 every event its peers may send it, so a state it reaches alone it may not reach among them. A guarantee that reads
 several machines is an `<sce:always>` that their guarantees imply, at every count the wires allow (D13, the
 amendment of 2026-12-09), or an `<sce:recurs>` or an `<sce:leads-to>` that a guarantee of progress of one of them
-implies with those (D18, the amendment of 2026-12-09); an `<sce:step>` is refused by name, and route (b) judges it.
+implies with those (D18, the amendment of 2026-12-09), or an `<sce:step>` that they imply of each one's last
+observation and the one before it (D19, the amendment of 2026-12-09).
 Judged alone, a machine is given what its
 peers send it by its own exploration, so an event a member sends it that its exploration gives none of is a
 problem of the declaration. A fact a member says into a journal another follows (D5) is held to the same: the
@@ -493,14 +494,16 @@ its machine breaks it alone it is not judged either: the run is one the machine'
 may not, so it is no run the deployment is known to have, and route (b) is what finds a violation. A discharge
 that does not stand fails the judgement whether or not a guarantee rests on it.
 
-*Not built.* An `<sce:step>` over several machines by composition. (An
+*Not built.* The discharge as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two
+documents and the binding: the judgement is run and reported, and not yet listed there. (An
 assumption that reads what the machine sent, which a reply to a question needs, is built by counts of what crossed
 the interface: D12; an `<sce:always>` over several machines by what their guarantees say of those counts: D13;
 an `<sce:recurs>` or an `<sce:leads-to>` over several machines, through a guarantee of progress of one: D18;
 an assumption that an event keeps coming, over the channel's promise: D14; an assumption of the order events come
 in, over a channel that keeps it: D16; a change in a causal group, over the group's promise and after its past: D17;
-amendments of 2026-12-09.) The discharge as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by
-the two documents and the binding, is built: D15, the amendment of 2026-12-09.
+an `<sce:step>` over several machines, over each one's observation before its last: D19; amendments of
+2026-12-09.) The discharge as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two
+documents and the binding, is built: D15, the amendment of 2026-12-09.
 
 **(b) The product at a named cutoff, the cross-check.** D6 to D8. It needs no contract, so it is the first thing to
 run on a pair of machines and the thing that shows a contract wrong. It proves nothing past its cutoff and does not
@@ -625,9 +628,9 @@ of it, refused at that observation with why (ADR 0190, D4).
    the sender's guarantee of the order it sends in, read at each send, over a channel that keeps the order sent and
    loses nothing (D16). *(landed)* The same over a causal group, after the past of each change (D17). *(landed)*
    An `<sce:recurs>` or an `<sce:leads-to>` of several machines, through a guarantee of progress of one of them
-   with the guarantees of each (D18). *(landed)* Left of it: an `<sce:step>` of several machines (an assumption
-   that reads what the machine sent is D12, step 11). The obligation as a kind of ADR 0169 D3 (`composition`),
-   keyed by the two documents and the binding (D15). *(landed)*
+   with the guarantees of each (D18). *(landed)* An `<sce:step>` of several machines, over each one's observation
+   before its last (D19). *(landed)* The obligation as a kind of ADR 0169 D3 (`composition`), keyed by the two
+   documents and the binding (D15). *(landed)*
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
    deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
@@ -689,8 +692,8 @@ of it, refused at that observation with why (ADR 0190, D4).
    - An assumption that reads what the machine sent (D3), by counts of what crossed the interface, and its discharge
      (D12, the amendment of 2026-12-09). *(landed)* An `<sce:always>` over several machines by composition (D13,
      the amendment of 2026-12-09). *(landed)* An `<sce:recurs>` or an `<sce:leads-to>` over several machines (D18,
-     the amendment of 2026-12-09). *(landed)* An `<sce:step>` of several machines is still left: it reads the
-     observation before of each, which no moment of another machine is held to.
+     the amendment of 2026-12-09). *(landed)* An `<sce:step>` of several machines (D19, the amendment of
+     2026-12-09). *(landed)*
 
 ## Amended: a family of sessions (2026-12-09)
 
@@ -1140,7 +1143,7 @@ said by TLC's account alone, which names actions and variables and no line of a 
   each moment at which each member it reads has made an observation. It holds within the bounds the members were
   judged alone within, since a premise is known of the behaviours those bounds reach.
 - Left: a guarantee of several machines in another form, and an assumption of the order events come in or that one
-  comes (D9), which the product judges meanwhile (D16 and D14 build them).
+  comes (D9), which the product judges meanwhile (D18, D19, D16 and D14 build them).
 - Tests: `a_guarantee_of_several_machines_is_stated_over_their_guarantees`,
   `a_premise_reads_only_what_a_statement_of_several_machines_ranges_over` and
   `what_a_guarantee_of_several_machines_cannot_read_is_refused_by_name` (`formal/properties/composition.rs`),
@@ -1484,7 +1487,7 @@ said by TLC's account alone, which names actions and variables and no line of a 
   made, and `to` holds there. A behaviour that ends at a bound of the search satisfies a guarantee of progress as
   written (ADR 0115, D15), the member's as the deployment's, so the guarantee holds within the bounds of the members
   it rests on.
-- Left: an `<sce:step>` of several machines.
+- Left: an `<sce:step>` of several machines, which D19 builds.
 - Tests: `a_guarantee_of_progress_of_several_machines_is_stated_through_one_of_theirs` and
   `a_guarantee_of_progress_of_several_machines_rests_only_on_what_it_may` (`formal/properties/composition.rs`), with
   `what_composition_cannot_say_of_a_deployment_is_refused_by_name` narrowed to the step, and
@@ -1492,3 +1495,45 @@ said by TLC's account alone, which names actions and variables and no line of a 
   (`formal/verdicts/composition.rs`).
 - Migration: none. A guarantee of progress of several machines was refused by composition before; the module of the
   discharges of a deployment with none is the text it was.
+
+## Amendment, 2026-12-09: a step of several machines, over each one's observation before its last (D19)
+
+- Requested by: order step 5. D13 and D18 refused an `<sce:step>` of several machines by name: it reads the
+  observation before of each, and the observations before of two machines are of two moments, which no premise of
+  D13 holds to each other. What holds of each such observation is its own machine's to say, and its guarantees say
+  it.
+- **D19. An `<sce:step>` of the deployment that reads several machines holds where what the guarantees of each admit
+  of its last observation and the one before it, at every count the wires allow, meets it.** The module of the
+  discharges (D9) states `Joined<n>` over each member's last observation and its observation before (`m<k>_before`,
+  whose `observation` a condition reads inside `previous()`), as far as a condition reads them (D13), and over
+  each count the members' guarantees read, wherever
+  - the premises of D13 hold of the last observations and their counts (`Joined<n>Kept<k>`, `Joined<n>Admitted`),
+  - each `<sce:always>` guarantee of a member that is such a premise and reads no count holds of its observation
+    before (`Joined<n>Before<k>`), and
+  - each `<sce:step>` guarantee of a member that reads only what a premise may (its states, its sends by where they
+    go and their event, and its boolean `<data>`, inside `previous()` too) holds of the two (`Joined<n>Step<k>`),
+
+  the guarantee holds. It is judged and said as D13 says of an `<sce:always>`: the second line names the guarantees
+  it rests on, the members' `<sce:step>` guarantees among them, and each part of it made stronger in turn is stated
+  too (`Joined<n>Stronger<j>`), a part inside `previous()` among them.
+- Why it is sound: D8, D10 and D13. The product writes an `<sce:step>` of the deployment as an invariant of each
+  member's last observation and the one before it, which says nothing until each member it reads has made both
+  (D8). A member's observation before its last was its last at an earlier moment, at which each of its
+  `<sce:always>` guarantees held of it (D13); one that reads no count holds of it whatever the counts were then. The
+  two are consecutive observations of the member, which its module holds as `before.observation` and `obs`, so each
+  of its `<sce:step>` guarantees, an invariant of its module, holds of them at every moment of the deployment, as
+  D13 argues of an `<sce:always>` (D10). The counts the statement ranges over are those of the last observations,
+  held to each other by the wires as D13 says. The observations before of two members are of two moments, and
+  nothing a wire promises relates the counts at one to the counts at the other, so no premise over counts is held of
+  an observation before: leaving a premise out keeps the statement sound, and one over the counts at two moments
+  would range over twice the counts for an order of them no wire states. Every moment at which each member the
+  guarantee reads has made its last two observations is therefore one the statement ranges over, and where it holds
+  the guarantee holds there, within the bounds the members it rests on were judged alone within.
+- Left: nothing of the forms of a guarantee of several machines; the discharge as an obligation of ADR 0169 D3
+  (`composition`), as D9 says.
+- Tests: `a_step_of_several_machines_is_stated_over_each_ones_observation_before` and
+  `a_module_of_discharges_defines_no_operator_of_the_semantics` (`formal/properties/composition.rs`), with
+  `what_composition_cannot_say_of_a_deployment_is_refused_by_name` no longer refusing a step, and
+  `a_step_of_several_machines_is_said_as_an_always_of_them_is` (`formal/verdicts/composition.rs`).
+- Migration: none. A step of several machines was refused by composition before; the module of the discharges of a
+  deployment with none is the text it was.
