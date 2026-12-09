@@ -500,7 +500,9 @@ fn an_elementwise_operator_is_named_by_its_operator_and_read_from_its_table() {
             | Operator::Concat
             | Operator::Pad
             | Operator::Slice
-            | Operator::Tile => assert_eq!(made, None, "{}", operator.name()),
+            | Operator::Tile
+            | Operator::Gather
+            | Operator::Scatter => assert_eq!(made, None, "{}", operator.name()),
             _ => {
                 let made = made.unwrap_or_else(|| panic!("{} is elementwise", operator.name()));
                 assert_eq!(made.operator(), operator);

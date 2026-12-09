@@ -288,6 +288,17 @@ func {{ unit.function }}({% for p in unit.params %}{{ p.ident }} {{ array(p.held
 			{{ s.ident }}[sce_o] = {{ at(p.input) }}
 {% endfor %}
 		}
+{% elif c.kind == "gather" %}
+		sce_k := int({{ at(c.index) }})
+		{{ s.ident }}[sce_o] = {{ at(c.input) }}
+{% elif c.kind == "scatter" %}
+		{{ s.ident }}[sce_o] = {{ at(c.from) }}
+		for sce_i := 0; sce_i < {{ c.length }}; sce_i++ {
+			if int({{ at(c.index) }}){% if c.row %} + {{ part(c.row) }}{% endif %} == {{ part(c.at) }} {
+				{{ s.ident }}[sce_o] = {{ at(c.input) }}
+				break
+			}
+		}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
 		sce_value := {% if r.mask is not none %}(int64({{ at(r.input) }}) & {{ r.mask }}){% else %}int64({{ at(r.input) }}){% endif %}{{ minus(r.input_zp) }}

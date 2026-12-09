@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0177, step 7: GATHER and SCATTER of PRO-INT, held bit for bit
+     to the oracle of the numerical harness in every lane. GATHER reads two
+     rows of the i8_t input from each index of g, and one row of the bool_t
+     input from each index of h, row_count left out; SCATTER writes two rows
+     of u into w from each index of a CONST, and one row of f into d from
+     each index of e, whose elements' domains keep the rows two indices of a
+     batch write apart, so that no element is written twice. An input
+     outside its domain is refused at the function's entry. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="tensor_graph_gather"
+       sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="v" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[2, 4, 3]"/>
+    <data id="g" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 2]">
+      <sce:requires least="0" most="2"/>
+    </data>
+    <data id="p" sce:direction="in" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 3, 2]"/>
+    <data id="h" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]">
+      <sce:requires least="0" most="2"/>
+    </data>
+    <data id="w" sce:direction="in" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 5, 2]"/>
+    <data id="u" sce:direction="in" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 4, 2]"/>
+    <data id="d" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 3, 1]"/>
+    <data id="e" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 2]">
+      <sce:requires least="0 2 0 2" most="1 2 0 2"/>
+    </data>
+    <data id="f" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 2, 1]"/>
+    <data id="gathered" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[2, 4, 3]"/>
+    <data id="gathered_p" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4, 2]"/>
+    <data id="scattered" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 5, 2]"/>
+    <data id="scattered_d" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[2, 3, 1]"/>
+  </datamodel>
+  <sce:op operator="CONST" output="two_rows" dtype="i32_t" shape="[1]">2</sce:op>
+  <sce:op operator="CONST" output="rows_at" dtype="i32_t" shape="[1, 2]">3 0</sce:op>
+  <sce:op operator="GATHER" output="gathered" dtype="i8_t" shape="[2, 4, 3]" values="v" indices="g" row_count="two_rows"/>
+  <sce:op operator="GATHER" output="gathered_p" dtype="bool_t" shape="[1, 4, 2]" values="p" indices="h"/>
+  <sce:op operator="SCATTER" output="scattered" dtype="i16_t" shape="[1, 5, 2]" values_in="w" indices="rows_at" input="u" row_count="two_rows"/>
+  <sce:op operator="SCATTER" output="scattered_d" dtype="i32_t" shape="[2, 3, 1]" values_in="d" indices="e" input="f"/>
+</scxml>

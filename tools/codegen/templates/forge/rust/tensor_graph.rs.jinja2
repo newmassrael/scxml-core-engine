@@ -211,6 +211,20 @@ pub fn {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: &[{{ p.held 
 {% endif %}
 {% endfor %}
     );
+{% elif c.kind == "gather" %}
+{# A gather: the element of the row the index `sce_k` gives. #}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
+        let sce_k = {{ at(c.index) }} as usize;
+        {{ at(c.input) }}
+    });
+{% elif c.kind == "scatter" %}
+{# A scatter: the element of the row `sce_i` whose index writes the
+   element's row, the one that does, or `from`'s where none does. #}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(true) }} {
+        (0..{{ c.length }})
+            .find(|&sce_i| {{ at(c.index) }} as usize{% if c.row %} + {{ part(c.row) }}{% endif %} == {{ part(c.at) }})
+            .map_or({{ at(c.from) }}, |sce_i| {{ at(c.input) }})
+    });
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
     let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
