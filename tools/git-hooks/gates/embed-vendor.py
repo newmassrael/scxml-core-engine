@@ -25,12 +25,14 @@
               # compiled with (scripts/smoke_bazel_consumer.sh): the C runtimes
               # the checkout's channel provides, the documents of two seams and
               # the machines that import them, the seams' bodies, and the
-              # locator of the generator its plans are asked of.
+              # locator of the generator its plans are asked of, and the C++
+              # unit it compiles with both forge runtimes.
               "backends/c/runtime/include/**",
               "backends/c/runtime/seams/generated/**",
               "backends/c/forge-runtime/include/**",
               "backends/rust/seam-conformance/documents/**",
               "tests/integration/seam_call/**",
+              "backends/c/tests/unit/c11_headers_beside_cpp_forge_test.cpp",
               "scripts/lib/sce_codegen.sh"],
     # The most expensive gate in the set: three scratch-directory builds,
     # one of which packages embed/ from scratch and builds a consumer
