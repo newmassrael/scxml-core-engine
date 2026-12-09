@@ -2164,34 +2164,10 @@ fn a_c11_manifest_whose_limits_are_not_its_header_s_is_refused() {
     );
 }
 
-/// A document of the fixture the properties judge is run on, as a path the
-/// command line takes.
-fn properties_fixture(name: &str) -> String {
-    repo_root()
-        .join("sce-build/tests/fixtures/formal_properties")
-        .join(name)
-        .display()
-        .to_string()
-}
-
-/// Run `sce-codegen --error-format=json model ...`, and answer its status,
-/// what it wrote on stdout and its one diagnostic record.
-fn model(args: &[&str]) -> (Option<i32>, String, Option<serde_json::Value>) {
-    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
-        .args(["--error-format=json", "model"])
-        .args(args)
-        .output()
-        .expect("sce-codegen runs");
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    let record = stderr
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|value| value.get("code").is_some());
-    (
-        ran.status.code(),
-        String::from_utf8_lossy(&ran.stdout).into_owned(),
-        record,
-    )
+/// A document of the fixture the properties judge is run on, as the text
+/// a command line takes.
+fn properties_arg(name: &str) -> String {
+    properties_fixture(name).display().to_string()
 }
 
 /// docs/adr/0172, D6: `sce-codegen model --exploration` writes the model of
@@ -2204,8 +2180,8 @@ fn model(args: &[&str]) -> (Option<i32>, String, Option<serde_json::Value>) {
 /// module without the one clock.
 #[test]
 fn a_timed_module_that_reads_the_instant_is_written_with_its_exploration() {
-    let watch = properties_fixture("watch.scxml");
-    let explored = properties_fixture("watch_exploration.scxml");
+    let watch = properties_arg("watch.scxml");
+    let explored = properties_arg("watch_exploration.scxml");
     let (status, timed, record) = model(&[
         "--timed",
         "--module",
@@ -2253,11 +2229,11 @@ fn a_timed_module_that_reads_the_instant_is_written_with_its_exploration() {
 /// another, or takes `--outside` beside an exploration.
 #[test]
 fn an_exploration_the_model_is_given_is_of_its_machine_alone() {
-    let watch = properties_fixture("watch.scxml");
+    let watch = properties_arg("watch.scxml");
     let (status, stdout, record) = model(&[
         "--timed",
         "--exploration",
-        &properties_fixture("door_exploration.scxml"),
+        &properties_arg("door_exploration.scxml"),
         &watch,
     ]);
     assert_eq!(status, Some(1), "{record:?}");
@@ -2275,7 +2251,7 @@ fn an_exploration_the_model_is_given_is_of_its_machine_alone() {
         "--outside",
         "door.opened",
         "--exploration",
-        &properties_fixture("watch_exploration.scxml"),
+        &properties_arg("watch_exploration.scxml"),
         &watch,
     ]);
     assert_ne!(status, Some(0), "{record:?}");
