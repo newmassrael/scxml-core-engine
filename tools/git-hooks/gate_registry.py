@@ -762,6 +762,21 @@ PEAK_MEASURED: dict[str, str] = {
 # a set over machines is what runs gates side by side.
 UNIT_EXCLUSIVE = "checkout"
 
+# The status every unit names as its machine's, not a verdict
+# (`unmeasured_status`, bx RFC 0004 5.2a): 3, "could not run". It is the
+# runner's for every gate it runs, and so every unit's argv, since each unit is
+# `scripts/gate`: the runner ends 3 when the Rust release the plan named is
+# not installed (`gate_select_rust`), when HEAD is not the commit the plan
+# named or a range's commit is missing, when docker or the image a gate runs in
+# cannot be had, and in a landing for a skip; and every gate script ends 3 for a
+# tool of its own it cannot find (`sce_gate_cannot_run` in
+# scripts/gates/lib.sh). A unit that did not say so had its 3 read as a
+# failure: in the judgment of landing item 828, `embed-manifest-failfast`
+# ended 3 on two build machines that could not build its image, and each was
+# counted against the tree. So the plan does not ask which units can end 3:
+# any of them can.
+UNIT_COULD_NOT_RUN = 3
+
 # The shape of a Rust release a plan may name (`rustc --version`'s second word).
 RUST_RELEASE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
@@ -2663,9 +2678,15 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
     declares `commits: ["HEAD"]`, the argv gets `--at <head>`, so the commit
     is in the key, and the runner refuses a checkout at any other commit.
     The unit also says `commit: true`, so bx keys it by the commit and runs it
-    where HEAD is that commit, its isolated copy included (bx RFC 0088, 7.1);
-    and `unmeasured_status: [3]`, so the runner's refusal of a checkout at
-    another commit (exit 3) is read as not measured, never as a failure.
+    where HEAD is that commit, its isolated copy included (bx RFC 0088, 7.1).
+    The runner's refusal of a checkout at another commit ends 3, which every
+    unit names as not measured (below).
+
+    EVERY UNIT SAYS WHICH STATUS IS ITS MACHINE'S. `unmeasured_status` is
+    `[UNIT_COULD_NOT_RUN]` on every unit, since every unit is the runner and
+    the runner ends 3 for a machine that cannot run the gate, whatever the
+    gate. bx then runs the unit on another machine, and reports it not
+    measured when none is left, never as a failure.
 
     A UNIT THAT READS THE CHANGE SET CARRIES ITS RANGES. When a gate the unit
     runs declares `commits: ["CHANGES"]`, the argv gets `--change-set R` for
@@ -2777,7 +2798,7 @@ def plan_units(selected, rust=None, tree_is_head=True, table=None,
             # files alone, with no parent, and a range's base is no commit it has.
             if (reads_head and head is not None) or (reads_changes and changes):
                 unit["commit"] = True
-                unit["unmeasured_status"] = [3]
+            unit["unmeasured_status"] = [UNIT_COULD_NOT_RUN]
             if kept and inputs:
                 unit["inputs"] = inputs
             units.append(unit)
@@ -7398,10 +7419,42 @@ def self_test(repo_root: Path) -> int:
             f"plan-fixture: a gate that reads HEAD was planned as {with_head[0]}; "
             f"bx keys it by the commit and reads a run at another commit as "
             f"not measured only when it says `commit` and `unmeasured_status`")
-    if "commit" in without[0] or "unmeasured_status" in without[0]:
+    if "commit" in without[0]:
         failures.append(
             f"plan-fixture: with no HEAD id, a gate that reads HEAD was planned "
             f"as {without[0]}; it names no commit to be keyed by")
+    # every-unit-names-could-not-run-as-its-machine's. The runner ends 3 for
+    # a machine that cannot run a gate whatever the gate reads (the Rust
+    # release, docker, the gate image, a tool of the gate's own), so every unit
+    # says so: one that reads no commit, one with nothing kept, a landing's, a
+    # gate in an image and each part of a gate in shards alike. Measured in
+    # the judgment of landing item 828: `embed-manifest-failfast`, which reads
+    # no commit, ended 3 where its image could not be built and was counted as
+    # a failure.
+    cases += 1
+    could_not_run = [
+        ("a gate that reads no commit", plan_units({"alone"}, rust="1.0.0",
+                                                   table=fixture)),
+        ("a gate that reads HEAD with no id", without),
+        ("a unit with no Rust release named", plan_units({"alone"}, table=fixture)),
+        ("a landing's unit", plan_units({"child"}, rust="1.0.0", table=fixture,
+                                         landing=True)),
+        ("a gate in an image", plan_units(
+            {"boxed"}, rust="1.0.0",
+            table={"boxed": dict(fixture["alone"], container="x/Containerfile",
+                                 needs=["docker"])})),
+        ("a gate in shards", plan_units(
+            {"parted"}, rust="1.0.0", table={"parted": dict(fixture["alone"])},
+            shards={"parted": 2})),
+    ]
+    for label, planned in could_not_run:
+        if not planned or any(u.get("unmeasured_status") != [UNIT_COULD_NOT_RUN]
+                              for u in planned):
+            failures.append(
+                f"plan-fixture: {label} was planned as {planned}; every unit "
+                f"is the runner, which ends {UNIT_COULD_NOT_RUN} where the "
+                f"machine cannot run the gate, and a unit that does not name "
+                f"that status has it counted as a failure")
     if "--at" in without[0]["argv"] or without[0]["cache"] is not False:
         failures.append(
             f"plan-fixture: with no HEAD id to carry, a gate that reads HEAD "
