@@ -15250,13 +15250,13 @@ fn manifest_fields(e: &ManifestError) -> DiagnosticPayload {
         // The identifier is the generator's spelling of an author's name, which
         // no document writes as it stands: it keys the record without being
         // `actual`, as the artifact path does.
-        ManifestError::CIdentifierCollision { identifier, .. } => DiagnosticPayload {
+        ManifestError::CIdentifierCollision(collision) => DiagnosticPayload {
             code: DiagnosticCode::ManifestCIdentifierCollision,
             stage: Stage::Manifest,
             expected: None,
             actual: None,
             fix: None,
-            key_fragments: vec![identifier.clone()],
+            key_fragments: vec![collision.identifier.clone()],
         },
     }
 }
@@ -20750,7 +20750,7 @@ mod tests {
             ),
             (
                 "forge/manifest-c-identifier-collision",
-                ManifestError::CIdentifierCollision {
+                ManifestError::CIdentifierCollision(Box::new(crate::forge::error::CIdentifierCollision {
                     identifier: "SM_STATE_X_0J_MIN_BYTES".into(),
                     document: "sm_state_x_0j.scxml".into(),
                     file: "sm_state_x_0j.h".into(),
@@ -20758,7 +20758,7 @@ mod tests {
                     first: "sm.scxml".into(),
                     first_file: "sm_sm.h".into(),
                     first_what: "an enumeration constant",
-                }
+                }))
                 .into(),
                 r#"{"v":1,"id":"fnv1a:4d06b7d997165ca0","code":"manifest/c-identifier-collision","stage":"manifest","message":"'SM_STATE_X_0J_MIN_BYTES' is a macro of sm_state_x_0j.h, which sm_state_x_0j.scxml generates, and an enumeration constant of sm_sm.h, which sm.scxml generates: a program declares a file-scope name of C once, so rename one of the two documents, or the name in it the identifier is spelled from (a state id, an invoke id, a declared name)"}"#,
             ),

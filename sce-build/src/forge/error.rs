@@ -8617,28 +8617,35 @@ pub enum ManifestError {
     /// ([`crate::c_unit_names`]), so only a name both documents write is
     /// refused. The record is located at the later document; the earlier one
     /// rides in `related`.
-    #[error(
-        "'{identifier}' is {what} of {file}, which {document} generates, and {first_what} of \
-         {first_file}, which {first} generates: a program declares a file-scope name of C \
-         once, so rename one of the two documents, or the name in it the identifier is \
-         spelled from (a state id, an invoke id, a declared name)"
-    )]
-    CIdentifierCollision {
-        /// The identifier both documents write.
-        identifier: String,
-        /// The later document, as the set names it.
-        document: String,
-        /// The file of the later document that writes it.
-        file: String,
-        /// What that file declares it as: `a macro`, `a type`.
-        what: &'static str,
-        /// The earlier document.
-        first: String,
-        /// The file of the earlier document that writes it.
-        first_file: String,
-        /// What that file declares it as.
-        first_what: &'static str,
-    },
+    /// Boxed, so that every result carrying a manifest error stays small.
+    #[error("{0}")]
+    CIdentifierCollision(Box<CIdentifierCollision>),
+}
+
+/// The two writings of one file-scope identifier of a C11 unit
+/// ([`ManifestError::CIdentifierCollision`]).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "'{identifier}' is {what} of {file}, which {document} generates, and {first_what} of \
+     {first_file}, which {first} generates: a program declares a file-scope name of C \
+     once, so rename one of the two documents, or the name in it the identifier is \
+     spelled from (a state id, an invoke id, a declared name)"
+)]
+pub struct CIdentifierCollision {
+    /// The identifier both documents write.
+    pub identifier: String,
+    /// The later document, as the set names it.
+    pub document: String,
+    /// The file of the later document that writes it.
+    pub file: String,
+    /// What that file declares it as: `a macro`, `a type`.
+    pub what: &'static str,
+    /// The earlier document.
+    pub first: String,
+    /// The file of the earlier document that writes it.
+    pub first_file: String,
+    /// What that file declares it as.
+    pub first_what: &'static str,
 }
 
 // ── Stage 7: Template rendering ────────────────────────────────
