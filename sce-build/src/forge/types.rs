@@ -1542,6 +1542,45 @@ pub struct OutputCall {
     pub args: Vec<String>,
 }
 
+/// The buffer a C11 machine holds for the joins of strings its statements
+/// write (docs/adr/0175, D11), handed out as the joins are lowered: each join
+/// takes the part of it its operands' bounds size, after every part the
+/// statement it stands in took before it, so the joins one statement holds at
+/// once never share a byte. A statement reads its joins before the next one
+/// runs, so each statement takes the buffer from its start again
+/// ([`Self::open_statement`]), and the buffer is as long as the most any one
+/// statement takes ([`Self::held`]).
+#[derive(Debug, Default)]
+pub struct JoinBuffers {
+    /// The bytes the statement being lowered has taken.
+    taken: std::cell::Cell<usize>,
+    /// The most bytes any statement took.
+    held: std::cell::Cell<usize>,
+}
+
+impl JoinBuffers {
+    /// Opens the statement whose joins are lowered next.
+    pub fn open_statement(&self) {
+        self.taken.set(0);
+    }
+
+    /// The offset of a part of `capacity` bytes, the next the statement has
+    /// not taken.
+    pub fn take(&self, capacity: usize) -> usize {
+        let at = self.taken.get();
+        let end = at + capacity;
+        self.taken.set(end);
+        self.held.set(self.held.get().max(end));
+        at
+    }
+
+    /// The bytes the buffer holds: the most any statement took, 0 where no
+    /// join was written into it.
+    pub fn held(&self) -> usize {
+        self.held.get()
+    }
+}
+
 /// Type context for expression inference. Built by the generator from a
 /// kind model (transform/condition/validator/procedure/etc.) and passed
 /// into `expr::transpile_typed` at every call site.
@@ -1756,13 +1795,14 @@ pub struct TypeCtx<'a> {
     /// bound of a value read from it is ([`crate::forge::text_bound`]). Empty
     /// everywhere but such an algorithm's body.
     pub stated_lengths: HashMap<&'a str, u64>,
-    /// Whether a join of strings may be written into a buffer sized from the
-    /// bounds of its operands ([`TypeCtx::string_capacities`]) — true where the
-    /// text is read at the place it is computed, as a `sce-static` statechart's
-    /// are (a delay, an event name, an id, a request's source), and false where
-    /// a string can be returned or kept, since a buffer sized for one
-    /// evaluation does not outlive the block that made it.
-    pub joins_into_buffers: bool,
+    /// Where a join of strings is written, into a part of the buffer the
+    /// machine holds for joins sized from the bounds of its operands
+    /// ([`TypeCtx::string_capacities`], [`JoinBuffers`]) — present where the
+    /// text is read in the statement that computes it, as a `sce-static`
+    /// statechart's are (a delay, an event name, an id, a request's source),
+    /// and `None` where a string can be returned or kept, since a part of the
+    /// buffer is taken again by the next statement.
+    pub join_buffers: Option<&'a JoinBuffers>,
     /// Whether a text that lands where a byte string is held stands there as
     /// the byte string of its UTF-8 (SCE_FORGE.md §3.4, "Typing convention"),
     /// as a `sce-static` statechart's does: a variable, a record's field or an
@@ -2105,7 +2145,7 @@ impl<'a> TypeCtx<'a> {
             output_calls: HashMap::new(),
             string_capacities: HashMap::new(),
             stated_lengths: HashMap::new(),
-            joins_into_buffers: false,
+            join_buffers: None,
             texts_stand_as_bytes: false,
             rounds_to_single: true,
             record_text: std::collections::HashSet::new(),
@@ -2171,6 +2211,16 @@ impl<'a> TypeCtx<'a> {
             path,
             Some(&self.proven),
         )
+    }
+
+    /// Opens the statement whose expressions are lowered next: the joins it
+    /// writes take the buffer for joins from its start again
+    /// ([`JoinBuffers::open_statement`]). Nothing for a context that writes
+    /// no join into a buffer.
+    pub fn open_statement(&self) {
+        if let Some(joins) = self.join_buffers {
+            joins.open_statement();
+        }
     }
 
     /// This context with `facts` the subjects proven present where an

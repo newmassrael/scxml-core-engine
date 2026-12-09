@@ -64,7 +64,8 @@ use crate::forge::regexp_literal;
 use crate::forge::ring_ops::{self, TotalOp};
 use crate::forge::rust_optional;
 use crate::forge::types::{
-    join_arith, join_int, join_shift, CallReading, InferredType, OptionalElem, ShiftCount, TypeCtx,
+    join_arith, join_int, join_shift, CallReading, InferredType, JoinBuffers, OptionalElem,
+    ShiftCount, TypeCtx,
 };
 use sce_rust_regexp::Test;
 use std::collections::HashMap;
@@ -1109,8 +1110,8 @@ fn resolve_then_rename(
     // A C string is a bounded buffer: a join of strings the data model sizes is
     // written into one the lowering sizes, and one it cannot size is refused at
     // emission, by name.
-    if matches!(target, ExprTarget::C) && ctx.joins_into_buffers {
-        lower_string_concatenation(ast, ctx);
+    if let Some(joins) = ctx.join_buffers.filter(|_| matches!(target, ExprTarget::C)) {
+        lower_string_concatenation(ast, ctx, joins);
     }
     // A Rust text lent to a reader that keeps none of it (a `<send>`'s delay)
     // is written into a buffer on the stack its declared bounds size, so it
@@ -10765,17 +10766,19 @@ fn lower_enum_variant_refs(
 /// text, an integer by the digits of its type (the only operands a
 /// concatenation carries, [`concat_operand`]). The sum of those bounds, and one
 /// byte for the terminator, is a buffer that holds every text the expression can
-/// compute, so the join is a compound literal of that size which
-/// `SCE_FORGE_CONCAT` writes into: an expression that needs no statement and
-/// whose storage lasts as long as the block that reads it. A chain `a + b + c`
-/// is one join, not a join of a join.
+/// compute, so the join is a part of that size of the buffer the machine holds
+/// for joins, which `SCE_FORGE_CONCAT` writes into: an expression that needs no
+/// statement and no storage on the stack (docs/adr/0175, D11). Each join of a
+/// statement takes a part of its own ([`JoinBuffers::take`]), so a join that is
+/// an operand of another's call is never written over by it. A chain
+/// `a + b + c` is one join, not a join of a join.
 ///
 /// Left as written, for the emitter to refuse by name, when an operand has no
-/// declared size, and everywhere a context does not read the joined text where
-/// it computes it ([`TypeCtx::joins_into_buffers`]): a forge kind's expression
-/// may return the text or keep it, and a buffer sized for one evaluation does
-/// not outlive the block that made it.
-fn lower_string_concatenation(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
+/// declared size, and everywhere a context does not read the joined text in the
+/// statement that computes it ([`TypeCtx::join_buffers`]): a forge kind's
+/// expression may return the text or keep it, and a part taken for one
+/// statement is taken again by the next.
+fn lower_string_concatenation(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, joins: &JoinBuffers) {
     if let ExprKind::Binary { op, left, right } = &expr.kind {
         if is_string_concatenation(*op, left.ty, right.ty) {
             let mut spine = Vec::new();
@@ -10787,9 +10790,10 @@ fn lower_string_concatenation(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
                 .collect();
             if let Some(bounds) = bounds {
                 for part in &mut parts {
-                    lower_string_concatenation(part, ctx);
+                    lower_string_concatenation(part, ctx, joins);
                 }
                 let capacity = bounds.iter().sum::<usize>() + 1;
+                let at = joins.take(capacity);
                 let raw = |text: String| TypedExpr::new(ExprKind::Raw(text));
                 let wire_value = |part: TypedExpr| {
                     let constructor = match part.ty {
@@ -10807,7 +10811,7 @@ fn lower_string_concatenation(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
                     })
                 };
                 let mut args = vec![
-                    raw(format!("(char[{capacity}]){{0}}")),
+                    raw(crate::forge::static_lowering::c11_joined_at(at)),
                     raw(capacity.to_string()),
                 ];
                 args.extend(parts.into_iter().map(wire_value));
@@ -10824,7 +10828,7 @@ fn lower_string_concatenation(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
         }
     }
     for child in expr_children_mut(expr) {
-        lower_string_concatenation(child, ctx);
+        lower_string_concatenation(child, ctx, joins);
     }
 }
 
@@ -17943,9 +17947,10 @@ mod tests {
         );
     }
 
-    /// A context that reads a join where it computes it, over a `uint32`
-    /// `wait` and a string `name` the data model bounds to eight bytes.
-    fn sized_join_ctx() -> TypeCtx<'static> {
+    /// A context that reads a join in the statement that computes it, writing
+    /// it into `joins`, over a `uint32` `wait` and a string `name` the data
+    /// model bounds to eight bytes.
+    fn sized_join_ctx(joins: &JoinBuffers) -> TypeCtx<'_> {
         let mut ctx = TypeCtx::new();
         ctx.insert_var(
             "wait",
@@ -17964,41 +17969,48 @@ mod tests {
         ctx.insert_var("name", InferredType::Str);
         ctx.insert_string_capacity("name", 8);
         ctx.insert_var("loose", InferredType::Str);
-        ctx.joins_into_buffers = true;
+        ctx.join_buffers = Some(joins);
         ctx
     }
 
     #[test]
     fn c_join_of_sized_operands_is_written_into_a_buffer_of_their_sum() {
-        let ctx = sized_join_ctx();
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
         // The ten digits of a `uint32`, the two bytes of the unit, and the
-        // terminator.
+        // terminator, in the machine's buffer for joins, not on the stack
+        // (docs/adr/0175, D11).
+        ctx.open_statement();
         assert_eq!(
             tp_with("wait + 'ms'", ExprTarget::C, &ctx),
-            "SCE_FORGE_CONCAT((char[13]){0}, 13, sce_forge_wire_uint(wait), sce_forge_wire_string(\"ms\"))"
+            "SCE_FORGE_CONCAT(&sm->scratch.joined[0], 13, sce_forge_wire_uint(wait), sce_forge_wire_string(\"ms\"))"
         );
         // A string variable by the capacity the data model declares, a signed
         // `int8` by its three digits and its sign.
+        ctx.open_statement();
         assert_eq!(
             tp_with("name + level", ExprTarget::C, &ctx),
-            "SCE_FORGE_CONCAT((char[13]){0}, 13, sce_forge_wire_string(name), sce_forge_wire_int(level))"
+            "SCE_FORGE_CONCAT(&sm->scratch.joined[0], 13, sce_forge_wire_string(name), sce_forge_wire_int(level))"
         );
     }
 
     #[test]
     fn c_chain_of_joins_is_one_buffer() {
-        let ctx = sized_join_ctx();
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
         // `'a' + wait + 'b'` is one join of three parts: 1 + 10 + 1 + 1.
+        ctx.open_statement();
         assert_eq!(
             tp_with("'a' + wait + 'b'", ExprTarget::C, &ctx),
-            "SCE_FORGE_CONCAT((char[13]){0}, 13, sce_forge_wire_string(\"a\"), sce_forge_wire_uint(wait), sce_forge_wire_string(\"b\"))"
+            "SCE_FORGE_CONCAT(&sm->scratch.joined[0], 13, sce_forge_wire_string(\"a\"), sce_forge_wire_uint(wait), sce_forge_wire_string(\"b\"))"
         );
         // A sum that begins the chain is a number: `1 + 2 + 'x'` is `'3x'`, and
         // the sum is one part of ten digits at most.
+        ctx.open_statement();
         let text = tp_with("wait + wait + 'x'", ExprTarget::C, &ctx);
         assert!(
             text.starts_with(
-                "SCE_FORGE_CONCAT((char[12]){0}, 12, sce_forge_wire_uint(wait + wait)"
+                "SCE_FORGE_CONCAT(&sm->scratch.joined[0], 12, sce_forge_wire_uint(wait + wait)"
             ),
             "{text}"
         );
@@ -18006,12 +18018,38 @@ mod tests {
 
     #[test]
     fn c_join_of_a_conditional_is_sized_by_its_larger_branch() {
-        let ctx = sized_join_ctx();
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
         let text = tp_with("(wait > 3 ? name : 'ab') + 'x'", ExprTarget::C, &ctx);
         assert!(
-            text.starts_with("SCE_FORGE_CONCAT((char[10]){0}, 10, "),
+            text.starts_with("SCE_FORGE_CONCAT(&sm->scratch.joined[0], 10, "),
             "8 + 1 + 1 bytes: {text}"
         );
+    }
+
+    /// docs/adr/0175, D11: the joins one statement holds at once are written
+    /// into parts of the machine's buffer that share no byte, the next
+    /// statement takes the buffer from its start again, and the buffer is as
+    /// long as the most one statement took.
+    #[test]
+    fn c_joins_of_one_statement_take_parts_of_the_buffer_that_share_no_byte() {
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
+        ctx.open_statement();
+        let text = tp_with("(wait + 'ms') == (name + 'x')", ExprTarget::C, &ctx);
+        assert!(
+            text.contains("SCE_FORGE_CONCAT(&sm->scratch.joined[0], 13, ")
+                && text.contains("SCE_FORGE_CONCAT(&sm->scratch.joined[13], 10, "),
+            "13 bytes, then 8 + 1 + 1 after them: {text}"
+        );
+        assert_eq!(joins.held(), 23);
+        ctx.open_statement();
+        let next = tp_with("name + 'x'", ExprTarget::C, &ctx);
+        assert!(
+            next.starts_with("SCE_FORGE_CONCAT(&sm->scratch.joined[0], 10, "),
+            "a statement takes the buffer from its start: {next}"
+        );
+        assert_eq!(joins.held(), 23, "the most one statement took");
     }
 
     /// A text lent to the reader of a `<send>`'s delay, on Rust.
@@ -18026,7 +18064,8 @@ mod tests {
     /// and lent to the reader as a `&str`; nothing is allocated.
     #[test]
     fn rust_lent_join_is_written_into_a_buffer_of_its_bound() {
-        let ctx = sized_join_ctx();
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
         // The ten digits of a `uint32` and the two bytes of the unit.
         assert_eq!(
             rust_lent("wait + 'ms'", &ctx),
@@ -18057,7 +18096,8 @@ mod tests {
     /// of a join is a buffer of its own bound.
     #[test]
     fn rust_lent_conditional_is_one_buffer_type_in_both_branches() {
-        let ctx = sized_join_ctx();
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
         let text = rust_lent("level > 0 ? wait + 'ms' : '1s'", &ctx);
         assert!(text.starts_with("&(if "), "{text}");
         assert!(text.ends_with(")[..]"), "{text}");
@@ -18090,7 +18130,8 @@ mod tests {
     /// and a variable's text, or a conditional of texts, is borrowed whole.
     #[test]
     fn rust_lent_text_that_joins_nothing_is_borrowed_whole() {
-        let ctx = sized_join_ctx();
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
         assert_eq!(rust_lent("'5s'", &ctx), "\"5s\"");
         assert_eq!(rust_lent("name", &ctx), "&name[..]");
         let text = rust_lent("level > 0 ? name : '1s'", &ctx);
@@ -18102,7 +18143,8 @@ mod tests {
     /// reads any operand.
     #[test]
     fn a_lent_text_is_an_operand_on_every_other_target() {
-        let ctx = sized_join_ctx();
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
         for target in [ExprTarget::Go, ExprTarget::Kotlin, ExprTarget::Python] {
             let lent = transpile_into_lent("wait + 'ms'", target, &ctx, &empty_renames())
                 .expect("the delay lowers")
@@ -18341,7 +18383,8 @@ mod tests {
 
     #[test]
     fn c_join_with_an_operand_the_model_does_not_size_is_refused_by_name() {
-        let ctx = sized_join_ctx();
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
         // `loose` is a string with no declared bound: there is no buffer to
         // size, and the refusal names the construct.
         let refusal = transpile_typed(
@@ -18363,8 +18406,9 @@ mod tests {
         // A forge kind's string may be returned or kept, so a buffer sized for
         // one evaluation is not one it can use, even for a literal and a
         // number.
-        let mut ctx = sized_join_ctx();
-        ctx.joins_into_buffers = false;
+        let joins = JoinBuffers::default();
+        let mut ctx = sized_join_ctx(&joins);
+        ctx.join_buffers = None;
         let refusal = transpile_typed(
             "'v=' + wait",
             ExprTarget::C,
@@ -18381,7 +18425,8 @@ mod tests {
 
     #[test]
     fn other_backends_are_unchanged_by_a_sized_join() {
-        let ctx = sized_join_ctx();
+        let joins = JoinBuffers::default();
+        let ctx = sized_join_ctx(&joins);
         assert!(
             !tp_with("wait + 'ms'", ExprTarget::Rust, &ctx).contains("SCE_FORGE_CONCAT"),
             "only C11 writes a join into a buffer"

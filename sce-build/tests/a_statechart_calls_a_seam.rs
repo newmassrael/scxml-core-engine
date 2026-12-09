@@ -1536,6 +1536,62 @@ fn the_c11_machine_lends_a_byte_string_and_a_text_to_the_seam() {
     }
 }
 
+/// docs/adr/0175, D11: a C11 machine writes a join of strings an argument of a
+/// call of a seam computes into the buffer its scratch holds for joins, from
+/// the buffer's start, whether the call is an invocation's or an action's,
+/// and the buffer is as long as the join. Red if a site or an action writes
+/// the join on the stack, or if the machine's buffer leaves out the joins of
+/// either.
+#[test]
+fn the_c11_machine_writes_a_join_a_seam_is_handed_into_its_buffer_for_joins() {
+    let site = generated_c11_beside(
+        BESIDE_STAMP,
+        &stamp_caller(
+            "tag",
+            r#"
+      <param name="name" expr="'ab' + 'c'"/>
+      <param name="frame" expr="raw"/>"#,
+            "title",
+            &note("who", "raw"),
+        ),
+    )
+    .expect("the C11 machine is written");
+    let action = generated_c11_beside(
+        BESIDE_STAMP,
+        &stamp_caller("tag", NAME_AND_FRAME, "title", &note("'abcd' + 'e'", "raw")),
+    )
+    .expect("the C11 machine is written");
+    for (code, needles) in [
+        (
+            &site,
+            [
+                "SCE_FORGE_CONCAT(&sm->scratch.joined[0], 4, sce_forge_wire_string(\"ab\"), \
+                 sce_forge_wire_string(\"c\"))",
+                "    char joined[4];\n",
+            ],
+        ),
+        (
+            &action,
+            [
+                "SCE_FORGE_CONCAT(&sm->scratch.joined[0], 6, sce_forge_wire_string(\"abcd\"), \
+                 sce_forge_wire_string(\"e\"))",
+                "    char joined[6];\n",
+            ],
+        ),
+    ] {
+        for needle in needles {
+            assert!(
+                code.contains(needle),
+                "the machine writes `{needle}`:\n{code}"
+            );
+        }
+        assert!(
+            !code.contains("SCE_FORGE_CONCAT((char["),
+            "no join is written on the stack:\n{code}"
+        );
+    }
+}
+
 /// The amendment for a C++ machine that calls a seam: the C++ machine holds a
 /// text as a `std::string` and a byte string as a `std::vector<uint8_t>` for
 /// the call, and hands the entry the characters of the one and the bytes and

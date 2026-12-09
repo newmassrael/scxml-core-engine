@@ -395,6 +395,12 @@ pub struct StaticLowering {
     /// stack (docs/adr/0082), for a target that holds it there and a machine that
     /// makes such a call.
     pub scratch: Option<Scratch>,
+    /// The bytes of the buffer the machine's statements write their joins of
+    /// strings into, the most any one statement takes (docs/adr/0175, D11,
+    /// [`crate::forge::types::JoinBuffers::held`]); 0 for a machine that
+    /// writes no join into one. A machine holds one buffer for these and for
+    /// the joins its host's calls write ([`c11_joined_member`]).
+    pub joined: usize,
     /// The line of each unit whose types the machine's own header names, which
     /// that header includes: the unit of each algorithm whose types the storage
     /// of [`Self::scratch`] is of (docs/adr/0082), of each record and each
@@ -13819,6 +13825,9 @@ pub fn lower(
                 && !transition.is_cpp_condition
                 && !transition.is_kt_condition
             {
+                // A guard is a statement of its own: it reads its joins before
+                // any other runs (docs/adr/0175, D11).
+                ctx.open_statement();
                 let cond = rewrites
                     .receiving(&transition.cond, &ctx, &renames, InferredType::Bool)
                     .map_err(|r| refused("the condition", &transition.cond, r))?;
@@ -14516,6 +14525,7 @@ pub fn lower(
         saved_defs,
         adapter_defs,
         scratch,
+        joined: scope.joins.held(),
         header_imports: header_imports.into_iter().collect(),
         file_annotations,
         imports,
@@ -28038,6 +28048,25 @@ const C11_RENDERED: &str = "rendered";
 /// into before the variable takes it ([`ScratchSite::Lifted`]).
 const C11_LIFTED: &str = "lifted";
 
+/// The member of a C11 machine's `scratch` its statements write their joins of
+/// strings into (docs/adr/0175, D11), each join into the part of it the
+/// lowering handed it ([`crate::forge::types::JoinBuffers`]).
+const C11_JOINED: &str = "joined";
+
+/// The part of the buffer for joins at `offset` ([`C11_JOINED`]), which the
+/// machine's code reaches through `sm`: where a join of strings is written.
+pub(crate) fn c11_joined_at(offset: usize) -> String {
+    format!("&sm->scratch.{C11_JOINED}[{offset}]")
+}
+
+/// The member of a C11 machine's `scratch` that holds the buffer for joins,
+/// of `held` bytes, the most any one statement takes
+/// ([`crate::forge::types::JoinBuffers::held`]); `None` for a machine that
+/// writes no join, which holds none.
+pub(crate) fn c11_joined_member(held: usize) -> Option<String> {
+    (held > 0).then(|| format!("    char {C11_JOINED}[{held}];"))
+}
+
 /// The member of [`C11_LIFTED`] that holds a lifted value of the type `ty`.
 fn c11_lifted_member(ty: &str) -> String {
     format!("of_{}", ty.trim_end_matches("_t"))
@@ -31041,6 +31070,11 @@ fn lower_action(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<bool, GenerateError> {
+    // A statement reads every join it writes before the next statement runs,
+    // so its joins take the machine's buffer for them from its start
+    // (docs/adr/0175, D11). The blocks an `<if>` or a `<foreach>` nests run
+    // after its own expressions are read, and open their own statements.
+    ctx.open_statement();
     let target = rewrites.target;
     let lang = target.name();
     // What a statement writes lands in a place that owns it (a variable, a
