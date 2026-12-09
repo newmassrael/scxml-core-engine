@@ -885,7 +885,7 @@ fn the_rust_lane_lowers_a_tensor_graph_and_every_other_backend_refuses_it_by_nam
     };
     assert_eq!(
         codegen_matrix::TENSOR_GRAPH_BACKENDS,
-        [Language::Rust, Language::C11]
+        [Language::Rust, Language::C11, Language::Cpp]
     );
     for language in Language::ALL.iter().copied() {
         let generated = sce_build::compile_forge_file(
@@ -1074,6 +1074,59 @@ fn the_c_lane_prints_a_graph_as_one_header_of_arrays() {
     );
     // TOSA's arithmetic shift is a floor, which C leaves to the
     // implementation for a negative value.
+    assert!(
+        unit.contains("sce_scaled < 0 ? ~(~sce_scaled >> "),
+        "{unit}"
+    );
+}
+
+/// The C++ lane prints the same lowering as one header: a struct of the
+/// outputs' `std::array`s in the unit's namespace, a constant of each CONST,
+/// and a function that reports an input outside its domain as the forge
+/// runtime's precondition failure.
+#[test]
+fn the_cpp_lane_prints_a_graph_as_one_header_of_arrays() {
+    let unit = unit_in(&fixture_dir().join("clamp_graph.scxml"), Language::Cpp);
+    assert!(
+        unit.contains("namespace SCE::Generated::ClampGraph {"),
+        "{unit}"
+    );
+    assert!(unit.contains("struct ClampGraphOutputs {"), "{unit}");
+    assert!(
+        unit.contains("    std::array<std::int8_t, 4> y{};"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "inline ClampGraphOutputs clamp_graph(const std::array<std::int8_t, 4> &x) {"
+        ),
+        "{unit}"
+    );
+    assert!(!unit.contains("sce/forge/algorithm.h"), "{unit}");
+
+    let unit = unit_in(&resource_dir().join(format!("{MLP}.scxml")), Language::Cpp);
+    assert!(unit.contains("#include <sce/forge/algorithm.h>"), "{unit}");
+    assert!(
+        unit.contains(
+            "inline SCE::Forge::AlgorithmResult<TensorGraphMlpOutputs> tensor_graph_mlp(\
+             const std::array<std::int8_t, 4> &x, const std::array<std::int32_t, 3> &offset) {"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "inline constexpr std::array<std::int32_t, 3> TENSOR_GRAPH_MLP_SCE_MOST_OFFSET{ 1000, \
+             2000, 500 };"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "return SCE::Forge::AlgorithmResult<TensorGraphMlpOutputs>::failure(\
+             SCE::Forge::AlgorithmError::Precondition);"
+        ),
+        "{unit}"
+    );
     assert!(
         unit.contains("sce_scaled < 0 ? ~(~sce_scaled >> "),
         "{unit}"
