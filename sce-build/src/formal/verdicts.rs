@@ -671,13 +671,25 @@ fn judge_written(
     }
 
     let mut verdicts = Vec::with_capacity(written.guarantees.len());
-    for guarantee in &written.guarantees {
+    for (at, guarantee) in written.guarantees.iter().enumerate() {
+        let _step = super::progress::step(format!(
+            "guarantee {} of {}, {}",
+            at + 1,
+            written.guarantees.len(),
+            guarantee.req
+        ));
         verdicts.push(runner.property(guarantee, &holding, report_to)?);
     }
     // docs/adr/0115, D16: each invariant of the machine's own state, judged
     // as a guarantee in the same form is, and recorded apart.
     let mut invariants = Vec::with_capacity(written.invariants.len());
-    for invariant in &written.invariants {
+    for (at, invariant) in written.invariants.iter().enumerate() {
+        let _step = super::progress::step(format!(
+            "invariant {} of {}, {}",
+            at + 1,
+            written.invariants.len(),
+            invariant.req
+        ));
         invariants.push(runner.property(invariant, &holding, report_to)?);
     }
 
@@ -823,8 +835,11 @@ fn judge_coverage(
         })
         .collect();
     let mut alterations = Vec::new();
-    for alteration in coverage::alterations(&documents.machine.model) {
+    let made = coverage::alterations(&documents.machine.model);
+    let count = made.len();
+    for (at, alteration) in made.into_iter().enumerate() {
         let described = alteration.describe();
+        let _step = super::progress::step(format!("alteration {} of {count}, {described}", at + 1));
         let altered_documents = Documents {
             machine: super::properties::Read {
                 path: documents.machine.path.clone(),

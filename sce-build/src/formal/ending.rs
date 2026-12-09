@@ -430,7 +430,7 @@ fn alive(process: u32) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::formal::{tlc, WorkDir};
+    use crate::formal::{progress, tlc, WorkDir};
 
     /// The variable that makes [`as_a_child_judge_runs_the_tool_it_is_given`]
     /// a judge: the path of the tool it runs as TLC.
@@ -443,15 +443,21 @@ mod tests {
     const PROGRESS: &str = "Progress(2) at 2026-12-09 10:00:01: 120 states generated (120 s/min), \
                             80 distinct states found, 40 states left on queue.";
 
+    /// The step the child judge runs its tool in.
+    const STEP: &str = "the run under test";
+
     /// A judge in a process of its own, which a test of the process starts
-    /// with `CHILD_TOOL` set; run without it, it does nothing. It runs the
-    /// tool as TLC and prints what the run answered.
+    /// with `CHILD_TOOL` set; run without it, it does nothing. It shows its
+    /// progress as the command line does, runs the tool as TLC in a step,
+    /// and prints what the run answered.
     #[test]
     fn as_a_child_judge_runs_the_tool_it_is_given() {
         let Some(tool) = std::env::var_os(CHILD_TOOL) else {
             return;
         };
+        progress::show_with(|line| eprintln!("{line}"));
         let sources = WorkDir::new("test-ending-sources").expect("a working directory");
+        let _step = progress::step(STEP.to_string());
         let answer = tlc::run(&tlc::Run {
             tools: tlc::Tools {
                 java: Path::new(&tool),
@@ -547,7 +553,9 @@ mod tests {
 
     /// Turns red if a judge a signal ends leaves the directory of its run of
     /// TLC behind (the defect: it was removed only when the run ended), ends
-    /// with no signal or another, or leaves the tool running.
+    /// with no signal or another, leaves the tool running, or shows nothing
+    /// of the run until it ends: the tool says how far its search has gone
+    /// and never ends, and the line is shown all the same.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_judge_a_signal_ends_leaves_no_directory_and_no_tool_behind() {
@@ -613,6 +621,46 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(50));
         }
+        assert!(
+            stderr.contains(&format!("formal: TLC run 1: {PROGRESS}")),
+            "how far the search has gone is not shown as it goes: {stderr}"
+        );
+    }
+
+    /// Turns red if a run of TLC shows no line as it starts (its number, its
+    /// step, its module and configuration) or none of how far its search has
+    /// gone, shows them on stdout, where the answer goes, or keeps from its
+    /// answer what TLC printed, which the answer is read of.
+    #[test]
+    fn a_run_shows_its_start_and_its_progress_on_stderr_alone() {
+        let tools = tool_dir();
+        let tool = fake_tlc(tools.path(), "exit 0");
+        let child = child_judge(&tool);
+        let process = child.id();
+        let ran = child.wait_with_output().expect("the judge ends");
+        let stdout = String::from_utf8_lossy(&ran.stdout);
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{stdout}{stderr}");
+        assert!(
+            stdout.contains("answered 0 with Some(80) distinct states"),
+            "{stdout}{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!(
+                "formal: TLC run 1 ({STEP}): module M, configuration M.cfg"
+            )),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("formal: TLC run 1: {PROGRESS}")),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("formal: TLC run 1: Starting..."),
+            "{stderr}"
+        );
+        assert!(!stdout.contains("formal: TLC run"), "{stdout}");
+        assert_eq!(run_dir_of(process), None, "the run's directory is left");
     }
 
     /// Turns red if a directory a judge left whose process is gone is kept,
