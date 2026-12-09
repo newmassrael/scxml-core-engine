@@ -3557,6 +3557,136 @@ mod tests {
         );
     }
 
+    /// docs/adr/0152, D7: the answers of the client's two lanes, each to a request that named the
+    /// cursor held when it left, arrive in either order and may carry the same change twice. A
+    /// unit is taken only from the version held, so the value is told once for each version it
+    /// moves to, never one put together from two answers, and the next request names the cursor
+    /// the client holds, from which what it missed is owed. No answer reaches the client twice or
+    /// for another request over the wire: its signature covers the request (D3), so the two lanes
+    /// are where answers cross. Red if `takes_move` takes a unit whose `from` is not the version
+    /// held, or `begin` names a cursor other than the one held.
+    #[test]
+    fn answers_of_the_two_lanes_in_either_order_tell_each_version_once() {
+        use crate::values::wire::{Change, Move, Reset, Row};
+
+        let text = |id: u32| alloc::format!(r#"{{"id":{id}}}"#);
+        let row = |id: u32| Row {
+            key: ONE_ROW.to_vec(),
+            bytes: record_cbor::encode(&text(id), BOARD_RECORD).expect("a record"),
+        };
+        let unit = |from: u64, version: u64, rows: Vec<Row>| {
+            Value::Change(Change {
+                version,
+                moves: alloc::vec![Move {
+                    number: 1,
+                    from,
+                    rows,
+                    removed: Vec::new(),
+                }],
+            })
+        };
+        let told_of = |effects: &[Effect]| -> Vec<String> {
+            effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    Effect::Tell(LinkEvent::Notified(_, value, data)) => {
+                        assert_eq!(value, "board");
+                        Some(data.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let whole = |version: u64| {
+            named(Cursor::Whole {
+                generation: [3; 16],
+                version,
+            })
+        };
+        // The send lane carries an envelope the machine sent, and the subscriptions after it.
+        let send = |core: &mut ClientCore| -> HttpsRequest {
+            let effects = core.step(transmitted(alloc::vec![0x01]));
+            if effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Ask(_, Task::Carry(_))))
+            {
+                carried(&effects)
+            } else {
+                carried(&core.step(Input::Woken(Lane::Send)))
+            }
+        };
+
+        let mut core = ready(subscribing());
+        core.step(Input::Subscribe {
+            value: "board".to_string(),
+            session_key: None,
+            ends: false,
+        });
+        carried(&core.step(Input::Woken(Lane::Send)));
+        let reset = Value::Reset(Reset {
+            number: 1,
+            generation: [3; 16],
+            version: 4,
+            first: 4,
+            after: None,
+            through: Some(ONE_ROW.to_vec()),
+            rows: alloc::vec![row(4)],
+            last: true,
+        });
+        let effects = core.step(answered(
+            Lane::Send,
+            ok(None, &value_body(&[reset, unit(4, 4, Vec::new())])),
+        ));
+        assert_eq!(told_of(&effects), [text(4)]);
+        // The poll sent before the subscribe is answered, and the next names the version held.
+        let poll = carried(&core.step(answered(Lane::Poll, ok(None, &[]))));
+        assert_eq!(values_in(&poll.body), [whole(4)]);
+        let sent = send(&mut core);
+        assert_eq!(values_in(&sent.body), [whole(4)]);
+
+        // The later answer arrives first: the change to 6 is told; the earlier one, to 5, after
+        // it, moves from a version the client no longer holds and is dropped.
+        let effects = core.step(answered(
+            Lane::Send,
+            ok(None, &value_body(&[unit(4, 6, alloc::vec![row(6)])])),
+        ));
+        assert_eq!(told_of(&effects), [text(6)]);
+        let effects = core.step(answered(
+            Lane::Poll,
+            ok(None, &value_body(&[unit(4, 5, alloc::vec![row(5)])])),
+        ));
+        assert_eq!(told_of(&effects), Vec::<String>::new());
+        assert_eq!(values_in(&carried(&effects).body), [whole(6)]);
+
+        // The earlier answer arrives first: the change to 7 is told; the later one, from 6 to 8,
+        // is dropped, and the next request names 7, whose answer brings 8, told once.
+        let sent = send(&mut core);
+        assert_eq!(values_in(&sent.body), [whole(6)]);
+        let effects = core.step(answered(
+            Lane::Poll,
+            ok(None, &value_body(&[unit(6, 7, alloc::vec![row(7)])])),
+        ));
+        assert_eq!(told_of(&effects), [text(7)]);
+        let poll = carried(&effects);
+        assert_eq!(values_in(&poll.body), [whole(7)]);
+        let effects = core.step(answered(
+            Lane::Send,
+            ok(None, &value_body(&[unit(6, 8, alloc::vec![row(8)])])),
+        ));
+        assert_eq!(told_of(&effects), Vec::<String>::new());
+        let effects = core.step(answered(
+            Lane::Poll,
+            ok(None, &value_body(&[unit(7, 8, alloc::vec![row(8)])])),
+        ));
+        assert_eq!(told_of(&effects), [text(8)]);
+        // The same change again, as a repeat of the answer before, tells nothing.
+        let effects = core.step(answered(
+            Lane::Poll,
+            ok(None, &value_body(&[unit(7, 8, alloc::vec![row(8)])])),
+        ));
+        assert_eq!(told_of(&effects), Vec::<String>::new());
+    }
+
     /// docs/adr/0152, D7: a client given what it held when its host last kept it names those
     /// subscriptions and their cursors from its first poll, so that it is owed the change since
     /// them and not a reset, and a repeat of what it took before is told to nothing. Red if
