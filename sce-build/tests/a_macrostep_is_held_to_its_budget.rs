@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use sce_build::forge::cost_term::DEFAULT_MACROSTEP_BUDGET;
 use sce_build::forge::diagnostic::{DiagnosticCode, Stage, ToDiagnostics};
 use sce_build::generator::Language;
+use sce_build::internal_queue_bound::MacrostepLength;
 use sce_build::macrostep_cost::MacrostepCost;
 
 /// What pairs_budgeted costs a call over 4096 bytes.
@@ -177,6 +178,39 @@ fn a_root_budget_that_states_no_positive_number_is_refused() {
         let why = refusal.error.to_string();
         assert!(why.contains("budget"), "{written}: {why}");
     }
+}
+
+/// A machine under the null data model, which the static lowering leaves as it
+/// is: its macrostep's length is the one its queue's bound reads off the
+/// document as written, an event it raises taken in the same macrostep, and
+/// never the refusal of a lowering.
+#[test]
+fn a_machine_the_lowering_leaves_as_it_is_is_read_as_written() {
+    let text = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a"
+       datamodel="null" name="relay">
+  <state id="a">
+    <transition event="start" target="b">
+      <raise event="next"/>
+    </transition>
+  </state>
+  <state id="b">
+    <transition event="next" target="a"/>
+  </state>
+</scxml>
+"#;
+    let model = sce_build::parser::SCXMLParser::new()
+        .parse_string(text, "relay")
+        .unwrap_or_else(|e| panic!("relay is read: {e:?}"));
+    let cost = MacrostepCost::of(&model, Path::new("."));
+    let length = cost
+        .length
+        .unwrap_or_else(|why| panic!("a macrostep of relay has a length: {why}"));
+    assert_eq!(Ok(length), MacrostepLength::of(&model));
+    assert!(
+        length.internal_events >= 1,
+        "the event relay raises is taken in the macrostep: {length:?}"
+    );
 }
 
 /// The machine of `macrostep_xor`, with its import, beside a deployment whose
