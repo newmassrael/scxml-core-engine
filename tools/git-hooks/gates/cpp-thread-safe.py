@@ -27,9 +27,10 @@
                "list passes over documents alone), and what this gate reads "
                "is narrower than that catch-all: the root configure "
                "(`main-tree`), the test tree's CMake that registers the "
-               "`thread_safe` family, and the one test source it compiles.",
+               "`thread_safe` family, and the two test sources it compiles.",
     "extra": ["tests/CMakeLists.txt", "tests/cmake/**",
-              "tests/concurrency/EventQueueManagerThreadSafetyTest.cpp"],
+              "tests/concurrency/EventQueueManagerThreadSafetyTest.cpp",
+              "tests/concurrency/EventQueueManagerProcessAllTest.cpp"],
     "deps": ["codegen-build"],
     "ci_only": "it configures and builds a tree of its own from cold, "
                "since SCE_THREAD_SAFE is PUBLIC on sce_base and "

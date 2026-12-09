@@ -13,7 +13,9 @@
 # that race the queue from many threads were compiled by no build and run by
 # none: their file held them behind an `#ifdef` and compiled, in their place, a
 # case that skipped, which every run of the C++ suite counted. This gate
-# configures the option and runs them.
+# configures the option and runs them, with the cases of `processAll` whose
+# handler uses the queue it drains, which with the lock waited on themselves
+# while the drain kept it through the handler.
 #
 # WHY A TREE OF ITS OWN: the definition is PUBLIC on sce_base, so the option is
 # a property of the whole tree, as SCE_SCRIPT_ENGINE is for
@@ -122,11 +124,12 @@ if ! list_cases; then
 fi
 
 # The cases the program holds, each a line its list indents under its suite.
-# Four are what the file was written with; a list shorter than that is a file
-# that lost cases, and the run below would hold the program only to itself.
+# Ten are what its two files were written with (five each); a list shorter than
+# that is a file that lost cases, and the run below would hold the program only
+# to itself.
 listed="$(grep -c '^  [A-Za-z_]' "$SCRATCH/list.txt" || true)"
-(( ${listed:-0} >= 4 )) \
-    || sce_gate_fail "$PROGRAM lists ${listed:-0} case(s); tests/concurrency/EventQueueManagerThreadSafetyTest.cpp holds four"
+(( ${listed:-0} >= 10 )) \
+    || sce_gate_fail "$PROGRAM lists ${listed:-0} case(s); tests/concurrency/EventQueueManagerThreadSafetyTest.cpp and EventQueueManagerProcessAllTest.cpp hold ten"
 
 sce_gate_step "running $CASE: $listed case(s) under ThreadSanitizer"
 LOG="$SCRATCH/ctest.log"
