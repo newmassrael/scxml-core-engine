@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  Whether two bytes of known are equal, by comparing every byte with every
+  byte: a walk of known inside a walk of known. Its cost is a term of degree
+  two in the length of known, 7*|known|^2 + 3*|known| + 6 ticks, which at the
+  4096 bytes the parameter states is 117452806, past the default budget of a
+  call, 2^24 (docs/adr/0169, D2 item 5).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="pairs" version="1.0">
+  <sce:signature>
+    <sce:param name="known" type="bytes[4096]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="repeated" type="bool" init="false"/>
+    <sce:foreach item="a" in="known">
+      <sce:foreach item="b" in="known">
+        <sce:if cond="a === b">
+          <sce:assign target="repeated" expr="true"/>
+        </sce:if>
+      </sce:foreach>
+    </sce:foreach>
+    <sce:return expr="repeated"/>
+  </sce:body>
+</scxml>

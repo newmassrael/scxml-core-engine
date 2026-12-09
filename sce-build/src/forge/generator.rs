@@ -544,6 +544,16 @@ pub struct ImportContext {
     #[serde(skip)]
     pub takes_map_seed: bool,
 
+    /// For an imported algorithm: what a call of it costs, its term over its
+    /// parameters' lengths (docs/adr/0169, D2 item 5); for an imported event
+    /// schema: the length of each field of a record of it, which the cost of
+    /// an operation on the field is a term of. Read from the imported
+    /// document and the documents it imports in turn, alike for every backend
+    /// ([`crate::forge::cost_term::document_cost`]). `None` for every other
+    /// import.
+    #[serde(skip)]
+    pub cost: Option<crate::forge::cost_term::ImportCost>,
+
     /// For an import the renderer holds to judge the body against but no
     /// backend's code spells, so that no include, `use` or import line names
     /// it ([`build_template_imports`]); `false` for every other import. Two
@@ -2227,6 +2237,7 @@ fn resolve_single_import(
         record_slots: None,
         may_fail: false,
         takes_map_seed: false,
+        cost: None,
         unspelled: false,
         swift_unlowered: None,
         member_field_types: Vec::new(),
@@ -61235,6 +61246,7 @@ mod tests {
             record_slots: None,
             may_fail: false,
             takes_map_seed: false,
+            cost: None,
             unspelled: false,
             swift_unlowered: None,
             member_field_types: Vec::new(),
@@ -62203,6 +62215,7 @@ mod tests {
                 record_slots: None,
                 may_fail: false,
                 takes_map_seed: false,
+                cost: None,
                 unspelled: false,
                 swift_unlowered: None,
                 member_field_types: Vec::new(),
@@ -62300,6 +62313,7 @@ mod tests {
                 record_slots: None,
                 may_fail: false,
                 takes_map_seed: false,
+                cost: None,
                 unspelled: false,
                 swift_unlowered: None,
                 member_field_types: Vec::new(),

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The exclusive or of a frame of at most 16 bytes, by a call of xor_all,
+  whose parameter states 64: the call costs the callee's term read at the
+  frame, 5*|frame| + 6, and not at the 64 its parameter states
+  (docs/adr/0169, D2 item 5).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="xor_framed" version="1.0">
+  <sce:import kind="algorithm" src="xor_all.scxml" as="xor_all"/>
+  <sce:signature>
+    <sce:param name="frame" type="bytes[16]"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="xor_all(frame)"/>
+  </sce:body>
+</scxml>

@@ -7116,7 +7116,11 @@ pub(crate) fn judge_algorithm_body(
     forge::optional_record_call::check_algorithm(m, imports)?;
     // What the algorithm promises when it returns, typed in the scope of its
     // parameters and its return (docs/adr/0170, D1).
-    forge::contract::check_algorithm(m, imports)
+    forge::contract::check_algorithm(m, imports)?;
+    // What a call of the algorithm costs at the build's limits, within the
+    // budget it declares or the default of a call (docs/adr/0169, D2 item 5),
+    // judged last, over the body every judge above admitted.
+    forge::cost_term::check(m, imports)
 }
 
 /// Multi-doc compile entry point — SCE Protocol-Synthesis RFC §synth-5-D worker
@@ -9751,6 +9755,15 @@ fn validate_and_enrich_imports(
                 source.path.parent().unwrap_or(base_dir),
                 &src_label,
             )?;
+            // docs/adr/0169, D2 item 5: what a call of an imported algorithm
+            // costs, and the length of each field of an imported record, read
+            // from the document and the ones it imports, alike for every
+            // backend: what the cost of the body that imports it is a term of.
+            ctx.cost = forge::cost_term::document_cost(
+                &parsed.document,
+                &parsed.imports,
+                source.path.parent().unwrap_or(base_dir),
+            );
             let mut doc = parsed.document;
             // A codec this one imports is sized by the same deployment
             // (docs/adr/0077 §7), where the tree is one deployment's.
