@@ -687,8 +687,10 @@ tree; step 9 onwards waits where it says.
    - a view with an audience, and a value of a filtered table: `<sce:noninterference>` read in a properties
      document and its self-composed model (ADR 0151 order step 4); with it `obligation/property-undeclared` and the
      test of a view with an audience (item 5 of that amendment).
-   - a published value: `subscribable:` read in a deployment (ADR 0152 D1); `Subscriptions.tla` refining
-     `ValueService.tla` and its configurations are in the tree.
+   - a published value: `subscribable:` read in a deployment, with its audiences, bounds and refusals (ADR 0152
+     order step 4; a key read alone, with nothing built from it, would be a construct no lane serves).
+     `Subscriptions.tla` refining `ValueService.tla` is in the tree, with four configurations that hold
+     (`Subscriptions`, `_faults`, `_two_values`, `_live`), so the row then derives as a keyed pool's does.
    - a protocol: a form in which a deployment says that a machine serves another under a promise (ADR 0156 D6).
    - replicated state: a generator of the model of a document's replicated state; `SharedListConvergence.tla` is a
      pattern, not a connector's refinement.
