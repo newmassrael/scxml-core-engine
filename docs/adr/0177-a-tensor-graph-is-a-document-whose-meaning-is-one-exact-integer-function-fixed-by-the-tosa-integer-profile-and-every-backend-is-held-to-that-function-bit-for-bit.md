@@ -16,7 +16,7 @@
   ADR 0169's manifest ("Order of work", step 6, "Built since").
 - Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions, CAST, TABLE, REVERSE, TRANSPOSE,
   SLICE, PAD, TILE and CONCAT, with CONST_SHAPE, GATHER, SCATTER, AVG_POOL2D, MAX_POOL2D, CONV2D, CONV3D,
-  DEPTHWISE_CONV2D and TRANSPOSE_CONV2D ("Order of work", step 7).
+  DEPTHWISE_CONV2D, TRANSPOSE_CONV2D and RESIZE: every operator of PRO-INT but CUSTOM ("Order of work", step 7).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -564,6 +564,23 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        TRANSPOSE_CONV2D on the input spread from an origin that is a multiple of the stride, and kept where it is
        of the input.
      - The numerical harness holds every lane to `tensor_graph_conv` (`tests/forge/resources/tensor_graph_conv.scxml`).
+   - Built 2026-12-09: RESIZE, the last operator of PRO-INT this step admits; CUSTOM, whose operation the
+     implementation defines, is outside the kind (D4), and VARIABLE, VARIABLE_READ, VARIABLE_WRITE and DIM need an
+     experimental extension (D2).
+     - `scale`, `offset` and `border` are `shape_t` arguments, the outputs of a CONST_SHAPE; `mode` is a
+       `resize_mode_t` attribute, `NEAREST_NEIGHBOR` or `BILINEAR`, which the forge AST keeps as `resize_mode`
+       beside `rounding_mode`, additively (D5). A mode is the input's type and the output's: an input of `i16_t`
+       asks EXT-INT16.
+     - Each output coordinate is sampled at `oy * scale_y_d + offset_y` in units of `1 / scale_y_n` of the input's
+       rows, and the same of its columns; the coordinate before it and after it are held to the input. A BILINEAR
+       result is in units of `scale_y_n * scale_x_n`, every weight at least 0, so its bounds are the weighted sums
+       of the bounds of the four elements it reads and it asks no `REQUIRE`.
+     - The lowering's step is `Compute::Resize`: each sample moved by a whole unit, and by half of one for
+       NEAREST_NEIGHBOR, so that its quotient is one past the input's coordinate and every lane divides an unsigned
+       value; the quotient is held at 0 only where the offset can place a sample before the first row, and at the
+       input's last only where the extents can place one past it.
+     - The numerical harness holds every lane to `tensor_graph_resize`
+       (`tests/forge/resources/tensor_graph_resize.scxml`).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
 

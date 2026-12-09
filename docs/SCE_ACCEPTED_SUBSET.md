@@ -607,14 +607,15 @@ the integer types and `bool_t`, TABLE, REVERSE and TRANSPOSE (its `perms` writte
 `input1="[x, y]"`), CONST_SHAPE, GATHER and SCATTER (their optional `row_count` 1 where it is
 left out), AVG_POOL2D and MAX_POOL2D (their `kernel`, `stride` and `pad` written as lists,
 `kernel="[3, 3]"`), CONV2D, CONV3D, DEPTHWISE_CONV2D and TRANSPOSE_CONV2D (their `pad`, `out_pad`,
-`stride` and `dilation` written as lists)
+`stride` and `dilation` written as lists), and RESIZE (its `scale`, `offset` and `border` the
+outputs of a CONST_SHAPE, its `mode` `NEAREST_NEIGHBOR` or `BILINEAR`)
 (`tensor-graph/operator-not-admitted`, with the admitted set as the fix's candidates). The extensions a graph needs, EXT-INT16, EXT-INT4 and
 EXT-DOUBLEROUND, are read from the types and the rounding modes its operators use; a type, an
 operator or a mode of an experimental extension is `tensor-graph/extension-not-admitted`. A
 value is defined once (`tensor-graph/value-redefined`), an input names a value defined above
 it (`tensor-graph/graph-not-acyclic`), a zero point, a multiplier, a shift and a table
 name the output of a CONST, and a `shape_t` argument (`start`, `size`, `padding`,
-`multiples`) the output of a CONST_SHAPE (`tensor-graph/argument-not-constant`); a graph's
+`multiples`, `scale`, `offset`, `border`) the output of a CONST_SHAPE (`tensor-graph/argument-not-constant`); a graph's
 input or output is never of `shape_t`. A CONST writes its values as its
 text, in row-major order, or names the file of their bytes with `src` and `sha256`, read
 through the document's directory and held to that digest
