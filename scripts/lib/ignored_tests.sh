@@ -9,9 +9,10 @@
 # reads as a pass, so the one gate that has what it needs runs it here by its
 # name. The registry names it beside that gate (`ignored_tests` in the
 # gate's entry under tools/git-hooks/gates), and its self-test
-# (`ignored-tests-are-run` in tools/git-hooks/gate_registry.py) refuses a
-# test marked `#[ignore]` that no gate names, a name that is no ignored
-# test, and a gate whose script does not run what it names.
+# (tools/git-hooks/gate_registry.py) refuses a test marked `#[ignore]` that
+# no gate names or that gives no reason (`every-ignored-test-is-named`), a
+# name that is no ignored test, and a gate whose script does not run what it
+# names (`ignored-tests-are-run`).
 #
 # Sourced by a gate script after scripts/gates/lib.sh, whose functions it
 # calls:
