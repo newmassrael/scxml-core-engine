@@ -39,6 +39,7 @@ use super::document_flat::ACTIVE;
 use super::document_model::{
     call_of_tag, case_of_tag, event_of_tag, state_of_field, Chosen, Held, LiftReadings,
     ModelTables, LIFT_DATA_PREFIX, LIFT_READ_FIELD, LIFT_REFUSAL_FIELD, LIFT_TAKEN_FIELD, SEND_TAG,
+    SESSION_DATA,
 };
 use super::tla_value::UNIT;
 use crate::run_trace::{
@@ -232,7 +233,9 @@ fn action_of(header: &str) -> Option<String> {
 /// `behaviour` as a scenario: its steps with what each says of the data, the
 /// inputs its environment gave and the cycle it ends in. A behaviour in which
 /// a lift took what the model chose for it to read is none (docs/adr/0163,
-/// D15): its violation is not reported until a text is shown to read so.
+/// D15): its violation is not reported until a text is shown to read so. So
+/// is one in which the session runs under an id a target of its document
+/// names (docs/adr/0214, S12): no scenario gives a session's id.
 /// `rows` is each row of the machine's transitions, from 1, as
 /// [`super::properties::PropertiesModule::rows`] names it, and `tables` the
 /// machine's model, whose kinds the data are written by.
@@ -250,6 +253,15 @@ pub fn scenario(
             place: at + 1,
         }
         .lifts_untaken(tables)?;
+    }
+    // docs/adr/0214, S12: the session's id is chosen as it starts, and held
+    // from the first state on.
+    if let (Some(unnamed), Some(first)) = (&tables.unnamed_session, behaviour.states.first()) {
+        Reading {
+            state: first,
+            place: 1,
+        }
+        .session_unnamed(unnamed)?;
     }
     let mut steps: Vec<Step> = Vec::new();
     let mut said: Vec<Said> = Vec::new();
@@ -447,6 +459,30 @@ impl Reading<'_> {
             }
         }
         Ok(())
+    }
+
+    /// That the session runs, in this state, under `unnamed`, the id no
+    /// target of the document names (docs/adr/0214, S12): no scenario gives
+    /// a session's id, so a lane's session runs under one its runtime draws,
+    /// which no target names. A behaviour in which the model chose an id a
+    /// target names is refused by that id; so is a datamodel that holds none.
+    fn session_unnamed(&self, unnamed: &str) -> Result<(), String> {
+        let datamodel = self.value("datamodel")?;
+        let id = field_of(&datamodel, SESSION_DATA)
+            .and_then(|held| saved(&Held::Text { bound: u32::MAX }, held));
+        match id {
+            Some(Json::String(id)) if id == unnamed => Ok(()),
+            Some(Json::String(id)) => Err(format!(
+                "state {}: the session runs under the id `{id}`, which a target of the document \
+                 names, and no scenario gives a session's id: a lane's session runs under one no \
+                 target names (docs/adr/0214, S12)",
+                self.place
+            )),
+            _ => Err(self.refuse(
+                &format!("`datamodel.{SESSION_DATA}` holds no session's id"),
+                &datamodel,
+            )),
+        }
     }
 
     /// The values the datamodel holds of each `<data>` the environment gives
@@ -2006,6 +2042,75 @@ mod tests {
         assert!(
             unheld.starts_with(&format!(
                 "state 1: `datamodel.{field}` holds no choice of what a lift reads"
+            )),
+            "{unheld}"
+        );
+    }
+
+    /// docs/adr/0214, S12: the session's id is the model's choice, held under
+    /// a field of its own from the first state. A run under the id no target
+    /// names is a scenario, which says the id neither as an input nor as data
+    /// a step writes; a run under an id a target names is none, by that id,
+    /// since no scenario gives a session's id; and a datamodel that holds no
+    /// id is refused. Turns red if a run under a named id is written as a
+    /// scenario a lane would replay, if a run under the unnamed one is
+    /// refused, or if the id is said as data.
+    #[test]
+    fn a_run_under_an_id_a_target_names_is_no_scenario() {
+        let logged = "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>, \
+                      called |-> <<[Call_log |-> [line |-> <<104, 105>>]]>>]";
+        let unnamed = "00000000-0000-4000-8000-000000000000";
+        let points = |id: &str| {
+            let each: Vec<String> = id.chars().map(|c| u32::from(c).to_string()).collect();
+            format!("<<{}>>", each.join(", "))
+        };
+        let under = |id: &str| {
+            typed_report(logged).replace(
+                "name |-> <<104, 105>>]",
+                &format!("name |-> <<104, 105>>, {SESSION_DATA} |-> {}]", points(id)),
+            )
+        };
+        let mut tables = typed_tables();
+        if let Some(typed) = tables.typed.as_mut() {
+            typed.push((SESSION_DATA.to_string(), Held::Text { bound: 36 }));
+        }
+        tables.chosen = vec![(SESSION_DATA.to_string(), Chosen::Session)];
+        tables.unnamed_session = Some(unnamed.to_string());
+        let run = scenario(
+            &read(&under(unnamed)).expect("a behaviour"),
+            &rows(),
+            &tables,
+        )
+        .expect("a run under the unnamed id is a scenario");
+        let object = |value: serde_json::Value| value.as_object().cloned().expect("an object");
+        assert!(run.given.deployed.is_empty() && run.given.sampled.is_empty());
+        assert_eq!(
+            run.said[0].datamodel,
+            Some(object(
+                serde_json::json!({"count": 0, "total": "0", "name": "hi"})
+            ))
+        );
+        let why = scenario(
+            &read(&under("desk")).expect("a behaviour"),
+            &rows(),
+            &tables,
+        )
+        .expect_err("a run under a named id is no scenario");
+        assert_eq!(
+            why,
+            "state 1: the session runs under the id `desk`, which a target of the document \
+             names, and no scenario gives a session's id: a lane's session runs under one no \
+             target names (docs/adr/0214, S12)"
+        );
+        let unheld = scenario(
+            &read(&typed_report(logged)).expect("a behaviour"),
+            &rows(),
+            &tables,
+        )
+        .expect_err("a datamodel that holds no id is refused");
+        assert!(
+            unheld.starts_with(&format!(
+                "state 1: `datamodel.{SESSION_DATA}` holds no session's id"
             )),
             "{unheld}"
         );
