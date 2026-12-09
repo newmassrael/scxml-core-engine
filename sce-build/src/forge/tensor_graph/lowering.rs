@@ -33,6 +33,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sce_tensor_graph_reference::admission::Role;
 use sce_tensor_graph_reference::bounds::Interval;
 use sce_tensor_graph_reference::{tensor_size, DType, Operator, RoundingMode, Tensor};
 use serde::Serialize;
@@ -583,10 +584,12 @@ pub(crate) enum Compute {
     Fill { value: i64 },
     /// A copy of the array of `from`.
     Copy { from: Source },
-    /// The sum of two elements (ADD).
-    Add {
-        first: Read,
-        second: Read,
+    /// An elementwise operator (ADD, SUB, MUL, SELECT, ...): each element
+    /// what `operation` computes of the elements of `arguments`, each read
+    /// at the offset its broadcast gives.
+    Elementwise {
+        operation: Operation,
+        arguments: Vec<Read>,
         reads_offset: bool,
     },
     /// An element clipped to `least` and `most` (CLAMP).
@@ -619,6 +622,99 @@ pub(crate) enum Compute {
         rescale: Box<Rescale>,
         reads_offset: bool,
     },
+}
+
+/// What an elementwise step computes of its arguments' elements, as its
+/// operation function in TOSA 1.1.0 computes it where no `REQUIRE` fails,
+/// which the check proved: an integer argument is read widened to 64 bits,
+/// in which no operation below leaves 64 bits, and a `bool_t` one as it is
+/// held. Where a result is written to a narrower type it fits it, but for
+/// the operations that keep its low bits (`wraps`, and the logical shifts),
+/// which a lane writes as the two's complement of the type it is held in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "name", rename_all = "kebab-case")]
+pub(crate) enum Operation {
+    /// `first + second`.
+    Add,
+    /// `first - second`.
+    Sub,
+    /// The greater of the two.
+    Maximum,
+    /// The lesser of the two.
+    Minimum,
+    /// The bits of both, of either, of exactly one.
+    BitwiseAnd,
+    BitwiseOr,
+    BitwiseXor,
+    /// Both, either, exactly one, of two `bool`s.
+    LogicalAnd,
+    LogicalOr,
+    LogicalXor,
+    /// `first / second` rounded toward zero; `second` is never 0.
+    Intdiv,
+    /// `first * second`: its low bits as the type where `wraps` (an
+    /// `i32_t` product, shift 0), and with `scale` the product shifted
+    /// right with rounding (an `i32_t` product, shift above 0).
+    Mul {
+        scale: Option<Scale>,
+        wraps: bool,
+    },
+    /// `first >> second`, the shift of a signed value, which rounds toward
+    /// negative infinity; with `round`, plus bit `second - 1` of `first`
+    /// where `second` is above 0.
+    ArithmeticRightShift {
+        round: bool,
+    },
+    /// `first << second`, its low bits as the type.
+    LogicalLeftShift,
+    /// The bits of `first` read unsigned, shifted right by `second`, their
+    /// low bits as the type.
+    LogicalRightShift,
+    /// Whether `first == second`, `first > second`, `first >= second`.
+    Equal,
+    Greater,
+    GreaterEqual,
+    /// The magnitude of `first`, which is never the least value of its type.
+    Abs,
+    /// The bits of `first` inverted.
+    BitwiseNot,
+    /// The number of zero bits above the highest set bit of the 32 bits of
+    /// `first`, 32 for 0.
+    Clz,
+    /// Not `first`, a `bool`.
+    LogicalNot,
+    /// `-(first - input_zp) + output_zp`, clipped to `least` and `most`.
+    Negate {
+        input_zp: i64,
+        output_zp: i64,
+        least: i64,
+        most: i64,
+    },
+    /// `second` where the `bool` `first` holds, `third` otherwise.
+    Select,
+}
+
+/// MUL's shift of an `i32_t` product: `((product >> pre) + round) >>
+/// shift`, which is TOSA's `(product + (1 << (s - 1))) >> s`; a shift `s` of
+/// 63 is written with `pre` 1, `round` `1 << 61` and `shift` 62, so the sum
+/// stays within 64 bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct Scale {
+    pub pre: i64,
+    pub round: i64,
+    pub shift: i64,
+}
+
+impl Scale {
+    /// The scale of a shift `shift` from 1 to 63.
+    fn of(shift: i64) -> Scale {
+        let (pre, shift) = if shift == 63 { (1, 62) } else { (0, shift) };
+        Scale {
+            pre,
+            round: 1 << (shift - 1),
+            shift,
+        }
+    }
 }
 
 /// A parameter of the function, a graph input.
@@ -887,21 +983,6 @@ fn lower<'m>(
                 BTreeSet::from([read]),
             ))
         }
-        Operator::Add => {
-            let ((first, input1), (second, input2)) = (named("input1"), named("input2"));
-            let (offset1, offset2) = (
-                broadcast(shape, input1.shape, size),
-                broadcast(shape, input2.shape, size),
-            );
-            Ok((
-                Compute::Add {
-                    first: input1.read(&offset1),
-                    second: input2.read(&offset2),
-                    reads_offset: offset1.reads_offset || offset2.reads_offset,
-                },
-                BTreeSet::from([first, second]),
-            ))
-        }
         Operator::Clamp => {
             let (read, input) = named("input");
             let at = same(shape, size);
@@ -958,7 +1039,86 @@ fn lower<'m>(
                 BTreeSet::from([read]),
             ))
         }
+        elementwise => lower_elementwise(op, elementwise, values, constants, size),
     }
+}
+
+/// An elementwise operator: each element what its operation computes of the
+/// elements of its inputs, each input read at the offset its broadcast to the
+/// value's shape gives (`apply_broadcast`).
+fn lower_elementwise<'m>(
+    op: &'m TensorOp,
+    operator: Operator,
+    values: &Values<'m>,
+    constants: &Constants,
+    size: usize,
+) -> Result<Lowered<'m>, String> {
+    let shape = op.shape.as_slice();
+    let mut arguments = Vec::new();
+    let mut reads = BTreeSet::new();
+    let mut reads_offset = false;
+    for input in operator.arguments() {
+        if input.role != Role::Input {
+            continue;
+        }
+        let (read, value) = argument(op, values, input.name);
+        let at = broadcast(shape, value.shape, size);
+        reads_offset |= at.reads_offset;
+        arguments.push(value.read(&at));
+        reads.insert(read);
+    }
+    let (_, input1) = argument(op, values, "input1");
+    let in_t = input1.dtype;
+    let operation = match operator {
+        Operator::Add => Operation::Add,
+        Operator::Sub => Operation::Sub,
+        Operator::Maximum => Operation::Maximum,
+        Operator::Minimum => Operation::Minimum,
+        Operator::BitwiseAnd => Operation::BitwiseAnd,
+        Operator::BitwiseOr => Operation::BitwiseOr,
+        Operator::BitwiseXor => Operation::BitwiseXor,
+        Operator::LogicalAnd => Operation::LogicalAnd,
+        Operator::LogicalOr => Operation::LogicalOr,
+        Operator::LogicalXor => Operation::LogicalXor,
+        Operator::Intdiv => Operation::Intdiv,
+        Operator::Mul => {
+            // The check proved the shift 0 unless the product is of i32_t.
+            let shift = scalar(constants, op, "shift")?;
+            let wide = in_t == DType::I32;
+            Operation::Mul {
+                scale: (wide && shift > 0).then(|| Scale::of(shift)),
+                wraps: wide && shift == 0,
+            }
+        }
+        Operator::ArithmeticRightShift => Operation::ArithmeticRightShift {
+            round: boolean(op, "round"),
+        },
+        Operator::LogicalLeftShift => Operation::LogicalLeftShift,
+        Operator::LogicalRightShift => Operation::LogicalRightShift,
+        Operator::Equal => Operation::Equal,
+        Operator::Greater => Operation::Greater,
+        Operator::GreaterEqual => Operation::GreaterEqual,
+        Operator::Abs => Operation::Abs,
+        Operator::BitwiseNot => Operation::BitwiseNot,
+        Operator::Clz => Operation::Clz,
+        Operator::LogicalNot => Operation::LogicalNot,
+        Operator::Negate => Operation::Negate {
+            input_zp: scalar(constants, op, "input1_zp")?,
+            output_zp: scalar(constants, op, "output_zp")?,
+            least: in_t.minimum_s(),
+            most: in_t.maximum_s(),
+        },
+        Operator::Select => Operation::Select,
+        other => return Err(format!("{} is no elementwise operator", other.name())),
+    };
+    Ok((
+        Compute::Elementwise {
+            operation,
+            arguments,
+            reads_offset,
+        },
+        reads,
+    ))
 }
 
 /// MATMUL: each element of the output the sum over the inner dimension of
@@ -1336,21 +1496,28 @@ mod tests {
     use super::*;
     use crate::forge::model::ForgeDocument;
 
-    /// The graph of every operator the numerical harness holds to its oracle,
-    /// and the constants its check built.
+    /// The graph of every operator of the first set the numerical harness
+    /// holds to its oracle, and the constants its check built.
     fn mlp() -> (TensorGraphModel, Constants) {
+        graph("tensor_graph_mlp")
+    }
+
+    /// The graph `name` of the numerical harness, and the constants its check
+    /// built.
+    fn graph(name: &str) -> (TensorGraphModel, Constants) {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources");
-        let text = std::fs::read_to_string(dir.join("tensor_graph_mlp.scxml")).expect("reads");
+        let label = format!("{name}.scxml");
+        let text = std::fs::read_to_string(dir.join(&label)).expect("reads");
         let parsed = crate::forge::parser::parse_forge_with_imports(
             &text,
             crate::DocumentLabel {
-                identifier: "tensor_graph_mlp",
-                diagnostic_label: "tensor_graph_mlp.scxml",
+                identifier: name,
+                diagnostic_label: &label,
             },
         )
         .unwrap_or_else(|e| panic!("the graph is read: {e:?}"))
         .expect("a forge document");
-        let constants = super::super::checked(&parsed, &dir, "tensor_graph_mlp.scxml")
+        let constants = super::super::checked(&parsed, &dir, &label)
             .unwrap_or_else(|e| panic!("the graph is admitted: {e:?}"))
             .expect("a tensor graph");
         let ForgeDocument::TensorGraph(model) = parsed.document else {
@@ -1395,13 +1562,117 @@ mod tests {
     /// and only the names differ.
     #[test]
     fn every_lane_prints_one_lowering() {
-        let (model, constants) = mlp();
-        let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
-        for &language in Language::ALL {
-            let unit = Unit::lower(&model, &constants, language)
-                .unwrap_or_else(|why| panic!("{language:?} lowers it: {why}"));
-            assert_eq!(computed(&unit), computed(&rust), "{language:?}");
+        for (model, constants) in [mlp(), graph("tensor_graph_elementwise")] {
+            let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
+            for &language in Language::ALL {
+                let unit = Unit::lower(&model, &constants, language)
+                    .unwrap_or_else(|why| panic!("{language:?} lowers it: {why}"));
+                assert_eq!(computed(&unit), computed(&rust), "{language:?}");
+            }
         }
+    }
+
+    /// An elementwise step names its operation and reads each input at its
+    /// broadcast: MUL's shift is decided once, a product of `i32_t` truncated
+    /// at shift 0 and shifted with rounding above it, a shift of 63 split so
+    /// the sum stays within 64 bits, and a product of `i8_t` neither; and
+    /// NEGATE's zero points and clip are its constants.
+    #[test]
+    fn an_elementwise_step_decides_its_operation_once() {
+        let (model, constants) = graph("tensor_graph_elementwise");
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let operation = |name: &str| {
+            let step = unit
+                .steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("a step {name}"));
+            let Compute::Elementwise {
+                operation,
+                arguments,
+                ..
+            } = &step.compute
+            else {
+                panic!("{name} is elementwise: {:?}", step.compute);
+            };
+            (operation.clone(), arguments.len())
+        };
+        assert_eq!(
+            operation("scaled"),
+            (
+                Operation::Mul {
+                    scale: Some(Scale {
+                        pre: 0,
+                        round: 4,
+                        shift: 3
+                    }),
+                    wraps: false
+                },
+                2
+            )
+        );
+        assert_eq!(
+            operation("top"),
+            (
+                Operation::Mul {
+                    scale: Some(Scale {
+                        pre: 1,
+                        round: 1 << 61,
+                        shift: 62
+                    }),
+                    wraps: false
+                },
+                2
+            )
+        );
+        assert_eq!(
+            operation("wrapped"),
+            (
+                Operation::Mul {
+                    scale: None,
+                    wraps: true
+                },
+                2
+            )
+        );
+        assert_eq!(
+            operation("square"),
+            (
+                Operation::Mul {
+                    scale: None,
+                    wraps: false
+                },
+                2
+            )
+        );
+        assert_eq!(
+            operation("negated"),
+            (
+                Operation::Negate {
+                    input_zp: 3,
+                    output_zp: -2,
+                    least: -128,
+                    most: 127
+                },
+                1
+            )
+        );
+        assert_eq!(
+            operation("rounded"),
+            (Operation::ArithmeticRightShift { round: true }, 2)
+        );
+        assert_eq!(operation("picked"), (Operation::Select, 3));
+        assert_eq!(operation("not_p"), (Operation::LogicalNot, 1));
+        let step = unit
+            .steps
+            .iter()
+            .find(|step| step.name == "masked")
+            .expect("a step masked");
+        let json = serde_json::to_value(&step.compute).expect("serializes");
+        assert_eq!(json["kind"], "elementwise");
+        assert_eq!(json["operation"]["name"], "bitwise-and");
+        // The mask of one element is read at offset 0 for every element.
+        assert_eq!(json["arguments"][1]["offset"], serde_json::json!([]));
     }
 
     /// The lowering of the harness's graph decides each rule of the integer

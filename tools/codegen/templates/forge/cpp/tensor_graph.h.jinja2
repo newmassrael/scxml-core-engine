@@ -26,6 +26,41 @@
 {% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
 {% macro pick(c) %}{% if c.one is not none %}{{ c.one }}{% else %}std::array<std::int64_t, {{ c.each | length }}>{ {{ c.each | join(", ") }} }[sce_channel]{% endif %}{% endmacro %}
 {% macro operand(o, acc) %}(static_cast<{{ ctype(acc) }}>({{ at(o.read) }}){{ minus(o.zero_point) }}){% endmacro %}
+{# An elementwise step (docs/adr/0177, step 7): its arguments read as
+   `sce_a`, `sce_b` and `sce_c`, an integer one widened to 64 bits, in
+   which no operation leaves 64 bits, each right shift of a value that may be
+   negative written as the floor; each result fits the type it is written
+   to, but where the operation keeps its low bits, which `wrap` takes as the
+   two's complement of the type. #}
+{% macro wrap(held, v) %}((({{ v }}) & {"i8": "255", "i16": "65535", "i32": "4294967295"}[held]) ^ {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]) - {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]{% endmacro %}
+{% macro floor_shift(v, s) %}({{ v }} < 0 ? ~(~{{ v }} >> {{ s }}) : {{ v }} >> {{ s }}){% endmacro %}
+{% macro elementwise(o, held) %}{% set n = o.name %}
+{%- if n == "sub" %}sce_a - sce_b
+{%- elif n == "maximum" %}sce_a > sce_b ? sce_a : sce_b
+{%- elif n == "minimum" %}sce_a < sce_b ? sce_a : sce_b
+{%- elif n == "bitwise-and" %}sce_a & sce_b
+{%- elif n == "bitwise-or" %}sce_a | sce_b
+{%- elif n == "bitwise-xor" %}sce_a ^ sce_b
+{%- elif n == "logical-and" %}sce_a && sce_b
+{%- elif n == "logical-or" %}sce_a || sce_b
+{%- elif n == "logical-xor" %}sce_a != sce_b
+{%- elif n == "intdiv" %}sce_a / sce_b
+{%- elif n == "mul" and o.scale is not none %}{{ floor_shift("sce_scaled", o.scale.shift) }}
+{%- elif n == "mul" and o.wraps %}{{ wrap(held, "sce_a * sce_b") }}
+{%- elif n == "mul" %}sce_a * sce_b
+{%- elif n == "arithmetic-right-shift" %}{{ floor_shift("sce_a", "sce_b") }}{% if o.round %} + (sce_b > 0 ? static_cast<std::int64_t>((static_cast<std::uint64_t>(sce_a) >> (sce_b - 1)) & 1u) : 0){% endif %}
+{%- elif n == "logical-left-shift" %}{{ wrap(held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] ~ ") << sce_b") }}
+{%- elif n == "logical-right-shift" %}{{ wrap(held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] ~ ") >> sce_b") }}
+{%- elif n == "equal" %}sce_a == sce_b
+{%- elif n == "greater" %}sce_a > sce_b
+{%- elif n == "greater-equal" %}sce_a >= sce_b
+{%- elif n == "abs" %}sce_a < 0 ? -sce_a : sce_a
+{%- elif n == "bitwise-not" %}~sce_a
+{%- elif n == "clz" %}sce_zeros
+{%- elif n == "logical-not" %}!sce_a
+{%- elif n == "negate" %}sce_value < {{ lit64(o.least) }} ? {{ lit64(o.least) }} : (sce_value > {{ lit64(o.most) }} ? {{ lit64(o.most) }} : sce_value)
+{%- elif n == "select" %}sce_a ? sce_b : sce_c
+{%- endif %}{% endmacro %}
 {% set returned = "SCE::Forge::AlgorithmResult<" ~ unit.outputs_type ~ ">" if unit.fails else unit.outputs_type %}
 #pragma once
 #ifndef {{ guard }}
@@ -100,8 +135,31 @@ inline {{ returned }} {{ unit.function }}({% for p in unit.params %}const {{ arr
 {% else %}
     {{ array(s.held, s.size) }} {{ s.ident }}{};
     for (std::size_t sce_o = 0; sce_o < {{ s.size }}; ++sce_o) {
-{% if c.kind == "add" %}
-        {{ s.ident }}[sce_o] = static_cast<{{ t }}>({{ at(c.first) }} + {{ at(c.second) }});
+{% if c.kind == "elementwise" and c.operation.name == "add" %}
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>({{ at(c.arguments[0]) }} + {{ at(c.arguments[1]) }});
+{% elif c.kind == "elementwise" %}
+{% set o = c.operation %}
+{% for r in c.arguments %}
+        const {% if r.held == "bool" %}bool sce_{{ ["a", "b", "c"][loop.index0] }} = {{ at(r) }}{% else %}std::int64_t sce_{{ ["a", "b", "c"][loop.index0] }} = static_cast<std::int64_t>({{ at(r) }}){% endif %};
+{% endfor %}
+{% if o.name == "mul" and o.scale is not none %}
+{% if o.scale.pre != 0 %}
+        const std::int64_t sce_product = sce_a * sce_b;
+        const std::int64_t sce_scaled = {{ floor_shift("sce_product", o.scale.pre) }} + {{ o.scale.round }};
+{% else %}
+        const std::int64_t sce_scaled = sce_a * sce_b + {{ o.scale.round }};
+{% endif %}
+{% elif o.name == "clz" %}
+        std::int64_t sce_bits = sce_a & 4294967295;
+        std::int64_t sce_zeros = 32;
+        while (sce_bits != 0) {
+            sce_bits >>= 1;
+            --sce_zeros;
+        }
+{% elif o.name == "negate" %}
+        const std::int64_t sce_value = {{ o.input_zp + o.output_zp }} - sce_a;
+{% endif %}
+        {{ s.ident }}[sce_o] = static_cast<{{ t }}>({{ elementwise(o, s.held) }});
 {% elif c.kind == "clamp" %}
         const std::int64_t sce_value = {{ at(c.input) }};
         {{ s.ident }}[sce_o] = static_cast<{{ t }}>(sce_value < {{ lit64(c.least) }} ? {{ lit64(c.least) }} : (sce_value > {{ lit64(c.most) }} ? {{ lit64(c.most) }} : sce_value));

@@ -38,8 +38,9 @@ pub enum Admission<T> {
 }
 
 /// The operators the accepted set holds (docs/adr/0177, D4), in the order a
-/// refusal names them.
-pub const ADMITTED_OPERATORS: [Operator; 8] = [
+/// refusal names them: the first set, then the elementwise operators in the
+/// order the specification states them.
+pub const ADMITTED_OPERATORS: [Operator; 31] = [
     Operator::Const,
     Operator::Identity,
     Operator::Reshape,
@@ -48,6 +49,29 @@ pub const ADMITTED_OPERATORS: [Operator; 8] = [
     Operator::Matmul,
     Operator::Rescale,
     Operator::Argmax,
+    Operator::ArithmeticRightShift,
+    Operator::BitwiseAnd,
+    Operator::BitwiseOr,
+    Operator::BitwiseXor,
+    Operator::Intdiv,
+    Operator::LogicalAnd,
+    Operator::LogicalLeftShift,
+    Operator::LogicalRightShift,
+    Operator::LogicalOr,
+    Operator::LogicalXor,
+    Operator::Maximum,
+    Operator::Minimum,
+    Operator::Mul,
+    Operator::Sub,
+    Operator::Abs,
+    Operator::BitwiseNot,
+    Operator::Clz,
+    Operator::LogicalNot,
+    Operator::Negate,
+    Operator::Select,
+    Operator::Equal,
+    Operator::Greater,
+    Operator::GreaterEqual,
 ];
 
 /// The data types of PRO-INT and its Complete extensions, in the order a
@@ -130,7 +154,7 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 25] = [
 
 /// Every other operator the specification defines, which the accepted set
 /// grows to hold one at a time (docs/adr/0177, D4).
-const OTHER_OPERATORS: [&str; 61] = [
+const OTHER_OPERATORS: [&str; 38] = [
     "AVG_POOL2D",
     "CONV2D",
     "CONV3D",
@@ -142,39 +166,16 @@ const OTHER_OPERATORS: [&str; 61] = [
     "ERF",
     "SIGMOID",
     "TANH",
-    "ARITHMETIC_RIGHT_SHIFT",
-    "BITWISE_AND",
-    "BITWISE_OR",
-    "BITWISE_XOR",
-    "INTDIV",
-    "LOGICAL_AND",
-    "LOGICAL_LEFT_SHIFT",
-    "LOGICAL_RIGHT_SHIFT",
-    "LOGICAL_OR",
-    "LOGICAL_XOR",
-    "MAXIMUM",
-    "MINIMUM",
-    "MUL",
     "POW",
-    "SUB",
     "TABLE",
-    "ABS",
-    "BITWISE_NOT",
     "CEIL",
-    "CLZ",
     "COS",
     "EXP",
     "FLOOR",
     "LOG",
-    "LOGICAL_NOT",
-    "NEGATE",
     "RECIPROCAL",
     "RSQRT",
     "SIN",
-    "SELECT",
-    "EQUAL",
-    "GREATER",
-    "GREATER_EQUAL",
     "REDUCE_ALL",
     "REDUCE_ANY",
     "REDUCE_MAX",
@@ -267,21 +268,49 @@ pub fn extension(name: &str) -> Admission<&'static str> {
 }
 
 /// The extension of PRO-INT a mode of `operator` requires, `None` where
-/// PRO-INT holds it. `mode` is the type the operator's Supported Data Types
-/// table names the mode by: CONST's `out_t`, MATMUL's `A_t`, RESCALE's and
-/// ARGMAX's `in_t`, and every other operator's `in_out_t`. CONST, IDENTITY,
-/// RESHAPE and RESCALE hold their 16-bit modes in PRO-INT; every other mode of
-/// a type an extension introduces requires the extension the type deduces.
+/// PRO-INT holds it. `mode` is the type of the operator's first input (its
+/// first argument of role [`Role::Input`]), CONST's the type of its output:
+/// the type its Supported Data Types table names the mode by, `out_t`,
+/// `A_t`, `in_t` or `in_out_t`, except SELECT's, whose `bool_t` selector
+/// names none. CONST, IDENTITY, RESHAPE, RESCALE and every elementwise
+/// operator but ADD hold their 16-bit modes in PRO-INT; every other mode of a
+/// type an extension introduces requires the extension the type deduces.
 /// Whether the operator's table holds the mode at all is its check's to say.
 pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'static str> {
     match mode {
         DType::I4 => Some("EXT-INT4"),
         DType::I48 => Some("EXT-INT16"),
         DType::I16 => match operator {
-            Operator::Const | Operator::Identity | Operator::Reshape | Operator::Rescale => None,
             Operator::Add | Operator::Clamp | Operator::Matmul | Operator::Argmax => {
                 Some("EXT-INT16")
             }
+            Operator::Const
+            | Operator::Identity
+            | Operator::Reshape
+            | Operator::Rescale
+            | Operator::ArithmeticRightShift
+            | Operator::BitwiseAnd
+            | Operator::BitwiseOr
+            | Operator::BitwiseXor
+            | Operator::Intdiv
+            | Operator::LogicalAnd
+            | Operator::LogicalLeftShift
+            | Operator::LogicalRightShift
+            | Operator::LogicalOr
+            | Operator::LogicalXor
+            | Operator::Maximum
+            | Operator::Minimum
+            | Operator::Mul
+            | Operator::Sub
+            | Operator::Abs
+            | Operator::BitwiseNot
+            | Operator::Clz
+            | Operator::LogicalNot
+            | Operator::Negate
+            | Operator::Select
+            | Operator::Equal
+            | Operator::Greater
+            | Operator::GreaterEqual => None,
         },
         DType::Bool | DType::I8 | DType::I32 => None,
     }
@@ -364,7 +393,19 @@ const fn attribute(name: &'static str, of: AttributeType) -> Argument {
 
 const CONST_ARGUMENTS: [Argument; 1] = [attribute("values", AttributeType::Values)];
 const UNARY_ARGUMENTS: [Argument; 1] = [input("input1")];
-const ADD_ARGUMENTS: [Argument; 2] = [input("input1"), input("input2")];
+const BINARY_ARGUMENTS: [Argument; 2] = [input("input1"), input("input2")];
+const ARITHMETIC_RIGHT_SHIFT_ARGUMENTS: [Argument; 3] = [
+    input("input1"),
+    input("input2"),
+    attribute("round", AttributeType::Bool),
+];
+const MUL_ARGUMENTS: [Argument; 3] = [input("input1"), input("input2"), constant_input("shift")];
+const NEGATE_ARGUMENTS: [Argument; 3] = [
+    input("input1"),
+    constant_input("input1_zp"),
+    constant_input("output_zp"),
+];
+const SELECT_ARGUMENTS: [Argument; 3] = [input("input1"), input("input2"), input("input3")];
 const CLAMP_ARGUMENTS: [Argument; 3] = [
     input("input"),
     attribute("min_val", AttributeType::InOut),
@@ -394,13 +435,37 @@ impl Operator {
     /// The operator's arguments other than its output, in the order its
     /// argument table states them. CONST's `values` is its attribute; RESHAPE's
     /// `shape`, a `shape_t` compile time constant, is its output's shape; the
-    /// `nan_mode` of CLAMP and ARGMAX, which no integer type reads, is not
-    /// one.
+    /// `nan_mode` of CLAMP, ARGMAX, MAXIMUM and MINIMUM, which no integer type
+    /// reads, is not one.
     pub const fn arguments(self) -> &'static [Argument] {
         match self {
             Operator::Const => &CONST_ARGUMENTS,
-            Operator::Identity | Operator::Reshape => &UNARY_ARGUMENTS,
-            Operator::Add => &ADD_ARGUMENTS,
+            Operator::Identity
+            | Operator::Reshape
+            | Operator::Abs
+            | Operator::BitwiseNot
+            | Operator::Clz
+            | Operator::LogicalNot => &UNARY_ARGUMENTS,
+            Operator::Add
+            | Operator::BitwiseAnd
+            | Operator::BitwiseOr
+            | Operator::BitwiseXor
+            | Operator::Intdiv
+            | Operator::LogicalAnd
+            | Operator::LogicalLeftShift
+            | Operator::LogicalRightShift
+            | Operator::LogicalOr
+            | Operator::LogicalXor
+            | Operator::Maximum
+            | Operator::Minimum
+            | Operator::Sub
+            | Operator::Equal
+            | Operator::Greater
+            | Operator::GreaterEqual => &BINARY_ARGUMENTS,
+            Operator::ArithmeticRightShift => &ARITHMETIC_RIGHT_SHIFT_ARGUMENTS,
+            Operator::Mul => &MUL_ARGUMENTS,
+            Operator::Negate => &NEGATE_ARGUMENTS,
+            Operator::Select => &SELECT_ARGUMENTS,
             Operator::Clamp => &CLAMP_ARGUMENTS,
             Operator::Matmul => &MATMUL_ARGUMENTS,
             Operator::Rescale => &RESCALE_ARGUMENTS,

@@ -30,8 +30,10 @@
 //!   the condition for one input.
 //! - The operators are the first set of D4, what a quantized multilayer
 //!   perceptron needs: [`constant`], [`identity`], [`reshape`], [`add`],
-//!   [`clamp`], [`matmul`], [`rescale`] and [`argmax`]. Every other operator
-//!   of the profile is added one at a time, toward D4's end state.
+//!   [`clamp`], [`matmul`], [`rescale`] and [`argmax`]; and the elementwise
+//!   operators of the profile, each computed by [`elementwise`] as
+//!   [`Elementwise`] names it, ADD among them. Every other operator of the
+//!   profile is added one at a time, toward D4's end state.
 //!
 //! An element is held as an `i64`, the signed (two's complement) reading of
 //! its bits, as the specification reads a signless integer unless an operator
@@ -48,9 +50,11 @@ extern crate alloc;
 pub mod admission;
 mod arith;
 pub mod bounds;
+mod elementwise;
 mod ops;
 mod tensor;
 
+pub use elementwise::{check_elementwise, elementwise, Elementwise};
 pub use ops::{
     add, argmax, check_add, check_argmax, check_clamp, check_constant, check_identity,
     check_matmul, check_rescale, check_reshape, clamp, constant, identity, matmul, rescale,

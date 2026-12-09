@@ -22,8 +22,9 @@ use crate::arith::{
     apply_add_s, apply_clip_s, apply_clip_u32, apply_mul_s, apply_scale_16, apply_scale_32,
     apply_sub_s, truncate, zero_extend,
 };
+use crate::elementwise::{check_elementwise, elementwise, Elementwise};
 use crate::tensor::{
-    apply_broadcast, broadcast_matmul_batch_shape, broadcast_shape, index_of, offset_of,
+    apply_broadcast, broadcast_matmul_batch_shape, index_of, offset_of,
     right_align_matmul_batch_shape, tensor_size, Clause, DType, Invalid, Operator, Tensor,
     TensorType, MAX_RANK,
 };
@@ -171,51 +172,20 @@ pub fn reshape(input1: &Tensor, shape: &[usize]) -> Result<Tensor, Invalid> {
 }
 
 /// §tosa-2.5.1: ADD's check: two `i32_t` inputs that broadcast to the
-/// output's shape, `shape`, and an `i32_t` output.
+/// output's shape, `shape`, and an `i32_t` output; the check of an
+/// elementwise operator (`check_elementwise`).
 pub fn check_add(
     input1: TensorType<'_>,
     input2: TensorType<'_>,
     output: TensorType<'_>,
 ) -> Result<(), Invalid> {
-    let operator = Operator::Add;
-    if input1.dtype != DType::I32 || input2.dtype != DType::I32 || output.dtype != DType::I32 {
-        return Err(signature(operator, "in_out_t is i32_t"));
-    }
-    level_check(operator, output.shape.len())?;
-    if broadcast_shape(operator, input1.shape, input2.shape)? != output.shape {
-        return Err(error_if(
-            operator,
-            "shape != broadcast_shape(shape1, shape2)",
-        ));
-    }
-    output_size(operator, output.shape)?;
-    Ok(())
+    check_elementwise(&Elementwise::Add, &[input1, input2], output)
 }
 
 /// §tosa-2.5.1: ADD, the elementwise sum of two `i32_t` tensors broadcast to
 /// `shape`, unpredictable where a sum leaves `i32_t`.
 pub fn add(input1: &Tensor, input2: &Tensor, shape: &[usize]) -> Result<Tensor, Invalid> {
-    let operator = Operator::Add;
-    check_add(
-        input1.tensor_type(),
-        input2.tensor_type(),
-        TensorType {
-            dtype: DType::I32,
-            shape,
-        },
-    )?;
-    let size = output_size(operator, shape)?;
-    let values = (0..size)
-        .map(|offset| -> Result<i64, Invalid> {
-            let index = index_of(shape, offset);
-            let index1 = apply_broadcast(operator, shape, input1.shape(), &index)?;
-            let index2 = apply_broadcast(operator, shape, input2.shape(), &index)?;
-            let value1 = input1.values()[offset_of(input1.shape(), &index1)];
-            let value2 = input2.values()[offset_of(input2.shape(), &index2)];
-            apply_add_s(operator, DType::I32, value1, value2)
-        })
-        .collect::<Result<Vec<i64>, Invalid>>()?;
-    Ok(Tensor::computed(DType::I32, shape.to_vec(), values))
+    elementwise(&Elementwise::Add, &[input1, input2], shape)
 }
 
 /// §tosa-2.4.1: CLAMP's check: an `i8_t` or `i16_t` input, `min_val` and

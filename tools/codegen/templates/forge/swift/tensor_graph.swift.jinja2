@@ -34,6 +34,39 @@
 {% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
 {% macro operand(o, acc) %}({{ swtype(acc) }}({{ at(o.read) }}){{ minus(o.zero_point) }}){% endmacro %}
 {% macro clip(v, least, most) %}{{ v }} < {{ lit64(least) }} ? {{ lit64(least) }} : ({{ v }} > {{ lit64(most) }} ? {{ lit64(most) }} : {{ v }}){% endmacro %}
+{# An elementwise step (docs/adr/0177, step 7): its arguments read as
+   `sce_a`, `sce_b` and `sce_c`, an integer one widened to an `Int64`, in
+   which no operation leaves 64 bits; each result fits the type it is
+   written to, but where the operation keeps its low bits, which `wrap`
+   takes as the two's complement of the type. #}
+{% macro wrap(held, v) %}((({{ v }}) & {"i8": "255", "i16": "65535", "i32": "4294967295"}[held]) ^ {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]) - {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]{% endmacro %}
+{% macro elementwise(o, held) %}{% set n = o.name %}
+{%- if n == "sub" %}sce_a - sce_b
+{%- elif n == "maximum" %}sce_a > sce_b ? sce_a : sce_b
+{%- elif n == "minimum" %}sce_a < sce_b ? sce_a : sce_b
+{%- elif n == "bitwise-and" %}sce_a & sce_b
+{%- elif n == "bitwise-or" %}sce_a | sce_b
+{%- elif n == "bitwise-xor" %}sce_a ^ sce_b
+{%- elif n == "logical-and" %}sce_a && sce_b
+{%- elif n == "logical-or" %}sce_a || sce_b
+{%- elif n == "logical-xor" %}sce_a != sce_b
+{%- elif n == "intdiv" %}sce_a / sce_b
+{%- elif n == "mul" and o.scale is not none %}({% if o.scale.pre != 0 %}((sce_a * sce_b) >> {{ o.scale.pre }}){% else %}sce_a * sce_b{% endif %} + {{ o.scale.round }}) >> {{ o.scale.shift }}
+{%- elif n == "mul" and o.wraps %}{{ wrap(held, "sce_a * sce_b") }}
+{%- elif n == "mul" %}sce_a * sce_b
+{%- elif n == "arithmetic-right-shift" %}{% if o.round %}(sce_a >> sce_b) + (sce_b > 0 ? (sce_a >> (sce_b - 1)) & 1 : 0){% else %}sce_a >> sce_b{% endif %}
+{%- elif n == "logical-left-shift" %}{{ wrap(held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] ~ ") << sce_b") }}
+{%- elif n == "logical-right-shift" %}{{ wrap(held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] ~ ") >> sce_b") }}
+{%- elif n == "equal" %}sce_a == sce_b
+{%- elif n == "greater" %}sce_a > sce_b
+{%- elif n == "greater-equal" %}sce_a >= sce_b
+{%- elif n == "abs" %}sce_a < 0 ? -sce_a : sce_a
+{%- elif n == "bitwise-not" %}~sce_a
+{%- elif n == "clz" %}Int64((sce_a & 4294967295).leadingZeroBitCount) - 32
+{%- elif n == "logical-not" %}!sce_a
+{%- elif n == "negate" %}{{ clip("sce_value", o.least, o.most) }}
+{%- elif n == "select" %}sce_a ? sce_b : sce_c
+{%- endif %}{% endmacro %}
 {% if unit.fails %}
 import SceForgeRuntime
 
@@ -97,9 +130,23 @@ public enum {{ struct_name }} {
 {% else %}
         var {{ s.ident }} = [{{ swtype(s.held) }}](repeating: {{ lit(s.held, 0) }}, count: {{ s.size }})
         for sce_o in 0..<{{ s.size }} {
-{% if c.kind == "add" %}
-            let sce_sum: Int64 = {{ wide(c.first) }} + {{ wide(c.second) }}
+{% if c.kind == "elementwise" and c.operation.name == "add" %}
+            let sce_sum: Int64 = {{ wide(c.arguments[0]) }} + {{ wide(c.arguments[1]) }}
             {{ s.ident }}[sce_o] = {{ to(s.held, "sce_sum") }}
+{% elif c.kind == "elementwise" %}
+{% for r in c.arguments %}
+            let sce_{{ ["a", "b", "c"][loop.index0] }}{% if r.held == "bool" %} = {{ at(r) }}{% else %}: Int64 = {{ wide(r) }}{% endif %}
+
+{% endfor %}
+{% if c.operation.name == "negate" %}
+            let sce_value: Int64 = {{ c.operation.input_zp + c.operation.output_zp }} - sce_a
+{% endif %}
+{% if s.held == "bool" %}
+            {{ s.ident }}[sce_o] = {{ elementwise(c.operation, s.held) }}
+{% else %}
+            let sce_r: Int64 = {{ elementwise(c.operation, s.held) }}
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_r") }}
+{% endif %}
 {% elif c.kind == "clamp" %}
             let sce_value = {{ wide(c.input) }}
             let sce_clipped: Int64 = {{ clip("sce_value", c.least, c.most) }}
