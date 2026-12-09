@@ -26,8 +26,11 @@ build_quickjs/
 build_lua/
 # `SCE_THREAD_SAFE=ON` under ThreadSanitizer, for the same reason: the
 # definition is PUBLIC on sce_base, so the option is the whole tree's.
-# `scripts/gate cpp-thread-safe` configures it.
+# `scripts/gate cpp-thread-safe` configures it, and
+# `scripts/gate cpp-thread-safe-suites` the second (sce_gate_thread_safe_tree in
+# scripts/gates/lib.sh says why the two are apart).
 build_thread_safe/
+build_thread_safe_suites/
 /bin/
 lib/
 # ...but scripts/lib/ is source, not build output. The rule above is
