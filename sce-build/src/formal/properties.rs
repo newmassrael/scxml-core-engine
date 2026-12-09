@@ -71,9 +71,16 @@ use super::document_model::{
 };
 use super::FormalError;
 
+mod children;
 pub mod composition;
 pub mod deployment;
 mod refinement;
+
+pub use children::{ChildModel, ReadChild};
+pub(crate) use children::{
+    CALL_ACTION, CHILD_ACTION, CHILD_DUE_ACTION, COPIES_NO_OVERFLOW, HAND_ACTION, HAND_OFF_BOUND,
+    WITHIN_HAND_OFFS,
+};
 
 pub use refinement::{Clause, ReadPromise, Refinement};
 
@@ -113,6 +120,10 @@ pub struct Documents {
     /// the machine by it, as the deployment's own properties do
     /// (`post.In('shut')`). None for a machine judged for itself.
     pub deployed_as: Option<String>,
+    /// The child sessions the machine's `<invoke>`s start, in pre-order over
+    /// the tree of invocations, which its model composes (docs/adr/0214, the
+    /// amendment of 2026-12-09, S20).
+    pub children: Vec<ReadChild>,
 }
 
 /// Why the documents of a judgement were not read.
@@ -318,6 +329,16 @@ fn read_machine(
         ))?),
         None => None,
     };
+    // docs/adr/0214, the amendment of 2026-12-09, S20: a child's document
+    // is read as it is written, beside the one that invokes it: the
+    // features select the variant of the machine, and a deployment places
+    // the machine and none of its children.
+    let children = children::read(
+        &machine,
+        built_as(&exploration.model, reading)
+            .with_features(None)
+            .undeployed(),
+    )?;
     Ok(Documents {
         machine,
         properties,
@@ -325,6 +346,7 @@ fn read_machine(
         promise,
         exploration,
         deployed_as: None,
+        children,
     })
 }
 
@@ -578,6 +600,9 @@ pub struct PropertiesModule {
     /// What the module states that a judgement by composition reads of it
     /// (docs/adr/0214, D9).
     pub(super) contract: Contract,
+    /// The children the machine's model composes, whose flat modules every
+    /// run is staged with (docs/adr/0214, the amendment of 2026-12-09, S20).
+    pub children: Vec<ChildModel>,
 }
 
 /// What a machine's properties state that a judgement of its deployment by
@@ -716,11 +741,17 @@ impl Capacity {
 impl PropertiesModule {
     /// Whether a step of the machine can be withheld because what it would
     /// compute leaves TLC's integers (`CutHere`, docs/adr/0156, D17): a
-    /// `sce-static` document's, whose computations are checked. The module
-    /// then states [`WITHIN_INTEGER_RANGE`], and every escape of a bound
-    /// takes the cut besides.
+    /// `sce-static` document's, whose computations are checked, or a step of
+    /// a child the machine's model composes whose document is one
+    /// (docs/adr/0214, the amendment of 2026-12-09, S26). The module then
+    /// states [`WITHIN_INTEGER_RANGE`], and every escape of a bound takes the
+    /// cut besides.
     pub fn cuts(&self) -> bool {
         self.machine.tables.typed.is_some()
+            || self
+                .children
+                .iter()
+                .any(|child| child.model.tables.typed.is_some())
     }
 
     /// The configuration of a run of `spec` checking `check`.
@@ -754,14 +785,21 @@ impl PropertiesModule {
         // Appendix D's (docs/adr/0156, D17), so every run checks that none is
         // passed, beside what it checks: `super::verdicts` refuses a run that
         // passes one, and answers nothing of the property it checked.
+        // docs/adr/0214, the amendment of 2026-12-09, S20: a copy's queues are
+        // held to their slots as the machine's are.
+        let overflow = if self.children.is_empty() {
+            NO_OVERFLOW.to_string()
+        } else {
+            format!("{NO_OVERFLOW}\n    {}", children::COPIES_NO_OVERFLOW)
+        };
         match check {
             Check::Invariant(name) => {
-                text.push_str(&format!("INVARIANTS\n    {name}\n    {NO_OVERFLOW}\n"));
+                text.push_str(&format!("INVARIANTS\n    {name}\n    {overflow}\n"));
             }
             Check::Property(name) => text.push_str(&format!(
-                "INVARIANT\n    {NO_OVERFLOW}\nPROPERTY\n    {name}\n"
+                "INVARIANT\n    {overflow}\nPROPERTY\n    {name}\n"
             )),
-            Check::Nothing => text.push_str(&format!("INVARIANT\n    {NO_OVERFLOW}\n")),
+            Check::Nothing => text.push_str(&format!("INVARIANT\n    {overflow}\n")),
         }
         text.push_str("CHECK_DEADLOCK FALSE\n");
         text
@@ -823,6 +861,15 @@ fn write_as(
     let machine_label = documents.machine.path.display().to_string();
     let exploration = &documents.exploration.model;
     let exploration_label = documents.exploration.path.display().to_string();
+    // docs/adr/0214, the amendment of 2026-12-09, S20: what the machine's
+    // children send it `#_parent` comes to it from them, and its model
+    // composes them.
+    let machine_wired: Vec<String> = member
+        .wired
+        .iter()
+        .cloned()
+        .chain(children::sent_up(&documents.children, None))
+        .collect();
     // The events the exploration lets come from outside are events of the
     // machine's table of names, which `NameMatch` reads them by; the values
     // it names are those the environment gives (docs/adr/0115, D15).
@@ -832,8 +879,9 @@ fn write_as(
         document_model::Options {
             module: member.module,
             events: &exploration.outside,
-            wired: member.wired,
+            wired: &machine_wired,
             originated: member.originated,
+            children: true,
             given: document_model::Given {
                 manifest: &exploration_label,
                 payloads: &exploration.payloads,
@@ -854,7 +902,7 @@ fn write_as(
         let given: Vec<String> = exploration
             .outside
             .iter()
-            .chain(member.wired)
+            .chain(&machine_wired)
             .cloned()
             .collect();
         let ungiven = ungiven_events(&documents.machine.model, &given);
@@ -880,6 +928,12 @@ fn write_as(
              (docs/adr/0170, the amendment in order step 8, item 6)"
         ));
     }
+    let children = children::write(
+        &machine,
+        &documents.children,
+        member.originated,
+        &mut writer.refusals,
+    )?;
 
     let properties = &documents.properties.model;
     let mut problems = Vec::new();
@@ -1042,7 +1096,10 @@ fn write_as(
 
     // docs/adr/0156, D17: a `sce-static` document's step is withheld where
     // what it would compute leaves TLC's integers (`CutHere`).
-    let cuts = machine.tables.typed.is_some();
+    let cuts = machine.tables.typed.is_some()
+        || children
+            .iter()
+            .any(|child| child.model.tables.typed.is_some());
     let mut guarantees = Vec::new();
     let mut statements = String::new();
     for (at, property) in properties.guarantees.iter().enumerate() {
@@ -1069,7 +1126,7 @@ fn write_as(
         // behaviour that ends where a step is withheld, since what it would
         // compute leaves TLC's integers, judges nothing either
         // (docs/adr/0156, D17).
-        let bounded = exploration.most.is_some_and(|most| most > 0) || cuts;
+        let bounded = exploration.most.is_some_and(|most| most > 0) || cuts || !children.is_empty();
         let escape = bounded && judged == Judged::Temporal;
         let texts: Vec<String> = slots.iter().map(|slot| slot.text.clone()).collect();
         if matches!(property.form, PropertyForm::Always { .. }) {
@@ -1217,6 +1274,7 @@ fn write_as(
         cuts,
         sends: !machine.tables.sends.is_empty(),
         clock,
+        children: &children,
     });
     Ok(PropertiesModule {
         machine,
@@ -1252,6 +1310,7 @@ fn write_as(
         facts,
         readable,
         contract,
+        children,
     })
 }
 
@@ -1363,6 +1422,9 @@ struct ModuleParts<'a> {
     /// The clock the machine's delayed sends come due against, where it
     /// reads the turn's instant and makes one (docs/adr/0172, D3).
     clock: Option<Clock>,
+    /// The children the machine's model composes (docs/adr/0214, the
+    /// amendment of 2026-12-09, S20).
+    children: &'a [ChildModel],
 }
 
 /// The one clock of a machine that reads the turn's instant and makes a send
@@ -1660,9 +1722,19 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
             String::new()
         }
     };
+    // docs/adr/0214, the amendment of 2026-12-09, S20: the children the
+    // machine's <invoke>s start, each a copy of its document's flat module
+    // over variables of its own, which the steps of the module hold apart.
+    let history_names: Vec<String> = history.split(", ").map(str::to_string).collect();
+    let composed =
+        (!parts.children.is_empty()).then(|| children::composed(parts.children, &history_names));
+    let copies = if composed.is_some() { "cvars, " } else { "" };
+    if let Some(composed) = &composed {
+        text.push_str(&composed.declarations);
+    }
     text.push_str(&format!(
         "VARIABLES {history}\n\n\
-         pvars == <<vars, {history}>>\n\n\
+         pvars == <<vars, {copies}{history}>>\n\n\
          NoObservation == [made |-> FALSE, event |-> {DOCUMENT_PREFIX}NoEvent, conf |-> {{}}, data |-> {DOCUMENT_PREFIX}Data0{no_sent}]\n\n\
          ObserversAtStart == <<{}>>\n\n\
          ObserversTaking(os, e) == <<{}>>\n\n",
@@ -1691,6 +1763,17 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     };
     let kept = format!("{kept}{meet}");
     let (meeting, met_at_start) = meeting_text(parts.met);
+    let (definitions, children_init, gate, after_step, after_due, after_arrive) = match &composed {
+        Some(composed) => (
+            composed.definitions.as_str(),
+            composed.init.as_str(),
+            composed.gate.as_str(),
+            composed.after_step.as_str(),
+            composed.after_due.as_str(),
+            composed.after_arrive.as_str(),
+        ),
+        None => ("", "", "", "", "", ""),
+    };
     let step_sends = if parts.sends {
         let send = tla_string(SEND_TAG);
         format!(
@@ -1756,21 +1839,22 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         .iter()
         .map(|variable| format!("    /\\ {variable} \\in BOOLEAN\n"))
         .collect();
+    text.push_str(definitions);
     text.push_str(&format!(
         "PInit ==\n    \
          /\\ Init\n    \
          /\\ taking = {DOCUMENT_PREFIX}NoEvent\n    \
          /\\ obs = NoObservation\n    \
          /\\ observers = ObserversAtStart\n    \
-         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{sending_at_start}{none_due}\n{guessed}\n\
+         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}{sending_at_start}{none_due}{children_init}\n{guessed}\n\
          \\* Each kind of step of the interpreter, by a name of its own: TLC names each\n\
          \\* step of a behaviour it reports by the action it took, and a scenario is\n\
          \\* read from those names (sce-build/src/formal/behaviour.rs).\n\
-         PStart == Start /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_start}\n\n\
-         PEventless == Eventless /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_eventless}\n\n\
-         PInternal == Internal /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_internal}\n\n\
-         PExternal == External /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_external}\n\n\
-         PStop == Stop /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_stop}\n\n\
+         PStart == {gate}Start /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_start}{after_step}\n\n\
+         PEventless == {gate}Eventless /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_eventless}{after_step}\n\n\
+         PInternal == {gate}Internal /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_internal}{after_step}\n\n\
+         PExternal == {gate}External /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_external}{after_step}\n\n\
+         PStop == {gate}Stop /\\ taking' = Taking /\\ Observe{kept}{prophesy}{due_stop}{after_step}\n\n\
          PStep == PStart \\/ PEventless \\/ PInternal \\/ PExternal \\/ PStop\n\n",
         due_start = due_after("StartResult"),
         due_eventless = due_after("EventlessResult"),
@@ -1788,18 +1872,23 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
             .collect::<Vec<_>>()
             .join(" /\\ ")
     };
+    let inside = if composed.is_some() {
+        format!("\n    \\/ {}", children::INSIDE)
+    } else {
+        String::new()
+    };
     text.push_str(&format!(
         "\\* What the assumptions let come from outside.\n\
          Assumed(e) == {assumed}\n\n\
-         PArrive(e) == Arrive(e) /\\ Assumed(e){meet} /\\ UNCHANGED <<{arrival_unchanged}>>\n\n\
-         PDue(i) == Due(i){on_clock}{meet}{due_observed} /\\ UNCHANGED <<{due_unchanged}>>\n\n\
+         PArrive(e) == Arrive(e) /\\ Assumed(e){meet} /\\ UNCHANGED <<{arrival_unchanged}>>{after_arrive}\n\n\
+         PDue(i) == {gate}Due(i){on_clock}{meet}{due_observed} /\\ UNCHANGED <<{due_unchanged}>>{after_due}\n\n\
          \\* A delayed send comes due: one action, whose name TLC reports, since the\n\
          \\* sends it chooses among are a variable's.\n\
          PDueAny == \\E i \\in 1..DelayedCapacity : PDue(i)\n\n\
          PNext ==\n    \
          \\/ PStep\n    \
          \\/ PDueAny\n    \
-         \\/ \\E e \\in Outside : PArrive(e)\n\n\
+         \\/ \\E e \\in Outside : PArrive(e){inside}\n\n\
          PSpec == PInit /\\ [][PNext]_pvars\n\n\
          \\* The send pending of the mark n comes due (Effects.tla's Timed): a mark\n\
          \\* a send holds in two states in a row is that send's alone.\n\
@@ -1811,10 +1900,21 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\* the sends pending as it began and as it runs, at most twice the capacity.\n\
          TimeGoesOn == \\A n \\in 1..(2 * DelayedCapacity) : WF_pvars(PDueMarked(n))\n\n"
     ));
+    // docs/adr/0214, the amendment of 2026-12-09, S26: with children, the
+    // machine is owed a step only where nothing below it works or waits for
+    // a hand-off, and the steps inside it are owed theirs.
+    let enabled = if composed.is_some() {
+        children::STEP_ENABLED
+    } else {
+        "StepEnabled"
+    };
     let mut fairness = vec![
-        "([]<>(~StepEnabled) \\/ []<><<PStep>>_pvars)".to_string(),
+        format!("([]<>(~{enabled}) \\/ []<><<PStep>>_pvars)"),
         "TimeGoesOn".to_string(),
     ];
+    if composed.is_some() {
+        fairness.push(children::CHILDREN_FAIR.to_string());
+    }
     for (at, condition) in parts.recurring.iter().enumerate() {
         let name = format!("Recurring{}", at + 1);
         text.push_str(&format!("{name}(e) == {condition}\n\n"));
@@ -1835,18 +1935,35 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     ));
     // docs/adr/0156, D17: a behaviour that ends where a step is withheld,
     // since what it would compute leaves TLC's integers, judges nothing.
-    let cut = if parts.cuts { " \\/ <>[]CutHere" } else { "" };
+    // With children, a step of a copy may be withheld so too, and a
+    // behaviour that ends at a withheld hand-off judges nothing either
+    // (docs/adr/0214, the amendment of 2026-12-09, S26).
+    let cut_here = if composed.is_some() {
+        "AnyCut"
+    } else {
+        "CutHere"
+    };
+    let cut = if parts.cuts {
+        format!(" \\/ <>[]{cut_here}")
+    } else {
+        String::new()
+    };
+    let withheld = if composed.is_some() {
+        format!(" \\/ <>[]~{}", children::WITHIN_HAND_OFFS)
+    } else {
+        String::new()
+    };
     text.push_str(&format!(
         "\\* Every macrostep ends: there is always a next observation, or the session\n\
          \\* has ended.\n\
-         {MACROSTEPS_END} == []<>(AtRest \\/ phase = \"end\"){cut}\n\n"
+         {MACROSTEPS_END} == []<>(AtRest \\/ phase = \"end\"){cut}{withheld}\n\n"
     ));
     if parts.cuts {
         text.push_str(&format!(
             "\\* No step of the interpreter is withheld because what it would compute\n\
              \\* leaves TLC's integers: a run that finds one that is shows the search\n\
              \\* reached the bound {INTEGER_RANGE} (docs/adr/0156, D17).\n\
-             {WITHIN_INTEGER_RANGE} == ~CutHere\n\n"
+             {WITHIN_INTEGER_RANGE} == ~{cut_here}\n\n"
         ));
     }
     // docs/adr/0172, D6: a behaviour in which a send waits for an instant no
@@ -1867,13 +1984,29 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              \\* away (docs/adr/0115, D15).\n\
              {SETTLES_AGAIN} == []<>(Settled \\/ phase = \"end\")\n\n"
         ));
-        if parts.cuts {
-            text.push_str(&format!(
+        if parts.cuts || composed.is_some() {
+            let at_the_cut = if parts.cuts {
                 "\\* The behaviour ends at the cut: from some step on, a step of the\n\
                  \\* interpreter is withheld because what it would compute leaves TLC's\n\
-                 \\* integers (docs/adr/0156, D17).\n\
-                 {at_times_end}\
-                 BoundReached == <>[]CutHere{time_ended}\n\n",
+                 \\* integers (docs/adr/0156, D17).\n"
+            } else {
+                ""
+            };
+            let ends: Vec<String> = parts
+                .cuts
+                .then(|| format!("<>[]{cut_here}"))
+                .into_iter()
+                .chain(
+                    composed
+                        .is_some()
+                        .then(|| format!("<>[]~{}", children::WITHIN_HAND_OFFS)),
+                )
+                .collect();
+            text.push_str(&format!(
+                "{at_the_cut}{}{at_times_end}\
+                 BoundReached == {}{time_ended}\n\n",
+                at_withheld(composed.is_some()),
+                ends.join(" \\/ ")
             ));
         }
     } else {
@@ -1892,8 +2025,10 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
              \\* The behaviour ends at the bound: from some step on, the bound refuses\n\
              \\* every arrival (docs/adr/0115, D15).\n\
              {at_the_cut}\
+             {}\
              {at_times_end}\
-             BoundReached == <>[]BoundRefuses{cut}{time_ended}\n\n"
+             BoundReached == <>[]BoundRefuses{cut}{withheld}{time_ended}\n\n",
+            at_withheld(composed.is_some())
         ));
     }
     text.push_str(parts.statements);
@@ -1902,6 +2037,19 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     }
     text.push_str("====\n");
     text
+}
+
+/// The comment that says a behaviour ends at a hand-off withheld, where the
+/// machine has `children` (docs/adr/0214, the amendment of 2026-12-09, S25
+/// and S26); none where it has none.
+fn at_withheld(children: bool) -> &'static str {
+    if children {
+        "\\* Or it ends at a hand-off withheld: from some step on, a send with no delay\n\
+         \\* to a child that a send of the same step before it ended waits for ever\n\
+         \\* (docs/adr/0214, the amendment of 2026-12-09, S25).\n"
+    } else {
+        ""
+    }
 }
 
 /// The capacities of the queues as the properties module states them, where
@@ -2848,6 +2996,7 @@ mod tests {
                 model: explored,
             },
             deployed_as: None,
+            children: Vec::new(),
         }
     }
 
@@ -4986,6 +5135,84 @@ mod tests {
             <sce:always req="TURN-1" cond="!(In('locked') &amp;&amp; In('unlocked'))"/>
             <sce:leads-to req="TURN-2" from="In('unlocked')" to="In('locked')"/>
         </sce:guarantee>"#;
+
+    /// The turnstile of the static data model whose state `unlocked` starts
+    /// the child `kid`, which tells it `tick` as it starts.
+    const INVOKING_TURNSTILE: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" name="turnstile" initial="locked">
+        <datamodel><data id="coins" sce:type="uint32" expr="0"/></datamodel>
+        <state id="locked">
+            <transition event="coin" target="unlocked">
+                <assign location="coins" expr="coins + 1"/>
+            </transition>
+        </state>
+        <state id="unlocked">
+            <invoke id="kid" type="scxml" src="kid.scxml"/>
+            <transition event="push" target="locked"/>
+            <transition event="tick"/>
+        </state>
+    </scxml>"##;
+
+    /// The child [`INVOKING_TURNSTILE`] starts.
+    const KID: &str = r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" name="kid" initial="run">
+        <state id="run">
+            <onentry><send target="#_parent" event="tick"/></onentry>
+        </state>
+    </scxml>"##;
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S20 to S26: the properties
+    /// module of a machine that starts a child holds the copy beside its
+    /// histories; each step of the machine's own waits while the child works
+    /// or a hand-off waits and makes the hand-offs of its step; an arrival
+    /// leaves the copy as it is; the steps inside the machine are a step of
+    /// the module, owed their turns, the machine's own owed only where
+    /// nothing below it works; a behaviour that ends at a hand-off withheld
+    /// judges nothing; and every run holds the copy's queues to their slots.
+    /// Turns red if any of those lines is written otherwise, the child is not
+    /// composed, or the run does not check `CopiesNoOverflow`.
+    #[test]
+    fn a_machine_that_starts_a_child_waits_for_it_and_owes_it_its_turns() {
+        let documents = Documents {
+            machine: statechart(INVOKING_TURNSTILE, "turnstile"),
+            children: vec![ReadChild {
+                id: "kid".to_string(),
+                parent: None,
+                path: PathBuf::from("kid.scxml"),
+                document: Some(statechart(KID, "kid")),
+            }],
+            ..documents(SAFE_AND_LIVE, false, EXPLORATION)
+        };
+        let written = write(&documents).expect("a module");
+        assert_eq!(written.children.len(), 1);
+        assert!(written.cuts());
+        for expected in [
+            "VARIABLES handing, c1_active",
+            "pvars == <<vars, cvars, ",
+            "/\\ C1!Init\n    /\\ handing = <<>>",
+            "PStart == Clear /\\ Start /\\ taking' = Taking",
+            " /\\ MachineAfter(FALSE)\n\nPEventless == Clear /\\ Eventless",
+            "PDue(i) == Clear /\\ Due(i)",
+            " /\\ MachineAfter(TRUE)\n",
+            " /\\ (ArriveSettled => Clear) /\\ UNCHANGED cvars\n",
+            "\\/ \\E e \\in Outside : PArrive(e)\n    \\/ PInside\n",
+            "([]<>(~PStepEnabled) \\/ []<><<PStep>>_pvars)",
+            "    /\\ ChildrenFair\n",
+            "<>[]~WithinHandOffs",
+            "WithinIntegerRange == ~AnyCut\n",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+        let config = written.config(Spec::Live, Check::Property(MACROSTEPS_END));
+        assert!(
+            config.contains("INVARIANT\n    NoOverflow\n    CopiesNoOverflow\n"),
+            "{config}"
+        );
+    }
 
     /// docs/adr/0156, D17: where a step of the machine is withheld because
     /// what it would compute leaves TLC's integers, the module states

@@ -92,6 +92,9 @@ use crate::mesh::deploy::{
 use crate::model::SCXMLModel;
 use crate::run_trace::Fired;
 
+use super::children::{
+    CHILDREN_FAIR, COPIES_NO_OVERFLOW, HAND_OFF_BOUND, INSIDE, STEP_ENABLED, WITHIN_HAND_OFFS,
+};
 use super::refinement::ModuleFacts;
 use super::{
     atoms, beside, built_as, conditions, formula, named_words, outside_values, read_forge,
@@ -285,6 +288,13 @@ pub(super) fn read(
             }
         }
         let statechart = read_statechart(&machine_path, built_as(&model, reading))?;
+        // docs/adr/0214, the amendment of 2026-12-09, S27: a member's model
+        // holds the children its <invoke>s start, each document read as it
+        // is written, as where the machine is judged alone.
+        let children = super::children::read(
+            &statechart,
+            built_as(&model, reading).with_features(None).undeployed(),
+        )?;
         if model.features.is_none() {
             if let Some(line) = &statechart.model.product_line {
                 return Err(Unread::Formal(unselected_variant(
@@ -482,6 +492,7 @@ pub(super) fn read(
                 promise: None,
                 exploration: explored,
                 deployed_as: None,
+                children,
             },
             one_of,
             channels,
@@ -756,6 +767,10 @@ pub struct Product {
     /// compute leaves TLC's integers: the module then states
     /// [`WITHIN_INTEGER_RANGE`].
     pub cuts: bool,
+    /// Whether a member's model composes the children its `<invoke>`s start:
+    /// the module then states [`WITHIN_HAND_OFFS`] (docs/adr/0214, the
+    /// amendment of 2026-12-09, S25).
+    pub children: bool,
     /// What a progress guarantee of the product is judged with, each as a
     /// verdict names it (docs/adr/0214, D6): what every member is owed as
     /// it is alone, and of each wire and each journal what its promise
@@ -1174,12 +1189,28 @@ pub(super) fn sends_of(member: &Member) -> Result<Sends, FormalError> {
                 sampled: &exploration.sampled,
                 origins: &[],
             },
+            // docs/adr/0214, the amendment of 2026-12-09, S20: a send to a
+            // child the member's <invoke>s start stays inside the member.
+            children: true,
             ..document_model::Options::default()
         },
     )?;
+    let child = |sent: &Sent| {
+        sent.via.is_empty()
+            && sent
+                .to
+                .strip_prefix("#_")
+                .is_some_and(|id| model.tables.children.iter().any(|child| child.id == id))
+    };
     Ok(Sends {
         reads_origin: model.tables.carriage == Carriage::Originated,
-        out: model.tables.sends,
+        out: model
+            .tables
+            .sends
+            .iter()
+            .filter(|sent| !child(sent))
+            .cloned()
+            .collect(),
         instances: model.tables.instance_sends,
     })
 }
@@ -1832,7 +1863,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         || pooled
         || instances
             .iter()
-            .any(|instance| instance.most > 0 || instance.cuts);
+            .any(|instance| instance.most > 0 || instance.cuts || instance.children);
     let mut refused = Vec::new();
     let mut guarantees = Vec::new();
     let mut statements = String::new();
@@ -2033,6 +2064,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         named.push("the instances the router binds are the ones the product opens".to_string());
     }
     let cuts = instances.iter().any(|instance| instance.cuts);
+    let children = instances.iter().any(|instance| instance.children);
     let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
     let progress = guarantees
         .iter()
@@ -2078,6 +2110,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         counted,
         named,
         cuts,
+        children,
         fair,
     })
 }
@@ -2151,6 +2184,10 @@ struct Instance {
     variables: Vec<String>,
     /// Whether a step of it can be withheld at TLC's integers.
     cuts: bool,
+    /// Whether its model composes the children its `<invoke>`s start, whose
+    /// steps are its own and put nothing on a wire (docs/adr/0214, the
+    /// amendment of 2026-12-09, S27).
+    children: bool,
 }
 
 impl Instance {
@@ -2229,6 +2266,7 @@ impl Instance {
             substitutions,
             variables,
             cuts: written.cuts(),
+            children: !written.children.is_empty(),
         })
     }
 }
@@ -3118,6 +3156,25 @@ fn module_text(parts: &Parts<'_>) -> String {
             ));
             actions.push(format!("Arrive{number}"));
         }
+        if instance.children {
+            let mut kept = vec!["wires".to_string(), "cut".to_string()];
+            kept.extend(journals_kept());
+            kept.extend(others(&[number]));
+            kept.extend(parts.families_kept(None, true));
+            text.push_str(&format!(
+                "\\* A step inside `{}`, of a child its <invoke>s start or between it and\n\
+                 \\* one, which puts nothing on a wire (docs/adr/0214, the amendment of\n\
+                 \\* 2026-12-09, S27).\n\
+                 Inside{number} ==\n    \
+                 {running}\
+                 {open}\
+                 /\\ M{number}!{INSIDE}\n\
+                 {}\n",
+                instance.name,
+                unchanged(kept)
+            ));
+            actions.push(format!("Inside{number}"));
+        }
     }
     // docs/adr/0214, the amendment of 2026-12-09, S3, S4: an event from
     // outside comes to a family as an event from a peer does, and the
@@ -3454,7 +3511,14 @@ fn module_text(parts: &Parts<'_>) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         all.join(", "),
-        conjoined(&|instance: &Instance| Some(format!("M{}!{NO_OVERFLOW}", instance.number)))
+        conjoined(&|instance: &Instance| Some(if instance.children {
+            format!(
+                "M{0}!{NO_OVERFLOW} /\\ M{0}!{COPIES_NO_OVERFLOW}",
+                instance.number
+            )
+        } else {
+            format!("M{}!{NO_OVERFLOW}", instance.number)
+        }))
     ));
     for instance in parts.instances.iter().filter(|instance| instance.most > 0) {
         text.push_str(&format!(
@@ -3492,6 +3556,17 @@ fn module_text(parts: &Parts<'_>) -> String {
             conjoined(&|instance: &Instance| instance
                 .cuts
                 .then(|| format!("M{}!{WITHIN_INTEGER_RANGE}", instance.number)))
+        ));
+    }
+    if parts.instances.iter().any(|instance| instance.children) {
+        text.push_str(&format!(
+            "\\* No member withheld a hand-off to a child: a run that finds one that did\n\
+             \\* shows the search reached the bound {HAND_OFF_BOUND} (docs/adr/0214, the\n\
+             \\* amendment of 2026-12-09, S25).\n\
+             {WITHIN_HAND_OFFS} == {}\n\n",
+            conjoined(&|instance: &Instance| instance
+                .children
+                .then(|| format!("M{}!{WITHIN_HAND_OFFS}", instance.number)))
         ));
     }
     if parts.progress {
@@ -3590,16 +3665,27 @@ fn progress_text(parts: &Parts<'_>) -> String {
         let number = instance.number;
         // A dormant session of a family is owed no step (docs/adr/0214, the
         // amendment of 2026-12-09, S2).
+        // A member with children is owed its step where nothing below it
+        // works or waits for a hand-off, and the steps inside it are owed
+        // theirs (docs/adr/0214, the amendment of 2026-12-09, S26).
+        let step_enabled = if instance.children {
+            STEP_ENABLED
+        } else {
+            "StepEnabled"
+        };
         let enabled = match instance.family {
             Some((family, index)) => {
-                format!("f{family}[{index}] = <<>> \\/ ~M{number}!StepEnabled")
+                format!("f{family}[{index}] = <<>> \\/ ~M{number}!{step_enabled}")
             }
-            None => format!("~M{number}!StepEnabled"),
+            None => format!("~M{number}!{step_enabled}"),
         };
         fair.push(format!(
             "([]<>({enabled}) \\/ []<><<M{number}!PStep>>_mvars{number})"
         ));
         fair.push(format!("M{number}!TimeGoesOn"));
+        if instance.children {
+            fair.push(format!("M{number}!{CHILDREN_FAIR}"));
+        }
     }
     for wire in parts.wires.iter().filter(|wire| wire.durable) {
         let (from, to) = (wire.from + 1, parts.receiver(wire.to));
@@ -3642,6 +3728,10 @@ fn progress_text(parts: &Parts<'_>) -> String {
         let number = instance.number;
         if instance.most > 0 || instance.cuts {
             ends.push(format!("M{number}!BoundReached"));
+        } else if instance.children {
+            // docs/adr/0214, the amendment of 2026-12-09, S25: a member's
+            // hand-off to a child withheld is a bound of its own.
+            ends.push(format!("<>[]~M{number}!{WITHIN_HAND_OFFS}"));
         }
         if instance.most == 0 || instance.family.is_some() {
             continue;
