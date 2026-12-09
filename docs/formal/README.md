@@ -373,8 +373,10 @@ post (docs/adr/0214, the amendment of 2026-12-09): the host's open, each frame h
 refusal, and the close are each a step of the link's model and the member's `Arrive` of the event it posts, with a
 value the member's exploration names, and a frame of an instance that is closed arrives nowhere; the engine's
 promises of a link's frames (`DiscardStale`, `RefusalKeepsOpen`) are constants of the product's module, which every
-run gives TRUE. A verdict that holds names each of those counts the search reached (the most events to a member,
-by its name, `the most events a wire holds (1)` and `the most entries a journal holds (2)`), each set of values a
+run gives TRUE. A violation of a guarantee of a deployment is placed in the documents before TLC's account of it:
+each step of a member at the lines of the transitions it took, each step of a link at the line of its import. A
+verdict that holds names each of those counts the search reached (the most events to a member, by its name, `the
+most events a wire holds (1)` and `the most entries a journal holds (2)`), each set of values a
 member's exploration names, with the member's name before it, and `one session of the pool` or `one instance of the
 open machine` for a member the deployment runs many of, of which the product holds one. A condition reads each
 machine by its name, at that machine's last observation and once each machine it reads has made one:

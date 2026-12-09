@@ -457,7 +457,10 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # host posts the server comes as LinkChannel.tla says a host may post it,
     # and a frame of an instance that is closed is discarded, so the server
     # never takes a note after the close, which its environment alone would
-    # give it.
+    # give it. Without that promise TLC finds the note after the close, and
+    # the run comes back as the lines of the documents, which the ignored
+    # test the_run_without_discarding_stale_frames_comes_back_as_document_lines
+    # of the judge of a deployment shows with the same pinned TLC.
     judge_properties listen_properties.scxml listen_exploration.scxml 0 \
         "every property holds as judged"
     # docs/adr/0214, D9: a post and the gate it guards, each of which keeps
