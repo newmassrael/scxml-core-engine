@@ -5505,6 +5505,15 @@
                 "null"
               ]
             },
+            "group": {
+              "description": "The `most` of `<sce:group>`: the most changes a causal group of the product holds (docs/adr/0214, D6 and D7); none where the exploration writes no `<sce:group>`.",
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "host_processors": {
               "description": "The `host-processors` of `<sce:machine>`, in the order written: the `type` of each Event I/O Processor the build's host is declared to serve (docs/adr/0214, D2), as `generate --host-processor` names each.",
               "items": {
