@@ -238,3 +238,150 @@ fn a_document_of_another_data_model_is_refused() {
     );
     assert!(!wrote, "a refused document left a file of its surface");
 }
+
+/// The record of the value `board` a subscriber is given (docs/adr/0152, D6):
+/// the event schema of `field.notify.board`, which the subscriber imports.
+const BOARD_SCHEMA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0"
+       sce:kind="event-schema" name="schema_board" sce:event-name="field.notify.board">
+  <datamodel>
+    <data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="title" sce:type="string[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A machine that subscribes to `board` on its server: it takes
+/// `field.notify.board`, of the schema it imports, and `stop`, which a page
+/// raises.
+const WATCHER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0"
+       initial="watching" datamodel="sce-static" name="watcher">
+  <sce:import kind="event-schema" src="schema_board.scxml" as="Board"/>
+  <datamodel>
+    <data id="seen" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="watching">
+    <transition event="field.notify.board" type="internal">
+      <assign location="seen" expr="_event.data.id"/>
+    </transition>
+    <transition event="stop" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>
+"#;
+
+/// `sce-codegen surface` run on the document `text`, written as `<stem>.scxml`
+/// beside `schemas` (each a file name and its text): its output, and the module
+/// and the declaration it wrote, where it wrote them.
+fn surface_of(
+    label: &str,
+    stem: &str,
+    text: &str,
+    schemas: &[(&str, &str)],
+) -> (std::process::Output, Option<(String, String)>) {
+    let dir = scratch(label);
+    for (name, schema) in schemas {
+        std::fs::write(dir.join(name), schema).expect("write the schema");
+    }
+    let document = dir.join(format!("{stem}.scxml"));
+    std::fs::write(&document, text).expect("write the document");
+    let out_dir = dir.join("out");
+    let out = Command::new(sce_codegen_bin())
+        .arg("surface")
+        .arg(&document)
+        .arg("--out-dir")
+        .arg(&out_dir)
+        .output()
+        .expect("run sce-codegen surface");
+    let read = |file: String| std::fs::read_to_string(out_dir.join(file)).ok();
+    let written = read(format!("{stem}.mjs")).zip(read(format!("{stem}.d.mts")));
+    let _ = std::fs::remove_dir_all(&dir);
+    (out, written)
+}
+
+/// docs/adr/0152, D6 and D7: a value the machine subscribes to on its server is
+/// given to it by its core as `field.notify.<value>`, so the surface offers no
+/// page that event, and tells the page the whole value each time its version
+/// moves, typed by the schema the document imports, as it tells a snapshot.
+#[test]
+fn the_surface_tells_the_page_each_value_the_machine_subscribes_to() {
+    let (out, written) = surface_of(
+        "subscribed",
+        "watcher",
+        WATCHER,
+        &[("schema_board.scxml", BOARD_SCHEMA)],
+    );
+    assert!(
+        out.status.success(),
+        "a machine that subscribes to a value of a schema is given a surface: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (module, declaration) = written.expect("the surface was written");
+    assert!(
+        declaration.contains("export type ValueName = \"board\";")
+            && declaration.contains("export interface Subscribed {\n  readonly \"board\": {")
+            && declaration.contains("readonly \"id\": number;")
+            && declaration.contains("readonly \"title\": string;"),
+        "the value is not typed by the schema the document imports:\n{declaration}"
+    );
+    assert!(
+        declaration.contains(
+            "subscribeValue<N extends ValueName>(name: N, listener: (value: Subscribed[N]) => void)"
+        ) && declaration
+            .contains("subscribeValue(name: ValueName, listener: (value: string) => void)"),
+        "neither the surface nor its port subscribes to a value:\n{declaration}"
+    );
+    assert!(
+        declaration.contains("export type Event =\n  | { readonly name: \"stop\" };")
+            && !declaration.contains("\"field.notify.board\"")
+            && !module.contains("\"field.notify.board\""),
+        "the event the core gives the machine a value by is offered to a page:\n{declaration}"
+    );
+    assert!(
+        module.contains("export const VALUES = Object.freeze([\n  \"board\",\n]);")
+            && module.contains(
+                "port.subscribeValue(name, (text) => listener(frozen(JSON.parse(text))))"
+            )
+            && module.contains("typeof port.subscribeValue !== \"function\""),
+        "the module does not hand the page the value its port gives:\n{module}"
+    );
+}
+
+/// A machine that subscribes to no value has a surface of no value: no name, no
+/// type and nothing its port must do for one.
+#[test]
+fn a_machine_that_subscribes_to_no_value_has_a_surface_of_none() {
+    let (module, declaration) = surface("no-value");
+    for text in [&module, &declaration] {
+        assert!(
+            !text.contains("subscribeValue") && !text.contains("VALUES"),
+            "a surface of a machine that subscribes to nothing names a value:\n{text}"
+        );
+    }
+}
+
+/// A machine that takes `field.notify.<value>` and imports no schema of it is
+/// given a value of no type, which no page can be told: refused by name, and
+/// nothing is written.
+#[test]
+fn a_value_of_no_schema_is_refused() {
+    let unschemed = WATCHER
+        .replace(
+            "  <sce:import kind=\"event-schema\" src=\"schema_board.scxml\" as=\"Board\"/>\n",
+            "",
+        )
+        .replace("field.notify.board", "field.notify.chat")
+        .replace("_event.data.id", "seen + 1");
+    let (out, written) = surface_of("unschemed", "watcher", &unschemed, &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        !out.status.success(),
+        "a value of no schema was given a surface"
+    );
+    assert!(
+        stderr.contains("field.notify.chat") && stderr.contains("no event schema"),
+        "the refusal does not name the value's event: {stderr}"
+    );
+    assert!(written.is_none(), "a refused document left its surface");
+}

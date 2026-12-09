@@ -22,6 +22,13 @@
 //!   the event each schema the document imports declares, where a transition
 //!   takes it, with the schema's payload; and every other event a transition
 //!   takes, by its name, which carries no data.
+//! - The values are those the machine subscribes to on its server
+//!   (docs/adr/0152, D6 and D7): each `field.notify.<value>` it takes, whose
+//!   event schema it imports, is given to it by its core and raised by no
+//!   page, so it is no event of the surface; the surface tells the page the
+//!   whole value each time its version moves, typed by that schema, in the
+//!   shape of a snapshot. A machine that subscribes to none has a surface of
+//!   no value.
 //! - The snapshot is what a host of every backend reads of a machine
 //!   (docs/SCE_ACCEPTED_SUBSET.md section 2.15, "Snapshot"): every state the
 //!   machine is in, its published variables (`sce:direction="out"`) and whether
@@ -54,6 +61,11 @@ const MODULE: &str = "surface/surface.mjs.jinja2";
 /// The template of the declaration.
 const DECLARATION: &str = "surface/surface.d.mts.jinja2";
 
+/// The prefix of the event that gives the machine the value of a subscription
+/// (docs/adr/0152, D6), `field.notify.<value>`: its core gives it, and no page
+/// raises it.
+const NOTIFY: &str = "field.notify.";
+
 /// The surface of one statechart: the events it takes, and its two texts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageSurface {
@@ -62,6 +74,8 @@ pub struct PageSurface {
     pub machine: String,
     /// Each event the machine takes from outside, in the order of their names.
     pub events: Vec<TakenEvent>,
+    /// Each value the machine subscribes to, in the order of their names.
+    pub values: Vec<SubscribedValue>,
     /// The JavaScript module.
     pub module: String,
     /// Its TypeScript declaration. A declaration of an ECMAScript module ends in
@@ -79,10 +93,23 @@ pub struct TakenEvent {
     pub schema: Option<String>,
 }
 
+/// A value the machine subscribes to on its server, and the schema of what it
+/// holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscribedValue {
+    /// The value's name, the id of its publisher's variable, as
+    /// `field.notify.<name>` carries it.
+    pub name: String,
+    /// The payload schema of the event schema of `field.notify.<name>` the
+    /// document imports, with no source hash: the whole value.
+    pub schema: String,
+}
+
 /// The surface of `model`, a statechart parsed with its imports and analyzed.
 ///
 /// Refused, with `generate/unsupported-feature`, for a document of another data
 /// model, whose values have no type to write; for an event two schemas declare;
+/// for a value the machine subscribes to whose event it imports no schema of;
 /// and for a published variable or a payload that has no wire form.
 pub fn of(model: &SCXMLModel) -> Result<PageSurface, GenerateError> {
     if model.datamodel != Datamodel::SceStatic {
@@ -92,7 +119,7 @@ pub fn of(model: &SCXMLModel) -> Result<PageSurface, GenerateError> {
             model.name
         )));
     }
-    let events = taken_events(model)?;
+    let (events, values) = subscribed_values(taken_events(model)?)?;
     let mut definitions = Definitions::default();
     let mut payloads = Vec::new();
     for event in &events {
@@ -102,6 +129,14 @@ pub fn of(model: &SCXMLModel) -> Result<PageSurface, GenerateError> {
             let typed = ts_type(&schema, 1).map_err(|why| untyped(&event.name, &why))?;
             payloads.push(format!("  readonly {}: {typed};", quoted(&event.name)));
         }
+    }
+    let value_names: Vec<String> = values.iter().map(|value| quoted(&value.name)).collect();
+    let mut subscribed = Vec::new();
+    for value in &values {
+        let schema = parsed(&value.schema, &value.name)?;
+        definitions.take(&schema)?;
+        let typed = ts_type(&schema, 1).map_err(|why| untyped(&value.name, &why))?;
+        subscribed.push(format!("  readonly {}: {typed};", quoted(&value.name)));
     }
     let published = published_schema(model)?;
     definitions.take(&published)?;
@@ -127,11 +162,15 @@ pub fn of(model: &SCXMLModel) -> Result<PageSurface, GenerateError> {
         event_type => event_type(&events),
         states => state_type(model),
         variables => variables.join("\n"),
+        values => minijinja::Value::from_serialize(&value_names),
+        value_names => value_names.join(" | "),
+        subscribed => subscribed.join("\n"),
     };
     let (module, declaration) = render(&context)?;
     Ok(PageSurface {
         machine: model.name.clone(),
         events,
+        values,
         module,
         declaration,
     })
@@ -208,6 +247,37 @@ fn taken_events(model: &SCXMLModel) -> Result<Vec<TakenEvent>, GenerateError> {
             })
         })
         .collect()
+}
+
+/// `taken` parted into the events a page raises and the values the machine
+/// subscribes to: each `field.notify.<value>` is a value, whose schema is what
+/// it holds, and is refused where it carries no data, as it then has no type.
+fn subscribed_values(
+    taken: Vec<TakenEvent>,
+) -> Result<(Vec<TakenEvent>, Vec<SubscribedValue>), GenerateError> {
+    let mut events = Vec::new();
+    let mut values = Vec::new();
+    for event in taken {
+        let value = event
+            .name
+            .strip_prefix(NOTIFY)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let Some(name) = value else {
+            events.push(event);
+            continue;
+        };
+        let Some(schema) = event.schema else {
+            return Err(GenerateError::unsupported(format!(
+                "the machine takes `{}`, by which its core gives it the value `{name}` it \
+                 subscribes to (docs/adr/0152, D6), and imports no event schema of it that \
+                 holds a field, so the value has no type a page is told it by",
+                event.name
+            )));
+        };
+        values.push(SubscribedValue { name, schema });
+    }
+    Ok((events, values))
 }
 
 /// The schema of the published variables: an object of every variable the
@@ -579,5 +649,42 @@ mod tests {
             "\n  | { readonly name: \"go\" }\n  | { readonly name: \"set\"; readonly data: Payloads[\"set\"] }"
         );
         assert_eq!(event_type(&[]), " never");
+    }
+
+    /// docs/adr/0152, D6: `field.notify.<value>` gives the machine the value of a
+    /// subscription, so it is a value of the surface and no event a page raises,
+    /// and one that carries no data is refused, as it has no type.
+    #[test]
+    fn a_value_the_machine_subscribes_to_is_no_event_a_page_raises() {
+        let (events, values) = subscribed_values(vec![
+            TakenEvent {
+                name: "field.notify.board".to_string(),
+                schema: Some("{}".to_string()),
+            },
+            TakenEvent {
+                name: "go".to_string(),
+                schema: None,
+            },
+        ])
+        .expect("a value of a schema is a value of the surface");
+        assert_eq!(
+            events,
+            vec![TakenEvent {
+                name: "go".to_string(),
+                schema: None,
+            }]
+        );
+        assert_eq!(
+            values,
+            vec![SubscribedValue {
+                name: "board".to_string(),
+                schema: "{}".to_string(),
+            }]
+        );
+        assert!(subscribed_values(vec![TakenEvent {
+            name: "field.notify.chat".to_string(),
+            schema: None,
+        }])
+        .is_err());
     }
 }

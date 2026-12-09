@@ -4,8 +4,9 @@
     object it is. -#}
 // The surface a page is written against for the statechart {{ machine }}
 // (docs/adr/0117, D7): the events the machine takes, a function that raises
-// one, and a subscription to the snapshot it publishes, over a port to the
-// machine the page holds. It holds no rule of the document. What a type cannot
+// one, a subscription to the snapshot it publishes, and one to each value it
+// subscribes to on its server (docs/adr/0152, D7), over a port to the machine
+// the page holds. It holds no rule of the document. What a type cannot
 // hold at run time, since a page may be written in JavaScript, it checks here,
 // by the payload schema the schema unit of each event declares (docs/adr/0087,
 // section 1), and refuses before anything reaches the port. Its declaration is
@@ -41,12 +42,26 @@ const TAKES = new Map([
 
 /** The name of each event the machine takes. */
 export const EVENTS = Object.freeze([...TAKES.keys()]);
+{% if values %}
+
+/**
+ * The name of each value the machine subscribes to on its server (docs/adr/0152, D6), which its
+ * core gives it as field.notify.<name>: no event a page raises.
+ */
+export const VALUES = Object.freeze([
+{% for value in values %}
+  {{ value }},
+{% endfor %}
+]);
+{% endif %}
 
 /**
  * The surface over port, the machine the page holds: port.raise(name, data) hands it the
  * event name with data, the JSON text of its payload or null for an event that carries none,
  * and port.subscribe(listener) calls listener with the JSON text of each snapshot and answers
- * a function that stops it.
+ * a function that stops it. For a machine that subscribes to values, port.subscribeValue(name,
+ * listener) calls listener with the JSON text of the whole value name each time its version
+ * moves, and answers a function that stops it.
  */
 export function bind(port) {
   if (
@@ -57,6 +72,11 @@ export function bind(port) {
   ) {
     throw new TypeError("a surface is bound to a port that raises an event and subscribes to snapshots");
   }
+{% if values %}
+  if (typeof port.subscribeValue !== "function") {
+    throw new TypeError("a surface of a machine that subscribes to values is bound to a port that gives them");
+  }
+{% endif %}
   return Object.freeze({
     raise(event) {
       const [name, data] = admitted(event);
@@ -68,6 +88,17 @@ export function bind(port) {
       }
       return port.subscribe((text) => listener(frozen(JSON.parse(text))));
     },
+{% if values %}
+    subscribeValue(name, listener) {
+      if (!VALUES.includes(name)) {
+        throw new TypeError("the machine subscribes to no value " + JSON.stringify(name));
+      }
+      if (typeof listener !== "function") {
+        throw new TypeError("a subscription is given a function to call with each value");
+      }
+      return port.subscribeValue(name, (text) => listener(frozen(JSON.parse(text))));
+    },
+{% endif %}
   });
 }
 

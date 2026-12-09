@@ -629,6 +629,13 @@ Steps 5 and 6, the server and the client (2026-12-09).
     subscription to carry, and `sce/src/mesh/HttpsClientCore.cpp` takes neither the holding nor a value's record. A
     C++ client that subscribes is a change of D9 first, with its own model run, and then the holding's rules there
     held to the proofs of `values/taking.rs`.
+22. **The page's surface presents each value its machine subscribes to** (2026-12-09). `sce-codegen surface` reads
+    the values from the document alone, each `field.notify.X` a transition takes with the event schema it imports: no
+    event a page raises, since the core gives it (item 13), but a value `X` the surface's `subscribeValue` hands
+    the page whole, typed by that schema, each time its version moves, over the port's `subscribeValue`, as
+    `subscribe` hands it a snapshot (D7). A `field.notify.X` of no schema with a field is refused, as its value has
+    no type; a machine that subscribes to none has the surface it had. Which values a node may subscribe to stays the
+    deployment's (D1), and the node's `subscribe` is how the page asks for one.
 
 ## Sources
 
