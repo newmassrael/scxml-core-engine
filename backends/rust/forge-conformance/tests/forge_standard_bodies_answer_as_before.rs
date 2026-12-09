@@ -20,9 +20,16 @@
 //!   and the items of `state` between them, where the earlier body chose each
 //!   item of the answer anew from every row and item, each judged by a walk of
 //!   the whole log.
+//! - `merkle_prune_answers_as_its_counting_body`: `sce:std/merge/merkle_prune`
+//!   reads the siblings after a node from where it stands and an ancestor's
+//!   place by a binary search, ending the walk at an ancestor that is a node,
+//!   where the earlier body counted the siblings at each step of the walk over
+//!   the whole digest.
 //!
 //! Gated on `alloc`, as the numerical harness is.
 #![cfg(feature = "alloc")]
+
+use std::collections::BTreeSet;
 
 use sce_portable_bytes::{Inline, ListStorage};
 
@@ -52,6 +59,12 @@ mod generated {
     pub mod item_version {
         include!(concat!(env!("OUT_DIR"), "/item_version.rs"));
     }
+    pub mod merkle_node {
+        include!(concat!(env!("OUT_DIR"), "/merkle_node.rs"));
+    }
+    pub mod merkle_prune {
+        include!(concat!(env!("OUT_DIR"), "/merkle_prune.rs"));
+    }
 }
 
 use generated::acl_ace::AclAcePayload;
@@ -59,6 +72,7 @@ use generated::acl_edge::AclEdgePayload;
 use generated::acl_privilege::AclPrivilegePayload;
 use generated::change_entry::ChangeEntryPayload;
 use generated::item_version::ItemVersionPayload;
+use generated::merkle_node::MerkleNodePayload;
 
 /// What a call answers: the list it returns, or the name of its failure in the
 /// contract (`precondition`, `capacity-exceeded`).
@@ -586,4 +600,172 @@ fn changes_apply_answers_as_its_selecting_body() {
         within, 3,
         "the rounds of 128 items fit the answer, those of 256 do not"
     );
+}
+
+// sce:std/merge/merkle_prune
+
+/// A node of a digest: its depth, its prefix and its hash.
+type Node = (u8, u64, u32);
+
+/// The nodes `sce:std/merge/merkle_prune` keeps of `nodes`.
+fn pruned(nodes: &[Node], keep: u32) -> Answer<Node> {
+    let nodes: Vec<MerkleNodePayload> = nodes
+        .iter()
+        .map(|&(depth, prefix, hash)| MerkleNodePayload {
+            depth,
+            prefix,
+            hash,
+        })
+        .collect();
+    let mut out = <Inline as ListStorage>::empty_list();
+    generated::merkle_prune::merkle_prune(&nodes, keep, &mut out)
+        .map_err(|failure| failure.contract_name())?;
+    Ok(out
+        .as_slice()
+        .iter()
+        .map(|node: &MerkleNodePayload| (node.depth, node.prefix, node.hash))
+        .collect())
+}
+
+/// The nodes kept as the body before the digest was read once kept them,
+/// written here as it was: each node held to the order as it is met, then a
+/// walk from it up to the root that counts, at each step, the siblings that
+/// sort after it over the whole digest.
+fn pruned_by_the_earlier_body(nodes: &[Node], keep: u32) -> Answer<Node> {
+    if keep < 1 {
+        return Err(PRECONDITION);
+    }
+    let mut out = Vec::new();
+    let mut previous: Option<(u8, u64)> = None;
+    for &node in nodes {
+        let (depth, prefix, _) = node;
+        if depth > 30 || previous.is_some_and(|before| (depth, prefix) <= before) {
+            return Err(PRECONDITION);
+        }
+        previous = Some((depth, prefix));
+        let (mut kept, mut d, mut p) = (true, depth, prefix);
+        while kept && d >= 1 {
+            let after = nodes
+                .iter()
+                .filter(|&&(at, other, _)| at == d && (d == 1 || other / 3 == p / 3) && other > p)
+                .count();
+            kept = after < keep as usize;
+            p = if d >= 2 { p / 3 } else { 0 };
+            d -= 1;
+        }
+        if kept {
+            if out.len() == 2048 {
+                return Err(CAPACITY_EXCEEDED);
+            }
+            out.push(node);
+        }
+    }
+    Ok(out)
+}
+
+/// The hash a test gives the node at `depth` and `prefix`: any value, as long
+/// as the answer carries it.
+fn hash_of(depth: u8, prefix: u64) -> u32 {
+    (prefix as u32).wrapping_mul(31) ^ u32::from(depth)
+}
+
+/// A list in ascending (depth, prefix), one of three shapes: nodes at a few
+/// depths and prefixes, now and then a prefix at the top of its type; the
+/// digests of a few changes a minute or so apart, each node of each path, now
+/// and then with some of them left out; or nodes at any of the 31 depths.
+fn digest_of(rng: &mut Rng) -> Vec<Node> {
+    let mut keys: BTreeSet<(u8, u64)> = BTreeSet::new();
+    match rng.below(3) {
+        0 => {
+            let (depths, prefixes) = (1 + rng.below(6), 1 + rng.below(12));
+            for _ in 0..rng.below(20) {
+                let depth = rng.below(depths) as u8;
+                let prefix = if rng.chance(5) {
+                    u64::MAX - rng.below(4) as u64
+                } else {
+                    rng.below(prefixes) as u64
+                };
+                keys.insert((depth, prefix));
+            }
+        }
+        1 => {
+            let base = rng.below(1000) as u64 * 1000;
+            for _ in 0..rng.below(6) {
+                let minute = base + rng.below(50) as u64;
+                for depth in 0..=30u8 {
+                    keys.insert((depth, minute / 3u64.pow(30 - u32::from(depth))));
+                }
+            }
+            if rng.chance(30) {
+                keys.retain(|_| !rng.chance(20));
+            }
+        }
+        _ => {
+            for _ in 0..rng.below(40) {
+                let depth = rng.below(31) as u8;
+                keys.insert((depth, rng.below(30) as u64));
+            }
+        }
+    }
+    keys.into_iter()
+        .map(|(depth, prefix)| (depth, prefix, hash_of(depth, prefix)))
+        .collect()
+}
+
+/// `sce:std/merge/merkle_prune` against the body before it on random lists:
+/// digests whose every node has its parent, digests with nodes left out, so an
+/// ancestor is often no node, nodes at all depths, prefixes at the top of their
+/// type, a node given twice, and every `keep` from 0 to past any sibling count;
+/// then digests of forty changes over the whole clock, about a thousand
+/// nodes, at `keep` 1 and 2. Red if the siblings after a node are read past
+/// the next two, if an ancestor's place is the first prefix at or above it
+/// rather than above it (a node then reads as its own ancestor's sibling), or
+/// if a node whose parent is a node is decided without its parent's verdict.
+#[test]
+fn merkle_prune_answers_as_its_counting_body() {
+    let mut rng = Rng(0x5EED_3E2C_0001);
+    let (mut dropped, mut refused) = (0, 0);
+    for round in 0..6_000 {
+        let mut nodes = digest_of(&mut rng);
+        if rng.chance(4) && nodes.len() > 1 {
+            let again = nodes[rng.below(nodes.len())];
+            nodes.push(again);
+        }
+        let keep = [1, 1, 2, 2, 3, 0, 1000][rng.below(7)];
+        let earlier = pruned_by_the_earlier_body(&nodes, keep);
+        dropped += usize::from(earlier.as_ref().is_ok_and(|out| out.len() < nodes.len()));
+        refused += usize::from(earlier.is_err());
+        assert_eq!(
+            pruned(&nodes, keep),
+            earlier,
+            "round {round}: nodes {nodes:?}, keep {keep}"
+        );
+    }
+    assert!(
+        dropped > 1_000,
+        "a node is dropped often enough to be judged: {dropped}"
+    );
+    assert!(
+        refused > 600,
+        "a list is refused often enough to be judged: {refused}"
+    );
+    for keep in [1, 2] {
+        let mut keys: BTreeSet<(u8, u64)> = BTreeSet::new();
+        for _ in 0..40 {
+            let minute = rng.step() % 153_722_867_280_912;
+            for depth in 0..=30u8 {
+                keys.insert((depth, minute / 3u64.pow(30 - u32::from(depth))));
+            }
+        }
+        let nodes: Vec<Node> = keys
+            .into_iter()
+            .map(|(depth, prefix)| (depth, prefix, hash_of(depth, prefix)))
+            .collect();
+        assert!(nodes.len() > 800, "{} nodes", nodes.len());
+        assert_eq!(
+            pruned(&nodes, keep),
+            pruned_by_the_earlier_body(&nodes, keep),
+            "forty changes over the whole clock, keep {keep}"
+        );
+    }
 }
