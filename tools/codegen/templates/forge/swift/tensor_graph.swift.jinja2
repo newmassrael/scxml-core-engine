@@ -26,7 +26,12 @@
 {% macro lit64(v) %}{% if v < -9223372036854775807 %}Int64.min{% else %}{{ v }}{% endif %}{% endmacro %}
 {% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% else %}{{ lit64(v) }}{% endif %}{% endmacro %}
 {% macro part(p) %}{% if p.reversed %}({{ p.modulus - 1 }} - sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %} % {{ p.modulus }}){% else %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
-{% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
+{% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}{{ r.base or 0 }}{% endfor %}{% if r.offset and r.base %}{% if r.base > 0 %} + {{ r.base }}{% else %} - {{ -r.base }}{% endif %}{% endif %}]{% endmacro %}
+{% macro within(ws) %}{% for w in ws %}{% if w.least is not none %}{{ part(w.index) }} >= {{ w.least }}{% if w.below is not none %} && {% endif %}{% endif %}{% if w.below is not none %}{{ part(w.index) }} < {{ w.below }}{% endif %}{% if not loop.last %} && {% endif %}{% endfor %}{% endmacro %}
+{# PAD reads its input where the element's coordinate along each padded
+   dimension is of the input (`within`), and writes its `pad` elsewhere;
+   CONCAT reads the input whose coordinates along the axis hold the
+   element's. #}
 {% macro wide(r) %}Int64({{ at(r) }}){% endmacro %}
 {% macro to(held, v) %}{{ swtype(held) }}(truncatingIfNeeded: {{ v }}){% endmacro %}
 {% macro pick(c) %}{% if c.one is not none %}{{ lit64(c.one) }}{% else %}([{% for v in c.each %}{{ lit64(v) }}{% if not loop.last %}, {% endif %}{% endfor %}] as [Int64])[sce_channel]{% endif %}{% endmacro %}
@@ -217,6 +222,10 @@ public enum {{ struct_name }} {
 {% endif %}
 {% elif c.kind == "rearrange" %}
             {{ s.ident }}[sce_o] = {{ at(c.input) }}
+{% elif c.kind == "pad" %}
+            {{ s.ident }}[sce_o] = ({{ within(c.within) }}) ? {{ at(c.input) }} : {{ lit(s.held, c.pad) }}
+{% elif c.kind == "concat" %}
+            {{ s.ident }}[sce_o] = {% for p in c.pieces %}{% if p.below is not none %}{{ part(c.along) }} < {{ p.below }} ? {{ at(p.input) }} : {% else %}{{ at(p.input) }}{% endif %}{% endfor %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
             let sce_value: Int64 = {% if r.mask is not none %}({{ wide(r.input) }} & {{ lit64(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp) }}

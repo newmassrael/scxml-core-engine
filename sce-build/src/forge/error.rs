@@ -1959,18 +1959,21 @@ pub enum ValidationError {
     },
 
     /// docs/adr/0177, D5: an input PRO-INT makes a compile time constant that
-    /// reads a value no CONST defines.
+    /// reads a value no CONST defines, or a `shape_t` one that reads a value
+    /// no CONST_SHAPE defines; `definer` names the operator that is to
+    /// define it.
     ///
     /// Wire code: `tensor-graph/argument-not-constant`.
     #[error(
-        "{element}: {argument} reads '{value}', which no CONST defines; PRO-INT makes {argument} \
-         a compile time constant, which a conformant graph connects to the output of a CONST \
-         (docs/adr/0177, D5)"
+        "{element}: {argument} reads '{value}', which no {definer} defines; PRO-INT makes \
+         {argument} a compile time constant, which a conformant graph connects to the output \
+         of a {definer} (docs/adr/0177, D5)"
     )]
     TensorGraphArgumentNotConstant {
         element: String,
         argument: String,
         value: String,
+        definer: String,
     },
 
     /// docs/adr/0177, D2 and D7: an operator of a tensor graph with a

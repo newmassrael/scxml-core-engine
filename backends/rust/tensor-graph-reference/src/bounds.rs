@@ -38,7 +38,9 @@ use crate::elementwise::{
     constant_requires, most_shift, plan_elementwise, product_round, shift_condition, Elementwise,
     Plan,
 };
-use crate::layout::{plan_reverse, plan_transpose};
+use crate::layout::{
+    piece_of, plan_concat, plan_pad, plan_reverse, plan_slice, plan_tile, plan_transpose, unpadded,
+};
 use crate::ops::{
     check_clamp, check_reshape, plan_argmax, plan_matmul, plan_rescale, MatmulPlan, Rescale,
     RescalePlan, RoundingMode,
@@ -1054,4 +1056,141 @@ pub fn transpose(input: &Bounds, perms: &[i32], shape: &[usize]) -> Result<Bound
         }
         Ok(input.at(&read))
     })
+}
+
+/// SLICE's bounds: the input's intervals of the block it reads, the output
+/// varying along a dimension where the input does.
+pub fn slice(
+    input: &Bounds,
+    start: &Tensor,
+    size: &Tensor,
+    shape: &[usize],
+) -> Result<Bounds, Invalid> {
+    let first = plan_slice(
+        input.tensor_type(),
+        start,
+        size,
+        TensorType {
+            dtype: input.dtype,
+            shape,
+        },
+    )?;
+    let rank = input.shape.len();
+    let extents = varying(input, rank, shape);
+    tabulate(Operator::Slice, input.dtype, shape, extents, |index| {
+        let read: Vec<usize> = index
+            .iter()
+            .zip(&first)
+            .map(|(&at, &from)| at + from)
+            .collect();
+        Ok(input.at(&read))
+    })
+}
+
+/// PAD's bounds: `pad_const` at a padding element and the input's interval
+/// at every other, the output varying along a dimension where the input
+/// does or that is padded.
+pub fn pad(
+    input: &Bounds,
+    padding: &Tensor,
+    pad_const: &Tensor,
+    shape: &[usize],
+) -> Result<Bounds, Invalid> {
+    let plan = plan_pad(
+        input.tensor_type(),
+        padding,
+        pad_const,
+        TensorType {
+            dtype: input.dtype,
+            shape,
+        },
+    )?;
+    let rank = input.shape.len();
+    let extents: Vec<usize> = shape
+        .iter()
+        .zip(&input.shape)
+        .enumerate()
+        .map(|(axis, (&extent, &input_extent))| {
+            if input.varies_along(rank, axis) || extent != input_extent {
+                extent
+            } else {
+                1
+            }
+        })
+        .collect();
+    tabulate(Operator::Pad, input.dtype, shape, extents, |index| {
+        Ok(match unpadded(index, &plan.before, &input.shape) {
+            Some(read) => input.at(&read),
+            None => Interval::exactly(plan.pad),
+        })
+    })
+}
+
+/// TILE's bounds: the input's intervals repeated, the output varying along a
+/// dimension where the input does.
+pub fn tile(input: &Bounds, multiples: &Tensor, shape: &[usize]) -> Result<Bounds, Invalid> {
+    plan_tile(
+        input.tensor_type(),
+        multiples,
+        TensorType {
+            dtype: input.dtype,
+            shape,
+        },
+    )?;
+    let rank = input.shape.len();
+    let extents = varying(input, rank, shape);
+    tabulate(Operator::Tile, input.dtype, shape, extents, |index| {
+        let read: Vec<usize> = index
+            .iter()
+            .zip(&input.shape)
+            .map(|(&at, &extent)| at % extent)
+            .collect();
+        Ok(input.at(&read))
+    })
+}
+
+/// CONCAT's bounds: each input's intervals where the output holds it, the
+/// output varying along a dimension where an input does, and along `axis`
+/// where it holds more than one input.
+pub fn concat(inputs: &[&Bounds], axis: i32, shape: &[usize]) -> Result<Bounds, Invalid> {
+    let dtype = inputs.first().map_or(DType::Bool, |input| input.dtype);
+    let types: Vec<TensorType<'_>> = inputs.iter().map(|input| input.tensor_type()).collect();
+    let axis = plan_concat(&types, axis, TensorType { dtype, shape })?;
+    let rank = shape.len();
+    let extents: Vec<usize> = shape
+        .iter()
+        .enumerate()
+        .map(|(d, &extent)| {
+            let varies = inputs.iter().any(|input| input.varies_along(rank, d))
+                || (d == axis && inputs.len() > 1);
+            if varies {
+                extent
+            } else {
+                1
+            }
+        })
+        .collect();
+    tabulate(Operator::Concat, dtype, shape, extents, |index| {
+        let mut read = index.to_vec();
+        let (t, at) = piece_of(inputs.iter().map(|input| input.shape[axis]), index[axis]);
+        read[axis] = at;
+        Ok(inputs[t].at(&read))
+    })
+}
+
+/// The extents of an output of `shape` that reads `input`, of `rank`
+/// dimensions, along each of its dimensions: its own where the input varies
+/// along it, 1 where it does not.
+fn varying(input: &Bounds, rank: usize, shape: &[usize]) -> Vec<usize> {
+    shape
+        .iter()
+        .enumerate()
+        .map(|(axis, &extent)| {
+            if input.varies_along(rank, axis) {
+                extent
+            } else {
+                1
+            }
+        })
+        .collect()
 }

@@ -40,7 +40,7 @@ use serde::Serialize;
 
 use super::{
     axis, boolean, checked_elements, checks_its_domain, dtype_of, held_in, integer, operator_of,
-    perms, rounding_of, value_named, Constants,
+    perms, rounding_of, value_named, values_named, Constants,
 };
 use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
@@ -159,7 +159,7 @@ pub fn held(dtype: DType) -> &'static str {
         DType::I4 | DType::I8 => "i8",
         DType::I16 => "i16",
         DType::I32 => "i32",
-        DType::I48 => "i64",
+        DType::I48 | DType::Shape => "i64",
     }
 }
 
@@ -477,13 +477,40 @@ pub(crate) struct Part {
 }
 
 /// An element of an argument: the value it is of, the type its elements are
-/// held in, and the terms of its offset, whose sum it is at (0 where there is
-/// none).
+/// held in, and the terms of its offset, whose sum with `base` it is at (0
+/// where there is none). A `base` below 0 is read only where the sum is not
+/// (PAD's and CONCAT's, the offset of the element before the input's first).
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Read {
     pub from: Source,
     pub held: &'static str,
     pub offset: Vec<Part>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub base: i64,
+}
+
+/// Whether `value` is 0, a term a lane does not print.
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+/// A dimension of a value along which PAD's output pads its input: the
+/// element's coordinate along it, `index`, is of the input where it is at
+/// least `least` and below `below`, each where it is given.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Within {
+    pub index: Part,
+    pub least: Option<usize>,
+    pub below: Option<usize>,
+}
+
+/// An input of CONCAT and the coordinates along the axis it is read at: those
+/// below `below` that no input before it holds, every one left for the last,
+/// which has no `below`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Piece {
+    pub below: Option<usize>,
+    pub input: Read,
 }
 
 /// An operand of MATMUL and its zero point, which is subtracted from it.
@@ -652,8 +679,24 @@ pub(crate) enum Compute {
         reads_offset: bool,
     },
     /// The element of `input` at the offset the element's own index reads,
-    /// moved without a conversion (REVERSE, TRANSPOSE).
+    /// moved without a conversion (REVERSE, SLICE, TILE, TRANSPOSE).
     Rearrange { input: Read, reads_offset: bool },
+    /// The element of `input` where the element's coordinate along each of
+    /// `within` is of the input, and `pad` where one is not (PAD).
+    Pad {
+        input: Read,
+        within: Vec<Within>,
+        pad: i64,
+        reads_offset: bool,
+    },
+    /// The element of the first of `pieces` whose `below` the element's
+    /// coordinate along the axis, `along`, is below, of the last where none
+    /// is (CONCAT).
+    Concat {
+        along: Part,
+        pieces: Vec<Piece>,
+        reads_offset: bool,
+    },
 }
 
 /// How a reduction folds an element into its accumulator: AND, OR, the
@@ -890,10 +933,16 @@ struct Value<'a> {
 impl Value<'_> {
     /// Its element at `offset`.
     fn read(&self, offset: &Offset) -> Read {
+        self.read_from(offset, 0)
+    }
+
+    /// Its element at `offset` moved by `base`.
+    fn read_from(&self, offset: &Offset, base: i64) -> Read {
         Read {
             from: self.source.clone(),
             held: held(self.dtype),
             offset: offset.parts.clone(),
+            base,
         }
     }
 }
@@ -1074,6 +1123,62 @@ fn lower<'m>(
     let named = |name: &str| argument(op, values, name);
     match operator {
         Operator::Const => Err("a CONST is a constant of the unit, not a step".to_string()),
+        Operator::ConstShape => Err(
+            "a CONST_SHAPE is read where its value is written, never a step of the unit"
+                .to_string(),
+        ),
+        Operator::Slice => {
+            let (read, input) = named("input1");
+            let start = constant_of(constants, op, value_named(op, "start"))?.values();
+            let input_strides = strides(input.shape);
+            let at = offset(size, read_along(shape, &input_strides), &[]);
+            let base = signed_offset(
+                start
+                    .iter()
+                    .zip(&input_strides)
+                    .map(|(&from, &step)| (from, step)),
+            )?;
+            Ok((
+                Compute::Rearrange {
+                    input: input.read_from(&at, base),
+                    reads_offset: at.reads_offset,
+                },
+                BTreeSet::from([read]),
+            ))
+        }
+        Operator::Tile => {
+            let (read, input) = named("input1");
+            // The coordinate along a dimension is the output's modulo the
+            // input's extent, which divides the output's; no dimension is
+            // merged with another.
+            let parts: Vec<Part> = shape
+                .iter()
+                .zip(strides(shape))
+                .zip(input.shape.iter().zip(strides(input.shape)))
+                .filter(|&(_, (&input_extent, _))| input_extent > 1)
+                .map(|((&extent, stride), (&input_extent, step))| Part {
+                    variable: "o",
+                    divisor: stride,
+                    modulus: (input_extent < extent || stride * extent < size)
+                        .then_some(input_extent),
+                    step,
+                    reversed: false,
+                })
+                .collect();
+            let at = Offset {
+                reads_offset: !parts.is_empty(),
+                parts,
+            };
+            Ok((
+                Compute::Rearrange {
+                    input: input.read(&at),
+                    reads_offset: at.reads_offset,
+                },
+                BTreeSet::from([read]),
+            ))
+        }
+        Operator::Pad => pad(op, named("input1"), size, constants),
+        Operator::Concat => concat(op, values, size),
         Operator::Identity | Operator::Reshape => {
             let (read, input) = named("input1");
             Ok((
@@ -1269,6 +1374,158 @@ fn lower<'m>(
         }
         elementwise => lower_elementwise(op, elementwise, values, constants, size),
     }
+}
+
+/// The dimensions of a value of `shape` an argument whose strides are
+/// `steps` is read along, each at its own coordinate.
+fn read_along(shape: &[usize], steps: &[usize]) -> Vec<Dimension> {
+    shape
+        .iter()
+        .zip(strides(shape))
+        .zip(steps)
+        .map(|((&extent, stride), &step)| Dimension {
+            stride,
+            extent,
+            step,
+        })
+        .collect()
+}
+
+/// The offset of the element each of `coordinates` with its stride names,
+/// the sum of their products, as a lane's signed term; the check held each
+/// coordinate inside its value.
+fn signed_offset(coordinates: impl Iterator<Item = (i64, usize)>) -> Result<i64, String> {
+    coordinates
+        .map(|(coordinate, stride)| {
+            i64::try_from(stride)
+                .ok()
+                .and_then(|stride| coordinate.checked_mul(stride))
+        })
+        .try_fold(0i64, |sum, term| sum.checked_add(term?))
+        .ok_or_else(|| "an offset outside i64".to_string())
+}
+
+/// The coordinate of the element at `o` of a value of `shape` and `size`
+/// elements along `dimension`.
+fn coordinate(shape: &[usize], size: usize, dimension: usize) -> Part {
+    let stride = strides(shape)[dimension];
+    let extent = shape[dimension];
+    Part {
+        variable: "o",
+        divisor: stride,
+        modulus: (stride * extent < size).then_some(extent),
+        step: 1,
+        reversed: false,
+    }
+}
+
+/// PAD: each element of the output at the input's offset less the padding
+/// before it, where its coordinate along every padded dimension is of the
+/// input, and `pad_const` where one is not; a PAD of no padding reads its
+/// input at the output's own offset.
+fn pad<'m>(
+    op: &'m TensorOp,
+    (read, input): (&'m str, &Value<'_>),
+    size: usize,
+    constants: &Constants,
+) -> Result<Lowered<'m>, String> {
+    let shape = op.shape.as_slice();
+    let padding = constant_of(constants, op, value_named(op, "padding"))?.values();
+    let pad = scalar(constants, op, "pad_const")?;
+    let input_strides = strides(input.shape);
+    let at = offset(size, read_along(shape, &input_strides), &[]);
+    let base = signed_offset(
+        padding
+            .iter()
+            .step_by(2)
+            .zip(&input_strides)
+            .map(|(&lead, &step)| (-lead, step)),
+    )?;
+    let mut within = Vec::new();
+    for (dimension, (pair, &input_extent)) in padding.chunks_exact(2).zip(input.shape).enumerate() {
+        let lead = usize::try_from(pair[0]).map_err(|_| "a padding below 0".to_string())?;
+        if pair[0] == 0 && pair[1] == 0 {
+            continue;
+        }
+        within.push(Within {
+            index: coordinate(shape, size, dimension),
+            least: (lead > 0).then_some(lead),
+            below: (pair[1] > 0).then_some(lead + input_extent),
+        });
+    }
+    let reads = BTreeSet::from([read]);
+    if within.is_empty() {
+        return Ok((
+            Compute::Rearrange {
+                input: input.read(&at),
+                reads_offset: at.reads_offset,
+            },
+            reads,
+        ));
+    }
+    Ok((
+        Compute::Pad {
+            input: input.read_from(&at, base),
+            within,
+            pad,
+            reads_offset: true,
+        },
+        reads,
+    ))
+}
+
+/// CONCAT: each element of the output read from the input that holds its
+/// coordinate along the axis, at that input's offset of the element moved
+/// back by the inputs before it; an input of no element along the axis is
+/// read nowhere, and a CONCAT of one input that has elements reads it at the
+/// output's own index.
+fn concat<'m>(op: &'m TensorOp, values: &Values<'m>, size: usize) -> Result<Lowered<'m>, String> {
+    let shape = op.shape.as_slice();
+    let along = usize::try_from(axis(op))
+        .ok()
+        .filter(|&along| along < shape.len())
+        .ok_or_else(|| "CONCAT's axis is no dimension of its output".to_string())?;
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut reads = BTreeSet::new();
+    let mut start = 0usize;
+    for name in values_named(op, "input1") {
+        let input = &values[name];
+        let extent = input.shape[along];
+        if extent == 0 {
+            continue;
+        }
+        let input_strides = strides(input.shape);
+        let at = offset(size, read_along(shape, &input_strides), &[]);
+        let base = i64::try_from(start * input_strides[along])
+            .map(|before| -before)
+            .map_err(|_| "an offset outside i64".to_string())?;
+        start += extent;
+        pieces.push(Piece {
+            below: Some(start),
+            input: input.read_from(&at, base),
+        });
+        reads.insert(name);
+    }
+    if let Some(last) = pieces.last_mut() {
+        last.below = None;
+    }
+    if let [only] = pieces.as_slice() {
+        return Ok((
+            Compute::Rearrange {
+                reads_offset: !only.input.offset.is_empty(),
+                input: only.input.clone(),
+            },
+            reads,
+        ));
+    }
+    Ok((
+        Compute::Concat {
+            along: coordinate(shape, size, along),
+            pieces,
+            reads_offset: true,
+        },
+        reads,
+    ))
 }
 
 /// A reduction: each element the fold of the elements of the input along
@@ -1851,6 +2108,7 @@ mod tests {
             graph("tensor_graph_reduce_cast"),
             graph("tensor_graph_table"),
             graph("tensor_graph_layout"),
+            graph("tensor_graph_shape"),
         ] {
             let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
             for &language in Language::ALL {
@@ -2123,6 +2381,76 @@ mod tests {
         assert_eq!(
             offset("swapped"),
             serde_json::json!([part(2, None, 1), part(1, Some(2), 3)])
+        );
+    }
+
+    /// SLICE reads its input from the block's first element on, PAD reads it
+    /// where every padded coordinate is of the input and moved back by the
+    /// padding before it, and CONCAT picks the input whose coordinates along
+    /// the axis hold the element's, each moved back by the inputs before it;
+    /// no `shape_t` constant is printed.
+    #[test]
+    fn a_step_of_a_shape_reads_its_input_where_its_constants_place_it() {
+        let (model, constants) = graph("tensor_graph_shape");
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let compute = |name: &str| {
+            let step = unit
+                .steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("a step {name}"));
+            serde_json::to_value(&step.compute).expect("serializes")
+        };
+        let part = |divisor: usize, modulus: Option<usize>, step: usize| serde_json::json!({ "variable": "o", "divisor": divisor, "modulus": modulus, "step": step });
+
+        let sliced = compute("sliced");
+        assert_eq!(sliced["kind"], "rearrange");
+        assert_eq!(sliced["input"]["base"], 1);
+        assert_eq!(
+            sliced["input"]["offset"],
+            serde_json::json!([part(2, None, 3), part(1, Some(2), 1)])
+        );
+
+        let padded = compute("padded");
+        assert_eq!(padded["kind"], "pad");
+        assert_eq!(padded["pad"], -7);
+        assert_eq!(padded["input"]["base"], -3);
+        assert_eq!(
+            padded["within"],
+            serde_json::json!([
+                { "index": part(5, None, 1), "least": 1, "below": null },
+                { "index": part(1, Some(5), 1), "least": null, "below": 3 },
+            ])
+        );
+
+        let joined = compute("joined");
+        assert_eq!(joined["kind"], "concat");
+        assert_eq!(joined["along"], part(1, Some(8), 1));
+        let pieces = joined["pieces"].as_array().expect("pieces");
+        let bases: Vec<&serde_json::Value> =
+            pieces.iter().map(|piece| &piece["input"]["base"]).collect();
+        assert_eq!(
+            bases,
+            [
+                &serde_json::Value::Null,
+                &serde_json::json!(-3),
+                &serde_json::json!(-5)
+            ]
+        );
+        let belows: Vec<&serde_json::Value> = pieces.iter().map(|piece| &piece["below"]).collect();
+        assert_eq!(
+            belows,
+            [
+                &serde_json::json!(3),
+                &serde_json::json!(5),
+                &serde_json::Value::Null
+            ]
+        );
+
+        assert_eq!(compute("tiled")["kind"], "rearrange");
+        assert!(
+            unit.constants.is_empty(),
+            "no shape_t constant and no pad_const is printed: each is read where it is written"
         );
     }
 

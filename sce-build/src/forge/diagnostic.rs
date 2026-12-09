@@ -11171,6 +11171,7 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             element,
             argument,
             value,
+            ..
         } => DiagnosticPayload {
             code: DiagnosticCode::TensorGraphArgumentNotConstant,
             stage: Stage::Validation,
@@ -19078,6 +19079,7 @@ mod tests {
                     element: "<sce:op output=\"h\">".into(),
                     argument: "A_zp".into(),
                     value: "x".into(),
+                    definer: "CONST".into(),
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:f914598cd75575d2","code":"tensor-graph/argument-not-constant","stage":"validation","spec":"ADR 0177 D5","message":"<sce:op output=\"h\">: A_zp reads 'x', which no CONST defines; PRO-INT makes A_zp a compile time constant, which a conformant graph connects to the output of a CONST (docs/adr/0177, D5)","actual":"x"}"#,

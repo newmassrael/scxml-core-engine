@@ -11031,6 +11031,22 @@
         },
         {
           "additionalProperties": false,
+          "description": "A list of inputs (`tensor_list_t`), the names of the values it reads, in order.",
+          "properties": {
+            "values": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A `bool_t` attribute.",
           "properties": {
             "bool": {

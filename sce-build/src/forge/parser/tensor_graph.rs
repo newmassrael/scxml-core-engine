@@ -238,6 +238,20 @@ fn read_port(data: &roxmltree::Node, doc: &str) -> Result<(TensorPort, Direction
     }
     let written = required_sce(data, doc, &element, "dtype")?;
     let dtype = read_dtype(data, doc, &element, "sce:dtype", &written)?;
+    if dtype == DType::Shape {
+        return Err(located(
+            data,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element,
+                attr: "sce:dtype".into(),
+                value: written,
+                rule: "a graph's inputs and outputs are tensors, never of shape_t, which is a \
+                       compile time constant a CONST_SHAPE defines"
+                    .into(),
+            },
+        ));
+    }
     let written = required_sce(data, doc, &element, "shape")?;
     let shape = read_shape(data, doc, &element, "sce:shape", &written)?;
     let requires = read_requires(data, doc, &element, dtype, &shape)?;
@@ -530,7 +544,7 @@ fn read_op(
         let written = || require_attr(node, argument.name, &element, doc);
         let value = match argument.role {
             Role::Attribute(AttributeType::Values) => continue,
-            Role::Input | Role::ConstantInput => {
+            Role::Input | Role::ConstantInput | Role::ShapeInput => {
                 let name = written()?;
                 let Some(read) = values.get(&name) else {
                     return Err(located(
@@ -542,8 +556,13 @@ fn read_op(
                         },
                     ));
                 };
-                if argument.role == Role::ConstantInput
-                    && read.definer != Definer::Operator(Operator::Const)
+                let definer = match argument.role {
+                    Role::ConstantInput => Some(Operator::Const),
+                    Role::ShapeInput => Some(Operator::ConstShape),
+                    _ => None,
+                };
+                if let Some(definer) =
+                    definer.filter(|&definer| read.definer != Definer::Operator(definer))
                 {
                     return Err(located(
                         node,
@@ -552,6 +571,7 @@ fn read_op(
                             element,
                             argument: argument.name.into(),
                             value: name,
+                            definer: definer.name().into(),
                         },
                     ));
                 }
@@ -559,6 +579,37 @@ fn read_op(
                     mode = Some(read.dtype);
                 }
                 TensorArgumentValue::Value(name)
+            }
+            Role::InputList => {
+                let text = written()?;
+                let Some(names) = read_name_list(&text) else {
+                    return Err(located(
+                        node,
+                        doc,
+                        ValidationError::AttributeRuleViolated {
+                            element,
+                            attr: argument.name.into(),
+                            value: text,
+                            rule: "a list of the names of values defined above, [a, b]".into(),
+                        },
+                    ));
+                };
+                for name in &names {
+                    let Some(read) = values.get(name) else {
+                        return Err(located(
+                            node,
+                            doc,
+                            ValidationError::TensorGraphNotAcyclic {
+                                element,
+                                value: name.clone(),
+                            },
+                        ));
+                    };
+                    if mode.is_none() {
+                        mode = Some(read.dtype);
+                    }
+                }
+                TensorArgumentValue::Values(names)
             }
             Role::Attribute(AttributeType::Bool) => match written()?.trim() {
                 "true" => TensorArgumentValue::Bool(true),
@@ -741,7 +792,7 @@ fn hold_attributes(
                 operator.name()
             ))
         } else if matches!(name, "src" | "sha256") && operator != Operator::Const {
-            Some("omitted: only a CONST holds values, and names the file of their bytes".into())
+            Some("omitted: only a CONST names the file of its values' bytes".into())
         } else if OP_ATTRIBUTES.contains(&name) || written.contains(&name) {
             None
         } else if written.is_empty() {
@@ -770,6 +821,22 @@ fn hold_attributes(
         }
     }
     Ok(())
+}
+
+/// The names the list `written` writes, `[a, b]`, or `None` where it is no
+/// such list.
+fn read_name_list(written: &str) -> Option<Vec<String>> {
+    let inner = written.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(|name| {
+            let name = name.trim();
+            (!name.is_empty()).then(|| name.to_string())
+        })
+        .collect()
 }
 
 /// The integers of `i32_t` the list `written` writes, `[1, 0]`, or `None`
@@ -811,8 +878,9 @@ fn integer_refused(
 }
 
 /// A CONST's values: its text, the elements in row-major order separated by
-/// white space, or the file `src` names with its `sha256`, one of the two;
-/// `None` for every other operator, whose text is empty.
+/// white space, or the file `src` names with its `sha256`, one of the two; a
+/// CONST_SHAPE's, its text, which names no file; `None` for every other
+/// operator, whose text is empty.
 fn read_constant(
     node: &roxmltree::Node,
     doc: &str,
@@ -837,14 +905,14 @@ fn read_constant(
             },
         )
     };
-    if operator != Operator::Const {
+    if !matches!(operator, Operator::Const | Operator::ConstShape) {
         if text.is_empty() {
             return Ok(None);
         }
         return Err(refuse(
             "values",
             text,
-            "omitted: only a CONST holds values, written as its text",
+            "omitted: only a CONST or a CONST_SHAPE holds values, written as its text",
         ));
     }
     let Some(src) = node.attribute("src") else {

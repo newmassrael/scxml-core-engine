@@ -274,7 +274,15 @@ fn a_name_of_the_specification_is_admitted_floating_point_experimental_or_unknow
     );
     assert_eq!(
         admission::operator("CONST_SHAPE"),
+        Admission::Admitted(Operator::ConstShape)
+    );
+    assert_eq!(
+        admission::operator("SLICE_SHAPE"),
         Admission::Experimental("EXT-SHAPE")
+    );
+    assert_eq!(
+        admission::data_type("shape_t"),
+        Admission::Admitted(DType::Shape)
     );
     assert_eq!(admission::operator("CONV2D"), Admission::NotYetAdmitted);
     assert_eq!(admission::operator("matmul"), Admission::Unknown);
@@ -439,6 +447,15 @@ fn an_attribute_is_of_the_type_its_argument_table_states() {
     assert_eq!(
         of(Operator::Reverse, "axis"),
         Some(Role::Attribute(AttributeType::I32))
+    );
+    assert_eq!(of(Operator::Slice, "start"), Some(Role::ShapeInput));
+    assert_eq!(of(Operator::Pad, "padding"), Some(Role::ShapeInput));
+    assert_eq!(of(Operator::Pad, "pad_const"), Some(Role::ConstantInput));
+    assert_eq!(of(Operator::Tile, "multiples"), Some(Role::ShapeInput));
+    assert_eq!(of(Operator::Concat, "input1"), Some(Role::InputList));
+    assert_eq!(
+        of(Operator::ConstShape, "values"),
+        Some(Role::Attribute(AttributeType::Values))
     );
     assert_eq!(
         of(Operator::Rescale, "rounding_mode"),

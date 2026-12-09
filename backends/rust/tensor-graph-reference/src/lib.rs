@@ -34,7 +34,9 @@
 //!   operators of the profile, each computed by [`elementwise`] as
 //!   [`Elementwise`] names it, ADD among them; the reductions, each computed
 //!   by [`reduce`] as [`Reduction`] names it; [`cast`]; [`table`]; and
-//!   [`reverse`] and [`transpose`].
+//!   the data layout operators [`concat`], [`pad`], [`reverse`], [`slice`],
+//!   [`tile`] and [`transpose`], whose `shape_t` arguments are the outputs of a
+//!   CONST_SHAPE ([`check_const_shape`]).
 //!   Every other operator of the profile is added one at a time, toward D4's
 //!   end state.
 //!
@@ -63,11 +65,14 @@ mod tensor;
 
 pub use cast::{cast, check_cast};
 pub use elementwise::{check_elementwise, elementwise, Elementwise};
-pub use layout::{check_reverse, check_transpose, reverse, transpose};
+pub use layout::{
+    check_concat, check_pad, check_reverse, check_slice, check_tile, check_transpose, concat, pad,
+    reverse, slice, tile, transpose,
+};
 pub use ops::{
-    add, argmax, check_add, check_argmax, check_clamp, check_constant, check_identity,
-    check_matmul, check_rescale, check_reshape, clamp, constant, identity, matmul, rescale,
-    reshape, Rescale, RoundingMode,
+    add, argmax, check_add, check_argmax, check_clamp, check_const_shape, check_constant,
+    check_identity, check_matmul, check_rescale, check_reshape, clamp, constant, identity, matmul,
+    rescale, reshape, Rescale, RoundingMode,
 };
 pub use reduce::{check_reduce, reduce, Reduction};
 pub use table::{check_table, table};

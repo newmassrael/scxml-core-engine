@@ -14,7 +14,7 @@
 //! which a mode of an operator that names no extension of its own requires.
 //! §tosa-2.1: an operator's arguments, inputs and attributes, and the inputs
 //! a profile makes compile time constants, which a conformant graph connects
-//! to the output of a CONST.
+//! to the output of a CONST, or of a CONST_SHAPE for a `shape_t` one.
 //! §tosa-3.5: the rounding modes, and the extension each but SINGLE_ROUND
 //! requires.
 
@@ -82,17 +82,24 @@ pub const ADMITTED_OPERATORS: [Operator; 40] = [
     Operator::Table,
     Operator::Reverse,
     Operator::Transpose,
+    Operator::ConstShape,
+    Operator::Concat,
+    Operator::Pad,
+    Operator::Slice,
+    Operator::Tile,
 ];
 
 /// The data types of PRO-INT and its Complete extensions, in the order a
-/// refusal names them.
-pub const ADMITTED_TYPES: [DType; 6] = [
+/// refusal names them; `shape_t` is the type of CONST_SHAPE's output and of
+/// the inputs that read it, never of a graph's input or output (§tosa-2.2).
+pub const ADMITTED_TYPES: [DType; 7] = [
     DType::Bool,
     DType::I4,
     DType::I8,
     DType::I16,
     DType::I32,
     DType::I48,
+    DType::Shape,
 ];
 
 /// The floating-point data types, each of PRO-FP or of an extension that
@@ -134,7 +141,7 @@ pub fn data_type(name: &str) -> Admission<DType> {
 }
 
 /// The operators of an experimental extension, each with it.
-const EXPERIMENTAL_OPERATORS: [(&str, &str); 25] = [
+const EXPERIMENTAL_OPERATORS: [(&str, &str); 24] = [
     ("ARGMIN", "EXT-ARGMIN"),
     ("AVG_POOL2D_V2", "EXT-AVGPOOL2D-V2"),
     ("MATMUL_T", "EXT-MATMUL-T"),
@@ -147,7 +154,6 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 25] = [
     ("ADD_SHAPE", "EXT-SHAPE"),
     ("ASSERT_EQUAL_SHAPE", "EXT-SHAPE"),
     ("CONCAT_SHAPE", "EXT-SHAPE"),
-    ("CONST_SHAPE", "EXT-SHAPE"),
     ("DIM", "EXT-SHAPE"),
     ("DIV_CEIL_SHAPE", "EXT-SHAPE"),
     ("DIV_FLOOR_SHAPE", "EXT-SHAPE"),
@@ -164,7 +170,7 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 25] = [
 
 /// Every other operator the specification defines, which the accepted set
 /// grows to hold one at a time (docs/adr/0177, D4).
-const OTHER_OPERATORS: [&str; 29] = [
+const OTHER_OPERATORS: [&str; 25] = [
     "AVG_POOL2D",
     "CONV2D",
     "CONV3D",
@@ -186,10 +192,6 @@ const OTHER_OPERATORS: [&str; 29] = [
     "RSQRT",
     "SIN",
     "REDUCE_PRODUCT",
-    "CONCAT",
-    "PAD",
-    "SLICE",
-    "TILE",
     "GATHER",
     "SCATTER",
     "RESIZE",
@@ -270,12 +272,14 @@ pub fn extension(name: &str) -> Admission<&'static str> {
 
 /// The extension of PRO-INT a mode of `operator` requires, `None` where
 /// PRO-INT holds it. `mode` is the type of the operator's first input (its
-/// first argument of role [`Role::Input`]), CONST's the type of its output:
+/// first argument of role [`Role::Input`], or the first value of CONCAT's
+/// list), the type of the output of CONST and of CONST_SHAPE:
 /// the type its Supported Data Types table names the mode by, `out_t`,
 /// `A_t`, `in_t` or `in_out_t`, except SELECT's, whose `bool_t` selector
 /// names none. CONST, IDENTITY, RESHAPE, RESCALE, every elementwise
-/// operator but ADD, the reductions, CAST, REVERSE and TRANSPOSE hold their
-/// 16-bit modes in PRO-INT; every other mode of a type an extension introduces requires the
+/// operator but ADD, the reductions, CAST and the data layout operators hold
+/// their 16-bit modes in PRO-INT; CONST_SHAPE's `shape_t` is PRO-INT's own;
+/// every other mode of a type an extension introduces requires the
 /// extension the type deduces.
 /// Whether the operator's table holds the mode at all is its check's to say.
 pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'static str> {
@@ -322,9 +326,14 @@ pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'stat
             | Operator::ReduceSum
             | Operator::Cast
             | Operator::Reverse
-            | Operator::Transpose => None,
+            | Operator::Transpose
+            | Operator::ConstShape
+            | Operator::Concat
+            | Operator::Pad
+            | Operator::Slice
+            | Operator::Tile => None,
         },
-        DType::Bool | DType::I8 | DType::I32 => None,
+        DType::Bool | DType::I8 | DType::I32 | DType::Shape => None,
     }
 }
 
@@ -356,6 +365,12 @@ pub enum Role {
     /// An input tensor PRO-INT makes a compile time constant: the output of a
     /// CONST.
     ConstantInput,
+    /// An input of `shape_t` PRO-INT makes a compile time constant: the
+    /// output of a CONST_SHAPE.
+    ShapeInput,
+    /// A list of input tensors (`tensor_list_t`), written as the list of the
+    /// values it reads, `[a, b]`.
+    InputList,
     /// An attribute, a value of its type written with the operator.
     Attribute(AttributeType),
 }
@@ -373,7 +388,8 @@ pub enum AttributeType {
     RoundingMode,
     /// A tensor of `i32_t` of rank 1, written as the list of its elements.
     I32List,
-    /// CONST's `values`, a tensor of its output's type and shape.
+    /// The `values` of CONST and of CONST_SHAPE, a tensor of the output's
+    /// type and shape.
     Values,
 }
 
@@ -395,6 +411,13 @@ const fn constant_input(name: &'static str) -> Argument {
     Argument {
         name,
         role: Role::ConstantInput,
+    }
+}
+
+const fn shape_input(name: &'static str) -> Argument {
+    Argument {
+        name,
+        role: Role::ShapeInput,
     }
 }
 
@@ -448,6 +471,20 @@ const TABLE_ARGUMENTS: [Argument; 2] = [input("input1"), constant_input("table")
 const REVERSE_ARGUMENTS: [Argument; 2] = [input("input1"), attribute("axis", AttributeType::I32)];
 const TRANSPOSE_ARGUMENTS: [Argument; 2] =
     [input("input1"), attribute("perms", AttributeType::I32List)];
+const CONCAT_ARGUMENTS: [Argument; 2] = [
+    Argument {
+        name: "input1",
+        role: Role::InputList,
+    },
+    attribute("axis", AttributeType::I32),
+];
+const PAD_ARGUMENTS: [Argument; 3] = [
+    input("input1"),
+    shape_input("padding"),
+    constant_input("pad_const"),
+];
+const SLICE_ARGUMENTS: [Argument; 3] = [input("input1"), shape_input("start"), shape_input("size")];
+const TILE_ARGUMENTS: [Argument; 2] = [input("input1"), shape_input("multiples")];
 const CAST_ARGUMENTS: [Argument; 2] = [
     input("input"),
     attribute("input_unsigned", AttributeType::Bool),
@@ -455,13 +492,14 @@ const CAST_ARGUMENTS: [Argument; 2] = [
 
 impl Operator {
     /// The operator's arguments other than its output, in the order its
-    /// argument table states them. CONST's `values` is its attribute; RESHAPE's
+    /// argument table states them. The `values` of CONST and of CONST_SHAPE
+    /// are their attribute; RESHAPE's
     /// `shape`, a `shape_t` compile time constant, is its output's shape; the
     /// `nan_mode` of CLAMP, ARGMAX, MAXIMUM, MINIMUM, REDUCE_MAX and
     /// REDUCE_MIN, which no integer type reads, is not one.
     pub const fn arguments(self) -> &'static [Argument] {
         match self {
-            Operator::Const => &CONST_ARGUMENTS,
+            Operator::Const | Operator::ConstShape => &CONST_ARGUMENTS,
             Operator::Identity
             | Operator::Reshape
             | Operator::Abs
@@ -501,6 +539,10 @@ impl Operator {
             Operator::Table => &TABLE_ARGUMENTS,
             Operator::Reverse => &REVERSE_ARGUMENTS,
             Operator::Transpose => &TRANSPOSE_ARGUMENTS,
+            Operator::Concat => &CONCAT_ARGUMENTS,
+            Operator::Pad => &PAD_ARGUMENTS,
+            Operator::Slice => &SLICE_ARGUMENTS,
+            Operator::Tile => &TILE_ARGUMENTS,
         }
     }
 }
