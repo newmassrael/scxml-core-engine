@@ -735,7 +735,7 @@ pub fn code_points(text: &str) -> String {
 pub const INSTANT_DATA: &str = "_x_now_ms";
 
 /// The type of `null` before a place gives it one: absent, of any element.
-const ABSENT_TYPE: &str = "Absent(UNIT) | Present(a)";
+pub const ABSENT_TYPE: &str = "Absent(UNIT) | Present(a)";
 
 /// The path that reads the origin of the event being processed
 /// (docs/adr/0214, the amendment of 2026-12-09, S15).

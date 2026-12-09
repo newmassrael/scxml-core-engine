@@ -275,7 +275,7 @@ fn of_action(
             let changed = match types.get(location) {
                 Some(Ty::Int) => Some(format!("({}) + 1", action.expr.trim())),
                 Some(Ty::Bool) => Some(format!("!({})", action.expr.trim())),
-                Some(Ty::Name | Ty::Value(_)) | None => None,
+                Some(Ty::Name | Ty::Value(_) | Ty::Absent) | None => None,
             };
             if let Some(to) = changed {
                 found.push(Alteration::ValueChanged {
