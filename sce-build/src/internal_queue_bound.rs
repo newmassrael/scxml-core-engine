@@ -73,6 +73,15 @@
 //! `R x (1 + D) x r^L`. A chain that can return to an event before it has no
 //! `L`, and nothing is proven.
 //!
+//! A chain is followed by the transitions that take its events, each only
+//! where its state can be active when the event is dequeued: the states a
+//! microstep leaves are carried along the chain, with every state the events
+//! queued before the next, and the eventless transitions, can enter. An event
+//! the transition that raised it leaves no state to take ends its chain, so a
+//! handler of an error that leaves the failing state for one the macrostep
+//! never leaves again raises its error once, where it was read as raising it
+//! without end.
+//!
 //! Two eventless transitions follow one another when the source of the second
 //! can be in the configuration with a target of the first: an ancestor or a
 //! descendant of it, or a state in another region of a `<parallel>` above
@@ -456,6 +465,157 @@ struct Enqueued {
 struct InternalChains {
     per_internal_event: usize,
     cascade_depth: usize,
+}
+
+/// The states that can be active at one point of a macrostep, by name: a set
+/// that holds every state of the configuration, and may hold more.
+type Active<'m> = BTreeSet<&'m str>;
+
+/// A transition that takes an event the internal queue can hold.
+struct Taker<'m> {
+    /// The state it is written in.
+    source: &'m str,
+    /// Its targets: none for one that exits and enters nothing.
+    targets: &'m [String],
+    /// The events it takes, by their place among those the queue can hold.
+    takes: Vec<usize>,
+    /// The events the microstep that takes it can enqueue, by their place
+    /// among those the queue can hold.
+    enqueues: Vec<usize>,
+}
+
+/// The chains of internal events: a transition that takes an event leads to
+/// each transition that takes an event its microstep enqueues, where the
+/// second's state can be active when that event is dequeued.
+///
+/// Which states can be active is carried along the chain. A chain starts at
+/// any state that can be active beside the first transition's. After a
+/// microstep the states it exits are gone, the transition's domain below and
+/// all ([`Tree::below`]), and those it enters are added ([`Tree::entered`]);
+/// one with no target leaves them as they were. Before the next event is
+/// dequeued the events queued before it are taken, and eventless transitions,
+/// each by a transition whose state can be active then, which may enter more:
+/// every state such a transition can enter is added, and none taken away, until
+/// no transition adds one. Each step keeps every state the configuration can
+/// hold, so a chain a macrostep can run is a chain here, and an event the
+/// transition that raised it leaves no state to take leads nowhere further. A
+/// chain that returns to a transition from the states it started at has no
+/// end, and nothing is proven.
+struct Chains<'a, 'm> {
+    tree: Tree<'m>,
+    takers: &'a [Taker<'m>],
+    /// Each transition a macrostep can take after its first microstep that
+    /// enters states: an eventless one, or one that takes an event the queue
+    /// can hold, with a target; its state, and the states it can enter.
+    moves: Vec<(&'m str, Vec<&'m str>)>,
+    /// The longest chain from a transition taken from some states, as
+    /// [`Self::longest`] counts it.
+    longest: BTreeMap<(usize, Active<'m>), usize>,
+    /// The transitions, each with its states, on the chain being followed.
+    on_path: BTreeSet<(usize, Active<'m>)>,
+}
+
+impl<'a, 'm> Chains<'a, 'm> {
+    /// The chains of `model`, whose internal queue can hold `held`, through
+    /// `takers`.
+    fn of(model: &'m SCXMLModel, held: &[String], takers: &'a [Taker<'m>]) -> Self {
+        let tree = Tree::of(model);
+        let mut moves = Vec::new();
+        for (id, state) in &model.states {
+            for transition in &state.transitions {
+                let taken = transition.event.is_empty()
+                    || transition.matches_any_event
+                    || held
+                        .iter()
+                        .any(|event| attribute_matches(&transition.event, event));
+                if taken && !transition.targets.is_empty() {
+                    let domain = tree.transition_domain(id, &transition.targets);
+                    moves.push((id.as_str(), tree.entered(domain, &transition.targets)));
+                }
+            }
+        }
+        Self {
+            tree,
+            takers,
+            moves,
+            longest: BTreeMap::new(),
+            on_path: BTreeSet::new(),
+        }
+    }
+
+    /// The states of `states` that can be active beside `state`.
+    fn beside(&self, state: &str, states: impl IntoIterator<Item = &'m str>) -> Active<'m> {
+        states
+            .into_iter()
+            .filter(|other| self.tree.coexist(state, other))
+            .collect()
+    }
+
+    /// The states that can be active once a microstep that takes `taker` from
+    /// `active` has run: what lies below its domain exited and what it can
+    /// enter entered, or `active` itself for a transition with no target.
+    fn after(&self, taker: &Taker<'m>, active: &Active<'m>) -> Active<'m> {
+        if taker.targets.is_empty() {
+            return active.clone();
+        }
+        let domain = self.tree.transition_domain(taker.source, taker.targets);
+        let exited: BTreeSet<&str> = self.tree.below(domain).into_iter().collect();
+        active
+            .iter()
+            .copied()
+            .filter(|state| !exited.contains(state))
+            .chain(self.tree.entered(domain, taker.targets))
+            .collect()
+    }
+
+    /// `active` and every state a transition of [`Self::moves`] whose state
+    /// is among them can enter, until none adds one.
+    fn reached(&self, mut active: Active<'m>) -> Active<'m> {
+        loop {
+            let before = active.len();
+            for (source, enters) in &self.moves {
+                if active.contains(source) {
+                    active.extend(enters.iter().copied());
+                }
+            }
+            if active.len() == before {
+                return active;
+            }
+        }
+    }
+
+    /// How many transitions that enqueue the longest chain from `taker`, taken
+    /// with `active` the states that can be active, holds: `0` for one whose
+    /// microstep enqueues nothing, and one more than the longest of the chains
+    /// from what takes what it enqueues. `Err` names a transition the chain
+    /// can return to from the same states.
+    fn longest(&mut self, taker: usize, active: Active<'m>) -> Result<usize, usize> {
+        let takers = self.takers;
+        let at = &takers[taker];
+        if at.enqueues.is_empty() {
+            return Ok(0);
+        }
+        let key = (taker, active);
+        if let Some(&known) = self.longest.get(&key) {
+            return Ok(known);
+        }
+        if !self.on_path.insert(key.clone()) {
+            return Err(taker);
+        }
+        let reached = self.reached(self.after(at, &key.1));
+        let mut below = 0usize;
+        for (next, taking) in takers.iter().enumerate() {
+            if taking.takes.iter().any(|event| at.enqueues.contains(event))
+                && reached.contains(taking.source)
+            {
+                let active = self.beside(taking.source, reached.iter().copied());
+                below = below.max(self.longest(next, active)?);
+            }
+        }
+        self.on_path.remove(&key);
+        self.longest.insert(key, below + 1);
+        Ok(below + 1)
+    }
 }
 
 /// One walk of a document, collecting what the bound needs.
@@ -1059,11 +1219,11 @@ impl<'m> Analysis<'m> {
     /// one starts no microstep; or every transition that takes one starts a
     /// microstep that enqueues nothing ([`microstep_enqueues`](Self::microstep_enqueues)).
     /// Otherwise the most one such microstep enqueues and the longest chain of
-    /// internal events each raised by the one before, where none can lead back
-    /// to an event before it. Either way no eventless microstep, which can
-    /// follow the microstep of an internal event, may enqueue anything, and no
-    /// guard asked for one may fail, so what follows a dequeue is that
-    /// microstep's alone.
+    /// transitions each taking an event the one before enqueued, where none can
+    /// lead back to one before it ([`Chains`]). Either way no eventless
+    /// microstep, which can follow the microstep of an internal event, may
+    /// enqueue anything, and no guard asked for one may fail, so what follows a
+    /// dequeue is that microstep's alone.
     fn internal_events_settle(&mut self) -> Result<Option<InternalChains>, String> {
         let model = self.model;
         let errors = ERROR_EVENTS
@@ -1079,6 +1239,9 @@ impl<'m> Analysis<'m> {
         let mut raised: Vec<Enqueued> = std::iter::repeat_with(Enqueued::default)
             .take(held.len())
             .collect();
+        // Each transition that takes an event the queue can hold, with what
+        // its microstep can enqueue.
+        let mut takers: Vec<Taker<'m>> = Vec::new();
         for (id, state) in &model.states {
             for transition in &state.transitions {
                 if transition.event.is_empty() {
@@ -1099,10 +1262,21 @@ impl<'m> Analysis<'m> {
                     transition.event, held[first]
                 ));
                 let enqueued = self.microstep_enqueues(id, transition)?;
-                for event in taken {
+                for &event in &taken {
                     raised[event].count = raised[event].count.saturating_add(enqueued.count);
-                    raised[event].events.extend(enqueued.events.iter().cloned());
                 }
+                // Every event it enqueues was gathered by the walk of the
+                // whole document before this one, so each is among `held`.
+                takers.push(Taker {
+                    source: id.as_str(),
+                    targets: &transition.targets,
+                    takes: taken,
+                    enqueues: enqueued
+                        .events
+                        .iter()
+                        .filter_map(|name| held.iter().position(|known| known == name))
+                        .collect(),
+                });
             }
         }
         let Some(takes) = taking.first() else {
@@ -1128,32 +1302,22 @@ impl<'m> Analysis<'m> {
         if per_internal_event == 0 {
             return Ok(None);
         }
-        // Each event the queue can hold leads to the events the microstep it
-        // starts raises. Every one of those was gathered by the walk of the
-        // whole document before this one, so each is among `held`.
-        let next: Vec<Vec<usize>> = raised
-            .iter()
-            .map(|event| {
-                event
-                    .events
-                    .iter()
-                    .filter_map(|name| held.iter().position(|known| known == name))
-                    .collect()
-            })
-            .collect();
-        let mut longest: Vec<Option<usize>> = vec![None; held.len()];
-        let mut on_path = vec![false; held.len()];
+        // Each transition that takes an event the queue can hold leads to the
+        // transitions that take what its microstep enqueues, where their
+        // state can be active when that event is dequeued.
+        let mut chains = Chains::of(model, &held, &takers);
         let mut cascade_depth = 0usize;
-        for start in 0..held.len() {
-            let chain = longest_chain(start, &next, &mut longest, &mut on_path).map_err(|at| {
+        for (start, taker) in takers.iter().enumerate() {
+            let active = chains.beside(taker.source, model.states.keys().map(String::as_str));
+            let chain = chains.longest(start, active).map_err(|at| {
                 format!(
                     "an internal event `{}` starts a microstep that raises more, and what that \
                      raises leads back to it, so the internal events of one macrostep are not \
                      bounded",
-                    held[at]
+                    held[takers[at].takes[0]]
                 )
             })?;
-            cascade_depth = cascade_depth.max(chain - 1);
+            cascade_depth = cascade_depth.max(chain);
         }
         Ok(Some(InternalChains {
             per_internal_event,
@@ -1600,6 +1764,25 @@ mod tests {
         }
     }
 
+    /// A cascade with no eventless transition: `per_microstep` events before
+    /// the first dequeue, each taken one enqueuing at most `per_internal_event`
+    /// more, along chains of `cascade_depth`.
+    fn cascade(
+        per_microstep: usize,
+        per_internal_event: usize,
+        cascade_depth: usize,
+    ) -> InternalQueueBound {
+        InternalQueueBound::Proven {
+            bound: per_microstep * per_internal_event.pow(cascade_depth as u32),
+            case: ProvenCase::Cascade {
+                per_microstep,
+                eventless_depth: 0,
+                per_internal_event,
+                cascade_depth,
+            },
+        }
+    }
+
     fn not_proven_because(bound: &InternalQueueBound, words: &str) {
         match bound {
             InternalQueueBound::NotProven { reason } => assert!(
@@ -1795,8 +1978,8 @@ mod tests {
 
     /// A transition on the error a statement raises takes it off the internal
     /// queue and starts a microstep, which raises it again where it runs the
-    /// failing statement: in the `<onentry>` of a state it enters, in the
-    /// `<onexit>` of one it exits, or in its own content.
+    /// failing statement, in the `<onentry>` of the state it enters again or
+    /// in its own content, and leaves its own state active to take that error.
     #[test]
     fn a_transition_on_error_execution_that_runs_the_failing_content_is_not_proven() {
         let reentering = Doc::new()
@@ -1815,13 +1998,29 @@ mod tests {
             .transition("a", on("error.*", "a", Vec::new()));
         not_proven_because(&wildcard.bound(), "error.execution");
 
+        let staying = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .state("b", None)
+            .entry("a", vec![failing_assign()])
+            .transition("a", on("error.execution", "", vec![failing_assign()]));
+        not_proven_because(&staying.bound(), "error.execution");
+    }
+
+    /// A transition on the error a statement raises that leaves for a state
+    /// that takes no error raises it once more, in the `<onexit>` of what it
+    /// leaves or in its own content, and the error is dequeued where nothing
+    /// takes it: the chain ends after it. The handler is written in `a`, which
+    /// no transition the macrostep can take enters again.
+    #[test]
+    fn a_transition_on_error_execution_that_leaves_for_a_state_that_takes_none_is_proven() {
         let exiting = Doc::new()
             .names("error.execution")
             .state("a", None)
             .state("b", None)
             .exit("a", vec![failing_assign()])
             .transition("a", on("error.execution", "b", Vec::new()));
-        not_proven_because(&exiting.bound(), "error.execution");
+        assert_eq!(exiting.bound(), cascade(1, 1, 1));
 
         let in_content = Doc::new()
             .names("error.execution")
@@ -1829,7 +2028,67 @@ mod tests {
             .state("b", None)
             .entry("a", vec![failing_assign()])
             .transition("a", on("error.execution", "b", vec![failing_assign()]));
-        not_proven_because(&in_content.bound(), "error.execution");
+        assert_eq!(in_content.bound(), cascade(2, 1, 1));
+    }
+
+    /// The same handler where `b` returns to `a` on an event the handler's
+    /// own microstep raises before the error: that event is dequeued first,
+    /// `a` is active again when the error is, and the handler runs for ever.
+    #[test]
+    fn a_handler_whose_state_an_earlier_event_enters_again_is_not_proven() {
+        let doc = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .state("b", None)
+            .entry("a", vec![failing_assign()])
+            .transition(
+                "a",
+                on(
+                    "error.execution",
+                    "b",
+                    vec![raise("back"), failing_assign()],
+                ),
+            )
+            .transition("b", on("back", "a", Vec::new()));
+        not_proven_because(&doc.bound(), "`error.execution` starts a microstep");
+    }
+
+    /// An internal event the microstep that takes it leaves no state to take
+    /// ends its chain, unless an event queued before it can enter that state
+    /// again: `go` raises `x`, `a` takes `x` into `b` and raises `y` and
+    /// `x`, and `b` takes `y` back into `a` before `x` is dequeued, so `x` is
+    /// taken in `a` again and again.
+    #[test]
+    fn an_event_queued_before_another_can_enter_the_state_that_takes_it() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .transition("a", on("go", "", vec![raise("x")]))
+            .transition("a", on("x", "b", vec![raise("y"), raise("x")]))
+            .transition("b", on("y", "a", Vec::new()));
+        not_proven_because(&doc.bound(), "`x` starts a microstep that raises more");
+    }
+
+    /// A macrostep whose handler of an error leaves for a state that takes
+    /// none: the first microstep's two errors, and the one each handler's
+    /// content raises, four internal events, five microsteps.
+    #[test]
+    fn a_macrostep_whose_handler_leaves_the_failing_state_has_a_length() {
+        let doc = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .state("b", None)
+            .entry("a", vec![failing_assign()])
+            .transition("a", on("error.execution", "b", vec![failing_assign()]));
+        let length = MacrostepLength::of(&doc.model).expect("a macrostep has a length");
+        assert_eq!(
+            length,
+            MacrostepLength {
+                eventless_depth: 0,
+                internal_events: 4,
+            }
+        );
+        assert_eq!(length.microsteps(), 5);
     }
 
     /// A transition on `error.execution` that leaves the state whose
@@ -1922,9 +2181,16 @@ mod tests {
         assert_eq!(doc.bound(), chain(1, 0));
         // Its domain is `p`, so it exits `p1` and enters `p2` and nothing
         // above them. One on the same event that leaves `p` for `a` enters
-        // `a`, whose entry raises.
+        // `a`, whose entry raises `x` again; `a` takes no `x`, and nothing
+        // the macrostep takes leaves `a`, so the chain ends there.
         let leaving = doc.transition("p2", on("x", "a", Vec::new()));
-        not_proven_because(&leaving.bound(), "raises more");
+        assert_eq!(leaving.bound(), cascade(1, 1, 1));
+        // With one in `a` that takes `x` back into `p2`, whose entry raises
+        // it too, the two take each other's `x` for ever.
+        let returning = leaving
+            .entry("p2", vec![raise("x")])
+            .transition("a", on("x", "p2", Vec::new()));
+        not_proven_because(&returning.bound(), "raises more");
     }
 
     /// An eventless transition can follow the microstep a raised event starts,

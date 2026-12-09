@@ -26,6 +26,15 @@
   target (a default entry, or what a `<history>`'s record holds: any child of its parent, shallow, or any state below
   it, deep) and every region of a `<parallel>` among them. A state it only exits runs no entry content, so a
   transition on a raised event that leaves the state whose `<onentry>` raised it no longer leads back to that event.
+- Amended (2026-12-09): a chain of internal events is followed by the transitions that take them, each only where its
+  state can be active when its event is dequeued. The states that can be active are carried along the chain: it
+  starts at every state that can be active beside its first transition's; a microstep removes what lies below its
+  transition's domain and adds what it can enter; before the next dequeue every state that a transition on an event
+  the queue can hold, or an eventless one, can enter from them is added, and none is removed. Every configuration
+  the macrostep can reach is among them, so the chains a macrostep runs are among those followed, and `L` is the
+  longest of them in transitions that enqueue. A transition on an error that leaves the failing state for one that
+  takes no error, which was read as raising it without end, raises it once (`sce-build/src/internal_queue_bound.rs`,
+  `Chains`).
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no

@@ -178,8 +178,36 @@ PY
 # length of one pass, and the queue it grows without end a depth.
 mutation_case "a cycle of internal events is not refused" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            let chain = longest_chain(start, &next, &mut longest, &mut on_path).map_err(|at| {''',
-     r'''            let chain = Ok::<usize, usize>(1).map_err(|at| {''')
+     r'''            let chain = chains.longest(start, active).map_err(|at| {''',
+     r'''            let chain = Ok::<usize, usize>(active.len().min(1)).map_err(|at| {''')
+PY
+
+# A transition is taken to take an internal event whatever states are active
+# when it is dequeued: a handler that leaves the failing state for one that
+# takes no error is read as raising it without end, and is given no depth.
+mutation_case "an internal event's transition is followed from any state" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                && reached.contains(taking.source)''',
+     r'''                && (reached.contains(taking.source) || true)''')
+PY
+
+# The states a microstep exits are kept active along the chain, so the state
+# a handler left is still read as able to take the error it raised.
+mutation_case "a microstep along a chain exits nothing" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            .filter(|state| !exited.contains(state))''',
+     r'''            .filter(|state| exited.contains(state) || true)''')
+PY
+
+# The events queued before the next one are taken to enter nothing, so an
+# event that returns the machine to the state that takes the next one is
+# missed, and a chain without end is given a depth.
+mutation_case "the events queued before the next enter no state" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                if active.contains(source) {
+                    active.extend(enters.iter().copied());''',
+     r'''                if active.contains(source) && false {
+                    active.extend(enters.iter().copied());''')
 PY
 
 # Each generation of internal events is counted once, not as a multiple of the
