@@ -140,7 +140,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: c11-mcu-report
-          path: ~/.cache/sce-gate-containers/c11-mcu/target/c11-mcu/report.md
+          path: target/gate-containers/c11-mcu/c11-mcu/report.md
           if-no-files-found: ignore
 
       # What the compile cache answered of this job, and what it could not

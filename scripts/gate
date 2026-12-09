@@ -743,10 +743,13 @@ RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUN
 #
 # The checkout is mounted at its own path, and so is the repository's git
 # directory when it lies outside (a worktree), so git and every absolute path
-# mean inside what they mean here. The cargo cache, a home and the build
-# directory (`target/`, so a generator linked against the image's libc is
-# never handed to this machine or taken from it) are a cache directory of the
-# image's own, kept across runs.
+# mean inside what they mean here. The cargo cache and a home are a cache
+# directory of the image's own, kept across runs. The build directory is the
+# gate's own directory inside the checkout's `target/`
+# (`target/gate-containers/<slug>`), mounted where the image looks for
+# `target/`: apart from this machine's builds, so a generator linked against
+# the image's libc is never handed to this machine or taken from it, and kept
+# with the tree it was built from (below, where it is mounted).
 #
 # The image carries no Rust, and nothing installs one in it: the toolchain this
 # run selected (`gate_select_rust`, so the release a plan named) is mounted
@@ -774,7 +777,7 @@ RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUN
 # and the two files cargo locks them with are mounted into the image's cargo
 # home, so a crate the lane's compile cache restored, or another run fetched,
 # is not fetched again, and two runs that share them take the same lock. What
-# cargo builds stays in the image's own `target/`.
+# cargo builds stays in the gate's own directory of the checkout's `target/`.
 #
 # The image starts from an environment of its own, so a variable crosses into
 # it only by name. What the runner and the machine set for every gate is
@@ -840,13 +843,13 @@ gate_in_container() {
     handed+=(-e "USER=$user_name" -e "LOGNAME=$user_name")
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/sce-gate-containers/$slug"
     # Everything kept here is produced again by a run (the image's home, the
-    # Cargo home over the host's registry, the target), so it is a cache.
+    # Cargo home over the host's registry), so it is a cache.
     sce_cachedir_tag "$cache" \
-        "The kept home, Cargo home and target of the container gate $slug (scripts/gate)." \
+        "The kept home and Cargo home of the container gate $slug (scripts/gate)." \
         "Regenerable; a run of the gate produces it again." || return 3
     # The toolchain's mount point is made here, by the caller, rather than by
     # the daemon inside the image's home.
-    mkdir -p "$cache/home/.local/rust/$release" "$cache/cargo" "$cache/target"
+    mkdir -p "$cache/home/.local/rust/$release" "$cache/cargo"
     mounts=(-v "$REPO_ROOT:$REPO_ROOT" -v "$cache:/sce-cache"
             -v "$sysroot:/sce-cache/home/.local/rust/$release:ro")
     for toolchain in "$HOME"/.local/rust/*; do
@@ -949,17 +952,26 @@ gate_in_container() {
             done <"$store/info/alternates"
         fi
     done
-    # `target` is often a link into a build cache outside the checkout: the
-    # image's own cache is mounted where the link points, so the link resolves
-    # to it inside. A checkout with no `target` gets the directory here, made
-    # by the caller, rather than by the daemon as root.
+    # The gate's build directory belongs to this checkout, never to the
+    # machine. Cargo judges a build script and a crate fresh by the mtimes of
+    # the files they read, and bx shows every slot of a machine at one path,
+    # so the package paths and metadata hashes are the same in every slot. A
+    # target shared by the slots (it was `$cache/target` until 2026-12-09)
+    # then saw a changed file of one slot as older than a build another slot
+    # ran later, and kept a stale build script's output: a landing of a new
+    # `checkout_file!` failed to find the file its build script never copied.
+    # Under the checkout's `target/` it is counted and pruned with the slot.
+    # `target` is often a link into a build cache outside the checkout, so
+    # the directory is made where the link points, and mounted there, so the
+    # link resolves to it inside. The caller makes it, rather than the daemon
+    # as root.
     target="$REPO_ROOT/target"
     if [[ -L "$target" ]]; then
         target="$(readlink -m "$target")"
-    else
-        mkdir -p "$target"
     fi
-    mounts+=(-v "$cache/target:$target")
+    local own_target="$target/gate-containers/$slug"
+    mkdir -p "$own_target"
+    mounts+=(-v "$own_target:$target")
     inner=(bash scripts/gate --rust "$release")
     # A unit's run inside reads what the unit's reads outside do: no
     # self-test, no drift report.

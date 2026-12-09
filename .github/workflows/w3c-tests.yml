@@ -568,12 +568,13 @@ jobs:
         scripts/gate w3c-rust 2>&1 | tee rust_test_output.log
 
     # The gate wrote its plan under `target/` inside the image, which is the
-    # image's own build directory on this runner (`gate_in_container` in
+    # gate's own directory of the checkout's `target/` on this runner
+    # (`target/gate-containers/w3c-rust`, `gate_in_container` in
     # scripts/gate); it is copied to where the upload below reads it.
     - name: Copy this shard's plan out of the image's build directory
       if: always()
       run: |
-        plan="$HOME/.cache/sce-gate-containers/w3c-rust/target/w3c-rust-shard"
+        plan="target/gate-containers/w3c-rust/w3c-rust-shard"
         mkdir -p target
         if [ -d "$plan" ]; then
           cp -R "$plan" target/
