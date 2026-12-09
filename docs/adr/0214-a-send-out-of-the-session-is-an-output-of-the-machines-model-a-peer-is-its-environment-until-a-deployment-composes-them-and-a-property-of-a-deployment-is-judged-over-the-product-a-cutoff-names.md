@@ -296,9 +296,17 @@ The product of a set of machines of one deployment (ADR 0156, D8) is the paralle
   does not; never lost where it declares `receipt: durable`, and where it does not the channel may drop any
   event it holds. Only what the binding declares is read: a transport that keeps order of itself gives the wire
   no order the binding does not declare, so a deployment that relies on the order says so. No wire duplicates:
-  every binding's duplicate suppression is the Mesh core's own. A binding that
-  declares `delivery: causal` is refused by name until the product instantiates the causal group's model. A sender
-  with no binding for a member it sends to is a problem of the declaration.
+  every binding's duplicate suppression is the Mesh core's own. A sender with no binding for a member it sends to
+  is a problem of the declaration.
+- **Causal groups.** An output to a route by a binding that declares `delivery: causal` is a change in the
+  binding's group (ADR 0085, section 3), whatever the route names, and comes to each other member of the group's
+  view the product holds. The group is an instance of `CausalGroup.tla`, what a member of one may rely on: the
+  step that sends is its `Make`, a member taking a change its `Deliver`, so each change comes to each other member
+  once and after each change its maker had delivered, and the changes of one maker in the order made. The
+  mechanism (`CausalLayer.tla`: vectors, held changes, retention until stable) refines it. A machine of the view
+  that is no member stays the environment, and what it makes the reader's exploration gives; a group no member
+  reads a change of another in is no group of the product, and what is made in it is an output. The change is the
+  value the sender made, which each reader reads by its own import of the event's schema, as on a wire.
 - **Sessions.** A member is one session. A machine deployed as a keyed pool (`sessions:`) is in the product as one
   session of the pool, and one the deployment declares open as one of its instances; the verdict names either as a
   bound: what is shown is shown of one key, or of one instance. A child session an `<invoke>` starts
@@ -320,35 +328,41 @@ behaviours that are fair as follows and of no others, and the judgement names ea
   it delivers in. One whose binding declares none is owed nothing: it may hold or drop an event for ever.
 - **A member that follows a journal** goes on taking its entries (weak fairness of the take), which is what a
   follower of a journal is (`EventJournal.tla`, `Followed` under `Fair`).
+- **A member of a causal group** goes on taking the changes the others make (weak fairness of its delivery), which
+  the group's retention and repair promise (`CausalLayer.tla`, `Delivered` under `LiveSpec`).
 - **The environment** is owed nothing: no event from outside need ever come.
 
 So that a receiver comes to act on what it was sent holds over a wire with a durable receipt and is violated over
 one without, and the difference is the deployment's to declare. A behaviour that ends at a bound of the search is
 neither proof nor violation of progress (ADR 0115, D15), so it satisfies a progress guarantee as written: a
 member's own bound, as where it is judged alone; the count of a member that withholds an event a wire or a journal
-holds for it; a wire or a journal at its most (D7). A verdict that holds names the bounds the search reached.
+holds for it, or a change of a causal group it has not delivered; a wire, a journal or a causal group at its most
+(D7). A verdict that holds names the bounds the search reached.
 
 ### D7. The cutoff of a product is named by an exploration of the deployment
 
 An exploration document may be of a deployment: `<sce:deployment src>` in place of `<sce:machine src>`, one
 `<sce:member machine exploration>` for each machine of the product, naming the machine as the deployment does and
-the exploration it is judged alone with, one `<sce:wire most>`, the most events a wire holds at once, and one
+the exploration it is judged alone with, one `<sce:wire most>`, the most events a wire holds at once, one
 `<sce:journal most>`, the most entries a journal a member follows holds (D5), which is the `MaxEntry` its
-instance of `JournalService.tla` is given.
+instance of `JournalService.tla` is given, and one `<sce:group most>`, the most changes a causal group of the
+product holds (D6), which is the `MaxChange` its instance of `CausalGroup.tla` is given.
 
 A member's exploration gives the product two things: the events and data the environment gives the member for the
-inputs no member sends it, and `most`, the most events that arrive at it, from the environment, from the wires
-and from the journals it follows alike. Nothing else of the search is chosen. A verdict that holds where a count
-was reached holds within the counts, each named: the most events to each member, the most a wire holds, the most
-entries a journal holds.
+inputs no member sends it, and `most`, the most events that arrive at it, from the environment, from the wires,
+from the journals it follows and from the causal groups it reads alike. Nothing else of the search is chosen. A
+verdict that holds where a count was reached holds within the counts, each named: the most events to each
+member, the most a wire holds, the most entries a journal holds, the most changes a causal group holds.
 
 One exploration of a member serves both judgements. Judged alone, the member's peers are its environment, and its
 exploration names the events they may send it, which stand for them (D3). In the product a peer that is a member
 sends those events itself, so what the member's exploration names for an event a member sends it is left out, and
 the event comes off the wire with the data the sender gave it. A step that would put on a wire more than its most
 ends the search there, and a run of its own says whether any did; a step that would say into a journal more
-entries than its most ends it likewise. `<sce:wire>` is written where a member sends another, `<sce:journal>`
-where a member follows the journal of another that says a fact, and a member that either brings events names its
+entries than its most ends it likewise, and one that would make in a causal group more changes than its most.
+`<sce:wire>` is written where a member sends another, `<sce:journal>` where a member follows the journal of
+another that says a fact, `<sce:group>` where a member reads a change another makes in a causal group, and a
+member that any of them brings events names its
 `most`: an exploration that leaves one out is a problem of the declaration, since no count is assumed.
 
 ### D8. A property of a deployment is a properties document of it
@@ -438,7 +452,10 @@ excludes; a machine of the deployment that binds the receiver, or whose journal 
 the exploration is read by nothing, and the assumption then does not stand. Refused by name: an `<sce:recurs>`
 named as the assumption,
 a guarantee of another form than `<sce:always>` (an `<sce:step>` says nothing of the first observation), one
-that reads a state, a `<data>`, `_event` or the data a send carries, and a binding of `delivery: causal`.
+that reads a state, a `<data>`, `_event` or the data a send carries, and a change a member makes in a causal group
+whose view names another member, which no machine judged alone is given in the order the group keeps: the product
+judges it (D6). A send by a causal binding is no event to the machine its route names, and a machine of the
+deployment that is no member and makes changes in a group whose view names the receiver is read by nothing.
 
 *The wire between a guarantee and an assumption.* The guarantee is of what was sent and the assumption of what
 comes, and the wire's promise (D6) stands between them. An assumption of this kind says each event that comes is
@@ -595,8 +612,10 @@ of it, refused at that observation with why (ADR 0190, D4).
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
    deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
-   group's as members of a product (D6). The link's model (`LinkChannel.tla`) *(landed: the receive side of a link
-   a member imports, the amendment of 2026-12-09)*.
+   group's as members of a product (D6) *(landed: `CausalGroup.tla`, refined by `CausalLayer.tla`, the group a
+   member reads a change of another in, `<sce:group most>`)*. Left of it: a causal group by composition (D9),
+   which needs an assumption of the order changes come in discharged by the group's promise (step 5). The link's
+   model (`LinkChannel.tla`) *(landed: the receive side of a link a member imports, the amendment of 2026-12-09)*.
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
    made out of the session (D2), observed by the properties module where the machine is at rest (D4). It changes
    `$pending` and `Due` of the semantics modules, and with them every committed model. *(landed)* No machine of

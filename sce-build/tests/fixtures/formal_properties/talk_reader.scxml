@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: the reader of talk_deploy.yaml, a member of the group
+     `talk` that makes no change. It hears the question first and the answer
+     after it, as a causal group delivers them; an answer delivered before
+     any question breaks it (`first`, which it publishes, is the event it
+     delivered first). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="talk_reader" initial="waiting">
+  <datamodel>
+    <data id="first" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="waiting">
+    <transition event="talk.asked" target="heard">
+      <assign location="first" expr="1"/>
+    </transition>
+    <transition event="talk.answered" target="broken">
+      <assign location="first" expr="2"/>
+    </transition>
+  </state>
+  <state id="heard"/>
+  <state id="broken"/>
+</scxml>

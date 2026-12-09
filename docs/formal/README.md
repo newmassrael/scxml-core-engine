@@ -396,10 +396,16 @@ nothing more) are constants of the product's module, which every run gives TRUE.
 instance (`RefusalKeepsOpen`) is the link's own and no promise: `FALSE` for a link that frames a stream by its
 framer's header where a header can be refused, as its generated link writes the refusal's `closes` and stops
 reading, and `TRUE` for every other link, each read as the link's own generation reads it
-(`LinkKind::refusal_closes`). A violation of a guarantee of a deployment is placed in the documents before TLC's account of it:
-each step of a member at the lines of the transitions it took, each step of a link at the line of its import. A
-verdict that holds names each of those counts the search reached (the most events to a member, by its name, `the
-most events a wire holds (1)` and `the most entries a journal holds (2)`), each set of values a
+(`LinkKind::refusal_closes`). What a member
+sends by a binding of `delivery: causal` is a change in the binding's group, whatever its route names, and comes to
+each other member of the group's view off an instance of `CausalGroup.tla`, what a member of one may rely on
+(docs/adr/0214, D6): the step that sends is the group's `Make`, and a member taking a change its `Deliver`, the
+reader's `Arrive` of the event, so each change comes to each other member once and after each change its maker had
+delivered. `<sce:group most>` is the most changes such a group holds; a machine of the view that is no member stays
+the reader's environment's. A violation of a guarantee of a deployment is placed in the documents before TLC's account of it:
+each step of a member at the lines of the transitions it took, each step of a link at the line of its import. A verdict that holds names each of those counts the search reached (the most events to
+a member, by its name, `the most events a wire holds (1)`, `the most entries a journal holds (2)` and `the most
+changes a causal group holds (2)`), each set of values a
 member's exploration names, with the member's name before it, and `one session of the pool` or `one instance of the
 open machine` for a member the deployment runs many of, of which the product holds one. An exploration that names a
 member's `sessions` holds it as a family of that many (docs/adr/0214, the amendment of 2026-12-09): each session a
@@ -426,15 +432,16 @@ more, and the report says with what before the verdicts (`progress is judged wit
 is starved and each delayed send of a member comes due, as where a member is judged alone; a wire whose binding
 declares `receipt: durable` delivers what it holds (`ProductLiveSpec` states weak fairness of the delivery of the
 event it has held longest), and one whose binding declares none is owed nothing, so it may hold or drop an event
-for ever; a member that follows a journal goes on taking its entries; and the environment is owed no arrival. A
-behaviour that ends at a bound of the search satisfies a progress guarantee as written (`ProductBoundReached`: a
-member's own bound, the count of a member that withholds what a wire or a journal holds for it, a wire or a
-journal at its most), and a verdict that holds names the bounds reached. Refused by name: an `<sce:assume>`, an
+for ever; a member that follows a journal goes on taking its entries; a member of a causal group goes on taking the
+changes the others make; and the environment is owed no arrival. A behaviour that ends at a bound of the search
+satisfies a progress guarantee as written (`ProductBoundReached`: a member's own bound, the count of a member that
+withholds what a wire, a journal or a causal group holds for it, a wire, a journal or a causal group at its most),
+and a verdict that holds names the bounds reached. Refused by name: an `<sce:assume>`, an
 observer and a refinement on the properties of a deployment, `_event` in a condition and a `previous()` outside an
-`<sce:step>`, a member that sends another by a binding of `delivery: causal`, and `--record`, `--recorded`,
-`--scenarios` and `--coverage`, which are of one machine's judgement; a member that sends another with no binding for
-it, an exploration that names no `<sce:wire>` where members send one another or no `<sce:journal>` where one
-follows the journal of another, and a member another sends that names no `most` are problems of the declaration.
+`<sce:step>`, and `--record`, `--recorded`, `--scenarios` and `--coverage`, which are of one machine's judgement; a
+member that sends another with no binding for it, an exploration that names no `<sce:wire>` where members send one
+another, no `<sce:journal>` where one follows the journal of another or no `<sce:group>` where one reads a change
+another makes in a causal group, and a member another sends that names no `most` are problems of the declaration.
 That every macrostep of a member ends is that member's own judgement and
 is not judged again over the product. This is the product at a named cutoff; what one machine assumes of its peers
 is discharged by composition, below. The fixture's
@@ -443,7 +450,11 @@ holds of the product within the most events to each machine, and the ledger buil
 Its `shelf_deploy.yaml` runs a stock that keeps a journal and the tally that follows it: SHELF-ORDER-1, that the
 tally reads no removal before the addition it removes, holds of the product because the entries come in the order
 said, where the tally judged alone, given them in any order, breaks; the stock built with `phantom` says a removal
-first and breaks it. Its yard (`guard_deploy.yaml`, below) is judged for what comes of a revocation, the post built
+first and breaks it. Its `talk_deploy.yaml` runs an asker, an answerer and a reader in one causal group:
+TALK-ORDER-1, that the reader delivers no answer before the question it answers, holds of the product because the
+answer is made after the answerer delivered the question, where the reader judged alone, given the two in any
+order, breaks; the answerer built with `eager` answers a prompt before any question and breaks it. Its yard
+(`guard_deploy.yaml`, below) is judged for what comes of a revocation, the post built
 with `hasty`, each guarantee in a form of its own (`guard_revocation_properties.scxml`): that the post comes to be
 shut once the gate is closed (GUARD-REVOKE-1, an `<sce:leads-to>`) is violated there, where no binding promises a
 receipt and the wire the gate revokes the post over may drop the revocation, and holds of
@@ -517,7 +528,8 @@ their guarantees does not hold alone, where a discharge it rests on does not sta
 hold. Refused by name: a guarantee of the deployment that reads several machines in another form or reads an
 integer `<data>` or the data a send carries, an `<sce:possible>`, an `<sce:recurs>` named as
 the assumption of a discharge, a discharging guarantee of another form or one that reads more than what was sent,
-an event a member sends that its receiver takes by no transition, and a binding of `delivery: causal`; an event
+an event a member sends that its receiver takes by no transition, and a change a member makes in a causal group
+whose view names another member, which the product judges; an event
 a member sends that its receiver's exploration gives none of is a problem of the declaration. The fixture's
 `guard_deploy.yaml` runs a post and the gate it guards, each of which keeps silent as long as the other does, and
 a bell with no contract that tells the gate it was checked: `guard_properties.scxml` is judged over the product

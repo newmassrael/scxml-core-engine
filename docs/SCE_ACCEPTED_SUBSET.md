@@ -675,11 +675,14 @@ in the deployment (`first.In('s')`, `first.x`, `first.sent('#to', 'event')`); in
 that machine's own last. An `<sce:recurs>` and an `<sce:leads-to>` are judged with
 what each binding promises its wire and no more (docs/adr/0214, D6), which the
 report names: a wire whose binding declares no `receipt: durable` may hold or drop
-an event for ever. An `<sce:assume>`, an `<sce:observer>`, an `<sce:refines>`,
-`_event` in a condition, a `previous()` outside an `<sce:step>` or inside another, a
-binding of `delivery: causal` and a member that follows the journal of another from a
-pool keyed by a field of an entry's data (`sessions.key_from: data.<field>`) are
-refused by name (`formal/no-translation`).
+an event for ever. What a member sends by a binding of `delivery: causal` is a change
+in the binding's group, whatever its route names, and comes to each other member of
+the group's view once and after each change its maker had delivered (docs/adr/0214,
+D6); a member of the group is judged with taking the changes the others make. An
+`<sce:assume>`, an `<sce:observer>`, an `<sce:refines>`, `_event` in a condition, a
+`previous()` outside an `<sce:step>` or inside another, and a member that follows the
+journal of another from a pool keyed by a field of an entry's data
+(`sessions.key_from: data.<field>`) are refused by name (`formal/no-translation`).
 
 The properties of a deployment may also hold the argument by which they follow from
 each machine's own (docs/adr/0214, D9): any number of `<sce:contract machine
@@ -700,6 +703,8 @@ that a guarantee of the deployment reads one machine and is no `<sce:possible>`,
 several and is an `<sce:always>`, an assumption discharged is an `<sce:always>`, and a
 guarantee that discharges one is an `<sce:always>` over `sent('<destination>', '<event>')`
 alone (`formal/no-translation`).
+Composed, a change a member makes in a causal group whose view names another member is
+refused by name (`formal/no-translation`), which the product judges (docs/adr/0214, D6).
 An assumption may tie what comes to what its machine sent by counts of what crossed the
 interface (docs/adr/0214, D12): `cameCount('<event>')` and
 `sentCount('<destination>', '<event>')` in an `<sce:always>`, each compared with a count

@@ -96,10 +96,11 @@ pub fn judge(
         stage_modules(stage.path(), &member.written)?;
     }
     stage_module(stage.path(), &written.module, &written.text)?;
-    // docs/adr/0214, D5 and the amendment of 2026-12-09: a journal a member
-    // follows is an instance of what a reader of one may rely on, and a link a
-    // member imports one of what its host promises, each staged beside the
-    // product that names it.
+    // docs/adr/0214, D5, D6 and the amendment of 2026-12-09: a journal a
+    // member follows is an instance of what a reader of one may rely on, a
+    // causal group a member reads one of what a member of one may rely on,
+    // and a link a member imports one of what its host promises, each staged
+    // beside the product that names it.
     for (module, text) in written.promised() {
         stage_module(stage.path(), module, text)?;
     }
