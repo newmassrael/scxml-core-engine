@@ -2803,6 +2803,7 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
             .iter()
             .map(|data| ("deployed", data))
             .chain(m.sampled.iter().map(|data| ("sampled", data)))
+            .chain(m.decoded.iter().map(|data| ("decoded", data)))
         {
             out.line(&format!("{word} {}", text(&data.name)));
             out.nested(|out| {

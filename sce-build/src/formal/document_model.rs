@@ -315,7 +315,9 @@ pub struct Options<'a> {
 /// turn opens (`sampled`): an input of the host's (docs/adr/0172, D6), the
 /// turn's instant, and what the lifts into a variable read, the values a
 /// text may read as by the variable and the refusals of one by the variable
-/// that holds them (docs/adr/0163, D15). A value
+/// that holds them (docs/adr/0163, D15); and the records the payload a host
+/// verifies may read as, by the record's schema (`decoded`, docs/adr/0170,
+/// the amendment of 2026-12-09, item 9). A value
 /// that is no value of the kind it is given for is a problem of the
 /// exploration (`manifest`), and a set that names what the document does
 /// not hold is one too.
@@ -329,6 +331,10 @@ pub struct Given<'a> {
     /// The origins each event from outside may come with, by its name
     /// (docs/adr/0214, the amendment of 2026-12-09, S14).
     pub origins: &'a [ExploredOrigins],
+    /// The records a payload a host-run invocation verifies may read as, by
+    /// the alias of the schema `sce:payload` names (docs/adr/0170, the
+    /// amendment of 2026-12-09, item 9).
+    pub decoded: &'a [ExploredValues],
 }
 
 /// The slots a document's flat module holds its queues in, each where it is
@@ -443,6 +449,11 @@ pub enum Construct {
     /// the feature, or the invocation writes what the call of the seam does
     /// not carry (docs/adr/0170, the amendment of 2026-12-09).
     HostInvoke { invoke_type: String, why: String },
+    /// A host-run `<invoke>` that reads the bytes of its result as the record
+    /// of the schema the document imports under the alias held, where the
+    /// exploration names no record of it (docs/adr/0170, the amendment of
+    /// 2026-12-09, item 9): no run reads the bytes as one.
+    PayloadRecords(String),
     /// An `<invoke>` of an observer, which is read by nothing but the
     /// properties and invokes nothing.
     ObserverInvoke,
@@ -580,6 +591,12 @@ impl fmt::Display for Construct {
                 f,
                 "a host-run <invoke> of `{invoke_type}`, which the model reads as the call of \
                  no standard seam: {why} (docs/adr/0170, the amendment of 2026-12-09)"
+            ),
+            Construct::PayloadRecords(schema) => write!(
+                f,
+                "a host-run <invoke> that reads a payload as the record `{schema}`, of which the \
+                 exploration names no record (<sce:decoded schema>, docs/adr/0170, the \
+                 amendment of 2026-12-09)"
             ),
             Construct::ObserverInvoke => f.write_str(
                 "an <invoke> of an observer, which is read by nothing but the properties and \
@@ -7358,8 +7375,10 @@ impl<'m> Writer<'m> {
     /// A problem for each set of values the exploration names for a value
     /// the deployment supplies that the document does not declare so, for
     /// each it names as chosen when a turn opens that is neither an input of
-    /// the document nor a variable a lift of it writes, and for moments of
-    /// the turn's instant it names for a document that reads none.
+    /// the document nor a variable a lift of it writes, for moments of the
+    /// turn's instant it names for a document that reads none, and for
+    /// records it names for a schema no host-run invocation of the document
+    /// reads a payload as.
     fn unclaimed(&mut self) {
         let declared = |chosen: Chosen| -> BTreeSet<String> {
             self.declared()
@@ -7401,6 +7420,29 @@ impl<'m> Writer<'m> {
                 self.problems.push(format!(
                     "values are named for `{}`{}, which is no input of the document \
                      (sce:direction=\"in\") and no variable a <sce:lift> writes",
+                    given.name,
+                    given_at(given)
+                ));
+            }
+        }
+        // docs/adr/0170, the amendment of 2026-12-09, item 9: the records a
+        // payload reads as are named for the schema an invocation reads it as.
+        let read: BTreeSet<String> = self
+            .model
+            .states
+            .values()
+            .flat_map(|state| state.invokes.iter())
+            .filter_map(|invoke| match invoke {
+                Invoke::Unsupported(info) => seam_calls::payload_read(info),
+                _ => None,
+            })
+            .map(|decode| decode.schema)
+            .collect();
+        for given in self.given.decoded {
+            if !read.contains(&given.name) {
+                self.problems.push(format!(
+                    "records are named for `{}`{}, which no host-run <invoke> of the document \
+                     reads a payload as (sce:payload)",
                     given.name,
                     given_at(given)
                 ));
@@ -12722,10 +12764,12 @@ topology:
 
     /// docs/adr/0170, the amendment of 2026-12-09: a host-run invocation the
     /// model reads as the call of no standard seam is refused by name, with
-    /// why: one that names sce:payload, whose host answers a record the seam
-    /// does not, and one of a feature no standard seam states. Turns red if
-    /// `host_seam` stops refusing either, or if `whole_document` refuses
-    /// them as a session.
+    /// why, as one of a feature no standard seam states is; and one that reads
+    /// a payload as a record (sce:payload) is the seam's call, refused by name
+    /// where the exploration names no record of the schema (item 9). Turns
+    /// red if `host_seam` stops refusing the feature or refuses the payload
+    /// again, if `payload_reading` reads a payload with no record named, or
+    /// if `whole_document` refuses either as a session.
     #[test]
     fn a_host_feature_no_standard_seam_reads_is_refused_by_name() {
         let found = refused(
@@ -12770,11 +12814,12 @@ topology:
             ),
             Options::default(),
         );
-        let payload =
-            "state `verifying`: a host-run <invoke> of `sce-host-cose-verify1`, which the \
-                       model reads as the call of no standard seam: it names sce:payload";
+        let payload = format!(
+            "the <invoke> `verify_note` of state `verifying`: {}",
+            Construct::PayloadRecords("Note".to_string())
+        );
         assert!(
-            found.iter().any(|refusal| refusal.starts_with(payload)),
+            found.contains(&payload),
             "missing {payload:?} in {found:#?}"
         );
         let unstated = format!(
@@ -12794,6 +12839,161 @@ topology:
                 .any(|refusal| refusal.ends_with(&Construct::Invoke.to_string())),
             "{found:#?}"
         );
+    }
+
+    /// A machine that verifies a signed note and reads its payload as the
+    /// record `Note` (sce:payload, docs/SCE_HOST_FEATURES.md, section 10).
+    const VERIFY_NOTE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+            version="1.0" datamodel="sce-static" initial="verifying">
+        <sce:import kind="event-schema" src="sce:std/host/cose_verify1_request.scxml"
+                    as="Verify1Request"/>
+        <sce:import kind="event-schema" src="sce:std/host/cose_verify1_result.scxml"
+                    as="Verify1Result"/>
+        <sce:import kind="event-schema" src="schema_cose_note.scxml" as="Note"/>
+        <datamodel>
+            <data id="cose" sce:type="bytes[cose_signed=4352]" expr="''"/>
+            <data id="note" sce:type="optional&lt;record:Note&gt;" expr="null"/>
+        </datamodel>
+        <state id="verifying">
+            <invoke type="sce-host-cose-verify1" id="verify_note" sce:request="Verify1Request"
+                    sce:result="Verify1Result" sce:payload="Note">
+                <param name="trust_set" expr="'device'"/>
+                <param name="cose" expr="cose"/>
+                <param name="external_aad" expr="''"/>
+            </invoke>
+            <transition event="done.invoke.verify_note"
+                        cond="_event.data.error === '' &amp;&amp; _event.data.valid" target="read">
+                <assign location="note" expr="_event.data.payload"/>
+            </transition>
+            <transition event="done.invoke.verify_note" target="refused"/>
+            <transition event="error.execution" target="refused"/>
+        </state>
+        <final id="read"/>
+        <final id="refused"/>
+    </scxml>"#;
+
+    /// One note `VERIFY_NOTE` may read its payload as, named for `schema`.
+    fn notes_named(schema: &str) -> [ExploredValues; 1] {
+        [ExploredValues {
+            name: schema.to_string(),
+            values: vec![
+                r#"{"serial": 7, "owner": "ana", "blob": {"hex": "0102"}, "active": true, "offset": 3}"#
+                    .to_string(),
+            ],
+            line: None,
+        }]
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-09, item 9: a verification
+    /// that reads its payload as a record is the call of `verify1`, and what
+    /// the payload's bytes read as is a function of them, held as a graph
+    /// under `host_payload_Note`: an outcome that verified reads its bytes as
+    /// no record or as a note the exploration names, agreeing with every
+    /// reading the graph holds of the same bytes, and the graph then holds it
+    /// too; an outcome that did not reads none. Bytes read as no record make
+    /// the completion `not_a_record`, every other field at its zero. Turns red
+    /// if the graph is not extended or not agreed with, if a reading is chosen
+    /// where the bytes are not read, if the completion carries the bytes in
+    /// place of the record, or if `not_a_record` is not the completion of
+    /// bytes read as no record.
+    #[test]
+    fn a_payload_a_host_verifies_is_read_as_a_record_by_a_function_of_its_bytes() {
+        let decoded = notes_named("Note");
+        let written = write(
+            &static_fixture(VERIFY_NOTE),
+            "doc.scxml",
+            Options {
+                given: Given {
+                    manifest: "exploration.scxml",
+                    decoded: &decoded,
+                    ..Given::default()
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        let text = format!("{}{}", written.text, written.flat);
+        let read = format!(
+            "o.result.outcome = {} /\\ o.result.valid",
+            tla_string("verified")
+        );
+        let failed = format!("({read}) /\\ o.decoded = Absent");
+        let arms: Vec<String> = ["verified", "invalid_argument", "unknown_key", "unavailable"]
+            .iter()
+            .map(|variant| {
+                let code = if *variant == "verified" { "" } else { *variant };
+                format!(
+                    "o.result.outcome = {} -> {}",
+                    tla_string(variant),
+                    static_terms::code_points(code)
+                )
+            })
+            .collect();
+        let completion = format!(
+            "Variant({}, [error |-> IF {failed} THEN {} ELSE (CASE {}), valid |-> IF {failed} \
+             THEN FALSE ELSE o.result.valid, key_id |-> IF {failed} THEN <<>> ELSE \
+             o.result.key_id, payload |-> o.decoded])",
+            tla_string(&event_tag("done.invoke.verify_note")),
+            static_terms::code_points("not_a_record"),
+            arms.join(" [] ")
+        );
+        let note = "{active: Bool, blob: Seq(Int), offset: Int, owner: Seq(Int), serial: Int}";
+        for expected in [
+            format!("host_payload_Note: Set(<<Seq(Int), Absent(UNIT) | Present({note})>>)"),
+            "host_payload_Note: {{}}".to_string(),
+            format!("decoded: Absent(UNIT) | Present({note})"),
+            "decoded: {Absent, Present([".to_string(),
+            format!(
+                "({read}) => \\A q \\in sv.host_payload_Note : q[1] = o.result.payload => \
+                 q[2] = o.decoded"
+            ),
+            format!("~({read}) => o.decoded = Absent"),
+            format!(
+                "!.host_payload_Note = IF {read} THEN @ \\cup {{<<o.result.payload, \
+                 o.decoded>>}} ELSE @"
+            ),
+            completion,
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(
+            written.tables.bounds.contains(
+                &"the records a payload reads as `Note` the exploration names (1)".to_string()
+            ),
+            "{:?}",
+            written.tables.bounds
+        );
+    }
+
+    /// docs/adr/0170, the amendment of 2026-12-09, item 9: records named for
+    /// a schema no invocation reads a payload as are a problem of the
+    /// exploration, as values named for what the document does not hold
+    /// are. Turns red if `unclaimed` lets them through.
+    #[test]
+    fn records_named_for_a_schema_no_payload_reads_as_are_a_problem() {
+        let decoded = [notes_named("Note"), notes_named("Elsewhere")].concat();
+        let found = write(
+            &static_fixture(VERIFY_NOTE),
+            "doc.scxml",
+            Options {
+                given: Given {
+                    manifest: "exploration.scxml",
+                    decoded: &decoded,
+                    ..Given::default()
+                },
+                ..Options::default()
+            },
+        );
+        match found {
+            Err(FormalError::Declaration { problems, .. }) => assert_eq!(
+                problems,
+                [
+                    "records are named for `Elsewhere`, which no host-run <invoke> of the \
+                  document reads a payload as (sce:payload)"
+                ]
+            ),
+            other => panic!("expected a problem of the exploration, got {other:?}"),
+        }
     }
 
     /// docs/adr/0170, the amendment in order step 8, item 6: each refusal of a
@@ -12824,6 +13024,12 @@ topology:
             .to_string(),
             "a host-run <invoke> of `sce-host-t`, which the model reads as the call of no \
              standard seam: w (docs/adr/0170, the amendment of 2026-12-09)"
+        );
+        assert_eq!(
+            Construct::PayloadRecords("Note".to_string()).to_string(),
+            "a host-run <invoke> that reads a payload as the record `Note`, of which the \
+             exploration names no record (<sce:decoded schema>, docs/adr/0170, the amendment \
+             of 2026-12-09)"
         );
         assert_eq!(
             Construct::ObserverInvoke.to_string(),
@@ -16127,6 +16333,7 @@ topology:
                     deployed: &deployed,
                     sampled: &[],
                     origins: &[],
+                    decoded: &[],
                 },
                 ..Options::default()
             },
@@ -16228,6 +16435,7 @@ topology:
                     deployed: &deployed,
                     sampled: &sampled,
                     origins: &[],
+                    decoded: &[],
                 },
                 ..Options::default()
             },
@@ -16292,6 +16500,7 @@ topology:
                     deployed: &[],
                     sampled: &sampled,
                     origins: &[],
+                    decoded: &[],
                 },
                 ..Options::default()
             },
@@ -16359,6 +16568,7 @@ topology:
                     deployed: &[],
                     sampled: &sampled,
                     origins: &[],
+                    decoded: &[],
                 },
                 ..Options::default()
             },
@@ -17457,6 +17667,7 @@ topology:
                 deployed: &[],
                 sampled,
                 origins: &[],
+                decoded: &[],
             },
             ..Options::default()
         }
@@ -18244,6 +18455,7 @@ topology:
             deployed: &[],
             sampled: &sampled,
             origins: &[],
+            decoded: &[],
         };
         let (mut writer, _) = lifting_given(&document, &tables, given);
         assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
@@ -18371,6 +18583,7 @@ topology:
             deployed: &deployed,
             sampled: &sampled,
             origins: &[],
+            decoded: &[],
         };
         let (mut writer, _) = lifting_given(&pinned, &tables, given);
         assert!(writer.problems.is_empty(), "{:#?}", writer.problems);
@@ -18501,6 +18714,7 @@ topology:
                     deployed: &[],
                     sampled: &[],
                     origins: &[],
+                    decoded: &[],
                 },
                 ..Options::default()
             },
@@ -19073,6 +19287,7 @@ topology:
                     deployed: &[],
                     sampled: &sampled,
                     origins: &[],
+                    decoded: &[],
                 },
                 ..Options::default()
             },
@@ -19145,6 +19360,7 @@ topology:
                     deployed: &[],
                     sampled: &sampled,
                     origins: &[],
+                    decoded: &[],
                 },
                 ..Options::default()
             },
@@ -19174,6 +19390,7 @@ topology:
                     payloads: &[],
                     deployed: &[],
                     sampled: &sampled,
+                    decoded: &[],
                 },
                 ..Options::default()
             },

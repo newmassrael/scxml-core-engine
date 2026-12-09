@@ -4640,8 +4640,17 @@ fn parse_exploration(
         }
     }
 
-    let deployed = read_explored_data(root, "deployed", doc, kind)?;
-    let sampled = read_explored_data(root, "sampled", doc, kind)?;
+    let deployed = read_explored_data(root, "deployed", "data", EXPLORED_DATA_RULE, doc, kind)?;
+    let sampled = read_explored_data(root, "sampled", "data", EXPLORED_DATA_RULE, doc, kind)?;
+    let decoded = read_explored_data(
+        root,
+        "decoded",
+        "schema",
+        "at least one <sce:value>: the records a payload of the schema may read as, beside \
+         no record",
+        doc,
+        kind,
+    )?;
 
     Ok(ExplorationModel {
         name: label.identifier.to_string(),
@@ -4659,6 +4668,7 @@ fn parse_exploration(
         origins,
         deployed,
         sampled,
+        decoded,
         most: most.map(|(count, _)| count),
         source_location: forge_source_location_of(root, doc),
     })
@@ -4737,8 +4747,9 @@ fn read_one_product_most(
 /// `<sce:wire>`, of at most one `<sce:journal>` (D5) and of at most one
 /// `<sce:group>` (D6), each a count above 0, or in their place one
 /// `<sce:composed/>`, which searches no product (D9); and no
-/// `<sce:outside>`, `<sce:deployed>` or `<sce:sampled>`, since each
-/// member's own exploration names what the environment gives that member. Of
+/// `<sce:outside>`, `<sce:deployed>`, `<sce:sampled>` or `<sce:decoded>`,
+/// since each member's own exploration names what the environment gives
+/// that member. Of
 /// one machine: no member, no wire, no journal, no causal group and no
 /// composition. Whether the deployment declares each machine named, and
 /// whether each exploration is of that machine's document, are the
@@ -4781,7 +4792,7 @@ fn read_explored_product(
             composed: false,
         });
     }
-    for element in ["outside", "deployed", "sampled"] {
+    for element in ["outside", "deployed", "sampled", "decoded"] {
         if let Some(node) = sce_children(root, element).next() {
             return Err(refused(
                 &node,
@@ -4899,29 +4910,39 @@ fn read_explored_product(
     })
 }
 
+/// What a `<sce:deployed data>` and a `<sce:sampled data>` hold: the values
+/// the `<data>` may hold, one of which is chosen.
+const EXPLORED_DATA_RULE: &str =
+    "at least one <sce:value>: the values the <data> may hold, one of which is chosen";
+
 /// The values of one `<sce:deployed data>` or `<sce:sampled data>` each
-/// (docs/adr/0115, D15), `element` naming which: the id of the `<data>` it
-/// names and the values that `<data>` may hold, at least one, each `<data>`
-/// named once among the elements of its name. Whether the machine declares
-/// the `<data>`, and whether each value is one of its type, are the
-/// properties judge's to hold, which reads the machine.
+/// (docs/adr/0115, D15), or of one `<sce:decoded schema>` each (docs/adr/0170,
+/// the amendment of 2026-12-09, item 9), `element` naming which and
+/// `attribute` what it names: the id of the `<data>` and the values that
+/// `<data>` may hold, or the alias of the schema and the records a payload
+/// may read as, at least one, each named once among the elements of its name
+/// (`rule` saying what the values are). Whether the machine declares the
+/// `<data>` or reads a payload as the schema, and whether each value is one
+/// of its type, are the properties judge's to hold, which reads the machine.
 fn read_explored_data(
     root: &roxmltree::Node,
     element: &'static str,
+    attribute: &'static str,
+    rule: &'static str,
     doc: &str,
     kind: ForgeKind,
 ) -> Result<Vec<ExploredValues>, Located<ForgeError>> {
     let written = format!("<sce:{element}>");
     let mut read: Vec<ExploredValues> = Vec::new();
     for node in sce_children(root, element) {
-        let name = required_text(&node, &written, "data", doc)?;
+        let name = required_text(&node, &written, attribute, doc)?;
         if read.iter().any(|held| held.name == name) {
             return Err(located(
                 &node,
                 doc,
                 ValidationError::DuplicateId {
                     kind,
-                    what: "data".into(),
+                    what: attribute.into(),
                     id: name,
                 },
             ));
@@ -4933,11 +4954,9 @@ fn read_explored_data(
                 doc,
                 ValidationError::AttributeRuleViolated {
                     element: written.clone(),
-                    attr: "data".into(),
+                    attr: attribute.into(),
                     value: name,
-                    rule: "at least one <sce:value>: the values the <data> may hold, one of \
-                           which is chosen"
-                        .into(),
+                    rule: rule.into(),
                 },
             ));
         }

@@ -1446,6 +1446,7 @@ pub(super) fn sends_of(member: &Member) -> Result<Sends, FormalError> {
                 deployed: &exploration.deployed,
                 sampled: &exploration.sampled,
                 origins: &[],
+                decoded: &exploration.decoded,
             },
             // docs/adr/0214, the amendment of 2026-12-09, S20: a send to a
             // child the member's <invoke>s start stays inside the member.

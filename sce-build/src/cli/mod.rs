@@ -5632,6 +5632,7 @@ pub fn main() {
                                 deployed: &named.deployed,
                                 sampled: &named.sampled,
                                 origins: &named.origins,
+                                decoded: &named.decoded,
                             },
                             originated: false,
                             children: false,

@@ -5577,6 +5577,13 @@
               "description": "`<sce:composed/>` in an exploration of a deployment (docs/adr/0214, D9): no product is searched, each member is judged alone within its own exploration, and the contracts and the discharges its properties name compose the verdicts.",
               "type": "boolean"
             },
+            "decoded": {
+              "description": "The records each payload a host-run `<invoke>` verifies may read as, by the alias of the schema its `sce:payload` names, in document order: what the bytes read as is a function of them, each reading no record or one of these (docs/adr/0170, the amendment of 2026-12-09, item 9).",
+              "items": {
+                "$ref": "#/definitions/ExploredValues"
+              },
+              "type": "array"
+            },
             "deployed": {
               "description": "The values each `<data sce:from=\"deployment\">` of the machine may hold, by its id, in document order: one is chosen when the session starts and held throughout.",
               "items": {
