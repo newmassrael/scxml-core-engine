@@ -463,6 +463,16 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # of the judge of a deployment shows with the same pinned TLC.
     judge_properties listen_properties.scxml listen_exploration.scxml 0 \
         "every property holds as judged"
+    # The same server over a link whose header's length counts the whole
+    # frame, so that a refused header loses where the stream's frames start
+    # and its refusal says the instance closes (LinkKind::refusal_closes, as
+    # the link's generated pump writes `closes` and stops reading): the
+    # product gives that link's instance RefusalKeepsOpen FALSE, the refusal
+    # of a header is a step of the link after which it hands on nothing more
+    # of the instance (LostStops), and the server still never takes a note
+    # after the close.
+    judge_properties listen_lost_properties.scxml listen_lost_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0214, D9: a post and the gate it guards, each of which keeps
     # silent as long as the other does, a bell that tells the gate it was
     # checked, and the two guarantees of their deployment judged both ways,

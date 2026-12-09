@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: the link listen_lost_server.scxml
+     imports, listen_link.scxml but that its header's length counts the whole
+     frame, so a length shorter than the header is a header refused, which
+     loses where the stream's frames start: its refusal, posted as
+     peer.refused, says the instance closes, and the link reads nothing more
+     of the stream. Its instance in a product is given RefusalKeepsOpen FALSE. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="listen_lost_link" version="1.0">
+  <sce:import as="listen_frame" src="listen_frame.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="listen_frame" length-field="length" length-counts="frame"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:opened event="peer.opened"/>
+  <sce:closed event="peer.closed"/>
+  <sce:refused event="peer.refused"/>
+  <sce:events>
+    <sce:inbound event="peer.note" when="decoded.kind === 1"/>
+    <sce:inbound event="peer.ping" when="decoded.kind === 2"/>
+  </sce:events>
+</scxml>

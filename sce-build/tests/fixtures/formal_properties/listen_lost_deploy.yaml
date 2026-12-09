@@ -1,0 +1,9 @@
+# docs/adr/0214, the amendment of 2026-12-09: the server of a link whose
+# refused header closes its instance, a deployment of one machine, as
+# listen_deploy.yaml is of the server of a link whose refusals keep it open.
+version: "1.0"
+topology:
+  edge:
+    machines:
+      server:
+        source: listen_lost_server.scxml
