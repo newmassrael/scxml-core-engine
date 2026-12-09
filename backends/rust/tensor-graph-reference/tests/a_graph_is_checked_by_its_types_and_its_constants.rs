@@ -325,6 +325,9 @@ fn the_compile_time_constants_of_an_operator_are_its_zero_points_multiplier_and_
         ["multiplier", "shift", "input_zp", "output_zp"]
     );
     assert!(constants(Operator::Add).is_empty());
+    assert_eq!(constants(Operator::Mul), ["shift"]);
+    assert_eq!(constants(Operator::Negate), ["input1_zp", "output_zp"]);
+    assert!(constants(Operator::Select).is_empty());
 }
 
 #[test]
@@ -348,6 +351,19 @@ fn a_mode_of_a_type_an_extension_introduces_requires_the_extension() {
     assert_eq!(
         admission::extension_of_mode(Operator::Rescale, DType::I16),
         None
+    );
+    // The 16-bit modes of every elementwise operator but ADD are of PRO-INT.
+    assert_eq!(
+        admission::extension_of_mode(Operator::Mul, DType::I16),
+        None
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::BitwiseAnd, DType::I16),
+        None
+    );
+    assert_eq!(
+        admission::extension_of_mode(Operator::Add, DType::I16),
+        Some("EXT-INT16")
     );
     assert_eq!(
         admission::extension_of_mode(Operator::Const, DType::I16),
@@ -405,4 +421,9 @@ fn an_attribute_is_of_the_type_its_argument_table_states() {
         Some(Role::Attribute(AttributeType::Values))
     );
     assert_eq!(of(Operator::Matmul, "A"), Some(Role::Input));
+    assert_eq!(
+        of(Operator::ArithmeticRightShift, "round"),
+        Some(Role::Attribute(AttributeType::Bool))
+    );
+    assert_eq!(of(Operator::Select, "input3"), Some(Role::Input));
 }

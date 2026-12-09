@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0177, step 7: the elementwise operators of PRO-INT, held bit for
+     bit to the oracle of the numerical harness in every lane. SUB, MAXIMUM,
+     MINIMUM, INTDIV, CLZ, ABS and the comparisons read two inputs of i32_t
+     whose domains keep each REQUIRE: a divisor never 0, a magnitude never
+     of the least i32_t. MUL truncates a product of i32_t, shifts one with
+     rounding by 3 and by 63, and widens one of i8_t. The shifts, the bitwise
+     operators and NEGATE read i8_t and i16_t, a shift from 0 to 7, a mask
+     broadcast from one element, and a negation clipped to its type. The
+     logical operators and SELECT read an input of bool_t and the
+     comparisons' results. An input outside its domain is refused at the
+     function's entry. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="tensor_graph_elementwise"
+       sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="a" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]">
+      <sce:requires least="-1000" most="1000"/>
+    </data>
+    <data id="b" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]">
+      <sce:requires least="1" most="50"/>
+    </data>
+    <data id="m" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 2]"/>
+    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="s" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]">
+      <sce:requires least="0" most="7"/>
+    </data>
+    <data id="w" sce:direction="in" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 4]"/>
+    <data id="p" sce:direction="in" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4]"/>
+    <data id="diff" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="hi" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="lo" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="quot" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="scaled" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="wrapped" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 2]"/>
+    <data id="top" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 2]"/>
+    <data id="square" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="rounded" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="floored" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="left" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="right" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="masked" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 4]"/>
+    <data id="ored" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="flipped" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 4]"/>
+    <data id="inverted" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="zeros" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="magnitude" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4]"/>
+    <data id="negated" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="negated16" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[1, 4]"/>
+    <data id="eq" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4]"/>
+    <data id="gt" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4]"/>
+    <data id="ge" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4]"/>
+    <data id="both" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4]"/>
+    <data id="either" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4]"/>
+    <data id="one_of" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4]"/>
+    <data id="not_p" sce:direction="out" sce:type="tensor" sce:dtype="bool_t" sce:shape="[1, 4]"/>
+    <data id="picked" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+  </datamodel>
+  <sce:op operator="CONST" output="shift0" dtype="i8_t" shape="[1]">0</sce:op>
+  <sce:op operator="CONST" output="shift3" dtype="i8_t" shape="[1]">3</sce:op>
+  <sce:op operator="CONST" output="shift63" dtype="i8_t" shape="[1]">63</sce:op>
+  <sce:op operator="CONST" output="x_zp" dtype="i8_t" shape="[1]">3</sce:op>
+  <sce:op operator="CONST" output="negated_zp" dtype="i8_t" shape="[1]">-2</sce:op>
+  <sce:op operator="CONST" output="zero_i16" dtype="i16_t" shape="[1]">0</sce:op>
+  <sce:op operator="CONST" output="w_mask" dtype="i16_t" shape="[1, 1]">4080</sce:op>
+  <sce:op operator="CONST" output="fill" dtype="i8_t" shape="[1, 1]">-7</sce:op>
+  <sce:op operator="SUB" output="diff" dtype="i32_t" shape="[1, 4]" input1="a" input2="b"/>
+  <sce:op operator="MAXIMUM" output="hi" dtype="i32_t" shape="[1, 4]" input1="a" input2="b"/>
+  <sce:op operator="MINIMUM" output="lo" dtype="i32_t" shape="[1, 4]" input1="a" input2="b"/>
+  <sce:op operator="INTDIV" output="quot" dtype="i32_t" shape="[1, 4]" input1="a" input2="b"/>
+  <sce:op operator="MUL" output="scaled" dtype="i32_t" shape="[1, 4]" input1="a" input2="b" shift="shift3"/>
+  <sce:op operator="MUL" output="wrapped" dtype="i32_t" shape="[1, 2]" input1="m" input2="m" shift="shift0"/>
+  <sce:op operator="MUL" output="top" dtype="i32_t" shape="[1, 2]" input1="m" input2="m" shift="shift63"/>
+  <sce:op operator="MUL" output="square" dtype="i32_t" shape="[1, 4]" input1="x" input2="x" shift="shift0"/>
+  <sce:op operator="ARITHMETIC_RIGHT_SHIFT" output="rounded" dtype="i8_t" shape="[1, 4]"
+          input1="x" input2="s" round="true"/>
+  <sce:op operator="ARITHMETIC_RIGHT_SHIFT" output="floored" dtype="i8_t" shape="[1, 4]"
+          input1="x" input2="s" round="false"/>
+  <sce:op operator="LOGICAL_LEFT_SHIFT" output="left" dtype="i8_t" shape="[1, 4]" input1="x" input2="s"/>
+  <sce:op operator="LOGICAL_RIGHT_SHIFT" output="right" dtype="i8_t" shape="[1, 4]" input1="x" input2="s"/>
+  <sce:op operator="BITWISE_AND" output="masked" dtype="i16_t" shape="[1, 4]" input1="w" input2="w_mask"/>
+  <sce:op operator="BITWISE_OR" output="ored" dtype="i8_t" shape="[1, 4]" input1="x" input2="s"/>
+  <sce:op operator="BITWISE_XOR" output="flipped" dtype="i16_t" shape="[1, 4]" input1="w" input2="w_mask"/>
+  <sce:op operator="BITWISE_NOT" output="inverted" dtype="i8_t" shape="[1, 4]" input1="x"/>
+  <sce:op operator="CLZ" output="zeros" dtype="i32_t" shape="[1, 4]" input1="a"/>
+  <sce:op operator="ABS" output="magnitude" dtype="i32_t" shape="[1, 4]" input1="a"/>
+  <sce:op operator="NEGATE" output="negated" dtype="i8_t" shape="[1, 4]"
+          input1="x" input1_zp="x_zp" output_zp="negated_zp"/>
+  <sce:op operator="NEGATE" output="negated16" dtype="i16_t" shape="[1, 4]"
+          input1="w" input1_zp="zero_i16" output_zp="zero_i16"/>
+  <sce:op operator="EQUAL" output="eq" dtype="bool_t" shape="[1, 4]" input1="a" input2="b"/>
+  <sce:op operator="GREATER" output="gt" dtype="bool_t" shape="[1, 4]" input1="a" input2="b"/>
+  <sce:op operator="GREATER_EQUAL" output="ge" dtype="bool_t" shape="[1, 4]" input1="a" input2="b"/>
+  <sce:op operator="LOGICAL_AND" output="both" dtype="bool_t" shape="[1, 4]" input1="p" input2="gt"/>
+  <sce:op operator="LOGICAL_OR" output="either" dtype="bool_t" shape="[1, 4]" input1="p" input2="eq"/>
+  <sce:op operator="LOGICAL_XOR" output="one_of" dtype="bool_t" shape="[1, 4]" input1="p" input2="ge"/>
+  <sce:op operator="LOGICAL_NOT" output="not_p" dtype="bool_t" shape="[1, 4]" input1="p"/>
+  <sce:op operator="SELECT" output="picked" dtype="i8_t" shape="[1, 4]" input1="p" input2="x" input3="fill"/>
+</scxml>

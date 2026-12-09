@@ -4,8 +4,9 @@
 //! The helpers of the operation functions over integers: each condition a
 //! helper `REQUIRE`s is refused as unpredictable, naming the helper.
 //!
-//! §tosa-4.7.1: the arithmetic helpers, a sum, a difference and a product of
-//! a type, and the clip of a value read signed or unsigned.
+//! §tosa-4.7.1: the arithmetic helpers, a sum, a difference, a product and a
+//! quotient of a type, the clip of a value read signed or unsigned, the
+//! arithmetic and the logical shift right, and the count of leading zeros.
 //! §tosa-4.7.2: the type conversions, a value truncated to a narrower type
 //! and the bits of a value zero-extended.
 //! §tosa-4.7.5: the scaling helpers, a value multiplied and shifted right with
@@ -43,6 +44,42 @@ pub(crate) fn apply_sub_s(operator: Operator, t: DType, a: i64, b: i64) -> Resul
         return Err(require(operator, "apply_sub_s: a - b is a value of in_t"));
     }
     Ok(a - b)
+}
+
+/// `a / b` of type `t` rounded toward zero (`apply_intdiv_s`),
+/// unpredictable where `b` is 0 or the quotient leaves `t`.
+pub(crate) fn apply_intdiv_s(operator: Operator, t: DType, a: i64, b: i64) -> Result<i64, Invalid> {
+    if b == 0 {
+        return Err(require(operator, "apply_intdiv_s: b != 0"));
+    }
+    // Every value of an admitted type is above the least i64, so the 64-bit
+    // quotient is defined; Rust's division rounds toward zero, as C's does.
+    let quotient = a / b;
+    if !t.holds(quotient) {
+        return Err(require(
+            operator,
+            "apply_intdiv_s: a / b is a value of in_t",
+        ));
+    }
+    Ok(quotient)
+}
+
+/// `a >> b`, the shift right of `a` read signed, which rounds toward
+/// negative infinity (`apply_arith_rshift`); `b` is 0 to 63.
+pub(crate) const fn apply_arith_rshift(a: i64, b: i64) -> i64 {
+    a >> b
+}
+
+/// The low `width` bits of `a` read unsigned and shifted right by `b`, read
+/// as the type of that width (`apply_logical_rshift`); `b` is 0 to 63.
+pub(crate) const fn apply_logical_rshift(a: i64, b: i64, width: u32) -> i64 {
+    truncate(zero_extend(a, width) >> b, width)
+}
+
+/// The number of zero bits above the highest set bit of the 32 bits of `a`,
+/// 32 for 0 (`count_leading_zeros` of a 32-bit type).
+pub(crate) const fn count_leading_zeros(a: i64) -> i64 {
+    (zero_extend(a, 32) as u32).leading_zeros() as i64
 }
 
 /// `a * b` computed in 64 bits and converted to `t` (`apply_mul_s`), which

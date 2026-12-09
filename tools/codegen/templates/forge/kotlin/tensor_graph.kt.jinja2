@@ -32,6 +32,39 @@
 {% macro plus(v, suffix) %}{% if v > 0 %} + {{ v }}{{ suffix }}{% elif v < 0 %} - {{ -v }}{{ suffix }}{% endif %}{% endmacro %}
 {% macro pick_shift(c) %}{% if c.one is not none %}{{ c.one }}{% else %}kotlin.intArrayOf({{ c.each | join(", ") }})[sce_channel]{% endif %}{% endmacro %}
 {% macro clip(v, least, most) %}if ({{ v }} < {{ least }}) {{ least }} else if ({{ v }} > {{ most }}) {{ most }} else {{ v }}{% endmacro %}
+{# An elementwise step (docs/adr/0177, step 7): its arguments read as
+   `sce_a`, `sce_b` and `sce_c`, an integer one widened to a `Long`, in
+   which no operation leaves 64 bits; each result fits the type it is
+   written to, but where the operation keeps its low bits, which `wrap`
+   takes as the two's complement of the type. #}
+{% macro wrap(held, v) %}((({{ v }}) and {"i8": "255L", "i16": "65535L", "i32": "4294967295L"}[held]) xor {"i8": "128L", "i16": "32768L", "i32": "2147483648L"}[held]) - {"i8": "128L", "i16": "32768L", "i32": "2147483648L"}[held]{% endmacro %}
+{% macro elementwise(o, held) %}{% set n = o.name %}
+{%- if n == "sub" %}sce_a - sce_b
+{%- elif n == "maximum" %}if (sce_a > sce_b) sce_a else sce_b
+{%- elif n == "minimum" %}if (sce_a < sce_b) sce_a else sce_b
+{%- elif n == "bitwise-and" %}sce_a and sce_b
+{%- elif n == "bitwise-or" %}sce_a or sce_b
+{%- elif n == "bitwise-xor" %}sce_a xor sce_b
+{%- elif n == "logical-and" %}sce_a && sce_b
+{%- elif n == "logical-or" %}sce_a || sce_b
+{%- elif n == "logical-xor" %}sce_a != sce_b
+{%- elif n == "intdiv" %}sce_a / sce_b
+{%- elif n == "mul" and o.scale is not none %}({% if o.scale.pre != 0 %}((sce_a * sce_b) shr {{ o.scale.pre }}){% else %}sce_a * sce_b{% endif %} + {{ long(o.scale.round) }}) shr {{ o.scale.shift }}
+{%- elif n == "mul" and o.wraps %}{{ wrap(held, "sce_a * sce_b") }}
+{%- elif n == "mul" %}sce_a * sce_b
+{%- elif n == "arithmetic-right-shift" %}(sce_a shr sce_b.toInt()){% if o.round %} + (if (sce_b > 0L) (sce_a shr (sce_b - 1L).toInt()) and 1L else 0L){% endif %}
+{%- elif n == "logical-left-shift" %}{{ wrap(held, "(sce_a and " ~ {"i8": "255L", "i16": "65535L", "i32": "4294967295L"}[held] ~ ") shl sce_b.toInt()") }}
+{%- elif n == "logical-right-shift" %}{{ wrap(held, "(sce_a and " ~ {"i8": "255L", "i16": "65535L", "i32": "4294967295L"}[held] ~ ") shr sce_b.toInt()") }}
+{%- elif n == "equal" %}sce_a == sce_b
+{%- elif n == "greater" %}sce_a > sce_b
+{%- elif n == "greater-equal" %}sce_a >= sce_b
+{%- elif n == "abs" %}if (sce_a < 0L) -sce_a else sce_a
+{%- elif n == "bitwise-not" %}sce_a.inv()
+{%- elif n == "clz" %}((sce_a and 4294967295L).countLeadingZeroBits() - 32).toLong()
+{%- elif n == "logical-not" %}!sce_a
+{%- elif n == "negate" %}{{ clip("sce_value", long(o.least), long(o.most)) }}
+{%- elif n == "select" %}if (sce_a) sce_b else sce_c
+{%- endif %}{% endmacro %}
 {% set returned = "com.sce.forge.runtime.AlgorithmResult<" ~ unit.outputs_type ~ ">" if unit.fails else unit.outputs_type %}
 package {{ package | kotlin_forge_package }}
 
@@ -98,8 +131,17 @@ fun {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: {{ kttype(p.hel
 {% else %}
     val {{ s.ident }} = {{ kttype(s.held) }}({{ s.size }})
     for (sce_o in 0 until {{ s.size }}) {
-{% if c.kind == "add" %}
-        {{ s.ident }}[sce_o] = ({{ wide(c.first) }} + {{ wide(c.second) }}){{ to(s.held) }}
+{% if c.kind == "elementwise" and c.operation.name == "add" %}
+        {{ s.ident }}[sce_o] = ({{ wide(c.arguments[0]) }} + {{ wide(c.arguments[1]) }}){{ to(s.held) }}
+{% elif c.kind == "elementwise" %}
+{% for r in c.arguments %}
+        val sce_{{ ["a", "b", "c"][loop.index0] }} = {% if r.held == "bool" %}{{ at(r) }}{% else %}{{ wide(r) }}{% endif %}
+
+{% endfor %}
+{% if c.operation.name == "negate" %}
+        val sce_value = {{ long(c.operation.input_zp + c.operation.output_zp) }} - sce_a
+{% endif %}
+        {{ s.ident }}[sce_o] = ({{ elementwise(c.operation, s.held) }}){{ to(s.held) }}
 {% elif c.kind == "clamp" %}
         val sce_value = {{ wide(c.input) }}
         {{ s.ident }}[sce_o] = ({{ clip("sce_value", long(c.least), long(c.most)) }}){{ to(s.held) }}

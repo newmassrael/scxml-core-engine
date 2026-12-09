@@ -4825,6 +4825,11 @@
       "name": "tensor_graph_mlp",
       "kind": "tensor-graph",
       "ref_section": "tensor_graphs"
+    },
+    {
+      "name": "tensor_graph_elementwise",
+      "kind": "tensor-graph",
+      "ref_section": "tensor_graphs"
     }
   ]
 }

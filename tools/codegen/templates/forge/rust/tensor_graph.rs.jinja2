@@ -23,6 +23,39 @@
 {% macro from_fn(reads) %}::core::array::from_fn(|{% if reads %}sce_o{% else %}_{% endif %}|{% endmacro %}
 {% macro operand(o, acc) %}{% if o.zero_point == 0 %}{{ acc }}::from({{ at(o.read) }}){% else %}({{ acc }}::from({{ at(o.read) }}){{ minus(o.zero_point) }}){% endif %}{% endmacro %}
 {% macro widened(r) %}{% if r.held == "i64" %}{{ at(r) }}{% else %}i64::from({{ at(r) }}){% endif %}{% endmacro %}
+{# An elementwise step (docs/adr/0177, step 7): its arguments read as
+   `sce_a`, `sce_b` and `sce_c`, an integer one widened to 64 bits, in
+   which no operation leaves 64 bits; each result fits the type it is
+   written to, but where the operation keeps its low bits, which `wrap`
+   takes as the two's complement of the type. #}
+{% macro wrap(held, v) %}((({{ v }}) & {"i8": "255", "i16": "65535", "i32": "4294967295"}[held]) ^ {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]) - {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]{% endmacro %}
+{% macro elementwise(o, held) %}{% set n = o.name %}
+{%- if n == "sub" %}sce_a - sce_b
+{%- elif n == "maximum" %}sce_a.max(sce_b)
+{%- elif n == "minimum" %}sce_a.min(sce_b)
+{%- elif n == "bitwise-and" %}sce_a & sce_b
+{%- elif n == "bitwise-or" %}sce_a | sce_b
+{%- elif n == "bitwise-xor" %}sce_a ^ sce_b
+{%- elif n == "logical-and" %}sce_a && sce_b
+{%- elif n == "logical-or" %}sce_a || sce_b
+{%- elif n == "logical-xor" %}sce_a != sce_b
+{%- elif n == "intdiv" %}sce_a / sce_b
+{%- elif n == "mul" and o.scale is not none %}{% if o.scale.pre != 0 %}(((sce_a * sce_b) >> {{ o.scale.pre }}) + {{ o.scale.round }}) >> {{ o.scale.shift }}{% else %}(sce_a * sce_b + {{ o.scale.round }}) >> {{ o.scale.shift }}{% endif %}
+{%- elif n == "mul" and o.wraps %}{{ wrap(held, "sce_a * sce_b") }}
+{%- elif n == "mul" %}sce_a * sce_b
+{%- elif n == "arithmetic-right-shift" %}{% if o.round %}(sce_a >> sce_b) + if sce_b > 0 { (sce_a >> (sce_b - 1)) & 1 } else { 0 }{% else %}sce_a >> sce_b{% endif %}
+{%- elif n == "logical-left-shift" %}{{ wrap(held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] ~ ") << sce_b") }}
+{%- elif n == "logical-right-shift" %}{{ wrap(held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[held] ~ ") >> sce_b") }}
+{%- elif n == "equal" %}sce_a == sce_b
+{%- elif n == "greater" %}sce_a > sce_b
+{%- elif n == "greater-equal" %}sce_a >= sce_b
+{%- elif n == "abs" %}sce_a.abs()
+{%- elif n == "bitwise-not" %}!sce_a
+{%- elif n == "clz" %}i64::from((sce_a & 4294967295).leading_zeros()) - 32
+{%- elif n == "logical-not" %}!sce_a
+{%- elif n == "negate" %}({{ o.input_zp + o.output_zp }} - sce_a).clamp({{ o.least }}, {{ o.most }})
+{%- elif n == "select" %}if sce_a { sce_b } else { sce_c }
+{%- endif %}{% endmacro %}
 /// The outputs of the tensor graph `{{ unit.graph }}`, each graph output's
 /// elements in row-major order.
 {{ outputs_derives_attr }}
@@ -82,9 +115,21 @@ pub fn {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: &[{{ p.held 
     let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {% if s.size == 0 %}[]{% else %}[{{ lit(s.held, c.value) }}; {{ s.size }}]{% endif %};
 {% elif c.kind == "copy" %}
     let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ whole(c.from) }};
-{% elif c.kind == "add" %}
+{% elif c.kind == "elementwise" and c.operation.name == "add" %}
     let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] =
-        {{ from_fn(c.reads_offset) }} {{ at(c.first) }} + {{ at(c.second) }});
+        {{ from_fn(c.reads_offset) }} {{ at(c.arguments[0]) }} + {{ at(c.arguments[1]) }});
+{% elif c.kind == "elementwise" %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
+{% for r in c.arguments %}
+        let sce_{{ ["a", "b", "c"][loop.index0] }} = {% if r.held == "bool" %}{{ at(r) }}{% else %}i64::from({{ at(r) }}){% endif %};
+{% endfor %}
+{% if s.held == "bool" %}
+        {{ elementwise(c.operation, s.held) }}
+{% else %}
+        let sce_r: i64 = {{ elementwise(c.operation, s.held) }};
+        sce_r as {{ s.held }}
+{% endif %}
+    });
 {% elif c.kind == "clamp" %}
     let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] =
         {{ from_fn(c.reads_offset) }} {{ at(c.input) }}.clamp({{ c.least }}, {{ c.most }}));

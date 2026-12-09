@@ -30,12 +30,16 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::arith::{
-    apply_add_s, apply_clip_s, apply_clip_u32, apply_scale_16, apply_scale_32, apply_sub_s,
-    zero_extend,
+    apply_add_s, apply_arith_rshift, apply_clip_s, apply_clip_u32, apply_intdiv_s, apply_scale_16,
+    apply_scale_32, apply_sub_s, count_leading_zeros, zero_extend,
+};
+use crate::elementwise::{
+    constant_requires, most_shift, plan_elementwise, product_round, shift_condition, Elementwise,
+    Plan,
 };
 use crate::ops::{
-    check_add, check_clamp, check_reshape, plan_argmax, plan_matmul, plan_rescale, MatmulPlan,
-    Rescale, RescalePlan, RoundingMode,
+    check_clamp, check_reshape, plan_argmax, plan_matmul, plan_rescale, MatmulPlan, Rescale,
+    RescalePlan, RoundingMode,
 };
 use crate::tensor::{
     index_of, offset_of, tensor_size, Clause, DType, Invalid, Operator, Tensor, TensorType,
@@ -366,33 +370,306 @@ pub fn reshape(input1: &Bounds, shape: &[usize]) -> Result<Bounds, Invalid> {
 /// ADD's bounds: each sum of the two inputs broadcast to `shape`, where
 /// `apply_add_s` requires it to be a value of `i32_t`.
 pub fn add(input1: &Bounds, input2: &Bounds, shape: &[usize]) -> Result<Bounds, Invalid> {
-    let operator = Operator::Add;
-    check_add(
-        input1.tensor_type(),
-        input2.tensor_type(),
+    elementwise(&Elementwise::Add, &[input1, input2], shape)
+}
+
+/// An elementwise operator's bounds: each element's interval from the
+/// intervals of the inputs' elements at its index, each input broadcast to
+/// `shape`, varying along a dimension where an input's bounds vary along it.
+/// Its `REQUIRE`s over its compile time constants hold or fail for every
+/// input alike; each one over the elements is held to the intervals.
+pub fn elementwise(
+    operation: &Elementwise<'_>,
+    inputs: &[&Bounds],
+    shape: &[usize],
+) -> Result<Bounds, Invalid> {
+    let operator = operation.operator();
+    let types: Vec<TensorType<'_>> = inputs.iter().map(|input| input.tensor_type()).collect();
+    let dtypes: Vec<DType> = types.iter().map(|ty| ty.dtype).collect();
+    let out_t = operation.output_type(&dtypes);
+    let plan = plan_elementwise(
+        operation,
+        &types,
         TensorType {
-            dtype: DType::I32,
+            dtype: out_t,
             shape,
         },
     )?;
+    constant_requires(operation, &plan)?;
     let rank = shape.len();
     let extents = shape
         .iter()
         .enumerate()
         .map(|(axis, &extent)| {
-            if input1.varies_along(rank, axis) || input2.varies_along(rank, axis) {
+            if inputs.iter().any(|input| input.varies_along(rank, axis)) {
                 extent
             } else {
                 1
             }
         })
         .collect();
-    tabulate(operator, DType::I32, shape, extents, |index| {
-        let (a, b) = (input1.at(index), input2.at(index));
-        Ok(Interval {
-            least: apply_add_s(operator, DType::I32, a.least, b.least)?,
-            most: apply_add_s(operator, DType::I32, a.most, b.most)?,
-        })
+    tabulate(operator, out_t, shape, extents, |index| {
+        let intervals: Vec<Interval> = inputs.iter().map(|input| input.at(index)).collect();
+        elementwise_interval(operation, &plan, &intervals)
+    })
+}
+
+/// The least interval that holds `f` of each corner of the two intervals:
+/// every value `f` takes on them where it is monotone in each argument with
+/// the other held, whatever the direction.
+fn corners(
+    a: Interval,
+    b: Interval,
+    mut f: impl FnMut(i64, i64) -> Result<i64, Invalid>,
+) -> Result<Interval, Invalid> {
+    let first = Interval::exactly(f(a.least, b.least)?);
+    Ok(first
+        .hull(Interval::exactly(f(a.least, b.most)?))
+        .hull(Interval::exactly(f(a.most, b.least)?))
+        .hull(Interval::exactly(f(a.most, b.most)?)))
+}
+
+/// The least `2^k - 1` at least `value`, which is at least 0: the most a
+/// bitwise OR or XOR of two values from 0 to `value` gives.
+fn ones_through(value: i64) -> i64 {
+    if value == 0 {
+        0
+    } else {
+        (1i64 << (64 - value.leading_zeros())) - 1
+    }
+}
+
+/// The interval of an element of an elementwise operator from the intervals
+/// `x` of its inputs' elements at its index, each `REQUIRE` it states over
+/// them held to every value of theirs.
+fn elementwise_interval(
+    operation: &Elementwise<'_>,
+    plan: &Plan,
+    x: &[Interval],
+) -> Result<Interval, Invalid> {
+    let operator = operation.operator();
+    let in_t = plan.in_t;
+    let a = x[0];
+    let b = x.get(1).copied().unwrap_or(Interval::exactly(0));
+    let require = |condition: &'static str| Invalid::of(operator, Clause::Require, condition);
+    let shift_in_range = || {
+        if b.least >= 0 && b.most <= most_shift(in_t) {
+            Ok(())
+        } else {
+            Err(require(shift_condition(in_t)))
+        }
+    };
+    let bool_of = |holds: bool, fails: bool| {
+        if holds {
+            Interval::exactly(1)
+        } else if fails {
+            Interval::exactly(0)
+        } else {
+            Interval::of_type(DType::Bool)
+        }
+    };
+    Ok(match operation {
+        Elementwise::Add => Interval {
+            least: apply_add_s(operator, in_t, a.least, b.least)?,
+            most: apply_add_s(operator, in_t, a.most, b.most)?,
+        },
+        Elementwise::Sub => Interval {
+            least: apply_sub_s(operator, in_t, a.least, b.most)?,
+            most: apply_sub_s(operator, in_t, a.most, b.least)?,
+        },
+        Elementwise::Maximum => Interval {
+            least: a.least.max(b.least),
+            most: a.most.max(b.most),
+        },
+        Elementwise::Minimum => Interval {
+            least: a.least.min(b.least),
+            most: a.most.min(b.most),
+        },
+        Elementwise::BitwiseAnd => {
+            // A value at least 0 keeps only bits of the other at least 0.
+            match (a.least >= 0, b.least >= 0) {
+                (true, true) => Interval {
+                    least: 0,
+                    most: a.most.min(b.most),
+                },
+                (true, false) => Interval {
+                    least: 0,
+                    most: a.most,
+                },
+                (false, true) => Interval {
+                    least: 0,
+                    most: b.most,
+                },
+                (false, false) => Interval::of_type(in_t),
+            }
+        }
+        Elementwise::BitwiseOr | Elementwise::BitwiseXor => {
+            if a.least >= 0 && b.least >= 0 {
+                Interval {
+                    least: 0,
+                    most: ones_through(a.most.max(b.most)),
+                }
+            } else {
+                Interval::of_type(in_t)
+            }
+        }
+        Elementwise::LogicalAnd => Interval {
+            least: a.least & b.least,
+            most: a.most & b.most,
+        },
+        Elementwise::LogicalOr => Interval {
+            least: a.least | b.least,
+            most: a.most | b.most,
+        },
+        Elementwise::LogicalXor => {
+            if a.least == a.most && b.least == b.most {
+                Interval::exactly(a.least ^ b.least)
+            } else {
+                Interval::of_type(DType::Bool)
+            }
+        }
+        Elementwise::Intdiv => {
+            if b.contains(0) {
+                return Err(require("value2 != 0"));
+            }
+            // The divisors are all above 0 or all below it, so the quotient
+            // rounded toward zero is monotone in each argument with the
+            // other held, and each REQUIRE of apply_intdiv_s holds on the
+            // rectangle where it holds at its corners.
+            corners(a, b, |value1, value2| {
+                apply_intdiv_s(operator, in_t, value1, value2)
+            })?
+        }
+        Elementwise::Mul { .. } => {
+            if in_t == DType::I32 && plan.shift > 0 {
+                let ends = [
+                    i128::from(a.least) * i128::from(b.least),
+                    i128::from(a.least) * i128::from(b.most),
+                    i128::from(a.most) * i128::from(b.least),
+                    i128::from(a.most) * i128::from(b.most),
+                ];
+                let shifted = |product: i128| -> Result<i64, Invalid> {
+                    let result = (product + product_round(plan.shift)) >> plan.shift;
+                    if (i128::from(i32::MIN)..=i128::from(i32::MAX)).contains(&result) {
+                        Ok(result as i64)
+                    } else {
+                        Err(require(
+                            "product >= minimum_s<i32_t>() && product <= maximum_s<i32_t>()",
+                        ))
+                    }
+                };
+                // The rounded shift is nondecreasing in the product.
+                Interval {
+                    least: shifted(ends.iter().copied().fold(i128::MAX, i128::min))?,
+                    most: shifted(ends.iter().copied().fold(i128::MIN, i128::max))?,
+                }
+            } else {
+                product(DType::I32, a, b)
+            }
+        }
+        Elementwise::ArithmeticRightShift { round } => {
+            shift_in_range()?;
+            // With or without its rounding, the shift is nondecreasing in
+            // the value and monotone in the shift, in the direction of the
+            // value's sign.
+            corners(a, b, |value1, value2| {
+                let result = apply_arith_rshift(value1, value2);
+                Ok(
+                    if *round && value2 > 0 && apply_arith_rshift(value1, value2 - 1) & 1 != 0 {
+                        result + 1
+                    } else {
+                        result
+                    },
+                )
+            })?
+        }
+        Elementwise::LogicalLeftShift => {
+            shift_in_range()?;
+            let shifted = corners(a, b, |value1, value2| Ok(value1 << value2))?;
+            truncated(shifted, in_t.width())
+        }
+        Elementwise::LogicalRightShift => {
+            shift_in_range()?;
+            let bits = zero_extended(a, in_t.width());
+            truncated(
+                Interval {
+                    least: bits.least >> b.most,
+                    most: bits.most >> b.least,
+                },
+                in_t.width(),
+            )
+        }
+        Elementwise::Equal => bool_of(
+            a.least == a.most && b.least == b.most && a.least == b.least,
+            a.most < b.least || b.most < a.least,
+        ),
+        Elementwise::Greater => bool_of(a.least > b.most, a.most <= b.least),
+        Elementwise::GreaterEqual => bool_of(a.least >= b.most, a.most < b.least),
+        Elementwise::Abs => {
+            // `apply_sub_s(0, value1)` of each value below 0, which fails
+            // only at the least value of the type.
+            let negated = |value: i64| apply_sub_s(operator, in_t, 0, value);
+            if a.least >= 0 {
+                a
+            } else if a.most <= 0 {
+                Interval {
+                    least: negated(a.most)?,
+                    most: negated(a.least)?,
+                }
+            } else {
+                Interval {
+                    least: 0,
+                    most: negated(a.least)?.max(a.most),
+                }
+            }
+        }
+        Elementwise::BitwiseNot => Interval {
+            least: !a.most,
+            most: !a.least,
+        },
+        Elementwise::Clz => {
+            // 0 for a value below 0, 32 for 0, and nonincreasing above it.
+            if a.least >= 0 {
+                Interval {
+                    least: count_leading_zeros(a.most),
+                    most: count_leading_zeros(a.least),
+                }
+            } else if a.most < 0 {
+                Interval::exactly(0)
+            } else {
+                Interval { least: 0, most: 32 }
+            }
+        }
+        Elementwise::LogicalNot => Interval {
+            least: 1 - a.most,
+            most: 1 - a.least,
+        },
+        Elementwise::Negate { .. } => {
+            // Each step is monotone, so the chain is nonincreasing in the
+            // value and each REQUIRE holds where it holds at the ends.
+            let negate = |value: i64| -> Result<i64, Invalid> {
+                let value = apply_sub_s(operator, DType::I32, value, plan.input1_zp)?;
+                let value = apply_sub_s(operator, DType::I32, 0, value)?;
+                let value = apply_add_s(operator, DType::I32, value, plan.output_zp)?;
+                apply_clip_s(operator, value, in_t.minimum_s(), in_t.maximum_s())
+            };
+            Interval {
+                least: negate(a.most)?,
+                most: negate(a.least)?,
+            }
+        }
+        Elementwise::Select => {
+            let (when, otherwise) = (b, x[2]);
+            if a.least == a.most {
+                if a.least != 0 {
+                    when
+                } else {
+                    otherwise
+                }
+            } else {
+                when.hull(otherwise)
+            }
+        }
     })
 }
 

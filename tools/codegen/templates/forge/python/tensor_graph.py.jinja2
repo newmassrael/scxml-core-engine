@@ -33,6 +33,39 @@
 {% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
 {% macro operand(o) %}{% if o.zero_point == 0 %}{{ at(o.read) }}{% else %}({{ at(o.read) }}{{ minus(o.zero_point) }}){% endif %}{% endmacro %}
 {% macro clip(v, least, most) %}{{ least }} if {{ v }} < {{ least }} else {{ most }} if {{ v }} > {{ most }} else {{ v }}{% endmacro %}
+{# An elementwise step (docs/adr/0177, step 7): its arguments read as
+   `sce_a`, `sce_b` and `sce_c`; each result fits the type it is written
+   to, but where the operation keeps its low bits, which `wrap` takes as the
+   two's complement of the type. A quotient rounds toward zero, which `//`
+   does not where the signs differ. #}
+{% macro wrap(held, v) %}((({{ v }}) & {{ mask(held) }}) ^ {{ half(held) }}) - {{ half(held) }}{% endmacro %}
+{% macro elementwise(o, held) %}{% set n = o.name %}
+{%- if n == "sub" %}sce_a - sce_b
+{%- elif n == "maximum" %}sce_a if sce_a > sce_b else sce_b
+{%- elif n == "minimum" %}sce_a if sce_a < sce_b else sce_b
+{%- elif n == "bitwise-and" %}sce_a & sce_b
+{%- elif n == "bitwise-or" %}sce_a | sce_b
+{%- elif n == "bitwise-xor" %}sce_a ^ sce_b
+{%- elif n == "logical-and" %}sce_a and sce_b
+{%- elif n == "logical-or" %}sce_a or sce_b
+{%- elif n == "logical-xor" %}sce_a != sce_b
+{%- elif n == "intdiv" %}-(-sce_a // sce_b) if (sce_a < 0) != (sce_b < 0) else sce_a // sce_b
+{%- elif n == "mul" and o.scale is not none %}({% if o.scale.pre != 0 %}((sce_a * sce_b) >> {{ o.scale.pre }}){% else %}sce_a * sce_b{% endif %} + {{ o.scale.round }}) >> {{ o.scale.shift }}
+{%- elif n == "mul" and o.wraps %}{{ wrap(held, "sce_a * sce_b") }}
+{%- elif n == "mul" %}sce_a * sce_b
+{%- elif n == "arithmetic-right-shift" %}{% if o.round %}(sce_a >> sce_b) + ((sce_a >> (sce_b - 1)) & 1 if sce_b > 0 else 0){% else %}sce_a >> sce_b{% endif %}
+{%- elif n == "logical-left-shift" %}{{ wrap(held, "(sce_a & " ~ mask(held) ~ ") << sce_b") }}
+{%- elif n == "logical-right-shift" %}{{ wrap(held, "(sce_a & " ~ mask(held) ~ ") >> sce_b") }}
+{%- elif n == "equal" %}sce_a == sce_b
+{%- elif n == "greater" %}sce_a > sce_b
+{%- elif n == "greater-equal" %}sce_a >= sce_b
+{%- elif n == "abs" %}-sce_a if sce_a < 0 else sce_a
+{%- elif n == "bitwise-not" %}~sce_a
+{%- elif n == "clz" %}32 - (sce_a & 4294967295).bit_length()
+{%- elif n == "logical-not" %}not sce_a
+{%- elif n == "negate" %}{{ clip("sce_value", o.least, o.most) }}
+{%- elif n == "select" %}sce_b if sce_a else sce_c
+{%- endif %}{% endmacro %}
 {% if unit.params %}
 from collections.abc import Sequence
 {% endif %}
@@ -104,8 +137,16 @@ def {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: Sequence[{{ pyt
 {% else %}
     {{ s.ident }} = [{{ lit(s.held, 0) }}] * {{ s.size }}
     for sce_o in range({{ s.size }}):
-{% if c.kind == "add" %}
-        {{ s.ident }}[sce_o] = {{ at(c.first) }} + {{ at(c.second) }}
+{% if c.kind == "elementwise" and c.operation.name == "add" %}
+        {{ s.ident }}[sce_o] = {{ at(c.arguments[0]) }} + {{ at(c.arguments[1]) }}
+{% elif c.kind == "elementwise" %}
+{% for r in c.arguments %}
+        sce_{{ ["a", "b", "c"][loop.index0] }} = {{ at(r) }}
+{% endfor %}
+{% if c.operation.name == "negate" %}
+        sce_value = {{ c.operation.input_zp + c.operation.output_zp }} - sce_a
+{% endif %}
+        {{ s.ident }}[sce_o] = {{ elementwise(c.operation, s.held) }}
 {% elif c.kind == "clamp" %}
         sce_value = {{ at(c.input) }}
         {{ s.ident }}[sce_o] = {{ clip("sce_value", c.least, c.most) }}

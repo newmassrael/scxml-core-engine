@@ -52,6 +52,7 @@ fn resource_dir() -> PathBuf {
 
 /// The graph of every operator the numerical harness holds to its oracle.
 const MLP: &str = "tensor_graph_mlp";
+const ELEMENTWISE: &str = "tensor_graph_elementwise";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -345,7 +346,39 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
             assert_eq!(operator, "CONV2D");
             assert_eq!(
                 admitted,
-                ["CONST", "IDENTITY", "RESHAPE", "ADD", "CLAMP", "MATMUL", "RESCALE", "ARGMAX"]
+                [
+                    "CONST",
+                    "IDENTITY",
+                    "RESHAPE",
+                    "ADD",
+                    "CLAMP",
+                    "MATMUL",
+                    "RESCALE",
+                    "ARGMAX",
+                    "ARITHMETIC_RIGHT_SHIFT",
+                    "BITWISE_AND",
+                    "BITWISE_OR",
+                    "BITWISE_XOR",
+                    "INTDIV",
+                    "LOGICAL_AND",
+                    "LOGICAL_LEFT_SHIFT",
+                    "LOGICAL_RIGHT_SHIFT",
+                    "LOGICAL_OR",
+                    "LOGICAL_XOR",
+                    "MAXIMUM",
+                    "MINIMUM",
+                    "MUL",
+                    "SUB",
+                    "ABS",
+                    "BITWISE_NOT",
+                    "CLZ",
+                    "LOGICAL_NOT",
+                    "NEGATE",
+                    "SELECT",
+                    "EQUAL",
+                    "GREATER",
+                    "GREATER_EQUAL",
+                ]
             );
         }
         other => panic!("{other:?}"),
@@ -1431,11 +1464,105 @@ fn two_names_one_in_rust_are_refused_by_name() {
     lowering::signature(model(&parsed(&text)), Language::Rust).expect("SCE_LEAST_X_ is apart");
 }
 
+/// Each lane spells each elementwise operator of the harness's graph as its
+/// operation function computes it: a count of leading zeros of 32 bits, an
+/// arithmetic shift rounded from the last bit it drops, a product shifted by
+/// 63 within 64 bits, a quotient rounded toward zero where the language's
+/// division floors, and a shift whose low bits are read as the type.
+#[test]
+fn every_lane_spells_each_elementwise_operator() {
+    let path = resource_dir().join(format!("{ELEMENTWISE}.scxml"));
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    let unit = |language: Language| -> String {
+        let output = sce_build::compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers the graph: {e}"));
+        output
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit")
+    };
+    let spelled: [(Language, &[&str]); 7] = [
+        (
+            Language::Rust,
+            &[
+                "let sce_r: i64 = i64::from((sce_a & 4294967295).leading_zeros()) - 32;",
+                "let sce_r: i64 = (sce_a >> sce_b) + if sce_b > 0 { (sce_a >> (sce_b - 1)) & 1 } else { 0 };",
+                "let sce_r: i64 = (((sce_a * sce_b) >> 1) + 2305843009213693952) >> 62;",
+                "let sce_r: i64 = (sce_a * sce_b + 4) >> 3;",
+                "let sce_r: i64 = (((sce_a * sce_b) & 4294967295) ^ 2147483648) - 2147483648;",
+                "let sce_r: i64 = (1 - sce_a).clamp(-128, 127);",
+                "let sce_r: i64 = if sce_a { sce_b } else { sce_c };",
+                "        sce_a != sce_b\n",
+            ],
+        ),
+        (
+            Language::C11,
+            &[
+                "const int64_t sce_scaled = (sce_product < 0 ? ~(~sce_product >> 1) : sce_product >> 1) + 2305843009213693952;",
+                "while (sce_bits != 0) {",
+                "(sce_a < 0 ? ~(~sce_a >> sce_b) : sce_a >> sce_b) + (sce_b > 0 ? (int64_t)(((uint64_t)sce_a >> (sce_b - 1)) & 1u) : 0)",
+                "(((sce_a & 255) << sce_b) & 255) ^ 128) - 128",
+            ],
+        ),
+        (
+            Language::Cpp,
+            &[
+                "const std::int64_t sce_scaled = (sce_product < 0 ? ~(~sce_product >> 1) : sce_product >> 1) + 2305843009213693952;",
+                "while (sce_bits != 0) {",
+                "(sce_b > 0 ? static_cast<std::int64_t>((static_cast<std::uint64_t>(sce_a) >> (sce_b - 1)) & 1u) : 0)",
+            ],
+        ),
+        (
+            Language::Go,
+            &[
+                "\t\tsce_r := (((sce_a * sce_b) >> 1) + 2305843009213693952) >> 62\n",
+                "\t\tfor sce_bits != 0 {\n",
+                "\t\t\tsce_r += (sce_a >> (sce_b - 1)) & 1\n",
+            ],
+        ),
+        (
+            Language::Kotlin,
+            &[
+                "((sce_a and 4294967295L).countLeadingZeroBits() - 32).toLong()",
+                "((((sce_a and 255L) shl sce_b.toInt()) and 255L) xor 128L) - 128L",
+                "val sce_value = 1L - sce_a",
+            ],
+        ),
+        (
+            Language::Python,
+            &[
+                "-(-sce_a // sce_b) if (sce_a < 0) != (sce_b < 0) else sce_a // sce_b",
+                "32 - (sce_a & 4294967295).bit_length()",
+                "= not sce_a\n",
+            ],
+        ),
+        (
+            Language::Swift,
+            &[
+                "let sce_r: Int64 = Int64((sce_a & 4294967295).leadingZeroBitCount) - 32",
+                "let sce_value: Int64 = 1 - sce_a",
+                "let sce_r: Int64 = (sce_a >> sce_b) + (sce_b > 0 ? (sce_a >> (sce_b - 1)) & 1 : 0)",
+            ],
+        ),
+    ];
+    for (language, lines) in spelled {
+        let unit = unit(language);
+        for line in lines {
+            assert!(unit.contains(line), "{language:?} spells {line:?}:\n{unit}");
+        }
+    }
+}
+
 /// The oracle of the numerical harness (`tensor_graphs` of
 /// tests/forge/conformance/numerical_reference.json), which every lane that
 /// lowers a tensor graph is held to bit for bit, is the reference evaluator's
-/// on every case: each case's outputs are what it computes, and each case
-/// that fails gives an input outside the domain.
+/// on every case of every graph: each case's outputs are what it computes,
+/// and each case that fails gives an input outside the domain.
 #[test]
 fn every_case_of_the_oracle_is_the_reference_evaluators() {
     let oracle_path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1443,35 +1570,66 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
     let oracle: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&oracle_path).expect("the oracle reads"))
             .expect("the oracle is JSON");
-    let cases = oracle["tensor_graphs"][MLP]["cases"]
-        .as_array()
-        .expect("the oracle states the graph's cases");
+    // Each graph of the oracle and the least numbers of its cases that
+    // compute outputs and that fail, a floor so an oracle that lost its
+    // cases does not pass on none.
+    let floors = [(MLP, 20, 3), (ELEMENTWISE, 12, 4)];
+    let mut graphs: Vec<&str> = oracle["tensor_graphs"]
+        .as_object()
+        .expect("the oracle states its graphs")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    graphs.sort_unstable();
+    let mut floored: Vec<&str> = floors.iter().map(|&(graph, _, _)| graph).collect();
+    floored.sort_unstable();
+    assert_eq!(graphs, floored, "every graph of the oracle has its floors");
+    for (graph, least_computed, least_refused) in floors {
+        let (computed, refused) = oracle_cases_hold(&oracle, graph);
+        assert!(
+            computed >= least_computed,
+            "{graph}: only {computed} cases compute outputs"
+        );
+        assert!(
+            refused >= least_refused,
+            "{graph}: only {refused} cases fail"
+        );
+    }
+}
 
-    let text = std::fs::read_to_string(resource_dir().join(format!("{MLP}.scxml")))
-        .expect("the graph reads");
+/// Each case of the graph `name` in the oracle held to the reference
+/// evaluator, and the numbers of its cases that compute outputs and that
+/// fail.
+fn oracle_cases_hold(oracle: &serde_json::Value, name: &str) -> (usize, usize) {
+    let cases = oracle["tensor_graphs"][name]["cases"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{name}: the oracle states the graph's cases"));
+    let label = format!("{name}.scxml");
+    let text = std::fs::read_to_string(resource_dir().join(&label))
+        .unwrap_or_else(|e| panic!("{name}: the graph reads: {e}"));
     let parsed = parse_forge_with_imports(
         &text,
         DocumentLabel {
-            identifier: MLP,
-            diagnostic_label: "tensor_graph_mlp.scxml",
+            identifier: name,
+            diagnostic_label: &label,
         },
     )
-    .unwrap_or_else(|e| panic!("the graph is read: {e:?}"))
+    .unwrap_or_else(|e| panic!("{name}: the graph is read: {e:?}"))
     .expect("a forge document");
-    let constants = tensor_graph::checked(&parsed, &resource_dir(), "tensor_graph_mlp.scxml")
-        .unwrap_or_else(|e| panic!("the graph is admitted: {e:?}"))
+    let constants = tensor_graph::checked(&parsed, &resource_dir(), &label)
+        .unwrap_or_else(|e| panic!("{name}: the graph is admitted: {e:?}"))
         .expect("a tensor graph");
     let graph = model(&parsed);
 
     let elements = |value: &serde_json::Value, at: usize| -> Vec<i64> {
         value
             .as_array()
-            .unwrap_or_else(|| panic!("case {at}: {value} is an array"))
+            .unwrap_or_else(|| panic!("{name} case {at}: {value} is an array"))
             .iter()
             .map(|element| {
                 element
                     .as_i64()
-                    .unwrap_or_else(|| panic!("case {at}: {element} is an integer"))
+                    .unwrap_or_else(|| panic!("{name} case {at}: {element} is an integer"))
             })
             .collect()
     };
@@ -1479,33 +1637,31 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
     for (at, case) in cases.iter().enumerate() {
         let inputs: BTreeMap<String, Vec<i64>> = case["inputs"]
             .as_object()
-            .unwrap_or_else(|| panic!("case {at}: the inputs are an object"))
+            .unwrap_or_else(|| panic!("{name} case {at}: the inputs are an object"))
             .iter()
-            .map(|(name, value)| (name.clone(), elements(value, at)))
+            .map(|(input, value)| (input.clone(), elements(value, at)))
             .collect();
         let evaluated = tensor_graph::evaluate_graph(graph, &constants, &inputs)
-            .unwrap_or_else(|why| panic!("case {at}: {why}"));
+            .unwrap_or_else(|why| panic!("{name} case {at}: {why}"));
         match (case.get("fails"), evaluated) {
             (Some(failure), Evaluation::OutsideDomain(_)) => {
-                assert_eq!(failure, "precondition", "case {at}");
+                assert_eq!(failure, "precondition", "{name} case {at}");
                 refused += 1;
             }
             (None, Evaluation::Outputs(outputs)) => {
                 let stated: BTreeMap<String, Vec<i64>> = case["outputs"]
                     .as_object()
-                    .unwrap_or_else(|| panic!("case {at}: the outputs are an object"))
+                    .unwrap_or_else(|| panic!("{name} case {at}: the outputs are an object"))
                     .iter()
-                    .map(|(name, value)| (name.clone(), elements(value, at)))
+                    .map(|(output, value)| (output.clone(), elements(value, at)))
                     .collect();
-                assert_eq!(outputs, stated, "case {at}: {}", case["note"]);
+                assert_eq!(outputs, stated, "{name} case {at}: {}", case["note"]);
                 computed += 1;
             }
             (fails, evaluated) => {
-                panic!("case {at}: the oracle states {fails:?}, the evaluator {evaluated:?}")
+                panic!("{name} case {at}: the oracle states {fails:?}, the evaluator {evaluated:?}")
             }
         }
     }
-    // A floor, so an oracle that lost its cases does not pass on none.
-    assert!(computed >= 20, "only {computed} cases compute outputs");
-    assert!(refused >= 3, "only {refused} cases fail");
+    (computed, refused)
 }

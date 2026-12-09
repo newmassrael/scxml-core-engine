@@ -29,12 +29,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use sce_tensor_graph_reference as reference;
-use sce_tensor_graph_reference::admission::{self, Admission};
+use sce_tensor_graph_reference::admission::{self, Admission, Role};
 use sce_tensor_graph_reference::bounds::{self, Bounds, Interval};
 use sce_tensor_graph_reference::{
-    check_add, check_argmax, check_clamp, check_constant, check_identity, check_matmul,
-    check_rescale, check_reshape, tensor_size, DType, Invalid, Operator, Rescale, RoundingMode,
-    Tensor, TensorType,
+    check_argmax, check_clamp, check_constant, check_elementwise, check_identity, check_matmul,
+    check_rescale, check_reshape, tensor_size, DType, Elementwise, Invalid, Operator, Rescale,
+    RoundingMode, Tensor, TensorType,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -312,15 +312,41 @@ pub fn obligations(model: &TensorGraphModel) -> Vec<Obligation> {
         .collect()
 }
 
-/// Whether the operation function of `operator` states a `REQUIRE`.
+/// Whether the operation function of `operator`, or a helper it calls,
+/// states a `REQUIRE`.
 const fn states_require(operator: Operator) -> bool {
     match operator {
-        Operator::Const | Operator::Identity | Operator::Reshape => false,
+        Operator::Const
+        | Operator::Identity
+        | Operator::Reshape
+        | Operator::BitwiseAnd
+        | Operator::BitwiseOr
+        | Operator::BitwiseXor
+        | Operator::LogicalAnd
+        | Operator::LogicalOr
+        | Operator::LogicalXor
+        | Operator::Maximum
+        | Operator::Minimum
+        | Operator::BitwiseNot
+        | Operator::Clz
+        | Operator::LogicalNot
+        | Operator::Select
+        | Operator::Equal
+        | Operator::Greater
+        | Operator::GreaterEqual => false,
         Operator::Add
         | Operator::Clamp
         | Operator::Matmul
         | Operator::Rescale
-        | Operator::Argmax => true,
+        | Operator::Argmax
+        | Operator::ArithmeticRightShift
+        | Operator::Intdiv
+        | Operator::LogicalLeftShift
+        | Operator::LogicalRightShift
+        | Operator::Mul
+        | Operator::Sub
+        | Operator::Abs
+        | Operator::Negate => true,
     }
 }
 
@@ -370,7 +396,6 @@ fn check_graph<'a>(
             }
             Operator::Identity => check_identity(input("input1"), output),
             Operator::Reshape => check_reshape(input("input1"), output),
-            Operator::Add => check_add(input("input1"), input("input2"), output),
             Operator::Clamp => check_clamp(
                 input("input"),
                 output,
@@ -388,6 +413,14 @@ fn check_graph<'a>(
                 check_rescale(input("input"), output, &rescale_arguments(op, &constants))
             }
             Operator::Argmax => check_argmax(input("input"), axis(op), output),
+            elementwise => {
+                let inputs: Vec<TensorType<'_>> = input_names(elementwise).map(input).collect();
+                check_elementwise(
+                    &elementwise_of(op, elementwise, &constants),
+                    &inputs,
+                    output,
+                )
+            }
         };
         checked.map_err(&refused)?;
         types.insert(op.output.as_str(), output);
@@ -423,7 +456,6 @@ fn bounds_of(
         Operator::Const => Ok(Bounds::of_tensor(&constants[op.output.as_str()])),
         Operator::Identity => Ok(bounds::identity(input("input1"))),
         Operator::Reshape => bounds::reshape(input("input1"), &op.shape),
-        Operator::Add => bounds::add(input("input1"), input("input2"), &op.shape),
         Operator::Clamp => bounds::clamp(
             input("input"),
             integer(op, "min_val"),
@@ -442,6 +474,14 @@ fn bounds_of(
             &rescale_arguments(op, constants),
         ),
         Operator::Argmax => bounds::argmax(input("input"), axis(op), &op.shape),
+        elementwise => {
+            let inputs: Vec<&Bounds> = input_names(elementwise).map(input).collect();
+            bounds::elementwise(
+                &elementwise_of(op, elementwise, constants),
+                &inputs,
+                &op.shape,
+            )
+        }
     }
 }
 
@@ -587,7 +627,6 @@ fn evaluate<'a>(
             Operator::Const => constants[op.output.as_str()].clone(),
             Operator::Identity => reference::identity(value("input1")),
             Operator::Reshape => reference::reshape(value("input1"), &op.shape)?,
-            Operator::Add => reference::add(value("input1"), value("input2"), &op.shape)?,
             Operator::Clamp => reference::clamp(
                 value("input"),
                 integer(op, "min_val"),
@@ -606,6 +645,14 @@ fn evaluate<'a>(
                 &rescale_arguments(op, constants),
             )?,
             Operator::Argmax => reference::argmax(value("input"), axis(op), &op.shape)?,
+            elementwise => {
+                let inputs: Vec<&Tensor> = input_names(elementwise).map(value).collect();
+                reference::elementwise(
+                    &elementwise_of(op, elementwise, constants),
+                    &inputs,
+                    &op.shape,
+                )?
+            }
         };
         values.insert(op.output.as_str(), computed);
     }
@@ -655,6 +702,37 @@ fn value_named<'a>(op: &'a TensorOp, name: &str) -> &'a str {
         Some(TensorArgumentValue::Value(value)) => value,
         _ => unreachable!("the parser held {name} of {} to a value", op.operator),
     }
+}
+
+/// The names of the inputs of `operator`, its arguments of role
+/// [`Role::Input`], in the order its argument table states them.
+fn input_names(operator: Operator) -> impl Iterator<Item = &'static str> {
+    operator
+        .arguments()
+        .iter()
+        .filter(|argument| argument.role == Role::Input)
+        .map(|argument| argument.name)
+}
+
+/// The elementwise operator `operator` is, an operator of no other kind, with
+/// the compile time constants (read from `constants`) and the attributes of
+/// `op` it reads.
+fn elementwise_of<'a>(
+    op: &TensorOp,
+    operator: Operator,
+    constants: &'a BTreeMap<&str, Tensor>,
+) -> Elementwise<'a> {
+    Elementwise::of(
+        operator,
+        |name| constant(op, constants, name),
+        |name| boolean(op, name),
+    )
+    .unwrap_or_else(|| {
+        unreachable!(
+            "{} is matched above as an operator of its own kind",
+            operator.name()
+        )
+    })
 }
 
 /// The tensor of the CONST the compile time constant `name` of `op` reads.

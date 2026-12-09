@@ -2155,6 +2155,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2175,6 +2181,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2195,6 +2207,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2215,6 +2233,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2235,6 +2259,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2276,6 +2306,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2316,6 +2352,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2336,6 +2378,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2356,6 +2404,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2376,6 +2430,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2396,6 +2456,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2416,6 +2482,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2436,6 +2508,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2456,6 +2534,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2483,6 +2567,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.6",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2503,6 +2593,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.6",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2586,6 +2682,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.6",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2627,6 +2729,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.6",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2731,6 +2839,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.6",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2758,6 +2872,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.7",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2785,6 +2905,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.8",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2805,6 +2931,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.8",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2825,6 +2957,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.8",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/elementwise.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {

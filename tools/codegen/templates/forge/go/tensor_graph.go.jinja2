@@ -27,6 +27,12 @@
 {% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
 {% macro pick(c) %}{% if c.one is not none %}{{ c.one }}{% else %}[{{ c.each | length }}]int64{ {{- c.each | join(", ") -}} }[sce_channel]{% endif %}{% endmacro %}
 {% macro operand(o, acc) %}({{ gotype(acc) }}({{ at(o.read) }}){{ minus(o.zero_point) }}){% endmacro %}
+{# An elementwise step (docs/adr/0177, step 7): its arguments read as
+   `sce_a`, `sce_b` and `sce_c`, an integer one widened to 64 bits, in
+   which no operation leaves 64 bits, into `sce_r`; each result fits the
+   type it is written to, but where the operation keeps its low bits, which
+   `wrap` takes as the two's complement of the type. #}
+{% macro wrap(held, v) %}((({{ v }}) & {"i8": "255", "i16": "65535", "i32": "4294967295"}[held]) ^ {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]) - {"i8": "128", "i16": "32768", "i32": "2147483648"}[held]{% endmacro %}
 {% macro clip(v, least, most) %}
 		if {{ v }} < {{ least }} {
 			{{ v }} = {{ least }}
@@ -101,8 +107,87 @@ func {{ unit.function }}({% for p in unit.params %}{{ p.ident }} {{ array(p.held
 {% else %}
 	var {{ s.ident }} {{ array(s.held, s.size) }}
 	for sce_o := 0; sce_o < {{ s.size }}; sce_o++ {
-{% if c.kind == "add" %}
-		{{ s.ident }}[sce_o] = {{ t }}(int64({{ at(c.first) }}) + int64({{ at(c.second) }}))
+{% if c.kind == "elementwise" and c.operation.name == "add" %}
+		{{ s.ident }}[sce_o] = {{ t }}(int64({{ at(c.arguments[0]) }}) + int64({{ at(c.arguments[1]) }}))
+{% elif c.kind == "elementwise" %}
+{% set o = c.operation %}
+{% set n = o.name %}
+{% for r in c.arguments %}
+		sce_{{ ["a", "b", "c"][loop.index0] }} := {% if r.held == "bool" %}{{ at(r) }}{% else %}int64({{ at(r) }}){% endif %}
+
+{% endfor %}
+{% if n == "sub" %}
+		sce_r := sce_a - sce_b
+{% elif n == "maximum" or n == "minimum" %}
+		sce_r := sce_a
+		if sce_b {{ ">" if n == "maximum" else "<" }} sce_r {
+			sce_r = sce_b
+		}
+{% elif n == "bitwise-and" %}
+		sce_r := sce_a & sce_b
+{% elif n == "bitwise-or" %}
+		sce_r := sce_a | sce_b
+{% elif n == "bitwise-xor" %}
+		sce_r := sce_a ^ sce_b
+{% elif n == "logical-and" %}
+		sce_r := sce_a && sce_b
+{% elif n == "logical-or" %}
+		sce_r := sce_a || sce_b
+{% elif n == "logical-xor" %}
+		sce_r := sce_a != sce_b
+{% elif n == "intdiv" %}
+		sce_r := sce_a / sce_b
+{% elif n == "mul" %}
+{% if o.scale is not none %}
+		sce_r := ({% if o.scale.pre != 0 %}((sce_a * sce_b) >> {{ o.scale.pre }}){% else %}sce_a*sce_b{% endif %} + {{ o.scale.round }}) >> {{ o.scale.shift }}
+{% elif o.wraps %}
+		sce_r := {{ wrap(s.held, "sce_a * sce_b") }}
+{% else %}
+		sce_r := sce_a * sce_b
+{% endif %}
+{% elif n == "arithmetic-right-shift" %}
+		sce_r := sce_a >> sce_b
+{% if o.round %}
+		if sce_b > 0 {
+			sce_r += (sce_a >> (sce_b - 1)) & 1
+		}
+{% endif %}
+{% elif n == "logical-left-shift" %}
+		sce_r := {{ wrap(s.held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[s.held] ~ ") << sce_b") }}
+{% elif n == "logical-right-shift" %}
+		sce_r := {{ wrap(s.held, "(sce_a & " ~ {"i8": "255", "i16": "65535", "i32": "4294967295"}[s.held] ~ ") >> sce_b") }}
+{% elif n == "equal" %}
+		sce_r := sce_a == sce_b
+{% elif n == "greater" %}
+		sce_r := sce_a > sce_b
+{% elif n == "greater-equal" %}
+		sce_r := sce_a >= sce_b
+{% elif n == "abs" %}
+		sce_r := sce_a
+		if sce_r < 0 {
+			sce_r = -sce_r
+		}
+{% elif n == "bitwise-not" %}
+		sce_r := ^sce_a
+{% elif n == "clz" %}
+		sce_bits := sce_a & 4294967295
+		sce_r := int64(32)
+		for sce_bits != 0 {
+			sce_bits >>= 1
+			sce_r--
+		}
+{% elif n == "logical-not" %}
+		sce_r := !sce_a
+{% elif n == "negate" %}
+		sce_r := {{ o.input_zp + o.output_zp }} - sce_a
+{{ clip("sce_r", lit64(o.least), lit64(o.most)) }}
+{% elif n == "select" %}
+		sce_r := sce_c
+		if sce_a {
+			sce_r = sce_b
+		}
+{% endif %}
+		{{ s.ident }}[sce_o] = {{ t }}(sce_r)
 {% elif c.kind == "clamp" %}
 		sce_value := int64({{ at(c.input) }})
 {{ clip("sce_value", lit64(c.least), lit64(c.most)) }}
