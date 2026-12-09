@@ -494,9 +494,9 @@ that does not stand fails the judgement whether or not a guarantee rests on it.
 assumption that reads what the machine sent, which a reply to a question needs, is built by counts of what crossed
 the interface: D12; an `<sce:always>` over several machines by what their guarantees say of those counts: D13;
 an assumption that an event keeps coming, over the channel's promise: D14; an assumption of the order events come
-in, over a channel that keeps it: D16; amendments of 2026-12-09.) The discharge
-as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two documents and the binding: the
-judgement is run and reported, and not yet listed there.
+in, over a channel that keeps it: D16; amendments of 2026-12-09.) The discharge as an obligation of the manifest of
+ADR 0169 D3 (`composition`), keyed by the two documents and the binding, is built: D15, the amendment of
+2026-12-09.
 
 **(b) The product at a named cutoff, the cross-check.** D6 to D8. It needs no contract, so it is the first thing to
 run on a pair of machines and the thing that shows a contract wrong. It proves nothing past its cutoff and does not
@@ -620,8 +620,8 @@ of it, refused at that observation with why (ADR 0190, D4).
    in no circle of discharges of progress (D14). *(landed)* An assumption of the order events come in, discharged by
    the sender's guarantee of the order it sends in, read at each send, over a channel that keeps the order sent and
    loses nothing (D16). *(landed)* Left of it: a guarantee of several machines in another form (an assumption that
-   reads what the machine sent is D12, step 11); an order discharged over a causal group (D16); and the obligation
-   as a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
+   reads what the machine sent is D12, step 11); an order discharged over a causal group (D16). The obligation as a
+   kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding (D15). *(landed)*
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
    deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
@@ -1202,6 +1202,56 @@ said by TLC's account alone, which names actions and variables and no line of a 
   that a check keeps coming is discharged, and over the one whose bindings declare none, where that discharge does
   not stand and neither guarantee of the deployment is judged.
 - Migration: none. An `<sce:recurs>` named as the assumption of a discharge was refused before.
+
+## Amendment, 2026-12-09: the obligation of a composition (D15)
+
+- Requested by: order step 5. D9 ran each discharge and reported it, and listed none in the manifest of ADR 0169
+  (D5), so a landing that judges the manifest could not know a composition owes anything. The number D15 is this
+  record's own.
+- **D15. Each statement the module of the discharges holds is an obligation of the properties of the deployment, of
+  the kind `composition`, keyed by the module, what carries the events between the machines it is of, and the
+  tools; the documents it reads are listed by their source hashes.** `sce-codegen formal obligations` derives them
+  where the set of documents holds the properties of a deployment and an exploration of the same deployment that
+  writes `<sce:composed/>`: the two documents of a judgement by composition, so the obligations are those the judge
+  of D9 decides.
+  - What is one. Each discharge, of each assumption a discharge names by each machine that sends its machine events
+    (D9, D12, D14), and each guarantee of several machines (D13). Its statement is the invariant of the module that
+    states it under the module's specification, `DischargeSpec => []<invariant>`, which TLC decides as the judge
+    does. A discharge that can stand by nothing, by a machine that is no member or over a channel owed no delivery,
+    is listed with the statement `FALSE` and why, so a manifest never reads as if it could be discharged; the judge
+    of D9 fails it as before. Whether an assumption still excludes an event from outside the deployment is no
+    obligation: it says what stays assumed. Whether each guarantee holds of its machine alone, and whether that
+    machine's every macrostep ends, are that machine's own judgement, not this kind's.
+  - The name. `composition:<properties>:/scxml:<machine>.<req>:<sender>` for a discharge, the assumption by the
+    machine that assumes it and the machine whose sends discharge it, and
+    `composition:<properties>:/scxml:<req>:<a>+<b>` for a guarantee of several machines, the machines it reads
+    joined by `+`.
+  - The key, by ADR 0169's amendment of 2026-12-07 (item 3): the statement, why it is false where it is, the text
+    of the module of the discharges, the configuration of the run, the semantics the module extends, what carries
+    the events between the machines it is of, and the pinned Apalache, TLC and Java. What carries the events is the
+    sender's binding for the receiver as the product reads it (a wire with its `ordering` and `receipt`, or a
+    causal group) and the journal of the sender the receiver follows; of a guarantee of several machines, the same
+    of each ordered pair of them. It is keyed even where the discharge reads none of it: a key that moves without
+    need costs a run, and one that stays where it should move would keep a verdict that no longer holds. The inputs
+    list the source hashes of the two documents, of the document each machine is read by (its contract, or its own
+    document where its sends are read, the receiver first), and the sha256 of what carries the events, of the
+    module and of the semantics. The exploration, which names each member's own exploration, is in the key through
+    the module it gives.
+  - One set, one statement of each. A properties document that two explorations of the set compose is refused as
+    `formal/declaration`: the names of its obligations would be stated twice. An exploration that searches the
+    product composes nothing and derives no obligation of this kind.
+  - Wire form. `schemas/sce-obligations.v1.schema.json` (`pre-release`) gains the kind, the inputs of a composition
+    beside those of an inductive obligation, each tied to its kind, the optional `why`, and the `composition` record
+    of a document: the exploration, the module and its digest.
+- Not in it: whether the connector keeps the promise its binding declares. That is D3's row of ADR 0169 for a
+  binding, which is not derived yet (`underived`, `property`).
+- Tests (`formal/obligations.rs`): `a_composition_states_each_discharge_as_an_obligation_of_its_properties`,
+  `a_discharge_that_stands_by_nothing_is_false_and_says_why`,
+  `a_composition_obligation_is_keyed_by_the_binding_it_rests_on`,
+  `two_explorations_that_compose_one_properties_document_are_refused`,
+  `a_product_exploration_derives_no_obligation_of_a_composition` and
+  `the_obligations_schema_rejects_a_composition_the_generator_does_not_write`.
+- Migration: none. A manifest of statecharts alone is what it was, byte for byte.
 
 ## Amendment, 2026-12-09: the order events come in, read send by send (D16)
 
