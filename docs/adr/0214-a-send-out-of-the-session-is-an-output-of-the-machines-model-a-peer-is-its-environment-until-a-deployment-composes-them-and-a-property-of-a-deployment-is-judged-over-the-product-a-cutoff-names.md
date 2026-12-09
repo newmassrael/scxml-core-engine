@@ -436,7 +436,9 @@ properties that reads it. A guarantee of the deployment reads one machine by its
 `previous(post.In('standing'))`) and may be of any form but `<sce:possible>`: judged alone a machine is given
 every event its peers may send it, so a state it reaches alone it may not reach among them. A guarantee that reads
 several machines is an `<sce:always>` that their guarantees imply, at every count the wires allow (D13, the
-amendment of 2026-12-09); in another form it is refused by name, and route (b) judges it. Judged alone, a machine is given what its
+amendment of 2026-12-09), or an `<sce:recurs>` or an `<sce:leads-to>` that a guarantee of progress of one of them
+implies with those (D18, the amendment of 2026-12-09); an `<sce:step>` is refused by name, and route (b) judges it.
+Judged alone, a machine is given what its
 peers send it by its own exploration, so an event a member sends it that its exploration gives none of is a
 problem of the declaration. A fact a member says into a journal another follows (D5) is held to the same: the
 follower's exploration names it, and one the follower takes by no transition is refused by name.
@@ -491,9 +493,10 @@ its machine breaks it alone it is not judged either: the run is one the machine'
 may not, so it is no run the deployment is known to have, and route (b) is what finds a violation. A discharge
 that does not stand fails the judgement whether or not a guarantee rests on it.
 
-*Not built.* A guarantee over several machines by composition in another form than `<sce:always>`. (An
+*Not built.* An `<sce:step>` over several machines by composition. (An
 assumption that reads what the machine sent, which a reply to a question needs, is built by counts of what crossed
 the interface: D12; an `<sce:always>` over several machines by what their guarantees say of those counts: D13;
+an `<sce:recurs>` or an `<sce:leads-to>` over several machines, through a guarantee of progress of one: D18;
 an assumption that an event keeps coming, over the channel's promise: D14; an assumption of the order events come
 in, over a channel that keeps it: D16; a change in a causal group, over the group's promise and after its past: D17;
 amendments of 2026-12-09.) The discharge as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by
@@ -621,9 +624,10 @@ of it, refused at that observation with why (ADR 0190, D4).
    in no circle of discharges of progress (D14). *(landed)* An assumption of the order events come in, discharged by
    the sender's guarantee of the order it sends in, read at each send, over a channel that keeps the order sent and
    loses nothing (D16). *(landed)* The same over a causal group, after the past of each change (D17). *(landed)*
-   Left of it: a guarantee of several machines in another form (an assumption that reads what the machine sent is
-   D12, step 11). The obligation as a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the
-   binding (D15). *(landed)*
+   An `<sce:recurs>` or an `<sce:leads-to>` of several machines, through a guarantee of progress of one of them
+   with the guarantees of each (D18). *(landed)* Left of it: an `<sce:step>` of several machines (an assumption
+   that reads what the machine sent is D12, step 11). The obligation as a kind of ADR 0169 D3 (`composition`),
+   keyed by the two documents and the binding (D15). *(landed)*
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
    deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
@@ -684,7 +688,9 @@ of it, refused at that observation with why (ADR 0190, D4).
 12. Left, for a reason of its own:
    - An assumption that reads what the machine sent (D3), by counts of what crossed the interface, and its discharge
      (D12, the amendment of 2026-12-09). *(landed)* An `<sce:always>` over several machines by composition (D13,
-     the amendment of 2026-12-09). *(landed)* A guarantee of several machines in another form is still left.
+     the amendment of 2026-12-09). *(landed)* An `<sce:recurs>` or an `<sce:leads-to>` over several machines (D18,
+     the amendment of 2026-12-09). *(landed)* An `<sce:step>` of several machines is still left: it reads the
+     observation before of each, which no moment of another machine is held to.
 
 ## Amended: a family of sessions (2026-12-09)
 
@@ -1433,3 +1439,56 @@ said by TLC's account alone, which names actions and variables and no line of a 
   guarantee alone, so the discharge does not stand and TALK-ORDER-1 is not judged.
 - Migration: none. A change in a causal group whose view names another member was refused by composition before;
   the module of the discharges of a deployment with no such change is the text it was.
+
+## Amendment, 2026-12-09: a guarantee of progress of several machines, through one of theirs (D18)
+
+- Requested by: order step 5. D13 stated an `<sce:always>` of several machines over their guarantees and refused
+  every other form by name, since progress is discharged by no guarantee of safety. A member's guarantee of
+  progress is one, and composition keeps each member's own guarantees (D9).
+- **D18. An `<sce:recurs>` or an `<sce:leads-to>` of the deployment that reads several machines holds where a
+  guarantee of progress of one machine it reads, with what the guarantees of each admit at every count the wires
+  allow (D13), implies it.** For each guarantee of progress of a member it reads whose conditions read only the
+  member's states, its sends by where they go and their event, and its boolean `<data>` (an `<sce:recurs>`, its
+  `unless` too, or an `<sce:leads-to>`), in the order of the members and of each member's document, the module of
+  the discharges defines its conditions over the member's observation (`Joined<n>Recurs<j>`, `Joined<n>Unless<j>`,
+  `Joined<n>From<j>`, `Joined<n>To<j>`) and states `Joined<n>Through<j>`: over the observations and the counts D13
+  ranges over, wherever `Joined<n>Admitted` holds,
+  - of an `<sce:recurs cond unless>` through the member's `<sce:recurs>`: where the member's condition holds,
+    `cond` holds, and where the member's `unless` holds, `unless` does (`FALSE` where the guarantee writes none);
+  - of an `<sce:leads-to from to>` through the member's `<sce:recurs>`: where the member's condition or its
+    `unless` holds, `to` holds;
+  - of an `<sce:leads-to from to>` through the member's `<sce:leads-to>`: where `from` holds, the member's `from`
+    holds, and where the member's `to` holds, `to` holds.
+
+  An `<sce:recurs>` of the deployment rests on no `<sce:leads-to>` of a member, which says nothing of a condition's
+  coming again unless its `from` comes again. `Joined<n>` is the disjunction of the `Joined<n>Through<j>`, `FALSE`
+  where there is none, and TLC decides each in the module's one state. The guarantee holds through the first
+  `Joined<n>Through<j>` that holds and whose guarantee holds as its machine was judged alone, with every premise D13
+  names; the second line names that guarantee among those it rests on, and it holds within that member's bounds
+  too. It is not judged where `Joined<n>` does not hold, the guarantees of progress it might have rested on named,
+  nor where it holds through none whose guarantee holds alone, which route (b) then judges. Each part of it made
+  stronger in turn (`from` made weaker) is stated over the same disjunction (`Joined<n>Stronger<k>`, ADR 0115 D15).
+- The form. An `<sce:step>` of several machines is still refused by name: it reads the observation before of each,
+  which no moment of another machine is held to. An `<sce:possible>` is refused as D9 says.
+- Why it is sound: D6, D10, D13 and D14. A member's guarantee of progress holds of every fair behaviour of it judged
+  alone under its assumptions, each of progress discharged as D14 says, and the fair behaviours of the deployment
+  (D6), projected on the member, are such behaviours (D10), so it holds of the member in the deployment, within its
+  bounds. At every moment at which each member a statement reads has made an observation, `Joined<n>Admitted`
+  holds of their last observations and counts (D13). An `<sce:recurs>`: the member's condition holds of its last
+  observation at infinitely many moments, the last observation of a member that stops making them standing for ever,
+  or its `unless` does at every moment from some on; where the statement holds, `cond` holds at each of those
+  moments, or `unless` at each from that one on. An `<sce:leads-to>` through an `<sce:recurs>`: after any moment,
+  the member's condition, or its `unless`, holds of its last observation at a later one, where `to` then holds.
+  Through an `<sce:leads-to>`: at a moment where `from` holds, the member's `from` holds of its last observation;
+  that observation, or one the member makes later, meets the member's `to`, at that moment or at the later one it is
+  made, and `to` holds there. A behaviour that ends at a bound of the search satisfies a guarantee of progress as
+  written (ADR 0115, D15), the member's as the deployment's, so the guarantee holds within the bounds of the members
+  it rests on.
+- Left: an `<sce:step>` of several machines.
+- Tests: `a_guarantee_of_progress_of_several_machines_is_stated_through_one_of_theirs` and
+  `a_guarantee_of_progress_of_several_machines_rests_only_on_what_it_may` (`formal/properties/composition.rs`), with
+  `what_composition_cannot_say_of_a_deployment_is_refused_by_name` narrowed to the step, and
+  `a_guarantee_of_progress_of_several_machines_is_said_through_the_one_it_rests_on`
+  (`formal/verdicts/composition.rs`).
+- Migration: none. A guarantee of progress of several machines was refused by composition before; the module of the
+  discharges of a deployment with none is the text it was.

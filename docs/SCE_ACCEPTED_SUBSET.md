@@ -771,7 +771,11 @@ deployment that reads several machines (docs/adr/0214, D13) holds where what the
 `<sce:always>` guarantees admit, at every count the wires allow, meets it; it reads
 `<machine>.In()`, `<machine>.sent()` of a destination and an event, and a boolean
 `<data>` each machine publishes, and an integer `<data>` and the data a send carries
-are refused by name (`formal/no-translation`).
+are refused by name (`formal/no-translation`). An `<sce:recurs>` or an
+`<sce:leads-to>` of the deployment that reads several machines holds where a guarantee
+of progress of one of them, with what their `<sce:always>` guarantees admit, implies it
+(docs/adr/0214, D18), and is not judged where none does (`formal/verdict`); an
+`<sce:step>` of several machines is refused by name (`formal/no-translation`).
 
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one
