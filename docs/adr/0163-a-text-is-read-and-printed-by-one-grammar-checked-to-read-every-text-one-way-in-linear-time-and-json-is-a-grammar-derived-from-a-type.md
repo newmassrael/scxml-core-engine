@@ -1004,7 +1004,8 @@ the first refusal it finds instead of the least.
     *violated*. A lift of a text the build knows the reading of, by its schema or through its text codec, takes no
     choice, so a run through it is judged ("A violation through a lift" below, and what is built of it there).
   - **Refused by name**: an observer's lift, since no environment gives an observer a text (ADR 0115 D15); the lifts
-    into one variable that write their refusals to more than one; and a `<data>` whose id begins `_x_lift_`.
+    into one variable that write their refusals to more than one. No `<data>` has an id that begins `_x_lift_`:
+    a variable's id does not begin with `_` (ADR 0213), and a document that declares one is refused where it is read.
   - **Tests**, in `sce-build/src/formal/document_model.rs`:
     `a_lift_is_a_choice_of_a_value_or_a_refusal_made_as_each_turn_opens`,
     `a_lift_with_no_choice_is_refused_by_its_variable`,

@@ -710,7 +710,8 @@ pub fn code_points(text: &str) -> String {
 /// The field of the datamodel the model holds the turn's instant under,
 /// `_x.now_ms` (docs/adr/0172, D3 and D6), where the exploration names the
 /// moments a turn may open at: no `<data>` of a document is held under it,
-/// one declared so being refused by its id.
+/// since a variable's id does not begin with `_` and a document that
+/// declares one is refused where it is read (docs/adr/0213).
 pub const INSTANT_DATA: &str = "_x_now_ms";
 
 /// The type of `null` before a place gives it one: absent, of any element.

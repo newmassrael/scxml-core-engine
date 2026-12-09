@@ -1773,15 +1773,11 @@ const INSTANT: &str = "the turn's instant, which a model chooses as each turn op
      below the last (docs/adr/0172, D6), from the moments the exploration names, and it names \
      none (<sce:sampled data=\"_x.now_ms\">)";
 
-/// Why a `<data>` of the id [`INSTANT_DATA`] is refused: the model holds
-/// the turn's instant under that field of the datamodel.
-const INSTANT_TAKEN: &str = "the id of the field the model holds the turn's instant `_x.now_ms` \
-     under (docs/adr/0172, D6)";
-
 /// What the id of each field the model holds the choice of a lift under
 /// begins with (docs/adr/0163, D15), the variable its lifts write following:
-/// no `<data>` of a document the model translates has such an id
-/// ([`LIFT_DATA_TAKEN`]).
+/// no `<data>` of a document the model translates has such an id, since a
+/// variable's id does not begin with `_` and a document that declares one
+/// is refused where it is read (docs/adr/0213).
 pub(super) const LIFT_DATA_PREFIX: &str = "_x_lift_";
 
 /// The field of a lift's choice that says whether a lift of the turn took it:
@@ -1797,12 +1793,6 @@ pub(super) const LIFT_READ_FIELD: &str = "read";
 /// The field of a lift's choice that holds the refusal of a text that is
 /// not read.
 pub(super) const LIFT_REFUSAL_FIELD: &str = "refusal";
-
-/// Why a `<data>` whose id begins as [`LIFT_DATA_PREFIX`] is refused: the
-/// model holds what a variable's lifts read under such a field of the
-/// datamodel.
-const LIFT_DATA_TAKEN: &str = "an id the model holds what a <sce:lift> reads under \
-     (docs/adr/0163, D15)";
 
 /// Why a `<sce:lift>` is refused where the exploration names no value for
 /// the variable it writes: a record a text reads as is of a kind no run
@@ -5010,11 +5000,7 @@ impl<'m> Writer<'m> {
             if !is_tla_identifier(&variable.id) {
                 self.refuse(place.clone(), Construct::Name(variable.id.clone()));
             }
-            let refused = if variable.id == INSTANT_DATA {
-                Some(Construct::Data(INSTANT_TAKEN))
-            } else if variable.id.starts_with(LIFT_DATA_PREFIX) {
-                Some(Construct::Data(LIFT_DATA_TAKEN))
-            } else if variable.is_input() || variable.from_deployment {
+            let refused = if variable.is_input() || variable.from_deployment {
                 // docs/adr/0109, D12 and docs/adr/0172, D1: no value of the
                 // document's; the environment gives it (docs/adr/0115, D15).
                 match self.chosen_kind(variable) {
@@ -12013,6 +11999,36 @@ topology:
         model
     }
 
+    /// Turns red unless `text`, read as a file of the fixtures of the static
+    /// data model, is refused where it is read for declaring the variable
+    /// `id`, a name SCXML keeps for the system variables of a session and
+    /// the model for fields of its own (docs/adr/0213).
+    fn assert_refused_as_no_variable(text: &str, id: &str) {
+        let path = fixture_path("static_datamodel");
+        let found = SCXMLParser::new().parse_file_text(text, &path);
+        let refused = match &found {
+            Err(located) => match &located.error {
+                ForgeError::Validation(why) => matches!(
+                    why.as_ref(),
+                    crate::forge::error::ValidationError::MalformedCodeIdentifier {
+                        element,
+                        value,
+                        expected,
+                        ..
+                    } if element == "data"
+                        && value == id
+                        && *expected == crate::scxml_identifier::VARIABLE_IDENTIFIER
+                ),
+                _ => false,
+            },
+            Ok(_) => false,
+        };
+        assert!(
+            refused,
+            "the <data> `{id}` is not refused as no variable: {found:?}"
+        );
+    }
+
     /// `text` among the fixtures of the static data model.
     fn static_fixture(text: &str) -> SCXMLModel {
         fixture_text("static_datamodel", text)
@@ -13585,9 +13601,10 @@ topology:
     }
 
     /// docs/adr/0172, D6: moments named for a document that reads no
-    /// instant are a problem of the exploration, and a `<data>` of the id
-    /// the instant is held under is refused by its id. Turns red if either
-    /// is let through.
+    /// instant are a problem of the exploration, and no `<data>` takes the
+    /// id the instant is held under, a document that declares one being
+    /// refused where it is read (docs/adr/0213). Turns red if either is let
+    /// through, or the field is named as a variable may be.
     #[test]
     fn the_field_of_the_instant_is_no_data_and_its_moments_are_read() {
         let sampled = [ExploredValues {
@@ -13629,18 +13646,14 @@ topology:
             }
             other => panic!("expected a problem of the exploration, got {other:?}"),
         }
-        let taken = static_fixture(&INSTANT_READ.replace(
+        let taken = INSTANT_READ.replace(
             r#"<data id="late" sce:type="bool" expr="false"/>"#,
-            r#"<data id="late" sce:type="bool" expr="false"/>
-            <data id="_x_now_ms" sce:type="uint64" expr="0"/>"#,
-        ));
-        let found = refused(&taken, Options::default());
-        assert!(
-            found.contains(&format!(
-                "the <data> `_x_now_ms`: a <data> with {INSTANT_TAKEN}"
-            )),
-            "{found:#?}"
+            &format!(
+                r#"<data id="late" sce:type="bool" expr="false"/>
+            <data id="{INSTANT_DATA}" sce:type="uint64" expr="0"/>"#
+            ),
         );
+        assert_refused_as_no_variable(&taken, INSTANT_DATA);
     }
 
     /// A document that reads the turn's instant in a condition and in an
@@ -15268,10 +15281,12 @@ topology:
     /// `DocSample` and each lift in the block of its transition; with no
     /// exploration each lift is refused by its variable, where it is
     /// written. A set the exploration names for what is neither an input nor
-    /// a variable a lift writes is a problem of it, and a `<data>` of an id
-    /// the model holds a lift's choice under is refused by the id. Turns red
-    /// if a document that lifts is refused whatever the exploration names,
-    /// modelled with none, or if a set named for nothing is let through.
+    /// a variable a lift writes is a problem of it, and no `<data>` takes an
+    /// id the model holds a lift's choice under, a document that declares
+    /// one being refused where it is read (docs/adr/0213). Turns red if a
+    /// document that lifts is refused whatever the exploration names,
+    /// modelled with none, if a set named for nothing is let through, or if
+    /// such an id is one a variable may take.
     #[test]
     fn a_document_that_lifts_has_a_model_where_its_lifts_are_named_values() {
         let document = static_file("static_lift.scxml");
@@ -15323,19 +15338,16 @@ topology:
             }
             other => panic!("expected a problem of the exploration, got {other:?}"),
         }
-        let taken = static_fixture(&static_text("static_lift.scxml").replacen(
+        let seen = format!("{LIFT_DATA_PREFIX}seen");
+        let taken = static_text("static_lift.scxml").replacen(
             r#"<data id="said""#,
-            r#"<data id="_x_lift_seen" sce:type="bool" expr="false"/>
-    <data id="said""#,
+            &format!(
+                r#"<data id="{seen}" sce:type="bool" expr="false"/>
+    <data id="said""#
+            ),
             1,
-        ));
-        let found = refused(&taken, Options::default());
-        assert!(
-            found.contains(&format!(
-                "the <data> `_x_lift_seen`: a <data> with {LIFT_DATA_TAKEN}"
-            )),
-            "{found:#?}"
         );
+        assert_refused_as_no_variable(&taken, &seen);
     }
 
     /// docs/adr/0163, D15, over the fixture every lane runs of a lift
