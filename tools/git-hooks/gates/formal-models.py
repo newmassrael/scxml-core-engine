@@ -38,13 +38,11 @@
               # The machine whose properties the gate judges, each form held and
               # each broken on purpose (docs/adr/0115, D15).
               "sce-build/tests/fixtures/formal_properties/**",
-              # The tests a `#[ignore]` keeps out of the Rust lanes, which the
-              # first part runs with the pinned tools, and the fixture of event
-              # runs one of them judges (`run_ignored` in the gate's script).
-              "sce-build/tests/formal_judge.rs",
-              "sce-build/tests/fixtures/formal_events/**",
               "resources/403/**",
-              # What runs the tests named in `ignored_tests` below by name.
+              # The suite of the tests named in `ignored_tests` below, and
+              # what runs them by name (the deployment verdicts' unit test is
+              # under sce-build/src/formal, above).
+              "sce-build/tests/formal_judge.rs",
               "scripts/lib/ignored_tests.sh"],
     # The tests marked `#[ignore]` that the first part runs by name with
     # `--ignored`, by the file each is in: they need the pinned Java runtime,
@@ -56,6 +54,9 @@
             "a_violation_among_several_properties_is_of_the_one_the_run_names",
             "the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate",
             "every_printed_form_is_the_formula_it_means",
+        ],
+        "sce-build/src/formal/verdicts/deployment.rs": [
+            "the_run_without_discarding_stale_frames_comes_back_as_document_lines",
         ],
     },
     "ci_only": "Every model is explored whole (the largest, BroadcastLog, 15.4 million "
@@ -73,7 +74,7 @@
     # Keyed on the whole tree. Its judges alone read inside the triggers and
     # the runner's inputs (`bx --checks prepush --learn formal-models`, pc2,
     # 2026-11-24: 124 reads and 4 listings), but the first part also runs
-    # sce-build's ignored tests (`run_ignored` in the gate's script), and
+    # sce-build's ignored tests (`ignored_tests`, run by name), and
     # `cargo test` compiles what no build of the generator does: the
     # dev-dependencies, and the library's test modules, whose compiled-in
     # files are anywhere in the tree, as doc-content's are, which runs that
