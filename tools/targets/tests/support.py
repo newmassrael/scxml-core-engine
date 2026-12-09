@@ -77,10 +77,6 @@ def runtime_includes() -> tuple:
     return (TREE_INCLUDES[0], third_party_dir("nlohmann_json") / "single_include", *TREE_INCLUDES[1:])
 
 
-def runtime_is_present() -> bool:
-    return all(p.is_file() for p in RUNTIME_SOURCES) and all(p.is_dir() for p in TREE_INCLUDES)
-
-
 _runtime_objects: dict = {}
 
 
