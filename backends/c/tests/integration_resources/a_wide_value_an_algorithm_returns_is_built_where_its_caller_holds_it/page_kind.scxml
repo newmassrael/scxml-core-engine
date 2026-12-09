@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The tag of the union beside this file: a blank leaf, which carries nothing,
+  or a sheet, which carries a page.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="page_kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="blank" value="0"/>
+      <sce:variant name="sheet" value="1"/>
+    </data>
+  </datamodel>
+</scxml>

@@ -6374,6 +6374,45 @@ if(SCE_C_RUNTIME_POSIX)
     )
 endif()
 
+# docs/adr/0175, D11: a C11 algorithm builds the record, the optional record and
+# the union it returns, each holding a text of 262141 bytes, where its caller's
+# place stands, part by part, on a thread of a 128 KiB stack: no value a helper
+# answers by value, the text's buffer, the optional record or the union, stands
+# in a frame. Each document is generated once, as a called algorithm's is.
+if(SCE_C_RUNTIME_POSIX)
+    find_package(Threads REQUIRED)
+    set(_WB_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it")
+    set(_WB_HEADERS "")
+    foreach(_WB_DOCUMENT wide_page page_kind wide_leaf page_made page_picked leaf_made)
+        sce_c_integration_generation(_WB_ONE "${_WB_FIXTURE_DIR}/${_WB_DOCUMENT}.scxml")
+        list(APPEND _WB_HEADERS ${_WB_ONE_HEADERS})
+    endforeach()
+    add_executable(sce_c_integration_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it
+        integration/test_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it.c
+        ${_WB_HEADERS}
+    )
+    sce_c_link_runtime(sce_c_integration_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it EXCLUDES lua dom http clock)
+    # The thread the calls run on.
+    target_link_libraries(sce_c_integration_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it PRIVATE Threads::Threads)
+    target_include_directories(sce_c_integration_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+        "${CMAKE_SOURCE_DIR}/backends/c/runtime/include"
+    )
+    set_target_properties(sce_c_integration_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it
+        COMMAND sce_c_integration_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it
+    )
+    set_tests_properties(c11_integration_a_wide_value_an_algorithm_returns_is_built_where_its_caller_holds_it PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+endif()
+
 # ─── test templates: docs/SCE_TEST_PROFILE.md §11.4, §12.6 ──────────
 #
 # The test profile's templates, each a document of its own kind whose header

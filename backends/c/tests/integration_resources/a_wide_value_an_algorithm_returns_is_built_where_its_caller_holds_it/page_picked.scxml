@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The page it is lent where its count is past zero, and no page otherwise: an
+  optional record local the algorithm returns, which C11 builds where its
+  caller's place stands, its absent value zeroed there and the present one
+  written there with its flag (docs/adr/0175, D11).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="page_picked"
+       version="1.0">
+  <sce:import kind="event-schema" src="wide_page.scxml" as="Page"/>
+  <sce:signature>
+    <sce:param name="page" type="record:Page"/>
+    <sce:return type="optional&lt;record:Page&gt;"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="found" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:if cond="page.count &gt; 0">
+      <sce:assign target="found" expr="page"/>
+    </sce:if>
+    <sce:return expr="found"/>
+  </sce:body>
+</scxml>

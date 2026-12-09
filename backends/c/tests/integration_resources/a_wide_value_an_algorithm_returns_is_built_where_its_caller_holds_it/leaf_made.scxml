@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A sheet holding a copy of the page it is lent: a union local the algorithm
+  returns, which C11 starts where its caller's place stands by the constructor
+  of its case and whose record it writes into the case's member there
+  (docs/adr/0175, D11).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="leaf_made"
+       version="1.0">
+  <sce:import kind="enum" src="page_kind.scxml" as="PageKind"/>
+  <sce:import kind="event-schema" src="wide_page.scxml" as="Page"/>
+  <sce:import kind="union" src="wide_leaf.scxml" as="Leaf"/>
+  <sce:signature>
+    <sce:param name="page" type="record:Page"/>
+    <sce:return type="union:Leaf"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="leaf" type="union:Leaf">
+      <sce:set name="kind" expr="PageKind.sheet"/>
+      <sce:set name="text" expr="page.text"/>
+      <sce:set name="count" expr="page.count"/>
+    </sce:var>
+    <sce:return expr="leaf"/>
+  </sce:body>
+</scxml>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A leaf: blank, or a sheet holding a page, so a value of it is as wide as the
+  page.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="union" name="wide_leaf">
+  <sce:import kind="enum" src="page_kind.scxml" as="PageKind"/>
+  <sce:import kind="event-schema" src="wide_page.scxml" as="Page"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:PageKind">
+      <sce:case variant="blank"/>
+      <sce:case variant="sheet" record="Page"/>
+    </data>
+  </datamodel>
+</scxml>
