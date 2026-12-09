@@ -54,6 +54,27 @@ import Testing
     }
 }
 
+// A target that names a session by its id is read by one function in every lane
+// (docs/adr/0214, the amendment of 2026-12-09), held here to
+// tests/send_target/session_target_cases.json, the table every lane's classifier
+// reads. Red if a location is decoded other than as RFC 3986's octets read as
+// UTF-8, if a location naming no session is taken for some session, or if a
+// written id is decoded.
+@Test func aSessionTargetIsReadAsEveryLaneReadsIt() throws {
+    let cases = try sharedCases("send_target/session_target_cases.json")
+    // A floor: an empty table would pass every assertion below.
+    #expect(cases.count >= 20, "the table lost cases: \(cases.count)")
+    let kinds: [String: SendTargetKind] = ["self": .selfExternal, "session": .session, "unreachable": .unreachable]
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let target = try #require(c["target"] as? String)
+        let own = try #require(c["own"] as? String)
+        let kind = try #require(kinds[try #require(c["kind"] as? String)], "\(name)")
+        let want = SendTarget(kind: kind, id: c["id"] as? String ?? "")
+        #expect(classifyTarget(target, ownSessionID: own) == want, "\(name): \(target.debugDescription)")
+    }
+}
+
 @Test(arguments: [
     ("http://host/x", true), ("https://host/x", true), ("HTTP://host/x", false),
     ("ftp://host/x", false), ("#_parent", false), ("", false), ("undefined", false),

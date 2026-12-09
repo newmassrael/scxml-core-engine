@@ -34,7 +34,9 @@ public func scxmlProcessorLocation(sessionID: String) -> String {
 }
 
 /// The session id an SCXML Event I/O Processor location names, or the empty text
-/// when the argument is not such a location.
+/// when the argument is not such a location or names no session: nothing after the
+/// prefix, or escapes whose octets are not UTF-8 (RFC 3986 reads an escape as one
+/// octet, and a session id is a text).
 ///
 /// The inverse of `scxmlProcessorLocation`, kept beside it so the two spellings of
 /// one address cannot drift apart. §scxml-C-1 requires the location a session
@@ -46,7 +48,7 @@ public func sessionIDFromScxmlLocation(_ uri: String) -> String {
     if bytes.count <= prefix.count || !bytes.starts(with: prefix) {
         return ""
     }
-    return percentDecode(Array(bytes[prefix.count...]))
+    return percentDecode(Array(bytes[prefix.count...])) ?? ""
 }
 
 /// The origin the SCXML Event I/O Processor writes for an event the session `sender`
@@ -169,10 +171,13 @@ func percentEncode(_ value: String) -> String {
     return String(decoding: encoded, as: UTF8.self)
 }
 
-/// Reverses `percentEncode`. A malformed escape is left verbatim and not dropped:
-/// the input is an address a document supplied, and silently rewriting it would turn
-/// a bad target into a different valid one.
-func percentDecode(_ value: [UInt8]) -> String {
+/// Reverses `percentEncode`: each escape is the one octet RFC 3986 reads it as, and
+/// every other byte is itself; the octets are the text when they are UTF-8, and nil
+/// when they are not, so an escape of half a character is read as no text and not as
+/// a replacement character. A malformed escape is left verbatim and not dropped: the
+/// input is an address a document supplied, and silently rewriting it would turn a
+/// bad target into a different valid one.
+func percentDecode(_ value: [UInt8]) -> String? {
     var decoded: [UInt8] = []
     decoded.reserveCapacity(value.count)
     var i = 0
@@ -187,7 +192,11 @@ func percentDecode(_ value: [UInt8]) -> String {
         decoded.append(value[i])
         i += 1
     }
-    return String(decoding: decoded, as: UTF8.self)
+    // The decoder replaces each sequence that is not UTF-8 (a lone or truncated
+    // byte, an overlong form, a surrogate) with U+FFFD, so the text is the octets
+    // exactly when they are UTF-8, and only then.
+    let text = String(decoding: decoded, as: UTF8.self)
+    return text.utf8.elementsEqual(decoded) ? text : nil
 }
 
 private func hexNibble(_ c: UInt8) -> UInt8? {

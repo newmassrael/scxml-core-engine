@@ -119,12 +119,14 @@
 {% set computed_target = action.native_target or ecma_target %}
 {% set send_id_swift = 'sendID' if (action.native_idlocation or ecma_idlocation) else '"' ~ (send_id | default('') | escape_swift) ~ '"' %}
 {% set static_target = action.target if (action.target and not action.targetexpr) else '' %}
-{# A literal target that names neither this session's own queues (none, `#_internal`,
-   `#_scxml_<sessionid>`) nor its parent (`#_parent`) is `#_<invokeid>`, which addresses an
-   invoked child session (W3C SCXML 6.2.4 + C.1). Delivering it to this session's own queue, as
-   the last arm below does for the targets that name this session, would hand a child's event to
-   its parent, so it is routed by the same table a computed target is. #}
-{% set routed_target = static_target and static_target is startingwith('#_') and static_target != '#_internal' and static_target != '#_parent' and not (static_target is startingwith('#_scxml_')) %}
+{# A literal target that names neither this session's own internal queue (`#_internal`) nor
+   its parent (`#_parent`) is `#_<invokeid>`, which addresses an invoked child session, or names
+   a session by its id, `#_scxml_<sessionid>` or a published `sce://scxml/<id>` (W3C SCXML 6.2.4 +
+   C.1). Either is routed by the same table a computed target is: delivering the first to this
+   session's own queue would hand a child's event to its parent, and the second is read as the same
+   value computed is, so it reaches this session, the parent or a running child as a targetexpr
+   does (docs/adr/0214, the amendment of 2026-12-09). #}
+{% set routed_target = static_target and ((static_target is startingwith('#_') and static_target != '#_internal' and static_target != '#_parent') or static_target is startingwith('sce://scxml/')) %}
 {% set route_target = 'sendTarget' if computed_target else '"' ~ (static_target | escape_swift) ~ '"' %}
 {# A BasicHTTP send (W3C SCXML C.2): posted at once to the URL the document writes, with the
    `<param>`s as the form. Its other axes are refused by name before this template runs. #}
@@ -547,7 +549,8 @@
                     // W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is routed as
                     // the same value written in `target` is, at once or after the delay, by
                     // the table `classifyTarget` holds. A literal `#_<invokeid>` is routed by it
-                    // too, to the child it names.
+                    // too, to the child it names, and a literal that names a session by its id,
+                    // to the session it names.
                     let sendRouted = engine.sendToTarget(
                         event: engine.resolveEventByName({{ event_name_swift }}),
                         eventName: {{ event_name_swift }},
@@ -675,24 +678,9 @@
                     }
 {% endif %}
 {% else %}
-{# The session's own external queue: no target, or `#_scxml_<sessionid>`, which names
-   a session, and the only one this processor reaches by that name is its own — the
-   bare prefix names it too (W3C SCXML C.1, test 190). Any other is not reachable. #}
-{% if static_target is startingwith('#_scxml_') and static_target != '#_scxml_' %}
-                    if self.sessionID != "{{ static_target | slice_from(8) | escape_swift }}" {
-                        // W3C SCXML C.1: `#_scxml_<sessionid>` names a session this processor
-                        // cannot reach — error.communication, nothing delivered, the block ended.
-{{ send_error('error.communication', '.targetUnreachable', '"<send target=' ~ (static_target | escape_swift) ~ '> names a session this processor cannot reach"', send_id_swift) }}
-{% if in_block %}
-                        break sceBlock  // W3C SCXML 4.9: the error ends the block
-{% endif %}
-                    }
-{% endif %}
-{% if static_target is startingwith('#_scxml_') and static_target != '#_scxml_' %}
-                    else {
-{% else %}
+{# The session's own external queue: no target. A target that names a session by its id
+   was routed above, by the table a computed target is. #}
                     do {
-{% endif %}
                     // W3C SCXML 6.2 / C.1: deliver the event to this session's own external
                     // queue, carrying the pair the SCXML processor writes for this session as
                     // its origin and this session as its sender (docs/adr/0090).

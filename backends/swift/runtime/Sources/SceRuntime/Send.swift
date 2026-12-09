@@ -149,6 +149,43 @@ public struct SendTarget: Sendable, Equatable {
     }
 }
 
+/// Reads a target that names a session by its id (§scxml-C-1), or nil for a value
+/// that is neither spelling of one.
+///
+/// A session has two spellings of its address: `#_scxml_<id>`, the id as written,
+/// and the location it publishes, `sce://scxml/<id>`, the id percent-encoded
+/// (`scxmlProcessorLocation`), whose escapes are read as the octets RFC 3986 makes
+/// them; those octets are an id only when they are UTF-8. The sender's own id, and
+/// the empty id of `#_scxml_`, is `.selfExternal`; a location whose id is empty or
+/// is not UTF-8 names no session and is `.unreachable`; any other id is `.session`,
+/// which the engine reaches only when it is the sender's parent or a running child.
+/// The one reading of a session address on this runtime: `classifyTarget` takes it
+/// for every target value, written or computed.
+/// `tests/send_target/session_target_cases.json` holds the cases every lane's
+/// reader is held to.
+public func classifySessionTarget(_ target: String, ownSessionID: String) -> SendTarget? {
+    let bytes = Array(target.utf8)
+    let sessionPrefix = Array(scxmlSessionTargetPrefix.utf8)
+    if bytes.starts(with: sessionPrefix) {
+        let sessionID = String(decoding: bytes.dropFirst(sessionPrefix.count), as: UTF8.self)
+        if sessionID.isEmpty || sessionID.utf8.elementsEqual(ownSessionID.utf8) {
+            return SendTarget(kind: .selfExternal)
+        }
+        return SendTarget(kind: .session, id: sessionID)
+    }
+    if !bytes.starts(with: scxmlLocationPrefix.utf8) {
+        return nil
+    }
+    let located = sessionIDFromScxmlLocation(target)
+    if located.isEmpty {
+        return SendTarget(kind: .unreachable)
+    }
+    if located.utf8.elementsEqual(ownSessionID.utf8) {
+        return SendTarget(kind: .selfExternal)
+    }
+    return SendTarget(kind: .session, id: located)
+}
+
 /// Reads a target value (§scxml-6.2.4, §scxml-C-1).
 ///
 /// The table C++ `SendHelper::classifyTarget` holds, and every channel's: a
@@ -169,21 +206,8 @@ public func classifyTarget(_ target: String, ownSessionID: String) -> SendTarget
     if target.utf8.elementsEqual(parentTarget.utf8) {
         return SendTarget(kind: .parent)
     }
-    let bytes = Array(target.utf8)
-    let sessionPrefix = Array(scxmlSessionTargetPrefix.utf8)
-    if bytes.starts(with: sessionPrefix) {
-        let sessionID = String(decoding: bytes.dropFirst(sessionPrefix.count), as: UTF8.self)
-        if sessionID.isEmpty || sessionID.utf8.elementsEqual(ownSessionID.utf8) {
-            return SendTarget(kind: .selfExternal)
-        }
-        return SendTarget(kind: .session, id: sessionID)
-    }
-    let located = sessionIDFromScxmlLocation(target)
-    if !located.isEmpty {
-        if located.utf8.elementsEqual(ownSessionID.utf8) {
-            return SendTarget(kind: .selfExternal)
-        }
-        return SendTarget(kind: .session, id: located)
+    if let session = classifySessionTarget(target, ownSessionID: ownSessionID) {
+        return session
     }
     if isChildInvokeTarget(target) {
         return SendTarget(kind: .invocation, id: extractInvokeID(target))
