@@ -538,3 +538,69 @@ jobs:
           status=1
         fi
         exit "$status"
+
+  # The event queue built thread-safe (SCE_THREAD_SAFE) and run under
+  # ThreadSanitizer: a tree of its own with the option on, which no other job
+  # configures, scoped to the one test family that holds the queue's
+  # thread-safety cases, and the one program built and run
+  # (scripts/gates/cpp-thread-safe.sh says why each). A job of its own for the
+  # reason the WebAssembly half has its own: the trees share no build, and
+  # either one red must not stop the other from reporting. Where
+  # ThreadSanitizer's runtime cannot map around the kernel's address
+  # randomisation, the gate turns the randomisation off (setarch -R), or says it
+  # cannot and claims nothing (exit 3).
+  cpp-thread-safe:
+    name: C++ event queue (SCE_THREAD_SAFE, under ThreadSanitizer)
+    runs-on: ubuntu-24.04
+    # packages: write pulls the gate's image, and pushes it when this run built
+    # it (.github/actions/gate-image).
+    permissions:
+      contents: read
+      packages: write
+    # A cold configure of the main project and a cached generator build, as in
+    # ecma262-lowered-cpp.yml, then one small program; the allowance is that
+    # lane's until runs of this job are measured.
+    timeout-minutes: 100
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    - name: Setup Problem Matchers
+      run: |
+        echo "::add-matcher::.github/problem-matchers/gcc.json"
+        echo "::add-matcher::.github/problem-matchers/cmake.json"
+
+    # The pinned release, which the runner hands the image read-only: the
+    # image carries no Rust of its own (`gate_in_container` in scripts/gate).
+    - name: Install Rust Toolchain
+      uses: ./.github/actions/install-rust
+
+    # Rust, and the C and C++ of the CMake tree the job configures, compile
+    # through the shared compile cache (.github/actions/compile-cache).
+    - name: Compile through the shared compile cache
+      id: compile-cache
+      uses: ./.github/actions/compile-cache
+      with:
+        cmake: true
+
+    # The gate runs in the host image (`container` of its registry entry),
+    # which holds the compilers with their ThreadSanitizer runtimes, CMake and
+    # Ninja. The runner inside builds `sce-codegen` first, through its
+    # `codegen-build` gate.
+    - name: Sign in to the gate images' registry
+      uses: ./.github/actions/gate-image
+
+    # Configure, build and run are one gate. It reads the option and the
+    # sanitizer back out of CMakeCache.txt, checks that the program is
+    # ThreadSanitizer's, and holds the run to every case the program lists, so
+    # a tree that quietly configured the queue without its lock, or a case that
+    # quietly skipped, fails with the cause named.
+    - name: Run the event queue's thread-safety cases under ThreadSanitizer
+      run: scripts/gate cpp-thread-safe
+
+    # What the compile cache answered of this job, and what it could not
+    # (.github/actions/compile-cache).
+    - name: Report what the compile cache answered
+      if: always() && steps.compile-cache.outcome == 'success'
+      run: sccache --show-stats
