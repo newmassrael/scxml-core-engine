@@ -635,7 +635,7 @@ fn types_read_off_the_engines(rust_functions: &BTreeSet<String>) -> Vec<TypedInv
 fn a_c11_machine_holds_the_names_built_from_an_invokes_type_apart() {
     let typed = types_read_off_the_engines(&rust_runtime_functions());
     let model = model_with("c11_types", &typed);
-    let Ok(interface) = render_c11(&model, MACHINE, "TYPED_NAMES_DATA_LEN") else {
+    let Ok(interface) = render_c11(&model, MACHINE, "TYPED_NAMES_DATA_LEN", &[]) else {
         panic!("the C11 interface is written");
     };
     let declared = found(r"(?m)^\} ([A-Za-z_][A-Za-z0-9_]*);", &interface.decls)
