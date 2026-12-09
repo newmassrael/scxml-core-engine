@@ -31,8 +31,8 @@
 - Amended 2026-11-30: D1a, an input's declared range, at the consumer's request.
 - Amended 2026-11-30: D6, the values the model chooses an input and `_x.now_ms` from, and what is refused.
 - Built 2026-12-08: step 6 for `_x.now_ms` in the module of a `sce-static` document (D6, "Built 2026-12-08"), and
-  D3's one clock where a property is judged (D6, "Built 2026-12-08 (one clock)"); the tie of the instant to the
-  timed module's clock is not built.
+  D3's one clock where a property is judged (D6, "Built 2026-12-08 (one clock)"). Built 2026-12-09: the same clock in
+  the timed module (D6, "Built 2026-12-09 (one clock in the timed module)").
 - Date: 2026-11-30
 - Amends (each gains an "Amended by: ADR 0172" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15 (the `sce-static` data model): `sce:direction="in"` on a statechart's
@@ -233,9 +233,22 @@ since the delay is read up to the last moment within TLC's integers. The fixture
 cancelled, in the instant it was asked for only where its delay was computed as nothing, and in the end unless the
 model's time ends first; built with either of its two defects it breaks one of them.
 
-Not built: the one clock in the timed module (`sce-codegen model --timed`). Its clock (`Clock.tla`) counts the ticks
-left to each send and not the instant, and it is the judge of no property; a machine that reads no instant has no
-clock in its properties module either, and its sends come due at any moment, as before.
+**Built 2026-12-09 (one clock in the timed module).** The timed module (ADR 0115 D15) of a machine whose model holds
+the instant counts the clock's milliseconds, `clockNow`, beside the ticks `Clock.tla` leaves to each send: the instant
+the start was given is the clock's origin, a tick moves it by `DelayUnit`, and every other step keeps it. A step that
+opens a turn, an event from outside or a send coming due to the session, each of which leaves a settled machine
+unsettled, opens it at the instant on the clock (`TurnOnClock`), so a turn opens only where the clock stands at a
+moment the exploration names (`ClockOnAMoment`). Time passes whether or not a send waits, since the instant a later
+turn opens at passes too, and never past the last moment (`ClockEnded`); where no tick may pass a send that is due
+(`TickBounded`), one passes it only where the clock stands at no moment, where it cannot come due. A send left waiting
+where the clock ends is excused the coming due each send is owed (`LeftAtClockEnd`), as the properties module excuses
+it (`TimeEnded`). A machine whose model holds no instant has the timed module it had, word for word, so the committed
+timed modules of the W3C corpus do not move. `sce-build/src/formal/document_model.rs` writes it
+(`timed_operators`), held by `a_timed_module_reads_the_turns_instant_on_its_clock`. Not built: a command that writes
+such a timed module for a checker. `sce-codegen model --timed` is given no exploration, so it refuses a document that
+reads the instant (`INSTANT`), and no models manifest names one; until a command writes one, TLC has judged no timed
+module that holds the instant. A machine that reads no instant has no clock in its properties module either, and its
+sends come due at any moment, as before.
 
 ### D7. Lanes
 
