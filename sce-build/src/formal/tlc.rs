@@ -622,8 +622,31 @@ pub struct Run<'a> {
 
 /// Run TLC as `run` says, in a directory of its own. A run whose virtual
 /// machine ran out of memory judged nothing, and is no answer but
-/// `formal/tool-out-of-memory` (`answer`).
+/// `formal/tool-out-of-memory` (`answer`). The graph it was asked to write
+/// (`Run::write_graph`) is its answer's, whole.
 pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
+    let (mut answer, graph) = run_reading(run, |_, graph| {
+        if run.write_graph {
+            std::fs::read_to_string(graph).ok()
+        } else {
+            None
+        }
+    })?;
+    answer.graph = graph;
+    Ok(answer)
+}
+
+/// Run TLC as [`run`] does, and give `read` its answer and the path of the
+/// graph it was asked to write (`Run::write_graph`), which may not be there,
+/// while the run's directory still holds it: the answer's own graph is
+/// none. The graph goes with the directory as soon as `read` returns, and
+/// with every other a judge makes where a signal ends it
+/// ([`super::ending`]), so a graph a reader takes a line at a time is never
+/// held whole, in memory or on the disk past the run.
+pub fn run_reading<T>(
+    run: &Run<'_>,
+    read: impl FnOnce(&Answer, &Path) -> T,
+) -> Result<(Answer, T), FormalError> {
     let work = WorkDir::new("tlc")?;
     let mut staged = run.extra.to_vec();
     staged.push((run.config_name.to_string(), run.config_text.to_string()));
@@ -646,24 +669,24 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
             run.tools.java.display()
         ),
     })?;
-    let graph = if run.write_graph {
-        std::fs::read_to_string(work.path().join("graph.dot")).ok()
-    } else {
-        None
-    };
     let output = format!(
         "{}{}",
         String::from_utf8_lossy(&ran.stdout),
         String::from_utf8_lossy(&ran.stderr)
     );
-    answer(
+    let answer = answer(
         number,
         ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
         output,
-        graph,
+        None,
         run.resources.memory,
-    )
+    )?;
+    let read = read(&answer, &work.path().join(GRAPH_FILE));
+    Ok((answer, read))
 }
+
+/// The file a run asked for its graph writes it into, in its directory.
+const GRAPH_FILE: &str = "graph.dot";
 
 /// What the run numbered `number` that ended with `status`, printed `output`
 /// and wrote `graph` answered, given `memory`: a run whose virtual machine
@@ -745,7 +768,7 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Command {
         .arg("-metadir")
         .arg(work.join(META_DIR));
     if run.write_graph {
-        command.args(["-dump", "dot", "graph.dot"]);
+        command.args(["-dump", "dot", GRAPH_FILE]);
     }
     command
         .args(["-config", run.config_name])
