@@ -62420,7 +62420,12 @@ for src in sys.argv[1:]:
     fn a_held_import_is_a_member_under_the_prefix_read_through_its_holder() {
         use crate::generator::Language;
         let imp = stateful_import();
-        let opts = crate::ForgeCompileOptions::default();
+        // Go reaches an imported unit under the module prefix, which
+        // `resolve_imports` asks for before it resolves one import.
+        let opts = crate::ForgeCompileOptions {
+            go_module_prefix: Some("github.com/acme/gen".to_string()),
+            ..Default::default()
+        };
         for (language, procedure, validator) in [
             (Language::Rust, "self.v_frame", "self.v_frame"),
             (Language::Cpp, "this->v_frame", "this->v_frame"),
