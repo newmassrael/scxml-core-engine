@@ -201,6 +201,29 @@ class CausalRouteTest {
         assertEquals(Replica.fromBytes(id(3)), partnerOf(next[0]))
     }
 
+    /**
+     * docs/adr/0152, D4: a pattern of a subscription to a published value that
+     * arrives on a causal route takes the place its author stamped in the
+     * causal order and reaches no engine, as on every other binding. Red if
+     * the causal route hands what its layer releases past `reachesEngine`:
+     * the `valueChange` is then delivered as an event.
+     */
+    @Test
+    fun aSubscriptionsPatternOnACausalRouteNeverReachesTheEngine() {
+        val phone = copy(1)
+        val laptop = copy(2)
+        val first = accepted(phone.send(request("edit", """{"n":1}"""), id(9), 0))
+        val released = sent(phone.committed("people", first, 0))
+        val change = Envelope.decode(SceCursor(released[0])).valueOr { fail("the change is an envelope: ${it.error}") }
+        val value = change.copy(pattern = PatternKind.VALUE_CHANGE).encodeToByteArray() ?: fail("encodes")
+        assertTrue(done(laptop.receive("people", value, 0)).isEmpty())
+        // It took its place in the order: the author's next change is
+        // delivered at once, not held for one missing before it.
+        val second = accepted(phone.send(request("edit", """{"n":2}"""), id(10), 0))
+        val next = sent(phone.committed("people", second, 0))
+        assertEquals(listOf("edit"), events(done(laptop.receive("people", next[0], 0))))
+    }
+
     /** The repair partner the vector [bytes] names, read off the wire. */
     private fun partnerOf(bytes: ByteArray): Replica? =
         envelopePartner(Envelope.decode(SceCursor(bytes)).valueOrNull() ?: fail("a vector decodes"))

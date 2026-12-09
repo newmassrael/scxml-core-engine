@@ -644,21 +644,10 @@ class Router(val machine: String, dedupWindow: UInt, gapTimeoutMs: Long) {
     /** What the receive half released, as effects, in release order, followed by the rows it observed. */
     private fun effectsOf(outcome: Outcome, peer: String?): List<Effect> =
         outcome.released.mapNotNull { envelope ->
-            when {
-                // A causal route's control message never reaches an engine
-                // (docs/adr/0085, section 3.2); one on a binding that is not
-                // causal is no message of its route, and is dropped.
-                envelope.pattern == PatternKind.CAUSAL_VECTOR -> null
-                // The patterns of a subscription to a published value
-                // (docs/adr/0152, D4) are a server's and a client core's, and
-                // never reach an engine; this core carries none, so one is
-                // dropped.
-                envelope.pattern in VALUE_PATTERNS -> null
-                // A reply's responder was checked on arrival.
-                else -> when (val wireId = replyTo(envelope)) {
-                    null -> deliver(envelope, peer)
-                    else -> answer(envelope, wireId, peer)
-                }
+            // A reply's responder was checked on arrival.
+            when (val wireId = replyTo(envelope)) {
+                null -> deliver(envelope, peer)
+                else -> answer(envelope, wireId, peer)
             }
         } + outcome.signals.map { Effect.Raise(peer, it) }
 
@@ -748,6 +737,17 @@ internal val VALUE_PATTERNS: Set<PatternKind> = setOf(
     PatternKind.VALUE_END,
 )
 
+/**
+ * Whether an envelope of [pattern] is one an engine is told of. A causal
+ * route's control message is not (docs/adr/0085, section 3.2): one on a
+ * binding that is not causal is no message of its route, and is dropped. Nor
+ * are the patterns of a subscription to a published value (docs/adr/0152, D4),
+ * which are a server's and a client core's: one that took its place in an
+ * order, or passed a duplicate window, is dropped once it is released.
+ */
+private fun reachesEngine(pattern: PatternKind): Boolean =
+    pattern != PatternKind.CAUSAL_VECTOR && pattern !in VALUE_PATTERNS
+
 /** [a] + [b] for non-negative [b], held at `Long.MAX_VALUE` rather than wrapping. */
 private fun saturatingAdd(a: Long, b: Long): Long = if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
 
@@ -777,9 +777,15 @@ private fun viewMismatch(source: String, epoch: ULong, replica: Replica?): Signa
  * bytes the engine's text surface cannot be handed, so it is §mesh-16.7 row 4
  * naming that codec. [peer] is the binding it arrived on, when a receipt
  * rather than a tick released it.
+ *
+ * The one place an envelope is handed toward the engine, which every path that
+ * releases one passes, a binding's receive and a causal route's alike: an
+ * envelope whose pattern reaches no engine ([reachesEngine]) is handed nothing
+ * here, whichever path released it.
  */
-private fun deliver(envelope: Envelope, peer: String?): Effect =
-    when (val data = payloadText(envelope)) {
+private fun deliver(envelope: Envelope, peer: String?): Effect? {
+    if (!reachesEngine(envelope.pattern)) return null
+    return when (val data = payloadText(envelope)) {
         is PayloadText.Text -> Effect.Deliver(
             envelope.event_type.text,
             data.text,
@@ -790,6 +796,7 @@ private fun deliver(envelope: Envelope, peer: String?): Effect =
         )
         is PayloadText.Unreadable -> Effect.Raise(peer, Signal.EnvelopeCorrupt(envelope.source.text, data.codec))
     }
+}
 
 /** The bytes as UTF-8 text, or `null` when they are not UTF-8. */
 private fun ByteArray.decodeToStringOrNull(): String? =

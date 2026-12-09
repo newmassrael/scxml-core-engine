@@ -210,6 +210,25 @@ private final class RouterWorld {
         #expect(try done(laptop.receive(peer: "people", bytes: change, nowMs: 0)).isEmpty)
     }
 
+    /// docs/adr/0152, D4: a pattern of a subscription to a published value that arrives on a causal route
+    /// takes the place its author stamped in the causal order and reaches no engine, as on every other
+    /// binding. Red if `receiveCausal` hands what its layer releases past `reachesEngine`: the
+    /// `valueChange` is then delivered as an event.
+    @Test func aSubscriptionsPatternOnACausalRouteNeverReachesTheEngine() throws {
+        let phone = try copy(1)
+        let laptop = try copy(2)
+        let first = try accepted(phone.send(sendRequest("#people", "edit", #"{"n":1}"#), id: envelopeID(9), nowMs: 0))
+        let released = try sent(phone.committed("people", dot: first, nowMs: 0))
+        var envelope = try decodeEnvelope(try #require(released.first))
+        envelope.pattern = .valueChange
+        #expect(try done(laptop.receive(peer: "people", bytes: encodeEnvelope(envelope), nowMs: 0)).isEmpty)
+        // It took its place in the order: the author's next change is delivered at once, not held for one
+        // missing before it.
+        let second = try accepted(phone.send(sendRequest("#people", "edit", #"{"n":2}"#), id: envelopeID(10), nowMs: 0))
+        let next = try #require(try sent(phone.committed("people", dot: second, nowMs: 0)).first)
+        #expect(try taken(laptop.receive(peer: "people", bytes: next, nowMs: 0)) == ["edit"])
+    }
+
     /// A causal peer the host has not started is the host's error, and so is starting, committing to or
     /// announcing on a peer that is not causal. Red if `causalPeer` lets a plain peer through.
     @Test func aCausalPeerIsUsedOnlyOnceStarted() throws {

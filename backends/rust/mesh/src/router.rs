@@ -2289,7 +2289,7 @@ impl Router {
             // These bytes decoded on arrival, and decoding is a function of
             // the bytes alone.
             if let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&bytes)) {
-                effects.push(deliver(&envelope, Some(peer)));
+                effects.extend(deliver(&envelope, Some(peer)));
             }
         }
         Ok(effects)
@@ -2322,23 +2322,10 @@ impl Router {
             .iter()
             .filter_map(|received| {
                 let envelope = received.envelope();
-                // A causal route's control message never reaches an engine
-                // (docs/adr/0085, section 3.2); one on a binding that is not
-                // causal is no message of its route, and is dropped.
-                if envelope.pattern == PatternKind::CausalVector {
-                    return None;
-                }
-                // The patterns of a subscription to a published value
-                // (docs/adr/0152, D4) are the server's and the client core's,
-                // and never reach an engine; no core here carries them yet,
-                // so one is dropped.
-                if is_value_pattern(envelope.pattern) {
-                    return None;
-                }
                 match reply_to(&envelope) {
                     // Its responder was checked on arrival.
                     Some(wire_id) => self.answer(&envelope, &wire_id, peer),
-                    None => Some(deliver(&envelope, peer)),
+                    None => deliver(&envelope, peer),
                 }
             })
             .collect();
@@ -2879,8 +2866,16 @@ fn param<'a>(request: &'a HostInvokeRequest, name: &str) -> Option<&'a str> {
 /// payload is not text the engine can be handed (see [`payload_text`]).
 /// `peer` is the binding it arrived on, when a receipt rather than a tick
 /// released it.
-fn deliver(envelope: &Envelope<'_>, peer: Option<&str>) -> Effect {
-    match payload_text(envelope) {
+///
+/// The one place an envelope is handed toward the engine, which every path that
+/// releases one passes, a binding's receive and a causal route's alike. An
+/// envelope whose pattern reaches no engine ([`reaches_engine`]) is handed
+/// nothing here, whichever path released it.
+fn deliver(envelope: &Envelope<'_>, peer: Option<&str>) -> Option<Effect> {
+    if !reaches_engine(envelope.pattern) {
+        return None;
+    }
+    Some(match payload_text(envelope) {
         Ok(data) => Effect::Deliver {
             event: envelope.event_type.to_string(),
             data,
@@ -2900,7 +2895,17 @@ fn deliver(envelope: &Envelope<'_>, peer: Option<&str>) -> Effect {
                 codec,
             },
         },
-    }
+    })
+}
+
+/// Whether an envelope of `pattern` is one an engine is told of. A causal
+/// route's control message is not (docs/adr/0085, section 3.2): one on a
+/// binding that is not causal is no message of its route, and is dropped. Nor
+/// are the patterns of a subscription to a published value (docs/adr/0152, D4),
+/// which are the server's and the client core's: one that took its place in an
+/// order, or passed a duplicate window, is dropped once it is released.
+fn reaches_engine(pattern: PatternKind) -> bool {
+    pattern != PatternKind::CausalVector && !is_value_pattern(pattern)
 }
 
 #[cfg(test)]
@@ -5367,6 +5372,32 @@ mod tests {
                 [Effect::Deliver { event, source, .. }] if event == "edit" && source == "phone_list"
             ),
             "{delivered:?}"
+        );
+    }
+
+    /// docs/adr/0152, D4: a pattern of a subscription to a published value
+    /// that arrives on a causal route takes the place its author stamped in
+    /// the causal order and reaches no engine, as on every other binding.
+    /// Red if `receive_causal` hands what its layer releases past
+    /// `reaches_engine`: the `valueChange` is then delivered as an event.
+    #[test]
+    fn a_subscriptions_pattern_on_a_causal_route_never_reaches_the_engine() {
+        let mut phone = copy(1);
+        let mut laptop = copy(2);
+        let first = accepted(phone.send(&request("#people", "edit", r#"{"n":1}"#), [9; 16], 0));
+        let released = sent(phone.committed("people", first, 0));
+        let mut envelope =
+            Envelope::decode(&mut sce_forge_runtime::codec::SceCursor::new(&released[0])).unwrap();
+        envelope.pattern = PatternKind::ValueChange;
+        let value = envelope.encode_to_vec();
+        assert!(laptop.receive("people", value, 0).unwrap().is_empty());
+        // It took its place in the order: the author's next change is
+        // delivered at once, not held for one missing before it.
+        let second = accepted(phone.send(&request("#people", "edit", r#"{"n":2}"#), [10; 16], 0));
+        let released = sent(phone.committed("people", second, 0));
+        assert_eq!(
+            events(&laptop.receive("people", released[0].clone(), 0).unwrap()),
+            ["edit"]
         );
     }
 
