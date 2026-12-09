@@ -2718,36 +2718,85 @@ fn the_c11_machine_fills_the_seams_list_from_its_variable_and_lends_it() {
     }
 }
 
+/// A seam whose operations carry a list of a count of integers alone, the
+/// lists a C++ machine holds: `rank` takes one of `uint32` beside a `uint16`
+/// and answers a `uint8`; `mark`, an effect, takes one of `uint32`; and
+/// `flagged` takes one of `bool`, which no call carries.
+const TALLY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="tally">
+  <sce:operation name="rank" result="uint8">
+    <sce:param name="levels" type="list&lt;uint32&gt;[8]"/>
+    <sce:param name="slot" type="uint16"/>
+  </sce:operation>
+  <sce:operation name="mark">
+    <sce:param name="levels" type="list&lt;uint32&gt;[8]"/>
+  </sce:operation>
+  <sce:operation name="flagged" result="uint8">
+    <sce:param name="flags" type="list&lt;bool&gt;[4]"/>
+  </sce:operation>
+</scxml>
+"#;
+
+/// A `sce-static` statechart that imports [`TALLY`] as `tally`, of a
+/// `list<uint32>[4]` `ranks`, a `uint16` `slot` and a `uint8` `seen` and of no
+/// list of texts. In its state `asking` it calls `tally.mark` with `ranks` as
+/// it enters, calls `tally.rank` with `ranks` and `slot`, and takes the result
+/// of the completion into `seen`.
+const TALLY_CALLER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="asking" datamodel="sce-static" name="caller">
+  <sce:import kind="seam" src="tally.scxml" as="tally"/>
+  <datamodel>
+    <data id="ranks" sce:type="list&lt;uint32&gt;[4]"/>
+    <data id="slot" sce:type="uint16" expr="2"/>
+    <data id="seen" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="asking">
+    <onentry>
+      <sce:action name="tally.mark" effect="notice"><sce:arg name="levels" expr="ranks"/></sce:action>
+    </onentry>
+    <invoke type="sce:seam" id="call" sce:operation="tally.rank">
+      <param name="levels" expr="ranks"/>
+      <param name="slot" expr="slot"/>
+    </invoke>
+    <transition event="done.invoke.call" target="answered">
+      <assign location="seen" expr="_event.data.result"/>
+    </transition>
+    <transition event="error.seam.contract" target="broken"/>
+    <transition event="error.seam.timeout" target="late"/>
+  </state>
+  <final id="answered"/>
+  <final id="broken"/>
+  <final id="late"/>
+</scxml>
+"#;
+
 /// The amendment for a value that may be absent: the C++ machine hands an
 /// entry a list of integers as its elements and their count, copied out of
-/// the list variable, and a list of texts as the characters of each and their
-/// count, an invocation's as an action's; the machine declares the entry of
-/// each operation that has one, and an operation over a list no entry carries
-/// has none. Red if the machine hands over the elements of a temporary, a
-/// count that is not the list's, or declares an entry over a list of `bool`
-/// or one that answers a list.
+/// the list variable, an invocation's as an action's; the machine declares
+/// the entry of each operation that has one, and an operation over a list no
+/// entry carries has none. A C++ machine holds no list of texts (docs/adr/0086,
+/// section 7.3): a statechart that declares one is refused on the variable,
+/// before any call of it is read, so the entry's form of a list of texts
+/// serves a caller of another language alone. Red if the machine hands over
+/// the elements of a temporary or a count that is not the list's, declares an
+/// entry over a list of `bool`, or writes a machine over a list of texts it
+/// does not hold.
 #[test]
 fn the_cpp_machine_hands_a_list_over_as_its_elements_and_their_count() {
-    let code = generated_cpp_beside(
-        BESIDE_ROSTER,
-        &roster_caller("admit", &admitted("ranks", "known"), &post("known")),
-    )
-    .expect("the C++ machine is written");
+    let code = generated_cpp_beside(&[("tally.scxml", TALLY)], TALLY_CALLER)
+        .expect("the C++ machine is written");
     for needle in [
-        "int roster_enter_admit(struct roster_caller *sce_seam_caller, const uint32_t *levels, \
-         size_t sce_seam_len_levels, const char *const *labels, size_t sce_seam_len_labels, \
-         uint16_t slot, uint8_t *sce_seam_out, ",
-        "int roster_enter_post(struct roster_caller *sce_seam_caller, const char *const *labels, \
-         size_t sce_seam_len_labels, ",
+        "int tally_enter_rank(struct tally_caller *sce_seam_caller, const uint32_t *levels, \
+         size_t sce_seam_len_levels, uint16_t slot, uint8_t *sce_seam_out, ",
+        "int tally_enter_mark(struct tally_caller *sce_seam_caller, const uint32_t *levels, \
+         size_t sce_seam_len_levels, ",
         "const std::vector<uint32_t> sce_arg_0(v_ranks.begin(), v_ranks.end());",
-        "std::vector<const char *> sce_arg_1; for (const auto &sce_item : v_known) \
-         { sce_arg_1.push_back(sce_item.inner().c_str()); }",
-        "const int sce_kind = ::roster_enter_admit(actions_->roster(), sce_arg_0.data(), \
-         sce_arg_0.size(), sce_arg_1.data(), sce_arg_1.size(), sce_arg_2, &sce_out_result, \
-         &sce_clause, &sce_within_us, &sce_took_us);",
-        "std::vector<const char *> sce_arg_0; for (const auto &sce_item : v_known) \
-         { sce_arg_0.push_back(sce_item.inner().c_str()); }",
-        "const int sce_kind = ::roster_enter_post(actions_->roster(), sce_arg_0.data(), \
+        "const int sce_kind = ::tally_enter_rank(actions_->tally(), sce_arg_0.data(), \
+         sce_arg_0.size(), sce_arg_1, &sce_out_result, &sce_clause, &sce_within_us, \
+         &sce_took_us);",
+        "const int sce_kind = ::tally_enter_mark(actions_->tally(), sce_arg_0.data(), \
          sce_arg_0.size(), &sce_clause, &sce_within_us, &sce_took_us);",
     ] {
         assert!(
@@ -2756,12 +2805,22 @@ fn the_cpp_machine_hands_a_list_over_as_its_elements_and_their_count() {
         );
     }
     assert_eq!(
-        entry_declarations(&code, "roster").len(),
+        entry_declarations(&code, "tally").len(),
         2,
-        "admit and post have an entry each:\n{code}"
+        "rank and mark have an entry each:\n{code}"
     );
     assert!(
-        !code.contains("roster_enter_flagged") && !code.contains("roster_enter_known"),
+        !code.contains("tally_enter_flagged"),
         "an operation over a list no entry carries has none:\n{code}"
+    );
+    let refused = generated_cpp_beside(
+        BESIDE_ROSTER,
+        &roster_caller("admit", &admitted("ranks", "known"), &post("known")),
+    )
+    .expect_err("a C++ machine holds no list of texts");
+    assert!(
+        refused.contains("<data id=\"known\">: `string[8]` in a statechart's variable")
+            && refused.contains("has no cpp lowering of its string yet"),
+        "the list of texts is refused on its variable: {refused}"
     );
 }

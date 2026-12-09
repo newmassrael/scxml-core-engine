@@ -2349,11 +2349,9 @@ pub(crate) enum CppHeld {
     AbsentText { max: u32 },
     /// A list of a count of integers, each in the type named, which an
     /// entry takes and never answers: handed as its elements and their
-    /// count.
+    /// count. A list of texts, which an entry takes too, is held by no C++
+    /// machine (docs/adr/0086, section 7.3), so no C++ site hands one over.
     Listed(&'static str),
-    /// A list of a count of texts, which an entry takes and never answers:
-    /// handed as the characters of each, ended by a NUL, and their count.
-    ListedTexts,
 }
 
 impl CppHeld {
@@ -2376,7 +2374,10 @@ impl CppHeld {
             (EntryCrossing::Bytes, ValueType::Bytes { max }) => Self::Bytes { max: max.max },
             (EntryCrossing::Absent(spelled), _) => Self::Absent(spelled),
             (EntryCrossing::Listed(spelled), _) => Self::Listed(spelled),
-            (EntryCrossing::ListedTexts, _) => Self::ListedTexts,
+            // A C++ machine holds no list of texts: the lowering refuses the
+            // variable by name (`ComposedLowering::text_lists`), so no call of
+            // a C++ machine names one.
+            (EntryCrossing::ListedTexts, _) => return None,
             (EntryCrossing::AbsentText, ValueType::Optional { elem }) => match &**elem {
                 ValueType::Text { max } => Self::AbsentText { max: max.max },
                 _ => return None,
@@ -2429,15 +2430,6 @@ impl CppHeld {
             // them through its iterators whatever it holds them in.
             Self::Listed(spelled) => (
                 format!("const std::vector<{spelled}> {local}({text}.begin(), {text}.end());"),
-                format!(", {local}.data(), {local}.size()"),
-            ),
-            // The characters handed over are the list variable's own, which
-            // no statement writes while the call it stands before is made.
-            Self::ListedTexts => (
-                format!(
-                    "std::vector<const char *> {local}; \
-                     for (const auto &sce_item : {text}) {{ {local}.push_back(sce_item.inner().c_str()); }}"
-                ),
                 format!(", {local}.data(), {local}.size()"),
             ),
         }
@@ -2528,7 +2520,7 @@ impl CppHeld {
                     fill: format!("if ({has}) {{ {filled} = std::string({out}); }}"),
                 }
             }
-            Self::Listed(_) | Self::ListedTexts => {
+            Self::Listed(_) => {
                 unreachable!("a call carries no list of a count back from an operation (carried)")
             }
         }
@@ -3270,9 +3262,11 @@ mod tests {
     /// seam takes it in: Rust in the runtime's bounded list held in place, of
     /// the seam's own type of a text; C11 in the struct the seam's header
     /// names, a text filled through the function of its buffer; and C++ in
-    /// the form an entry takes. A list a call does not carry is held in none.
+    /// the form an entry takes, a list of integers alone, since a C++ machine
+    /// holds no list of texts. A list a call does not carry is held in none.
     /// Red if a lane loses a form `carried` admits, which would leave a call
-    /// the judge passed with no site.
+    /// the judge passed with no site, or if C++ claims a list of texts it has
+    /// no variable of.
     #[test]
     fn each_lane_holds_a_list_of_a_count_a_call_carries() {
         let seam = seam_importing(None, None, true);
@@ -3318,7 +3312,8 @@ mod tests {
         );
         assert_eq!(
             CppHeld::of("Shop", &seam, &names),
-            Some(CppHeld::ListedTexts)
+            None,
+            "a C++ machine holds no list of texts to hand over"
         );
         let flags = list_of(ValueType::Scalar(SceType::Bool), 8);
         assert_eq!(RustList::of(&seam.seam, &flags), None);
@@ -3330,8 +3325,8 @@ mod tests {
     /// into the form the seam takes it in, and lent: a Rust machine widens it
     /// into the seam's type, a text through the seam's own type of one; a C11
     /// machine fills the seam's struct element by element and counts what it
-    /// copied; and a C++ machine hands an entry the elements and their count,
-    /// a text as its characters. Red if a site reads past the count the
+    /// copied; and a C++ machine hands an entry the elements of a list of
+    /// integers and their count. Red if a site reads past the count the
     /// variable holds, passes a list by value, or copies a text as the struct
     /// the machine holds it in.
     #[test]
@@ -3391,15 +3386,6 @@ mod tests {
                 "const std::vector<uint32_t> sce_arg_0(wanted_.begin(), wanted_.end());"
                     .to_string(),
                 ", sce_arg_0.data(), sce_arg_0.size()".to_string()
-            )
-        );
-        assert_eq!(
-            CppHeld::ListedTexts.hold(1, "known_"),
-            (
-                "std::vector<const char *> sce_arg_1; for (const auto &sce_item : known_) \
-                 { sce_arg_1.push_back(sce_item.inner().c_str()); }"
-                    .to_string(),
-                ", sce_arg_1.data(), sce_arg_1.size()".to_string()
             )
         );
     }
