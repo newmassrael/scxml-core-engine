@@ -771,21 +771,18 @@ install(DIRECTORY backends/cpp/forge-runtime/include/sce
 # headers include, sce_c_runtime; and the C seam runtime, sce_seam_runtime_c,
 # the headers of the standard seams, which links the forge runtime its byte
 # strings are held in. A C project's generated C11 includes them
-# (`sce/forge/bytes.h` for a seam of a byte string), and sce_add_forge links
+# (`sce/c/forge/bytes.h` for a seam of a byte string), and sce_add_forge links
 # them for LANGUAGE c11.
 #
-# The C forge runtime's headers have the names of the C++ runtime's
-# (`sce/forge/algorithm.h`, `codec.h`, `optional.h`, ...), so no C header is
-# installed under include/ itself: each runtime is installed under a root of its
-# own below ${SCE_C_INCLUDE_INSTALL_DIR} (include/sce-c), the one directory its
-# target puts on a consumer's include path. A C project links the target whose
-# headers it includes, a C++ project's <sce/forge/*.h> stays the C++ runtime's,
-# and which header a project reads never rests on the order of its include
-# paths; a target that links both forge runtimes is refused when the build is
-# generated (the compatible interface property SCE_FORGE_RUNTIME, which each
-# forge runtime sets). The roots mirror the source tree, one directory per
-# target, so a target given its headers in the build tree is given the same
-# ones from an install.
+# The C forge runtime's headers are `sce/c/forge/*.h` and the C++ runtime's
+# `sce/forge/*.h`, so a C++ unit that includes generated C11 headers links both
+# and reads each header by its own name (docs/adr/0111, order step 4). No C
+# header is installed under include/ itself: each runtime is installed under a
+# root of its own below ${SCE_C_INCLUDE_INSTALL_DIR} (include/sce-c), the one
+# directory its target puts on a consumer's include path, and a C project links
+# the target whose headers it includes. The roots mirror the source tree, one
+# directory per target, so a target given its headers in the build tree is
+# given the same ones from an install.
 install(TARGETS sce_c_runtime sce_forge_runtime_c
     EXPORT SCE_ForgeRuntimeCTargets
 )

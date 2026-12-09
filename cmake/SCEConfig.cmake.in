@@ -23,17 +23,16 @@
 # What the C11 the generator writes includes of SCE's, each an exported target
 # of its own under an include root of its own below include/sce-c:
 #
-#   SCE::forge_runtime_c  The C forge runtime (<sce/forge/*.h>, include/sce-c/
+#   SCE::forge_runtime_c  The C forge runtime (<sce/c/forge/*.h>, include/sce-c/
 #                         forge-runtime), with SCE::sce_c_runtime, the C11
 #                         runtime's header tier (<sce/*.h>, include/sce-c/runtime).
 #   SCE::seam_runtime_c   The C seam runtime: the standard seams' headers
 #                         (<seams/generated/*.h>, include/sce-c/seam-runtime);
 #                         links SCE::forge_runtime_c.
 #
-# The C forge runtime's headers have the names of the C++ runtime's, so the two
-# are never on one include path: a target links one forge runtime, and CMake
-# refuses one that links both (the compatible interface SCE_FORGE_RUNTIME).
-# sce_add_forge(... LANGUAGE c11) links both C targets.
+# The C forge runtime's headers are <sce/c/forge/*.h> and the C++ runtime's
+# <sce/forge/*.h>, so a C++ target that includes generated C11 headers links
+# both forge runtimes. sce_add_forge(... LANGUAGE c11) links both C targets.
 #
 # Typical mappings:
 #   - Generated `sce_add_state_machine()` with needs_script_engine=false → sce_base

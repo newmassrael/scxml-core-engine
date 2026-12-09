@@ -17,9 +17,9 @@
 # and exports the target in SCE_ForgeRuntimeCTargets as SCE::forge_runtime_c,
 # the name of the alias below, so a project that adds SCE as a subdirectory and
 # one that finds an installed SCE (`find_package(SCE COMPONENTS
-# forge_runtime_c)`) spell the target alike. Its headers have the names of the
-# C++ runtime's, which is why they are installed apart from include/sce/forge
-# (docs/adr/0111, the amendments of 2026-12-07).
+# forge_runtime_c)`) spell the target alike. Its headers are `sce/c/forge/*.h`,
+# a prefix of their own beside the C++ runtime's `sce/forge/*.h`, so one target
+# links both and includes each by its own name (docs/adr/0111, order step 4).
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -64,17 +64,7 @@ target_link_libraries(sce_forge_runtime_c INTERFACE sce_c_runtime)
 
 target_compile_features(sce_forge_runtime_c INTERFACE c_std_11)
 
-# Which forge runtime a target's `sce/forge/*.h` is: this one or the C++ one
-# (backends/cpp/forge-runtime), whose headers have the same names. Each sets
-# the property and declares it a compatible interface string, so CMake refuses
-# a target that links both when the build is generated, instead of letting the
-# order of its include paths choose a header.
-set_target_properties(sce_forge_runtime_c PROPERTIES
-    INTERFACE_SCE_FORGE_RUNTIME c11
-    COMPATIBLE_INTERFACE_STRING SCE_FORGE_RUNTIME
-)
-
-# A pump of a batching link (`sce/forge/link_batch.h`) reaches the generated
+# A pump of a batching link (`sce/c/forge/link_batch.h`) reaches the generated
 # seam `seams/generated/link_lend.h`: the operations of the lending body it
 # runs (docs/adr/0170, the amendment in order step 5). That header is the C seam
 # runtime's (`sce_seam_runtime_c`, backends/c/runtime/CMakeLists.txt), which
