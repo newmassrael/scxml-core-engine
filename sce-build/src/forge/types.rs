@@ -1971,6 +1971,14 @@ pub struct TypeCtx<'a> {
     /// the local; empty on every other backend and everywhere but an
     /// algorithm's body.
     pub lent_lists: HashMap<String, String>,
+    /// Each list of records an algorithm's body reads an element of at an
+    /// index (SCE_FORGE.md §4.12): a list parameter and a list local of records,
+    /// whose element's fields of a number or a `bool` are typed under
+    /// `<list>[].<field>`, as a static statechart's are
+    /// ([`TypeCtx::reads_elements_of`]).
+    ///
+    /// Empty everywhere but an algorithm's body.
+    pub indexed_records: std::collections::HashSet<&'a str>,
     /// Each name of [`TypeCtx::values`] that is the item of a `<foreach>` over a
     /// list a place holds, the payload or an enclosing loop's item, rather than
     /// a list variable (docs/adr/0086, section 6.1): a part of a composed value,
@@ -2267,6 +2275,7 @@ impl<'a> TypeCtx<'a> {
             held_lists: HashMap::new(),
             list_scope: None,
             lent_lists: HashMap::new(),
+            indexed_records: std::collections::HashSet::new(),
             place_items: std::collections::HashSet::new(),
             unit_unions: HashMap::new(),
             c11_lent: std::collections::BTreeSet::new(),
@@ -2499,12 +2508,15 @@ impl<'a> TypeCtx<'a> {
 
     /// Whether this scope types the fields of the element the list at the path
     /// `list` is indexed at, `<list>[].<field>` — a static statechart does, by
-    /// walking the list's type ([`TypeCtx::values`]); an algorithm does not.
+    /// walking the list's type ([`TypeCtx::values`]), and an algorithm does for
+    /// each list of records its body holds ([`TypeCtx::indexed_records`]).
     /// Where it does not, `xs[i].f` is no way to read a record and is refused
     /// at `xs[i]`, the element that has no name.
     pub fn reads_elements_of(&self, list: &str) -> bool {
-        self.value_of(&format!("{list}{}", crate::forge::value_path::ELEMENT))
-            .is_some()
+        self.indexed_records.contains(list)
+            || self
+                .value_of(&format!("{list}{}", crate::forge::value_path::ELEMENT))
+                .is_some()
     }
 
     /// Look up a function signature. Returns `None` if absent.

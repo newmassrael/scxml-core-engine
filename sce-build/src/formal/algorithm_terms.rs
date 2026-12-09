@@ -1537,13 +1537,20 @@ mod tests {
     /// imports and calls, written as `sce-codegen model` writes them.
     fn translated_in(set: &str, name: &str) -> Translated {
         let dir = format!("{}/tests/fixtures/{set}", env!("CARGO_MANIFEST_DIR"));
-        let path = format!("{dir}/{name}");
+        translated_at(Path::new(&dir), name)
+    }
+
+    /// The algorithms the document `name` of `dir` imports and calls, written
+    /// as [`translated`] writes a fixture's.
+    fn translated_at(dir: &Path, name: &str) -> Translated {
+        let path = dir.join(name);
+        let path = path.to_string_lossy().into_owned();
         let mut model = SCXMLParser::new()
             .parse_file(&path)
-            .expect("the fixture is valid as a file is");
+            .expect("the document is valid as a file is");
         crate::analyzer::analyze(&mut model, &path);
         let mut fresh = 0;
-        translate(&model, Path::new(&dir), "Doc", &mut fresh)
+        translate(&model, dir, "Doc", &mut fresh)
     }
 
     /// The operator the callee `alias` of `written` is written as.
@@ -1746,6 +1753,71 @@ mod tests {
             );
         }
         assert!(!written.text.contains("Repeat("), "{}", written.text);
+    }
+
+    /// docs/adr/0156, D17, SCE_FORGE.md §4.12: a field of the element of a list
+    /// of records a parameter takes, read at an index, is the field of the
+    /// element of the sequence at that index, which fails `out-of-range` outside
+    /// it as every lane's checked read does. Turns red if the read is refused
+    /// (the algorithm then has no operator), or written as anything but the
+    /// element's field.
+    #[test]
+    fn a_field_of_an_element_read_at_an_index_is_the_field_of_the_element() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fixtures = format!(
+            "{}/tests/fixtures/static_datamodel",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let schema = std::fs::read_to_string(format!("{fixtures}/schema_entry.scxml"))
+            .expect("the schema fixture is read");
+        std::fs::write(dir.path().join("schema_entry.scxml"), schema).expect("write the schema");
+        std::fs::write(
+            dir.path().join("algorithm_amount_at.scxml"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="amount_at" version="1.0">
+  <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
+  <sce:signature>
+    <sce:param name="entries" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="pos" type="uint32"/>
+    <sce:return type="int32" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="entries[pos].amount"/>
+  </sce:body>
+</scxml>
+"#,
+        )
+        .expect("write the algorithm");
+        std::fs::write(
+            dir.path().join("probe_amount_at.scxml"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="probe_amount_at">
+  <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
+  <sce:import kind="algorithm" src="algorithm_amount_at.scxml" as="AmountAt"/>
+  <datamodel>
+    <data id="entries" sce:type="list&lt;record:Entry&gt;[8]" sce:direction="out"/>
+    <data id="first" sce:type="int32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="ledger.entry" type="internal">
+      <assign location="first" expr="AmountAt(entries, 0)"/>
+    </transition>
+  </state>
+</scxml>
+"#,
+        )
+        .expect("write the statechart");
+        let written = translated_at(dir.path(), "probe_amount_at.scxml");
+        assert_eq!(operator(&written, "AmountAt"), "DocAlgorithm_amount_at");
+        for expected in ["ElementAt(", ".amount", ".vars.entries", ".vars.pos"] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
     }
 
     /// docs/adr/0156, D17: a list an algorithm builds in a local and returns is

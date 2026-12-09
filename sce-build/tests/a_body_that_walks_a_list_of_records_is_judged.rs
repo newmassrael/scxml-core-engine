@@ -4,7 +4,7 @@
 //! The integer arithmetic contract (SCE_FORGE.md §3.4.1) judges the body of an
 //! algorithm that walks a list of records, as it judges any other. The range
 //! analysis reads the element of the list a `<sce:foreach>` walks to learn the
-//! item's range, and an element of a list of records is never read by index:
+//! item's range, and an element of a list of records is never read whole by index:
 //! that read of its own is no refusal of the body, which is judged all the
 //! same, a list parameter's walk and a list buffer's alike, on every backend.
 //! A record is appended and returned by the name that holds it, which is no

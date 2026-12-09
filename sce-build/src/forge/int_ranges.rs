@@ -1363,7 +1363,7 @@ impl Analysis<'_, '_> {
     /// analysis writes itself to learn a range, which no author wrote and whose
     /// refusal is no refusal of the body. The element `xs[0]` of a list of
     /// records a `<sce:foreach>` walks is one: a record element is never read
-    /// by index, and its item holds no integer range.
+    /// whole by index, and its item holds no integer range.
     fn typed_aside(&self, expr: &str, place: Option<InferredType>) -> Option<TypedExpr> {
         // Where the body has proven a value present, the expression is typed
         // with that fact ([`Self::proven`]); a scope that proves nothing is the
@@ -1490,6 +1490,13 @@ impl Analysis<'_, '_> {
                     .or(own)
             }
             ExprKind::Ident(name) | ExprKind::Raw(name) => env.vars.get(name).copied().or(own),
+            // A field of an element read at an index, `xs[i].f` (SCE_FORGE.md
+            // §4.12), is no name the analysis tracks: its value is its type's,
+            // and the index it is read at is judged as any index is.
+            ExprKind::Member { object, .. } if member_key(node).is_none() => {
+                self.eval(object, expr, spelling, env);
+                own
+            }
             ExprKind::Member { .. } => member_key(node)
                 .and_then(|k| env.vars.get(&k).copied())
                 .or(own),

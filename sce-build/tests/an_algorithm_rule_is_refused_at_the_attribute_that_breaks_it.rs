@@ -267,22 +267,24 @@ const BUFFER_NOT_RETURNED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-/// An element of a list of records read by index: a record is read through
-/// a name — a foreach item — never as `xs[i]` (SCE_FORGE.md §4.12).
+/// An element of a list of records read whole by index: a record is read
+/// through a name — a foreach item — or by a field at an index, `xs[i].f`,
+/// never as `xs[i]` (SCE_FORGE.md §4.12).
 ///
 /// ⚠ This slot held a `list<T>` PARAMETER, refused in v1 until
 /// `f5868fe0a5` admitted one as a read-only view; the case kept expecting a
-/// refusal of a document that had become legal.
+/// refusal of a document that had become legal. It then read `xs[0].wallTime`,
+/// which became legal when a field of an element was admitted at an index.
 const RECORD_LIST_INDEX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_record_list_index" version="1.0">
   <sce:import kind="event-schema" src="probe_schema_hlc.scxml" as="Hlc"/>
   <sce:signature>
     <sce:param name="xs" type="list&lt;record:Hlc&gt;[64]"/>
-    <sce:return type="int64"/>
+    <sce:return type="bool"/>
   </sce:signature>
   <sce:body>
     <sce:return
-        expr="xs[0].wallTime"/>
+        expr="xs[0] === xs[1]"/>
   </sce:body>
 </scxml>
 "#;
