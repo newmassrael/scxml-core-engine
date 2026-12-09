@@ -345,6 +345,64 @@ impl InternalQueueBound {
     }
 }
 
+/// How many microsteps one macrostep of a document takes at most, read from the
+/// bound of its internal queue (docs/adr/0169, D2 item 5): the microstep of the
+/// event the macrostep takes and the eventless ones after it, `1 + D`, and as
+/// many for each internal event it takes, of which there are at most `E`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MacrostepLength {
+    /// `D`, the most eventless transitions one chain of microsteps takes.
+    pub eventless_depth: usize,
+    /// `E`, the most internal events one macrostep takes: none where nothing
+    /// is raised; every one enqueued before the first is taken, `R x (1 + D)`,
+    /// where a taken event raises nothing more; and every generation up to the
+    /// longest chain, `R x (1 + D) x (1 + r + ... + r^L)`, where it does.
+    pub internal_events: u128,
+}
+
+impl MacrostepLength {
+    /// The length of a macrostep of `model`, a model the static lowering has
+    /// lowered, as the queue's bound is read; or why it has none: the queue's
+    /// bound is not proven, or a chain of eventless transitions has no end.
+    pub fn of(model: &SCXMLModel) -> Result<Self, String> {
+        let case = match InternalQueueBound::of(model) {
+            InternalQueueBound::Proven { case, .. } => case,
+            InternalQueueBound::NotProven { reason } => return Err(reason),
+        };
+        // Asked again where nothing is raised, which the queue's bound does
+        // not need and the length does.
+        let eventless_depth = Analysis::new(model).eventless_depth()?;
+        let first = |per_microstep: usize| (per_microstep as u128) * (1 + eventless_depth as u128);
+        let internal_events = match case {
+            ProvenCase::NothingRaises => 0,
+            ProvenCase::Chain { per_microstep, .. } => first(per_microstep),
+            ProvenCase::Cascade {
+                per_microstep,
+                per_internal_event,
+                cascade_depth,
+                ..
+            } => {
+                let mut generation = first(per_microstep);
+                let mut taken = generation;
+                for _ in 0..cascade_depth {
+                    generation = generation.saturating_mul(per_internal_event as u128);
+                    taken = taken.saturating_add(generation);
+                }
+                taken
+            }
+        };
+        Ok(Self {
+            eventless_depth,
+            internal_events,
+        })
+    }
+
+    /// `(1 + D) x (1 + E)`.
+    pub fn microsteps(self) -> u128 {
+        (1 + self.eventless_depth as u128).saturating_mul(self.internal_events.saturating_add(1))
+    }
+}
+
 /// What one statement, or one list of them, can put on the internal queue in
 /// one run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -3031,5 +3089,81 @@ mod tests {
             info.remote_mesh_target = Some("peer".to_string());
         }
         not_proven_because(&peer.bound(), "Mesh peer");
+    }
+
+    /// Nothing raised: a macrostep is the event's microstep and the eventless
+    /// chain after it, two long here.
+    #[test]
+    fn a_macrostep_that_raises_nothing_is_its_eventless_chain() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .state("d", None)
+            .transition("a", on("go", "b", Vec::new()))
+            .transition("b", eventless("c"))
+            .transition("c", eventless("d"));
+        let length = MacrostepLength::of(&doc.model).expect("a macrostep has a length");
+        assert_eq!(
+            length,
+            MacrostepLength {
+                eventless_depth: 2,
+                internal_events: 0,
+            }
+        );
+        assert_eq!(length.microsteps(), 3);
+    }
+
+    /// One event raised a microstep, three microsteps before the first is
+    /// taken: three internal events, each with its own chain of three.
+    #[test]
+    fn a_macrostep_takes_each_event_its_chain_enqueued() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .state("d", None)
+            .entry("b", vec![raise("note")])
+            .transition("a", on("go", "b", Vec::new()))
+            .transition("b", eventless("c"))
+            .transition("c", eventless("d"));
+        let length = MacrostepLength::of(&doc.model).expect("a macrostep has a length");
+        assert_eq!(length.internal_events, 3);
+        assert_eq!(length.microsteps(), 3 * 4);
+    }
+
+    /// Four events of the first generation, each of which raises two more:
+    /// twelve internal events taken, each one microstep.
+    #[test]
+    fn a_macrostep_takes_every_generation_of_a_cascade() {
+        let doc = Doc::new()
+            .state("idle", None)
+            .parallel("p", None)
+            .state("ra", Some("p"))
+            .state("a1", Some("ra"))
+            .state("rb", Some("p"))
+            .state("b1", Some("rb"))
+            .transition("idle", on("go", "p", vec![raise("note")]))
+            .transition("a1", on("note", "", vec![raise("left")]))
+            .transition("b1", on("note", "", vec![raise("right")]));
+        let length = MacrostepLength::of(&doc.model).expect("a macrostep has a length");
+        assert_eq!(length.internal_events, 4 + 4 * 2);
+        assert_eq!(length.microsteps(), 13);
+    }
+
+    /// An eventless cycle in a document that raises nothing: its queue is
+    /// proven empty, and its macrostep has no end.
+    #[test]
+    fn a_macrostep_of_an_eventless_cycle_has_no_length() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .transition("a", on("go", "b", Vec::new()))
+            .transition("b", eventless("c"))
+            .transition("c", eventless("b"));
+        assert_eq!(doc.bound().depth(), Some(0));
+        let refused = MacrostepLength::of(&doc.model).expect_err("an eventless cycle has no end");
+        assert!(refused.contains("cycle"), "{refused}");
     }
 }

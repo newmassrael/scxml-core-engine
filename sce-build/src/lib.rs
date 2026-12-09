@@ -249,6 +249,9 @@ pub mod lift_validation;
 // build gives the name replaces the one the document wrote.
 pub mod limits;
 pub mod literal_text;
+// What a macrostep of a statechart costs, held to the budget its document
+// declares and to its deployment's budget of a reaction (docs/adr/0169, D2).
+pub mod macrostep_cost;
 // The stdout manifest wire surface — the single JSON line
 // `sce-codegen` writes on success. Shape, schema-file lockstep, and
 // instance validation live together here; `SCE_ERROR_CONTRACT.md` §10
@@ -2587,6 +2590,15 @@ pub fn emit_model_artifacts(
     // refusals above are.
     forge::seam_call::refuse_unserved(model, forge::standard_host::HostLane::Generated(language))
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
+    // docs/adr/0169, D2 item 5: what a macrostep of the machine costs, held to
+    // the budget its document declares, or the default of a macrostep, and to
+    // its deployment's budget of a reaction, here because every route that
+    // writes a backend's machine comes through here, and alike for every lane.
+    if let Some(refused) =
+        macrostep_cost::MacrostepCost::of(model, import_base_dir(model, source_name)).refusal(model)
+    {
+        return Err(locate_codegen_error(refused, source_name, model));
+    }
     // docs/SCE_TEST_PROFILE.md §11.9: a `test-component` is read and checked
     // on every backend, and a backend generates one only once the profile's
     // runtime lands there (`codegen_matrix::TEST_COMPONENT_BACKENDS`); every
@@ -3301,6 +3313,21 @@ fn emit_artifacts_within(
     Ok(output)
 }
 
+/// The directory what `model`'s author wrote it imports is resolved from,
+/// given the path `scxml_path` it was read under. A machine written in-line is
+/// named by the document that holds it and its invoke path, and its author
+/// wrote what it imports from that document.
+fn import_base_dir<'p>(model: &SCXMLModel, scxml_path: &'p str) -> &'p Path {
+    let document = model
+        .inline_invoke_path
+        .as_deref()
+        .and_then(|path| inline_child_document(scxml_path, path))
+        .unwrap_or(scxml_path);
+    Path::new(document)
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+}
+
 /// Emit one sibling artifact per kind the statechart declares in place.
 ///
 /// A kind declared inside a `<data>` element is a standalone kind, so it
@@ -3319,17 +3346,7 @@ fn emit_inline_kind_siblings(
     if model.inline_kinds.is_empty() {
         return Ok(());
     }
-    // A machine written in-line is named by the document that holds it and
-    // its invoke path, and its author wrote what its kinds import from that
-    // document.
-    let document = model
-        .inline_invoke_path
-        .as_deref()
-        .and_then(|path| inline_child_document(scxml_path, path))
-        .unwrap_or(scxml_path);
-    let base_dir = Path::new(document)
-        .parent()
-        .unwrap_or_else(|| Path::new("."));
+    let base_dir = import_base_dir(model, scxml_path);
     for inline in &model.inline_kinds {
         let sibling = compile_forge_from_parsed(
             &inline.forge,
@@ -13508,6 +13525,9 @@ pub fn apply_deploy_model_mutations(
         .and_then(|device| device.machines.get(&key))
         .and_then(|machine| machine.platform.as_ref())
         .map(|platform| platform.class);
+    // docs/adr/0169, D2 item 5: the deadline of a reaction the deployment
+    // declares, which the machine's macrostep is held to where it is written.
+    model.reaction_budget = cfg.reaction_budget_ticks.map(std::num::NonZeroU64::get);
     Ok(DeployFacts {
         static_analyzer: cfg.build.as_ref().and_then(|b| b.static_analyzer),
     })

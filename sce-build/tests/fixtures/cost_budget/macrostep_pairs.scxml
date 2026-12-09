@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine whose one transition calls pairs_budgeted over the 4096 bytes it
+  keeps. The call costs 7*|known|^2 + 3*|known| + 6 = 117452806 ticks, within
+  the 2^27 the algorithm declares, and a macrostep that takes the transition
+  costs more than the call, past the default budget of a macrostep, 2^26
+  (docs/adr/0169, D2 item 5): refused where the machine is generated.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="macrostep_pairs">
+  <sce:import kind="algorithm" src="pairs_budgeted.scxml" as="Pairs"/>
+  <datamodel>
+    <data id="frame" sce:type="bytes[4096]" expr="''"/>
+    <data id="repeated" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="check" type="internal">
+      <assign location="repeated" expr="Pairs(frame)"/>
+    </transition>
+  </state>
+</scxml>

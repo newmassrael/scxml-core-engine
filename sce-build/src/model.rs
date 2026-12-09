@@ -5686,6 +5686,23 @@ pub struct SCXMLModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduler_capacity: Option<u32>,
 
+    /// `<sce:budget ticks="N"/>`, a child of `<scxml>`: the most ticks one
+    /// macrostep of the machine may cost (docs/adr/0169, D2 item 5), in place
+    /// of the default of a macrostep, 2^26. `None` where the document
+    /// declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<u64>,
+
+    /// The budget of a reaction the deployment this model is generated for
+    /// declares (`reaction_budget_ticks`), which a macrostep of the machine
+    /// must hold beside its own (docs/adr/0169, D2 item 5). Set by
+    /// `crate::apply_deploy_model_mutations`, never by parsing, and `None`
+    /// with no deployment or none declared. Not serialized, as
+    /// [`Self::platform_class`] is not.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub reaction_budget: Option<u64>,
+
     /// `<scxml sce:interface="closed">`: every event this statechart takes
     /// from outside or sends outside is one an imported event-schema
     /// declares (SCE Accepted Subset §2.16, `crate::scxml_interface`).
