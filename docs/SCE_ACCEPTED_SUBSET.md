@@ -1863,7 +1863,10 @@ FireForget   Request   Reply   Notify   Subscribe   Publish   Field
 
 Per-transport capability tables constrain which patterns each
 transport (`local`, `shm`, `someip`, `zenoh_keyexpr`) can realise
-(`mesh/topology-pattern-capability-violation`). **Realization status:**
+(`mesh/topology-pattern-capability-violation`). Over `https`, which
+carries no PubSub, `event.subscribe.X` and `event.unsubscribe.X` are
+admitted where the target's `subscribable:` lists `X` and its audience
+holds the sender (docs/adr/0152, D6). **Realization status:**
 at HEAD only `FireForget` is fully realized end-to-end across all
 transports; the remaining six patterns have partial codegen and are
 tracked in `mesh_pattern_realization_gap.md`. Documents using
