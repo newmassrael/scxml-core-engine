@@ -1,25 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0115, D15; docs/adr/0156, D17: a locker that publishes the
-     name of whoever holds it and whether it is busy. `take` stores the
-     name and marks it busy, and `give` clears the name and marks it idle,
-     so the name is empty and the locker idle exactly where it is free. -->
+     name of whoever holds it, whether it is busy, and its slot: how many
+     times it was taken and whether it is open. `take` stores the name,
+     marks it busy, counts the take and opens the slot; `give` clears the
+     name, marks it idle and shuts the slot. So the name is empty, the
+     locker idle and the slot shut exactly where it is free. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static" name="published_values" initial="free">
   <sce:import kind="enum" src="published_values_mode.scxml" as="Mode"/>
+  <sce:import kind="event-schema" src="published_values_slot.scxml" as="Slot"/>
   <datamodel>
     <data id="holder" sce:type="string[8]" expr="''" sce:direction="out"/>
     <data id="mode" sce:type="enum:Mode" expr="Mode.idle" sce:direction="out"/>
+    <data id="slot" sce:type="record:Slot" sce:direction="out">
+      <sce:set name="number" expr="0"/>
+      <sce:set name="open" expr="false"/>
+    </data>
   </datamodel>
   <state id="free">
     <transition event="take" target="held">
       <assign location="holder" expr="'ann'"/>
       <assign location="mode" expr="Mode.busy"/>
+      <assign location="slot.number" expr="slot.number + 1"/>
+      <assign location="slot.open" expr="true"/>
     </transition>
   </state>
   <state id="held">
     <transition event="give" target="free">
       <assign location="holder" expr="''"/>
       <assign location="mode" expr="Mode.idle"/>
+      <assign location="slot.open" expr="false"/>
     </transition>
   </state>
 </scxml>

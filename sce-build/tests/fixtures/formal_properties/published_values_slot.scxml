@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The record `published_values.scxml` publishes of its slot (docs/adr/0156,
+     D17): how many times it was taken, and whether it is open. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="published_values_slot"
+       sce:event-name="held.slot">
+  <datamodel>
+    <data id="number" sce:type="uint8" sce:direction="in"/>
+    <data id="open" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+</scxml>
