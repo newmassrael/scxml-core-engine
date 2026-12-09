@@ -18,8 +18,9 @@
 # field's own `SavedValue` holds it to its bound. What still fails at run time is each
 # refusal, and the mutants take one away each:
 #
-#   a text written past a record field's bound is taken as the empty text, and
-#     neither leaves the record as it was nor raises error.execution;
+#   a text written past a record field's bound is let through unrefused: the
+#     field, written where it stands, is left as it was, but no error.execution
+#     is raised;
 #   a saved string past the bound is read back as the empty text, not refused.
 #
 # Anchors are literal slices of the source; an edit that moves one is reported
@@ -30,10 +31,12 @@ mutation_targets sce-build/src/forge/static_lowering.rs
 mutation_targets backends/rust/runtime/src/saved_state.rs
 mutation_oracles backends/rust/tests/tests/static_scenarios.rs backends/rust/tests/tests/static_datamodel.rs sce-build/tests/fixtures/static_datamodel/scenarios/static_record_string.json
 
+# The field is written where it stands (docs/adr/0175, amendment of
+# 2026-12-09); the mutant swallows the refusal its write answers.
 mutation_case "a text past a record field's bound is not refused" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "            \"{}::SceString::<{capacity}, {}>::from_text(&{value})?\",",
-     "            \"{}::SceString::<{capacity}, {}>::from_text(&{value}).unwrap_or_default()\",")
+     "            HeldValue::Text { proven: None, .. } => format!(\"{place}.assign_str(&{value})?;\"),",
+     "            HeldValue::Text { proven: None, .. } => format!(\"let _ = {place}.assign_str(&{value});\"),")
 PY
 
 mutation_case "a saved string past the bound is read back" <<'PY'
