@@ -63,7 +63,7 @@ use sha2::{Digest, Sha256};
 
 use super::document_flat::NO_OVERFLOW;
 use super::document_model::{DocumentModel, ModelTables, SEMANTICS_MODULES};
-use super::models::{read_roots, semantics_extend_apalache, ParseRoot, Parsed, Report};
+use super::models::{read_roots, semantics_extend_apalache, Over, ParseRoot, Parsed, Report};
 use super::properties::{
     Check, Documents, Guarantee, Judged, PropertiesModule, Spec, Strengthened, COPIES_NO_OVERFLOW,
     HAND_OFF_BOUND, INTEGER_RANGE, MACROSTEPS_END, SENT_COUNTS_UNHELD, SETTLES_AGAIN,
@@ -71,10 +71,12 @@ use super::properties::{
 };
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
+use states::{Found, StateCheck};
 use together::{Checked, Outcome, Planned};
 
 pub mod composition;
 pub mod deployment;
+pub(crate) mod states;
 pub(crate) mod together;
 
 /// The surface's stability (`SCE_WIRE_CONTRACTS.md`), which the header of
@@ -625,13 +627,18 @@ pub fn judge(
 /// [`judge`] over the module `written` of `documents`' properties, which a
 /// judgement that read the module first gives.
 ///
-/// Every check of the state graph is made by as few runs as TLC's answers
-/// allow (docs/adr/0115, D15, "One search for many checks"): `AG EF` of every
-/// `<sce:possible>` and of each of its parts made stronger over the one graph
-/// of a run of its own, then every invariant and every temporal property
-/// together ([`together::settle`]). A part of a temporal guarantee made
-/// stronger, which a guarantee that holds is expected to break, is run alone
-/// once its guarantee holds: TLC names no temporal property it finds broken.
+/// The checks are made as docs/adr/0115, D15, "One search for many checks"
+/// says. Every check of the reachable states alone (each invariant
+/// guarantee and each part of one made stronger, each `<sce:possible>` and
+/// each part of one made stronger, each bound the search may reach) is
+/// decided over the one graph of one run ([`states::decide`]). Every
+/// temporal property is checked by as few runs as TLC's answers allow
+/// ([`together::settle`]). What a verdict shows the run of is then run alone
+/// for the behaviour TLC gives: a guarantee the graph found broken, a
+/// capacity passed, and the witness of each `<sce:possible>` that holds. A
+/// part of a temporal guarantee made stronger, which a guarantee that holds
+/// is expected to break, is run alone once its guarantee holds: TLC names no
+/// temporal property it finds broken.
 fn judge_written(
     documents: &Documents,
     written: &PropertiesModule,
@@ -652,25 +659,10 @@ fn judge_written(
         resources,
     };
 
-    // docs/adr/0115, D16: the invariants of the machine's own state are
-    // judged as guarantees are, after them.
-    let properties: Vec<&Guarantee> = written
-        .guarantees
-        .iter()
-        .chain(&written.invariants)
-        .collect();
-    let decided = runner.possibles(&properties, true)?;
-    let witnessed: Vec<bool> = decided
-        .iter()
-        .map(|decided| {
-            decided
-                .as_ref()
-                .is_some_and(|decided| matches!(decided.possible, Ok(true)))
-        })
-        .collect();
-    let questions = questions(written, &witnessed);
-    let found = runner.settle(&questions.plan)?;
-    let bounds = runner.bounds_of(&questions.bounds, &found);
+    let questions = questions(written);
+    let states = runner.states(&questions.states)?;
+    let found = runner.settle(Spec::Live, &questions.properties)?;
+    let bounds = runner.bounds_of(&questions.bounds, &states);
     let holding = &bounds.holding;
 
     let macrosteps = runner.said(
@@ -685,10 +677,7 @@ fn judge_written(
         let verdict = runner.said(&found[at], Checked::Property(SETTLES_AGAIN), holding);
         (verdict, broken_head(&found[at], SETTLES_AGAIN))
     });
-    let capacities = bounds
-        .kept
-        .clone()
-        .map(|verdict| (verdict, bounds.kept_head.clone()));
+    let capacities = runner.capacities(&bounds)?;
     for (line, verdict) in [(SETTLES_LINE, &settles), (CAPACITIES_LINE, &capacities)] {
         if let Some((verdict, head)) = verdict {
             (report_to.out)(&format!("{line}: {verdict}"));
@@ -704,35 +693,36 @@ fn judge_written(
 
     // docs/adr/0115, D16: each invariant of the machine's own state is judged
     // as a guarantee in the same form is, after the guarantees, and recorded
-    // apart; its checks follow theirs in the plan.
-    let mut judge_one = |at: usize, property: &Guarantee| -> Result<PropertyVerdict, FormalError> {
+    // apart; its checks follow theirs among the questions.
+    let properties: Vec<&Guarantee> = written
+        .guarantees
+        .iter()
+        .chain(&written.invariants)
+        .collect();
+    let mut said = Vec::with_capacity(properties.len());
+    for (at, property) in properties.iter().enumerate() {
+        let _step = super::progress::step(match at.checked_sub(written.guarantees.len()) {
+            None => format!(
+                "guarantee {} of {}, {}",
+                at + 1,
+                written.guarantees.len(),
+                property.req
+            ),
+            Some(at) => format!(
+                "invariant {} of {}, {}",
+                at + 1,
+                written.invariants.len(),
+                property.req
+            ),
+        });
         let checks = &questions.guarantees[at];
-        let what = format!("{} ({})", property.operator, property.req);
-        let (verdict, head) = if let Some(own) = checks.own {
-            let checked = questions.plan[own].checked;
-            (
-                runner.said(&found[own], checked, holding),
-                broken_head(&found[own], &what),
-            )
-        } else if let Some(decided) = &decided[at] {
-            (possible_verdict(decided.possible.clone(), holding), None)
-        } else {
-            let (verdict, run) =
-                runner.alone(property.judged, &property.operator, holding, true)?;
-            (
-                verdict,
-                run.map(|run| super::progress::violation_head(run, &what)),
-            )
-        };
-        let mut verdict = vacuous_by(
+        let (verdict, head) = runner.guarantee(property, checks, &states, &found, holding)?;
+        let verdict = vacuous_by(
             verdict,
             &property.strengthened,
             |part, stronger| -> Result<bool, FormalError> {
                 Ok(match property.judged {
-                    Judged::Invariant => found[checks.stronger[part]].holds(),
-                    Judged::Possible => decided[at]
-                        .as_ref()
-                        .is_some_and(|decided| matches!(decided.stronger[part], Ok(true))),
+                    Judged::Invariant | Judged::Possible => states[checks.stronger[part]].holds(),
                     Judged::Temporal | Judged::Refinement => runner
                         .alone(property.judged, &stronger.operator, holding, false)?
                         .0
@@ -740,13 +730,20 @@ fn judge_written(
                 })
             },
         )?;
-        let mut witness = None;
-        if let (true, Some(place)) = (verdict.holds(), checks.witness) {
-            match runner.witness_of(&found[place]) {
-                Ok(run) => witness = Some(Box::new(run)),
-                Err(why) => verdict = Verdict::NotJudged { why },
-            }
-        }
+        said.push((verdict, head));
+    }
+    let witnesses = runner.witnesses(&properties, &said)?;
+
+    let mut verdicts = Vec::with_capacity(written.guarantees.len());
+    let mut invariants = Vec::with_capacity(written.invariants.len());
+    for (at, ((property, (verdict, head)), witnessed)) in
+        properties.iter().zip(said).zip(witnesses).enumerate()
+    {
+        let (verdict, witness) = match witnessed {
+            None => (verdict, None),
+            Some(Ok(run)) => (verdict, Some(Box::new(run))),
+            Some(Err(why)) => (Verdict::NotJudged { why }, None),
+        };
         let judged = PropertyVerdict {
             req: property.req.clone(),
             form: property.form.to_string(),
@@ -755,27 +752,11 @@ fn judge_written(
         };
         (report_to.out)(&judged.to_string());
         show_violation(report_to, &judged.verdict, head.as_deref());
-        Ok(judged)
-    };
-    let mut verdicts = Vec::with_capacity(written.guarantees.len());
-    for (at, guarantee) in written.guarantees.iter().enumerate() {
-        let _step = super::progress::step(format!(
-            "guarantee {} of {}, {}",
-            at + 1,
-            written.guarantees.len(),
-            guarantee.req
-        ));
-        verdicts.push(judge_one(at, guarantee)?);
-    }
-    let mut invariants = Vec::with_capacity(written.invariants.len());
-    for (at, invariant) in written.invariants.iter().enumerate() {
-        let _step = super::progress::step(format!(
-            "invariant {} of {}, {}",
-            at + 1,
-            written.invariants.len(),
-            invariant.req
-        ));
-        invariants.push(judge_one(written.guarantees.len() + at, invariant)?);
+        if at < written.guarantees.len() {
+            verdicts.push(judged);
+        } else {
+            invariants.push(judged);
+        }
     }
 
     let coverage = if asked.coverage {
@@ -794,7 +775,7 @@ fn judge_written(
         digests: Digests::of(documents),
         macrosteps,
         settles: settles.map(|(verdict, _)| verdict),
-        capacities: bounds.kept,
+        capacities: capacities.map(|(verdict, _)| verdict),
         not_discharged: written.assumptions.clone(),
         verdicts,
         invariants,
@@ -842,40 +823,36 @@ pub fn parse_written(
 
 /// The root each run of a judgement of `written` names, among the modules
 /// staged in `sources` ([`stage_modules`]): the properties module, and the
-/// module that carries the condition of every `<sce:possible>` and of each
-/// of its parts made stronger ([`PropertiesModule::possibles_module`]),
-/// staged for its run alone. `of` begins each one's line.
+/// module that carries every check of its states the one graph decides
+/// ([`PropertiesModule::carrying_module`]), staged for its run alone. `of`
+/// begins each one's line.
 pub(super) fn roots<'a>(
     sources: &'a Path,
     written: &PropertiesModule,
     of: &str,
 ) -> Vec<ParseRoot<'a>> {
-    let properties: Vec<&Guarantee> = written
-        .guarantees
-        .iter()
-        .chain(&written.invariants)
-        .collect();
+    let questions = questions(written);
+    let carried: Vec<&str> = questions.states.iter().map(|check| check.name).collect();
     roots_over(
         sources,
         &written.module,
-        &properties,
-        |predicates| written.possibles_module(predicates),
+        &carried,
+        |carried| written.carrying_module(carried),
         of,
     )
 }
 
-/// The root of each run over `module`, staged in `sources`, that judges
-/// `guarantees`: `module` itself, and, where any is a `<sce:possible>`, the
-/// module `possibles` writes of every predicate the one graph of them all
-/// decides, each one's own and each of its parts made stronger
-/// ([`possible_predicates`]), staged for its run alone, as
-/// [`super::models::possible_over_each`] stages it. `of` begins each one's
+/// The root of each run over `module`, staged in `sources`: `module`
+/// itself, and, where it asks any check of its states, the module
+/// `carrying` writes of `carried`, the predicates the one graph of its
+/// states decides, staged for its run alone, as
+/// [`super::models::decided_over_graph`] stages it. `of` begins each one's
 /// line.
 pub(super) fn roots_over<'a>(
     sources: &'a Path,
     module: &str,
-    guarantees: &[&Guarantee],
-    possibles: impl FnOnce(&[&str]) -> (String, String),
+    carried: &[&str],
+    carrying: impl FnOnce(&[&str]) -> (String, String),
     of: &str,
 ) -> Vec<ParseRoot<'a>> {
     let mut roots = vec![ParseRoot {
@@ -884,13 +861,12 @@ pub(super) fn roots_over<'a>(
         beside: Vec::new(),
         shown: format!("{of}{module}.tla"),
     }];
-    let predicates = possible_predicates(guarantees, true);
-    if !predicates.is_empty() {
-        let (name, text) = possibles(&predicates);
+    if !carried.is_empty() {
+        let (name, text) = carrying(carried);
         roots.push(ParseRoot {
             sources,
             beside: vec![(format!("{name}.tla"), text)],
-            shown: format!("{of}{name}.tla over {}", predicates.join(", ")),
+            shown: format!("{of}{name}.tla over {}", carried.join(", ")),
             module: name,
         });
     }
@@ -934,67 +910,67 @@ fn vacuous_by<'s, E>(
     Ok(verdict)
 }
 
-/// Where each check a judgement of one machine asks of its state graph is in
-/// the plan it is made by ([`together::settle`]).
+/// Where each check a judgement of one machine asks is in the checks it is
+/// made by: of the states its search reaches ([`states::decide`]), or of its
+/// behaviours ([`together::settle`]).
 #[derive(Debug)]
 struct Questions<'a> {
-    plan: Vec<Planned<'a>>,
+    /// The checks of the states.
+    states: Vec<StateCheck<'a>>,
+    /// The temporal properties.
+    properties: Vec<Planned<'a>>,
     bounds: BoundChecks,
-    /// That every macrostep ends.
+    /// That every macrostep ends, among the properties.
     macrosteps: usize,
-    /// Under `<sce:arrival when="settled"/>`, that the machine settles again.
+    /// Under `<sce:arrival when="settled"/>`, that the machine settles again,
+    /// among the properties.
     settles: Option<usize>,
     /// Each guarantee's checks, in document order, then each invariant's of
     /// the machine's own state (docs/adr/0115, D16).
     guarantees: Vec<GuaranteeChecks>,
 }
 
-/// Where one guarantee's checks are in a plan.
+/// Where one guarantee's checks are.
 #[derive(Debug, Default)]
 struct GuaranteeChecks {
-    /// Its own check: an invariant's or a temporal property's. None for a
-    /// `<sce:possible>`, decided over the graph of every possibility, and for
-    /// a refinement, judged under a specification of its own.
-    own: Option<usize>,
-    /// Each of its parts made stronger, in order, asked only while it holds:
-    /// an invariant's. A temporal guarantee's are run alone, once it holds.
+    /// Its own check of the states: an invariant's, or a `<sce:possible>`'s.
+    state: Option<usize>,
+    /// Its own temporal property, among the properties. A refinement, judged
+    /// under a specification of its own, has neither.
+    property: Option<usize>,
+    /// Each of its parts made stronger, in order, among the checks of the
+    /// states: an invariant's or a `<sce:possible>`'s. A temporal
+    /// guarantee's are run alone, once it holds.
     stronger: Vec<usize>,
-    /// For a `<sce:possible>` that holds, the invariant that its condition
-    /// never holds, which a run to its witness breaks.
-    witness: Option<usize>,
 }
 
-/// The place of `planned` once it is added to `plan`.
-fn push<'a>(plan: &mut Vec<Planned<'a>>, planned: Planned<'a>) -> usize {
-    plan.push(planned);
-    plan.len() - 1
+/// The place of `item` once it is added to `list`.
+fn push<T>(list: &mut Vec<T>, item: T) -> usize {
+    list.push(item);
+    list.len() - 1
 }
 
-/// Every check a judgement of `written` asks of its state graph, the witness
-/// of each `<sce:possible>` among them where `witnessed` says its possibility
-/// held: the bounds the search may reach, every macrostep ending, the machine
-/// settling again where the environment waits, and each invariant and
-/// temporal guarantee with each part of an invariant made stronger, the
-/// guarantees and then the invariants of the machine's own state
-/// (docs/adr/0115, D16), `witnessed` in that order.
-fn questions<'a>(written: &'a PropertiesModule, witnessed: &[bool]) -> Questions<'a> {
-    let mut plan = Vec::new();
-    let bounds = BoundChecks::planned(written, &mut plan);
-    let macrosteps = push(&mut plan, Planned::property(MACROSTEPS_END));
+/// Every check a judgement of `written` asks: the bounds the search may
+/// reach, every macrostep ending, the machine settling again where the
+/// environment waits, and each guarantee with each part of it made stronger,
+/// then each invariant of the machine's own state (docs/adr/0115, D16).
+fn questions(written: &PropertiesModule) -> Questions<'_> {
+    let mut states = Vec::new();
+    let bounds = BoundChecks::planned(written, &mut states);
+    let mut properties = Vec::new();
+    let macrosteps = push(&mut properties, Planned::property(MACROSTEPS_END));
     let settles = written
         .arrives_settled
-        .then(|| push(&mut plan, Planned::property(SETTLES_AGAIN)));
+        .then(|| push(&mut properties, Planned::property(SETTLES_AGAIN)));
     let guarantees = written
         .guarantees
         .iter()
         .chain(&written.invariants)
-        .enumerate()
-        .map(|(at, guarantee)| {
-            guarantee_checks(&mut plan, guarantee, witnessed.get(at) == Some(&true))
-        })
+        .map(|guarantee| guarantee_checks(&mut states, &mut properties, guarantee))
         .collect();
     Questions {
-        plan,
+        states,
+        properties,
         bounds,
         macrosteps,
         settles,
@@ -1002,42 +978,61 @@ fn questions<'a>(written: &'a PropertiesModule, witnessed: &[bool]) -> Questions
     }
 }
 
-/// The checks of `guarantee` added to `plan`: an invariant's own and each of
-/// its parts made stronger, asked only while it holds; a temporal property's
-/// own; and, where `witnessed` says a `<sce:possible>`'s possibility held,
-/// the invariant its witness breaks. A `<sce:possible>`'s own and its parts'
-/// are decided over the graph of every possibility, a refinement's under a
+/// The checks of `guarantee` added to `states` and `properties`: an
+/// invariant's own and a `<sce:possible>`'s, each with its parts made
+/// stronger, asked only while it holds, of the states; a temporal
+/// property's own of the behaviours. A refinement is judged under a
 /// specification of its own, and a temporal guarantee's parts alone.
 fn guarantee_checks<'a>(
-    plan: &mut Vec<Planned<'a>>,
+    states: &mut Vec<StateCheck<'a>>,
+    properties: &mut Vec<Planned<'a>>,
     guarantee: &'a Guarantee,
-    witnessed: bool,
 ) -> GuaranteeChecks {
     let mut checks = GuaranteeChecks::default();
-    match guarantee.judged {
-        Judged::Invariant => {
-            let own = push(plan, Planned::invariant(&guarantee.operator));
-            checks.own = Some(own);
-            for stronger in &guarantee.strengthened {
-                let planned = Planned {
-                    checked: Checked::Invariant(&stronger.operator),
-                    while_held: Some(own),
-                };
-                checks.stronger.push(push(plan, planned));
-            }
-        }
+    let own = match guarantee.judged {
+        Judged::Invariant => StateCheck::every(&guarantee.operator),
+        Judged::Possible => StateCheck::possible(&guarantee.operator),
         Judged::Temporal => {
-            checks.own = Some(push(plan, Planned::property(&guarantee.operator)));
+            checks.property = Some(push(properties, Planned::property(&guarantee.operator)));
+            return checks;
         }
-        Judged::Possible | Judged::Refinement => {}
-    }
-    if let (Some(unseen), true) = (&guarantee.witness, witnessed) {
-        checks.witness = Some(push(plan, Planned::invariant(unseen)));
+        Judged::Refinement => return checks,
+    };
+    let at = push(states, own);
+    checks.state = Some(at);
+    for stronger in &guarantee.strengthened {
+        let part = StateCheck {
+            name: &stronger.operator,
+            while_held: Some(at),
+            ..own
+        };
+        checks.stronger.push(push(states, part));
     }
     checks
 }
 
-/// Where the checks of the bounds a search may reach are in a plan.
+/// What `found` says of a guarantee judged as `judged` by a check of the
+/// states, `holding` what one that holds is said to show: an invariant
+/// broken is a violation whose run is not shown, which a judgement that
+/// shows it runs alone for.
+fn state_verdict(found: &Found, judged: Judged, holding: &Verdict) -> Verdict {
+    match judged {
+        Judged::Possible => possible_verdict(found.held("whether it stays possible"), holding),
+        Judged::Invariant | Judged::Temporal | Judged::Refinement => {
+            match found.held("the property") {
+                Ok(true) => holding.clone(),
+                Ok(false) => Verdict::Violated {
+                    run: "a reachable state breaks it".to_string(),
+                    scenario: None,
+                },
+                Err(why) => Verdict::NotJudged { why },
+            }
+        }
+    }
+}
+
+/// Where the checks of the bounds a search may reach are among the checks
+/// of the states.
 #[derive(Debug, Default)]
 struct BoundChecks {
     /// That no step was withheld at TLC's integers, where one can be.
@@ -1059,18 +1054,18 @@ struct BoundChecks {
 
 impl BoundChecks {
     /// The checks of the bounds a search of `written` may reach, added to
-    /// `plan`.
-    fn planned<'a>(written: &'a PropertiesModule, plan: &mut Vec<Planned<'a>>) -> Self {
+    /// `states`.
+    fn planned<'a>(written: &'a PropertiesModule, states: &mut Vec<StateCheck<'a>>) -> Self {
         let integer_range = written
             .cuts()
-            .then(|| push(plan, Planned::invariant(WITHIN_INTEGER_RANGE)));
+            .then(|| push(states, StateCheck::every(WITHIN_INTEGER_RANGE)));
         let hand_offs = (!written.children.is_empty())
-            .then(|| push(plan, Planned::invariant(WITHIN_HAND_OFFS)));
+            .then(|| push(states, StateCheck::every(WITHIN_HAND_OFFS)));
         if written.arrives_settled {
             let capacities = written
                 .capacities
                 .iter()
-                .map(|capacity| push(plan, Planned::invariant(capacity.queue.invariant())))
+                .map(|capacity| push(states, StateCheck::every(capacity.queue.invariant())))
                 .collect();
             return Self {
                 integer_range,
@@ -1080,10 +1075,10 @@ impl BoundChecks {
                 hand_offs,
             };
         }
-        let within_most = (written.most != 0).then(|| push(plan, Planned::invariant(WITHIN_MOST)));
+        let within_most = (written.most != 0).then(|| push(states, StateCheck::every(WITHIN_MOST)));
         let sent_counts = written
             .reads_order_of_sends()
-            .then(|| push(plan, Planned::invariant(SENT_COUNTS_UNHELD)));
+            .then(|| push(states, StateCheck::every(SENT_COUNTS_UNHELD)));
         Self {
             integer_range,
             within_most,
@@ -1099,18 +1094,18 @@ impl BoundChecks {
 struct Bounds {
     /// What a run that holds is said to show.
     holding: Verdict,
-    /// Under `<sce:arrival when="settled"/>`, whether no step passes a
-    /// capacity the document declares; none where the environment does not
-    /// wait or the document declares none.
-    kept: Option<Verdict>,
-    /// The head of TLC's account of a step that passes one: the run that
-    /// found it and the invariant it broke.
-    kept_head: Option<String>,
+    /// The invariant of the first capacity the document declares that a
+    /// step passes, under `<sce:arrival when="settled"/>`.
+    passed: Option<&'static str>,
+    /// Whether the document declares a capacity, so the judgement says
+    /// whether every queue keeps within it.
+    declared: bool,
 }
 
 /// Judge every guarantee in `verdicts` that held over each alteration of
 /// the machine of `documents`, whose properties are `written`: every check
-/// of an altered machine's state graph made together, as of the machine.
+/// of an altered machine's states over its one graph, and its temporal
+/// properties together, as of the machine.
 fn judge_coverage(
     documents: &Documents,
     written: &PropertiesModule,
@@ -1168,30 +1163,46 @@ fn judge_coverage(
         };
         // The altered module states each guarantee by the operator the
         // machine's own does: they are written from the same properties.
-        let mut plan = Vec::new();
-        let bound_checks = BoundChecks::planned(&altered, &mut plan);
-        let own: Vec<Option<usize>> = held
+        let mut states = Vec::new();
+        let mut properties = Vec::new();
+        let bound_checks = BoundChecks::planned(&altered, &mut states);
+        let own: Vec<(Option<usize>, Option<usize>)> = held
             .iter()
             .map(|guarantee| match guarantee.judged {
-                Judged::Invariant => Some(push(&mut plan, Planned::invariant(&guarantee.operator))),
-                Judged::Temporal => Some(push(&mut plan, Planned::property(&guarantee.operator))),
-                Judged::Possible | Judged::Refinement => None,
+                Judged::Invariant => (
+                    Some(push(&mut states, StateCheck::every(&guarantee.operator))),
+                    None,
+                ),
+                Judged::Possible => (
+                    Some(push(&mut states, StateCheck::possible(&guarantee.operator))),
+                    None,
+                ),
+                Judged::Temporal => (
+                    None,
+                    Some(push(
+                        &mut properties,
+                        Planned::property(&guarantee.operator),
+                    )),
+                ),
+                Judged::Refinement => (None, None),
             })
             .collect();
-        let found = runner.settle(&plan)?;
-        let holding = runner.bounds_of(&bound_checks, &found).holding;
-        let decided = runner.possibles(&held, false)?;
+        let found_states = runner.states(&states)?;
+        let found = runner.settle(Spec::Live, &properties)?;
+        let holding = runner.bounds_of(&bound_checks, &found_states).holding;
         let mut noticed_by = Vec::new();
         let mut not_judged = None;
         for (place, guarantee) in held.iter().enumerate() {
-            let verdict = if let Some(own) = own[place] {
-                verdict_of(&found[own], plan[own].checked, &holding)
-            } else if let Some(decided) = &decided[place] {
-                possible_verdict(decided.possible.clone(), &holding)
-            } else {
-                runner
-                    .alone(guarantee.judged, &guarantee.operator, &holding, false)?
-                    .0
+            let verdict = match own[place] {
+                (Some(at), _) => state_verdict(&found_states[at], guarantee.judged, &holding),
+                (None, Some(at)) => {
+                    verdict_of(&found[at], Checked::Property(&guarantee.operator), &holding)
+                }
+                (None, None) => {
+                    runner
+                        .alone(guarantee.judged, &guarantee.operator, &holding, false)?
+                        .0
+                }
             };
             match verdict {
                 Verdict::Violated { .. } => noticed_by.push(guarantee.req.clone()),
@@ -1269,86 +1280,14 @@ pub(super) struct Runner<'a> {
     pub(super) resources: tlc::Resources,
 }
 
-/// What `AG EF` decided over the one graph of every `<sce:possible>` of a
-/// judgement: of the guarantee, and of each of its parts made stronger where
-/// they were asked, in order.
-#[derive(Debug, Clone)]
-struct Decided {
-    possible: Result<bool, String>,
-    stronger: Vec<Result<bool, String>>,
-}
+/// Why a check that was never asked is not judged.
+const UNASKED: &str =
+    "no run asked it: it is asked only while the guarantee it makes stronger holds";
 
-/// The predicates the one graph of every `<sce:possible>` among
-/// `guarantees` decides `AG EF` of, in order: each such guarantee's own and,
-/// where `stronger`, each of its parts made stronger after it.
-fn possible_predicates<'g>(guarantees: &[&'g Guarantee], stronger: bool) -> Vec<&'g str> {
-    let mut predicates: Vec<&str> = Vec::new();
-    for guarantee in guarantees {
-        if guarantee.judged != Judged::Possible {
-            continue;
-        }
-        predicates.push(&guarantee.operator);
-        if stronger {
-            predicates.extend(
-                guarantee
-                    .strengthened
-                    .iter()
-                    .map(|part| part.operator.as_str()),
-            );
-        }
-    }
-    predicates
-}
-
-/// What each `<sce:possible>` among `guarantees` is decided to be, by the one
-/// graph `decide` writes of a module that carries every predicate it is
-/// given, in order (docs/adr/0115, D9; [`possible_predicates`]): each such
-/// guarantee's own and, where `stronger`, each of its parts made stronger.
-/// None for a guarantee of another form, and no run where none is a
-/// `<sce:possible>`.
-fn decide_possibles(
-    guarantees: &[&Guarantee],
-    stronger: bool,
-    decide: impl FnOnce(&[&str]) -> Result<Result<Vec<bool>, String>, FormalError>,
-) -> Result<Vec<Option<Decided>>, FormalError> {
-    let predicates = possible_predicates(guarantees, stronger);
-    if predicates.is_empty() {
-        return Ok(vec![None; guarantees.len()]);
-    }
-    let count = predicates.len();
-    let mut each = match decide(&predicates)? {
-        Ok(held) => held.into_iter().map(Ok).collect::<Vec<_>>(),
-        Err(why) => vec![Err(why); count],
-    }
-    .into_iter();
-    let mut decided = Vec::with_capacity(guarantees.len());
-    for guarantee in guarantees {
-        if guarantee.judged != Judged::Possible {
-            decided.push(None);
-            continue;
-        }
-        let possible = each.next().expect("an answer for each predicate");
-        let parts = if stronger {
-            guarantee
-                .strengthened
-                .iter()
-                .map(|_| each.next().expect("an answer for each predicate"))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        decided.push(Some(Decided {
-            possible,
-            stronger: parts,
-        }));
-    }
-    Ok(decided)
-}
-
-/// Why a check was not answered: the run that made it alone answered
-/// neither of TLC's verdicts, its status and what it printed read as
-/// [`not_answered`] reads them, `what` what it was to decide; or it was not
-/// asked.
+/// Why a check of the behaviours was not answered: the run that made it
+/// alone answered neither of TLC's verdicts, its status and what it printed
+/// read as [`not_answered`] reads them, `what` what it was to decide; or it
+/// was not asked.
 fn unanswered(found: &Outcome, what: &str) -> String {
     match found {
         Outcome::Unanswered(answer) | Outcome::Broken(answer) => {
@@ -1357,10 +1296,6 @@ fn unanswered(found: &Outcome, what: &str) -> String {
         Outcome::Holds | Outcome::Unasked => UNASKED.to_string(),
     }
 }
-
-/// Why a check that was never asked is not judged.
-const UNASKED: &str =
-    "no run asked it: it is asked only while the guarantee it makes stronger holds";
 
 /// What `found` says of `checked`, as [`classify`] reads a run of it alone;
 /// `holding` is what a run that holds is said to show.
@@ -1387,31 +1322,59 @@ fn broken_head(found: &Outcome, what: &str) -> Option<String> {
 }
 
 impl Runner<'_> {
-    /// Every check of `plan` made by as few runs of the properties module as
-    /// TLC's answers allow ([`together::settle`]): under the live
-    /// specification where any is a temporal property, whose states are the
-    /// safe one's, so an invariant broken under it is broken by the same
-    /// state; under the safe one otherwise.
-    fn settle(&self, plan: &[Planned<'_>]) -> Result<Vec<Outcome>, FormalError> {
-        let spec = if plan
-            .iter()
-            .any(|planned| matches!(planned.checked, Checked::Property(_)))
-        {
-            Spec::Live
-        } else {
-            Spec::Safe
-        };
-        together::settle(plan, |checks| {
-            let (invariants, properties) = together::listed(checks);
-            let _step = super::progress::step(together::step_of(checks));
-            self.run(
-                spec,
-                Check::Together {
-                    invariants: &invariants,
-                    properties: &properties,
-                },
-            )
-        })
+    /// Every one of `checks` of the states the search reaches, over the one
+    /// graph of a run whose states carry each ([`states::decide`]).
+    fn states(&self, checks: &[StateCheck<'_>]) -> Result<Vec<Found>, FormalError> {
+        states::decide(
+            checks,
+            |names, over| self.graph(names, over),
+            |checks| self.together(Spec::Safe, checks),
+            |name| Ok(self.graph(&[name], &[Over::Possible])?.map(|each| each[0])),
+        )
+    }
+
+    /// What `over` asks of each of `predicates`, decided over the one graph
+    /// of the module that carries them all, in order; or why the graph was
+    /// not read. It is never made where the machine's model writes a literal
+    /// TLC cannot hold, refused as a run of the properties module is
+    /// ([`beyond_tlc`]).
+    fn graph(
+        &self,
+        predicates: &[&str],
+        over: &[Over],
+    ) -> Result<Result<Vec<bool>, String>, FormalError> {
+        if let Some(refused) = beyond_tlc(&self.written.module, &self.written.machine) {
+            return Err(refused);
+        }
+        let (name, text) = self.written.carrying_module(predicates);
+        let _step = super::progress::step(together::step_of_names(predicates));
+        super::models::decided_over_graph(
+            self.tools,
+            self.sources,
+            (name.as_str(), text.as_str()),
+            &self.written.config(Spec::Possible, Check::Nothing),
+            self.resources,
+            over,
+        )
+    }
+
+    /// One run of `spec` checking `checks` together.
+    fn together(&self, spec: Spec, checks: &[Checked<'_>]) -> Result<tlc::Answer, FormalError> {
+        let (invariants, properties) = together::listed(checks);
+        let _step = super::progress::step(together::step_of(checks));
+        self.run(
+            spec,
+            Check::Together {
+                invariants: &invariants,
+                properties: &properties,
+            },
+        )
+    }
+
+    /// Every check of `plan` made under `spec` by as few runs as TLC's
+    /// answers allow ([`together::settle`]).
+    fn settle(&self, spec: Spec, plan: &[Planned<'_>]) -> Result<Vec<Outcome>, FormalError> {
+        together::settle(plan, |checks| self.together(spec, checks))
     }
 
     /// What `found` says of `checked`, with the scenario of a violation
@@ -1424,108 +1387,159 @@ impl Runner<'_> {
         }
     }
 
-    /// What a run that holds is said to show, and, where the environment
-    /// waits for the machine to settle, whether no step passes a capacity the
-    /// document declares (docs/adr/0115, D15), each made by a run of its
-    /// bounds' checks.
-    pub(super) fn bounds(&self) -> Result<(Verdict, Option<Verdict>), FormalError> {
-        let mut plan = Vec::new();
-        let checks = BoundChecks::planned(self.written, &mut plan);
-        let found = self.settle(&plan)?;
-        let bounds = self.bounds_of(&checks, &found);
-        Ok((bounds.holding, bounds.kept))
+    /// What `guarantee`'s own check says of it, `checks` where its checks
+    /// are, `states` and `found` what the checks of the states and of the
+    /// behaviours found, and `holding` what one that holds is said to show,
+    /// with the head of TLC's account of a violation. An invariant the graph
+    /// found broken is run alone, for the behaviour TLC gives of it; a
+    /// refinement is judged by a run of its own.
+    fn guarantee(
+        &self,
+        guarantee: &Guarantee,
+        checks: &GuaranteeChecks,
+        states: &[Found],
+        found: &[Outcome],
+        holding: &Verdict,
+    ) -> Result<(Verdict, Option<String>), FormalError> {
+        let what = format!("{} ({})", guarantee.operator, guarantee.req);
+        let broken =
+            |run: Option<usize>| run.map(|run| super::progress::violation_head(run, &what));
+        if let Some(at) = checks.state {
+            if guarantee.judged == Judged::Invariant && states[at].held("the property") == Ok(false)
+            {
+                let (verdict, run) =
+                    self.alone(guarantee.judged, &guarantee.operator, holding, true)?;
+                return Ok((verdict, broken(run)));
+            }
+            return Ok((state_verdict(&states[at], guarantee.judged, holding), None));
+        }
+        if let Some(at) = checks.property {
+            let checked = Checked::Property(&guarantee.operator);
+            return Ok((
+                self.said(&found[at], checked, holding),
+                broken_head(&found[at], &what),
+            ));
+        }
+        let (verdict, run) = self.alone(guarantee.judged, &guarantee.operator, holding, true)?;
+        Ok((verdict, broken(run)))
     }
 
-    /// What the bounds' `checks` say, `found` what the runs answered of
-    /// every check of their plan. There no count of arrivals bounds the
-    /// search where the environment waits for the machine to settle, and each
-    /// queue's capacity does: one the document declares is a violation where
-    /// a step would pass it, since the runtime refuses that step, and is a
-    /// bound the search reached besides, since the model does not take the
-    /// step; one it does not declare is a bound reached alone. Either way
-    /// TLC's integer range is a bound of its own where a step can be withheld
-    /// at it, and so is a hand-off to a child withheld, and the sets of values
-    /// the exploration names are bounds every run is within.
-    fn bounds_of(&self, checks: &BoundChecks, found: &[Outcome]) -> Bounds {
-        let range = match checks.integer_range.map(|at| &found[at]) {
-            None | Some(Outcome::Holds) => Ok(false),
-            Some(Outcome::Broken(_)) => Ok(true),
-            Some(other) => Err(unanswered(
-                other,
-                "whether a step was withheld at TLC's integers",
-            )),
+    /// The witness of each of `guarantees` that is a `<sce:possible>` whose
+    /// verdict, in `said`, holds: the run TLC finds from the start to a state
+    /// where it holds, by breaking the invariant that it never holds; or why
+    /// there is none. None for every other guarantee. The witnesses are
+    /// found by as few runs as TLC's answers allow, each ended at the first
+    /// state that breaks one.
+    fn witnesses(
+        &self,
+        guarantees: &[&Guarantee],
+        said: &[(Verdict, Option<String>)],
+    ) -> Result<Vec<Option<Result<RunTrace, String>>>, FormalError> {
+        let mut plan = Vec::new();
+        let placed: Vec<Option<usize>> = guarantees
+            .iter()
+            .zip(said)
+            .map(|(guarantee, (verdict, _))| match &guarantee.witness {
+                Some(unseen) if verdict.holds() => {
+                    Some(push(&mut plan, Planned::invariant(unseen)))
+                }
+                _ => None,
+            })
+            .collect();
+        let found = self.settle(Spec::Safe, &plan)?;
+        Ok(placed
+            .into_iter()
+            .map(|place| place.map(|at| self.witness_of(&found[at])))
+            .collect())
+    }
+
+    /// What a run that holds is said to show, and, where the environment
+    /// waits for the machine to settle, whether no step passes a capacity the
+    /// document declares (docs/adr/0115, D15), decided over the one graph of
+    /// the bounds' checks.
+    pub(super) fn bounds(&self) -> Result<(Verdict, Option<Verdict>), FormalError> {
+        let mut states = Vec::new();
+        let checks = BoundChecks::planned(self.written, &mut states);
+        let found = self.states(&states)?;
+        let bounds = self.bounds_of(&checks, &found);
+        let kept = self.capacities(&bounds)?.map(|(verdict, _)| verdict);
+        Ok((bounds.holding, kept))
+    }
+
+    /// What the bounds' `checks` say, `found` what the checks of the states
+    /// found. There no count of arrivals bounds the search where the
+    /// environment waits for the machine to settle, and each queue's capacity
+    /// does: one the document declares is a violation where a step would pass
+    /// it, since the runtime refuses that step, and is a bound the search
+    /// reached besides, since the model does not take the step; one it does
+    /// not declare is a bound reached alone. Either way TLC's integer range
+    /// is a bound of its own where a step can be withheld at it, and so is a
+    /// hand-off to a child withheld, and the sets of values the exploration
+    /// names are bounds every run is within.
+    fn bounds_of(&self, checks: &BoundChecks, found: &[Found]) -> Bounds {
+        let range = match checks
+            .integer_range
+            .map(|at| found[at].held("whether a step was withheld at TLC's integers"))
+        {
+            None => Ok(false),
+            Some(within) => within.map(|within| !within),
         };
-        let handed = match checks.hand_offs.map(|at| &found[at]) {
-            None | Some(Outcome::Holds) => Ok(false),
-            Some(Outcome::Broken(_)) => Ok(true),
-            Some(other) => Err(unanswered(
-                other,
-                "whether a hand-off to a child was withheld",
-            )),
+        // docs/adr/0214, the amendment of 2026-12-09, S25.
+        let handed = match checks
+            .hand_offs
+            .map(|at| found[at].held("whether a hand-off to a child was withheld"))
+        {
+            None => Ok(false),
+            Some(within) => within.map(|within| !within),
         };
         let named = &self.written.machine.tables.bounds;
         if !self.written.arrives_settled {
-            let holding = match checks.within_most.map(|at| &found[at]) {
-                None | Some(Outcome::Holds) => Verdict::HoldsOfTheWholeSpace,
-                Some(Outcome::Broken(_)) => Verdict::HoldsWithin {
+            let holding = match checks
+                .within_most
+                .map(|at| found[at].held("whether the most events were reached"))
+            {
+                None | Some(Ok(true)) => Verdict::HoldsOfTheWholeSpace,
+                Some(Ok(false)) => Verdict::HoldsWithin {
                     bounds: vec![format!(
                         "the most events from outside ({})",
                         self.written.most
                     )],
                 },
-                Some(other) => Verdict::NotJudged {
-                    why: unanswered(other, "whether the most events were reached"),
-                },
+                Some(Err(why)) => Verdict::NotJudged { why },
             };
             // docs/adr/0214, D16: a guarantee of the order of sends is read
             // where no count it compares is held, and a search that reached
             // the hold judged nothing past it.
-            let holding = match checks.sent_counts.map(|at| &found[at]) {
-                None | Some(Outcome::Holds) => holding,
-                Some(Outcome::Broken(_)) => within_named(holding, &[order_hold(self.written.most)]),
-                Some(other) => Verdict::NotJudged {
-                    why: unanswered(
-                        other,
-                        "whether a count an order of sends compares reached the hold",
-                    ),
-                },
+            let holding = match checks.sent_counts.map(|at| {
+                found[at].held("whether a count an order of sends compares reached the hold")
+            }) {
+                None | Some(Ok(true)) => holding,
+                Some(Ok(false)) => within_named(holding, &[order_hold(self.written.most)]),
+                Some(Err(why)) => Verdict::NotJudged { why },
             };
             let holding = within_integer_range(within_named(holding, named), range);
             return Bounds {
                 holding: within_bound(holding, handed, HAND_OFF_BOUND),
-                kept: None,
-                kept_head: None,
+                passed: None,
+                declared: false,
             };
         }
         let mut reached = Vec::new();
         let mut unanswered_at = None;
         let mut passed = None;
         for (capacity, &at) in self.written.capacities.iter().zip(&checks.capacities) {
-            match &found[at] {
-                Outcome::Holds => {}
-                Outcome::Broken(answer) => {
+            let what = format!("whether a step passes {}", capacity.bound());
+            match found[at].held(&what) {
+                Ok(true) => {}
+                Ok(false) => {
                     reached.push(capacity.bound());
                     if capacity.declared && passed.is_none() {
-                        let verdict = self.read_scenario(
-                            Verdict::Violated {
-                                run: account(&answer.output),
-                                scenario: None,
-                            },
-                            &answer.output,
-                        );
-                        let head =
-                            super::progress::violation_head(answer.run, capacity.queue.invariant());
-                        passed = Some((verdict, head));
+                        passed = Some(capacity.queue.invariant());
                     }
                 }
-                other => {
+                Err(why) => {
                     if unanswered_at.is_none() {
-                        unanswered_at = Some(Verdict::NotJudged {
-                            why: unanswered(
-                                other,
-                                &format!("whether a step passes {}", capacity.bound()),
-                            ),
-                        });
+                        unanswered_at = Some(Verdict::NotJudged { why });
                     }
                 }
             }
@@ -1536,54 +1550,53 @@ impl Runner<'_> {
             None => Verdict::HoldsWithin { bounds: reached },
         };
         let holding = within_integer_range(within_named(holding, named), range);
-        let holding = within_bound(holding, handed, HAND_OFF_BOUND);
-        let declared = self
-            .written
-            .capacities
-            .iter()
-            .any(|capacity| capacity.declared);
-        // A step passes a capacity only where the document declares it.
-        let (kept, kept_head) = match passed {
-            Some((verdict, head)) => (Some(verdict), Some(head)),
-            None => (declared.then(|| holding.clone()), None),
-        };
         Bounds {
-            holding,
-            kept,
-            kept_head,
+            holding: within_bound(holding, handed, HAND_OFF_BOUND),
+            passed,
+            declared: self
+                .written
+                .capacities
+                .iter()
+                .any(|capacity| capacity.declared),
         }
     }
 
-    /// What `AG EF` decides of each `<sce:possible>` among `guarantees`, and
-    /// of each of its parts made stronger where `stronger` asks, over the
-    /// one graph of a module that carries them all ([`decide_possibles`]).
-    fn possibles(
+    /// Whether every queue keeps within the capacity the document declares,
+    /// where it declares one, as `bounds` found, with the head of TLC's
+    /// account of a step that passes one: that run, made alone of the
+    /// capacity passed, for the behaviour TLC gives of it.
+    fn capacities(
         &self,
-        guarantees: &[&Guarantee],
-        stronger: bool,
-    ) -> Result<Vec<Option<Decided>>, FormalError> {
-        decide_possibles(guarantees, stronger, |predicates| self.decide(predicates))
-    }
-
-    /// `AG EF` of each of `predicates`, decided over the one graph of the
-    /// module that carries them all, in order; or why the graph was not read.
-    /// The judgement asks it before any other run, so it is never made where
-    /// the machine's model writes a literal TLC cannot hold, refused as a run
-    /// of the properties module is ([`beyond_tlc`]).
-    fn decide(&self, predicates: &[&str]) -> Result<Result<Vec<bool>, String>, FormalError> {
-        if let Some(refused) = beyond_tlc(&self.written.module, &self.written.machine) {
-            return Err(refused);
+        bounds: &Bounds,
+    ) -> Result<Option<(Verdict, Option<String>)>, FormalError> {
+        if !bounds.declared {
+            return Ok(None);
         }
-        let (name, text) = self.written.possibles_module(predicates);
-        let _step = super::progress::step(together::step_of_names(predicates));
-        super::models::possible_over_each(
-            self.tools,
-            self.sources,
-            (name.as_str(), text.as_str()),
-            &self.written.config(Spec::Possible, Check::Nothing),
-            self.resources,
-            predicates.len(),
-        )
+        let Some(passed) = bounds.passed else {
+            return Ok(Some((bounds.holding.clone(), None)));
+        };
+        let answer = self.run(Spec::Safe, Check::Invariant(passed))?;
+        if answer.status != tlc::SAFETY {
+            return Ok(Some((
+                Verdict::NotJudged {
+                    why: not_answered(
+                        &format!("the run of a step that passes {passed}"),
+                        answer.status,
+                        &answer.output,
+                    ),
+                },
+                None,
+            )));
+        }
+        let verdict = self.read_scenario(
+            Verdict::Violated {
+                run: account(&answer.output),
+                scenario: None,
+            },
+            &answer.output,
+        );
+        let head = super::progress::violation_head(answer.run, passed);
+        Ok(Some((verdict, Some(head))))
     }
 
     /// The witness of a `<sce:possible>` that holds, `found` what the runs
@@ -1694,7 +1707,9 @@ impl Runner<'_> {
                 (answer, violated)
             }
             Judged::Possible => {
-                let decided = self.decide(&[operator])?.map(|each| each[0]);
+                let decided = self
+                    .graph(&[operator], &[Over::Possible])?
+                    .map(|each| each[0]);
                 return Ok((possible_verdict(decided, holding), None));
             }
         };
@@ -2965,13 +2980,19 @@ mod tests {
     /// search bounded by the most events from outside, and the module
     /// written of them.
     fn turnstile() -> PropertiesModule {
+        turnstile_of("turnstile_properties.scxml")
+    }
+
+    /// The turnstile's properties `properties` read with its exploration, and
+    /// the module written of them.
+    fn turnstile_of(properties: &str) -> PropertiesModule {
         let fixture = |name: &str| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/formal_properties")
                 .join(name)
         };
         let documents = crate::formal::properties::read(
-            &fixture("turnstile_properties.scxml"),
+            &fixture(properties),
             &fixture("turnstile_exploration.scxml"),
             crate::formal::document_model::Reading::default(),
         )
@@ -3010,116 +3031,159 @@ mod tests {
         }
     }
 
-    /// docs/adr/0115, D15, "One search for many checks": a document of
-    /// several guarantees, none of whose checks is broken, is judged by one
-    /// run of the properties module. Turns red if the plan of a judgement
-    /// leaves out the bound, the macrosteps or a guarantee's own check or
-    /// one of its parts made stronger, or if a plan no check of which is
-    /// broken is made by more than one run.
-    #[test]
-    fn a_document_none_of_whose_checks_is_broken_is_one_run() {
-        let written = turnstile();
-        let questions = questions(&written, &[]);
-        let mut planned: Vec<&str> = questions
-            .plan
-            .iter()
-            .map(|planned| planned.checked.name())
-            .collect();
-        planned.sort_unstable();
-        let mut expected = vec![WITHIN_MOST, MACROSTEPS_END];
+    /// A graph of the states of a machine in which each check of `broken`
+    /// fails as it is asked and every other holds: what the one run that
+    /// writes the graph decides of `names`.
+    fn graph_breaking(broken: &[&str], names: &[&str]) -> Vec<bool> {
+        names.iter().map(|name| !broken.contains(name)).collect()
+    }
+
+    /// Every check of the states, every temporal property and every part of
+    /// a guarantee made stronger that the turnstile's judgement asks.
+    fn parts_and_owns(written: &PropertiesModule) -> (Vec<&str>, Vec<&str>) {
+        let mut parts = Vec::new();
+        let mut owns = Vec::new();
         for guarantee in &written.guarantees {
-            match guarantee.judged {
-                Judged::Invariant => {
-                    expected.push(&guarantee.operator);
-                    expected.extend(
-                        guarantee
-                            .strengthened
-                            .iter()
-                            .map(|part| part.operator.as_str()),
-                    );
-                }
-                Judged::Temporal => expected.push(&guarantee.operator),
-                Judged::Possible | Judged::Refinement => {}
+            if matches!(guarantee.judged, Judged::Invariant | Judged::Possible) {
+                parts.extend(
+                    guarantee
+                        .strengthened
+                        .iter()
+                        .map(|part| part.operator.as_str()),
+                );
+            }
+            if guarantee.judged != Judged::Refinement {
+                owns.push(guarantee.operator.as_str());
             }
         }
+        (parts, owns)
+    }
+
+    /// docs/adr/0115, D15, "One search for many checks": a document of
+    /// several guarantees, none of which is violated, is judged by one run
+    /// of its states and one of its behaviours, though every part of a
+    /// guarantee made stronger breaks, as in a document none of whose
+    /// guarantees is vacuous, and the search reaches its bound. Turns red if
+    /// the checks leave out the bound, a guarantee's own check or one of its
+    /// parts made stronger, if a check of the states is not asked as its
+    /// form asks, if a check of the states broken is run again, or if the
+    /// temporal properties that hold are checked by more than one run.
+    #[test]
+    fn a_document_whose_parts_made_stronger_break_is_one_run_of_its_states() {
+        let written = turnstile();
+        let questions = questions(&written);
+        let (parts, _) = parts_and_owns(&written);
+        assert!(parts.len() > 1, "the turnstile's guarantees have parts");
+        let mut expected = vec![WITHIN_MOST];
         if written.cuts() {
             expected.push(WITHIN_INTEGER_RANGE);
         }
-        expected.sort_unstable();
-        assert_eq!(planned, expected);
-        assert!(
-            written
-                .guarantees
-                .iter()
-                .any(|guarantee| guarantee.judged == Judged::Invariant)
-                && written
-                    .guarantees
+        let mut properties = vec![MACROSTEPS_END];
+        for guarantee in &written.guarantees {
+            let over = match guarantee.judged {
+                Judged::Invariant => Over::Every,
+                Judged::Possible => Over::Possible,
+                Judged::Temporal => {
+                    properties.push(&guarantee.operator);
+                    continue;
+                }
+                Judged::Refinement => continue,
+            };
+            expected.push(&guarantee.operator);
+            expected.extend(
+                guarantee
+                    .strengthened
                     .iter()
-                    .any(|guarantee| guarantee.judged == Judged::Temporal),
-            "the turnstile asks invariants and temporal properties both"
-        );
+                    .map(|part| part.operator.as_str()),
+            );
+            let at = questions
+                .states
+                .iter()
+                .position(|check| check.name == guarantee.operator);
+            let at = at.expect("the guarantee's own check");
+            assert_eq!(questions.states[at].over, over, "{}", guarantee.req);
+            for stronger in &guarantee.strengthened {
+                let part = questions
+                    .states
+                    .iter()
+                    .find(|check| check.name == stronger.operator)
+                    .expect("the part's check");
+                assert_eq!((part.over, part.while_held), (over, Some(at)));
+            }
+        }
+        let mut asked: Vec<&str> = questions.states.iter().map(|check| check.name).collect();
+        asked.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(asked, expected);
+        let checked: Vec<&str> = questions
+            .properties
+            .iter()
+            .map(|planned| planned.checked.name())
+            .collect();
+        assert_eq!(checked, properties);
+
+        let mut broken = parts.clone();
+        broken.push(WITHIN_MOST);
+        let mut graphs = 0;
+        let states = states::decide(
+            &questions.states,
+            |names, _| {
+                graphs += 1;
+                Ok::<_, std::convert::Infallible>(Ok(graph_breaking(&broken, names)))
+            },
+            |checks| panic!("a check of the states was run again: {checks:?}"),
+            |name| panic!("a possibility was decided apart: {name}"),
+        )
+        .expect("decided");
+        assert_eq!(graphs, 1);
+        for checks in &questions.guarantees {
+            if let Some(at) = checks.state {
+                assert!(states[at].holds(), "{}", questions.states[at].name);
+            }
+        }
         let mut runs = 0;
-        let found = together::settle(&questions.plan, |checks| {
+        let found = together::settle(&questions.properties, |checks| {
             runs += 1;
-            Ok::<_, std::convert::Infallible>(tlc_breaking(&[], runs, checks))
+            Ok::<_, std::convert::Infallible>(tlc_breaking(&broken, runs, checks))
         })
         .expect("every run answers");
         assert_eq!(runs, 1);
         assert!(found.iter().all(Outcome::holds), "{found:?}");
     }
 
-    /// docs/adr/0115, D15, "Vacuity": a guarantee checked with the others is
-    /// said what a judge that ran each check alone said of it, in each of
-    /// the ways its checks can be broken. Turns red if a part made stronger
-    /// is read as holding where its run broke it, or as broken where it held,
-    /// if a part is asked of a guarantee that is broken, or if the parts are
-    /// not asked in their order.
+    /// docs/adr/0115, D15, "Vacuity": each guarantee decided over the one
+    /// graph of the states, or checked with the other temporal properties, is
+    /// said what a judge that ran each check alone said of it, in each of the
+    /// ways its checks can be broken. Turns red if a part made stronger is
+    /// read as holding where it is broken, or as broken where it holds, if
+    /// the parts are not read in their order, or if a guarantee broken is not
+    /// said violated.
     #[test]
-    fn a_guarantee_checked_with_the_others_is_said_what_it_was_alone() {
+    fn a_guarantee_decided_over_the_states_is_said_what_it_was_alone() {
         let written = turnstile();
         let holding = Verdict::HoldsOfTheWholeSpace;
-        let mut every_part = Vec::new();
-        let mut first_parts = Vec::new();
-        let mut owns = Vec::new();
-        for guarantee in &written.guarantees {
-            if guarantee.judged == Judged::Invariant {
-                every_part.extend(
-                    guarantee
-                        .strengthened
-                        .iter()
-                        .map(|part| part.operator.as_str()),
-                );
-                first_parts.extend(
-                    guarantee
-                        .strengthened
-                        .first()
-                        .map(|part| part.operator.as_str()),
-                );
-            }
-            if matches!(guarantee.judged, Judged::Invariant | Judged::Temporal) {
-                owns.push(guarantee.operator.as_str());
-            }
-        }
-        assert!(
-            !every_part.is_empty(),
-            "the turnstile's invariants have parts"
-        );
+        let (parts, owns) = parts_and_owns(&written);
+        let first_parts: Vec<&str> = written
+            .guarantees
+            .iter()
+            .filter_map(|guarantee| guarantee.strengthened.first())
+            .map(|part| part.operator.as_str())
+            .collect();
         let ways: Vec<Vec<&str>> = vec![
             Vec::new(),
-            every_part.clone(),
+            parts.clone(),
             first_parts,
-            owns.iter().chain(&every_part).copied().collect(),
-            owns.iter().skip(1).chain(&every_part).copied().collect(),
+            owns.iter().chain(&parts).copied().collect(),
+            owns.iter().skip(1).chain(&parts).copied().collect(),
         ];
+        let questions = questions(&written);
         for broken in &ways {
+            let held = |operator: &str| !broken.contains(&operator);
             let alone: Vec<String> = written
                 .guarantees
                 .iter()
-                .filter(|guarantee| {
-                    matches!(guarantee.judged, Judged::Invariant | Judged::Temporal)
-                })
+                .filter(|guarantee| guarantee.judged != Judged::Refinement)
                 .map(|guarantee| {
-                    let held = |operator: &str| !broken.contains(&operator);
                     let verdict = if !held(&guarantee.operator) {
                         Verdict::Violated {
                             run: String::new(),
@@ -3144,30 +3208,40 @@ mod tests {
                 })
                 .collect();
 
-            let questions = questions(&written, &[]);
+            let states = states::decide(
+                &questions.states,
+                |names, _| Ok::<_, std::convert::Infallible>(Ok(graph_breaking(broken, names))),
+                |checks| panic!("a check of the states was run again: {checks:?}"),
+                |name| panic!("a possibility was decided apart: {name}"),
+            )
+            .expect("decided");
             let mut runs = 0;
-            let found = together::settle(&questions.plan, |checks| {
+            let found = together::settle(&questions.properties, |checks| {
                 runs += 1;
                 Ok::<_, std::convert::Infallible>(tlc_breaking(broken, runs, checks))
             })
             .expect("every run answers");
-            let mut together_said = Vec::new();
-            for (at, guarantee) in written.guarantees.iter().enumerate() {
-                let checks = &questions.guarantees[at];
-                let Some(own) = checks.own else {
-                    continue;
+            let mut decided = Vec::new();
+            for (guarantee, checks) in written.guarantees.iter().zip(&questions.guarantees) {
+                let verdict = match (checks.state, checks.property) {
+                    (Some(at), _) => state_verdict(&states[at], guarantee.judged, &holding),
+                    (None, Some(at)) => {
+                        verdict_of(&found[at], Checked::Property(&guarantee.operator), &holding)
+                    }
+                    (None, None) => continue,
                 };
-                let verdict = verdict_of(&found[own], questions.plan[own].checked, &holding);
                 let verdict = match guarantee.judged {
-                    Judged::Invariant => vacuous_by(verdict, &guarantee.strengthened, |part, _| {
-                        Ok::<_, std::convert::Infallible>(found[checks.stronger[part]].holds())
-                    })
-                    .expect("no part fails"),
-                    Judged::Temporal | Judged::Possible | Judged::Refinement => verdict,
+                    Judged::Invariant | Judged::Possible => {
+                        vacuous_by(verdict, &guarantee.strengthened, |part, _| {
+                            Ok::<_, std::convert::Infallible>(states[checks.stronger[part]].holds())
+                        })
+                        .expect("no part fails")
+                    }
+                    Judged::Temporal | Judged::Refinement => verdict,
                 };
-                together_said.push(verdict.to_string());
+                decided.push(verdict.to_string());
             }
-            assert_eq!(together_said, alone, "broken: {broken:?}");
+            assert_eq!(decided, alone, "broken: {broken:?}");
         }
     }
 
@@ -3203,65 +3277,6 @@ mod tests {
         assert!(matches!(verdict, Verdict::Violated { .. }));
     }
 
-    /// docs/adr/0115, D9: every `<sce:possible>` and each of its parts made
-    /// stronger is decided over one graph. Turns red if the predicates are
-    /// not given to the one run in the guarantees' order, a part after its
-    /// guarantee, if a guarantee of another form is given a decision, or if
-    /// the graph's answers are given to other predicates than they were
-    /// decided of.
-    #[test]
-    fn every_possibility_is_decided_over_one_graph() {
-        let guarantee = |req: &str, judged: Judged, parts: &[&str]| Guarantee {
-            req: req.to_string(),
-            form: "possible",
-            judged,
-            operator: format!("{req}Holds"),
-            strengthened: parts
-                .iter()
-                .map(|part| Strengthened {
-                    part: part.to_string(),
-                    by: false,
-                    operator: format!("{req}{part}"),
-                })
-                .collect(),
-            witness: None,
-        };
-        let first = guarantee("P1", Judged::Possible, &["A", "B"]);
-        let invariant = guarantee("I1", Judged::Invariant, &["C"]);
-        let second = guarantee("P2", Judged::Possible, &[]);
-        let guarantees = [&first, &invariant, &second];
-        let mut given = Vec::new();
-        let decided = decide_possibles(&guarantees, true, |predicates| {
-            given.push(predicates.join(" "));
-            Ok(Ok(vec![true, false, true, false]))
-        })
-        .expect("decided");
-        assert_eq!(given, ["P1Holds P1A P1B P2Holds"]);
-        assert!(decided[1].is_none());
-        let first = decided[0].as_ref().expect("the first possibility");
-        assert_eq!(first.possible, Ok(true));
-        assert_eq!(first.stronger, [Ok(false), Ok(true)]);
-        let second = decided[2].as_ref().expect("the second possibility");
-        assert_eq!(second.possible, Ok(false));
-        assert!(second.stronger.is_empty());
-
-        let unread = decide_possibles(&guarantees, false, |predicates| {
-            assert_eq!(predicates, ["P1Holds", "P2Holds"]);
-            Ok(Err("no graph".to_string()))
-        })
-        .expect("decided");
-        assert_eq!(
-            unread[2].as_ref().map(|decided| decided.possible.clone()),
-            Some(Err("no graph".to_string()))
-        );
-
-        let none = decide_possibles(&[&invariant], true, |_| -> Result<_, FormalError> {
-            panic!("a run was made where no guarantee is a possibility")
-        })
-        .expect("nothing to decide");
-        assert!(none.iter().all(Option::is_none));
-    }
-
     /// Turns red if the account of a violation is not headed by the run that
     /// found it and what it broke, or a check that holds is.
     #[test]
@@ -3279,32 +3294,85 @@ mod tests {
         assert_eq!(broken_head(&Outcome::Holds, "Guarantee2 (REQ-4)"), None);
     }
 
+    /// docs/adr/0115, D15, "One search for many checks": what the one graph
+    /// of the states decides of each check is what a run of TLC that makes
+    /// that check alone decides, on the turnstile's guarantees that hold, on
+    /// those broken on purpose and on those that are vacuous. Turns red if a
+    /// predicate the graph carries is read from another's variable, if an
+    /// invariant is decided otherwise than in every state, or if `AG EF` of
+    /// a predicate decided over the graph of every predicate differs from
+    /// its graph alone.
+    #[test]
+    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+    fn the_graph_of_the_states_decides_each_check_as_tlc_does() {
+        let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())
+            .expect("the pinned TLC: sce-codegen formal install");
+        let resources = tlc::Resources {
+            workers: std::num::NonZeroUsize::MIN,
+            memory: tlc::Memory::of_total(4096),
+        };
+        for properties in [
+            "turnstile_properties.scxml",
+            "turnstile_broken_properties.scxml",
+            "turnstile_vacuous_properties.scxml",
+        ] {
+            let written = turnstile_of(properties);
+            let stage = WorkDir::new("properties").expect("a working directory");
+            stage_modules(stage.path(), &written).expect("the modules are staged");
+            let runner = Runner {
+                tools: admitted.tools(),
+                sources: stage.path(),
+                written: &written,
+                resources,
+            };
+            let questions = questions(&written);
+            let names: Vec<&str> = questions.states.iter().map(|check| check.name).collect();
+            let over: Vec<Over> = questions.states.iter().map(|check| check.over).collect();
+            let decided = runner
+                .graph(&names, &over)
+                .expect("the run is made")
+                .expect("the graph is read");
+            for (check, decided) in questions.states.iter().zip(decided) {
+                let alone = match check.over {
+                    Over::Every => {
+                        let answer = runner
+                            .run(Spec::Safe, Check::Invariant(check.name))
+                            .expect("the run is made");
+                        assert!(
+                            [tlc::HOLDS, tlc::SAFETY].contains(&answer.status),
+                            "{properties}: {}: {}",
+                            check.name,
+                            answer.output
+                        );
+                        answer.status == tlc::HOLDS
+                    }
+                    Over::Possible => runner
+                        .graph(&[check.name], &[Over::Possible])
+                        .expect("the run is made")
+                        .expect("the graph is read")[0],
+                };
+                assert_eq!(decided, alone, "{properties}: {}", check.name);
+            }
+        }
+    }
+
     /// Turns red if a judgement of the modules alone leaves out a root a run
     /// of the judge names: the properties module, or the module that carries
-    /// the condition of every `<sce:possible>` and of each of its parts made
-    /// stronger, staged for its run alone beside the modules every run reads,
-    /// as `super::models::possible_over_each` stages it.
+    /// every check of the states the one graph decides, staged for its run
+    /// alone beside the modules every run reads, as
+    /// `super::models::decided_over_graph` stages it.
     #[test]
     fn the_modules_read_alone_are_the_roots_the_runs_name() {
         let written = turnstile();
-        let possible: Vec<&Guarantee> = written
-            .guarantees
+        let names: Vec<&str> = questions(&written)
+            .states
             .iter()
-            .filter(|guarantee| guarantee.judged == Judged::Possible)
+            .map(|check| check.name)
             .collect();
-        assert_eq!(possible.len(), 1, "TURN-5 alone is a <sce:possible>");
         assert!(
-            !possible[0].strengthened.is_empty(),
-            "TURN-5 has a part made stronger"
+            names.len() > 1,
+            "the turnstile asks several checks of its states"
         );
-        let operators: Vec<&str> = std::iter::once(possible[0].operator.as_str())
-            .chain(
-                possible[0]
-                    .strengthened
-                    .iter()
-                    .map(|stronger| stronger.operator.as_str()),
-            )
-            .collect();
 
         let sources = Path::new("staged");
         let read = roots(sources, &written, "`m`: ");
@@ -3317,14 +3385,11 @@ mod tests {
         assert_eq!(read[1].module, carried);
         assert_eq!(
             read[1].shown,
-            format!("`m`: {carried}.tla over {}", operators.join(", "))
+            format!("`m`: {carried}.tla over {}", names.join(", "))
         );
         assert_eq!(
             read[1].beside,
-            [(
-                format!("{carried}.tla"),
-                written.possibles_module(&operators).1
-            )]
+            [(format!("{carried}.tla"), written.carrying_module(&names).1)]
         );
         assert!(
             read[1].beside[0]
