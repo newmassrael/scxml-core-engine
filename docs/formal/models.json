@@ -3274,6 +3274,74 @@
           "why": "a place given back early lets a process send past its window and tells no session anything false; what the queue holds is the window's, not the promise's"
         }
       ]
+    },
+    {
+      "module": "CausalGroup",
+      "decision": "docs/adr/0085",
+      "runs": [],
+      "abstract": true
+    },
+    {
+      "module": "CausalLayer",
+      "decision": "docs/adr/0085",
+      "parts": {
+        "DropDelivered": "TRUE",
+        "NextOfAuthor": "TRUE",
+        "WaitForContext": "TRUE",
+        "RetainUntilStable": "TRUE"
+      },
+      "promise": "Refines",
+      "refines": "CausalGroup",
+      "progress": [
+        "Delivered"
+      ],
+      "runs": [
+        {
+          "config": "CausalLayer.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "CausalLayer_live.cfg",
+          "expect": "holds"
+        },
+        {
+          "config": "CausalLayer_live_without_fairness.cfg",
+          "expect": "violates",
+          "property": "Delivered",
+          "against": "the fairness of LiveSpec",
+          "promise": "kept",
+          "why": "a member that never takes a change it can deliver delivers nothing out of order and nothing twice; that each change comes is progress's"
+        },
+        {
+          "config": "CausalLayer_without_drop_delivered.cfg",
+          "expect": "violates",
+          "property": "Refines",
+          "without": "DropDelivered",
+          "promise": "broken"
+        },
+        {
+          "config": "CausalLayer_without_next_of_author.cfg",
+          "expect": "violates",
+          "property": "Refines",
+          "without": "NextOfAuthor",
+          "promise": "broken"
+        },
+        {
+          "config": "CausalLayer_without_wait_for_context.cfg",
+          "expect": "violates",
+          "property": "Refines",
+          "without": "WaitForContext",
+          "promise": "broken"
+        },
+        {
+          "config": "CausalLayer_without_retention.cfg",
+          "expect": "violates",
+          "property": "Delivered",
+          "without": "RetainUntilStable",
+          "promise": "kept",
+          "why": "a change forgotten early is never delivered where it was lacked, which is progress's: what is delivered still comes once and in causal order"
+        }
+      ]
     }
   ]
 }
