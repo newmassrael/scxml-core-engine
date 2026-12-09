@@ -10830,7 +10830,8 @@ impl SeamModel {
 ///
 /// Schema (per `<scxml sce:kind="tensor-graph" sce:tosa-profile="PRO-INT">`
 /// body): a `<datamodel>` of the graph's inputs and outputs, each a `<data
-/// id sce:direction sce:type="tensor" sce:dtype sce:shape>`, and one
+/// id sce:direction sce:type="tensor" sce:dtype sce:shape>`, an input's
+/// narrowed by one `<sce:requires least most>` (D7), and one
 /// `<sce:op operator output dtype shape>` or more, in static single
 /// assignment form, each naming the values it reads and writing its attributes
 /// by their names in the specification; a CONST writes its values as its text
@@ -10876,9 +10877,27 @@ pub struct TensorPort {
     pub name: String,
     pub dtype: String,
     pub shape: Vec<usize>,
+    /// The domain an input's `<sce:requires>` narrows it to; `None` where it
+    /// is every value of its data type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires: Option<TensorDomain>,
     /// Row of the `<data>` element, where a refusal of it anchors.
     #[serde(skip, default)]
     pub source_line: Option<u32>,
+}
+
+/// The domain `<sce:requires>` narrows a graph input to (docs/adr/0177, D7):
+/// the least and the most value of its elements, both included, each list one
+/// bound every element takes or one per element in row-major order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TensorDomain {
+    /// The least value of each element; the data type's least where `least`
+    /// is not written.
+    pub least: Vec<i64>,
+    /// The most value of each element; the data type's most where `most` is
+    /// not written.
+    pub most: Vec<i64>,
 }
 
 /// One operator of a tensor graph: the TOSA operator, the value it defines,
