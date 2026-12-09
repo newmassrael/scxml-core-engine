@@ -1466,7 +1466,9 @@ pub fn lookup(transport: &str) -> Option<&'static TransportDescriptor> {
         }),
         // A `<send>` and its delivery, and a request with its reply, as the
         // other bindings a host core carries: the cores keep no subscription
-        // or field state for a peer they reach by exchanges.
+        // or field state for a peer they reach by exchanges. A subscription to
+        // a value the target lists in `subscribable:` is admitted by its own
+        // check (`subscribable::admits`, docs/adr/0152 D6), not by PubSub.
         capabilities: &[FireForget, RequestReply],
         implemented: true,
         // `authenticator` is required on both sides, but its absence is its

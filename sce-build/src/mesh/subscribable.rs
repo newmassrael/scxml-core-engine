@@ -202,6 +202,32 @@ pub fn role(cfg: &DeployConfig, machine: &str) -> Option<SubscriptionRole> {
         })
 }
 
+/// Whether `<send event="event.subscribe.X">` or `event.unsubscribe.X` of
+/// `sender` to `target` names a subscription the deployment lets it hold
+/// (docs/adr/0152, D1 and D6): `target`'s `subscribable:` lists `X`, and
+/// its audience admits `sender`. Such a send is carried over `https` as a
+/// `ValueSubscribe` (D4), and any other subscription is one no `https`
+/// binding carries.
+pub fn admits(cfg: &DeployConfig, sender: &str, target: &str, event: &str) -> bool {
+    use crate::mesh::pattern::CommunicationPattern;
+    let named = [
+        CommunicationPattern::Subscribe,
+        CommunicationPattern::Unsubscribe,
+    ]
+    .into_iter()
+    .find_map(|pattern| event.strip_prefix(pattern.prefix_str())?.strip_prefix('.'));
+    let Some(value) = named else {
+        return false;
+    };
+    let machines = by_name(cfg);
+    let Some(&publisher) = machines.get(target) else {
+        return false;
+    };
+    publisher.subscribable.iter().flatten().any(|entry| {
+        entry.value == value && audience_of(&machines, target, entry).contains(&sender)
+    })
+}
+
 /// Refuse what a deployment's `subscribable:` says that cannot be kept
 /// (docs/adr/0152, D1 and D9), as the module's documentation lists it. Walks
 /// machines in name order, and a machine's entries in the order written, so
@@ -1211,6 +1237,71 @@ topology:
             }
             other => panic!("expected InvalidInstances, got {other:?}"),
         }
+    }
+
+    /// A machine `name` whose one state sends each of `events` to `#rooms`.
+    fn sender(name: &str, events: &[&str]) -> SCXMLModel {
+        let sends: String = events
+            .iter()
+            .map(|event| format!("<send target=\"#rooms\" event=\"{event}\"/>"))
+            .collect();
+        let text = format!(
+            r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="null" name="{name}" initial="s">
+    <state id="s"><onentry>{sends}</onentry></state>
+</scxml>"##
+        );
+        crate::parser::SCXMLParser::new()
+            .parse_string(&text, name)
+            .expect("a document")
+    }
+
+    /// docs/adr/0152, D6: `event.subscribe.X` and `event.unsubscribe.X` name a
+    /// subscription a deployment lets the sender hold where the target lists
+    /// `X` and its audience holds the sender, and no other. Red if the value
+    /// or the audience is not read, or a name that only begins with a
+    /// subscription's prefix is taken for one.
+    #[test]
+    fn a_subscription_is_admitted_for_a_listed_value_and_its_audience() {
+        let cfg = parse_deploy_str(&subscribing(&[entry("board", "[phone]")]))
+            .expect("a deployment that lists one value");
+        assert!(admits(&cfg, "phone", "rooms", "event.subscribe.board"));
+        assert!(admits(&cfg, "phone", "rooms", "event.unsubscribe.board"));
+        assert!(!admits(&cfg, "phone", "rooms", "event.subscribe.boards"));
+        assert!(!admits(&cfg, "phone", "rooms", "event.subscribeboard"));
+        assert!(!admits(&cfg, "phone", "rooms", "event.notification.board"));
+        assert!(!admits(&cfg, "clock", "rooms", "event.subscribe.board"));
+        assert!(!admits(&cfg, "phone", "clock", "event.subscribe.board"));
+    }
+
+    /// docs/adr/0152, D6: over `https`, which carries no subscription of an
+    /// event, a machine's subscription to a value it may hold passes the
+    /// capability check, and one to a value not listed, or of a machine the
+    /// audience does not hold, is refused as every pattern `https` does not
+    /// carry. Red if `validate_pattern_capability` stops asking [`admits`],
+    /// or asks it on a transport but `https`.
+    #[test]
+    fn https_carries_the_subscriptions_a_deployment_admits_and_no_other() {
+        use crate::mesh::pattern::CommunicationPattern;
+        use crate::mesh::topology::{collect_send_summary, validate_pattern_capability};
+
+        let cfg = parse_deploy_str(&subscribing(&[entry("board", "[phone]")]))
+            .expect("a deployment that lists one value");
+        let admitted = sender(
+            "phone",
+            &["event.subscribe.board", "event.unsubscribe.board"],
+        );
+        let passed = validate_pattern_capability(&collect_send_summary(&admitted), &cfg, "phone");
+        assert!(passed.is_empty(), "{passed:?}");
+        let unlisted = sender("phone", &["event.subscribe.calendar"]);
+        let refused = validate_pattern_capability(&collect_send_summary(&unlisted), &cfg, "phone");
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(refused[0].event, "event.subscribe.calendar");
+        assert_eq!(refused[0].pattern, CommunicationPattern::Subscribe);
+        assert_eq!(refused[0].transport, "https");
+        let outside = sender("clock", &["event.subscribe.board"]);
+        let refused = validate_pattern_capability(&collect_send_summary(&outside), &cfg, "clock");
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(refused[0].event, "event.subscribe.board");
     }
 
     /// docs/adr/0152, D4: a `ValueSubscribe` record at its largest, counted by
