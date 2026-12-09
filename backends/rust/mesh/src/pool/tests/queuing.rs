@@ -8,6 +8,8 @@
 
 use super::*;
 use crate::queues::Queues;
+use sce_rust_metrics::recording::Recording;
+use sce_rust_metrics::{Counter, Gauge};
 use sce_rust_session_store::{Queue, QueueStore};
 
 /// A binding over the store (docs/adr/0182, D1): the receiving session drops a repeat by the
@@ -27,13 +29,14 @@ const OVER_STORE: PeerConfig = PeerConfig {
     causal: None,
 };
 
-/// The other end of a binding over the store, keyed by its `room` field as [`ROOMS`] is.
-const fn over_store_to(name: &'static str) -> Peer {
+/// The other end of a binding over the store whose queue holds at most `window` envelopes,
+/// keyed by its `room` field as [`ROOMS`] is.
+const fn over_store_to(name: &'static str, window: u32) -> Peer {
     Peer {
         name,
         config: OVER_STORE,
         link: PeerLink::Store {
-            window: 1_024,
+            window,
             key_from: KeyFrom::Field("room"),
             max_key_bytes: 16,
         },
@@ -49,15 +52,28 @@ const LOBBY: Machine = Machine {
             config: CLIENT,
             link: PeerLink::WssAccept { keepalive_ms: None },
         },
-        over_store_to("rooms"),
+        over_store_to("rooms", 1_024),
     ],
     ..ROOMS
+};
+
+/// The lobby, its queue to the rooms one envelope wide.
+const NARROW_LOBBY: Machine = Machine {
+    peers: &[
+        Peer {
+            name: "client",
+            config: CLIENT,
+            link: PeerLink::WssAccept { keepalive_ms: None },
+        },
+        over_store_to("rooms", 1),
+    ],
+    ..LOBBY
 };
 
 /// The rooms, reached by the lobby's sessions alone, over the store.
 const STORE_ROOMS: Machine = Machine {
     name: "rooms",
-    peers: &[over_store_to("lobby")],
+    peers: &[over_store_to("lobby", 1_024)],
     ..ROOMS
 };
 
@@ -192,6 +208,76 @@ fn an_envelope_handed_again_is_taken_in_once() {
     let answers = store.queue_depth(queue("rooms", "lobby")).expect("read");
     assert_eq!(answers, 1, "one answer");
     assert!(again.take_errors().is_empty());
+}
+
+/// A client's `forward` to the lobby session `room`: ask the rooms to admit to `r9`.
+fn forward(room: &str, n: u32) -> Vec<u8> {
+    let data = alloc::format!(r#"{{"room":"{room}","to":"rooms","join":"r9"}}"#);
+    from_client("forward", &data, n, false)
+}
+
+/// docs/adr/0182, D6: a send that finds its queue's window full is refused at admit, told to the
+/// session as `error.communication` and appended to nothing; once the rooms' reader passed what
+/// the queue held, the window has room again. The process's metrics count the refusal and the
+/// depth of both queues. Red if the window admits past its one place, or the reader's mark gives
+/// no place back.
+#[test]
+fn a_send_past_its_queues_window_is_refused_at_admit_until_the_reader_passes() {
+    let metrics = Arc::new(Recording::new());
+    let (store, queues) = (MemoryStore::new(), Queues::observed(metrics.clone()));
+    let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
+    let (lobby, _) = over_store(NARROW_LOBBY, "p1", &store, &queues, &clock, &probe);
+    let (rooms, _) = over_store(STORE_ROOMS, "p1", &store, &queues, &clock, &probe);
+    let to_rooms = queue("lobby", "rooms");
+
+    let first = lobby.receive("client", forward("r1", 1)).expect("r1");
+    lobby.run(&first);
+    assert_eq!(store.queue_depth(to_rooms).expect("read"), 1);
+    let second = lobby.receive("client", forward("r2", 2)).expect("r2");
+    lobby.run(&second);
+    assert_eq!(store.queue_depth(to_rooms).expect("read"), 1, "refused");
+    assert_eq!(*lock(&probe.unhandled), ["error.communication"]);
+    assert_eq!(metrics.counted(Counter::QueueRefusals), 1);
+
+    assert_eq!(rooms.read_queues(), ["r9"]);
+    rooms.run("r9");
+    assert!(rooms.read_queues().is_empty(), "the mark kept");
+    assert_eq!(store.queue_depth(to_rooms).expect("read"), 0);
+
+    let again = lobby.receive("client", forward("r2", 3)).expect("r2");
+    lobby.run(&again);
+    assert_eq!(store.queue_depth(to_rooms).expect("read"), 1, "admitted");
+    assert_eq!(*lock(&probe.unhandled), ["error.communication"]);
+    assert_eq!(metrics.counted(Counter::QueueRefusals), 1);
+    // One envelope in each queue: the lobby's second send, and the rooms' answer to the first.
+    assert_eq!(metrics.level(Gauge::QueueDepth), 2);
+}
+
+/// docs/adr/0182, D7: once the write that appended to a queue is durable, the receiving
+/// machine's watcher is told the sending machine, and a queue nothing watches wakes nobody. Red
+/// if the committer's append wakes no watcher, or wakes the watcher of another machine.
+#[test]
+fn a_durable_append_wakes_the_receiving_machines_watcher() {
+    let (store, queues) = (MemoryStore::new(), Queues::new());
+    let (clock, probe) = (Clock::new(), Arc::new(Probe::default()));
+    let woken: Arc<Mutex<Vec<String>>> = Arc::default();
+    let told = Arc::clone(&woken);
+    queues.watch(
+        "rooms",
+        Arc::new(move |sender: &str| lock(&told).push(sender.to_string())),
+    );
+    let (lobby, _) = over_store(LOBBY, "p1", &store, &queues, &clock, &probe);
+    let (rooms, _) = over_store(STORE_ROOMS, "p1", &store, &queues, &clock, &probe);
+    let key = lobby.receive("client", forward("r1", 1)).expect("r1");
+    assert!(lock(&woken).is_empty(), "nothing appended yet");
+    lobby.run(&key);
+    assert_eq!(*lock(&woken), ["lobby"]);
+
+    // The rooms' answer is appended to the queue to the lobby, which nothing watches.
+    assert_eq!(rooms.read_queues(), ["r9"]);
+    rooms.run("r9");
+    assert_eq!(store.queue_depth(queue("rooms", "lobby")).expect("read"), 1);
+    assert_eq!(*lock(&woken), ["lobby"]);
 }
 
 /// docs/adr/0182, D1: a machine bound over the store is pooled only with the store's queues, and a

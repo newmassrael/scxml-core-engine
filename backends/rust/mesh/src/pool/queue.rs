@@ -18,6 +18,12 @@
 //!   its row names. The session keeps, for each queue by its sending machine, the position of the
 //!   last envelope it took in, in its checkpoint ([`Checkpoint::queues`]), written with what that
 //!   envelope did: one at or below it is a repeat, dropped.
+//! * **A window bounds each queue** (D6). Every session's router takes a place in the window of
+//!   the queue to a peer for each envelope it writes to one of the peer's sessions, and is refused
+//!   at admit when it finds none; a durable write gives the places of what it appended to the
+//!   queue's depth, and wakes the receiving machine's watcher (D7); a session dropped before a
+//!   write appended what it sent gives its places back. The windows are the process's
+//!   ([`Queues`]).
 //! * **The sender is the row's** (D4). The store wrote the sending session, the key of the write
 //!   that appended the row, beside the envelope; the session is told the envelope as sent by that
 //!   session, whose origin `mesh://<machine>/<key>` a document answers.
@@ -50,6 +56,8 @@ pub const QUEUE_WINDOW: usize = 4_096;
 pub(super) struct QueueSide {
     /// The store the machine's sessions and their queues are kept in.
     pub(super) store: Arc<dyn QueueStore>,
+    /// What the pools of the process bound over the store share: the windows of the queues.
+    pub(super) queues: Arc<Queues>,
     /// The reader of the queue from each peer bound over the store, by the peer's name.
     pub(super) readers: sync::Mutex<BTreeMap<String, Reader<Entry>>>,
 }
@@ -99,6 +107,7 @@ impl Item for Entry {
 /// The queue from one machine to this one, as its reader reads it.
 struct Rows<'a> {
     store: &'a dyn QueueStore,
+    queues: &'a Queues,
     queue: Queue<'a>,
 }
 
@@ -119,8 +128,12 @@ impl Stream for Rows<'_> {
         row.position
     }
 
+    /// The store deletes what the mark passed, so the window of the queue, when this process
+    /// sends on it too, counts it no more (D6).
     fn keep_read(&self, mark: u64) -> Result<u64, Failure> {
-        self.store.keep_queue_read(self.queue, mark)
+        let kept = self.store.keep_queue_read(self.queue, mark)?;
+        self.queues.passed(self.store, self.queue);
+        Ok(kept)
     }
 }
 
@@ -167,6 +180,7 @@ where
             let reader = readers.entry(from.to_string()).or_insert_with(Reader::new);
             let rows = Rows {
                 store: &*side.store,
+                queues: &side.queues,
                 queue: Queue {
                     sender: from,
                     receiver: self.machine.name,
@@ -217,6 +231,59 @@ where
         }
         outgoing
     }
+
+    /// A durable write appended `outgoing` (D6, D7): each queue holds what was appended to it, the
+    /// places those envelopes took at admit are given back, and each receiving machine's watcher is
+    /// told.
+    pub(super) fn appended(&self, outgoing: &[Outgoing]) {
+        if let Some(side) = self.queue_side.as_ref() {
+            for (receiver, envelopes) in by_receiver(outgoing) {
+                let queue = Queue {
+                    sender: self.machine.name,
+                    receiver,
+                };
+                side.queues.committed(queue, envelopes);
+            }
+        }
+    }
+
+    /// No write will append `outgoing`: the session that sent it was dropped, and the places it
+    /// took are given back (D6).
+    pub(super) fn unreserve_outgoing(&self, outgoing: &[Outgoing]) {
+        if let Some(side) = self.queue_side.as_ref() {
+            for (receiver, envelopes) in by_receiver(outgoing) {
+                let queue = Queue {
+                    sender: self.machine.name,
+                    receiver,
+                };
+                side.queues.unreserve(queue, envelopes);
+            }
+        }
+    }
+
+    /// A session is dropped unsaved: give back, for each peer bound over the store, the places
+    /// taken by what it sent the peer's sessions and no write appended, `held(peer)` of them
+    /// (D6).
+    pub(super) fn unreserve_held(&self, held: impl Fn(&str) -> usize) {
+        if let Some(side) = self.queue_side.as_ref() {
+            for receiver in self.store_peers() {
+                let queue = Queue {
+                    sender: self.machine.name,
+                    receiver,
+                };
+                side.queues.unreserve(queue, held(receiver));
+            }
+        }
+    }
+}
+
+/// How many of `outgoing` each receiving machine is sent.
+fn by_receiver(outgoing: &[Outgoing]) -> BTreeMap<&str, usize> {
+    let mut counted: BTreeMap<&str, usize> = BTreeMap::new();
+    for envelope in outgoing {
+        *counted.entry(envelope.receiver.as_str()).or_default() += 1;
+    }
+    counted
 }
 
 /// Join `store` to the store bindings of the process (D1): its identity is the one every pool of
