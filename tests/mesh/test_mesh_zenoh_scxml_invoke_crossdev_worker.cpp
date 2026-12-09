@@ -4,7 +4,7 @@
 // SCE Mesh §9.6 Session 5b — Zenoh scxml-invoke two-host roundtrip (worker).
 //
 // Listener half of the §9.6 cross-device fixture for Zenoh. Runs
-// inside the `sce-mesh-worker` netns (172.16.10.2). The deploy.yaml
+// inside the worker's network namespace (172.16.10.2). The deploy.yaml
 // ecu_worker.transports.zenoh_keyexpr.connect points at the parent's listen
 // address (tcp/172.16.10.1:17449) so init() opens a Zenoh peer session
 // that immediately tries to dial the parent. If the parent is not yet

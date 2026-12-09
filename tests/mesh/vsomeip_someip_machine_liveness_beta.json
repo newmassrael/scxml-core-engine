@@ -1,5 +1,5 @@
 {
-  "_comment": "SCE Mesh §16.7 row 8 / RFC F.X-4 Stage D — runtime vsomeip config for the beta_machine_liveness SCE binary (sce-mesh-worker netns, 172.16.10.2). Mirror of the alpha-side config: hosts `beta_machine_liveness_sce` (F.X-2 consolidated SCE app, single-partition shape — no `_<partition>` infix), offers service 0x8281 on reliable port 30672, and the codegen-emitted register_availability_handler observes the peer machine alpha's 0x8280. Same SD multicast group + pinned timings as the alpha side.",
+  "_comment": "SCE Mesh §16.7 row 8 / RFC F.X-4 Stage D — runtime vsomeip config for the beta_machine_liveness SCE binary (worker's network namespace, 172.16.10.2). Mirror of the alpha-side config: hosts `beta_machine_liveness_sce` (F.X-2 consolidated SCE app, single-partition shape — no `_<partition>` infix), offers service 0x8281 on reliable port 30672, and the codegen-emitted register_availability_handler observes the peer machine alpha's 0x8280. Same SD multicast group + pinned timings as the alpha side.",
   "network": "sce_someip_machine_liveness_beta",
   "unicast": "172.16.10.2",
   "routing": "beta_machine_liveness_sce",

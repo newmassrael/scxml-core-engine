@@ -24,11 +24,11 @@
 #   brake_region_liveness__P__brake_left_part  → 0x8180 (port 30571)
 #   brake_region_liveness__P__brake_right_part → 0x8181 (port 30572)
 # Ports 30571/30572 are distinct from the §9.6 5b lifecycle (30556/30568)
-# and 5c donedata (30586..30599) bands; SD multicast group + port
-# (224.244.224.245:30490) are shared by netns design, so this fixture
-# joins the existing `sce_mesh_someip_crossdev_netns` ctest RESOURCE_LOCK
-# (per `feedback_someip_netns_lock_sharing.md`: same netns + multicast
-# group must serialize at ctest level even with distinct unicast ports).
+# and 5c donedata (30586..30599) bands. The SD multicast group + port
+# (224.244.224.245:30490) are the other SOME/IP two-host fixtures' too,
+# but each run makes its own two network namespaces
+# (run_two_host_fixture.sh), so no two runs share a multicast domain and
+# the fixture takes no ctest RESOURCE_LOCK.
 #
 # Peer participation (RFC F.X-3 D11): peer's transport.h is NOT compiled.
 # `peer_region_liveness` exists only so brake's `#peer` binding resolves

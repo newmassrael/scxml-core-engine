@@ -12,7 +12,7 @@
 # vsomeip_scxml_invoke_crossdev_parent.json on 172.16.10.1, worker =
 # vsomeip_scxml_invoke_crossdev_worker.json on 172.16.10.2) and the two
 # discover each other through SOME/IP-SD multicast over the veth pair
-# created by setup_crossdev_netns.sh. No `transports.someip.application_name`
+# run_two_host_fixture.sh makes for the run. No `transports.someip.application_name`
 # field is declared here: §9.6 scxml-invoke uses a codegen-derived app
 # name (`<machine>[_<partition>]_sce`, RFC F.X-2) so the SCE-reserved
 # identity is decoupled from any OEM <send> target configuration.

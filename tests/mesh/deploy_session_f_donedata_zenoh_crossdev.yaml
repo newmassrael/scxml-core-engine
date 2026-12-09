@@ -24,9 +24,9 @@
 # CDR-ish framing differs per transport per SCE_MESH.md §9.6.2); the
 # parent SCXML's three sequential conds guard the decoded payload only.
 #
-# Port 17450 + dedicated RESOURCE_LOCK (zenoh_invoke_crossdev_donedata_port_17450)
-# keep parallel ctest runs of 5b lifecycle / 5c donedata from racing on
-# the same listen socket.
+# Port 17450 is bound on the parent's side of this run's own network
+# namespaces (run_two_host_fixture.sh), so no other test's listener can
+# meet it and no ctest RESOURCE_LOCK is needed.
 version: "1.0"
 topology:
   ecu_parent:

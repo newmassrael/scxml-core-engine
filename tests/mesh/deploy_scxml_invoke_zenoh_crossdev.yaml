@@ -12,15 +12,16 @@
 # in two ways:
 #   * Two ECUs instead of one → cross-device classifier emits the Zenoh
 #     ScxmlInvokeEndpoint reachability path for the peer binding.
-#   * Real IPs (172.16.10.x from setup_crossdev_netns.sh) instead of
+#   * Real IPs (172.16.10.x, which run_two_host_fixture.sh gives the two
+#     sides) instead of
 #     loopback. A relay session is unnecessary because the parent IS
 #     the listen anchor; Zenoh's connect retry handles worker-comes-up-
 #     first races without an external rendezvous endpoint.
 #
-# Port 17449 is distinct from the 1-process fixture's 17448 so parallel
-# ctest runs of the two fixtures don't serialise on the same port lock.
-# CMake registers a RESOURCE_LOCK named after the port so a future
-# fixture reusing 17449 is forced to coordinate with this one.
+# Port 17449 is bound on the parent's side of this run's own network
+# namespaces (run_two_host_fixture.sh), so it cannot meet the loopback
+# listener of another test on the same number, and CMake registers no
+# RESOURCE_LOCK for it.
 version: "1.0"
 topology:
   ecu_parent:

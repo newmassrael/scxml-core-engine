@@ -4,7 +4,7 @@
 // SCE Mesh §9.6 Session 5c — Zenoh donedata two-host roundtrip (worker).
 //
 // Listener half. Hosts THREE worker machines (param / content / nested)
-// in a single process inside the `sce-mesh-worker` netns (172.16.10.2),
+// in a single process inside the worker's network namespace (172.16.10.2),
 // mirroring the custom_tcp 2-process donedata fixture's three-router
 // shape. Each TransportRouter opens its own Zenoh peer session that
 // connects to tcp/172.16.10.1:17450; their codegen-derived
