@@ -657,7 +657,7 @@ fn a_log_expression_is_lowered_to_lua_and_shown_as_a_string() {
         "the expression is run by the engine: {machine}"
     );
     assert!(
-        machine.contains(r#"print("count: " + logged)"#),
+        machine.contains(r#"Swift.print("count: " + logged)"#),
         "the label leads the value: {machine}"
     );
     assert!(
@@ -665,7 +665,7 @@ fn a_log_expression_is_lowered_to_lua_and_shown_as_a_string() {
         "a failed expression is an error.execution: {machine}"
     );
     assert!(
-        machine.contains(r#"print("plain")"#),
+        machine.contains(r#"Swift.print("plain")"#),
         "a label alone is printed as before: {machine}"
     );
 }

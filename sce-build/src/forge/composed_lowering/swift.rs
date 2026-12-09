@@ -293,7 +293,7 @@ pub(crate) fn swift_unit_union_read(
             // one Swift warns is never run.
             let rest = if unit_union_leaves_others(union, left) {
                 format!(
-                    "default: preconditionFailure(\"{}\"); ",
+                    "default: Swift.preconditionFailure(\"{}\"); ",
                     crate::filters::escape_swift(unit_union_other_case(union, left))
                 )
             } else {
@@ -838,7 +838,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
         let ty = &machine.ty;
         Some(format!(
             "{{ (sceName: String) -> {ty} in guard let sceCrossed = {ty}(declaredName: sceName) \
-             else {{ preconditionFailure(\"the machine's enum of `{}` declares every variant its \
+             else {{ Swift.preconditionFailure(\"the machine's enum of `{}` declares every variant its \
              unit's does, \\(sceName) among them\") }}; return sceCrossed }}(({}).declaredName)",
             crate::filters::escape_swift(document.to_string()),
             held.text
@@ -1029,7 +1029,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
         let others = |covered: usize, variant: &str, indent: &str| {
             if covered < def.cases.len() {
                 format!(
-                    "{indent}default:\n{indent}    preconditionFailure(\"a value of {name} read as \
+                    "{indent}default:\n{indent}    Swift.preconditionFailure(\"a value of {name} read as \
                      {} is in another case\")\n",
                     crate::filters::escape_swift(variant.to_string())
                 )
@@ -1053,7 +1053,7 @@ impl ComposedSpelling for SwiftComposed<'_> {
                     variants.push_str(&format!("    case {ident}({record})\n"));
                     proven.push_str(&format!(
                         "\n    public var {read}: {record} {{\n        guard case .{ident}(let \
-                         sceRecord) = self else {{\n            preconditionFailure(\"a value of \
+                         sceRecord) = self else {{\n            Swift.preconditionFailure(\"a value of \
                          {name} read as {variant} is in another case\")\n        }}\n        \
                          return sceRecord\n    }}\n\n    public var {place}: {record} {{\n        \
                          get {{ {read} }}\n        set {{ self = .{ident}(newValue) }}\n    }}\n",
@@ -1694,7 +1694,7 @@ mod tests {
             "    public var provenFieldRadius: UInt16 {\n        switch self {\n        case \
              .circle(let sceRecord):\n            return sceRecord.radius\n        case \
              .disc(let sceRecord):\n            return sceRecord.radius\n        default:\n            \
-             preconditionFailure(",
+             Swift.preconditionFailure(",
             "    public var provenFieldRadiusPlace: UInt16 {\n        get { provenFieldRadius }\n        \
              set {\n            switch self {\n            case .circle(var sceRecord):\n                \
              sceRecord.radius = newValue\n                self = .circle(sceRecord)\n",
@@ -1702,7 +1702,11 @@ mod tests {
             assert!(text.contains(fragment), "expected `{fragment}` in:\n{text}");
         }
         assert!(!text.contains("provenDot"), "{text}");
-        assert_eq!(text.matches("preconditionFailure(").count(), 4, "{text}");
+        assert_eq!(
+            text.matches("Swift.preconditionFailure(").count(),
+            4,
+            "{text}"
+        );
     }
 
     /// A union whose every case holds the shared field leaves no case for a

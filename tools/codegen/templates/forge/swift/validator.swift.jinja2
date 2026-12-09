@@ -57,7 +57,7 @@ public final class {{ struct_name }} {
 {% endfor %}
 {% for rule in roc_rules %}
 {% if rule.is_float %}
-        if abs({{ rule.id }} - {{ rule.prev_name }}) > {{ rule.max_delta }} {
+        if Swift.abs({{ rule.id }} - {{ rule.prev_name }}) > {{ rule.max_delta }} {
             return SceForgeRuntime.ValidationResult(valid: false, reason: "{{ rule.reason_id }}_rate_of_change_exceeded")
         }
 {% elif rule.is_signed %}

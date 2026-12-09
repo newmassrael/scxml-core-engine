@@ -28165,7 +28165,7 @@ impl SwiftTarget {
         format!(
             "do {{ let sceMessage = {SWIFT_TEST_CONTEXT}.receive({}); \
              guard let {SWIFT_RECEIVED_VALUE} = sceMessage.valueAs({value}.self) else {{ \
-             preconditionFailure(\"a receive branch takes the message its guard \
+             Swift.preconditionFailure(\"a receive branch takes the message its guard \
              matched\") }}; {} = {record} }}",
             swift_text(port),
             self.payload_accessor(&template.event)
@@ -29115,7 +29115,7 @@ impl StaticTarget for SwiftTarget {
     // The label is text and the value is shown as Swift shows it, never a format.
     fn log(&self, label: &str, value: &str, _ty: InferredType) -> String {
         format!(
-            "print(\"{}\" + String(describing: {value}))",
+            "Swift.print(\"{}\" + String(describing: {value}))",
             filters::escape_swift(label.to_string())
         )
     }
@@ -29548,7 +29548,7 @@ impl StaticTarget for SwiftTarget {
                                 let crossed = |value: &str| {
                                     format!(
                                         "{{ (sceName: String) -> {ty} in guard let sceCrossed = \
-                                         {ty}(declaredName: sceName) else {{ preconditionFailure(\
+                                         {ty}(declaredName: sceName) else {{ Swift.preconditionFailure(\
                                          \"the machine's enum of `{}` declares every variant \
                                          its unit's does, \\(sceName) among them\") }}; \
                                          return sceCrossed }}({value}.declaredName)",

@@ -118,7 +118,7 @@
     /// no session.
     private var scriptSession: LuaState {
         guard let lua else {
-            preconditionFailure("the script session of {{ machine_name }} was asked for before a start established it")
+            Swift.preconditionFailure("the script session of {{ machine_name }} was asked for before a start established it")
         }
         return lua
     }

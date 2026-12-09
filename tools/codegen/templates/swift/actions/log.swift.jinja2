@@ -15,7 +15,7 @@
 {% set in_block = in_action_block is defined and in_action_block %}
                 // W3C SCXML 4.7: <log expr>
                 if let logged = evaluateText("{{ action.expr | to_lua_expr | escape_swift }}") {
-                    print({% if label %}"{{ label | escape_swift }}: " + {% endif %}logged)
+                    Swift.print({% if label %}"{{ label | escape_swift }}: " + {% endif %}logged)
                 } else {
                     raiseExecutionError(.expressionFailed, "<log> expr failed to evaluate", engine: engine)
 {% if in_block %}
@@ -23,5 +23,5 @@
 {% endif %}
                 }
 {% else %}
-                print("{{ label | escape_swift }}")
+                Swift.print("{{ label | escape_swift }}")
 {% endif %}
