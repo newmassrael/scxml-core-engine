@@ -1443,6 +1443,10 @@ pub enum DiagnosticCode {
     //    nothing. ──────────────────────────────────────────────────────
     #[serde(rename = "obligation/budget-over-unbounded-cost")]
     ObligationBudgetOverUnboundedCost,
+    // ── A machine's state has a bound (docs/adr/0169, D2 item 4): the bound
+    //    of its internal queue finds no loop that grows it. ─────────────────
+    #[serde(rename = "obligation/state-unbounded")]
+    ObligationStateUnbounded,
     // ── A codec's statement of its encode's totality (SCE_FORGE.md §4.6,
     //    docs/adr/0065): the statement disagrees with the refusals the
     //    build finds. ───────────────────────────────────────────────────
@@ -5143,6 +5147,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ObligationExemptionNotExemptible,
         // A declared budget over a cost with a value (docs/adr/0169, D2 item 5)
         ObligationBudgetOverUnboundedCost,
+        // A machine's state with a bound (docs/adr/0169, D2 item 4)
+        ObligationStateUnbounded,
         // A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065)
         CodecUndeclaredEncodeRefusal,
         CodecEncodeMayFailWithoutRefusal,
@@ -6446,6 +6452,8 @@ impl DiagnosticCode {
             | ObligationExemptionNotExemptible => Some("ADR 0169 D4"),
             // ── A declared budget over a cost with a value (docs/adr/0169, D2) ──
             ObligationBudgetOverUnboundedCost => Some("ADR 0169 D2"),
+            // ── A machine's state with a bound (docs/adr/0169, D2) ──
+            ObligationStateUnbounded => Some("ADR 0169 D2"),
 
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ──
             CodecCapacityInvalid => Some("ADR 0077 §7"),
@@ -7378,6 +7386,7 @@ impl DiagnosticCode {
             | ObligationExemptionMatchesNothing
             | ObligationExemptionNotExemptible
             | ObligationBudgetOverUnboundedCost
+            | ObligationStateUnbounded
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -8125,6 +8134,7 @@ impl DiagnosticCode {
             ObligationExemptionMatchesNothing => "obligation/exemption-matches-nothing",
             ObligationExemptionNotExemptible => "obligation/exemption-not-exemptible",
             ObligationBudgetOverUnboundedCost => "obligation/budget-over-unbounded-cost",
+            ObligationStateUnbounded => "obligation/state-unbounded",
             CodecUndeclaredEncodeRefusal => "codec/undeclared-encode-refusal",
             CodecEncodeMayFailWithoutRefusal => "codec/encode-may-fail-without-refusal",
             CodecCapacityInvalid => "codec/capacity-invalid",
@@ -12415,6 +12425,19 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             // and the record names neither.
             fix: None,
             key_fragments: vec![subject.clone(), what.clone()],
+        },
+        ValidationError::ObligationStateUnbounded { machine, reason } => DiagnosticPayload {
+            code: DiagnosticCode::ObligationStateUnbounded,
+            // The document alone holds the loop; the bound reads it from the
+            // document's own model.
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            // Which transition to change is the author's decision.
+            fix: None,
+            // The loop the bound names: a document that moves to another loop
+            // gets a new id.
+            key_fragments: vec![machine.clone(), reason.clone()],
         },
         ValidationError::CodecVariantArmUnreachable {
             codec,
@@ -22806,6 +22829,20 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:8a5acb1e173ccaf7","code":"obligation/budget-over-unbounded-cost","stage":"validation","spec":"ADR 0169 D2","message":"machine 'relay': the cost of a macrostep has no value at this build, so the budget it declares, 4096, holds nothing: a macrostep has no length: an internal event `error.execution` starts a microstep that raises more, and what that raises leads back to it, so the internal events of one macrostep are not bounded — bound the cost, or remove the <sce:budget> (docs/adr/0169, D2)","actual":"4096"}"#,
             ),
+            // A handler of error.execution that raises what it takes: the
+            // internal queue has no bound (docs/adr/0169, D2 item 4).
+            (
+                "forge/obligation-state-unbounded",
+                ValidationError::ObligationStateUnbounded {
+                    machine: "relay".into(),
+                    reason: "an internal event `error.execution` starts a microstep that raises \
+                             more, and what that raises leads back to it, so the internal events \
+                             of one macrostep are not bounded"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:c58f9179a21c679c","code":"obligation/state-unbounded","stage":"validation","spec":"ADR 0169 D2","message":"machine 'relay' holds a part of its state with no bound: an internal event `error.execution` starts a microstep that raises more, and what that raises leads back to it, so the internal events of one macrostep are not bounded (docs/adr/0169, D2)"}"#,
+            ),
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ─
             (
                 "forge/codec-undeclared-encode-refusal",
@@ -27415,6 +27452,7 @@ mod tests {
             | ObligationExemptionMatchesNothing
             | ObligationExemptionNotExemptible
             | ObligationBudgetOverUnboundedCost
+            | ObligationStateUnbounded
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -28816,6 +28854,7 @@ mod tests {
                 | ObligationExemptionMatchesNothing
                 | ObligationExemptionNotExemptible
                 | ObligationBudgetOverUnboundedCost
+                | ObligationStateUnbounded
                 | CodecUndeclaredEncodeRefusal
                 | CodecEncodeMayFailWithoutRefusal
                 | CodecCapacityInvalid
@@ -30109,6 +30148,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ObligationExemptionMatchesNothing
             | ObligationExemptionNotExemptible
             | ObligationBudgetOverUnboundedCost
+            | ObligationStateUnbounded
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid

@@ -178,8 +178,8 @@ PY
 # length of one pass, and the queue it grows without end a depth.
 mutation_case "a cycle of internal events is not refused" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''                .start(event, one.active, &ahead, &every)''',
-     r'''                .start(event, one.active, &ahead, &every)
+     r'''                .start(*event, active.clone(), ahead, &every)''',
+     r'''                .start(*event, active.clone(), ahead, &every)
                 .or(Ok::<Reach, usize>(Reach { chain: 1, held: 1, after: 0 }))''')
 PY
 
@@ -428,8 +428,8 @@ PY
 # A document a script engine evaluates is counted as if none did.
 mutation_case "a script engine document is not refused" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''        if model.needs_script_engine {''',
-     r'''        if model.needs_script_engine && false {''')
+     r'''        if self.model.needs_script_engine {''',
+     r'''        if self.model.needs_script_engine && false {''')
 PY
 
 # An eventless guard that can fail, raised again after every internal event,

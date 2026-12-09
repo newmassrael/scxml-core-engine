@@ -6080,6 +6080,31 @@ holds each backend to it. An operation that names its rule does not fail
 `error.execution` — `static_wrapping_counter.scxml` beside it holds every
 engine to that.
 
+**A machine's state has a bound** (docs/adr/0169, D2 item 4). The bound of the
+internal queue (`sce-build/src/internal_queue_bound.rs`) is read from the model
+the static lowering leaves, where it is known which statement can fail. Where it
+finds a loop (an internal event whose microstep raises what leads back to it
+through transitions that need no condition, or an eventless guard that can
+fail), the queue grows without end, and the machine is refused where every lane
+writes it (`obligation/state-unbounded`, at `validation`), the loop named in the
+message. The common one is a handler of `error.execution` that counts by
+`refusals + 1`: at the count's largest value the sum fails and raises the event
+the handler takes, again each time it is taken; `saturatingAdd(refusals, 1)`
+holds the count there and raises nothing. A construct the bound does not count
+(a script engine, an `<invoke>` that is no local child session or holds a
+`<finalize>`, a delayed `<send>` whose delivery can reach the internal queue, a
+`<send>` to `#_internal` that computes its event's name, a `<foreach>` that
+raises over a list of no declared bound, an eventless condition that reads
+`_event`, a chain of internal events that leads back to itself only through a
+transition with a condition, which can end it) leaves the queue not judged.
+Whether a macrostep ends (eventless transitions that can follow one another in a
+cycle, or one with no target) is the obligation of D2 item 3, not of the state's
+bound, and is not judged here either; W3C SCXML lets a macrostep run on, and every
+engine bounds it as it runs. The machine is not refused for any of these, and
+`sce-codegen formal obligations` names the cause in the document's
+`state_bound`. An `<invoke>` the bound does not count does not hide a loop: the
+rest of the document is walked all the same.
+
 **A call of a codec** (docs/adr/0205). A statechart may import a codec,
 `<sce:import kind="codec" src="frame.scxml" as="Frame"/>`, and the record its
 fields read as, `record:Frame`, is the value its decode answers and its encode
@@ -14535,6 +14560,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `obligation/exemption-matches-nothing` | Validation |
 | `obligation/exemption-not-exemptible` | Validation |
 | `obligation/budget-over-unbounded-cost` | Validation |
+| `obligation/state-unbounded` | Validation |
 | `codec/undeclared-encode-refusal` | Validation |
 | `codec/encode-may-fail-without-refusal` | Validation |
 | `codec/capacity-invalid` | Validation |

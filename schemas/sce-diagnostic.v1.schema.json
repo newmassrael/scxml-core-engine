@@ -194,6 +194,7 @@
         "obligation/exemption-matches-nothing",
         "obligation/exemption-not-exemptible",
         "obligation/budget-over-unbounded-cost",
+        "obligation/state-unbounded",
         "codec/undeclared-encode-refusal",
         "codec/encode-may-fail-without-refusal",
         "codec/capacity-invalid",

@@ -2604,6 +2604,17 @@ pub fn emit_model_artifacts(
     {
         return Err(locate_codegen_error(refused, source_name, model));
     }
+    // docs/adr/0169, D2 item 4: a machine whose internal queue a loop grows
+    // without end is refused, where every lane writes it, as the budget is
+    // above; after the budget, so a budget declared over such a machine is
+    // refused by its own name. A document the static lowering refuses is not
+    // judged here: each lane's lowering refuses it.
+    if let Some(refused) = internal_queue_bound::InternalQueueBound::of_document(model)
+        .ok()
+        .and_then(|bound| bound.refusal(&model.name))
+    {
+        return Err(locate_codegen_error(refused, source_name, model));
+    }
     // docs/SCE_TEST_PROFILE.md §11.9: a `test-component` is read and checked
     // on every backend, and a backend generates one only once the profile's
     // runtime lands there (`codegen_matrix::TEST_COMPONENT_BACKENDS`); every

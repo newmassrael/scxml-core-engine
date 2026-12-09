@@ -3696,6 +3696,30 @@ pub enum ValidationError {
         written: String,
     },
 
+    /// docs/adr/0169, D2 item 4: a part of a machine's state has no bound. The
+    /// bound of its internal queue finds a loop
+    /// ([`crate::internal_queue_bound::Unproven::Loop`]): an internal event
+    /// whose microstep raises what leads back to it through transitions that
+    /// need no condition (a handler of `error.execution` that runs a statement
+    /// that can fail, among them a count by `+ 1` at its largest value), or
+    /// an eventless guard that can fail. The queue grows without end. Judged where
+    /// every lane writes a machine, from the model the Rust lowering leaves
+    /// ([`crate::internal_queue_bound::as_lowered`]), so it is alike on every
+    /// lane. `reason` is the loop as the bound names it.
+    ///
+    /// No `fix`: which transition to change is the author's decision.
+    ///
+    /// Wire code: `obligation/state-unbounded`.
+    #[error(
+        "machine '{machine}' holds a part of its state with no bound: {reason} (docs/adr/0169, D2)"
+    )]
+    ObligationStateUnbounded {
+        /// The machine's name.
+        machine: String,
+        /// The loop, as the bound of the internal queue names it.
+        reason: String,
+    },
+
     /// SCE_FORGE.md §4.6, docs/adr/0065 §3: a codec that does not declare
     /// `sce:encode-may-fail="true"` states that its encode is total, and the
     /// encode refuses a value its source admits at `element`. Reported once

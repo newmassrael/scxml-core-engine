@@ -242,14 +242,16 @@
 //! `Engine::raise` is public: a host that calls it puts events on the
 //! internal queue that no document accounts for, and is outside this bound.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::bound_reading::{self, BlockPlaces, Tree};
 use crate::event_descriptor::attribute_matches;
+use crate::forge::error::{GenerateError, ValidationError};
 use crate::forge::value_path::Place;
 use crate::microstep_bounds::MicrostepBounds;
 use crate::model::{
-    Action, BlockRole, ContentBlock, ContentSite, DoneData, DoneDataContent, SCXMLModel,
+    Action, BlockRole, ContentBlock, ContentSite, Datamodel, DoneData, DoneDataContent, SCXMLModel,
 };
 
 /// The error events generated code and the engine raise into the internal
@@ -279,7 +281,131 @@ pub enum InternalQueueBound {
         /// The construct that keeps the bound from being proven, in words the
         /// generated policy repeats.
         reason: String,
+        /// Whether a loop grows the queue, or a construct this bound does not
+        /// count leaves it unjudged.
+        kind: Unproven,
     },
+}
+
+/// Why no depth is proven (docs/adr/0169, D2 item 4): a part of the machine's
+/// state that grows without end, which is refused, or one this bound does not
+/// count, which is not judged and is named as such.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unproven {
+    /// A loop that grows the internal queue: an internal event whose
+    /// microstep raises what leads back to it through transitions that need
+    /// no condition, or an eventless guard that can fail, whose error the
+    /// selection after every internal event raises again. The internal queue
+    /// has no bound (`obligation/state-unbounded`).
+    Loop,
+    /// A construct this bound does not count, named by its cause.
+    Uncounted(Uncounted),
+}
+
+/// A construct the bound of the internal queue does not count, so the queue is
+/// not judged: each is work the bound still owes (docs/adr/0169, D2 item 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Uncounted {
+    /// A script engine evaluates the document's expressions.
+    ScriptEngine,
+    /// An `<invoke>` that is no local child session, or that starts a Mesh
+    /// peer.
+    Invocation,
+    /// An `<invoke>` with a `<finalize>`, which runs before the event it
+    /// forwards.
+    Finalize,
+    /// A delayed `<send>` whose delivery can reach the internal queue after the
+    /// macrostep that made it.
+    DelayedSend,
+    /// A `<send>` that can reach `#_internal` with an event name it computes.
+    ComputedEvent,
+    /// A `<foreach>` whose body enqueues, over a list of no declared bound.
+    UnboundedForeach,
+    /// A statement this bound does not know how to count.
+    Statement,
+    /// The condition of an eventless transition reads `_event`.
+    EventlessReadsEvent,
+    /// What follows an internal event can raise more than its own microstep:
+    /// an eventless microstep after it, or a guard that can fail.
+    AfterInternalEvent,
+    /// A depth past what a queue counts.
+    PastQueueCount,
+    /// What a microstep of an internal event raises can lead back to it only
+    /// through a transition with a condition, which can end the chain; the
+    /// bound does not read conditions.
+    GuardedChain,
+    /// Eventless transitions can follow one another in a cycle: whether a
+    /// macrostep ends is docs/adr/0169's D2 item 3, which the bound does not
+    /// judge, and the cycle it reads may be one no configuration holds (two
+    /// regions of a `<parallel>`).
+    EventlessCycle,
+    /// An eventless transition with no target, which its condition alone
+    /// ends (D2 item 3, as above).
+    EventlessWithoutTarget,
+}
+
+impl Uncounted {
+    /// Every cause, in the order of the enum.
+    pub const ALL: [Self; 13] = [
+        Self::ScriptEngine,
+        Self::Invocation,
+        Self::Finalize,
+        Self::DelayedSend,
+        Self::ComputedEvent,
+        Self::UnboundedForeach,
+        Self::Statement,
+        Self::EventlessReadsEvent,
+        Self::AfterInternalEvent,
+        Self::PastQueueCount,
+        Self::GuardedChain,
+        Self::EventlessCycle,
+        Self::EventlessWithoutTarget,
+    ];
+
+    /// The cause as the obligation manifest names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ScriptEngine => "script-engine",
+            Self::Invocation => "non-local-invoke",
+            Self::Finalize => "finalize",
+            Self::DelayedSend => "delayed-send",
+            Self::ComputedEvent => "computed-event",
+            Self::UnboundedForeach => "unbounded-foreach",
+            Self::Statement => "uncounted-statement",
+            Self::EventlessReadsEvent => "eventless-reads-event",
+            Self::AfterInternalEvent => "raises-after-internal-event",
+            Self::PastQueueCount => "past-queue-count",
+            Self::GuardedChain => "guarded-internal-cycle",
+            Self::EventlessCycle => "eventless-cycle",
+            Self::EventlessWithoutTarget => "eventless-without-target",
+        }
+    }
+}
+
+/// Why the walk of a document stopped: what [`InternalQueueBound::NotProven`]
+/// records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stop {
+    kind: Unproven,
+    reason: String,
+}
+
+impl Stop {
+    /// A loop, which grows the queue or the macrostep without end.
+    fn looping(reason: String) -> Self {
+        Self {
+            kind: Unproven::Loop,
+            reason,
+        }
+    }
+
+    /// A construct this bound does not count.
+    fn uncounted(cause: Uncounted, reason: String) -> Self {
+        Self {
+            kind: Unproven::Uncounted(cause),
+            reason,
+        }
+    }
 }
 
 /// Which case of the bound a proven depth comes from.
@@ -331,7 +457,32 @@ impl InternalQueueBound {
     pub fn of(model: &SCXMLModel) -> Self {
         match Analysis::new(model).run() {
             Ok(bound) => bound,
-            Err(reason) => Self::NotProven { reason },
+            Err(Stop { kind, reason }) => Self::NotProven { reason, kind },
+        }
+    }
+
+    /// The bound of the machine `model` is, read from `model` as the static
+    /// lowering leaves it ([`as_lowered`]); `Err` with the lowering's refusal,
+    /// where which of its statements can fail is not known.
+    pub fn of_document(model: &SCXMLModel) -> Result<Self, GenerateError> {
+        as_lowered(model).map(|lowered| Self::of(&lowered))
+    }
+
+    /// The refusal of the machine `machine` whose internal queue a loop grows
+    /// without end (docs/adr/0169, D2 item 4,
+    /// `obligation/state-unbounded`). `None` for a proven depth, and for one
+    /// this bound does not count: that is not judged, and the obligation
+    /// manifest names it (`crate::formal::obligations`).
+    pub fn refusal(&self, machine: &str) -> Option<ValidationError> {
+        match self {
+            Self::NotProven {
+                reason,
+                kind: Unproven::Loop,
+            } => Some(ValidationError::ObligationStateUnbounded {
+                machine: machine.to_string(),
+                reason: reason.clone(),
+            }),
+            Self::Proven { .. } | Self::NotProven { .. } => None,
         }
     }
 
@@ -407,7 +558,7 @@ impl InternalQueueBound {
                  {held_at_once} event(s) one of the first holds on the queue at once, so \
                  {per_microstep} x (1 + {eventless_depth}) x {held_at_once} = {bound}."
             ),
-            Self::NotProven { reason } => {
+            Self::NotProven { reason, .. } => {
                 format!("No depth is proven, so it is the external queue's: {reason}.")
             }
         }
@@ -417,6 +568,22 @@ impl InternalQueueBound {
     pub fn basis_lines(&self) -> Vec<String> {
         bound_reading::wrap(&self.basis(), 72)
     }
+}
+
+/// `model` as the static lowering leaves it, which the bounds read: which
+/// statement and which guard can fail is known only once it is lowered. A
+/// document under a data model other than `sce-static` is one the lowering
+/// leaves as written (`crate::forge::static_lowering::lower`), so it is read as
+/// it is, with no copy lowered for nothing; a `sce-static` one is read from a
+/// copy the Rust lowering lowers, the one lowering every lane's verdict reads,
+/// so the verdict is alike on every lane. `Err` with that lowering's refusal.
+pub fn as_lowered(model: &SCXMLModel) -> Result<Cow<'_, SCXMLModel>, GenerateError> {
+    if model.datamodel != Datamodel::SceStatic {
+        return Ok(Cow::Borrowed(model));
+    }
+    let mut lowered = model.clone();
+    crate::forge::static_lowering::lower_rust(&mut lowered, &model.name)?;
+    Ok(Cow::Owned(lowered))
 }
 
 /// How many microsteps one macrostep of a document takes at most, read from the
@@ -442,11 +609,13 @@ impl MacrostepLength {
     pub fn of(model: &SCXMLModel) -> Result<Self, String> {
         let case = match InternalQueueBound::of(model) {
             InternalQueueBound::Proven { case, .. } => case,
-            InternalQueueBound::NotProven { reason } => return Err(reason),
+            InternalQueueBound::NotProven { reason, .. } => return Err(reason),
         };
         // Asked again where nothing is raised, which the queue's bound does
         // not need and the length does.
-        let eventless_depth = Analysis::new(model).eventless_depth()?;
+        let eventless_depth = Analysis::new(model)
+            .eventless_depth()
+            .map_err(|stop| stop.reason)?;
         let first = |per_microstep: usize| (per_microstep as u128) * (1 + eventless_depth as u128);
         let internal_events = match case {
             ProvenCase::NothingRaises => 0,
@@ -571,6 +740,11 @@ type Events = BTreeSet<usize>;
 /// of the second can wait behind its event ([`Chains::follow`]).
 type Situation<'m> = (usize, Active<'m>, Events);
 
+/// An event of the first generation by its place among those the queue can
+/// hold, with the states that can be active where it is raised and the events
+/// that can be queued ahead of it ([`Chains::start`]).
+type Start<'m> = (usize, Active<'m>, Events);
+
 /// The states a microstep that takes a transition written in `source` to
 /// `targets`, from `active`, can leave active: what lies below its domain
 /// exited ([`Tree::below`]) and what it can enter entered ([`Tree::entered`]), or
@@ -654,9 +828,12 @@ fn selected_together(model: &SCXMLModel, tree: &Tree<'_>, a: &str, b: &str) -> b
 }
 
 /// A transition that takes an event the internal queue can hold.
+#[derive(Clone)]
 struct Taker<'m> {
     /// The state it is written in.
     source: &'m str,
+    /// Whether it has a condition, which can leave it untaken.
+    guarded: bool,
     /// Its targets: none for one that exits and enters nothing.
     targets: &'m [String],
     /// The events it takes, by their place among those the queue can hold.
@@ -987,7 +1164,7 @@ impl<'m> Analysis<'m> {
 
     /// The most one run of a transition's content enqueues: the content read
     /// where `_event.data` is the payload of the event it is taken on.
-    fn transition(&mut self, transition: &crate::model::Transition) -> Result<usize, String> {
+    fn transition(&mut self, transition: &crate::model::Transition) -> Result<usize, Stop> {
         let held = self.places.enter_transition(self.model, transition);
         let run = self.block(&transition.actions);
         if held {
@@ -996,21 +1173,36 @@ impl<'m> Analysis<'m> {
         run
     }
 
-    fn run(mut self) -> Result<InternalQueueBound, String> {
-        let model = self.model;
-        if model.needs_script_engine {
-            return Err(
+    fn run(mut self) -> Result<InternalQueueBound, Stop> {
+        if self.model.needs_script_engine {
+            return Err(Stop::uncounted(
+                Uncounted::ScriptEngine,
                 "a script engine evaluates this document's expressions, and one that \
-                        fails raises error.execution in places this bound does not count (data \
-                        bindings, <donedata> and the guards of every selection)"
+                 fails raises error.execution in places this bound does not count (data \
+                 bindings, <donedata> and the guards of every selection)"
                     .to_string(),
-            );
+            ));
         }
         // What the invocations raise as they start, at the end of the
         // macrostep that entered their states, and the idlocations a script
         // engine writes as their states are entered (docs/adr/0168, stage 2,
-        // step 5).
-        let invocations = self.invocations()?;
+        // step 5). An invocation this bound does not count leaves the depth
+        // unproven, and the rest of the document is walked all the same: a
+        // loop it holds is refused whatever else is not counted
+        // (docs/adr/0169, D2 item 4).
+        let invocations = self.invocations();
+        let walked = self.walk(invocations.as_ref().map_or(0, |count| *count));
+        match (walked, invocations) {
+            (Err(stop), _) if stop.kind == Unproven::Loop => Err(stop),
+            (_, Err(stop)) => Err(stop),
+            (walked, Ok(_)) => walked,
+        }
+    }
+
+    /// The bound of the document, `invocations` the most its invocations
+    /// raise as they start.
+    fn walk(&mut self, invocations: usize) -> Result<InternalQueueBound, Stop> {
+        let model = self.model;
         if self.raises_execution {
             for (id, state) in &model.states {
                 if state
@@ -1018,11 +1210,11 @@ impl<'m> Analysis<'m> {
                     .iter()
                     .any(|t| t.event.is_empty() && t.native_guard_fails)
                 {
-                    return Err(format!(
+                    return Err(Stop::looping(format!(
                         "the guard of an eventless transition of `{id}` can fail, and the \
                          eventless selection that raises error.execution for it runs again \
                          after every internal event"
-                    ));
+                    )));
                 }
             }
         }
@@ -1067,9 +1259,12 @@ impl<'m> Analysis<'m> {
             let bound = before_first_dequeue
                 .filter(|bound| *bound <= usize::from(u16::MAX))
                 .ok_or_else(|| {
-                    format!(
-                        "{per_microstep} x (1 + {eventless_depth}) is more than a queue counts \
-                         (65535)"
+                    Stop::uncounted(
+                        Uncounted::PastQueueCount,
+                        format!(
+                            "{per_microstep} x (1 + {eventless_depth}) is more than a queue \
+                             counts (65535)"
+                        ),
                     )
                 })?;
             return Ok(InternalQueueBound::Proven {
@@ -1087,11 +1282,14 @@ impl<'m> Analysis<'m> {
             .and_then(|(queued, held)| Some((queued.checked_mul(held)?, held)))
             .filter(|(bound, _)| *bound <= usize::from(u16::MAX))
             .ok_or_else(|| {
-                format!(
-                    "{per_microstep} x (1 + {eventless_depth}) x {held_at_once}, what each event \
-                     raised before the first dequeue and its chains of at most {cascade_depth} \
-                     internal event(s), each enqueuing at most {per_internal_event}, hold at \
-                     once, is more than a queue counts (65535)"
+                Stop::uncounted(
+                    Uncounted::PastQueueCount,
+                    format!(
+                        "{per_microstep} x (1 + {eventless_depth}) x {held_at_once}, what each \
+                         event raised before the first dequeue and its chains of at most \
+                         {cascade_depth} internal event(s), each enqueuing at most \
+                         {per_internal_event}, hold at once, is more than a queue counts (65535)"
+                    ),
                 )
             })?;
         Ok(InternalQueueBound::Proven {
@@ -1134,28 +1332,37 @@ impl<'m> Analysis<'m> {
     /// Every invocation of a microstep's entry set starts once the macrostep is
     /// complete, so the sum over all of them is an overcount of what one start
     /// raises, never an undercount. Any other invocation is not proven.
-    fn invocations(&mut self) -> Result<usize, String> {
+    fn invocations(&mut self) -> Result<usize, Stop> {
         let model = self.model;
         let mut count = 0usize;
         for (id, state) in &model.states {
             for invoke in &state.invokes {
                 let crate::model::Invoke::Scxml(info) = invoke else {
-                    return Err(format!(
-                        "the state `{id}` holds an <invoke> that is no local child session \
+                    return Err(Stop::uncounted(
+                        Uncounted::Invocation,
+                        format!(
+                            "the state `{id}` holds an <invoke> that is no local child session \
                          (a hybrid, host-run, Mesh or unsupported one), which raises its errors \
                          when it starts, after the macrostep, in ways this bound does not count"
+                        ),
                     ));
                 };
                 if info.remote_mesh_target.is_some() {
-                    return Err(format!(
-                        "the state `{id}` invokes a Mesh peer, whose start this bound does \
+                    return Err(Stop::uncounted(
+                        Uncounted::Invocation,
+                        format!(
+                            "the state `{id}` invokes a Mesh peer, whose start this bound does \
                          not count"
+                        ),
                     ));
                 }
                 if !info.finalize_content.trim().is_empty() {
-                    return Err(format!(
-                        "the state `{id}` holds an <invoke> whose <finalize> runs before the \
+                    return Err(Stop::uncounted(
+                        Uncounted::Finalize,
+                        format!(
+                            "the state `{id}` holds an <invoke> whose <finalize> runs before the \
                          event it forwards"
+                        ),
                     ));
                 }
                 let common = &info.common;
@@ -1189,13 +1396,13 @@ impl<'m> Analysis<'m> {
     }
 
     /// The most one run of a block enqueues.
-    fn block(&mut self, actions: &[Action]) -> Result<usize, String> {
+    fn block(&mut self, actions: &[Action]) -> Result<usize, Stop> {
         Ok(self.list(actions)?.worst())
     }
 
     /// A list of statements: what each runs to its end enqueues, or, when one
     /// ends the block, what those before it enqueued and what it did.
-    fn list(&mut self, actions: &[Action]) -> Result<Cost, String> {
+    fn list(&mut self, actions: &[Action]) -> Result<Cost, Stop> {
         let mut cost = Cost::NONE;
         for action in actions {
             let one = self.statement(action)?;
@@ -1205,7 +1412,7 @@ impl<'m> Analysis<'m> {
         Ok(cost)
     }
 
-    fn statement(&mut self, action: &Action) -> Result<Cost, String> {
+    fn statement(&mut self, action: &Action) -> Result<Cost, Stop> {
         match action.action_type.as_str() {
             "raise" => {
                 self.held.insert(action.event.clone());
@@ -1276,8 +1483,9 @@ impl<'m> Analysis<'m> {
             "if" => self.conditional(action),
             "foreach" => self.foreach(action),
             "script" if action.content.is_empty() => Ok(Cost::NONE),
-            other => Err(format!(
-                "a <{other}> statement is not one this bound knows how to count"
+            other => Err(Stop::uncounted(
+                Uncounted::Statement,
+                format!("a <{other}> statement is not one this bound knows how to count"),
             )),
         }
     }
@@ -1285,7 +1493,7 @@ impl<'m> Analysis<'m> {
     /// An `<if>`: the branch the chain takes, after the conditions before it,
     /// each of which may have failed and raised its error. A failed condition
     /// is false, so the chain goes on, and ends the block once it has run.
-    fn conditional(&mut self, action: &Action) -> Result<Cost, String> {
+    fn conditional(&mut self, action: &Action) -> Result<Cost, Stop> {
         // The branches through the model's one definition of what lies inside
         // an action, in document order: the then-block (selected by the
         // action's own condition), each `<elseif>`, then the `<else>`.
@@ -1320,7 +1528,7 @@ impl<'m> Analysis<'m> {
     /// limit name. A body that enqueues anything over a list whose bound the
     /// model does not state is not proven; a body that only fails raises once
     /// however many items there are.
-    fn foreach(&mut self, action: &Action) -> Result<Cost, String> {
+    fn foreach(&mut self, action: &Action) -> Result<Cost, Stop> {
         // A loop over a place held at a key of a map that a lowering opens by
         // reading the place may fail there, a key on the way absent, raising its
         // error and running no loop (docs/adr/0108, D12 rules 3 and 8).
@@ -1337,7 +1545,7 @@ impl<'m> Analysis<'m> {
     }
 
     /// The loop of a `<foreach>` once it is open: each pass of its body.
-    fn walked(&mut self, action: &Action) -> Result<Cost, String> {
+    fn walked(&mut self, action: &Action) -> Result<Cost, Stop> {
         // The list walked is a place, a variable's, the payload's or an
         // enclosing item's, and its item is a place of its body's.
         let list = self.places.walked_list(action);
@@ -1355,10 +1563,13 @@ impl<'m> Analysis<'m> {
             return Ok(Cost::ending(body.ends));
         }
         let Some(passes) = bound_reading::passes(list.as_ref()) else {
-            return Err(format!(
-                "a <foreach> body enqueues an internal event on each pass, and `{}` is not a \
+            return Err(Stop::uncounted(
+                Uncounted::UnboundedForeach,
+                format!(
+                    "a <foreach> body enqueues an internal event on each pass, and `{}` is not a \
                  list whose bound the document declares, so the passes are not counted",
-                action.array.trim()
+                    action.array.trim()
+                ),
             ));
         };
         Ok(Cost {
@@ -1371,7 +1582,7 @@ impl<'m> Analysis<'m> {
     }
 
     /// A `<send>`: its delivery, and its errors when it can fail.
-    fn send(&mut self, action: &Action) -> Result<Cost, String> {
+    fn send(&mut self, action: &Action) -> Result<Cost, Stop> {
         let host_served = action.send_type_host_served;
         // docs/adr/0114, D1: a fact said into the session's journal is taken as
         // `<raise>` takes its event, and a record with no encoding is the
@@ -1441,18 +1652,22 @@ impl<'m> Analysis<'m> {
                 } else {
                     action.target.as_str()
                 };
-                return Err(format!(
+                return Err(Stop::uncounted(
+                    Uncounted::DelayedSend,
+                    format!(
                     "a delayed <send> to {target} is delivered after the macrostep that made it, \
                      and its delivery can reach the internal queue"
+                ),
                 ));
             }
         } else if to_internal || computed_target {
             if computed_event {
-                return Err(
+                return Err(Stop::uncounted(
+                    Uncounted::ComputedEvent,
                     "a <send> that can reach #_internal computes its event's name, so it \
-                            can put any event the document names on the internal queue"
+                     can put any event the document names on the internal queue"
                         .to_string(),
-                );
+                ));
             }
             self.held.insert(action.event.clone());
             1
@@ -1576,7 +1791,7 @@ impl<'m> Analysis<'m> {
     /// active once that microstep has run, may enqueue anything, and no guard
     /// asked for one may fail, so what follows a dequeue is that microstep's
     /// alone.
-    fn internal_events_settle(&mut self) -> Result<Option<InternalChains>, String> {
+    fn internal_events_settle(&mut self) -> Result<Option<InternalChains>, Stop> {
         let model = self.model;
         // Where each event of the first generation is raised, read by a walk of
         // the document that adds no event the first one did not.
@@ -1624,6 +1839,7 @@ impl<'m> Analysis<'m> {
                 // whole document before this one, so each is among `held`.
                 takers.push(Taker {
                     source: id.as_str(),
+                    guarded: !transition.cond.trim().is_empty(),
                     targets: &transition.targets,
                     takes: taken,
                     count: enqueued.count,
@@ -1644,27 +1860,24 @@ impl<'m> Analysis<'m> {
         let place = |name: &String| held.iter().position(|known| known == name);
         let every: Events = (0..held.len()).collect();
         let mut chains = Chains::of(model, &held, &takers);
+        let starts: Vec<Start<'m>> = first_generation
+            .into_iter()
+            .filter_map(|one| {
+                let event = place(&one.event)?;
+                let ahead: Events = match &one.ahead {
+                    Some(names) => names.iter().filter_map(place).collect(),
+                    None => every.clone(),
+                };
+                Some((event, one.active, ahead))
+            })
+            .collect();
         let mut cascade_depth = 0usize;
         let mut held_at_once = 1u128;
         let mut followed_by = 0u128;
-        for one in first_generation {
-            let Some(event) = place(&one.event) else {
-                continue;
-            };
-            let ahead: Events = match &one.ahead {
-                Some(names) => names.iter().filter_map(place).collect(),
-                None => every.clone(),
-            };
+        for (event, active, ahead) in &starts {
             let reach = chains
-                .start(event, one.active, &ahead, &every)
-                .map_err(|at| {
-                    format!(
-                        "an internal event `{}` starts a microstep that raises more, and what \
-                         that raises leads back to it, so the internal events of one macrostep \
-                         are not bounded",
-                        held[takers[at].takes[0]]
-                    )
-                })?;
+                .start(*event, active.clone(), ahead, &every)
+                .map_err(|at| chain_stop(model, &held, &takers, &starts, &every, at))?;
             cascade_depth = cascade_depth.max(reach.chain);
             held_at_once = held_at_once.max(reach.held);
             followed_by = followed_by.max(reach.after);
@@ -1677,17 +1890,23 @@ impl<'m> Analysis<'m> {
             }
             for eventless in state.transitions.iter().filter(|t| t.event.is_empty()) {
                 if self.microstep_raises(id, eventless)? {
-                    return Err(format!(
-                        "{takes}, and the eventless transition of `{id}` can follow the \
+                    return Err(Stop::uncounted(
+                        Uncounted::AfterInternalEvent,
+                        format!(
+                            "{takes}, and the eventless transition of `{id}` can follow the \
                          microstep it starts and raise more"
+                        ),
                     ));
                 }
             }
         }
         if self.selection_errors() > 0 {
-            return Err(format!(
-                "{takes}, and a guard of a transition with an event can fail, which raises \
+            return Err(Stop::uncounted(
+                Uncounted::AfterInternalEvent,
+                format!(
+                    "{takes}, and a guard of a transition with an event can fail, which raises \
                  error.execution each time an internal event is taken"
+                ),
             ));
         }
         // No chain a macrostep runs holds a transition that enqueues: what it
@@ -1722,7 +1941,7 @@ impl<'m> Analysis<'m> {
     /// `done.state` event and an error raised outside a block (a `<donedata>`'s,
     /// a guard's, an invocation's) are read from every state with every event
     /// ahead.
-    fn first_generation(&mut self) -> Result<Vec<FirstRaised<'m>>, String> {
+    fn first_generation(&mut self) -> Result<Vec<FirstRaised<'m>>, Stop> {
         let model = self.model;
         let tree = Tree::of(model);
         let every_state: Active<'m> = model.states.keys().map(String::as_str).collect();
@@ -1740,7 +1959,13 @@ impl<'m> Analysis<'m> {
             }
         }
         outside.extend(self.capturing(|this| Ok(this.selection_errors()))?.1);
-        outside.extend(self.capturing(|this| this.invocations())?.1);
+        // An invocation this bound does not count is reported by `run`, which
+        // asks for it apart; what the rest raises is read all the same, so a
+        // loop beside it is still found.
+        outside.extend(
+            self.capturing(|this| Ok(this.invocations().unwrap_or_default()))?
+                .1,
+        );
         let blocks = model.content_blocks();
         let mut statements = Vec::with_capacity(blocks.len());
         for block in &blocks {
@@ -1808,7 +2033,7 @@ impl<'m> Analysis<'m> {
 
     /// What each statement written directly in `block` can enqueue, in order:
     /// the most, and the events by name ([`capturing`](Self::capturing)).
-    fn statements(&mut self, block: &ContentBlock<'m>) -> Result<Vec<StatementEvents>, String> {
+    fn statements(&mut self, block: &ContentBlock<'m>) -> Result<Vec<StatementEvents>, Stop> {
         let model = self.model;
         let held = block
             .transition()
@@ -1835,8 +2060,8 @@ impl<'m> Analysis<'m> {
     /// from the document's and added to them.
     fn capturing<T>(
         &mut self,
-        walk: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<(T, BTreeSet<String>), String> {
+        walk: impl FnOnce(&mut Self) -> Result<T, Stop>,
+    ) -> Result<(T, BTreeSet<String>), Stop> {
         let document_held = std::mem::take(&mut self.held);
         let document_raises_error = std::mem::replace(&mut self.may_raise_error, false);
         let walked = walk(self);
@@ -1861,7 +2086,7 @@ impl<'m> Analysis<'m> {
         &mut self,
         source: &str,
         transition: &crate::model::Transition,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Stop> {
         Ok(self.microstep_enqueues(source, transition)?.count > 0)
     }
 
@@ -1882,7 +2107,7 @@ impl<'m> Analysis<'m> {
         &mut self,
         source: &str,
         transition: &crate::model::Transition,
-    ) -> Result<Enqueued, String> {
+    ) -> Result<Enqueued, Stop> {
         let (count, events) = self.capturing(|this| this.microstep_count(source, transition))?;
         Ok(Enqueued { count, events })
     }
@@ -1893,7 +2118,7 @@ impl<'m> Analysis<'m> {
         &mut self,
         source: &str,
         transition: &crate::model::Transition,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, Stop> {
         let mut count = self.transition(transition)?;
         if transition.targets.is_empty() {
             return Ok(count);
@@ -1969,7 +2194,7 @@ impl<'m> Analysis<'m> {
     }
 
     /// `D`: the most eventless transitions one chain of microsteps can take.
-    fn eventless_depth(&self) -> Result<usize, String> {
+    fn eventless_depth(&self) -> Result<usize, Stop> {
         let model = self.model;
         // Each eventless transition as its source and the states its targets
         // enter: a `<history>` enters its parent and states below it.
@@ -1977,16 +2202,22 @@ impl<'m> Analysis<'m> {
         for (id, state) in &model.states {
             for transition in state.transitions.iter().filter(|t| t.event.is_empty()) {
                 if transition.cond.contains("_event") {
-                    return Err(format!(
-                        "the condition of an eventless transition of `{id}` reads `_event`, \
+                    return Err(Stop::uncounted(
+                        Uncounted::EventlessReadsEvent,
+                        format!(
+                            "the condition of an eventless transition of `{id}` reads `_event`, \
                          which each internal event changes, so an eventless microstep can \
                          follow any of them"
+                        ),
                     ));
                 }
                 if transition.targets.is_empty() {
-                    return Err(format!(
-                        "an eventless transition of `{id}` has no target, so it can be taken \
+                    return Err(Stop::uncounted(
+                        Uncounted::EventlessWithoutTarget,
+                        format!(
+                            "an eventless transition of `{id}` has no target, so it can be taken \
                          again on the next microstep"
+                        ),
                     ));
                 }
                 let entered = transition
@@ -2014,10 +2245,13 @@ impl<'m> Analysis<'m> {
         let mut depth = 0usize;
         for start in 0..eventless.len() {
             let from = longest_chain(start, &next, &mut longest, &mut on_path).map_err(|at| {
-                format!(
-                    "the eventless transitions of `{}` can follow one another in a cycle, so \
-                     the microsteps of one macrostep are not bounded",
-                    eventless[at].0
+                Stop::uncounted(
+                    Uncounted::EventlessCycle,
+                    format!(
+                        "the eventless transitions of `{}` can follow one another in a cycle, so \
+                         the microsteps of one macrostep are not bounded",
+                        eventless[at].0
+                    ),
                 )
             })?;
             depth = depth.max(from);
@@ -2036,6 +2270,44 @@ fn after_conditions(failed: usize, run: Cost) -> usize {
     } else {
         run.ends
     }
+}
+
+/// Why the chains of internal events of `model` have no bound, `at` a
+/// transition of `takers` on a cycle the chains from `starts`, the events of
+/// the first generation, reach. A loop where the transitions that need no
+/// condition hold a cycle by themselves, followed from the same events of the
+/// first generation: each can be taken whatever the data, so nothing ends it
+/// (docs/adr/0169, D2 item 4). Else every cycle passes a condition, which can
+/// end it, and which this bound does not read.
+fn chain_stop<'m>(
+    model: &'m SCXMLModel,
+    held: &[String],
+    takers: &[Taker<'m>],
+    starts: &[Start<'m>],
+    every: &Events,
+    at: usize,
+) -> Stop {
+    let unguarded: Vec<Taker<'m>> = takers.iter().filter(|t| !t.guarded).cloned().collect();
+    let mut chains = Chains::of(model, held, &unguarded);
+    for (event, active, ahead) in starts {
+        if let Err(looping) = chains.start(*event, active.clone(), ahead, every) {
+            return Stop::looping(format!(
+                "an internal event `{}` starts a microstep that raises more, and what that \
+                 raises leads back to it, so the internal events of one macrostep are not \
+                 bounded",
+                held[unguarded[looping].takes[0]]
+            ));
+        }
+    }
+    Stop::uncounted(
+        Uncounted::GuardedChain,
+        format!(
+            "an internal event `{}` starts a microstep that raises more, and what that raises \
+             can lead back to it through a transition with a condition, so the internal events \
+             of one macrostep are not bounded unless a condition ends the chain",
+            held[takers[at].takes[0]]
+        ),
+    )
 }
 
 /// The most transitions on a chain from `start` through `next`, or a
@@ -2302,7 +2574,7 @@ mod tests {
 
     fn not_proven_because(bound: &InternalQueueBound, words: &str) {
         match bound {
-            InternalQueueBound::NotProven { reason } => assert!(
+            InternalQueueBound::NotProven { reason, .. } => assert!(
                 reason.contains(words),
                 "the reason should name `{words}`: {reason}"
             ),
@@ -3913,12 +4185,210 @@ mod tests {
         not_proven_because(&doc.bound(), "guard");
     }
 
+    // ── docs/adr/0169, D2 item 4: a loop is refused, the rest is not judged ──
+
+    /// The kind of `bound`'s reason, where no depth is proven.
+    fn kind_of(bound: &InternalQueueBound) -> Unproven {
+        match bound {
+            InternalQueueBound::NotProven { kind, .. } => *kind,
+            proven => panic!("expected no proven depth, got {proven:?}"),
+        }
+    }
+
+    /// `doc` with the invocation of `a` an `<invoke>` that is no local child
+    /// session, one this bound does not count.
+    fn hosting(mut doc: Doc) -> Doc {
+        let invokes = &mut doc
+            .model
+            .states
+            .get_mut("a")
+            .expect("the state is added first")
+            .invokes;
+        invokes.clear();
+        invokes.push(crate::model::Invoke::Hybrid(
+            crate::model::HybridInvokeInfo::default(),
+        ));
+        doc
+    }
+
+    /// Each loop that grows the internal queue is refused as
+    /// `obligation/state-unbounded` with the reason the bound gives: a handler
+    /// of `error.execution` that runs a statement that can fail and stays, and
+    /// an eventless guard that can fail.
+    #[test]
+    fn a_loop_of_the_internal_queue_is_refused() {
+        let handler = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .state("b", None)
+            .entry("a", vec![failing_assign()])
+            .transition("a", on("error.execution", "", vec![failing_assign()]));
+        let mut guarded = eventless("b");
+        guarded.native_guard_fails = true;
+        let guard = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .state("b", None)
+            .transition("a", guarded);
+        for doc in [&handler, &guard] {
+            let bound = doc.bound();
+            assert_eq!(kind_of(&bound), Unproven::Loop, "{bound:?}");
+            let Some(ValidationError::ObligationStateUnbounded { machine, reason }) =
+                bound.refusal("m")
+            else {
+                panic!("a loop is refused: {bound:?}");
+            };
+            assert_eq!(machine, "m");
+            assert!(bound.basis().contains(&reason), "{reason}");
+        }
+    }
+
+    /// A chain of internal events that leads back to itself only through a
+    /// transition with a condition can be ended by the condition, which the
+    /// bound does not read: not judged, not refused. The same chain with no
+    /// condition is a loop.
+    #[test]
+    fn a_chain_that_passes_a_condition_is_not_judged() {
+        let mut echo = on("ping", "", vec![raise("ping")]);
+        echo.cond = "first".to_string();
+        let conditional = Doc::new()
+            .state("a", None)
+            .entry("a", vec![raise("ping")])
+            .transition("a", echo);
+        let bound = conditional.bound();
+        assert_eq!(
+            kind_of(&bound),
+            Unproven::Uncounted(Uncounted::GuardedChain),
+            "{bound:?}"
+        );
+        assert!(bound.refusal("m").is_none());
+        not_proven_because(&bound, "condition");
+
+        let unconditional = Doc::new()
+            .state("a", None)
+            .entry("a", vec![raise("ping")])
+            .transition("a", on("ping", "", vec![raise("ping")]));
+        let bound = unconditional.bound();
+        assert_eq!(kind_of(&bound), Unproven::Loop, "{bound:?}");
+        assert!(bound.refusal("m").is_some());
+    }
+
+    /// Whether a macrostep ends is docs/adr/0169's D2 item 3, not the bound of
+    /// the state: eventless transitions in a cycle, and one with no target, are
+    /// not judged and not refused, each named by its cause.
+    #[test]
+    fn an_eventless_cycle_is_not_judged() {
+        let cycle = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .entry("b", vec![raise("note")])
+            .transition("a", on("go", "b", Vec::new()))
+            .transition("b", eventless("c"))
+            .transition("c", eventless("b"));
+        let targetless = Doc::new()
+            .state("a", None)
+            .entry("a", vec![raise("note")])
+            .transition("a", eventless(""));
+        for (doc, cause) in [
+            (&cycle, Uncounted::EventlessCycle),
+            (&targetless, Uncounted::EventlessWithoutTarget),
+        ] {
+            let bound = doc.bound();
+            assert_eq!(kind_of(&bound), Unproven::Uncounted(cause), "{bound:?}");
+            assert!(bound.refusal("m").is_none());
+        }
+        assert_eq!(Uncounted::EventlessCycle.name(), "eventless-cycle");
+    }
+
+    /// A construct the bound does not count is not judged: it is not refused,
+    /// and its cause is named.
+    #[test]
+    fn a_construct_the_bound_does_not_count_is_not_judged() {
+        let host = hosting(invoking(Vec::new()));
+        let bound = host.bound();
+        assert_eq!(
+            kind_of(&bound),
+            Unproven::Uncounted(Uncounted::Invocation),
+            "{bound:?}"
+        );
+        assert!(bound.refusal("m").is_none());
+        assert_eq!(Uncounted::Invocation.name(), "non-local-invoke");
+        let mut script = Doc::new().state("a", None);
+        script.model.needs_script_engine = true;
+        assert_eq!(
+            kind_of(&script.bound()),
+            Unproven::Uncounted(Uncounted::ScriptEngine)
+        );
+        assert!(script.bound().refusal("m").is_none());
+    }
+
+    /// The walk goes on past an invocation the bound does not count, so a loop
+    /// beside it is found and refused; without the loop the invocation's
+    /// reason stands, as the policy states it.
+    #[test]
+    fn a_loop_beside_an_uncounted_invocation_is_still_refused() {
+        let looping = hosting(
+            invoking(Vec::new())
+                .names("error.execution")
+                .entry("a", vec![failing_assign()])
+                .transition("a", on("error.execution", "", vec![failing_assign()])),
+        );
+        let bound = looping.bound();
+        assert_eq!(kind_of(&bound), Unproven::Loop, "{bound:?}");
+        assert!(bound.refusal("m").is_some());
+        not_proven_because(&bound, "error.execution");
+
+        let quiet = hosting(invoking(Vec::new()).names("error.execution"));
+        not_proven_because(&quiet.bound(), "no local child session");
+    }
+
+    /// A `sce-static` handler of `error.execution` that counts by `+ 1` fails
+    /// at the count's largest value and raises the event it takes, so the
+    /// machine is refused; counted by `saturatingAdd`, the handler raises
+    /// nothing and the depth is proven. Read as every lane reads it
+    /// ([`InternalQueueBound::of_document`]).
+    #[test]
+    fn a_handler_that_counts_by_a_sum_that_can_fail_is_refused() {
+        let read = |count: &str| {
+            let document = format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="m">
+  <datamodel>
+    <data id="count" sce:type="uint8" expr="0"/>
+    <data id="errors" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="tick">
+      <assign location="count" expr="count + 1"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="errors" expr="{count}"/>
+    </transition>
+  </state>
+</scxml>"#
+            );
+            let mut model = crate::parser::SCXMLParser::new()
+                .parse_string(&document, "m")
+                .expect("parses");
+            crate::analyzer::analyze(&mut model, "m.scxml");
+            InternalQueueBound::of_document(&model).expect("lowers")
+        };
+        let plus = read("errors + 1");
+        assert_eq!(kind_of(&plus), Unproven::Loop, "{plus:?}");
+        assert!(plus.refusal("m").is_some());
+        let saturating = read("saturatingAdd(errors, 1)");
+        assert!(saturating.depth().is_some(), "{saturating:?}");
+        assert!(saturating.refusal("m").is_none());
+    }
+
     #[test]
     fn the_basis_is_written_in_lines_of_a_comment_width() {
         let bound = InternalQueueBound::NotProven {
             reason: "a reason long enough to need more than one line of a comment to hold all \
                      of the words it is written in"
                 .to_string(),
+            kind: Unproven::Uncounted(Uncounted::Statement),
         };
         let lines = bound.basis_lines();
         assert!(lines.len() > 1);

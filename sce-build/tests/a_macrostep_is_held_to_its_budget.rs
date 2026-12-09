@@ -22,7 +22,8 @@
 //! A budget a document declares over a cost with no value at the build would
 //! bind nothing, and is refused (`obligation/budget-over-unbounded-cost`): a
 //! machine whose handler of `error.execution` can raise its own event has a
-//! macrostep of no length, refused with a budget and generated without one.
+//! macrostep of no length, refused with a budget by this code, and without one
+//! by the loop itself (`obligation/state-unbounded`, docs/adr/0169, D2 item 4).
 //!
 //! Every value a transition reads is costed at the type its declaration
 //! states: a variable at its `sce:type`, and a field of `_event.data` at the
@@ -340,7 +341,8 @@ fn generated_text(
 
 /// A budget declared over a macrostep of no length is refused on every
 /// backend, at `validation`, with why the macrostep has none and the budget
-/// as written; the same machine with no budget generates.
+/// as written; the same machine with no budget is refused by the loop that
+/// leaves its macrostep with no length.
 #[test]
 fn a_budget_over_a_macrostep_of_no_length_is_refused() {
     for &language in Language::ALL {
@@ -371,8 +373,16 @@ fn a_budget_over_a_macrostep_of_no_length_is_refused() {
         assert_eq!(record.actual.as_deref(), Some("4096"));
     }
     assert!(UNBOUNDED.contains(UNBOUNDED_BUDGET));
-    if let Err(refusal) = generated_text(&UNBOUNDED.replace(UNBOUNDED_BUDGET, ""), Language::Rust) {
-        panic!("unbounded with no budget is refused: {}", refusal.error);
+    match generated_text(&UNBOUNDED.replace(UNBOUNDED_BUDGET, ""), Language::Rust) {
+        Ok(_) => panic!("unbounded with no budget generated"),
+        Err(refusal) => assert!(
+            matches!(
+                refusal.error.to_diagnostics().remove(0).code,
+                DiagnosticCode::ObligationStateUnbounded
+            ),
+            "{}",
+            refusal.error
+        ),
     }
 }
 
