@@ -961,10 +961,11 @@ sce_generated_library(
 )
 ```
 
-The C library is handed the C forge runtime and the C seam runtime as implementation dependencies, so the C++ program
-that links it reads the C++ forge runtime alone. The C runtimes are no cc target in Bazel: the `deps` of a `cc_library`
-or a `cc_binary` refuse `@sce//:sce_forge_runtime_c`, and C written by hand against a runtime's headers, with no plan,
-is a `sce_c11_library` of the same file. Bazel 7 reads `implementation_deps` under
+The C library is handed the C forge runtime and the C seam runtime as implementation dependencies, as `sce_add_forge`
+links them `PRIVATE`. The C runtimes are cc targets in Bazel, and C written by hand against a runtime's headers, with
+no plan, is a `cc_library` that names them (`@sce//:sce_forge_runtime_c`, `@sce//:sce_seam_runtime_c`) among its
+`deps` or `implementation_deps`; a C++ unit may include both forge runtimes' headers, as the package's
+`both_forge_runtimes_probe` does. Bazel 7 reads `implementation_deps` under
 `--experimental_cc_implementation_deps`, which the consumer states in its `.bazelrc`. A statechart that starts a child
 machine, a C11 machine that needs a compiled tier of the C runtime, and the packaged `embed/` tree are not served by
 these rules yet (the amendment's order).
