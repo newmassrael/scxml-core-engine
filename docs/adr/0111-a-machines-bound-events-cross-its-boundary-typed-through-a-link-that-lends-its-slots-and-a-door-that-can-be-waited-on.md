@@ -2767,6 +2767,7 @@ the stack, more than one in a debug build. A host on threads with small stacks c
   and its payload is a few words too.
   `a_rust_machine_that_reads_text_lifts_a_row_s_text_and_byte_string_onto_the_heap` and the unit tests of
   `link_coupling` hold it.
-- **What remains**: an `<assign>` of a text or a byte string into a variable builds the value at the variable's
-  bound and moves it, a temporary of that bound on the stack, which writing the variable where it stands removes
-  (docs/adr/0175) for every statement, not for a link's rows alone.
+- **An assignment of the row's bytes.** An `<assign>` of a text or a byte string into a variable built the value at
+  the variable's bound and moved it, a temporary of that bound on the stack, for every statement and not for a
+  link's rows alone. docs/adr/0175, D10 (2026-12-09), writes it where the variable stands; `link_events_copier`
+  keeps the user data of the whole bound in a variable of that bound, on the same stack of 128 KiB.

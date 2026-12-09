@@ -969,7 +969,9 @@ fn main() {
     // (docs/adr/0111, D2, amendment of 2026-12-09, "A copy holds the bytes it
     // has"). `link_events_copier` imports `link_events_copied` of Step 9, whose
     // user data is bounded at 262140 bytes; its post copies each byte string
-    // onto the heap, so none of its events holds an array of that bound.
+    // onto the heap, so none of its events holds an array of that bound, and
+    // it keeps the user data in a variable of the whole bound, written where
+    // the variable stands (docs/adr/0175, D10).
     // `a_machine_receives_a_row_far_larger_than_its_stack.rs` runs it on a
     // stack far smaller than the bound.
     generate_statechart_module(
