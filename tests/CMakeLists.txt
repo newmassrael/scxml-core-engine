@@ -2809,6 +2809,9 @@ add_executable(integration_tests
     integration/InvokeParamErrorStartsTheChildAotTest.cpp
     integration/EmptyFinalizeUpdatesTheLocationTest.cpp
     integration/EmptyFinalizeUpdatesTheLocationAotTest.cpp
+    # §scxml-6.5: a <raise> and a <send> in a <finalize>, which the generated
+    # backends refuse, run on the Interpreter.
+    integration/AFinalizeRaisesAndSendsTest.cpp
     integration/HostEventReachesTheChildTest.cpp
     integration/HostEventReachesTheChildAotTest.cpp
     integration/SCXMLEventTest.cpp
