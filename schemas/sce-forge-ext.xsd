@@ -3041,7 +3041,23 @@
   <xs:element name="test-vector">
     <xs:complexType>
       <xs:choice minOccurs="0" maxOccurs="unbounded">
-        <xs:element ref="sce:decoded"/>
+        <!-- RFC §synth-5-B codec test-vector field assignment. Shape:
+             `<sce:decoded field="..." (value|hex|string)="..."/>`.
+             Declared here, local to a test vector, as the global
+             `decoded` is the records a verified payload reads as (an
+             exploration's). Variant / TLV-chain / repeat sibling element
+             names are consumer-gated; only the leaf field form is declared. -->
+        <xs:element name="decoded">
+          <xs:complexType>
+            <xs:attribute name="field" type="xs:string" use="required"/>
+            <!-- Exactly one of value / hex / string must be set (the parser
+                 validates this — XSD's xs:choice across attributes is not
+                 expressible without elaborate typing tricks). -->
+            <xs:attribute name="value" type="xs:string" use="optional"/>
+            <xs:attribute name="hex" type="xs:string" use="optional"/>
+            <xs:attribute name="string" type="xs:string" use="optional"/>
+          </xs:complexType>
+        </xs:element>
         <xs:element ref="sce:given"/>
       </xs:choice>
       <!-- `hex` is the wire bytes of a codec row, and the one argument of an
@@ -3055,24 +3071,6 @@
            optional here keeps the XSD a structural surface and lets
            the kind-aware parser return the precise diagnostic. -->
       <xs:attribute name="value" type="xs:string" use="optional"/>
-    </xs:complexType>
-  </xs:element>
-
-  <!-- RFC §synth-5-B codec test-vector field assignment. Shape:
-       `<sce:decoded field="..." (value|hex|string)="..."/>`.
-       Variant / TLV-chain / repeat sibling element names
-       (`<sce:decoded-variant>`, `<sce:decoded-chain>`,
-       `<sce:decoded-entry>`) are consumer-gated; only the leaf
-       field form is declared. -->
-  <xs:element name="decoded">
-    <xs:complexType>
-      <xs:attribute name="field" type="xs:string" use="required"/>
-      <!-- Exactly one of value / hex / string must be set (the parser
-           validates this — XSD's xs:choice across attributes is not
-           expressible without elaborate typing tricks). -->
-      <xs:attribute name="value" type="xs:string" use="optional"/>
-      <xs:attribute name="hex" type="xs:string" use="optional"/>
-      <xs:attribute name="string" type="xs:string" use="optional"/>
     </xs:complexType>
   </xs:element>
 
