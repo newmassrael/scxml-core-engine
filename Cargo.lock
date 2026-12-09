@@ -4401,6 +4401,7 @@ dependencies = [
  "sce-rust-crypto",
  "sce-rust-host-features",
  "sce-rust-mesh",
+ "sce-rust-metrics",
  "sce-rust-runtime",
  "sce-rust-session-store",
  "tokio",

@@ -50,9 +50,10 @@ use sce_rust_mesh::pool::{SessionEndpoint, SessionFactory, SessionMachine};
 use sce_rust_mesh::router::{PeerConfig, Responders};
 use sce_rust_runtime::journal::JournalEntry;
 use sce_rust_runtime::json::{self, Value};
-use sce_rust_runtime::saved_state::{SavedAct, SavedHostSend, SavedInvokes, SavedSend, SavedState};
-use sce_rust_runtime::HostSendRequest;
+use sce_rust_runtime::saved_state::{SavedAct, SavedHostSend, SavedSend, SavedState};
 use sce_rust_session_store::SessionStore;
+
+use crate::shape;
 
 /// The machine's name: the `source` of what its sessions send.
 pub const MACHINE_NAME: &str = "ledger";
@@ -95,6 +96,9 @@ pub const SEATS_KEY: &str = "seats";
 /// remembers, and so how many of its requests a duplicate is answered for with the first reply
 /// (SCE_MESH.md section 10.5). Every scenario sends one session fewer requests than this.
 pub const DEDUP_WINDOW: u32 = 128;
+
+/// deploy.yaml's `sessions.max_key_bytes` of every machine of the suite: the most bytes a key holds.
+pub const MAX_KEY_BYTES: u32 = 32;
 
 /// How the client's envelopes reach the machine: the binding's transport, as the rows of
 /// SCE_MESH.md section 16.7 name it, and its link. The core reads neither to route; the host
@@ -204,7 +208,19 @@ pub fn pooled(
     binding: Binding,
     idle_ms: u64,
 ) -> Machine {
-    let peers: &'static [Peer] = Box::leak(Box::new([Peer {
+    keyed(
+        name,
+        Box::leak(Box::new([client(binding, replies)])),
+        "key",
+        idle_ms,
+    )
+}
+
+/// The client as deploy.yaml would declare it a peer of a machine: reached over `binding`, its
+/// repeats answered with the first reply, and answered by `replies`, the reply events the
+/// deployment pairs with its requests.
+pub fn client(binding: Binding, replies: &'static [&'static str]) -> Peer {
+    Peer {
         name: CLIENT,
         config: PeerConfig {
             transport: binding.transport,
@@ -221,7 +237,18 @@ pub fn pooled(
             causal: None,
         },
         link: binding.link,
-    }]));
+    }
+}
+
+/// The machine `name` bound to `peers`, as deploy.yaml would declare a keyed pool whose key is
+/// the `field` field of what reaches it, at most [`MAX_KEY_BYTES`] long, a session staying in
+/// memory for `idle_ms` after its last event.
+pub fn keyed(
+    name: &'static str,
+    peers: &'static [Peer],
+    field: &'static str,
+    idle_ms: u64,
+) -> Machine {
     Machine {
         name,
         dedup_window: DEDUP_WINDOW,
@@ -230,8 +257,8 @@ pub fn pooled(
         open_peers: &[],
         instances: Instances::One,
         sessions: Some(Sessions {
-            key_from: KeyFrom::Field("key"),
-            max_key_bytes: 32,
+            key_from: KeyFrom::Field(field),
+            max_key_bytes: MAX_KEY_BYTES,
             idle_ms,
             max_live: 100_000,
             max_inbox: 64,
@@ -461,24 +488,8 @@ impl Held {
                 state.shape
             ));
         }
-        let number = |name: &str| -> Result<u64, String> {
-            match state.variable(name) {
-                Ok(Value::Number(digits)) => {
-                    digits.parse().map_err(|_| format!("{name} is {digits}"))
-                }
-                other => Err(format!("{name} is {other:?}")),
-            }
-        };
-        let taken = match state.variable("taken") {
-            Ok(Value::Array(items)) => items
-                .iter()
-                .map(|item| match item {
-                    Value::Text(tag) => Ok(tag.clone()),
-                    other => Err(format!("a taken tag that is {other:?}")),
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-            other => return Err(format!("taken is {other:?}")),
-        };
+        let number = |name: &str| shape::number(state, name);
+        let taken = shape::texts(state, "taken")?;
         let reminders = state
             .pending
             .iter()
@@ -522,15 +533,12 @@ impl Held {
             })
             .collect();
         pending.sort_by_key(|send| send.due);
-        SavedState {
-            shape: MACHINE_NAME.to_string(),
-            configuration: vec!["open".to_string()],
-            current: "open".to_string(),
-            variables: vec![
-                (
-                    "taken".to_string(),
-                    Value::Array(self.taken.iter().cloned().map(Value::Text).collect()),
-                ),
+        shape::saved(
+            MACHINE_NAME,
+            "open",
+            session_id(key),
+            vec![
+                ("taken".to_string(), shape::texts_value(&self.taken)),
                 (
                     "members".to_string(),
                     Value::Number(self.members.to_string()),
@@ -538,20 +546,8 @@ impl Held {
                 ("reads".to_string(), Value::Number(self.reads.to_string())),
                 ("claims".to_string(), Value::Number(self.claims.to_string())),
             ],
-            history: Vec::new(),
             pending,
-            invokes: SavedInvokes::Resumed(Vec::new()),
-            session_id: session_id(key),
-            invoke_starts: Vec::new(),
-            host_invokes: Vec::new(),
-            host_invoke_starts: Vec::new(),
-            host_invoke_token: 0,
-            auto_send_seq: 0,
-            external: Vec::new(),
-            links: Vec::new(),
-            revisions: Vec::new(),
-            features: None,
-        }
+        )
     }
 }
 
@@ -586,18 +582,7 @@ pub struct Ledger<T, E> {
 
 impl<T: Transport, E: Environment> Ledger<T, E> {
     fn send(&self, peer: &str, event: &str, data: &str, invoke_id: &str) {
-        let request = HostSendRequest {
-            processor_type: MESH_PROCESSOR_TYPE.to_string(),
-            event_name: event.to_string(),
-            target: format!("#{peer}"),
-            event_data: data.to_string(),
-            invoke_id: invoke_id.to_string(),
-            ..HostSendRequest::default()
-        };
-        self.endpoint
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .send(&request);
+        shape::send(&self.endpoint, peer, event, data, invoke_id);
     }
 
     fn take(&mut self, peer: &str, invoke_id: &str, data: &Value) {

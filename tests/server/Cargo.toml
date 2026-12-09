@@ -30,6 +30,9 @@ path = "src/main.rs"
 [dependencies]
 # The keyed session pool, its checkpoint and the envelope codec.
 sce-rust-mesh = { path = "../../backends/rust/mesh" }
+# The metrics port a pool reports to, here to none: the pools a server binds over its store are
+# built with the metrics they report to (docs/adr/0182, D6).
+sce-rust-metrics = { path = "../../backends/rust/metrics" }
 # The reference store, SQLite in WAL mode, which every scenario keeps its sessions in.
 sce-rust-session-store = { path = "../../backends/rust/session-store" }
 # The saved state a session is kept as, and the host-processor shapes a machine sends with.
