@@ -346,12 +346,14 @@ cannot write:
   that builds the local it returns where its caller's place stands, or returns whole the call of one that does,
   would have nowhere to build it.
 - `codegen/c11-wide-assignment-aliases-argument`: the assignment of a wide value a call returns where an argument
-  the call lends by its address reads the variable assigned. C11 refuses the aliased assignment of a wide value,
-  and the other lanes take it, since they hand values by value: there the argument is a value of its own, and no
-  write of the result reaches what the callee reads, where a C11 callee writes the caller's place while it reads
-  the argument through a pointer into the same storage. A narrow value, and an argument that reads another
-  variable, are written as before. A work area handed with each call was considered and refused: a call of one
-  algorithm by another hands none.
+  the call hands by an address into its caller's storage reads the variable assigned: a record, an optional record
+  or a union lent by a const pointer, and a text, a byte string or a list handed as its view (2026-12-09), since
+  the callee zeroes the place and fills it part by part while it still reads the argument. C11 refuses the aliased
+  assignment of a wide value, and the other lanes take it, since they hand values by value: there the argument is
+  a value of its own, and no write of the result reaches what the callee reads, where a C11 callee writes the
+  caller's place while it reads the argument through a pointer into the same storage. A narrow value, and an
+  argument that reads another variable, are written as before. A work area handed with each call was considered
+  and refused: a call of one algorithm by another hands none.
 
 What is left holds a value of a bound in a frame where the value is the algorithm's own, none of its caller's, each
 to be removed by its own record: a key a reader saves in a local before it walks, the `const K sce_key_` and
@@ -419,7 +421,10 @@ fixed by the contract of what they call: `forge_map_test` (each map shape finds,
 record, an optional record and a union of a text of 262141 bytes where their caller holds them on a thread of a
 128 KiB stack (the returned locals);
 `a_c11_call_made_for_nothing_is_refused_an_algorithm_that_builds_its_value_in_place` and
-`a_c11_assignment_is_refused_a_call_whose_lent_argument_reads_the_place_assigned` (the two refusals).
+`a_c11_assignment_is_refused_a_call_whose_lent_argument_reads_the_place_assigned`, and in `expr.rs`
+`a_lent_argument_that_reads_the_place_assigned_is_named`,
+`a_text_handed_by_its_view_that_reads_the_place_assigned_is_named` and
+`a_union_lent_by_its_address_that_reads_the_place_assigned_is_named` (the two refusals).
 
 ## Alternatives considered
 

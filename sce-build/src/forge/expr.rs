@@ -1483,6 +1483,31 @@ fn c11_written_whole(ty: InferredType) -> bool {
     )
 }
 
+/// Whether C11 hands an argument of `ty` to a generated algorithm as an
+/// address into the place its caller holds it in rather than as a copy
+/// (docs/adr/0175, D11): a record and an optional record lent by a const
+/// pointer ([`lend_c11_argument`]), and a text, a byte string and a list,
+/// each handed as the view of its caller's storage, and an optional one of
+/// them. A number, a `bool`, a value of an enum and an optional one of them
+/// are copied by value. A union, which this layer types `Unknown`, is lent by
+/// a const pointer too, and is told by the signature's
+/// [`crate::forge::types::FuncSig::unions`] instead.
+fn c11_handed_by_address(ty: InferredType) -> bool {
+    matches!(
+        ty,
+        InferredType::Str
+            | InferredType::Bytes
+            | InferredType::List(_)
+            | InferredType::Record(_)
+            | InferredType::Optional(
+                OptionalElem::Record
+                    | OptionalElem::Str
+                    | OptionalElem::Bytes
+                    | OptionalElem::List(_)
+            )
+    )
+}
+
 /// The C11 call of the `_take` of the generated algorithm `call` calls
 /// ([`C11_TAKEN`]): the statement's failure record, then each argument and
 /// the storage the call is handed, as the call itself would be spelled.
@@ -3557,13 +3582,15 @@ pub(crate) fn whole_call_callee(written: &str) -> Option<String> {
 }
 
 /// The argument of `written`, a whole call of a generated algorithm, that a
-/// C11 call lends by its address, a record or an optional record
-/// ([`lend_c11_argument`]), and that reads the variable `root`, as written;
-/// `None` where no such argument reads it, and for any other expression
-/// (docs/adr/0175, D11): the call writes its value where a place of `root`
-/// stands while it reads such an argument through the address it was lent,
-/// which the write would change. A narrow argument is copied before the call
-/// and reads nothing the write changes.
+/// C11 call hands by an address into its caller's storage
+/// ([`c11_handed_by_address`], and a union a parameter takes whole,
+/// [`crate::forge::types::FuncSig::unions`]), and that reads the variable
+/// `root`, as written; `None` where no such argument reads it, and for any other
+/// expression (docs/adr/0175, D11): the call writes its value where a place of
+/// `root` stands, zeroing it first and filling it part by part, while it reads
+/// such an argument through the address it was handed, which the write would
+/// change. A narrow argument is copied before the call and reads nothing the
+/// write changes.
 pub(crate) fn c11_lent_argument_reading(
     written: &str,
     ctx: &TypeCtx<'_>,
@@ -3583,10 +3610,17 @@ pub(crate) fn c11_lent_argument_reading(
     };
     let signature = ctx.lookup_func(name)?;
     args.iter()
-        .zip(&signature.params)
-        .filter(|(_, param)| c11_written_whole(**param))
-        .find(|(arg, _)| reads(arg, root))
-        .map(|(arg, _)| {
+        .enumerate()
+        .filter(|(at, _)| {
+            signature
+                .params
+                .get(*at)
+                .is_some_and(|param| c11_handed_by_address(*param))
+                || signature.unions.get(*at).is_some_and(Option::is_some)
+        })
+        .map(|(_, arg)| arg)
+        .find(|arg| reads(arg, root))
+        .map(|arg| {
             arg.span
                 .clone()
                 .and_then(|span| source.get(span))
@@ -24570,6 +24604,69 @@ mod tests {
         assert_eq!(c11_lent_argument_reading("held", &ctx, "held"), None);
         assert_eq!(
             c11_lent_argument_reading("unknown(held)", &ctx, "held"),
+            None
+        );
+    }
+
+    /// A text a C11 call is handed as the view of its caller's storage reads
+    /// the place assigned as a record lent by its address does: the call zeroes
+    /// that place before it reads the text, so the argument is named
+    /// (docs/adr/0175, D11). Turns red where `c11_lent_argument_reading`
+    /// filters the parameters by a record or an optional record alone.
+    #[test]
+    fn a_text_handed_by_its_view_that_reads_the_place_assigned_is_named() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_func(
+            "titled",
+            FuncSig::new(
+                vec![InferredType::Str, int(false, 32)],
+                InferredType::Optional(crate::forge::types::OptionalElem::Record),
+            ),
+        );
+        assert_eq!(
+            c11_lent_argument_reading("titled(held.text, 3)", &ctx, "held").as_deref(),
+            Some("held.text")
+        );
+        assert_eq!(
+            c11_lent_argument_reading("titled(other.text, held.count)", &ctx, "held"),
+            None
+        );
+    }
+
+    /// A union a C11 call is lent by a const pointer, which this layer types
+    /// `Unknown` and the signature names by position, reads the place assigned
+    /// as a record lent so does, and is named (docs/adr/0175, D11); a parameter
+    /// of `Unknown` that takes no union is copied and names nothing. Turns red
+    /// where `c11_lent_argument_reading` stops reading
+    /// `FuncSig::unions`.
+    #[test]
+    fn a_union_lent_by_its_address_that_reads_the_place_assigned_is_named() {
+        use crate::forge::types::{OptionalElem, UnionParam};
+        let returned = InferredType::Optional(OptionalElem::Record);
+        let mut ctx = TypeCtx::new();
+        let mut lent = FuncSig::new(vec![InferredType::Unknown, int(false, 32)], returned);
+        lent.unions = vec![
+            Some(UnionParam {
+                identity: "shape-identity".to_string(),
+                document: "shape".to_string(),
+            }),
+            None,
+        ];
+        ctx.insert_func("reshaped", lent);
+        ctx.insert_func(
+            "opaque",
+            FuncSig::new(vec![InferredType::Unknown, int(false, 32)], returned),
+        );
+        assert_eq!(
+            c11_lent_argument_reading("reshaped(held, 3)", &ctx, "held").as_deref(),
+            Some("held")
+        );
+        assert_eq!(
+            c11_lent_argument_reading("reshaped(other, held.count)", &ctx, "held"),
+            None
+        );
+        assert_eq!(
+            c11_lent_argument_reading("opaque(held, 3)", &ctx, "held"),
             None
         );
     }

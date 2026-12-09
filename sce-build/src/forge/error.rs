@@ -9299,10 +9299,13 @@ pub enum GenerateError {
 
     /// An algorithm generated for C11 assigns `target` the record or the
     /// optional record a call of `callee` returns, and an argument of the
-    /// call that C11 lends by its address reads `root`, the variable `target`
-    /// is a part of: the call writes the value where `target` stands while it
-    /// reads the argument through the address it was lent, so the write would
-    /// change what the call reads before it has read it (docs/adr/0175, D11).
+    /// call that C11 hands by an address into its caller's storage (a record,
+    /// an optional record or a union lent by a const pointer, a text, a byte
+    /// string or a list handed as its view) reads `root`, the variable
+    /// `target` is a part of: the call writes the value where `target` stands,
+    /// its bytes zeroed first, while it reads the argument through that
+    /// address, so the write would change what the call reads before it has
+    /// read it (docs/adr/0175, D11).
     /// A lane that hands the argument and takes the value back by value takes
     /// the assignment. Producer: the C11 lowering of `<sce:assign>` in an
     /// algorithm's body, placed at its `target`. `argument` is the argument
