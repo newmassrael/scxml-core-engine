@@ -22,7 +22,7 @@
   <sce:body>
     <sce:var name="out" type="bytes[8]"/>
     <sce:var name="k" type="uint32" init="0"/>
-    <sce:while cond="k &lt; 8">
+    <sce:while cond="k &lt; 8" max-iter="8">
       <sce:var name="b" type="uint8" init="(step &gt;&gt; (56 - 8 * k)) &amp; 255"/>
       <sce:append target="out" expr="b"/>
       <sce:assign target="k" expr="k + 1"/>

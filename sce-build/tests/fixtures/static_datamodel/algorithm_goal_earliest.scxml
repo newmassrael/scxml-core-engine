@@ -15,7 +15,7 @@
        version="1.0">
   <sce:import kind="event-schema" src="schema_goal.scxml" as="Goal"/>
   <sce:signature>
-    <sce:param name="goals" type="list&lt;record:Goal&gt;"/>
+    <sce:param name="goals" type="list&lt;record:Goal&gt;[64]"/>
     <sce:return type="optional&lt;int64&gt;"/>
   </sce:signature>
   <sce:body>

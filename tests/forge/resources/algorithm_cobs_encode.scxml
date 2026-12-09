@@ -50,7 +50,7 @@
        sce:kind="algorithm"
        version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[1024]"/>
     <sce:return type="bytes[32]" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -58,12 +58,12 @@
     <sce:var name="out" type="bytes[32]"/>
     <sce:var name="p" type="uint32" init="0"/>
     <sce:var name="done" type="bool" init="false"/>
-    <sce:while cond="done === false">
+    <sce:while cond="done === false" max-iter="1025">
       <!-- Scan a group: q advances over up to 254 non-zero bytes from p, and
            run counts them. -->
       <sce:var name="q" type="uint32" init="p"/>
       <sce:var name="run" type="uint16" init="0"/>
-      <sce:while cond="(q &lt; n) &amp;&amp; (run &lt; 254) &amp;&amp; (data[q] !== 0)">
+      <sce:while cond="(q &lt; n) &amp;&amp; (run &lt; 254) &amp;&amp; (data[q] !== 0)" max-iter="254">
         <sce:assign target="q" expr="q + 1"/>
         <sce:assign target="run" expr="run + 1"/>
       </sce:while>
@@ -71,7 +71,7 @@
       <sce:var name="code" type="uint8" init="run + 1"/>
       <sce:append target="out" expr="code"/>
       <sce:var name="k" type="uint32" init="p"/>
-      <sce:while cond="k &lt; q">
+      <sce:while cond="k &lt; q" max-iter="254">
         <sce:append target="out" expr="data[k]"/>
         <sce:assign target="k" expr="k + 1"/>
       </sce:while>

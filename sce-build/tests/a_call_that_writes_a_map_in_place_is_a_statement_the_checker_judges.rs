@@ -61,7 +61,7 @@ const FORGET: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        version="1.0">
   <sce:import kind="event-schema" src="schema_map_peer.scxml" as="Zid"/>
   <sce:signature>
-    <sce:param name="resets" type="map&lt;record:Zid, uint64&gt;" inout="true"/>
+    <sce:param name="resets" type="map&lt;record:Zid, uint64&gt;[64]" inout="true"/>
   </sce:signature>
   <sce:body>
     <sce:clear target="resets"/>
@@ -329,8 +329,8 @@ const REFILL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        name="refill"
        version="1.0">
   <sce:signature>
-    <sce:param name="b" type="map&lt;uint32, uint64&gt;" inout="true"/>
-    <sce:param name="a" type="map&lt;uint32, uint64&gt;"/>
+    <sce:param name="b" type="map&lt;uint32, uint64&gt;[64]" inout="true"/>
+    <sce:param name="a" type="map&lt;uint32, uint64&gt;[64]"/>
   </sce:signature>
   <sce:body>
     <sce:clear target="b"/>

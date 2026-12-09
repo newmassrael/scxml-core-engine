@@ -32,7 +32,7 @@ const HOLDS_BYTE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="holds_byte" version="1.0">
   <sce:signature>
-    <sce:param name="text" type="string"/>
+    <sce:param name="text" type="string[256]"/>
     <sce:param name="byte" type="uint8"/>
     <sce:return type="bool"/>
   </sce:signature>
@@ -40,7 +40,7 @@ const HOLDS_BYTE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <sce:var name="n" type="uint32" init="len(text)"/>
     <sce:var name="i" type="uint32" init="0"/>
     <sce:var name="found" type="bool" init="false"/>
-    <sce:while cond="i &lt; n">
+    <sce:while cond="i &lt; n" max-iter="256">
       <sce:if cond="text[i] === byte">
         <sce:assign target="found" expr="true"/>
       </sce:if>

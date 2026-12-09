@@ -356,7 +356,7 @@ fn a_test_vector_value_outside_its_type_is_refused() {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" version="1.0" name="tv_wide">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="uint8"/>
   </sce:signature>
   <sce:body>

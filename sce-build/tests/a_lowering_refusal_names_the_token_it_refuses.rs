@@ -403,7 +403,7 @@ const ALGORITHM_CALL_ARGUMENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_alg_call_argument" version="1.0">
   <sce:import kind="algorithm" src="probe_match.scxml" as="matched"/>
   <sce:signature>
-    <sce:param name="frame" type="bytes"/>
+    <sce:param name="frame" type="bytes[256]"/>
     <sce:param name="reading" type="uint16"/>
     <sce:return type="uint16"/>
   </sce:signature>

@@ -17,7 +17,7 @@
   <sce:import kind="algorithm" src="algorithm_id_after.scxml" as="After"/>
   <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>
   <sce:signature>
-    <sce:param name="ranked" type="map&lt;uint32, int32, order:After&gt;" inout="true"/>
+    <sce:param name="ranked" type="map&lt;uint32, int32, order:After&gt;[64]" inout="true"/>
     <sce:param name="id" type="uint32"/>
     <sce:param name="amount" type="int32"/>
     <sce:return type="bool"/>

@@ -13,8 +13,8 @@
        version="1.0">
   <sce:import kind="event-schema" src="sce:std/text/text_slot.scxml" as="Slot"/>
   <sce:signature>
-    <sce:param name="title" type="string"/>
-    <sce:param name="slots" type="list&lt;record:Slot&gt;"/>
+    <sce:param name="title" type="string[64]"/>
+    <sce:param name="slots" type="list&lt;record:Slot&gt;[64]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>

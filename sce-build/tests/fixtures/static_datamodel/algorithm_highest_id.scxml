@@ -16,7 +16,7 @@
        version="1.0">
   <sce:import kind="algorithm" src="algorithm_id_after.scxml" as="After"/>
   <sce:signature>
-    <sce:param name="amounts" type="map&lt;uint32, int32&gt;"/>
+    <sce:param name="amounts" type="map&lt;uint32, int32&gt;[64]"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>

@@ -69,7 +69,7 @@ fn refused_code(result: Result<GeneratedOutput, Located<ForgeError>>) -> (Diagno
     (record.code, err.error.to_string())
 }
 
-const TAKES_SHAPES: &str = r#"    <sce:param name="shapes" type="list&lt;union:Shape&gt;"/>
+const TAKES_SHAPES: &str = r#"    <sce:param name="shapes" type="list&lt;union:Shape&gt;[64]"/>
     <sce:param name="at" type="uint32"/>
     <sce:return type="uint16" may-fail="true"/>"#;
 
@@ -151,7 +151,7 @@ fn a_union_local_copies_only_an_element_of_a_list_of_its_union() {
 /// only a body that may fail can hand on.
 #[test]
 fn a_union_local_is_copied_from_an_element_only_where_the_body_may_fail() {
-    let signature = r#"    <sce:param name="shapes" type="list&lt;union:Shape&gt;"/>
+    let signature = r#"    <sce:param name="shapes" type="list&lt;union:Shape&gt;[64]"/>
     <sce:param name="at" type="uint32"/>
     <sce:return type="uint16"/>"#;
     let body = format!(
@@ -185,7 +185,7 @@ fn a_union_local_takes_its_init_or_its_sets_and_not_both() {
 /// the name that holds it, and nothing else.
 #[test]
 fn a_list_of_unions_is_appended_a_union_of_its_document_by_name() {
-    let signature = r#"    <sce:param name="shapes" type="list&lt;union:Shape&gt;"/>
+    let signature = r#"    <sce:param name="shapes" type="list&lt;union:Shape&gt;[64]"/>
     <sce:param name="at" type="uint32"/>
     <sce:return type="list&lt;union:Shape&gt;[4]" may-fail="true"/>"#;
     let body = r#"    <sce:var name="kept" type="list&lt;union:Shape&gt;[4]"/>

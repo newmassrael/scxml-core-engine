@@ -30,7 +30,7 @@
     <sce:append target="out" expr="pci"/>
     <sce:append target="out" expr="block"/>
     <sce:append target="out" expr="gap"/>
-    <sce:while cond="len(out) &lt; 8">
+    <sce:while cond="len(out) &lt; 8" max-iter="5">
       <sce:append target="out" expr="204"/>
     </sce:while>
     <sce:return expr="out"/>

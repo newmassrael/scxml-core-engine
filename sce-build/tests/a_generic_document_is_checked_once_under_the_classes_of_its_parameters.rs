@@ -111,7 +111,7 @@ fn members_named(err: &Located<ForgeError>) -> Vec<String> {
 fn a_maps_value_returned(classes: &str) -> String {
     algorithm(
         &format!(r#"  <sce:type-param name="T" of="{classes}"/>"#),
-        r#"    <sce:param name="m" type="map&lt;uint8, $T&gt;"/>
+        r#"    <sce:param name="m" type="map&lt;uint8, $T&gt;[64]"/>
     <sce:return type="$T" may-fail="true"/>"#,
         r#"    <sce:return expr="m[0]"/>"#,
     )
@@ -139,7 +139,7 @@ fn each_class_admits_what_it_grants() {
         r#"  <sce:type-param name="K" of="key"/>"#,
         r#"    <sce:param name="a" type="$K"/>
     <sce:param name="b" type="$K"/>
-    <sce:param name="m" type="map&lt;$K, uint8&gt;"/>
+    <sce:param name="m" type="map&lt;$K, uint8&gt;[64]"/>
     <sce:return type="bool"/>"#,
         r#"    <sce:return expr="a === b"/>"#,
     ));
@@ -147,7 +147,7 @@ fn each_class_admits_what_it_grants() {
     parse(&algorithm(
         r#"  <sce:type-param name="T" of="scalar"/>"#,
         r#"    <sce:param name="x" type="$T"/>
-    <sce:param name="xs" type="list&lt;$T&gt;"/>
+    <sce:param name="xs" type="list&lt;$T&gt;[64]"/>
     <sce:return type="$T"/>"#,
         r#"    <sce:var name="y" type="$T" init="x"/>
     <sce:return expr="y"/>"#,
@@ -221,7 +221,7 @@ fn each_rule_of_the_table_refuses_a_parameter_whose_classes_do_not_entail_it() {
     refused_by(
         &algorithm(
             r#"  <sce:type-param name="K" of="wire"/>"#,
-            r#"    <sce:param name="m" type="map&lt;$K, uint8&gt;"/>
+            r#"    <sce:param name="m" type="map&lt;$K, uint8&gt;[64]"/>
     <sce:return type="bool"/>"#,
             r#"    <sce:return expr="true"/>"#,
         ),
@@ -244,7 +244,7 @@ fn each_rule_of_the_table_refuses_a_parameter_whose_classes_do_not_entail_it() {
     refused_by(
         &algorithm(
             r#"  <sce:type-param name="V"/>"#,
-            r#"    <sce:param name="m" type="map&lt;uint8, $V&gt;"/>
+            r#"    <sce:param name="m" type="map&lt;uint8, $V&gt;[64]"/>
     <sce:return type="bool"/>"#,
             r#"    <sce:return expr="true"/>"#,
         ),
@@ -267,7 +267,7 @@ fn each_rule_of_the_table_refuses_a_parameter_whose_classes_do_not_entail_it() {
     refused_by(
         &algorithm(
             r#"  <sce:type-param name="E" of="key"/>"#,
-            r#"    <sce:param name="xs" type="list&lt;$E&gt;"/>
+            r#"    <sce:param name="xs" type="list&lt;$E&gt;[64]"/>
     <sce:return type="bool"/>"#,
             r#"    <sce:return expr="true"/>"#,
         ),
@@ -686,7 +686,7 @@ fn width_bytes() -> String {
     <sce:return type="bytes[8]"/>"#,
         r#"    <sce:var name="out" type="bytes[8]"/>
     <sce:var name="k" type="uint32" init="0"/>
-    <sce:while cond="k &lt; _x.types.$W.bits / 8">
+    <sce:while cond="k &lt; _x.types.$W.bits / 8" max-iter="8">
       <sce:var name="b" type="uint8" init="(value &gt;&gt; (8 * k)) &amp; 255"/>
       <sce:append target="out" expr="b"/>
       <sce:assign target="k" expr="k + 1"/>
@@ -830,7 +830,7 @@ fn ordered_by(declared: &str, order: &str) -> String {
   </sce:algorithm-param>"#
         ),
         &format!(
-            r#"    <sce:param name="xs" type="set&lt;$K, order:{order}&gt;"/>
+            r#"    <sce:param name="xs" type="set&lt;$K, order:{order}&gt;[64]"/>
     <sce:return type="bool"/>"#
         ),
         r#"    <sce:return expr="true"/>"#,
@@ -901,7 +901,7 @@ fn an_order_that_names_nothing_of_a_generic_is_refused_where_it_is_read() {
         algorithm(
             declarations,
             &format!(
-                r#"    <sce:param name="xs" type="set&lt;$K, order:{order}&gt;"/>
+                r#"    <sce:param name="xs" type="set&lt;$K, order:{order}&gt;[64]"/>
     <sce:return type="bool"/>"#
             ),
             r#"    <sce:return expr="true"/>"#,
@@ -944,7 +944,7 @@ fn an_order_of_a_text_key_holds_the_keys_bound_to_the_declared_parameters() {
     </sce:signature>
   </sce:algorithm-param>"#
             ),
-            r#"    <sce:param name="xs" type="set&lt;string[$N], order:before&gt;"/>
+            r#"    <sce:param name="xs" type="set&lt;string[$N], order:before&gt;[64]"/>
     <sce:return type="bool"/>"#,
             r#"    <sce:return expr="true"/>"#,
         )

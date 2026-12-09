@@ -17,7 +17,7 @@
   <sce:import kind="algorithm" src="algorithm_id_after.scxml" as="After"/>
   <sce:import kind="algorithm" src="algorithm_id_before.scxml" as="Before"/>
   <sce:signature>
-    <sce:param name="ranked" type="map&lt;uint32, int32, order:After&gt;"/>
+    <sce:param name="ranked" type="map&lt;uint32, int32, order:After&gt;[64]"/>
     <sce:param name="least" type="int32"/>
     <sce:return type="map&lt;uint32, int32, order:Before&gt;[2]" may-fail="true"/>
   </sce:signature>

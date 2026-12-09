@@ -100,7 +100,7 @@ fn a_parameter_compared_by_key_meets_the_extension_with_equality() {
     // A map keyed by it tells its keys apart by equality.
     let keyed = algorithm(
         r#"  <sce:type-param name="K" of="key"/>"#,
-        r#"    <sce:param name="m" type="map&lt;$K, uint8&gt;"/>
+        r#"    <sce:param name="m" type="map&lt;$K, uint8&gt;[64]"/>
     <sce:return type="bool"/>"#,
         r#"    <sce:return expr="true"/>"#,
     );
@@ -154,7 +154,7 @@ fn a_parameter_the_order_of_a_set_compares_meets_neither() {
       <sce:return type="bool"/>
     </sce:signature>
   </sce:algorithm-param>"#,
-        r#"    <sce:param name="xs" type="set&lt;$T, order:before&gt;"/>
+        r#"    <sce:param name="xs" type="set&lt;$T, order:before&gt;[64]"/>
     <sce:return type="bool"/>"#,
         r#"    <sce:return expr="true"/>"#,
     );

@@ -21,13 +21,13 @@ const READS_INSIDE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="xor_bytes" version="1.0">
   <sce:signature>
-    <sce:param name="frame" type="bytes"/>
+    <sce:param name="frame" type="bytes[256]"/>
     <sce:return type="uint8"/>
   </sce:signature>
   <sce:body>
     <sce:var name="acc" type="uint8" init="0"/>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; len(frame)">
+    <sce:while cond="i &lt; len(frame)" max-iter="256">
       <sce:assign target="acc" expr="acc ^ frame[i]"/>
       <sce:assign target="i" expr="i + 1"/>
     </sce:while>
@@ -41,13 +41,13 @@ const READS_PAST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="xor_bytes" version="1.0">
   <sce:signature>
-    <sce:param name="frame" type="bytes"/>
+    <sce:param name="frame" type="bytes[256]"/>
     <sce:return type="uint8"/>
   </sce:signature>
   <sce:body>
     <sce:var name="acc" type="uint8" init="0"/>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; len(frame)">
+    <sce:while cond="i &lt; len(frame)" max-iter="256">
       <sce:assign target="acc" expr="acc ^ frame[i + 1]"/>
       <sce:assign target="i" expr="i + 1"/>
     </sce:while>

@@ -40,8 +40,8 @@
        version="1.0">
   <sce:import kind="algorithm" src="algorithm_bytes_equal.scxml" as="bytes_eq"/>
   <sce:signature>
-    <sce:param name="a" type="bytes"/>
-    <sce:param name="b" type="bytes"/>
+    <sce:param name="a" type="bytes[256]"/>
+    <sce:param name="b" type="bytes[256]"/>
     <sce:return type="uint16"/>
   </sce:signature>
   <sce:body>

@@ -39,7 +39,7 @@
   <sce:import kind="bounded-collection" src="local_keyexpr_table.scxml" as="keys"/>
   <sce:import kind="algorithm" src="algorithm_bytes_equal.scxml" as="bytes_eq"/>
   <sce:signature>
-    <sce:param name="target" type="bytes"/>
+    <sce:param name="target" type="bytes[256]"/>
     <sce:return type="uint16"/>
   </sce:signature>
   <sce:body>

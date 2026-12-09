@@ -272,7 +272,7 @@ const CONTROL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <sce:import kind="algorithm" src="probe_match.scxml" as="matched"/>
   <sce:signature>
     <sce:param name="reading" type="uint16"/>
-    <sce:param name="frame" type="bytes"/>
+    <sce:param name="frame" type="bytes[256]"/>
     <sce:return type="uint16"/>
   </sce:signature>
   <sce:body>

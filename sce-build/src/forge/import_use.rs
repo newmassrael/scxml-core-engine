@@ -1061,7 +1061,7 @@ mod tests {
         let names = named(&format!(
             r#"{HEAD} sce:kind="algorithm" name="a">
                  <sce:signature>
-                   <sce:param name="data" type="bytes"/>
+                   <sce:param name="data" type="bytes[256]"/>
                    <sce:return type="bytes" returns-max-size="4"/>
                  </sce:signature>
                  <sce:body>

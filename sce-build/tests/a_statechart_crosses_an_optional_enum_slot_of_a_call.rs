@@ -257,7 +257,7 @@ fn an_optional_byte_string_slot_stays_refused_where_the_import_is_read() {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="status_next" version="1.0">
   <sce:signature>
-    <sce:param name="given" type="optional&lt;bytes&gt;"/>
+    <sce:param name="given" type="optional&lt;bytes[256]&gt;"/>
     <sce:return type="int64"/>
   </sce:signature>
   <sce:body>
