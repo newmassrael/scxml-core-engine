@@ -240,6 +240,59 @@ TEST_F(EventQueueManagerThreadSafetyTest, MixedConcurrentOperations) {
 }
 
 /**
+ * @brief processAll on several threads at once while others raise
+ *
+ * The drains take each event under the lock and handle it outside it, so they
+ * share the events between them: every event raised is handled once, by one
+ * drain, whatever the interleaving. A drain still running when the producers
+ * stop leaves nothing behind once every thread has finished, because the last
+ * drain below runs after them.
+ */
+TEST_F(EventQueueManagerThreadSafetyTest, ConcurrentProcessAllHandlesEachEventOnce) {
+    EventQueueManager<int> queue;
+    std::atomic<bool> startFlag{false};
+    std::vector<std::thread> threads;
+    std::vector<std::vector<int>> handledBy(NUM_THREADS / 2);
+
+    for (int i = 0; i < NUM_THREADS / 2; ++i) {
+        threads.emplace_back([&queue, &startFlag, i]() {
+            while (!startFlag.load()) {
+                std::this_thread::yield();
+            }
+            for (int j = 0; j < EVENTS_PER_THREAD; ++j) {
+                queue.raise(i * EVENTS_PER_THREAD + j);
+            }
+        });
+    }
+    for (int i = 0; i < NUM_THREADS / 2; ++i) {
+        threads.emplace_back([&queue, &startFlag, &handledBy, i]() {
+            while (!startFlag.load()) {
+                std::this_thread::yield();
+            }
+            queue.processAll([&handledBy, i](int event) { handledBy[i].push_back(event); });
+        });
+    }
+
+    startFlag.store(true);
+    for (auto &t : threads) {
+        t.join();
+    }
+    std::vector<int> late;
+    queue.processAll([&late](int event) { late.push_back(event); });
+
+    std::set<int> handled(late.begin(), late.end());
+    size_t total = late.size();
+    for (const auto &events : handledBy) {
+        handled.insert(events.begin(), events.end());
+        total += events.size();
+    }
+    const size_t raised = static_cast<size_t>((NUM_THREADS / 2) * EVENTS_PER_THREAD);
+    EXPECT_EQ(total, raised) << "events handled more than once, or not at all";
+    EXPECT_EQ(handled.size(), raised) << "some events were lost or handled twice";
+    EXPECT_FALSE(queue.hasEvents());
+}
+
+/**
  * @brief Test concurrent clear operations
  *
  * This test verifies that clear() is thread-safe and doesn't cause
