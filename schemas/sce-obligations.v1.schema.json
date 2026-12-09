@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-obligations.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE obligation manifest (wire schema v1)",
-  "description": "What a set of documents must be shown to hold at a build's limits, one record per obligation, derived by the generator with no input from the author (docs/adr/0169, D5, and its amendment of 2026-12-07): written by `sce-codegen --error-format=json formal obligations` on stdout as one line, from sce-build/src/formal/obligations.rs. Three kinds are derived: a statechart's inductive obligations, the statements of a composition of a deployment's machines (docs/adr/0214, D15), and of a deployment, the promise of each connector a binding names (docs/adr/0169, D3). Each obligation has a name a person reads, stable while the document keeps the node, a statement in one canonical form, the dischargers that take it in the order tried, the inputs it reads by their digests, and a key, the sha256 of everything its discharge is a function of (docs/adr/0169, D6). The kinds of obligation the generator does not derive yet are listed in `underived`. The manifest is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a set of documents must be shown to hold at a build's limits, one record per obligation, derived by the generator with no input from the author (docs/adr/0169, D5, and its amendment of 2026-12-07): written by `sce-codegen --error-format=json formal obligations` on stdout as one line, from sce-build/src/formal/obligations.rs. Four kinds are derived: a statechart's inductive obligations, each invariant of a machine's own state a properties document states (docs/adr/0115, D16), the statements of a composition of a deployment's machines (docs/adr/0214, D15), and of a deployment, the promise of each connector a binding names (docs/adr/0169, D3). Each obligation has a name a person reads, stable while the document keeps the node, a statement in one canonical form, the dischargers that take it in the order tried, the inputs it reads by their digests, and a key, the sha256 of everything its discharge is a function of (docs/adr/0169, D6). The kinds of obligation the generator does not derive yet are listed in `underived`. The manifest is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "manifest",
@@ -241,14 +241,15 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "description": "`<kind>:<document>:<node>:<invariant>:<case>`: of an inductive obligation the candidate and the case `initial` or an action of `Next`; of a composition's, the assumption as `<machine>.<req>` and the machine whose sends discharge it, or a guarantee of several machines and those machines joined by `+`; of a property's, the module of the connector and the configuration TLC checks it at, named without `.cfg`. Stable while the document keeps the node.",
+            "description": "`<kind>:<document>:<node>:<invariant>:<case>`: of an inductive obligation the candidate and the case `initial` or an action of `Next`; of an invariant's (docs/adr/0115, D16), the invariant's id and the exploration it is stated under as the case; of a composition's, the assumption as `<machine>.<req>` and the machine whose sends discharge it, or a guarantee of several machines and those machines joined by `+`; of a property's, the module of the connector and the configuration TLC checks it at, named without `.cfg`. Stable while the document keeps the node.",
             "type": "string",
             "minLength": 1
           },
           "kind": {
-            "description": "The kind of obligation: a statechart's inductive obligations (docs/adr/0169, D2), a statement of a composition of a deployment's machines (docs/adr/0214, D15), or the promise of a connector a construct requires (docs/adr/0169, D3).",
+            "description": "The kind of obligation: a statechart's inductive obligations (docs/adr/0169, D2), that an invariant of a machine's own state a properties document states holds (docs/adr/0115, D16), a statement of a composition of a deployment's machines (docs/adr/0214, D15), or the promise of a connector a construct requires (docs/adr/0169, D3).",
             "enum": [
               "inductive",
+              "invariant",
               "composition",
               "property"
             ]
@@ -263,7 +264,7 @@
             "pattern": "^/"
           },
           "statement": {
-            "description": "The obligation in the canonical form of its kind: of an inductive one `Init => C`, or `AnyState /\\ Inv /\\ A => C'` with each parameter of the action quantified over its set; of a composition's `DischargeSpec => []D`, D the invariant of the module of the discharges that states it, or `FALSE` where it can stand by nothing; of a property's `S => []I /\\ P`, the specification of the configuration TLC runs implying each invariant it checks always and each property it checks, in the order the configuration writes them.",
+            "description": "The obligation in the canonical form of its kind: of an inductive one `Init => C`, or `AnyState /\\ Inv /\\ A => C'` with each parameter of the action quantified over its set; of an invariant's, its operator as the properties module defines it, `InvariantN == obs.made => (C)`; of a composition's `DischargeSpec => []D`, D the invariant of the module of the discharges that states it, or `FALSE` where it can stand by nothing; of a property's `S => []I /\\ P`, the specification of the configuration TLC runs implying each invariant it checks always and each property it checks, in the order the configuration writes them.",
             "type": "string",
             "minLength": 1
           },
@@ -284,7 +285,7 @@
             "type": "object"
           },
           "key": {
-            "description": "The sha256 of everything the obligation's discharge is a function of, each input named and length-prefixed after the discharge store's domain and the obligation's kind. Of an inductive obligation: the statement, the invariant, the types, the flat module, its assumptions, the constants of its configuration, the semantics, the limits and the pinned archives of Apalache, TLC and Java. Of a composition's: the statement, why it is false where it is, the module of the discharges, the configuration of its run, the semantics, what carries the events between its machines and the same pinned archives. Of a property's: the statement, the module of the connector, the promise module it refines, the configuration, each other module its run reads by its name, and the pinned archives of TLC and Java, and of Apalache where a run reads a standard module of Apalache's.",
+            "description": "The sha256 of everything the obligation's discharge is a function of, each input named and length-prefixed after the discharge store's domain and the obligation's kind. Of an inductive obligation: the statement, the invariant, the types, the flat module, its assumptions, the constants of its configuration, the semantics, the limits and the pinned archives of Apalache, TLC and Java. Of an invariant's: the statement, the properties module, the machine's module, its flat module and its assumptions, the exploration's source hash, the semantics, the limits and the pinned archives of TLC and Java. Of a composition's: the statement, why it is false where it is, the module of the discharges, the configuration of its run, the semantics, what carries the events between its machines and the same pinned archives. Of a property's: the statement, the module of the connector, the promise module it refines, the configuration, each other module its run reads by its name, and the pinned archives of TLC and Java, and of Apalache where a run reads a standard module of Apalache's.",
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
           },
@@ -314,6 +315,32 @@
                       "apalache",
                       "tlc"
                     ]
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "why"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "invariant"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "inputs": {
+                  "$ref": "#/definitions/invariant_inputs"
+                },
+                "dischargers": {
+                  "items": {
+                    "const": "tlc"
                   }
                 }
               },
@@ -446,6 +473,35 @@
   "definitions": {
     "inductive_inputs": {
       "description": "What an inductive obligation reads, each by its sha256: the document's source hash, the flat module's text, the text of the module of its assumptions, and the semantics it extends.",
+      "type": "object",
+      "required": [
+        "document",
+        "model",
+        "assumptions",
+        "semantics"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "document": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "assumptions": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "semantics": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "invariant_inputs": {
+      "description": "What an obligation of an invariant reads, each by its sha256: the source hash of the properties document, the text of the properties module it is stated of, the text of the module of the machine's assumptions, and the semantics it extends (docs/adr/0115, D16).",
       "type": "object",
       "required": [
         "document",

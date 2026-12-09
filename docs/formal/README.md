@@ -917,10 +917,15 @@ module that `model --houdini` writes, in the initial states and in each action o
 name, `inductive:<document>:/scxml:<candidate>:<case>`, stable while the document keeps the candidate, its statement,
 its dischargers (Apalache's one-step check, then TLC's exploration within the bounds), the digests of what it reads,
 and its key, the digest of everything its discharge is a function of, the pinned tools' among them, by which the
-discharge cache finds its record. A document of another kind is listed with its source hash, and the kinds of
-obligation the generator does not derive yet are listed apart, each with the step that derives it. Every exemption the
-documents write (`<sce:exempt obligation reason answers>`, docs/adr/0169, D4) is listed in `exemptions`, with the
-obligation it waives, the element it stands on and its reason, and the listing counts them. A person reads one
+discharge cache finds its record. Of a properties document it lists each `<sce:invariant>` (ADR 0115, D16) under each
+exploration of its machine the set holds, named `invariant:<document>:/scxml:<id>:<exploration>`, stated as the
+properties module defines it, discharged by TLC as `formal properties` judges it, and keyed by the properties
+module, the machine's modules, the exploration, the semantics, the limits and the pinned TLC and Java; one that states
+an invariant in a set with no exploration of its machine is refused (`formal/declaration`). A document of another
+kind is listed with its source hash, and the kinds of obligation the generator does not derive yet are listed apart,
+each with the step that derives it. Every exemption the documents write (`<sce:exempt obligation reason answers>`,
+docs/adr/0169, D4) is listed in `exemptions`, with the obligation it waives, the element it stands on and its reason,
+and the listing counts them. A person reads one
 line per obligation; under `--error-format=json` the manifest is one line of JSON on stdout
 (`schemas/sce-obligations.v1.schema.json`), a build output that is never committed. No tool is run. A statechart
 with no model is `formal/no-translation` (exit 7).

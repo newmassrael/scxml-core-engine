@@ -10,6 +10,10 @@
   and what the two decisions left open settled (section "Amended 2026-12-07").
 - Amended 2026-12-09: D3's table as data of the generator, order step 9, the rows whose construct names its
   property derived and a promise the generator does not hold refused (section "Amended 2026-12-09").
+- Amended by: ADR 0115 D16 (2026-12-09, the main session under the owner's standing rule): the manifest lists each
+  invariant of a machine's own state a properties document states, a kind of its own (`invariant`), under each
+  exploration of its machine the set of documents holds, discharged by TLC and keyed by what the properties judge
+  reads; D5's "a document of another kind derives none yet" no longer holds of a properties document that states one.
 - Date: 2026-11-29
 - Requested by: the owner, after the incident the Context states, who asked for the long-term, textbook structure,
   whatever it costs.

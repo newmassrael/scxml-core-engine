@@ -76,7 +76,7 @@ use super::document_flat::capacity_constants;
 use super::document_model::{self, Options, Slots, SEMANTICS_MODULES};
 use super::properties::composition::{self, By, Kept, SPEC};
 use super::properties::deployment::{self, Member};
-use super::properties::{read_composition, Unread};
+use super::properties::{self, read_composition, Unread};
 use super::requires::{self, Connector, Row, Stated};
 use super::theorems::Action;
 use super::toolchain;
@@ -132,6 +132,14 @@ pub const DEPLOYMENT: &str = "deployment";
 /// The statement of a discharge that can stand by nothing: no discharger
 /// shows it.
 pub const UNSTATED: &str = "FALSE";
+
+/// The kind of an obligation that an invariant of a machine's own state
+/// holds (docs/adr/0115, D16).
+pub const INVARIANT: &str = "invariant";
+
+/// The discharger of an invariant's obligation: TLC, as the properties judge
+/// judges every property of the machine (docs/adr/0115, D15 and D16).
+pub const INVARIANT_DISCHARGERS: &[&str] = &["tlc"];
 
 /// The node an obligation of the whole machine is of: the document's root.
 pub const ROOT_NODE: &str = "/scxml";
@@ -339,6 +347,9 @@ pub struct Obligation {
 #[serde(untagged)]
 pub enum ObligationInputs {
     Inductive(Inputs),
+    /// Of an invariant of a machine's own state (docs/adr/0115, D16): the
+    /// properties document and the properties module it is stated of.
+    Invariant(Inputs),
     Composition(CompositionInputs),
     Property(PropertyInputs),
 }
@@ -382,12 +393,14 @@ pub struct CompositionInputs {
     pub semantics: String,
 }
 
-/// What an inductive obligation reads, each by its digest.
+/// What an inductive obligation, or an invariant's, reads, each by its
+/// digest.
 #[derive(Debug, Clone, Serialize)]
 pub struct Inputs {
     /// The document's source hash.
     pub document: String,
-    /// The flat module's text.
+    /// The text of the module the obligation is stated of: a statechart's
+    /// flat module, or the properties module of an invariant.
     pub model: String,
     /// The text of the module of its assumptions.
     pub assumptions: String,
@@ -444,6 +457,23 @@ pub fn derive(
             .collect(),
         exemptions: Vec::new(),
     };
+    // docs/adr/0115, D16: an invariant's obligations are stated under each
+    // exploration of its machine the set holds.
+    let explorations: Vec<&PathBuf> = documents
+        .iter()
+        .filter(|path| {
+            std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| DocumentKind::of(&text).map(|kind| kind.name))
+                == Some("exploration")
+        })
+        .collect();
+    let given = Given {
+        semantics: &semantics,
+        limits: &limits_text,
+        tools: &tools[1..],
+        reading,
+    };
     for path in documents {
         let shown = path.to_string_lossy().into_owned();
         if is_deployment(path) {
@@ -474,6 +504,7 @@ pub fn derive(
         // refuses it with its own diagnostic.
         let kind = DocumentKind::of(&text).map_or("statechart", |kind| kind.name);
         if kind != "statechart" {
+            let source_hash = source_hash(path, &shown, reading)?;
             // An algorithm's exemptions stand in its signature, read by the
             // parser that reads every algorithm.
             if kind == ForgeKind::Algorithm.as_attr() {
@@ -491,8 +522,18 @@ pub fn derive(
                     );
                 }
             }
+            if kind == "properties" {
+                let of = Of {
+                    path,
+                    shown: &shown,
+                    source_hash: &source_hash,
+                };
+                manifest
+                    .obligations
+                    .extend(invariant_obligations(&of, &explorations, &given)?);
+            }
             manifest.documents.push(Document {
-                source_hash: source_hash(path, &shown, reading)?,
+                source_hash,
                 document: shown,
                 kind,
                 model: None,
@@ -533,15 +574,18 @@ pub fn derive(
             invariant: houdini.candidates.clone(),
             actions: houdini.actions.clone(),
         };
+        let document_hash = source_hash(path, &shown, reading)?;
         let stated = Stated {
+            kind: INDUCTIVE,
+            dischargers: INDUCTIVE_DISCHARGERS,
             document: &shown,
-            inputs: Inputs {
-                document: source_hash(path, &shown, reading)?,
+            inputs: ObligationInputs::Inductive(Inputs {
+                document: document_hash.clone(),
                 model: record.flat_sha256.clone(),
                 assumptions: record.assumptions_sha256.clone(),
                 semantics: semantics.clone(),
-            },
-            read: [
+            }),
+            read: vec![
                 ("invariant", record.invariant.join(" /\\ ")),
                 ("types", record.types.clone().unwrap_or_default()),
                 ("flat", written.flat.clone()),
@@ -569,7 +613,7 @@ pub fn derive(
         manifest.documents.push(Document {
             document: shown.clone(),
             kind,
-            source_hash: stated.inputs.document.clone(),
+            source_hash: document_hash,
             model: Some(record),
             composition: None,
         });
@@ -705,6 +749,97 @@ fn deployment_obligations(
                     }
                 }
             }
+        }
+    }
+    Ok(obligations)
+}
+
+/// What every obligation of a set of documents is keyed by beside its own
+/// inputs: the semantics' digest, the limits as the manifest records them,
+/// the pinned archives an invariant's discharger runs on, and how each
+/// statechart is read.
+struct Given<'a> {
+    semantics: &'a str,
+    limits: &'a str,
+    tools: &'a [(&'static str, &'a str)],
+    reading: document_model::Reading<'a>,
+}
+
+/// A properties document of the set: its path, as it is shown, and its
+/// source hash.
+struct Of<'a> {
+    path: &'a Path,
+    shown: &'a str,
+    source_hash: &'a str,
+}
+
+/// The obligations of the invariants the properties document `of` states
+/// (docs/adr/0115, D16): one for each invariant under each exploration
+/// among `explorations` of the machine the document is of, named by the
+/// invariant's id and the exploration, stated as the properties module
+/// states it, discharged by TLC as the properties judge judges it, and keyed
+/// by what that judgement reads: the properties module, the machine's
+/// modules, the exploration, the semantics, the limits and the pinned TLC
+/// and Java. A document that states an invariant in a set that holds no
+/// exploration of its machine is refused by name.
+fn invariant_obligations(
+    of: &Of<'_>,
+    explorations: &[&PathBuf],
+    given: &Given<'_>,
+) -> Result<Vec<Obligation>, Unread> {
+    let model = properties::read_properties(of.path)?;
+    if model.invariants.is_empty() {
+        return Ok(Vec::new());
+    }
+    let explored: Vec<&PathBuf> = explorations
+        .iter()
+        .copied()
+        .filter(|exploration| properties::explores(&model, of.path, exploration))
+        .collect();
+    if explored.is_empty() {
+        return Err(Unread::Formal(FormalError::Declaration {
+            manifest: of.shown.to_string(),
+            problems: vec![
+                "states an invariant (docs/adr/0115, D16), and the documents given hold no \
+                 exploration of its machine, which its obligations are stated under"
+                    .to_string(),
+            ],
+        }));
+    }
+    let mut obligations = Vec::new();
+    for exploration in explored {
+        let documents = properties::read(of.path, exploration, given.reading)?;
+        let written = properties::write(&documents).map_err(Unread::Formal)?;
+        let case = exploration.to_string_lossy().into_owned();
+        let stated = Stated {
+            kind: INVARIANT,
+            dischargers: INVARIANT_DISCHARGERS,
+            document: of.shown,
+            inputs: ObligationInputs::Invariant(Inputs {
+                document: of.source_hash.to_string(),
+                model: sha256_hex(written.text.as_bytes()),
+                assumptions: sha256_hex(written.machine.assumptions.as_bytes()),
+                semantics: given.semantics.to_string(),
+            }),
+            read: vec![
+                ("properties", written.text.clone()),
+                ("machine", written.machine.text.clone()),
+                ("flat", written.machine.flat.clone()),
+                ("assumptions", written.machine.assumptions.clone()),
+                (
+                    "exploration",
+                    source_hash(exploration, &case, given.reading)?,
+                ),
+                ("semantics", given.semantics.to_string()),
+                ("limits", given.limits.to_string()),
+            ],
+            tools: given.tools,
+        };
+        for invariant in &written.invariants {
+            let statement = written
+                .statement(&invariant.operator)
+                .unwrap_or_else(|| invariant.operator.clone());
+            obligations.push(stated.obligation(&invariant.req, &case, statement));
         }
     }
     Ok(obligations)
@@ -962,20 +1097,23 @@ impl StatedComposition<'_> {
     }
 }
 
-/// What every inductive obligation of one document is stated over.
+/// What every obligation of one kind of one document is stated over.
 struct Stated<'a> {
+    kind: &'static str,
+    dischargers: &'static [&'static str],
     document: &'a str,
-    inputs: Inputs,
+    inputs: ObligationInputs,
     /// Every input of a key beside the statement, by its name.
-    read: [(&'static str, String); 7],
-    /// The pinned dischargers' archives, by their names.
-    tools: &'a [(&'static str, &'a str); 3],
+    read: Vec<(&'static str, String)>,
+    /// The pinned archives of the dischargers and what they run on, by their
+    /// names.
+    tools: &'a [(&'static str, &'a str)],
 }
 
 impl Stated<'_> {
     /// The obligation that `candidate` holds in `case`, stated as `statement`.
     fn obligation(&self, candidate: &str, case: &str, statement: String) -> Obligation {
-        let mut key = KeyInputs::obligation(INDUCTIVE).field("statement", statement.as_bytes());
+        let mut key = KeyInputs::obligation(self.kind).field("statement", statement.as_bytes());
         for (name, value) in &self.read {
             key = key.field(name, value.as_bytes());
         }
@@ -984,15 +1122,15 @@ impl Stated<'_> {
         }
         Obligation {
             name: format!(
-                "{INDUCTIVE}:{}:{ROOT_NODE}:{candidate}:{case}",
-                self.document
+                "{}:{}:{ROOT_NODE}:{candidate}:{case}",
+                self.kind, self.document
             ),
-            kind: INDUCTIVE,
+            kind: self.kind,
             document: self.document.to_string(),
             node: ROOT_NODE.to_string(),
             statement,
-            dischargers: INDUCTIVE_DISCHARGERS,
-            inputs: ObligationInputs::Inductive(self.inputs.clone()),
+            dischargers: self.dischargers,
+            inputs: self.inputs.clone(),
             key: key.key().as_str().to_string(),
             why: None,
         }
@@ -1087,6 +1225,12 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
             )),
             (None, None) if document.kind == DEPLOYMENT => lines.push(format!(
                 "{}: {} obligation(s) of the promises its bindings and pools name",
+                document.document,
+                of.len()
+            )),
+            (None, None) if !of.is_empty() => lines.push(format!(
+                "{}: {} obligation(s) of its invariants, each under each exploration of its \
+                 machine",
                 document.document,
                 of.len()
             )),
@@ -1358,7 +1502,9 @@ mod tests {
     fn composition_inputs(obligation: &Obligation) -> &CompositionInputs {
         match &obligation.inputs {
             ObligationInputs::Composition(inputs) => inputs,
-            ObligationInputs::Inductive(_) | ObligationInputs::Property(_) => {
+            ObligationInputs::Inductive(_)
+            | ObligationInputs::Invariant(_)
+            | ObligationInputs::Property(_) => {
                 panic!("{} is of no composition", obligation.name)
             }
         }
@@ -1936,7 +2082,9 @@ mod tests {
                     "OpenInstances"
                 ]
             ),
-            ObligationInputs::Inductive(_) | ObligationInputs::Composition(_) => {
+            ObligationInputs::Inductive(_)
+            | ObligationInputs::Invariant(_)
+            | ObligationInputs::Composition(_) => {
                 panic!("{} is of no property", first.name)
             }
         }
@@ -2073,6 +2221,95 @@ mod tests {
             change(&mut changed);
             assert!(held.validate(&changed).is_err(), "{case} must be refused");
         }
+    }
+
+    /// docs/adr/0115, D16: each invariant a properties document states is an
+    /// obligation of its own kind under each exploration of its machine the
+    /// set holds, stated as the properties module states it, discharged by
+    /// TLC, and keyed apart from every other; a document that states an
+    /// invariant in a set with no exploration of its machine is refused, and
+    /// one that states none derives nothing. Turns red if an invariant is
+    /// left out of the manifest, named or stated otherwise, given another
+    /// discharger, keyed alike with another, or passed over where no
+    /// exploration states it.
+    #[test]
+    fn an_invariant_is_an_obligation_of_its_machine() {
+        let properties = guard("published_values_invariant_properties.scxml");
+        let exploration = guard("published_values_exploration.scxml");
+        let manifest = match derive(
+            &[properties.clone(), exploration.clone()],
+            no_limits(),
+            document_model::Reading::default(),
+        ) {
+            Ok(manifest) => manifest,
+            Err(Unread::Document(refused)) => panic!("refused: {refused:?}"),
+            Err(Unread::Formal(err)) => panic!("refused: {err}"),
+        };
+        let shown = properties.to_string_lossy().into_owned();
+        let case = exploration.to_string_lossy().into_owned();
+        let named: Vec<&str> = manifest
+            .obligations
+            .iter()
+            .map(|o| o.name.as_str())
+            .collect();
+        assert_eq!(
+            named,
+            [
+                format!("invariant:{shown}:/scxml:takes_counted:{case}"),
+                format!("invariant:{shown}:/scxml:taken_where_held:{case}"),
+            ]
+        );
+        for obligation in &manifest.obligations {
+            assert_eq!(obligation.kind, INVARIANT);
+            assert_eq!(obligation.dischargers, ["tlc"]);
+            assert_eq!(obligation.document, shown);
+        }
+        assert!(
+            manifest.obligations[0]
+                .statement
+                .starts_with("Invariant1 == obs.made => ("),
+            "{}",
+            manifest.obligations[0].statement
+        );
+        assert!(manifest.obligations[0].statement.contains("obs.data.takes"));
+        assert_ne!(manifest.obligations[0].key, manifest.obligations[1].key);
+        let kinds: Vec<&str> = manifest.documents.iter().map(|d| d.kind).collect();
+        assert_eq!(kinds, ["properties", "exploration"]);
+        let instance = serde_json::to_value(&manifest).expect("the manifest is JSON");
+        let found: Vec<String> = match validator(&schema()).validate(&instance) {
+            Ok(()) => Vec::new(),
+            Err(errors) => errors.map(|e| e.to_string()).collect(),
+        };
+        assert!(found.is_empty(), "{found:?}");
+
+        match derive(
+            std::slice::from_ref(&properties),
+            no_limits(),
+            document_model::Reading::default(),
+        ) {
+            Err(Unread::Formal(FormalError::Declaration { problems, .. })) => assert_eq!(
+                problems,
+                [
+                    "states an invariant (docs/adr/0115, D16), and the documents given hold no \
+                     exploration of its machine, which its obligations are stated under"
+                ]
+            ),
+            other => panic!(
+                "expected formal/declaration, got {:?}",
+                other.map(|m| m.obligations)
+            ),
+        }
+
+        let guaranteeing = match derive(
+            &[guard("published_values_text_properties.scxml"), exploration],
+            no_limits(),
+            document_model::Reading::default(),
+        ) {
+            Ok(manifest) => manifest,
+            Err(Unread::Document(refused)) => panic!("refused: {refused:?}"),
+            Err(Unread::Formal(err)) => panic!("refused: {err}"),
+        };
+        assert!(guaranteeing.obligations.is_empty());
     }
 
     /// Turns red if a step's statement drops a parameter's range or the
