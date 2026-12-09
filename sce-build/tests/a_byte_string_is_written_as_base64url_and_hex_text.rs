@@ -117,8 +117,8 @@ fn a_rust_statechart_writes_its_tag_as_header_text() {
     let code = compact(&code);
     for held in [
         "&(self.v_tag)",
-        "SceString::<43,SceStorage>::within::<43>(",
-        "SceString::<64,SceStorage>::within::<64>(",
+        "self.v_signature.assign_within::<43>(",
+        "self.v_digits.assign_within::<64>(",
     ] {
         assert!(
             code.contains(held),

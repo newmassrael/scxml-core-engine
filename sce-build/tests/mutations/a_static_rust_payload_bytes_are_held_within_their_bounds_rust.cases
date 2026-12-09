@@ -8,11 +8,14 @@
 # `static_payload_bytes` reads the bytes of a `framed.taken` payload into a bytes
 # variable of four, into a record's field of eight and into a whole record, and compares
 # them in a guard; it expects a value past the bound to leave what it was written to as
-# it was and `errors` to count it. The mutant takes a decision away:
+# it was and `errors` to count it. The mutants take a decision away each:
 #
-#   a byte string past the bound of the place it is written to is taken as the empty
-#     one, and neither leaves the place as it was nor raises error.execution, whether
-#     the place is a variable, a record's field or a field of a record taken whole.
+#   a byte string past the bound of a field of a record taken whole is taken as the
+#     empty one, and neither leaves the record as it was nor raises error.execution;
+#   a byte string past the bound of a variable or a record's field, which the
+#     machine writes where the place stands (docs/adr/0175, amendment of
+#     2026-12-09), is let through unrefused: the place is left as it was, but no
+#     error.execution is raised.
 #
 # Every place is a `SceBytes<N>`, whose bound is its type's (docs/adr/0086, section
 # 7.4): a write that skipped the check, to a variable or to a record taken whole, would
@@ -34,4 +37,10 @@ mutation_case "a byte string past its place's bound is not refused" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
      "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value})?\",",
      "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value}).unwrap_or_default()\",")
+PY
+
+mutation_case "a byte string written where its place stands past the bound is not refused" <<'PY'
+edit("sce-build/src/forge/static_lowering.rs",
+     "            HeldValue::Bytes { .. } => format!(\"{place}.assign_from_slice(&{value})?;\"),",
+     "            HeldValue::Bytes { .. } => format!(\"let _ = {place}.assign_from_slice(&{value});\"),")
 PY

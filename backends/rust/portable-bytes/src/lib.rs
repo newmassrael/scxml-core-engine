@@ -1476,6 +1476,20 @@ impl<const N: usize, S: ListStorage> SceString<N, S> {
         }
     }
 
+    /// Replace the text with `text`, which the build proved is at most `L`
+    /// bytes, `L` no more than `N`: the store [`within`](Self::within) makes
+    /// of a new text, made where the text stands, so no text of the bound is
+    /// built beside it and moved in (docs/adr/0175, amendment of 2026-12-09).
+    /// What a machine writes a proven text into its variable with. A text past
+    /// `N` breaks the proof and stops the program, as `within` does: the text
+    /// is never cut.
+    pub fn assign_within<const L: usize>(&mut self, text: &str) {
+        let () = Fits::<L, N>::OK;
+        if self.assign_str(text).is_err() {
+            bound_proven_at_build_was_not()
+        }
+    }
+
     /// The text `write` writes of `text` into an empty text, under a bound of `N`
     /// bytes the build proved the writing keeps to (docs/adr/0188, D4): what a
     /// machine stores where it writes a normal form of a text, `write` the
@@ -3008,6 +3022,31 @@ mod tests {
     #[should_panic(expected = "proved within its place's bound")]
     fn a_text_that_breaks_its_proof_stops_the_program() {
         let _ = SceString::<2, Inline>::within::<2>("abc");
+    }
+
+    // docs/adr/0175, amendment of 2026-12-09: a proven text is written where
+    // the text stands, replacing what it held, as `within` would build it.
+    #[test]
+    fn a_text_proven_to_fit_is_written_where_it_stands() {
+        let mut held = SceString::<8, Inline>::from_text("abcdefgh").expect("fits");
+        held.assign_within::<4>("xyz");
+        assert_eq!(held, SceString::<8, Inline>::within::<4>("xyz"));
+        held.assign_within::<0>("");
+        assert_eq!(held.as_str(), "");
+        #[cfg(feature = "alloc")]
+        {
+            let mut heap = SceString::<8, Heap>::new();
+            heap.assign_within::<8>("abcdefgh");
+            assert_eq!(heap.as_str(), "abcdefgh");
+        }
+    }
+
+    // ... and one that breaks the proof stops the program, never cut to fit.
+    #[test]
+    #[should_panic(expected = "proved within its place's bound")]
+    fn a_text_written_past_its_proof_stops_the_program() {
+        let mut held = SceString::<2, Inline>::new();
+        held.assign_within::<2>("abc");
     }
 
     // A byte string the build proved within its place's bound is stored whole

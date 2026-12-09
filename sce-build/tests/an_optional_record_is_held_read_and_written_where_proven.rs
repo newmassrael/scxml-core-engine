@@ -960,10 +960,11 @@ fn rust_spells_the_optional_record_scenario_machine() {
         "self.v_pick.is_some()",
         "self.v_pick.is_none()",
         "sce_forge_runtime::optional::proven_ref(&self.v_pick).count",
-        // The write of a field in place, a text held to its bound.
+        // The write of a field in place, a text held to its bound where the
+        // field stands (docs/adr/0175, amendment of 2026-12-09).
         "sce_forge_runtime::optional::proven_mut(&mut self.v_pick).count = ",
-        "sce_forge_runtime::optional::proven_mut(&mut self.v_pick).title = \
-         ::sce_rust_runtime::portable::SceString::<16, SceStorage>::within::<6>(&\"bumped\");",
+        "sce_forge_runtime::optional::proven_mut(&mut self.v_pick).title.assign_within::<6>(\
+         &\"bumped\");",
         // The call of the algorithm that answers an optional record.
         "self.v_found = call_FirstAtLeast__v(&self.v_items, 5);",
         "fn call_FirstAtLeast__v(p0: &[StaticOptionalRecordItemRecord], p1: i32) -> \

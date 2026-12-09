@@ -205,15 +205,15 @@ PY
 # leaves reading `abcd`.
 
 # Lifted where a store to a string variable is held to its bound
-# (`held_to_bound`, the rule an `<assign>` stores by), not in the helper every
+# (`HeldValue::bounded`, the rule an `<assign>` stores by), not in the helper every
 # bounded string goes through: there it also let `static_invoke_string`'s
 # literal past its child's bound through, a copy the compiler could see past its
 # buffer, and `-Werror=array-bounds` refused the mutant (measured 2026-11-24).
 # `copy` stores a variable, whose length the compiler cannot see.
 mutation_case "a string is assigned past its capacity" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "            None => Receiving {\n                text: self.target.bounded_string(&value.text, capacity),",
-     "            None => Receiving {\n                text: self.target.bounded_string(&value.text, capacity + 1000000),")
+     "                proven: None,\n            } => target.bounded_string(value, capacity),",
+     "                proven: None,\n            } => target.bounded_string(value, capacity + 1000000),")
 PY
 
 mutation_case "a string is copied without its terminator" <<'PY'
