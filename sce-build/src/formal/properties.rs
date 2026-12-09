@@ -2671,13 +2671,13 @@ fn counts_text(counted: &Counted, sends: &BTreeSet<Sent>, order: &BTreeSet<usize
              \\* sends it told up to that one, each held as a count of what was sent is\n\
              \\* (docs/adr/0214, D16).\n\
              SentOut(p_c) == VariantTag(p_c) = {send}\n\n\
-             Held(p_n) == IF p_n > PropMaxOutside THEN PropMaxOutside + 1 ELSE p_n\n\n\
+             SentHeld(p_n) == IF p_n > PropMaxOutside THEN PropMaxOutside + 1 ELSE p_n\n\n\
              CountedAmong(p_calls, p_i) ==\n    \
              {counted_call}\
              IN  Len(SelectSeq(p_calls, p_counted))\n\n\
              SentAt(p_j) ==\n    \
              [p_i \\in DOMAIN sentBefore |->\n        \
-             Held(sentBefore[p_i] + CountedAmong(SubSeq(told.called, 1, p_j), p_i))]\n\n\
+             SentHeld(sentBefore[p_i] + CountedAmong(SubSeq(told.called, 1, p_j), p_i))]\n\n\
              \\* No count an order of sends compares has passed the most events that\n\
              \\* come: where one has, what lies past it is not judged.\n\
              {SENT_COUNTS_UNHELD} == \\A p_i \\in {{{}}} : sentSoFar[p_i] <= PropMaxOutside\n\n",
@@ -5731,6 +5731,17 @@ mod tests {
         );
     }
 
+    /// A guarantee of the desk of the order it sends in, and an assumption of
+    /// the order the events that come to it came in (docs/adr/0214, D16).
+    const ORDER_OF_SENDS: &str = r#"<sce:assume>
+                <sce:always req="ENV-1"
+                    cond="_event.name != 'ledger.reserved' || cameCount('ledger.reserved') &lt; cameCount('desk.request')"/>
+            </sce:assume>
+            <sce:guarantee>
+                <sce:always req="S-1"
+                    cond="sentCount('#clerk', 'desk.answer') &lt;= sentCount('#ledger', 'ledger.reserve')"/>
+            </sce:guarantee>"#;
+
     /// docs/adr/0214, D16: a guarantee that compares two counts of what the
     /// machine sent is read at each send out of the session the step last
     /// taken told, after the counts as that step began, which a history
@@ -5744,15 +5755,7 @@ mod tests {
     /// bound.
     #[test]
     fn an_order_of_sends_is_read_at_each_send_it_tells() {
-        let body = r#"<sce:assume>
-                <sce:always req="ENV-1"
-                    cond="_event.name != 'ledger.reserved' || cameCount('ledger.reserved') &lt; cameCount('desk.request')"/>
-            </sce:assume>
-            <sce:guarantee>
-                <sce:always req="S-1"
-                    cond="sentCount('#clerk', 'desk.answer') &lt;= sentCount('#ledger', 'ledger.reserve')"/>
-            </sce:guarantee>"#;
-        let written = write(&desk_with(body)).expect("a module");
+        let written = write(&desk_with(ORDER_OF_SENDS)).expect("a module");
         assert!(written.reads_order_of_sends());
         assert_eq!(
             written.contract.assumed_counts,
@@ -5778,7 +5781,7 @@ mod tests {
             "SentOut(p_c) == VariantTag(p_c) = ",
             "IN  Len(SelectSeq(p_calls, p_counted))\n",
             "SentAt(p_j) ==\n    [p_i \\in DOMAIN sentBefore |->\n        \
-             Held(sentBefore[p_i] + CountedAmong(SubSeq(told.called, 1, p_j), p_i))]\n",
+             SentHeld(sentBefore[p_i] + CountedAmong(SubSeq(told.called, 1, p_j), p_i))]\n",
             "SentCountsUnheld == \\A p_i \\in {1, 2} : sentSoFar[p_i] <= PropMaxOutside\n",
             "\\* S-1\nGuarantee1 ==\n    \\A p_j \\in 1..Len(told.called) :\n        \
              SentOut(told.called[p_j]) =>\n            (LET p_sent == SentAt(p_j) IN \
@@ -5792,6 +5795,54 @@ mod tests {
         let guarantee = &guarantee[..guarantee.find("\n\n").expect("its end")];
         assert!(!guarantee.contains("obs.made"), "{guarantee}");
         assert!(!guarantee.contains("sentSoFar"), "{guarantee}");
+    }
+
+    /// The operators `text` defines at the left margin, by their names.
+    fn defined(text: &str) -> BTreeSet<&str> {
+        text.lines()
+            .filter_map(|line| {
+                let end = line
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(line.len());
+                let (name, rest) = line.split_at(end);
+                let rest = match rest.strip_prefix('(') {
+                    Some(parameters) => &parameters[parameters.find(')')? + 1..],
+                    None => rest,
+                };
+                (!name.is_empty() && rest.trim_start().starts_with("==")).then_some(name)
+            })
+            .collect()
+    }
+
+    /// docs/adr/0214, D16: the module of a guarantee of the order of sends
+    /// defines no operator a module of the semantics its machine's flat
+    /// module extends defines, which SANY refuses as a symbol defined twice.
+    /// Turns red if an operator the counts or the order of sends write takes
+    /// a name of those modules, as `Held` of `Checked.tla` would.
+    #[test]
+    fn an_order_of_sends_defines_no_operator_of_the_semantics() {
+        let written = write(&desk_with(ORDER_OF_SENDS)).expect("a module");
+        let ours = defined(&written.text);
+        for operator in [
+            "SentOut",
+            "SentHeld",
+            "CountedAmong",
+            "SentAt",
+            "Guarantee1",
+        ] {
+            assert!(ours.contains(operator), "{operator} in {ours:?}");
+        }
+        // The flat module extends DocumentTables and Effects, which extends
+        // Map, Checked and Values in turn.
+        let extended = ["DocumentTables", "Values", "Checked", "Map", "Effects"];
+        for (module, text) in document_model::SEMANTICS_MODULES {
+            if !extended.contains(&module) {
+                continue;
+            }
+            let theirs = defined(text);
+            let shared: Vec<&str> = ours.intersection(&theirs).copied().collect();
+            assert!(shared.is_empty(), "{module} defines {shared:?} as well");
+        }
     }
 
     /// docs/adr/0115, D15: a condition reads the name of an event apart from
