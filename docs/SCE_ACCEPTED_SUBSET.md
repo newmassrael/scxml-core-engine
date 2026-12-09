@@ -6090,9 +6090,12 @@ writes it (`obligation/state-unbounded`, at `validation`), the loop named in the
 message. The common one is a handler of `error.execution` that counts by
 `refusals + 1`: at the count's largest value the sum fails and raises the event
 the handler takes, again each time it is taken; `saturatingAdd(refusals, 1)`
-holds the count there and raises nothing. A construct the bound does not count
-(a script engine, an `<invoke>` that is no local child session or holds a
-`<finalize>`, a delayed `<send>` whose delivery can reach the internal queue, a
+holds the count there and raises nothing. An `<invoke>` of any kind counts
+what its start raises: one `error.execution` for each argument that can fail
+and, for one that is no local child session, one for the failure that ends its
+start; what it answers later reaches the external queue. A construct the bound
+does not count (a script engine, an `<invoke>` that holds a `<finalize>`, a
+delayed `<send>` whose delivery can reach the internal queue, a
 `<send>` to `#_internal` that computes its event's name, a `<foreach>` that
 raises over a list of no declared bound, an eventless condition that reads
 `_event`, a chain of internal events that leads back to itself only through a

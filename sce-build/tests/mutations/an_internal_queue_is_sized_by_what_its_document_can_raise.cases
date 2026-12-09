@@ -432,6 +432,27 @@ edit("sce-build/src/internal_queue_bound.rs",
      r'''        if self.model.needs_script_engine && false {''')
 PY
 
+# The start of an invocation that is no local child session is counted for
+# its arguments alone: the error that ends a start (a type nothing serves, a
+# host's refusal, a transport that is absent) is given no slot.
+mutation_case "an invocation's start failure is not counted" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''        .count()
+        .saturating_add(1)
+}''',
+     r'''        .count()
+        .saturating_add(0)
+}''')
+PY
+
+# An argument the static lowering lowered but could not prove computed is
+# read as one that cannot fail, so its error is given no slot.
+mutation_case "a failing argument of an invocation is not counted" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            !param.is_static_literal && (param.native_value.is_empty() || param.native_fails)''',
+     r'''            !param.is_static_literal && param.native_value.is_empty()''')
+PY
+
 # An eventless guard that can fail, raised again after every internal event,
 # is not refused.
 mutation_case "a failing eventless guard is not refused" <<'PY'

@@ -246,7 +246,6 @@
                 "enum": [
                   "loop",
                   "script-engine",
-                  "non-local-invoke",
                   "finalize",
                   "delayed-send",
                   "computed-event",

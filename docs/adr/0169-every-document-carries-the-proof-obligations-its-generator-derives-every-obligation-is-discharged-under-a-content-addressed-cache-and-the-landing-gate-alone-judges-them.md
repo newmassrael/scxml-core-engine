@@ -1200,15 +1200,15 @@ The `obligation/state-unbounded` part of order step 14 lands. What it built, and
    with the cause, so no manifest reads the state as bounded when it is not. The `bounded` kind stays among those
    not listed as records until step 4 counts it.
 4. **Owed: the causes not counted.** Each is work the bound still owes before a machine that holds it is judged:
-   an `<invoke>` that is no local child session, a Mesh peer among them (`non-local-invoke`); a `<finalize>`
-   (`finalize`); a delayed `<send>` whose delivery can reach the internal queue, `#_internal` among them
+   a `<finalize>` (`finalize`); a delayed `<send>` whose delivery can reach the internal queue, `#_internal` among them
    (`delayed-send`); a `<send>` to `#_internal` that computes its event's name (`computed-event`); a `<foreach>`
    that enqueues over a list of no declared bound (`unbounded-foreach`); a script engine (`script-engine`); an
    eventless condition that reads `_event` (`eventless-reads-event`); what follows an internal event raising more
    than its own microstep (`raises-after-internal-event`); a chain of internal events that leads back to itself only
    through a transition with a condition, which can end it and which the bound does not read
    (`guarded-internal-cycle`); a depth past what a queue counts (`past-queue-count`); and a statement the bound
-   does not know (`uncounted-statement`).
+   does not know (`uncounted-statement`). An `<invoke>` of any kind is counted by what its start raises, the rest
+   of what it answers reaching the external queue (ADR 0076, amended 2026-12-09), so none is owed for it.
 5. **Owed: the macrostep's end.** Eventless transitions that can follow one another in a cycle, and one with no
    target, are D2.3's obligation, not the state's: the queue does not grow, W3C SCXML lets such a macrostep run on,
    every engine bounds it as it runs, and the cycle the bound reads may be one no configuration holds (two regions

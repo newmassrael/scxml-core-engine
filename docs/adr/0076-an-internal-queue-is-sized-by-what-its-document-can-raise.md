@@ -213,3 +213,31 @@ drop code.
   gave it, so a change to the document that moves it is visible in the generated diff.
 - Hand-written `StatePolicy` impls name two queue types where they named one.
 - The external queue's depth stays the host's statement, written as `sce:capacity`.
+
+## Amended 2026-12-09: what an invocation raises
+
+Decision 2 left every `<invoke>` but a local child session not proven. Each kind is now counted by what it
+puts on the internal queue, which is only what its start raises:
+
+- **What it answers later is external.** What a child session sends `#_parent` and its `done.invoke` are raised
+  on the invoking session's external queue (`drain_and_raise_child_events`, `raise_done_invoke` in the Rust
+  runtime's `helpers/invoke_processing.rs`). A host-run invocation's completion, the `error.invoke` its
+  deadline raises and a seam call's outcome are queued external (`complete_host_invoke`,
+  `raise_host_invoke_failure`, `deliver_seam_call_outcome`). A Mesh peer's events, its `InvokeDone`, a Mesh
+  request's reply and the `error.execution` an `InvokeError` carries are posted external
+  (`sce/include/mesh/MeshDispatch.h`). None of them is on the internal queue when a macrostep starts.
+- **What its start raises.** A local child session's start is counted as before. Any other start raises one
+  `error.execution` for each `<param>` whose value cannot be computed, whose pair is left out while the start goes
+  on, and at most one more: an attribute, a `srcexpr` or an `idlocation` that cannot be evaluated, a value that
+  names no declared candidate, a child that cannot start, a type nothing serves, a host that refuses or was never
+  registered, a deadline that is no number, or a Mesh transport that is absent. Each of those ends the start
+  (`continue` at the generated site, `return` in `perform_host_invoke`), so no start raises two. A `<param>`
+  can fail unless it is a literal or the static lowering proved its value computed.
+- **Where it is counted.** The start's count is added to `R`, the sum every microstep is held to, as a local
+  child session's is: an invocation starts once in the macrostep that entered its state (at its end, or as the
+  state is entered for a Mesh request), so the sum over every `<invoke>` of the document is never less than what
+  the starts of one macrostep raise. A document that names no `error.execution` has no member to raise, and counts
+  none.
+
+The cause `non-local-invoke` of ADR 0169's amendment of 2026-12-09 is gone with it: no `<invoke>` leaves the
+bound unproven by its kind. One whose `<finalize>` the model holds only as text still does (`finalize`).
