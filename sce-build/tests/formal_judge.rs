@@ -758,9 +758,13 @@ fn the_properties_judge_reads_its_modules_alone_with_parse() {
 /// SANY ends 0 on it (docs/adr/0115, D15): the properties module of the
 /// refinement's fixture, as the judge writes it, is read; the same module as
 /// a generation would write it that defines `Refines` twice, a semantic
-/// error, is refused by name and is `formal/verdict`. Turns red if a module
-/// is judged by SANY's status alone, or the module the runs name is not
-/// among the modules read. The gate formal-parse runs it by name with
+/// error, is refused by name and is `formal/verdict`. Two modules are read:
+/// the properties module, and the module that carries the checks of its
+/// states the one graph decides (the most events from outside among them),
+/// which extends it (docs/adr/0115, D15, "One search for many checks").
+/// Turns red if a module is judged by SANY's status alone, or a module the
+/// runs name is not among the modules read. The gate formal-parse runs it by
+/// name with
 /// `--ignored`, where the pinned tools are (`ignored_tests` in its registry
 /// entry).
 #[test]
@@ -796,7 +800,7 @@ fn a_generation_that_defines_refines_twice_is_refused_by_sany() {
     };
 
     let (parsed, lines) = parse(&written);
-    assert_eq!(parsed.read, 1, "{lines:?}");
+    assert_eq!(parsed.read, 2, "{lines:?}");
     assert_eq!(parsed.refused, Vec::<String>::new(), "{lines:?}");
     assert!(parsed.failure("refines").is_none());
 
@@ -806,21 +810,22 @@ fn a_generation_that_defines_refines_twice_is_refused_by_sany() {
         .text
         .replacen(refines, &format!("{refines}{refines}"), 1);
     let (parsed, lines) = parse(&written);
-    assert_eq!(parsed.read, 1, "{lines:?}");
-    assert_eq!(parsed.refused.len(), 1, "{lines:?}");
-    let refused = &parsed.refused[0];
-    assert!(
-        refused.starts_with(&format!(
-            "{}.tla: SANY refused it, ending 0: ",
-            written.module
-        )),
-        "{refused}"
-    );
+    assert_eq!(parsed.read, 2, "{lines:?}");
+    let refused = parsed
+        .refused
+        .iter()
+        .find(|refused| {
+            refused.starts_with(&format!(
+                "{}.tla: SANY refused it, ending 0: ",
+                written.module
+            ))
+        })
+        .unwrap_or_else(|| panic!("the properties module is refused: {lines:?}"));
     assert!(refused.contains("Refines"), "{refused}");
     assert!(
         matches!(
             parsed.failure("refines"),
-            Some(FormalError::Verdict { runs: 1, failures, .. }) if failures == parsed.refused
+            Some(FormalError::Verdict { runs: 2, failures, .. }) if failures == parsed.refused
         ),
         "{lines:?}"
     );
