@@ -857,13 +857,19 @@ sce_main_build_dir() {
         # by a person is not a gate; the configure and the floor have to be
         # written next to each other.
         #
+        # `SCE_DISPATCHER_GLIB=ON` for the same reason: the GLib dispatcher's
+        # cases are registered only under it, it defaults OFF, and until
+        # 2026-12-09 no tree a gate configured turned it on, so they ran
+        # nowhere. GLib is in the host image every gate of this tree runs in
+        # (OPTION_GUARDED_TESTS in tools/git-hooks/gate_registry.py).
+        #
         # The configure's own output goes to `sce_gate_configure.log` in the
         # tree, the file `sce_gate_configure_tree` writes for the other trees,
         # where a lane can upload it: it takes minutes on a hosted runner (5m12s
         # in job 138540727626), most of them the generator's plans, and said
         # nothing of them. Its end is shown when it fails.
         if ! cmake -B "$SCE_MAIN_BUILD_DIR" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-              -DBUILD_TESTS=ON -DSCE_ENABLE_MESH=ON \
+              -DBUILD_TESTS=ON -DSCE_ENABLE_MESH=ON -DSCE_DISPATCHER_GLIB=ON \
               ${GENERATOR+"${GENERATOR[@]}"} -Wno-dev \
               >"$SCE_MAIN_BUILD_DIR/sce_gate_configure.log" 2>&1; then
             tail -40 "$SCE_MAIN_BUILD_DIR/sce_gate_configure.log" >&2

@@ -636,8 +636,9 @@ jobs:
     # 2026-11-24 (run 45318713297). Every ctest job of a sweep compiles the same
     # units of the same commit, and the C++ suite (cpp-suite.yml) compiles them
     # too, under the same configure (`sce_main_build_dir`: RelWithDebInfo, Ninja,
-    # BUILD_TESTS, SCE_ENABLE_MESH), the same compiler from the same image and
-    # the same checkout path, which is what the cache keys a compilation by. The
+    # BUILD_TESTS, SCE_ENABLE_MESH, SCE_DISPATCHER_GLIB), the same compiler from
+    # the same image and the same checkout path, which is what the cache keys a
+    # compilation by. The
     # transport SDKs that lane adds only register targets of their own
     # (tests/CMakeLists.txt), none a round builds.
     #
