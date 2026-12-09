@@ -2423,6 +2423,9 @@ pub enum MapPathStep<'a> {
     Key {
         map: &'a crate::forge::value_path::Place,
         key: &'a str,
+        /// The type the machine holds `map` in, for a target that types its
+        /// maps ([`StaticTarget::types_maps`]); empty for one that does not.
+        held: &'a str,
     },
     /// A field of a record value, by the name its schema declares.
     Field(&'a str),
@@ -6868,7 +6871,7 @@ impl RustTarget {
         let mut lent = false;
         for step in path {
             match step {
-                MapPathStep::Key { map, key } => {
+                MapPathStep::Key { map, key, .. } => {
                     let local = format!("sce_key_{}", keys.len());
                     keys.push(rust_bound_local(
                         &local,
@@ -10375,19 +10378,23 @@ fn map_not_lowered(element: &str, lang: &str) -> GenerateError {
 struct LoweredPath<'p> {
     steps: &'p [crate::forge::type_ctx::PlaceStep],
     keys: Vec<Receiving>,
+    /// The type the machine holds the map each key keys in, in the order the
+    /// steps take the keys ([`MapPathStep::Key`]'s `held`).
+    held: Vec<String>,
 }
 
 impl LoweredPath<'_> {
     /// The steps as a target spells them ([`MapPathStep`]), each key lowered.
     fn path(&self) -> Vec<MapPathStep<'_>> {
         use crate::forge::type_ctx::PlaceStep;
-        let mut keys = self.keys.iter();
+        let mut keys = self.keys.iter().zip(&self.held);
         self.steps
             .iter()
             .filter_map(|step| match step {
-                PlaceStep::Key { map, .. } => keys.next().map(|key| MapPathStep::Key {
+                PlaceStep::Key { map, .. } => keys.next().map(|(key, held)| MapPathStep::Key {
                     map,
                     key: key.text.as_str(),
+                    held: held.as_str(),
                 }),
                 PlaceStep::Field(field) => Some(MapPathStep::Field(field.as_str())),
             })
@@ -10407,8 +10414,11 @@ fn lowered_path<'p>(
     lower_bounded: &dyn Fn(&str, InferredType) -> Result<Receiving, GenerateError>,
 ) -> Result<LoweredPath<'p>, GenerateError> {
     let mut keys = Vec::new();
-    for step in &written.steps {
+    let mut held = Vec::new();
+    for (index, step) in written.steps.iter().enumerate() {
         if let crate::forge::type_ctx::PlaceStep::Key { key, map } = step {
+            // The map this key keys, reached by the steps before it.
+            held.push(rewrites.held_map_at(&written.variable.id, &written.steps[..index]));
             let key_place = map.map_key().ok_or_else(|| {
                 GenerateError::unsupported(format!(
                     "`{key}`: a key of `{}`, which holds no key",
@@ -10429,6 +10439,7 @@ fn lowered_path<'p>(
     Ok(LoweredPath {
         steps: &written.steps,
         keys,
+        held,
     })
 }
 
@@ -23792,14 +23803,18 @@ fn c11_nested_place(
     let mut at = format!("({root})");
     for (depth, step) in path.iter().enumerate() {
         match step {
-            MapPathStep::Key { map, key } => {
+            MapPathStep::Key { map, key, held } => {
+                // Each part named by the type of the map's own name
+                // ([`c11_map_type_decl`]).
+                if held.is_empty() {
+                    return None;
+                }
+                let held = held.trim_end_matches("_t");
                 let key = c11_map_part_value(&map.map_key()?.ty, key);
-                lines.push(format!(
-                    "__typeof__({at}.slots[0].key) sce_key_{depth}_ = {key};"
-                ));
+                lines.push(format!("{held}_key_t sce_key_{depth}_ = {key};"));
                 lines.push(format!("if (sce_failure_.failed) {{ {failed} return; }}"));
                 lines.push(format!(
-                    "__typeof__(&{at}.slots[0].value) sce_held_{depth}_ = \
+                    "{held}_value_t *sce_held_{depth}_ = \
                      sce_map_value_mut(&{at}, &sce_key_{depth}_, NULL);"
                 ));
                 lines.push(format!(
@@ -24160,12 +24175,20 @@ fn c11_map_type_decl_holding(
             "a `set` of",
         ),
     };
+    // The types of its parts, by the type's own name, which a statement that
+    // holds a key or a value of it names (no `__typeof__`, a GNU extension).
+    let parts = match value {
+        Some(value) => {
+            format!("typedef {held_key} {prefix}_key_t;\ntypedef {value} {prefix}_value_t;\n")
+        }
+        None => format!("typedef {held_key} {prefix}_key_t;\n"),
+    };
     Some(format!(
         "#ifndef {guard}\n#define {guard}\n\
          /* SCE Accepted Subset §2.15 (docs/adr/0108, D8): {shape} at most {capacity} entries. */\n\
          static inline void {prefix}_key_feed(const void *key, sce_map_sink_t *sink) {{\n    \
          {feed}\n}}\n\n\
-         {declared}\n#endif"
+         {declared}\n{parts}#endif"
     ))
 }
 
@@ -27271,11 +27294,19 @@ impl StaticTarget for CTarget {
                 format!("sce_map_assign(&({location}), {from});")
             }
         };
+        // The map read is held by its address, of the type its assignment
+        // takes: the place's own for a map of maps, whose type's `_assign`
+        // takes one, and any map's for `sce_map_assign`.
+        let from_ty = if holds_maps {
+            format!("const {held} *")
+        } else {
+            "const void *".to_string()
+        };
         Some(match failed {
             None => assign(&format!("&({value})")),
             Some(failed) => format!(
                 "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; \
-                 __typeof__(&({value})) sce_from_ = &({value}); \
+                 {from_ty}sce_from_ = &({value}); \
                  if (sce_failure_.failed) {{ {failed} return; }} {} }}",
                 assign("sce_from_")
             ),
@@ -27337,7 +27368,7 @@ impl StaticTarget for CTarget {
             reached = place;
             reached.as_str()
         };
-        lines.push(format!("__typeof__(({map}).slots[0].key) sce_key = {key};"));
+        lines.push(format!("{prefix}_key_t sce_key = {key};"));
         let failure = || format!("if (sce_failure_.failed) {{ {} return; }}", write.failed);
         let mut failure_checked = false;
         let call = match write.op {
@@ -27351,9 +27382,7 @@ impl StaticTarget for CTarget {
                 if write.empty {
                     lines.push(format!("(void){entry};"));
                 } else {
-                    lines.push(format!(
-                        "__typeof__(&({map}).slots[0].value) sce_entry = {entry};"
-                    ));
+                    lines.push(format!("{prefix}_value_t *sce_entry = {entry};"));
                     let taken = if write.value_ty.is_empty() {
                         format!("*sce_entry = {value};")
                     } else {
@@ -27368,9 +27397,7 @@ impl StaticTarget for CTarget {
             }
             MapOp::Put { value: Some(value) } => {
                 let value = c11_map_part_value(&write.place.map_value()?.ty, value);
-                lines.push(format!(
-                    "__typeof__(({map}).slots[0].value) sce_value = {value};"
-                ));
+                lines.push(format!("{prefix}_value_t sce_value = {value};"));
                 format!("{prefix}_put(&({map}), sce_key, sce_value)")
             }
             MapOp::Put { value: None } => format!("{prefix}_put(&({map}), sce_key)"),
@@ -27523,11 +27550,14 @@ impl StaticTarget for CTarget {
         } else {
             walk_head
         };
+        // Each part named by the type of the map's own name
+        // ([`c11_map_type_decl`]): its slot, its key and its value.
+        let stem = walk.ty.trim_end_matches("_t");
         let bind = |local: &str, member: &str, text: bool| {
             if text {
                 format!("const char *{local} = {slot}->{member}.{C_BUFFER_TEXT}; (void){local};")
             } else {
-                format!("__typeof__({slot}->{member}) {local} = {slot}->{member}; (void){local};")
+                format!("{stem}_{member}_t {local} = {slot}->{member}; (void){local};")
             }
         };
         // A list, a map or a set the map holds, or a record that holds one, is
@@ -27535,7 +27565,7 @@ impl StaticTarget for CTarget {
         // (docs/adr/0108, D12 rule 8): the body reads it through the address.
         let item = if walk.item_in_place && !walk.set {
             format!(
-                "const __typeof__({slot}->value) *{item} = &{slot}->value; (void){item};",
+                "const {stem}_value_t *{item} = &{slot}->value; (void){item};",
                 item = walk.item
             )
         } else if walk.set {
@@ -27544,7 +27574,7 @@ impl StaticTarget for CTarget {
             bind(walk.item, "value", walk.item_is_text)
         };
         let mut prologue = vec![
-            format!("const __typeof__({walked}.slots[0]) *{slot} = &{walked}.slots[{at} - 1u];"),
+            format!("const {stem}_slot_t *{slot} = &{walked}.slots[{at} - 1u];"),
             item,
         ];
         if let Some((key, _)) = walk.key {
@@ -37369,6 +37399,21 @@ mod tests {
             ) && !plain.contains("ORDERED"),
             "{plain}"
         );
+        // The types of its parts by the type's own name, which a statement that
+        // holds a key or a value names, as a set's of its key alone.
+        assert!(
+            plain.ends_with(
+                "typedef uint32_t sce_static_map_uint32_int32_4_key_t;\n\
+                 typedef int32_t sce_static_map_uint32_int32_4_value_t;\n#endif"
+            ),
+            "{plain}"
+        );
+        assert!(
+            set.ends_with(
+                "typedef uint16_t sce_static_set_uint16_3_by_protocol_before_key_t;\n#endif"
+            ) && !set.contains("_value_t"),
+            "{set}"
+        );
         // The function the map is handed, for each kind of key.
         let number = c11_map_order_def("id_after", ("uint32_t", &uint32)).expect("a number");
         assert!(
@@ -37668,13 +37713,15 @@ mod tests {
             value: Some("m_record_face_to_unit(sm->policy.v_face)"),
         });
         for held in [
-            format!("__typeof__((sm->policy.v_faces).slots[0].key) sce_key = {key};"),
-            "__typeof__((sm->policy.v_faces).slots[0].value) sce_value = \
+            format!("sce_static_map_MapPeerKeyPayload_MapFacePayload_2_key_t sce_key = {key};"),
+            "sce_static_map_MapPeerKeyPayload_MapFacePayload_2_value_t sce_value = \
              m_record_face_to_unit(sm->policy.v_face);"
                 .to_string(),
         ] {
             assert!(put.contains(&held), "no `{held}` in:\n{put}");
         }
+        // No type named by `__typeof__`, a GNU extension under `-std=c11`.
+        assert!(!put.contains("__typeof__"), "{put}");
         let removed = write(MapOp::Remove);
         assert!(
             removed.contains(&format!("sce_key = {key};")) && !removed.contains("sce_value"),
@@ -37751,6 +37798,7 @@ mod tests {
         let path = [MapPathStep::Key {
             map: &outer,
             key: "1",
+            held: outer_ty,
         }];
         let write = |path: &[MapPathStep<'_>],
                      ty: &str,
@@ -37784,12 +37832,12 @@ mod tests {
         };
         let through = write(&path, inner_ty, &inner, Some("5"), false, "");
         let reached = [
-            "__typeof__((sm->policy.v_slots).slots[0].key) sce_key_0_ = 1;",
+            "sce_static_map_uint32_sce_static_map_uint32_int32_2_2_key_t sce_key_0_ = 1;",
             "if (sce_failure_.failed) { FAILED(); return; }",
-            "__typeof__(&(sm->policy.v_slots).slots[0].value) sce_held_0_ = \
+            "sce_static_map_uint32_sce_static_map_uint32_int32_2_2_value_t *sce_held_0_ = \
              sce_map_value_mut(&(sm->policy.v_slots), &sce_key_0_, NULL);",
             "if (sce_held_0_ == NULL) { ABSENT(); return; }",
-            "__typeof__(((*sce_held_0_)).slots[0].key) sce_key = 10;",
+            "sce_static_map_uint32_int32_2_key_t sce_key = 10;",
             "if (sce_static_map_uint32_int32_2_put(&((*sce_held_0_)), sce_key, sce_value) == \
              SCE_MAP_PUT_FULL) { FULL(); return; }",
         ];
@@ -37858,6 +37906,7 @@ mod tests {
             MapPathStep::Key {
                 map: &rows,
                 key: "1",
+                held: "sce_static_map_uint32_m_record_row_2_t",
             },
             MapPathStep::Field("tags"),
         ];
@@ -37877,7 +37926,9 @@ mod tests {
             )
             .expect("C11 appends through a nested place");
         for part in [
-            "sce_map_value_mut(&(sm->policy.v_rows), &sce_key_0_, NULL);",
+            "sce_static_map_uint32_m_record_row_2_key_t sce_key_0_ = 1;",
+            "sce_static_map_uint32_m_record_row_2_value_t *sce_held_0_ = \
+             sce_map_value_mut(&(sm->policy.v_rows), &sce_key_0_, NULL);",
             "if (sce_held_0_ == NULL) { ABSENT(); return; }",
             "if ((*sce_held_0_).tags.len >= 2u) { FULL(); return; } \
              (*sce_held_0_).tags.data[(*sce_held_0_).tags.len] = v; \
@@ -37908,6 +37959,7 @@ mod tests {
         let slot_path = [MapPathStep::Key {
             map: &slots,
             key: "1",
+            held: "sce_static_map_uint32_sce_static_map_uint32_uint8_2_2_t",
         }];
         let map = cleared(&slot_path, &inner);
         assert!(map.contains("sce_map_clear(&((*sce_held_0_)));"), "{map}");
@@ -37957,8 +38009,10 @@ mod tests {
         };
         let held = target.map_loop(&walk).expect("C11 walks a map of maps");
         assert!(
-            held.prologue
-                .contains("const __typeof__(sce_slot_2_->value) *inner = &sce_slot_2_->value;"),
+            held.prologue.contains(
+                "const sce_static_map_uint32_sce_static_map_uint32_int32_2_2_value_t *inner = \
+                     &sce_slot_2_->value;"
+            ),
             "{}",
             held.prologue
         );
@@ -38057,7 +38111,7 @@ mod tests {
         assert_eq!(
             read,
             "{ sce_forge_algorithm_failure_t sce_failure_ = {0}; \
-             __typeof__(&(READ)) sce_from_ = &(READ); \
+             const void *sce_from_ = &(READ); \
              if (sce_failure_.failed) { FAILED(); return; } \
              sce_map_assign(&(sm->policy.v_a), sce_from_); }"
         );

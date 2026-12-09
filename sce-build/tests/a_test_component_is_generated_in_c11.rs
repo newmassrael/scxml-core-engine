@@ -1252,14 +1252,17 @@ fn the_parts_reader_holds_an_enum_in_its_type_and_shadows_no_local_on_c11() {
     for needle in [
         "for (size_t sce_i_0 = 0u; sce_i_0 < ((*payload).grid).len; ++sce_i_0) {",
         "for (size_t sce_i_1 = 0u; sce_i_1 < (*sce_item_0).len; ++sce_i_1) {",
-        "__typeof__((*sce_item_0).data[0]) const *const sce_item_1 = &(*sce_item_0).data[sce_i_1];",
-        "__typeof__((*sce_item_0).value) const *const sce_item_1 = &(*sce_item_0).value;",
-        "__typeof__(((*payload).spare).value) const *const sce_item_0 = &((*payload).spare).value;",
+        "const uint8_t *const sce_item_1 = &(*sce_item_0).data[sce_i_1];",
+        "const uint16_t *const sce_item_1 = &(*sce_item_0).value;",
+        "const sce_static_list_uint8_2_t *const sce_item_0 = &((*payload).spare).value;",
         "const char *const sce_variant_0 = parts_reader_union_order_payment_variant(sce_union_0);",
     ] {
         assert!(code.contains(needle), "`{needle}` in:\n{code}");
     }
     for gone in [
+        // No binding typed by `__typeof__`, a GNU extension under `-std=c11`:
+        // each names the type the part is held in.
+        ") const *const sce_item_",
         "const *const sce_next = ",
         "for (size_t sce_i = ",
         "const *const sce_item = ",

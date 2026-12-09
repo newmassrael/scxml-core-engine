@@ -656,7 +656,7 @@ impl ComposedSpelling for CppComposed<'_> {
     // as an absent scalar param is. The value is the argument of the lambda
     // that writes it, read once, so no binding inside it names a place
     // outside.
-    fn write_optional(&self, held: &Held, elem: &str) -> String {
+    fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         let (result, absent) = match self.carrier {
             CppCarrier::Json => ("::std::string", "\"null\""),
             CppCarrier::Wire => ("ScriptValue", "ScriptValue(ScriptNull{})"),
@@ -668,7 +668,7 @@ impl ComposedSpelling for CppComposed<'_> {
         )
     }
     // Each element written in the list's order.
-    fn write_list(&self, held: &Held, elem: &str) -> String {
+    fn write_list(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         match self.carrier {
             CppCarrier::Json => format!(
                 "{CPP_COMMON}::EventPayloadFields::list({}, [&](const auto &{CPP_ELEMENT_BINDING}) \

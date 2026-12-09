@@ -767,7 +767,7 @@ impl ComposedSpelling for GoComposed<'_> {
     }
     // The present value where there is one, and `null` where there is none,
     // as an absent scalar param is.
-    fn write_optional(&self, held: &Held, elem: &str) -> String {
+    fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         let (result, absent) = match self.carrier {
             GoCarrier::Json => ("sce.RawJSON", "sce.ValueJSON(nil)"),
             GoCarrier::Wire => ("any", "nil"),
@@ -779,7 +779,7 @@ impl ComposedSpelling for GoComposed<'_> {
         )
     }
     // Each element written in the list's order.
-    fn write_list(&self, held: &Held, elem: &str) -> String {
+    fn write_list(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         // The literal's result, what each element is written as, and what the
         // elements are answered as.
         let (result, item, written) = match self.carrier {

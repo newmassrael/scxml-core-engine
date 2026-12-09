@@ -579,7 +579,7 @@ impl ComposedSpelling for PythonComposed<'_> {
     // `null` where the value is absent, its key always written; presence is
     // `is None`, never a truth test, so a present `0` is written as the value
     // it is (docs/adr/0055, section 4).
-    fn write_optional(&self, held: &Held, elem: &str) -> String {
+    fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         match self.carrier {
             PythonCarrier::Json => format!(
                 "{PYTHON_PAYLOAD}.value_json({PYTHON_PAYLOAD}.write_optional({}, lambda \
@@ -589,7 +589,7 @@ impl ComposedSpelling for PythonComposed<'_> {
             PythonCarrier::Wire => python_present_map("sce_element", elem, held),
         }
     }
-    fn write_list(&self, held: &Held, elem: &str) -> String {
+    fn write_list(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         match self.carrier {
             PythonCarrier::Json => format!(
                 "{PYTHON_PAYLOAD}.list_json({}, lambda sce_element: {elem})",
