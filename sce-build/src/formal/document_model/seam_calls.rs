@@ -32,8 +32,8 @@ use crate::model::{Invoke, Param};
 use super::super::seam_model::{CallClause, CallContract, CallPlaces, CallReader};
 use super::super::static_terms::{self, Computation, Printed, Printer};
 use super::{
-    case_text, event_tag, event_value, expression_refusal, fitted, is_tla_identifier, record_type,
-    tla_string, Construct, Held, Role, Writer,
+    case_text, event_tag, expression_refusal, fitted, is_tla_identifier, record_type, tla_string,
+    Construct, Held, Role, Writer, NO_ORIGIN,
 };
 
 /// The part that the seams a document calls keep their contracts: each
@@ -507,9 +507,12 @@ impl<'m> Writer<'m> {
                 Some(_) => format!("[{RESULT_FIELD} |-> o.result]"),
                 None => "o.result".to_string(),
             };
+            // docs/adr/0214, the amendment of 2026-12-09, S14: an answer of
+            // the platform's carries no origin.
             Some(format!(
-                "Variant({}, {data})",
-                tla_string(&event_tag(&done_event))
+                "Variant({}, {})",
+                tla_string(&event_tag(&done_event)),
+                self.carriage.value(&data, NO_ORIGIN)
             ))
         } else {
             None
@@ -593,7 +596,7 @@ impl<'m> Writer<'m> {
     fn declared_event(&mut self, place: &str, name: &str) -> Option<String> {
         if self.model.events.contains(name) {
             self.named_event(place, name);
-            Some(event_value(name))
+            Some(self.carriage.event(name))
         } else {
             None
         }

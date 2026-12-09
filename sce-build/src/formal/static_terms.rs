@@ -415,6 +415,10 @@ pub enum Computation {
     /// The record the event's data is, read whole (`_event.data`), as the
     /// text it holds reads it from the event.
     PayloadRecord(String),
+    /// The origin of the event being processed (`_event.origin`), a text,
+    /// as the text it holds reads it from the event (docs/adr/0214, the
+    /// amendment of 2026-12-09, S15).
+    Origin(String),
     /// `null`: the absent value of the optional value it stands for.
     Absent,
     /// A value of `T` where a place of `optional<T>` takes it: present.
@@ -512,6 +516,7 @@ impl Computation {
             | Computation::Data(_)
             | Computation::Payload { .. }
             | Computation::PayloadRecord(_)
+            | Computation::Origin(_)
             | Computation::In(_)
             | Computation::Text(_)
             | Computation::Bytes(_)
@@ -643,7 +648,7 @@ impl Computation {
             | Computation::Has { .. }
             | Computation::IsPresent(_) => "Bool".to_string(),
             Computation::Variant { .. } => "Str".to_string(),
-            Computation::Text(_) => TEXT_TYPE.to_string(),
+            Computation::Text(_) | Computation::Origin(_) => TEXT_TYPE.to_string(),
             Computation::Bytes(_) => BYTES_TYPE.to_string(),
             // `c ? null : v` is of the type of the side that is no `null`.
             Computation::Choose(_, yes, no) if matches!(**yes, Computation::Absent) => {
@@ -722,6 +727,10 @@ pub const INSTANT_DATA: &str = "_x_now_ms";
 
 /// The type of `null` before a place gives it one: absent, of any element.
 const ABSENT_TYPE: &str = "Absent(UNIT) | Present(a)";
+
+/// The path that reads the origin of the event being processed
+/// (docs/adr/0214, the amendment of 2026-12-09, S15).
+const EVENT_ORIGIN: &str = "_event.origin";
 
 /// The data of the event a condition or a block reads: the kind of each
 /// field its schema declares, in the schema's order, how the record of them
@@ -815,6 +824,10 @@ pub struct Reading<'r> {
     /// The event's data, where the expression stands on a transition whose
     /// event's schema declares fields.
     pub payload: Option<Payload<'r>>,
+    /// How the origin of the event being processed is read from it
+    /// (`_event.origin`), where the model's events carry one
+    /// (docs/adr/0214, the amendment of 2026-12-09, S15).
+    pub origin: Option<&'r str>,
     /// The id of every state.
     pub states: &'r BTreeSet<String>,
     /// The enums the document imports, by alias.
@@ -1190,6 +1203,15 @@ fn member(
                 Ok(Computation::Data(INSTANT_DATA.to_string()))
             } else {
                 Err(Untranslated::Instant)
+            };
+        }
+        if path == EVENT_ORIGIN {
+            return match reading.origin {
+                Some(read) => Ok(Computation::Origin(read.to_string())),
+                None => Err(why(format!(
+                    "`{EVENT_ORIGIN}` reads the origin of an event, which the events of the \
+                     model carry none of"
+                ))),
             };
         }
         if path == data {
@@ -1777,6 +1799,7 @@ impl<'n> Printer<'n> {
                 })
             }
             Computation::PayloadRecord(record) => Printed::value(record.clone()),
+            Computation::Origin(read) => Printed::value(read.clone()),
             Computation::Text(text) => Printed::value(code_points(text)),
             Computation::StoreText(bound, inner) => {
                 let printed = self.print(inner, at);
@@ -2054,6 +2077,7 @@ mod tests {
                 record: "DocData1",
                 schema: "Entry",
             }),
+            origin: None,
             states: &states,
             enums: &enums,
             algorithms: &algorithms,
@@ -2131,6 +2155,44 @@ mod tests {
         );
     }
 
+    /// docs/adr/0214, the amendment of 2026-12-09, S15: `_event.origin` is
+    /// the origin of the event being processed, a text, as the reading reads
+    /// it from the event, and is named where the model's events carry none.
+    /// Turns red if the path is read as anything else, typed as no text, or
+    /// taken where no origin is carried.
+    #[test]
+    fn the_origin_of_the_event_is_read_where_the_events_carry_it() {
+        let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+        let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let reading = Reading {
+            variables: &variables,
+            unheld: &unheld,
+            inputs: &[],
+            payload: None,
+            origin: Some("DocOriginOf(event)"),
+            states: &states,
+            enums: &enums,
+            algorithms: &algorithms,
+            locals: &NO_LOCALS,
+            state: NO_STATE_CALLS,
+        };
+        let read = crate::forge::expr::parse_to_ast("_event.origin").expect("a path");
+        let origin = Computation::Origin("DocOriginOf(event)".to_string());
+        assert_eq!(computation(&read, &reading), Ok(origin.clone()));
+        assert_eq!(origin.snowcat(&reading), TEXT_TYPE);
+        let carried_none = Reading {
+            origin: None,
+            ..reading
+        };
+        assert_eq!(
+            computation(&read, &carried_none),
+            Err(why(
+                "`_event.origin` reads the origin of an event, which the events of the model \
+                 carry none of"
+            ))
+        );
+    }
+
     /// docs/adr/0108, D2: a list, a map or a set is no value an expression
     /// compares, and a value that holds one is none either, so a comparison
     /// with one on either side is named; a comparison of two values that
@@ -2145,6 +2207,7 @@ mod tests {
             unheld: &unheld,
             inputs: &[],
             payload: None,
+            origin: None,
             states: &states,
             enums: &enums,
             algorithms: &algorithms,

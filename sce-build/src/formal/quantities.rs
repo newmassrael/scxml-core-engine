@@ -598,6 +598,7 @@ fn generated(
             delayed: decl.delayed_slots,
         },
         given: document_model::Given::default(),
+        originated: false,
     };
     match document_jani::write(&model, &decl.document, options, &decl.environment()) {
         Ok(written) => Ok(Ok(written)),
