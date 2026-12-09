@@ -631,7 +631,7 @@ impl EndpointSection {
         let mut kept = Vec::new();
         for unreleased in core::mem::take(&mut self.router.unreleased) {
             let session = store_session_of(&unreleased.peer)
-                .filter(|(receiver, _)| bound(*receiver))
+                .filter(|(receiver, _)| bound(receiver))
                 .map(|(receiver, key)| (receiver.to_string(), key));
             match session {
                 Some((receiver, key)) => appends.push(Append {

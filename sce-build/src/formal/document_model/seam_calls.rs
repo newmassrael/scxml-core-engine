@@ -722,7 +722,7 @@ impl<'m> Writer<'m> {
         }
         let mut called: BTreeMap<&str, Called<'_>> = BTreeMap::new();
         for (alias, enums) in &vocabularies {
-            let Some(imported) = seam_of(*alias) else {
+            let Some(imported) = seam_of(alias) else {
                 continue;
             };
             let seam_prefix = format!("{prefix}Seam{}", to_pascal_case(alias.to_string()));
