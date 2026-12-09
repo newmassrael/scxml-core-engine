@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A text template (docs/adr/0087, section 3) whose longest rendering is a
+  quarter of a megabyte, which `a_render_of_a_wide_template_runs_on_a_small_stack.scxml` renders.
+
+  MAX_LEN is 262140: the literal text "to " (3 bytes) and `who` at its bound
+  (262137).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="text-template" name="wide_greeting" sce:revision="1">
+  <datamodel>
+    <data id="who" sce:type="string[262137]" sce:trust="trusted"/>
+  </datamodel>
+  <sce:text>to <sce:put hole="who"/></sce:text>
+</scxml>

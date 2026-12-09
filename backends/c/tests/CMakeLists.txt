@@ -5662,6 +5662,45 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0175, amendment for C11 and C++: a machine renders a text template whose
+    # longest text is 262140 bytes into a variable of that bound on a thread of a 128 KiB
+    # stack, the buffer the text is written into being the machine's and not a frame's.
+    # A document of this channel alone, beside the C tests, with the template it
+    # imports; the template's header is generated once beside the machine, as
+    # static_render's is.
+    find_package(Threads REQUIRED)
+    sce_generate_static_integration_c_test(a_render_of_a_wide_template_runs_on_a_small_stack
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/a_render_of_a_wide_template_runs_on_a_small_stack/a_render_of_a_wide_template_runs_on_a_small_stack.scxml"
+        STAGE_ALSO wide_greeting.scxml
+    )
+    sce_c_integration_generation(_WIDE_GREETING
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/a_render_of_a_wide_template_runs_on_a_small_stack/wide_greeting.scxml")
+    add_executable(sce_c_integration_a_render_of_a_wide_template_runs_on_a_small_stack
+        integration/test_a_render_of_a_wide_template_runs_on_a_small_stack.c
+        ${_WIDE_GREETING_HEADERS}
+        ${INTEGRATION_C_TEST_a_render_of_a_wide_template_runs_on_a_small_stack_SOURCES}
+    )
+    sce_c_link_runtime(sce_c_integration_a_render_of_a_wide_template_runs_on_a_small_stack EXCLUDES lua dom)
+    # The thread the step runs on.
+    target_link_libraries(sce_c_integration_a_render_of_a_wide_template_runs_on_a_small_stack PRIVATE Threads::Threads)
+    target_include_directories(sce_c_integration_a_render_of_a_wide_template_runs_on_a_small_stack PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    set_target_properties(sce_c_integration_a_render_of_a_wide_template_runs_on_a_small_stack PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_render_of_a_wide_template_runs_on_a_small_stack
+        COMMAND sce_c_integration_a_render_of_a_wide_template_runs_on_a_small_stack
+    )
+    set_tests_properties(c11_integration_a_render_of_a_wide_template_runs_on_a_small_stack PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # §scxml-6.2.4 + §scxml-6.3: the delay side of the same surface. A separate
     # document rather than a `delay` added to the one above, because that one is
     # driven with `_step` and this one can only be driven with `_tick`: folding
