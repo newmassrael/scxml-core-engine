@@ -149,6 +149,11 @@
                   "boolean",
                   "null"
                 ]
+              },
+              "exempt": {
+                "description": "The reason the document waives the budget, where an `<sce:exempt obligation=\"cost\">` does (docs/adr/0169, D4); absent where nothing waives it, and on a deployment's budget of a reaction, which no exemption waives.",
+                "type": "string",
+                "minLength": 1
               }
             }
           }
