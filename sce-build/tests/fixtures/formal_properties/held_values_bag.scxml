@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0087, "Decided while landing item 8", decision 10: a record
+     whose one field is a list of no lower count. A <data> of it with no
+     expr and no <sce:set> starts with the list empty, as every lane starts
+     it (SchemaField::start). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="held_values_bag"
+       sce:event-name="held_values.bag">
+  <datamodel>
+    <data id="ranks" sce:type="list&lt;uint8&gt;[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

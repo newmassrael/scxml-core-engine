@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The event held_values.scxml sends itself: the tags it granted, a list of
+     records of held_values_tag.scxml, which this document imports as
+     `Grant` where the machine imports it as `Tag`. A record is of the
+     document its schema is, never of the alias that names it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="held_values_granted"
+       sce:event-name="held_values.granted">
+  <sce:import kind="event-schema" src="held_values_tag.scxml" as="Grant"/>
+  <datamodel>
+    <data id="tags" sce:type="list&lt;record:Grant&gt;[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

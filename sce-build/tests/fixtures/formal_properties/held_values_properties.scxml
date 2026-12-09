@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: every value the machine computes is the one the
+     lanes compute, so `wrong` is never entered (HELD-1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="held_values_properties">
+  <sce:machine src="held_values.scxml"/>
+  <sce:guarantee>
+    <sce:always req="HELD-1" cond="!In('wrong')"/>
+  </sce:guarantee>
+</scxml>

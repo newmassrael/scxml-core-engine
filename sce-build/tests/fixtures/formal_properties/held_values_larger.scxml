@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tag of the larger rank, the first kept where the ranks are equal, and
+     named 'none' where its rank is 0. Its text field is written from a text
+     field of a record parameter and from a literal, each judged as every
+     lane judges a write to a text field. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="held_values_larger"
+       version="1.0">
+  <sce:import kind="event-schema" src="held_values_tag.scxml" as="Tag"/>
+  <sce:signature>
+    <sce:param name="a" type="record:Tag"/>
+    <sce:param name="b" type="record:Tag"/>
+    <sce:return type="record:Tag"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="record:Tag">
+      <sce:set name="name" expr="a.name"/>
+      <sce:set name="rank" expr="a.rank"/>
+    </sce:var>
+    <sce:if cond="b.rank &gt; a.rank">
+      <sce:assign target="out.name" expr="b.name"/>
+      <sce:assign target="out.rank" expr="b.rank"/>
+    </sce:if>
+    <sce:if cond="out.rank === 0">
+      <sce:assign target="out.name" expr="'none'"/>
+    </sce:if>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
