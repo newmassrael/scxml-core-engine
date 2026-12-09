@@ -25878,6 +25878,16 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:148c615074db06f6","code":"mesh/codegen-subscriptions-unsupported","stage":"mesh-codegen","spec":"ADR 0152 D9","message":"machine 'rooms' publishes values to subscribers (`subscribable:`), which the rust Mesh core does not serve: no host core carries a subscription's server or its client (docs/adr/0152, D9). Remove from deploy.yaml the `subscribable:` entries that declare or admit it.","actual":"rooms"}"#,
             ),
             (
+                "mesh/codegen-subscriptions-unsupported",
+                CodegenError::SubscribedValueUnserved {
+                    machine: "rooms".into(),
+                    value: "my_tasks".into(),
+                    reason: "names a variable that holds the view 'Tasks'".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:fffdedf8427da70a","code":"mesh/codegen-subscriptions-unsupported","stage":"mesh-codegen","spec":"ADR 0152 D9","message":"machine 'rooms': `subscribable:` entry 'my_tasks' in deploy.yaml names a variable that holds the view 'Tasks': the Rust host core serves a published variable of a record's type, kept as one row (docs/adr/0152, D9).","actual":"my_tasks"}"#,
+            ),
+            (
                 "mesh/codegen-subscribable-mismatch",
                 CodegenError::SubscribableMismatch {
                     machine: "rooms".into(),

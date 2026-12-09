@@ -15071,6 +15071,10 @@ pub fn compile_mesh_transport(
         mesh::subscribable::role(&deploy_cfg, &effective_machine_name),
         language,
     )?;
+    // What of them the backend that serves them keeps, or the refusal of a
+    // value it does not.
+    let subscription_values =
+        mesh::subscribable::values(&effective_machine_name, model, &deploy_cfg)?;
     let mut output = mesh::codegen::generate_mesh(
         mesh::codegen::MeshCodegenInputs {
             machine_name: &model.name,
@@ -15111,6 +15115,7 @@ pub fn compile_mesh_transport(
             store_pools: &store_pools,
             journal: machine_entry.is_some_and(|m| m.journal),
             no_std,
+            values: &subscription_values,
         },
         language,
     )?;

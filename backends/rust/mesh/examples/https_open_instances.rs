@@ -121,6 +121,7 @@ fn machine(authenticator: HttpsAuthenticator) -> Machine {
             lease_ms: 600_000,
             provisional_ms: 600_000,
             max_instances: 8,
+            max_subscriptions: 0,
         },
     }]));
     Machine {

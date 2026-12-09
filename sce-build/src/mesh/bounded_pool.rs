@@ -170,6 +170,7 @@ mod tests {
         service_ids: BTreeMap<String, u16>,
         members: BTreeMap<String, MembersConfig>,
         store_pools: BTreeMap<String, KeyedPool>,
+        values: crate::mesh::subscribable::Values,
         template_base: PathBuf,
     }
 
@@ -181,6 +182,7 @@ mod tests {
                 service_ids: BTreeMap::new(),
                 members: BTreeMap::new(),
                 store_pools: BTreeMap::new(),
+                values: crate::mesh::subscribable::Values::default(),
                 template_base: crate::locate_template_base().expect("the template tree"),
             }
         }
@@ -221,6 +223,7 @@ mod tests {
                 store_pools: &self.store_pools,
                 journal: false,
                 no_std,
+                values: &self.values,
             }
         }
     }

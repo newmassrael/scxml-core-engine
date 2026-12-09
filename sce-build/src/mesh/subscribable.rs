@@ -49,10 +49,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::forge::value_type::{cbor_head_len, codec_cbor_max_len, TypeEnv, ValueType};
-use crate::mesh::deploy::{DeployConfig, MachineConfig, MAX_MESH_MILLIS, MAX_SESSION_KEY_BYTES};
+use crate::mesh::deploy::{
+    DeployConfig, MachineConfig, SessionKeySource, MAX_MESH_MILLIS, MAX_SESSION_KEY_BYTES,
+};
 use crate::mesh::error::{CodegenError, DeployError, SubscribableAt, SubscriptionRole};
 use crate::mesh::principal::DEFAULT_AUTHENTICATOR;
 use crate::model::SCXMLModel;
@@ -726,6 +728,200 @@ pub fn check_document(
         }
     }
     Ok(())
+}
+
+/// What the peer table of a machine says of the subscriptions it takes part in
+/// (docs/adr/0152, D1, D6 and D9), for the Rust host core, which serves them
+/// ([`values`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Values {
+    /// The values the machine's sessions publish, in the order its
+    /// `subscribable:` lists them.
+    pub published: Vec<PublishedValue>,
+    /// The values of each machine that publishes one the machine's instances
+    /// may subscribe to, by the publisher's name, each publisher's in the order
+    /// its `subscribable:` lists them.
+    pub subscribed: BTreeMap<String, Vec<SubscribedValue>>,
+}
+
+/// A value a machine's sessions publish to subscribers, as its peer table
+/// carries it: a published variable of a record's type, kept in each
+/// session's changelog as one row of the empty key (docs/adr/0152, D2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PublishedValue {
+    /// The id of the published variable.
+    pub value: String,
+    /// The open machines whose instances may subscribe to it, in name order.
+    pub audience: Vec<String>,
+    /// The removal markers its changelog keeps (D8).
+    pub tombstones: u32,
+    /// How long a removal marker is kept, in milliseconds (D8).
+    pub tombstone_retention_ms: u64,
+    /// The description of the variable's record the runtime's record codec
+    /// writes the saved value by ([`crate::forge::payload_record::describe`]).
+    pub record: String,
+}
+
+/// A value of another machine the instances of a machine may subscribe to, as
+/// the peer table of the subscriber carries it (docs/adr/0152, D6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SubscribedValue {
+    /// The id of the publisher's variable, the name `event.subscribe.<value>`
+    /// and `field.notify.<value>` carry.
+    pub value: String,
+    /// Where the publisher reads the key of the session whose value is meant:
+    /// its `sessions.key_from`.
+    pub key_from: SessionKeySource,
+    /// The description of the record of the event schema of
+    /// `field.notify.<value>` the subscriber's document imports, which the
+    /// value's row is read by ([`crate::forge::journal::entry_record`]).
+    pub record: String,
+}
+
+/// What the peer table of `machine`, whose document is `model`, says of the
+/// subscriptions of `cfg` it takes part in (docs/adr/0152, D1, D6 and D9),
+/// or the refusal of one the Rust host core does not serve. Asked after
+/// [`check_document`], which refused a value the document does not hold as
+/// the deployment says, so what is left to refuse is what the core does not
+/// keep ([`CodegenError::SubscribedValueUnserved`]):
+///
+/// * of a value the machine publishes, a variable that holds a view, a
+///   published variable whose type is not a record's, and a record the
+///   record codec cannot write;
+/// * of a value of another machine whose audience admits this one, an
+///   audience of `viewer`, a view's; and the event that gives the value to
+///   the machine, `field.notify.<value>`, whose event schema the document
+///   must import ([`CodegenError::SubscribableMismatch`] where it does not)
+///   and whose record the codec must read.
+///
+/// Each side reads the record from its own document, as a machine that follows
+/// a journal reads an entry by the event schema it imports
+/// ([`crate::forge::journal::entry_record`]): the schema the two documents
+/// import is what binds them. A machine that takes part in no subscription
+/// has no values.
+pub fn values(
+    machine: &str,
+    model: &SCXMLModel,
+    cfg: &DeployConfig,
+) -> Result<Values, CodegenError> {
+    let machines = by_name(cfg);
+    let Some(&own) = machines.get(machine) else {
+        return Ok(Values::default());
+    };
+    let unserved = |value: &str, reason: String| CodegenError::SubscribedValueUnserved {
+        machine: machine.to_string(),
+        value: value.to_string(),
+        reason,
+    };
+    let mut values = Values::default();
+    let scope = crate::forge::value_path::statechart_scope(model);
+    for entry in own.subscribable.iter().flatten() {
+        let value = entry.value.as_str();
+        if let Some(held) = model.views.iter().find(|held| held.id == value) {
+            return Err(unserved(
+                value,
+                format!("names a variable that holds the view '{}'", held.view),
+            ));
+        }
+        // `check_document` found the variable published and of a type.
+        let written = model
+            .variables
+            .iter()
+            .find(|variable| variable.id == value)
+            .and_then(|variable| variable.value_type.clone())
+            .unwrap_or_else(|| {
+                unreachable!("values: '{value}' passed check_document as no typed variable")
+            });
+        let shown = written.to_string();
+        let Ok(ty @ ValueType::Record { .. }) = written.bounded() else {
+            return Err(unserved(
+                value,
+                format!("names a published variable of the type `{shown}`"),
+            ));
+        };
+        let record = crate::forge::payload_record::describe(&ty, &scope).map_err(|why| {
+            unserved(
+                value,
+                format!(
+                    "names a published variable whose record the record codec cannot write: {why}"
+                ),
+            )
+        })?;
+        let (Some(tombstones), Some(tombstone_retention_ms)) =
+            (entry.tombstones, entry.tombstone_retention_ms)
+        else {
+            unreachable!("values: '{value}' passed validate without its bounds")
+        };
+        values.published.push(PublishedValue {
+            value: value.to_string(),
+            audience: audience_of(&machines, machine, entry)
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            tombstones,
+            tombstone_retention_ms,
+            record,
+        });
+    }
+    for (&publisher, &other) in &machines {
+        for entry in other.subscribable.iter().flatten() {
+            if !audience_of(&machines, publisher, entry).contains(&machine) {
+                continue;
+            }
+            let value = entry.value.as_str();
+            if matches!(entry.audience, Audience::Viewer) {
+                return Err(unserved(
+                    value,
+                    format!(
+                        "of machine '{publisher}' is a view with a viewer, whose value the \
+                         machine's instances would each be given"
+                    ),
+                ));
+            }
+            let event = format!("field.notify.{value}");
+            let record = match crate::forge::journal::entry_record(model, &event) {
+                Some(Ok(record)) => record,
+                Some(Err(why)) => {
+                    return Err(unserved(
+                        value,
+                        format!(
+                            "of machine '{publisher}' is given to the machine by `{event}`, \
+                             whose record the record codec cannot read: {why}"
+                        ),
+                    ))
+                }
+                None => {
+                    return Err(CodegenError::SubscribableMismatch {
+                        machine: machine.to_string(),
+                        value: value.to_string(),
+                        reason: format!(
+                            "of machine '{publisher}' admits the machine, and its document imports \
+                             no event schema of `{event}`, the event its instances are given the \
+                             value by"
+                        ),
+                    })
+                }
+            };
+            // `validate` let only a keyed pool publish, and read its key.
+            let key_from = other
+                .sessions
+                .as_ref()
+                .and_then(|sessions| sessions.key_source().ok())
+                .unwrap_or_else(|| {
+                    unreachable!("values: '{publisher}' publishes and passed validate unpooled")
+                });
+            values
+                .subscribed
+                .entry(publisher.to_string())
+                .or_default()
+                .push(SubscribedValue {
+                    value: value.to_string(),
+                    key_from,
+                    record,
+                });
+        }
+    }
+    Ok(values)
 }
 
 #[cfg(test)]
@@ -1591,6 +1787,168 @@ topology:
         );
         let value = "v".repeat(262_144);
         assert_eq!(value_subscribe_max_len(&value, 16_777_216), declared);
+    }
+
+    /// `model` importing an event schema of `field.notify.<value>` whose
+    /// record is `Task`, the event a subscriber is given the value by.
+    fn notified(mut model: SCXMLModel, value: &str) -> SCXMLModel {
+        model.imported_records.insert(
+            "Task".to_string(),
+            crate::forge::model::EventSchemaModel {
+                name: "task".to_string(),
+                event_name: format!("field.notify.{value}"),
+                fields: Vec::new(),
+                payload_none: false,
+                datamodel_markers: Vec::new(),
+                revision: None,
+                source_location: None,
+            },
+        );
+        model
+    }
+
+    /// docs/adr/0152, D1, D6 and D9: a published variable of a record's type
+    /// is a value the Rust host core serves. The publisher's table carries it
+    /// with its audience, the bounds of its entry and the description of its
+    /// record; the table of a machine an audience admits carries it by its
+    /// publisher, with where the publisher reads a session's key and the record
+    /// of `field.notify.<value>` its own document imports; a machine that
+    /// takes no part carries nothing. Red if `values` reads a part from
+    /// another place, or gives a value to a machine no audience admits.
+    #[test]
+    fn the_values_a_machine_publishes_and_subscribes_to_are_read_for_its_table() {
+        let cfg =
+            parse_deploy_str(&subscribing(&[entry("board", "[phone]")])).expect("a deployment");
+        let rooms = document(vec![published("board", Some("record:Task"))], false);
+        let record = crate::forge::payload_record::describe(
+            &ValueType::Record {
+                alias: "Task".to_string(),
+            },
+            &crate::forge::value_path::statechart_scope(&rooms),
+        )
+        .expect("a record the codec writes");
+        let read = values("rooms", &rooms, &cfg).expect("a value the core serves");
+        assert_eq!(
+            read.published,
+            vec![PublishedValue {
+                value: "board".to_string(),
+                audience: vec!["phone".to_string()],
+                tombstones: 64,
+                tombstone_retention_ms: 600_000,
+                record: record.clone(),
+            }]
+        );
+        assert!(read.subscribed.is_empty(), "{read:?}");
+
+        let phone = notified(document(Vec::new(), false), "board");
+        let read = values("phone", &phone, &cfg).expect("a value the core serves");
+        assert!(read.published.is_empty(), "{read:?}");
+        assert_eq!(
+            read.subscribed,
+            BTreeMap::from([(
+                "rooms".to_string(),
+                vec![SubscribedValue {
+                    value: "board".to_string(),
+                    key_from: SessionKeySource::Field("room".to_string()),
+                    record,
+                }]
+            )])
+        );
+        for machine in ["clock", "tablet", "elsewhere"] {
+            let read = values(machine, &phone, &cfg).expect("no part");
+            assert_eq!(read, Values::default(), "{machine}");
+        }
+    }
+
+    /// docs/adr/0152, D9: what the Rust host core does not keep is refused by
+    /// name as `mesh/codegen-subscriptions-unsupported`, on the machine that
+    /// publishes it (a variable that holds a view, a published variable of a
+    /// type other than a record's, a record the codec cannot write) and on one
+    /// an audience admits (a view with a viewer); and a machine an audience
+    /// admits whose document imports no event schema of
+    /// `field.notify.<value>` is `mesh/codegen-subscribable-mismatch`. Red
+    /// if any of them is taken into a table.
+    #[test]
+    fn a_value_the_core_does_not_keep_is_refused_by_name() {
+        let board =
+            parse_deploy_str(&subscribing(&[entry("board", "[phone]")])).expect("a deployment");
+        let tasks =
+            parse_deploy_str(&subscribing(&[entry("my_tasks", "[phone]")])).expect("a deployment");
+        let mut tally = document(vec![published("board", Some("record:Tally"))], false);
+        tally.imported_type_scope.records.insert(
+            "Tally".to_string(),
+            ScopedRecord {
+                fields: vec![(
+                    "counts".to_string(),
+                    WrittenType::read("map<string[16], uint32>[8]")
+                        .expect("a type")
+                        .bounded()
+                        .expect("bounded"),
+                )],
+                ..ScopedRecord::default()
+            },
+        );
+        for (machine, cfg, model, said) in [
+            (
+                "rooms",
+                &tasks,
+                document(Vec::new(), false),
+                "holds the view 'Tasks'",
+            ),
+            (
+                "rooms",
+                &board,
+                document(vec![published("board", Some("uint32"))], false),
+                "of the type `uint32`",
+            ),
+            ("rooms", &board, tally, "the record codec cannot write"),
+        ] {
+            match values(machine, &model, cfg) {
+                Err(CodegenError::SubscribedValueUnserved {
+                    machine: refused,
+                    value,
+                    reason,
+                }) => {
+                    assert_eq!(refused, machine);
+                    assert!(["board", "my_tasks"].contains(&value.as_str()));
+                    assert!(reason.contains(said), "{said}: {reason}");
+                }
+                other => panic!("{said}: expected SubscribedValueUnserved, got {other:?}"),
+            }
+        }
+        let viewer =
+            parse_deploy_str(&subscribing(&[entry("my_tasks", "viewer")])).expect("a deployment");
+        match values(
+            "phone",
+            &notified(document(Vec::new(), false), "my_tasks"),
+            &viewer,
+        ) {
+            Err(CodegenError::SubscribedValueUnserved {
+                machine,
+                value,
+                reason,
+            }) => {
+                assert_eq!(machine, "phone");
+                assert_eq!(value, "my_tasks");
+                assert!(reason.contains("a view with a viewer"), "{reason}");
+            }
+            other => panic!("expected SubscribedValueUnserved, got {other:?}"),
+        }
+        match values("phone", &document(Vec::new(), false), &board) {
+            Err(CodegenError::SubscribableMismatch {
+                machine,
+                value,
+                reason,
+            }) => {
+                assert_eq!(machine, "phone");
+                assert_eq!(value, "board");
+                assert!(
+                    reason.contains("no event schema of `field.notify.board`"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected SubscribableMismatch, got {other:?}"),
+        }
     }
 
     /// docs/adr/0152, D9: no backend serves a subscription, so every backend

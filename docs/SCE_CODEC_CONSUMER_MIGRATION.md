@@ -7624,3 +7624,20 @@ Landing: the commits that add this section. `sce:std/acl/acl_granted`, `sce:std/
   wherever it breaks the order; the earlier body failed `capacity-exceeded` instead when more than `merge_digest` nodes
   it kept stood before the break, a failure of its own buffer and not of the list. A digest of any length whose kept
   nodes fit `merge_digest` is pruned.
+## A peer table carries the values a machine publishes and subscribes to (ADR 0152, D1, D6 and D8)
+
+Landing: the commit that adds this section. The generated Rust peer tables move: each pool's `Sessions` writes
+`subscribable: &[]`, each open peer's `Members` writes `max_subscriptions`, and each dialing `https` link writes
+`subscribed: &[]` where no subscription is declared.
+
+- **`sce_rust_mesh::peers::Sessions` gains `subscribable: &'static [Subscribable]`, `Members` gains
+  `max_subscriptions: u32`, and `PeerLink::HttpsDial` gains `subscribed: &'static [Subscribed]`.** A consumer
+  that builds one by its fields writes the empty list, or `0`; one that destructures `HttpsDial` names the field or
+  writes `..`.
+- **`CodegenError` gains `SubscribedValueUnserved { machine, value, reason }`**,
+  `mesh/codegen-subscriptions-unsupported`: a `subscribable:` value the Rust host core does not keep (a variable
+  that holds a view, a published variable whose type is not a record's, a record the record codec cannot write).
+  A consumer that matches the enum exhaustively adds the arm.
+- **`MeshCodegenInputs` gains `values: &Values`**, what `mesh::subscribable::values` reads of a machine's
+  subscriptions. A consumer that builds one by its fields passes `&Values::default()` for a machine that takes part
+  in none.

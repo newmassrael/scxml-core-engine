@@ -70,6 +70,10 @@ pub enum PeerLink {
         /// [`Receipt::Durable`] the client acknowledges only what a durable checkpoint of its own
         /// holds, and keeps what it sends in its checkpoint until a `200` carried it.
         receipt: Receipt,
+        /// The values of the peer this machine may subscribe to over the binding (docs/adr/0152,
+        /// D1 and D6): each a `subscribable:` entry of the peer whose audience admits this
+        /// machine. Empty for a binding that carries no subscription.
+        subscribed: &'static [Subscribed],
     },
     /// The HTTPS binding: the peer posts its exchanges to this machine, which listens on
     /// `listen` (`<host>:<port>`) and keeps the peer's mailbox.
@@ -206,6 +210,26 @@ pub enum HttpsAuthenticator {
     Key,
 }
 
+/// A value of a peer this machine may subscribe to over the `https` binding it dials
+/// (docs/adr/0152, D1 and D6), as the build read it against both machines' deployment and this
+/// machine's document: the name the document subscribes by (`event.subscribe.<value>`), where the
+/// publisher reads the key of the session whose value it is, and the record the value is
+/// presented to the document as (`field.notify.<value>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Subscribed {
+    /// The id of the publisher's variable the value is.
+    pub value: &'static str,
+    /// Where the publisher reads the key of the session whose value is meant: the field of the
+    /// subscribe's data, this machine's own name, or none, for a publisher that keeps one
+    /// session (the publisher's `sessions.key_from`).
+    pub key_from: KeyFrom,
+    /// The description of the record of the event schema of `field.notify.<value>` this
+    /// machine's document imports (`sce_build::forge::payload_record::describe`), by which the
+    /// value's deterministic CBOR is read into the data the event carries
+    /// (`sce_rust_runtime::record_cbor::decode`).
+    pub record: &'static str,
+}
+
 /// One peer: the name `#<name>` addresses, how the core treats envelopes to
 /// and from it, and how it is reached.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -271,6 +295,52 @@ pub struct Sessions {
     /// taken in every entry at or below it ([`crate::pool::Pool::follow`]).
     /// `None` for a pool whose requests carry none.
     pub position_from: Option<&'static str>,
+    /// deploy.yaml's `subscribable:` (docs/adr/0152, D1): the values each session publishes to
+    /// the instances of the open machines an audience admits, each with the changelog's bounds
+    /// (D8). Empty for a pool that publishes none.
+    pub subscribable: &'static [Subscribable],
+}
+
+impl Sessions {
+    /// The value `value` the sessions publish to subscribers, when the deployment lists it.
+    pub fn subscribable(&self, value: &str) -> Option<&'static Subscribable> {
+        self.subscribable.iter().find(|entry| entry.value == value)
+    }
+}
+
+/// A value a keyed pool's sessions publish to subscribers (deploy.yaml's `subscribable:` entry,
+/// docs/adr/0152, D1, D2 and D8), as the build read it against the document: a published variable
+/// of a record's type, kept in each session's changelog as one row of the empty key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Subscribable {
+    /// The id of the published variable the value is.
+    pub value: &'static str,
+    /// The open machines whose instances may subscribe to it, by name, in name order.
+    pub audience: &'static [&'static str],
+    /// `tombstones`: the most removal markers the value's changelog keeps.
+    pub tombstones: u32,
+    /// `tombstone_retention_ms`: how long a removal marker is kept unless `tombstones` drops it
+    /// first, which is how long a client has to finish a reset.
+    pub tombstone_retention_ms: u64,
+    /// The description of the variable's record (`sce_build::forge::payload_record::describe`),
+    /// by which the value a saved state holds is written as its deterministic CBOR
+    /// (`sce_rust_runtime::record_cbor::encode`), the bytes of its one row.
+    pub record: &'static str,
+}
+
+impl Subscribable {
+    /// Whether an instance of the open machine `machine` may subscribe to the value.
+    pub fn admits(&self, machine: &str) -> bool {
+        self.audience.contains(&machine)
+    }
+
+    /// How the value's changelog keeps its removal markers.
+    pub fn markers(&self) -> sce_rust_session_store::Markers {
+        sce_rust_session_store::Markers {
+            tombstones: u64::from(self.tombstones),
+            retention_ms: self.tombstone_retention_ms,
+        }
+    }
 }
 
 /// The journals a keyed pool follows (deploy.yaml's `follows:`, docs/adr/0114,
@@ -377,6 +447,9 @@ pub struct Members {
     pub provisional_ms: u64,
     /// The most members that stand at once.
     pub max_instances: u32,
+    /// The most subscriptions one member holds at once (docs/adr/0152, D8), or `0` for a machine
+    /// no audience of a `subscribable:` admits, whose members hold none.
+    pub max_subscriptions: u32,
 }
 
 impl Members {
@@ -809,6 +882,7 @@ mod tests {
                     lease_ms: 60_000,
                     provisional_ms: 1_000,
                     max_instances: 1,
+                    max_subscriptions: 0,
                 },
             }],
             ..HTTPS_SERVER
@@ -884,6 +958,7 @@ mod tests {
                     lease_ms: 60_000,
                     provisional_ms: 1_000,
                     max_instances: 4,
+                    max_subscriptions: 0,
                 },
             }],
             ..HTTPS_SERVER
@@ -922,6 +997,7 @@ mod tests {
                     lease_ms: 60_000,
                     provisional_ms: 1_000,
                     max_instances: 0,
+                    max_subscriptions: 0,
                 },
             }],
             ..HTTPS_SERVER
@@ -949,6 +1025,7 @@ mod tests {
                     window,
                     retry_ms: 1_000,
                 },
+                subscribed: &[],
             },
         }]));
         Machine { peers, ..MACHINE }
