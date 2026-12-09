@@ -17,8 +17,9 @@
 //! bounded fold (Apalache's `Repeat`) of at most one pass more than its
 //! `max-iter`, the pass past it failing `loop-passes` (docs/adr/0169, D2), a
 //! `<sce:foreach>` over a byte string a fold of as many passes as the bound
-//! of the string, and one over a list a parameter takes a fold over the list
-//! itself (Apalache's `ApaFoldSeqLeft`), as long as its argument is. A record
+//! of the string, and one over a list or a map a parameter takes a fold over
+//! the sequence it is (Apalache's `ApaFoldSeqLeft`), as long as its argument
+//! is, a map's entries in the order their keys were first put. A record
 //! local is the record its `<sce:set>` children build or a call answers, and a
 //! text field of one is written as every lane's route judges the write. A
 //! constant (`<sce:const>`) is a definition of the value the build folds it
@@ -260,11 +261,13 @@ impl Translator<'_> {
                 AlgorithmBinding::ForeachItem { name, source } => match vars.get(source.trim()) {
                     Some(Held::Bytes { .. }) => (name, Held::Integer(BYTE)),
                     Some(Held::List { elem, .. }) => (name, (**elem).clone()),
+                    Some(Held::Map { value, .. }) => (name, (**value).clone()),
                     _ => return Err(unwalked(name, source)),
                 },
-                AlgorithmBinding::ForeachKey { name, .. } => {
-                    return Err(unwritten(format!("the key `{name}` of a walk over a map")))
-                }
+                AlgorithmBinding::ForeachKey { name, source } => match vars.get(source.trim()) {
+                    Some(Held::Map { key, .. }) => (name, (**key).clone()),
+                    _ => return Err(unkeyed(name, source)),
+                },
                 AlgorithmBinding::RecordLocal { name, alias } => {
                     let record = TypeOf::Record {
                         alias: alias.to_string(),
@@ -529,7 +532,7 @@ fn imported_enums(imports: &[ForgeImport], dir: &Path) -> BTreeMap<String, EnumM
 
 /// What a value of `ty` holds, or why it has no form here. A list, a map and
 /// a set are held whole by a document's `<data>`; in a body, a list a
-/// parameter takes is read and walked and a map one takes read
+/// parameter takes is read and walked, and so is a map one takes
 /// ([`parameter_kind`]), and a list a local or the return holds is built
 /// ([`built_kind`]), none of them inside another value.
 fn kind_of(ty: &AlgorithmValueType, scope: &TypeScope) -> Result<Held, String> {
@@ -645,12 +648,43 @@ fn built_kind(
 }
 
 /// Why the `<sce:foreach item in>` of `item` over `source` has no fold: what
-/// it walks is no byte string and no list a parameter takes.
+/// it walks is no byte string and no list or map a parameter takes.
 fn unwalked(item: &str, source: &str) -> String {
     unwritten(format!(
         "<sce:foreach item=\"{item}\" in=\"{source}\">, a walk over a value that is no byte \
-         string and no list a parameter takes"
+         string and no list or map a parameter takes"
     ))
+}
+
+/// Why the key `key` of a `<sce:foreach>` over `source` is bound to nothing:
+/// what it walks is no map a parameter takes, the one walk whose passes have a
+/// key.
+fn unkeyed(key: &str, source: &str) -> String {
+    unwritten(format!(
+        "the key `{key}` of a walk over `{source}`, a value that is no map a parameter takes"
+    ))
+}
+
+/// What each pass of a walk over a sequence binds of the value it takes
+/// (`turn`): the element of a list, or the value of an entry of a map,
+/// `<<key, value>>` (Map.tla), and its key where the walk names one.
+enum Pass<'p> {
+    Element(&'p str),
+    Entry { item: &'p str, key: Option<&'p str> },
+}
+
+impl Pass<'_> {
+    /// The `EXCEPT` clauses that bind the pass's names to `turn`.
+    fn bound(&self, turn: &str) -> String {
+        match self {
+            Pass::Element(item) => format!("!.vars.{item} = {turn}"),
+            Pass::Entry { item, key: None } => format!("!.vars.{item} = {turn}[2]"),
+            Pass::Entry {
+                item,
+                key: Some(key),
+            } => format!("!.vars.{item} = {turn}[2], !.vars.{key} = {turn}[1]"),
+        }
+    }
 }
 
 /// The type of a body's state, as Snowcat writes it: whether it has returned,
@@ -883,13 +917,8 @@ impl<'b> Body<'b, '_> {
                 body,
                 ..
             } => {
-                if let Some(key) = key {
-                    return Err(unwritten(format!(
-                        "the key `{}` of a walk over a map",
-                        key.trim()
-                    )));
-                }
-                self.foreach(item, source.trim(), body, state, proven)
+                let key = key.as_deref().map(str::trim);
+                self.foreach(item, key, source.trim(), body, state, proven)
             }
             AlgorithmStmt::Return {
                 expr: Some(expr), ..
@@ -1283,15 +1312,17 @@ impl<'b> Body<'b, '_> {
         Ok(self.folded(&fold, &step, "", u64::from(max_iter) + 1, state))
     }
 
-    /// A `<sce:foreach>` over the list `source`, a parameter, holds: a fold
-    /// over the list itself (Apalache's `ApaFoldSeqLeft`), each pass binding
-    /// `item` to the next element, of the type `elem`, and running the body, a
-    /// pass after one that failed or returned leaving the answer as it was.
-    /// No statement of a body writes a list a parameter takes, so the walk
-    /// is as long as the argument and needs no bound of its own.
-    fn foreach_list(
+    /// A `<sce:foreach>` over the list or the map `source`, a parameter, holds:
+    /// a fold over the sequence it is (Apalache's `ApaFoldSeqLeft`), a map's
+    /// entries in the order their keys were first put (docs/adr/0108, D1), each
+    /// pass binding what `walked` names to the next element or entry, of the
+    /// type `elem`, and running the body, a pass after one that failed or
+    /// returned leaving the answer as it was. No statement of a body writes a
+    /// list or a map a parameter takes, so the walk is as long as the argument
+    /// and needs no bound of its own.
+    fn foreach_sequence(
         &mut self,
-        item: &str,
+        walked: &Pass<'_>,
         source: &str,
         elem: &str,
         body: &[AlgorithmStmt],
@@ -1304,10 +1335,11 @@ impl<'b> Body<'b, '_> {
         let ran = self.fresh("Ran");
         let ran_body = self.block(body, &now, &facts)?;
         let accumulator = format!("{{at: {}, going: Bool}}", self.answer_type);
+        let bound = walked.bound(&turn);
         Ok(format!(
             "(LET \\* @type: ({accumulator}, {elem}) => {accumulator};\n        \
              {pass}({acc}, {turn}) == IF ~{acc}.going THEN {acc} ELSE LET {now} == \
-             [ValueOf({acc}.at) EXCEPT !.vars.{item} = {turn}]\n            {ran} == \
+             [ValueOf({acc}.at) EXCEPT {bound}]\n            {ran} == \
              {ran_body}\n            IN [at |-> {ran}, going |-> IF IsOk({ran}) THEN \
              ~ValueOf({ran}).done ELSE FALSE]\n    \
              IN ApaFoldSeqLeft({pass}, [at |-> Ok({state}), going |-> TRUE], \
@@ -1318,16 +1350,32 @@ impl<'b> Body<'b, '_> {
     /// A `<sce:foreach>` over the byte string `source` holds when it starts: a
     /// fold of as many passes as its bound, each binding `item` to the next byte
     /// and running the body, ending past its last byte and where a pass fails
-    /// or returns. One over a list is [`Self::foreach_list`].
+    /// or returns. One over a list or a map is [`Self::foreach_sequence`], and
+    /// `key`, the name a walk binds each entry's key to, names a walk over a
+    /// map alone.
     fn foreach(
         &mut self,
         item: &str,
+        key: Option<&str>,
         source: &str,
         body: &[AlgorithmStmt],
         state: &str,
         proven: &Facts,
     ) -> Result<String, String> {
-        let bound = match self.reading.variables.get(source) {
+        let variable = self.reading.variables.get(source);
+        if let Some(named) = key {
+            if !matches!(variable, Some(Held::Map { .. })) {
+                return Err(unkeyed(named, source));
+            }
+        }
+        let bound = match variable {
+            Some(Held::Map {
+                key: kind, value, ..
+            }) => {
+                let entry = format!("<<{}, {}>>", kind.snowcat(), value.snowcat());
+                let walked = Pass::Entry { item, key };
+                return self.foreach_sequence(&walked, source, &entry, body, state, proven);
+            }
             Some(Held::Bytes { bound }) if *bound != UNSTATED => *bound,
             Some(Held::Bytes { .. }) => {
                 return Err(format!(
@@ -1337,7 +1385,8 @@ impl<'b> Body<'b, '_> {
             }
             Some(Held::List { elem, .. }) => {
                 let elem = elem.snowcat();
-                return self.foreach_list(item, source, &elem, body, state, proven);
+                let walked = Pass::Element(item);
+                return self.foreach_sequence(&walked, source, &elem, body, state, proven);
             }
             _ => return Err(unwalked(item, source)),
         };
@@ -1727,7 +1776,7 @@ mod tests {
     /// walk over it is a fold over the list itself, each pass binding the
     /// item to the next element. Turns red if a list parameter is refused
     /// (`parameter_kind`), the walk is refused or given a count of passes of
-    /// its own (`Body::foreach_list`), or the item is bound to an index.
+    /// its own (`Body::foreach_sequence`), or the item is bound to an index.
     #[test]
     fn a_list_a_parameter_takes_is_walked_by_a_fold_over_it() {
         let written = translated("static_list_call.scxml");
@@ -2036,6 +2085,217 @@ mod tests {
         match written.callees.get("Caller") {
             Some(Err(why)) => assert!(why.contains("may hold more than"), "{why}"),
             other => panic!("expected `Caller` refused, got {other:?}"),
+        }
+    }
+
+    /// An event schema: what a pool keeps of a key under its id.
+    const KEPT: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="probe_kept" sce:event-name="probe.kept">
+  <datamodel>
+    <data id="secret" sce:type="string[64]" sce:direction="in"/>
+    <data id="seats" sce:type="uint16" sce:direction="in"/>
+  </datamodel>
+</scxml>"#;
+
+    /// An event schema: a key a push gives, its id beside it.
+    const PUSHED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="probe_pushed" sce:event-name="probe.pushed">
+  <datamodel>
+    <data id="id" sce:type="string[36]" sce:direction="in"/>
+    <data id="secret" sce:type="string[64]" sce:direction="in"/>
+  </datamodel>
+</scxml>"#;
+
+    /// An enum: why a pool refuses a push, or that it takes it.
+    const REFUSAL: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="probe_refusal" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="clear" value="0"/>
+      <sce:variant name="sealed" value="1"/>
+      <sce:variant name="no_id" value="2"/>
+      <sce:variant name="short_secret" value="3"/>
+      <sce:variant name="id_taken" value="4"/>
+      <sce:variant name="secret_taken" value="5"/>
+    </data>
+  </datamodel>
+</scxml>"#;
+
+    /// An algorithm that admits a secret of at least eight bytes.
+    const ADMITTED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_admitted" version="1.0">
+  <sce:signature>
+    <sce:param name="secret" type="string"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="len(secret) &gt;= 8"/>
+  </sce:body>
+</scxml>"#;
+
+    /// An algorithm that returns the keys of a push whose secret is admitted, a
+    /// list of records built from the list of records it is lent.
+    const ADMITTED_KEYS: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_admitted_keys" version="1.0">
+  <sce:import kind="event-schema" src="probe_pushed.scxml" as="Pushed"/>
+  <sce:import kind="algorithm" src="probe_admitted.scxml" as="admitted"/>
+  <sce:signature>
+    <sce:param name="keys" type="list&lt;record:Pushed&gt;"/>
+    <sce:return type="list&lt;record:Pushed&gt;[4]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;record:Pushed&gt;[4]"/>
+    <sce:foreach item="p" in="keys">
+      <sce:if cond="admitted(p.secret)">
+        <sce:append target="out" expr="p"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>"#;
+
+    /// An algorithm that lends the list of records it is lent to
+    /// `AdmittedKeys` and takes whole into a local the list that answers.
+    const PUSH_KEPT: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_push_kept" version="1.0">
+  <sce:import kind="event-schema" src="probe_pushed.scxml" as="Pushed"/>
+  <sce:import kind="algorithm" src="probe_admitted_keys.scxml" as="AdmittedKeys"/>
+  <sce:signature>
+    <sce:param name="keys" type="list&lt;record:Pushed&gt;"/>
+    <sce:return type="list&lt;record:Pushed&gt;[4]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="kept" type="list&lt;record:Pushed&gt;[4]"/>
+    <sce:assign target="kept" expr="AdmittedKeys(keys)"/>
+    <sce:return expr="kept"/>
+  </sce:body>
+</scxml>"#;
+
+    /// An algorithm that says whether a pool, a map from a text id to a record,
+    /// takes the keys of a push: a pool that holds the id `sealed` takes none,
+    /// and a key is refused whose id is empty, whose secret is not admitted, or
+    /// whose id or secret an entry of the pool holds, found by a walk of the
+    /// pool that binds each entry's key and value.
+    const PUSH_REFUSAL: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_push_refusal" version="1.0">
+  <sce:import kind="event-schema" src="probe_kept.scxml" as="Kept"/>
+  <sce:import kind="event-schema" src="probe_pushed.scxml" as="Pushed"/>
+  <sce:import kind="enum" src="probe_refusal.scxml" as="Refusal"/>
+  <sce:import kind="algorithm" src="probe_admitted.scxml" as="admitted"/>
+  <sce:signature>
+    <sce:param name="pool" type="map&lt;string[36], record:Kept&gt;"/>
+    <sce:param name="keys" type="list&lt;record:Pushed&gt;"/>
+    <sce:return type="enum:Refusal"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="has(pool, 'sealed')">
+      <sce:return expr="Refusal.sealed"/>
+    </sce:if>
+    <sce:foreach item="p" in="keys">
+      <sce:if cond="p.id === ''">
+        <sce:return expr="Refusal.no_id"/>
+      </sce:if>
+      <sce:if cond="!admitted(p.secret)">
+        <sce:return expr="Refusal.short_secret"/>
+      </sce:if>
+      <sce:foreach item="held" in="pool" key="id">
+        <sce:if cond="id === p.id">
+          <sce:return expr="Refusal.id_taken"/>
+        </sce:if>
+        <sce:if cond="held.secret === p.secret">
+          <sce:return expr="Refusal.secret_taken"/>
+        </sce:if>
+      </sce:foreach>
+    </sce:foreach>
+    <sce:return expr="Refusal.clear"/>
+  </sce:body>
+</scxml>"#;
+
+    /// A statechart that keeps a pool and a push, and asks `PushKept` for the
+    /// keys it admits and `PushRefusal` whether the pool takes the push.
+    const POOL_MACHINE: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="probe_pool">
+  <sce:import kind="event-schema" src="probe_kept.scxml" as="Kept"/>
+  <sce:import kind="event-schema" src="probe_pushed.scxml" as="Pushed"/>
+  <sce:import kind="enum" src="probe_refusal.scxml" as="Refusal"/>
+  <sce:import kind="algorithm" src="probe_push_kept.scxml" as="PushKept"/>
+  <sce:import kind="algorithm" src="probe_push_refusal.scxml" as="PushRefusal"/>
+  <datamodel>
+    <data id="pool" sce:type="map&lt;string[36], record:Kept&gt;[4]" sce:direction="out"/>
+    <data id="pushed" sce:type="list&lt;record:Pushed&gt;[4]" sce:direction="out"/>
+    <data id="admitted" sce:type="list&lt;record:Pushed&gt;[4]" sce:direction="out"/>
+    <data id="refusal" sce:type="enum:Refusal" expr="Refusal.clear" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="push" type="internal">
+      <assign location="admitted" expr="PushKept(pushed)"/>
+      <assign location="refusal" expr="PushRefusal(pool, pushed)"/>
+    </transition>
+  </state>
+</scxml>"#;
+
+    /// The algorithms `POOL_MACHINE` imports, written, and their text with the
+    /// number each fresh name of a definition ends in written `#`, so an
+    /// expectation names a definition without the count it was given.
+    fn pool_written() -> (Translated, String) {
+        let written = translated_beside(
+            POOL_MACHINE,
+            &[
+                ("probe_kept.scxml", KEPT),
+                ("probe_pushed.scxml", PUSHED),
+                ("probe_refusal.scxml", REFUSAL),
+                ("probe_admitted.scxml", ADMITTED),
+                ("probe_admitted_keys.scxml", ADMITTED_KEYS),
+                ("probe_push_kept.scxml", PUSH_KEPT),
+                ("probe_push_refusal.scxml", PUSH_REFUSAL),
+            ],
+        );
+        let fresh = regex::Regex::new(r"(Doc[A-Z][a-z]+)[0-9]+").expect("a valid pattern");
+        let text = fresh.replace_all(&written.text, "${1}#").into_owned();
+        (written, text)
+    }
+
+    /// docs/adr/0156, D17 and docs/adr/0108, D1: a map from a text to a record
+    /// an algorithm is lent is the sequence of its entries, each key the code
+    /// points of its text as every text of the model is; `has` reads it at a
+    /// key written as a literal, and a walk of it is a fold over its entries,
+    /// each pass binding the walk's key to the entry's key and its item to the
+    /// entry's value, each compared as a text with a field of a record of a
+    /// list. Turns red if a map parameter of a text key or a record value is
+    /// refused (`parameter_kind`), a walk of a map or the key it binds is
+    /// refused (`Body::foreach`), or the key and the value of an entry are
+    /// bound to other than the entry's first and second part (`Pass::bound`).
+    #[test]
+    fn a_map_from_a_text_to_a_record_is_read_and_walked_by_its_entries() {
+        let (written, text) = pool_written();
+        assert_eq!(
+            operator(&written, "PushRefusal"),
+            "DocAlgorithm_probe_push_refusal"
+        );
+        assert!(written.texts.contains("sealed"), "{:?}", written.texts);
+        let kept = "{seats: Int, secret: Seq(Int)}";
+        let pushed = "{id: Seq(Int), secret: Seq(Int)}";
+        for expected in [
+            format!(
+                "\\* @type: (Seq(<<Seq(Int), {kept}>>), Seq({pushed})) => Ok(Str) | Fail(Str) | \
+                 Beyond(UNIT);\nDocAlgorithm_probe_push_refusal("
+            ),
+            "\\* @type: (Seq(Int)) => Ok(Bool) | Fail(Str) | Beyond(UNIT);\n\
+             DocAlgorithm_probe_admitted("
+                .to_string(),
+            "Utf8Length(DocStart#.vars.secret)".to_string(),
+            "MapHas(DocStart#.vars.pool, <<115, 101, 97, 108, 101, 100>>)".to_string(),
+            "(DocNow#.vars.p.id = <<>>)".to_string(),
+            format!("going: Bool}}, <<Seq(Int), {kept}>>) => {{at: "),
+            " EXCEPT !.vars.held = DocTurn#[2], !.vars.id = DocTurn#[1]]".to_string(),
+            ".vars.pool).at)".to_string(),
+            "(DocNow#.vars.id = DocNow#.vars.p.id)".to_string(),
+            "(DocState#.vars.held.secret = DocState#.vars.p.secret)".to_string(),
+            "!.ret = \"id_taken\"]".to_string(),
+            "!.ret = \"secret_taken\"]".to_string(),
+            "!.ret = \"sealed\"]".to_string(),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
         }
     }
 }
