@@ -1367,7 +1367,16 @@
          change, and is counted here all the same. The block it stood in has ended, so a
          command that ended the change has its end raised here, where the change is
          refused whole. The count is a sum that cannot fail, so the handler raises no
-         error.execution of its own once `refusals` holds its largest value. -->
+         error.execution of its own once `refusals` holds its largest value.
+
+         A macrostep of the list still has no length the bound of its internal queue
+         proves: the record_list.close this handler queues is the transition that keeps
+         the cycle. Its staging fails by design (the clock's send refusing as
+         `clockExhausted`, an append past the room of `taking` as `changeTooLarge`),
+         so it raises error.execution, which this handler takes and answers with
+         record_list.close again. The bound reads events by name; the close queued here
+         finds `spoiled` set and takes only its refusal, so a run of the cycle ends after
+         one turn. -->
     <transition event="error.execution" type="internal">
       <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
       <if cond="probing">

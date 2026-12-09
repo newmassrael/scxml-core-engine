@@ -30,11 +30,16 @@ fn document(name: &str) -> PathBuf {
 
 /// What a macrostep of the document `name` costs.
 fn cost_of(name: &str) -> MacrostepCost {
-    let path = document(name);
+    cost_at(&document(name))
+}
+
+/// What a macrostep of the document at `path` costs, what it imports read
+/// beside it.
+fn cost_at(path: &Path) -> MacrostepCost {
     let model = sce_build::parser::SCXMLParser::new()
         .parse_file(path.to_str().expect("a utf-8 path"))
-        .unwrap_or_else(|e| panic!("{name} is read: {e:?}"));
-    MacrostepCost::of(&model, path.parent().expect("the fixtures' directory"))
+        .unwrap_or_else(|e| panic!("{} is read: {e:?}", path.display()));
+    MacrostepCost::of(&model, path.parent().expect("the document's directory"))
 }
 
 /// Each peer's macrostep has a length: no internal event it takes leads back
@@ -134,4 +139,36 @@ fn a_peers_macrostep_that_reads_no_limit_is_held_to_a_number() {
         own.term
     );
     assert_eq!(own.budget, teams.budget, "sheet_peer: the budget moves");
+}
+
+/// The shared list counts a refusal by a sum that cannot fail as the peers do,
+/// and its macrostep still has no length: the `record_list.close` its handler
+/// of `error.execution` queues stages a change, whose clock and room fail by
+/// design and raise `error.execution` again. The bound reads the events by
+/// name, so the cycle stands though a run of it ends after one turn. Turns red
+/// when the close is made total: the list then joins `PEERS` with a budget.
+#[test]
+fn the_shared_lists_close_keeps_the_cycle_its_handler_of_an_error_starts() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stdlib/shared/record_list.scxml");
+    let cost = cost_at(&path);
+    let why = match &cost.length {
+        Ok(length) => panic!(
+            "record_list: a macrostep has a length, {length:?}: hold it to a budget beside \
+             the peers"
+        ),
+        Err(why) => why,
+    };
+    assert!(
+        why.contains("leads back to it"),
+        "record_list: a macrostep has no length for another reason than the cycle: {why}"
+    );
+    assert!(
+        why.contains("`error.execution`") || why.contains("`record_list.close`"),
+        "record_list: the cycle runs through another event than the handler's and the \
+         close's: {why}"
+    );
+    assert!(
+        cost.term().is_none(),
+        "record_list: a cost with no length has no term"
+    );
 }
