@@ -18939,7 +18939,7 @@ mod tests {
         let joins = JoinBuffers::default();
         let ctx = sized_join_ctx(&joins);
         ctx.open_statement();
-        let text = tp_with("(wait + 'ms') == (name + 'x')", ExprTarget::C, &ctx);
+        let text = tp_with("(wait + 'ms') === (name + 'x')", ExprTarget::C, &ctx);
         assert!(
             text.contains("SCE_FORGE_CONCAT(&sm->scratch.joined[0], 13, ")
                 && text.contains("SCE_FORGE_CONCAT(&sm->scratch.joined[13], 10, "),
