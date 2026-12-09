@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17, as amended 2026-12-09 ("Amended: a log keeps only
+     whether its expression fails"): a machine that writes 19 log lines, each
+     a join of texts with the id the deployment supplies, the count `n` or a
+     checked operation of them. A log changes nothing, so its model is a step
+     that keeps the datamodel and raises error.execution only where an
+     operand fails. Every operation here stays within uint8 for each
+     deployment explored and each count `step` reaches, so no log fails and
+     `refused` is never entered. A log that computes an operation is the
+     first of its block, so its model reads the datamodel the block starts
+     from. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="logged_joins" initial="run">
+  <sce:import kind="event-schema" src="logged_joins_config.scxml" as="Config"/>
+  <datamodel>
+    <data id="cfg" sce:type="record:Config" sce:from="deployment"/>
+    <data id="n" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="run" initial="a">
+    <transition event="error.execution" target="refused"/>
+    <state id="a">
+      <onentry>
+        <log label="a" expr="'n+250=' + (n + 250)"/>
+        <log label="a" expr="'id=' + cfg.id + ' step: a'"/>
+        <log label="a" expr="'id=' + cfg.id + ' n=' + n"/>
+        <log label="a" expr="'entered a'"/>
+        <log label="a" expr="'id=' + cfg.id + (' n=' + n + ' of 3')"/>
+      </onentry>
+      <onexit>
+        <log label="a" expr="'id=' + cfg.id + ' step: a done'"/>
+      </onexit>
+      <transition event="step" cond="n &lt; 3" target="b">
+        <log label="a" expr="'half=' + (cfg.id / 2)"/>
+        <assign location="n" expr="n + 1"/>
+        <log label="a" expr="'id=' + cfg.id + ' n=' + n"/>
+      </transition>
+    </state>
+    <state id="b">
+      <onentry>
+        <log label="b" expr="'left=' + (cfg.id - n)"/>
+        <log label="b" expr="'id=' + cfg.id + ' step: b'"/>
+        <log label="b" expr="'id=' + cfg.id + ' n=' + n"/>
+      </onentry>
+      <onexit>
+        <log label="b" expr="'id=' + cfg.id + ' step: b done'"/>
+      </onexit>
+      <transition event="step" target="c">
+        <log label="b" expr="'sum=' + (cfg.id + n)"/>
+        <log label="b" expr="'id=' + cfg.id + ' to c'"/>
+      </transition>
+    </state>
+    <state id="c">
+      <onentry>
+        <log label="c" expr="'n*50=' + (n * 50)"/>
+        <log label="c" expr="'id=' + cfg.id + ' step: c'"/>
+        <log label="c" expr="'id=' + cfg.id + ' n=' + n"/>
+      </onentry>
+      <onexit>
+        <log label="c" expr="'id=' + cfg.id + ' step: c done'"/>
+      </onexit>
+      <transition event="step" target="a">
+        <log label="c" expr="'id=' + cfg.id + ' n=' + n + ' to a'"/>
+      </transition>
+    </state>
+  </state>
+  <final id="refused"/>
+</scxml>

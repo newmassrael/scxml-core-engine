@@ -11210,6 +11210,30 @@ fn wrap_in_call(node: &mut TypedExpr, callee: &str, ty: InferredType) {
     };
 }
 
+/// The operands of the string concatenation `expr` is, left to right
+/// ([`concat_spine`]), or `None` where it is no concatenation: what a reader
+/// of a join outside this module takes it apart by, as the lowerings here do.
+pub(crate) fn concatenation_operands(expr: &TypedExpr) -> Option<Vec<&TypedExpr>> {
+    match &expr.kind {
+        ExprKind::Binary { op, left, right } if is_string_concatenation(*op, left.ty, right.ty) => {
+            let mut spine = Vec::new();
+            concat_spine(expr, &mut spine);
+            Some(spine)
+        }
+        _ => None,
+    }
+}
+
+/// What an operand of type `ty` is where a concatenation does not carry it
+/// ([`concat_operand`]), the words every lowering refuses it by, or `None`
+/// where one does.
+pub(crate) fn concatenation_refuses(ty: InferredType) -> Option<&'static str> {
+    match concat_operand(ty) {
+        ConcatOperand::Refused(what) => Some(what),
+        ConcatOperand::Text | ConcatOperand::Decimal => None,
+    }
+}
+
 /// The operands of the string concatenation `expr` stands for, left to right:
 /// the chain `a + b + c` is read along its left spine, so a sum of numbers that
 /// begins it (`1 + 2 + 'x'`, which is `'3x'`) is the first operand.

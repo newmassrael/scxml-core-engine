@@ -126,7 +126,9 @@ judge() {
 # delay is a count the deployment supplies joined to its unit, tested as a
 # time through Values.tla under each deployment, so a value module TLC cannot
 # parse, or one that reads that delay as no time, fails here (docs/adr/0156,
-# D17). `$1`
+# D17); a machine whose log lines join texts with the record its deployment
+# supplies, each a step that changes nothing and fails only where an operand
+# does, none of which fails (docs/adr/0156, D17, amended 2026-12-09). `$1`
 # the properties, `$2` the exploration, `$3` the status the judge must end
 # with, and each further argument a line its report must hold; flags for the
 # judge are PROPERTIES_FLAGS.
@@ -362,6 +364,8 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "ITIM-EXT-1 (<sce:always>): holds of the whole space" \
         "ITIM-EXT-2 (<sce:possible>): violated"
     judge_properties deployed_delay_properties.scxml deployed_delay_exploration.scxml 0 \
+        "every property holds as judged"
+    judge_properties logged_joins_properties.scxml logged_joins_exploration.scxml 0 \
         "every property holds as judged"
     # docs/adr/0115, D15: a connection of ISO 15765-2 transport, whose frames
     # come from outside with bytes in their data, whose deployment and input

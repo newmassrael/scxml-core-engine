@@ -54,6 +54,10 @@
   textbook in its foundations, cost ignored), at a consumer's report: a delayed send, its id and its cancellation are
   translated in order step 2b ("Amended for delayed sends and their cancellation"), one to `#_internal` among them
   (its item 7).
+- Amended 2026-12-09 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), at a consumer's report: a `<log>` whose expression joins texts is
+  translated as the step it is, one that changes nothing and fails where an operand fails ("Amended: a log keeps only
+  whether its expression fails (2026-12-09)").
 - Date: 2026-11-28
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
@@ -607,7 +611,8 @@ kinds above), which prints TLA+ for this module and JANI for ADR 0119's:
   map full fails, and so does a nested target whose outer key is absent (`out-of-range`).
 - `<raise>`; a `<send>` to the session's own external queue or to `#_internal`, with its `<param>`s and its
   `namelist` as the event's data, a record of the fields its schema declares; a `<log>`, computed for its failure and
-  shown to no one.
+  shown to no one, a join of texts as its operands ("Amended: a log keeps only whether its expression fails
+  (2026-12-09)").
 - **An event is a name and its data**, the variant above. An event from outside takes its data from the values the
   exploration names for its schema's fields (ADR 0115 D7 and D15); an event the document raises or sends carries what
   its parameters computed.
@@ -1681,6 +1686,38 @@ the list of those events (`events_with_data`) names each event a document sends 
 generated table of each document that sends one. The format keeps version 3: a run written before reads as it did, and
 a reader of version 3 written before this refuses a run that says one value, as it refused an op it did not know (the
 run trace's row in SCE_WIRE_CONTRACTS.md, as amended 2026-12-08).
+
+## Amended: a log keeps only whether its expression fails (2026-12-09)
+
+Decided by the main session under the owner's standing rule (the most long-term correct structure, textbook in its
+foundations, cost ignored), at a consumer's report that a machine of its with 19 `<log>`s, each joining texts
+(`'id=' + cfg.id + ' step: a'`, `'id=' + cfg.id + ' n=' + n`, `cfg` a record the deployment supplies), had its model
+refused for that construct alone, a concatenation of texts having no form in D17's translation yet.
+
+1. **What a `<log>` is in the model.** The SCXML recommendation leaves the form and the destination of a logged value
+   to the processor, and a `<log>` changes no value of the datamodel and puts nothing on a queue. What every lane does
+   that a run can observe is to compute the expression and, where that fails, raise `error.execution` on the internal
+   queue and end the block (docs/SCE_ACCEPTED_SUBSET.md section 2.15). So the model keeps of a `<log>` exactly that: a
+   step whose datamodel after it is the one before it, and whose one other outcome is `error.execution` where computing
+   the expression can fail. The text is never formed; the model has no reader for it.
+2. **A join of texts is its operands.** The text of a text is itself and the text of an integer its decimal digits
+   (`forge::expr`'s `concat_operand`), neither of which fails, and no lane bounds a logged text: the C11 lowering joins
+   into a buffer sized from its operands' bounds, and refuses at build a join whose operand has none. So a join fails
+   exactly where an operand fails, and its model is its operands, each a join among them taken apart in turn, computed
+   in the order every lane computes them, left to right (`static_terms::logged`, `Computation::Evaluated`, whose value is
+   `UNIT`). A join of operands that cannot fail is `Unchanged`; one with a checked operation among them is `Computed`
+   of the operations' answers in order, and raises `error.execution` at the first that fails.
+3. **What is still refused, by name.** An operand a join does not carry (a boolean, a real, an optional value, a byte
+   string, a record, a list), in the words every lowering refuses it by; an operand whose computation the model has no
+   translation for (a function of texts, an input), as before. A join whose value a place reads (an `<assign>` to a
+   text, a `<param>`, a comparison) is not a `<log>`'s and keeps D17's refusal until the join's form is written, which
+   needs a text's decimal digits of either sign (Values.tla's `DecimalText` spells a natural number) and the bound of
+   the place it lands in.
+4. **Tests.** `formal::document_model`'s `a_log_that_joins_texts_is_computed_for_its_failures_alone` (a join of a
+   record's field and a variable with texts is `Unchanged`, a join of checked operations, one in a nested join, is
+   computed in order) and `a_log_that_joins_a_boolean_is_refused_by_what_it_joins`; `formal::properties`'s
+   `a_machine_that_logs_joined_texts_has_its_model`, over the fixture `logged_joins.scxml`, which the formal-models
+   gate also judges under TLC with its deployed record.
 
 ## Sources
 
