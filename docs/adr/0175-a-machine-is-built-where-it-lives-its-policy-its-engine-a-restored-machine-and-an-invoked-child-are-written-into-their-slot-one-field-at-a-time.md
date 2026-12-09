@@ -21,8 +21,9 @@
   where the place stands, refused whole past the bound, so no value of the place's bound is built beside it.
 - Amended (2026-12-09, amendment for C11 and C++): D11, a C11 machine writes the text a `<sce:render>` renders
   and the value a `<sce:lift>` reads into members of its scratch, so neither is a value of its bound in a frame;
-  the C++ lane holds every bounded value on the heap and does not change. The C11 sites that still build a value
-  of a bound in a frame are listed with their remedy.
+  the C++ lane holds every bounded value on the heap and does not change. The four C11 sites the audit left (a
+  join, a record made whole, a starting value and an event's payload) are fixed by the same rule, and what is
+  left by the contract of what the machine calls is listed.
 - Amends: ADR 0070 (the engine's starting values are constants written where the engine lives), whose
   `Engine::new_in_place` this completes for the policy, a restore and a child session; ADR 0045 (save and restore, a
   child resumed where it stood); ADR 0112 (the keyed session pool restores into its slots).
@@ -247,21 +248,51 @@ lifts read (`ScratchSite::Lifted`), through a pointer, zeroed before the read; t
 and an optional place takes the value and then its flag where it stands, never `_some` of a value built beside it.
 A content function never runs while another holds the scratch, so the members are shared as the call members are.
 
-Still a value of a bound in a frame, each to be removed by its own record, not by this one: the join a text
-concatenation writes into (`SCE_FORGE_CONCAT`, a compound literal of the sum of the operands' bounds, which needs a
-scratch member per statement the expression layer does not yet see); a record made whole (a compound literal of
-the record, `_some` and `_none` of an optional, the `_of` helpers that build a text or a byte string and return it
-by value, an adapter's result returned by value), which a write field by field where the place stands removes, as
-D2 did for a constructor; a variable's starting value (`(T){init}`), which is built once, where the machine is
-started (D2's "what is not changed"); and the `event_with_meta_t` an event is posted in, whose payload union holds a
-schema's text fields at their bounds, which holding the payload in the queue's slot, written in place, removes.
+Fixed (2026-12-09), the four sites the audit left, by one rule: a value of a bound goes to the machine's scratch
+or is written where its place stands, and no struct of a bound is handed or returned by value.
+
+- The join a text concatenation writes into (`SCE_FORGE_CONCAT`) was a compound literal of the sum of the operands'
+  bounds. Each statement's joins now take parts of one buffer of the scratch, `joined`, from its start, as long as
+  the most any statement of the machine takes; a host's call and a seam's start share it.
+- A record made whole: a compound literal of the record, `_some` and `_none` of an optional, the `_of` helpers
+  that fill the buffer of a text, of a byte string or of a list and return it, and an empty list. The machine's
+  target keeps each such value it spells, and its composed walks the ones they spell, by its parts; a statement
+  that writes one into a place writes it where the place stands, its bytes zeroed and each part written in turn,
+  an optional value's flag after its value. A value a part of which reads the place it is written to is made
+  first in a member of the scratch's `made` union of its type, and the place takes it from there; so is a value
+  that can fail, before the failure is read, where it was a local of its type. A list's element taken whole is
+  read in the list's own place, not copied into a zero record beside it. A lift's refusal is written where the
+  variable stands, not built in a local first.
+- A variable's starting value: each variable the template writes starts at a whole value where it stands, at
+  `_init` and where an invoked child is declared again, and a module parameter of a text or a byte string at the
+  zero of its buffer.
+- The `event_with_meta_t` an event is posted in carried the payload union, a schema's text fields at their
+  bounds. An event handed in now carries the tag and a pointer to the payload struct, a view; the queue's entry
+  holds the struct, and every lift reads into the payload the machine holds.
+
+What is left builds a value of a bound in a frame by the contract of what it calls, not by the machine's own
+spelling, each to be removed by its own record: a union case's constructor and a function of the machine that
+makes a value of a unit's (`made_by`), which return the value; an adapter's and an algorithm's result returned by
+value; a seam's argument and a map's value held in a local while the call is made; and a value that is a choice
+between two whole values (`c ? a : b`), which no part of the place can take before the choice is made.
 
 Held by tests: `c11_renders_into_a_buffer_of_the_templates_longest_text` (no compound literal of the bound, the
 buffer a member of the scratch), `a_text_is_lifted_into_the_union_by_its_reader` (the lifted value a member of the
 scratch, read through a pointer, the optional written in place),
 `c11_a_render_and_a_lift_are_held_in_members_of_the_one_scratch` (the members), and
 `c11_integration_a_render_of_a_wide_template_runs_on_a_small_stack`, whose machine renders a template of 262140
-bytes into a variable of that bound on a thread of a 128 KiB stack with a guard past the bound.
+bytes into a variable of that bound on a thread of a 128 KiB stack with a guard past the bound. The four sites:
+`c_joins_of_one_statement_take_parts_of_the_buffer_that_share_no_byte`,
+`the_c11_machine_writes_a_join_a_seam_is_handed_into_its_buffer_for_joins`,
+`a_host_actions_join_is_written_for_c_into_the_machines_buffer_for_joins` and
+`c11_integration_a_join_of_wide_texts_runs_on_a_small_stack` (the join);
+`c11_writes_a_whole_value_where_its_place_stands`,
+`c11_makes_a_value_that_reads_its_own_place_in_the_scratch`,
+`c11_makes_a_value_that_can_fail_in_the_scratch_and_starts_a_variable_in_place` and
+`the_values_a_machine_s_walk_makes_whole_are_kept_by_its_target` (a record made whole and a start);
+`an_event_handed_on_carries_a_view_of_its_payload_and_its_holder_the_struct` (the payload); and
+`c11_integration_a_wide_value_is_written_where_it_stands`, whose machine starts a text of 262141 bytes and an
+optional value of one at their literals and clears the optional value on a thread of a 128 KiB stack.
 
 ## Alternatives considered
 
