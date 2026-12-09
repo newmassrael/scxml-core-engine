@@ -455,13 +455,15 @@ pub const SEAM_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
 /// The backends that lower a tensor graph (docs/adr/0177, D9): the function
 /// its operators compute, held bit for bit to the oracle of the numerical
-/// harness, which the reference evaluator computes. Rust is its first lane,
-/// with the lowering (`crate::forge::tensor_graph::rust`), the template of the
-/// function (`forge/rust/tensor_graph.rs.jinja2`), its fixtures in the
-/// numerical harness and the dispatch arm that renders it (the order of work,
-/// step 6). Another backend joins this list in the change that gives it the
-/// same, and in no other change; until then it, and the Interpreter, refuses
-/// a tensor graph by name (`generate/unsupported-feature`,
+/// harness, which the reference evaluator computes. Every lane prints the one
+/// lowering (`crate::forge::tensor_graph::lowering`), which decides what the
+/// function computes, through its own template of the function
+/// (`forge/<lane>/tensor_graph.<ext>.jinja2`), which spells it; a lane is its
+/// template, its fragment of the numerical harness held to the same oracle,
+/// and the dispatch arm that renders it (the order of work, step 6). Rust is
+/// its first lane. Another backend joins this list in the change that gives it
+/// the same, and in no other change; until then it, and the Interpreter,
+/// refuses a tensor graph by name (`generate/unsupported-feature`,
 /// [`crate::forge::tensor_graph::document_ungenerated`]).
 pub const TENSOR_GRAPH_BACKENDS: &[Language] = &[Language::Rust];
 

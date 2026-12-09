@@ -8,60 +8,147 @@
 // Runtime: {{ runtime_dep }}
 // Do not edit — regenerate from the source SCXML file.
 
-{# docs/adr/0177, D9 and the order of work, step 6: the function the graph is,
-   printed by `forge::tensor_graph::rust` as one array per value, each
-   operator's array built element by element, each argument read at the
-   offset its operator reads it at. A value no output reads is not printed;
-   an input read by nothing is bound to `_`. #}
-/// The outputs of the tensor graph `{{ graph_name }}`, each graph output's
+{# docs/adr/0177, D9 and the order of work, step 6: the Rust spelling of the
+   unit `forge::tensor_graph::lowering` lowers, which decides what each step
+   computes. A value is an array; a step's array is built element by element
+   (`::core::array::from_fn`), its element at `sce_o`, each argument read at
+   the sum of its offset's terms. An input read by nothing is bound to `_`. #}
+{% macro part(p) %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
+{% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
+{% macro whole(s) %}{% if s.held_as == "parameter" %}*{{ s.ident }}{% else %}{{ s.ident }}{% endif %}{% endmacro %}
+{% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
+{% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
+{% macro pick(c) %}{% if c.one is not none %}{{ c.one }}{% else %}[{{ c.each | join(", ") }}][sce_channel]{% endif %}{% endmacro %}
+{% macro from_fn(reads) %}::core::array::from_fn(|{% if reads %}sce_o{% else %}_{% endif %}|{% endmacro %}
+{% macro operand(o, acc) %}{% if o.zero_point == 0 %}{{ acc }}::from({{ at(o.read) }}){% else %}({{ acc }}::from({{ at(o.read) }}){{ minus(o.zero_point) }}){% endif %}{% endmacro %}
+{% macro widened(r) %}{% if r.held == "i64" %}{{ at(r) }}{% else %}i64::from({{ at(r) }}){% endif %}{% endmacro %}
+/// The outputs of the tensor graph `{{ unit.graph }}`, each graph output's
 /// elements in row-major order.
 {{ outputs_derives_attr }}
-pub struct {{ struct_name }}Outputs {
-{% for f in fields %}
+pub struct {{ unit.outputs_type }} {
+{% for f in unit.fields %}
     /// `{{ f.name }}`, {{ f.dtype }} of shape {{ f.shape }}.
-    pub {{ f.ident }}: {{ f.ty }},
+    pub {{ f.ident }}: [{{ f.held }}; {{ f.size }}],
 {% endfor %}
 }
-{% for s in statics %}
+{% for group in [unit.bounds, unit.constants] %}
+{% for t in group %}
 
-/// {{ s.doc }}
-static {{ s.ident }}: {{ s.ty }} = [{{ s.values }}];
+/// {{ t.doc }}
+static {{ t.ident }}: [{{ t.held }}; {{ t.size }}] = [{% for v in t.values %}{{ lit(t.held, v) }}{% if not loop.last %}, {% endif %}{% endfor %}];
+{% endfor %}
 {% endfor %}
 
-/// The tensor graph `{{ graph_name }}`: the function TOSA 1.1.0's integer
+/// The tensor graph `{{ unit.graph }}`: the function TOSA 1.1.0's integer
 /// profile defines for its operators, on each graph input's elements in
 /// row-major order.
-{% if params %}
+{% if unit.params %}
 ///
-{% for p in params %}
-/// - `{{ p.ident }}`: `{{ p.name }}`, {{ p.dtype }} of shape {{ p.shape }}{% if p.domain %}, {{ p.domain }}{% endif %}.
+{% for p in unit.params %}
+/// - `{{ p.ident }}`: `{{ p.name }}`, {{ p.dtype }} of shape {{ p.shape }}{% if p.check and p.check.kind == "each" %}, each element from {{ p.check.least }} to {{ p.check.most }}{% elif p.check %}, each element from its value in `{{ p.check.least_ident }}` to its value in `{{ p.check.most_ident }}`{% endif %}.
 {% endfor %}
 {% endif %}
-{% if fails %}
+{% if unit.fails %}
 ///
 /// Returns `AlgorithmError::Precondition` where an element of an input is
 /// outside its domain.
 {% endif %}
-{% if too_many_arguments %}
+{% if unit.params | length > 7 %}
 #[allow(clippy::too_many_arguments)]
 {% endif %}
-pub fn {{ function }}({% for p in params %}{{ p.ident }}: &{{ p.ty }}{% if not loop.last %}, {% endif %}{% endfor %}) -> {% if fails %}Result<{{ struct_name }}Outputs, ::sce_forge_runtime::algorithm::AlgorithmError>{% else %}{{ struct_name }}Outputs{% endif %} {
-{% for c in checks %}
-    if !{{ c }} {
+pub fn {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: &[{{ p.held }}; {{ p.size }}]{% if not loop.last %}, {% endif %}{% endfor %}) -> {% if unit.fails %}Result<{{ unit.outputs_type }}, ::sce_forge_runtime::algorithm::AlgorithmError>{% else %}{{ unit.outputs_type }}{% endif %} {
+{% for p in unit.params if p.check %}
+{% if p.check.kind == "each" %}
+    if !{{ p.ident }}.iter().all(|sce_e| ({{ p.check.least }}..={{ p.check.most }}).contains(sce_e)) {
+{% else %}
+    if !{{ p.ident }}
+        .iter()
+        .zip(&{{ p.check.least_ident }})
+        .zip(&{{ p.check.most_ident }})
+        .all(|((sce_e, sce_least), sce_most)| (sce_least..=sce_most).contains(&sce_e))
+    {
+{% endif %}
         return Err(::sce_forge_runtime::algorithm::AlgorithmError::Precondition);
     }
 {% endfor %}
-{% for u in unread %}
+{% for u in unit.unread %}
     let _ = {{ u }};
 {% endfor %}
-{% for s in steps %}
+{% for s in unit.steps %}
+{% set c = s.compute %}
     // {{ s.operator }} `{{ s.name }}`
-    let {{ s.ident }}: {{ s.ty }} = {{ s.value }};
+{% if c.kind == "fill" %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {% if s.size == 0 %}[]{% else %}[{{ lit(s.held, c.value) }}; {{ s.size }}]{% endif %};
+{% elif c.kind == "copy" %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ whole(c.from) }};
+{% elif c.kind == "add" %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] =
+        {{ from_fn(c.reads_offset) }} {{ at(c.first) }} + {{ at(c.second) }});
+{% elif c.kind == "clamp" %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] =
+        {{ from_fn(c.reads_offset) }} {{ at(c.input) }}.clamp({{ c.least }}, {{ c.most }}));
+{% elif c.kind == "matmul" %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
+        (0..{{ c.inner }})
+            .map(|sce_c| {{ operand(c.first, c.accumulator) }} * {{ operand(c.second, c.accumulator) }})
+            .sum::<{{ c.accumulator }}>()
+    });
+{% elif c.kind == "argmax" %}
+{# The first greatest element: one replaces the index only where it is above
+   every element before it, from the least of the type. #}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
+        (0..{{ c.length }})
+            .fold((0, {{ c.least }}), |(sce_at, sce_most), sce_i| {
+                let sce_value = {{ at(c.input) }};
+                if sce_value > sce_most {
+                    (sce_i, sce_value)
+                } else {
+                    (sce_at, sce_most)
+                }
+            })
+            .0 as {{ s.held }}
+    });
+{% elif c.kind == "rescale" %}
+{% set r = c.rescale %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
+{% if r.mask is not none %}
+        let sce_value = (i64::from({{ at(r.input) }}) & {{ r.mask }}){{ minus(r.input_zp) }};
+{% else %}
+        let sce_value = {{ widened(r.input) }}{{ minus(r.input_zp) }};
+{% endif %}
+{% if r.per_channel %}
+        let sce_channel = sce_o{% if r.channels is not none %} % {{ r.channels }}{% endif %};
+{% endif %}
+{% if r.round_below is not none %}
+        let sce_round = if sce_value >= 0 { {{ pick(r.round) }} } else { {{ pick(r.round_below) }} };
+{% endif %}
+        let sce_result = ({% if r.multiplier.one == 1 %}sce_value{% else %}sce_value * {{ pick(r.multiplier) }}{% endif %} + {% if r.round_below is not none %}sce_round{% else %}{{ pick(r.round) }}{% endif %}) >> {{ pick(r.shift) }};
+{% if r.output.kind == "unsigned" %}
+{% if r.output.zero_point != 0 %}
+        let sce_result = sce_result + {{ r.output.zero_point }};
+{% endif %}
+        (if (sce_result & {{ r.output.low_bits }}) < {{ r.output.most }} {
+            sce_result
+        } else {
+            {{ r.output.most }}
+        }) as {{ s.held }}
+{% elif r.output.zero_point == 0 %}
+        sce_result{% if r.output.clip %}.clamp({{ r.output.least }}, {{ r.output.most }}){% endif %} as {{ s.held }}
+{% else %}
+        (sce_result{{ plus(r.output.zero_point) }}){% if r.output.clip %}.clamp({{ r.output.least }}, {{ r.output.most }}){% endif %} as {{ s.held }}
+{% endif %}
+    });
+{% endif %}
 {% endfor %}
-    {{ "Ok(" if fails else "" }}{{ struct_name }}Outputs {
-{% for f in fields %}
-        {{ f.ident }}{% if not f.shorthand %}: {{ f.value }}{% endif %},
+    {{ "Ok(" if unit.fails else "" }}{{ unit.outputs_type }} {
+{% for f in unit.fields %}
+{% if f.value.held_as == "local" and f.value.ident == f.ident %}
+        {{ f.ident }},
+{% else %}
+        {{ f.ident }}: {{ whole(f.value) }},
+{% endif %}
 {% endfor %}
-    }{% if fails %}){% endif %}
+    }{% if unit.fails %}){% endif %}
 
 }
