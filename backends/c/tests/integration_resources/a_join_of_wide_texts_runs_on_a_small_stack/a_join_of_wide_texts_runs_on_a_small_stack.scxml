@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15): an <assign> of a
+  join of strings whose longest text is 262141 bytes, "to " (3 bytes), `who`
+  at its bound (262137) and "!" (1), into a string variable of that bound. The
+  buffer the join is written into is the machine's (docs/adr/0175, D11), so
+  the step that joins runs on a thread whose stack is half the text.
+
+  A document of the C11 channel alone, beside its driver
+  `integration/test_a_join_of_wide_texts_runs_on_a_small_stack.c`: it measures where a C11 machine
+  writes a join, which no other lane writes into a buffer of its bound.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static"
+       name="a_join_of_wide_texts_runs_on_a_small_stack">
+  <datamodel>
+    <data id="note" sce:type="string[262141]" expr="''" sce:direction="out"/>
+    <data id="who" sce:type="string[262137]" expr="'ann'"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="join" type="internal">
+      <assign location="note" expr="'to ' + who + '!'"/>
+    </transition>
+  </state>
+</scxml>

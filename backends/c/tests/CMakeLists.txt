@@ -5701,6 +5701,37 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0175, D11: a machine assigns a join of strings whose longest text is
+    # 262141 bytes to a variable of that bound on a thread of a 128 KiB stack, the
+    # buffer the join is written into being the machine's and not a frame's.
+    sce_generate_static_integration_c_test(a_join_of_wide_texts_runs_on_a_small_stack
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/a_join_of_wide_texts_runs_on_a_small_stack/a_join_of_wide_texts_runs_on_a_small_stack.scxml"
+    )
+    add_executable(sce_c_integration_a_join_of_wide_texts_runs_on_a_small_stack
+        integration/test_a_join_of_wide_texts_runs_on_a_small_stack.c
+        ${INTEGRATION_C_TEST_a_join_of_wide_texts_runs_on_a_small_stack_SOURCES}
+    )
+    sce_c_link_runtime(sce_c_integration_a_join_of_wide_texts_runs_on_a_small_stack EXCLUDES lua dom)
+    # The thread the step runs on.
+    target_link_libraries(sce_c_integration_a_join_of_wide_texts_runs_on_a_small_stack PRIVATE Threads::Threads)
+    target_include_directories(sce_c_integration_a_join_of_wide_texts_runs_on_a_small_stack PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    set_target_properties(sce_c_integration_a_join_of_wide_texts_runs_on_a_small_stack PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_join_of_wide_texts_runs_on_a_small_stack
+        COMMAND sce_c_integration_a_join_of_wide_texts_runs_on_a_small_stack
+    )
+    set_tests_properties(c11_integration_a_join_of_wide_texts_runs_on_a_small_stack PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # §scxml-6.2.4 + §scxml-6.3: the delay side of the same surface. A separate
     # document rather than a `delay` added to the one above, because that one is
     # driven with `_step` and this one can only be driven with `_tick`: folding

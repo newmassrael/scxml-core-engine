@@ -971,7 +971,8 @@ typedef struct {{ csym_prefix }}{{ model.name }}_scratch {
        through a <send> its body makes. The buffer a <sce:render> writes its
        text into and the union a <sce:lift> reads its value into stand here too,
        until the variable takes them, never on the stack (docs/adr/0175,
-       amendment for C11 and C++). */
+       amendment for C11 and C++), and so does the buffer each statement
+       writes its joins of strings into, from its start (D11). */
 {% for member in static_scratch_members %}
 {{ member }}
 {% endfor %}

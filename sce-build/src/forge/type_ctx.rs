@@ -1279,6 +1279,11 @@ pub struct StaticScope {
     /// (`<scxml sce:principal>`, docs/adr/0116, D3): what `_x.principal` and `_x.quoted` are
     /// optional records of. `None` for a statechart that reads no person.
     pub principal: Option<String>,
+    /// The buffer every context over this scope writes a join of strings into
+    /// (docs/adr/0175, D11): read by a C11 machine, which holds it as long as
+    /// the most any one statement takes
+    /// ([`crate::forge::types::JoinBuffers::held`]).
+    pub joins: crate::forge::types::JoinBuffers,
 }
 
 /// One step from a map or set variable to the place a statement writes through
@@ -1751,6 +1756,7 @@ impl StaticScope {
             state_calls,
             limits,
             principal: model.principal.clone(),
+            joins: crate::forge::types::JoinBuffers::default(),
         })
     }
 
@@ -2465,7 +2471,13 @@ impl StaticScope {
         paths: &'a [(String, crate::forge::value_path::Place)],
         enums: &'a [StaticEnum],
     ) -> TypeCtx<'a> {
-        let mut ctx = static_statechart(self.variables.iter(), paths, enums, &self.type_scope);
+        let mut ctx = static_statechart(
+            self.variables.iter(),
+            paths,
+            enums,
+            &self.type_scope,
+            &self.joins,
+        );
         for (path, bound) in &self.record_string_bounds {
             ctx.insert_string_capacity(path.as_str(), *bound);
         }
@@ -2754,13 +2766,14 @@ fn static_statechart<'a>(
     paths: &'a [(String, crate::forge::value_path::Place)],
     enums: &'a [StaticEnum],
     scope: &'a crate::forge::value_type::TypeScope,
+    joins: &'a crate::forge::types::JoinBuffers,
 ) -> TypeCtx<'a> {
     let mut ctx = TypeCtx::new();
     ctx.value_scope = Some(scope);
-    // A statechart reads the text of a join where it computes it — a delay, an
-    // event name, an id, a request's source — so a buffer sized for that one
-    // evaluation is all it needs.
-    ctx.joins_into_buffers = true;
+    // A statechart reads the text of a join in the statement that computes it
+    // — a delay, an event name, an id, a request's source — so a part of the
+    // machine's buffer for joins, taken for that one statement, is all it needs.
+    ctx.join_buffers = Some(joins);
     // A text stands where a byte string is held, as the bytes of its UTF-8
     // (SCE_FORGE.md §3.4, "Typing convention"): a field of bytes written from
     // a text holds them.
