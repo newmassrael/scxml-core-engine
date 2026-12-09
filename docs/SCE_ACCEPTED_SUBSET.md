@@ -1999,24 +1999,34 @@ name (`mesh/codegen-durable-receipt-unsupported`); and
 `persistence: checkpoint` on a document that saves nothing is refused
 (`mesh/codegen-persistence-without-saved-state`).
 
+- Amended by: ADR 0182 (D1, D2, D4, D5 and D6): `transport: store` and its
+  `window` on a binding, and a pooled session's origin as a target, below;
+  their codes (`mesh/deploy-invalid-store-binding`,
+  `mesh/topology-request-over-store-binding`) are in the appendix.
+
 Two machines whose sessions one session store keeps send to each other
-through it over a binding of `transport: store` (docs/adr/0182, D1): its
-one key is `window` (default 1024), a positive integer that fits 32 bits
-(`mesh/topology-invalid-binding-field`). A store binding with an end that
-is no keyed pool, whose target is no machine of the deployment or one of
-another device, that the other end does not declare back over the store,
-or that writes `receipt:`, `retry:`, `auth:` or `deadline_ms:`, none of
-which it reads, is refused (`mesh/deploy-invalid-store-binding`); a
-request that waits for its reply (`<invoke type="sce:mesh-rpc">`) reached
-over one is refused when the machine is generated
-(`mesh/topology-request-over-store-binding`, D5). The Rust backend, the one
-whose host core serves a keyed pool, generates a machine bound over it: its
-peer table carries the binding's window and the receiving pool's keying,
-read from the receiving machine's document as that machine's own build
-reads it, by which a send is keyed (D2). Every other backend refuses the
-machine as it refuses any keyed pool, and the Rust backend generated
-`--no-std`, whose pool is kept in storage its host lends, refuses it as a
-binding that pool does not serve.
+through it over a binding of `transport: store` (docs/adr/0182, D1): its one
+key is `window` (default 1024), a positive integer that fits 32 bits
+(`mesh/topology-invalid-binding-field`). A store binding with an end that is
+no keyed pool, whose target is no machine of the deployment or one of another
+device, that the other end does not declare back over the store, or that
+writes `receipt:`, `retry:`, `auth:` or `deadline_ms:`, none of which it
+reads, is refused (`mesh/deploy-invalid-store-binding`); a request that waits
+for its reply (`<invoke type="sce:mesh-rpc">`) reached over one is refused
+when the machine is generated (`mesh/topology-request-over-store-binding`,
+D5). The Rust backend, the one whose host core serves a keyed pool, generates
+a machine bound over it: its peer table carries the binding's window and the
+receiving pool's keying, read from the receiving machine's document as that
+machine's own build reads it, by which a send is keyed (D2). Every other
+backend refuses the machine as it refuses any keyed pool, and the Rust backend
+generated `--no-std`, whose pool is kept in storage its host lends, refuses it
+as a binding that pool does not serve. A session of a pool bound over the
+store is told an envelope as sent by the session that sent it,
+`mesh://<machine>/<key>` (D4): the key in one spelling, each unreserved
+character as it stands and every other byte as `%` and two uppercase
+hexadecimal digits, the empty key of a pool of one the empty segment. A
+document answers it with `<send targetexpr="_event.origin">`, which reaches
+that session on the Rust lane; no document writes one.
 
 A machine takes `instances: open`, the one value of the key (docs/adr/0113,
 D1): any number of copies of it run, each an instance. It is refused, as

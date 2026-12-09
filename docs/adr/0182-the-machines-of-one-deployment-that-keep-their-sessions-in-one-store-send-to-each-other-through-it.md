@@ -4,8 +4,10 @@
   structure, textbook in its foundations, cost ignored; decided rather than asked), the requester having confirmed the
   scope the same day (section "What the requester fixed"). Proposed the same day under that order. Step 1 of "Order of
   work" is built, a defect fix that needs no record (ADR 0109 D10, amended 2026-12-03); its model (D9) was written and
-  checked before any code, as ADR 0113 D8 and ADR 0114 D7 were (step 3); step 4, the queue in the store contract, is
-  built (2026-12-09), with what its building decided in section "Decided while building". Steps 5 to 11 are not.
+  checked before any code, as ADR 0113 D8 and ADR 0114 D7 were (step 3); steps 4 to 11, the queue in the store
+  contract, the binding in the deployment, the pool's two sides, the window and the wake, the server suite, the
+  world's connector and the documents, are built (2026-12-09), with what their building decided in section "Decided
+  while building".
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. Its server holds several keyed pools (in its
   own records: licenses, machines, claims, users); its ADR 0003 D3 sends a command from a session of one pool to a
@@ -252,7 +254,7 @@ crashes of either side at every write, positions taken in one order and committe
 - **What it refines.** For each stream of (sending session, receiving key), `ReceiptService.tla` (everything
   committed is taken in once, and nothing a durable checkpoint of the receiver took in is lost) and `OrderService.tla`
   with `Durable` (taken in in increasing order, nothing passed over). These are the connector's promise that ADR 0156
-  D8 composes a deployment by, and ADR 0178 D6 generates the simulated store connector from it (step 11). A new
+  D8 composes a deployment by, and ADR 0178 D6 generates the simulated store connector from it (step 10). A new
   promise module is written only if the refinement mapping shows the two do not state it.
 - **What it checks.** `AppendOnce` (a send makes one row), `TakenOnce` (each row takes effect in exactly one durable
   checkpoint of its receiving session), `NothingLost` (no crash or lease takeover loses a row a durable checkpoint
@@ -338,32 +340,32 @@ Each step is one commit with the tests that fail without it.
 1. (landed 2026-12-03) test: two routers of one machine share one durable stream and one loses its envelope
    (`checkpoint.rs`); fix: a keyed pool's durable binding other than an `https` binding it accepts is refused
    (`mesh/deploy-invalid-sessions`; ADR 0109 D10, amended).
-2. docs: this record, Proposed; accepted by the owner with the requester.
-3. docs: the model (D9), its configurations (each part taken out among them) and its row in `docs/formal/models.json`;
-   TLC confirms it, and its numbers are written into D9, before any code.
-4. (built 2026-12-09) feat: the queue in the store contract (`sce-rust-session-store`): `Write::queue`, positions
-   and the horizon, `after`, the reader's mark, deletion below it, the store's identity (D1); `MemoryStore`,
-   `SqliteStore` (a layout of its own), `Sealed` (a queue row sealed to its queue and position, with a re-seal
-   pass); the conformance kit, with two transactions committed out of order, a crash at every write and two
-   processes.
-5. feat: `transport: store` in the registry, the deployment's parse and checks (D1, D5, D6), the peer table's link
-   kind, and each refusal with its code and appendix row; diagnostic goldens of the refusing backends move.
-6. refactor: one reader for journals and queues, moved out of `pool/follow.rs` with no change of behaviour.
-7. feat: the pool's sending side (D2), receiving side (D3) and the sender's identity and origin (D4), with the shared
-   key function.
-8. feat: the window at admit and its places (D6), the committer's wake (D7), and the metrics names in the registry of
-   `docs/SCE_SERVER_DEPLOY.md` section 10.1.
-9. test: the server suite (`tests/server`): two pools on one store killed at random points of commit and reading, two
-   processes on one store, a lease taken over with envelopes in the queue, a full window refused at admit, a command
-   answered by a later send, and a compensation sent after a refusal; each run takes every envelope in once and loses
-   none.
-10. feat: the store connector in `backends/rust/world`, generated from D9's promise (ADR 0178 D6).
-11. docs: `SCE_MESH.md`, `docs/SCE_SERVER_DEPLOY.md`, `docs/SCE_ACCEPTED_SUBSET.md`, and the "Amended by: ADR 0182"
-    lines of ADR 0107, 0109, 0113 and 0114, held by a test to section "Amendments".
+2. (accepted 2026-12-03) docs: this record, Proposed; accepted by the owner with the requester.
+3. (checked 2026-12-03) docs: the model (D9), its configurations (each part taken out among them) and its row in
+   `docs/formal/models.json`; TLC confirms it, and its numbers are written into D9, before any code.
+4. (built 2026-12-09) feat: the queue in the store contract (`sce-rust-session-store`): `Write::queue`, positions and
+   the horizon, `after`, the reader's mark, deletion below it, the store's identity (D1); `MemoryStore`, `SqliteStore`
+   (a layout of its own), `Sealed` (a queue row sealed to its queue and position, with a re-seal pass); the conformance
+   kit, with two transactions committed out of order, a crash at every write and two processes.
+5. (built 2026-12-09) feat: `transport: store` in the registry, the deployment's parse and checks (D1, D5, D6), the peer
+   table's link kind, and each refusal with its code and appendix row; diagnostic goldens of the refusing backends move.
+6. (built 2026-12-09) refactor: one reader for journals and queues, moved out of `pool/follow.rs` with no change of
+   behaviour.
+7. (built 2026-12-09) feat: the pool's sending side (D2), receiving side (D3) and the sender's identity and origin (D4),
+   with the shared key function.
+8. (built 2026-12-09) feat: the window at admit and its places (D6), the committer's wake (D7), and the metrics names in
+   the registry of `docs/SCE_SERVER_DEPLOY.md` section 10.1.
+9. (built 2026-12-09) test: the server suite (`tests/server`): two pools on one store killed at random points of commit
+   and reading, two processes on one store, a lease taken over with envelopes in the queue, a full window refused at
+   admit, a command answered by a later send, and a compensation sent after a refusal; each run takes every envelope in
+   once and loses none.
+10. (built 2026-12-09) feat: the store connector in `backends/rust/world`, generated from D9's promise (ADR 0178 D6).
+11. (built 2026-12-09) docs: `SCE_MESH.md`, `docs/SCE_SERVER_DEPLOY.md`, `docs/SCE_ACCEPTED_SUBSET.md`, and the "Amended
+    by: ADR 0182" lines of ADR 0107, 0109, 0113 and 0114, held by a test to section "Amendments".
 
 ## Decided while building
 
-What building step 4 decided that the decisions above leave open, each with its reason.
+What building steps 4 to 11 decided that the decisions above leave open, each with its reason.
 
 1. **An envelope is given as a fact's data is** (`Enqueue::envelope` is a `FactData`): the bytes, or what makes
    them once the row's position is known. A sealing store binds a row to its queue and its position by the wrapped
@@ -393,6 +395,60 @@ What building step 4 decided that the decisions above leave open, each with its 
    transaction begins and to five that break the contract, each of which it refuses. "Two processes" are two
    handles of one file, each a connection of its own; "a crash at every write" is a trigger that refuses each row a
    write that queues writes, the process that made it gone before another opens the file.
+7. **Both ends declare a store binding** (step 5). Each end names the other (`#peer`, `transport: store`), and a binding
+   the other end does not declare back is refused (`mesh/deploy-invalid-store-binding`): each end's peer table names the
+   queue it appends to and the queue it reads, and a machine reads only the queues of the peers its table holds, so a
+   binding declared by one end alone would append rows no session ever reads. The keys a store binding does not read are
+   refused under the same code, its message naming the key: `receipt:` (D1), and `retry:`, `auth:` and `deadline_ms:`,
+   since nothing is transmitted, sent again or refused by the peer, and no request waits for its reply on it (D5).
+   `window` is a positive integer that fits 32 bits.
+8. **A send is keyed by the receiving pool's keying as its own build reads it** (step 5). The peer table of the sending
+   machine carries, for a store peer, `PeerLink::Store { window, key_from, max_key_bytes }`, the last two read from the
+   receiving machine's document by `topology::store_peer_pools`, the resolution that machine's own build makes, so the
+   two ends cannot key one envelope two ways. The key is read by the one function the pool reads a received envelope's
+   key with (`sce_rust_mesh::key`), moved out of the pool for both to call.
+9. **A pool bound over the store is made by a constructor of its own** (step 7). `Pool::over_store` takes the machine's
+   `QueueStore` and a `Queues` the pools of one process share, and `Pool::new` refuses a machine with a store peer
+   (`PoolConfigError::NoQueues`), as it refuses one bound to an open machine. The check of D1 that the two handles are
+   of one store is made there, before anything runs: the first pool joins the `Queues` to its store's identity, and a
+   pool given a handle of another store, or of one that does not answer its identity, is refused as
+   `PoolConfigError::StoreNotJoined`, a configuration error rather than a `PoolError` of a running pool.
+10. **A session of a pool bound over the store is named `<machine>/<key>`, the key in one spelling** (step 7). A sending
+    router holds what it sends a store peer under that name (`peers::store_session`), and a receiving one tells an
+    envelope as sent by `mesh://<machine>/<key>`. The key is spelled one way (`key_segment` of the Rust runtime: each
+    unreserved character of RFC 3986 as it stands, every other byte `%` and two uppercase hexadecimal digits, the empty
+    key the empty segment), so one key has one name and an origin a document answers routes to the session it came from;
+    a spelling that is not that one names no session. An instance id is spelled as it stands, so an instance's origin is
+    a session's too, and the router tells the two by the binding the machine is bound by.
+    `tests/mesh/mesh_target_cases.json` gains a `session` column, read by the cores that serve a keyed pool; every other
+    core reads `peer` alone.
+11. **A receiving session keeps its positions as a member of its checkpoint** (step 7): `queues`, the position of the
+    last envelope it took in of each queue by the sending machine, beside `followed`
+    (`schemas/sce-mesh-checkpoint.v1.schema.json`). A repeat is the session's to drop, so the core's duplicate window
+    does not run on a store binding (its registry row supplies deduplication). The reader reads at most `QUEUE_PAGE`
+    (256) envelopes of a queue in one call and holds at most `QUEUE_WINDOW` (4096) read and not yet taken in, as the
+    reader of a journal is bounded.
+12. **The window is counted by the process's `Queues`** (step 8): a queue's depth is read from the store at the queue's
+    first use, when its window looks full and when the process's own reader passed what was taken in, and moved by what
+    the process's writes appended since. The wake of D7 is `Queues::watch`: the receiving machine's watcher is called
+    with the sending machine's name once a write that appended to a queue it reads is durable. The metrics names are
+    `sce_pool_queue_depth` and `sce_pool_queue_refusals_total`.
+13. **The invariant D4 adds is SCE_MESH.md section 10.9's invariant 13**, not 12: ADR 0116 had numbered its own 12 by
+    the time this record's documents were brought to it.
+14. **The server suite holds an order saga of two pools on one store** (step 9): an order reserves items of another
+    pool, each item answers by a later send to the order's origin, and an order one of whose reserves was refused, or
+    refused at admit by a full window, compensates by releasing what was reserved. Its runs are
+    `pools_on_one_store_killed_take_every_envelope_in_once` (kills at random points of commit and reading),
+    `two_processes_on_one_store_take_every_envelope_in_once` (a second process stalled past its lease, so a lease is
+    taken over with envelopes in the queue) and `a_send_past_its_queues_window_is_refused_at_admit`.
+15. **The world's store connector draws, and is not generated** (step 10). ADR 0178 D6 generates a seam's simulated
+    world from the contract its document states, and has a connector's in-memory implementation draw its choices from
+    the host under its promise. The promise of a store binding (`ReceiptService.tla`, and `OrderService.tla` with
+    `Durable`) leaves the store one choice, when each envelope is taken in, which the world draws from the seed for each
+    envelope, no earlier than the one its stream holds before it (`World::store_delay`); it loses, repeats and reorders
+    nothing. A session of a keyed pool is an actor named as the store names it (`World::add_session`), whose checkpoint
+    the world keeps after each drive, the write appending what it sent over the store, and a monitor is shown each
+    append and each take as `Fate::Queued` and `Fate::Taken`. D9 said step 11; the connector is step 10's.
 
 ## Open questions
 
