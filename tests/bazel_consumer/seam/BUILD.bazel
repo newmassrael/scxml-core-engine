@@ -16,7 +16,7 @@
 # (`sce/seam_call.h`), and the smoke leaves the package out there and says so.
 
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
-load("@sce//:sce_codegen.bzl", "sce_c11_library", "sce_generated_library")
+load("@sce//:sce_codegen.bzl", "sce_generated_library")
 load("@seam_bodies_plan//:plan.bzl", SEAM_BODIES = "PLAN")
 load("@seam_machines_plan//:plan.bzl", SEAM_MACHINES = "PLAN")
 
@@ -46,8 +46,8 @@ sce_generated_library(
     deps = ["@sce//:sce_base"],
 )
 
-# The C++ program links the C library and reads the C++ forge runtime alone:
-# the C runtimes are implementation dependencies of seam_bodies.
+# The C++ program links the C library, whose C runtimes are implementation
+# dependencies of it.
 cc_binary(
     name = "seam_probe",
     srcs = ["seam_probe.cpp"],
@@ -63,23 +63,24 @@ cc_binary(
     ],
 )
 
-# What Bazel has to refuse, each held to its refusal by the smoke, and
-# `manual` so that no wildcard build asks for one.
-#
-# A cc target that names a C runtime among its deps: the runtime carries no
-# CcInfo, so its include root reaches no target through one.
-cc_library(
-    name = "a_cc_target_that_names_a_c_runtime",
-    hdrs = ["seam_bodies.h"],
-    tags = ["manual"],
-    deps = ["@sce//:sce_forge_runtime_c"],
-)
-
-# A library that is handed the C forge runtime and depends on the C++ one:
-# one library reads one of the two.
-sce_c11_library(
-    name = "a_c_library_that_brings_the_cpp_runtime",
-    hdrs = ["seam_bodies.h"],
-    tags = ["manual"],
-    deps = ["@sce//:sce_core"],
+# One C++ unit that includes the headers of both forge runtimes, both lanes'
+# `error_reason.h` and a standard seam's C11 header (docs/adr/0111, the
+# amendment of 2026-12-09 on order step 4): the source the CMake tree compiles
+# as c11_headers_beside_the_cpp_forge_runtime, with the options it compiles it
+# with. C++20, since a seam's initial state is a designated initializer. The C
+# runtimes are ordinary deps of a C++ target, as the C++ tier is.
+cc_binary(
+    name = "both_forge_runtimes_probe",
+    srcs = ["c11_headers_beside_cpp_forge_test.cpp"],
+    copts = [
+        "-std=c++20",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-Werror",
+    ],
+    deps = [
+        "@sce//:sce_core",
+        "@sce//:sce_seam_runtime_c",
+    ],
 )

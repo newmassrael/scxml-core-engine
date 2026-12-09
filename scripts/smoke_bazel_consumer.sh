@@ -20,10 +20,11 @@
 # bodies, from plans the repository rule sce_codegen_plan asks this checkout's
 # sce-codegen for (scripts/lib/sce_codegen.sh finds it, and builds it where no
 # build has). The C library is compiled as ISO C11 with -Wall -Wextra
-# -Wpedantic -Werror, and two targets of the package that Bazel has to refuse
-# are held to their refusals. The packaged tree carries neither the C runtimes
-# nor the rules, so the embed consumer has no such package; and where the
-# toolchain's C compiler reads no 128-bit integer (MSVC, on Windows) the
+# -Wpedantic -Werror, and //seam:both_forge_runtimes_probe builds and runs the
+# C++ unit that includes both forge runtimes' headers, the one the CMake tree
+# compiles from backends/c/tests/unit. The packaged tree carries neither the C
+# runtimes nor the rules, so the embed consumer has no such package; and where
+# the toolchain's C compiler reads no 128-bit integer (MSVC, on Windows) the
 # package is not built, which this script says, in its verdict line too.
 #
 # SCE_BAZEL_SODIUM_PREFIX, when set, names the prefix of an installed libsodium:
@@ -245,6 +246,7 @@ else
     cp "${SCE_ROOT}/tests/bazel_consumer/seam/BUILD.bazel" "${SCE_ROOT}/tests/bazel_consumer/seam/seam_probe.cpp" \
         "${SCE_ROOT}/tests/integration/seam_call/seam_bodies.h" \
         "${SCE_ROOT}/tests/integration/seam_call/seam_bodies.c" \
+        "${SCE_ROOT}/backends/c/tests/unit/c11_headers_beside_cpp_forge_test.cpp" \
         "${WORK}/consumer_src_tree/seam/"
     for document in stock label shop desk; do
         cp "${SCE_ROOT}/backends/rust/seam-conformance/documents/${document}.scxml" \
@@ -322,23 +324,6 @@ run_probe() {
         failures=$((failures + 1))
     fi
 }
-# expect_refused <consumer> <target> <phrase>: Bazel refuses to build <target>,
-# and says <phrase> as it does. A target that is built, or one refused for
-# another reason (a rule that no longer loads, a name that moved), is a failure.
-expect_refused() {
-    local consumer="$1" target="$2" phrase="$3"
-    local log="${WORK}/${consumer}.refused.log"
-    echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — ${target} has to be refused"
-    if (cd "${WORK}/${consumer}" &&
-        env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' bazel build "${target}") >"${log}" 2>&1; then
-        echo "smoke_bazel_consumer: ${consumer} ${target} was built, and Bazel has to refuse it" >&2
-        failures=$((failures + 1))
-    elif ! grep -qF -- "${phrase}" "${log}"; then
-        echo "smoke_bazel_consumer: ${consumer} ${target} failed without saying \"${phrase}\"; its output:" >&2
-        cat "${log}" >&2
-        failures=$((failures + 1))
-    fi
-}
 for consumer in consumer_embed consumer_src_tree; do
     run_probe "${consumer}" //app:probe
     if [[ "${consumer}" == consumer_src_tree ]]; then
@@ -350,14 +335,10 @@ for consumer in consumer_embed consumer_src_tree; do
         fi
         if [[ -z "${SEAM_NOT_BUILT}" ]]; then
             run_probe "${consumer}" //seam:seam_probe
-            # A C runtime carries no CcInfo, so the deps of a cc target refuse it.
-            expect_refused "${consumer}" //seam:a_cc_target_that_names_a_c_runtime "mandatory providers"
-            # A library that is handed the C forge runtime brings no C++ one.
-            expect_refused "${consumer}" //seam:a_c_library_that_brings_the_cpp_runtime \
-                "brings the C++ forge runtime"
+            run_probe "${consumer}" //seam:both_forge_runtimes_probe
         else
-            echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — //seam:seam_probe not built: ${SEAM_NOT_BUILT}"
-            not_built="${not_built}; //seam:seam_probe not built (${SEAM_NOT_BUILT})"
+            echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — //seam not built: ${SEAM_NOT_BUILT}"
+            not_built="${not_built}; //seam not built (${SEAM_NOT_BUILT})"
         fi
     fi
     (cd "${WORK}/${consumer}" && bazel shutdown >/dev/null 2>&1) || true
