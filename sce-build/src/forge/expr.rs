@@ -432,6 +432,13 @@ enum Position {
     /// as a copied one is; a C11 byte string is its view, as an owned one is
     /// written from.
     HostArgument,
+    /// A record's text field read at an index, `xs[i].label`, as the whole
+    /// expression where the text is lent whole (SCE_FORGE.md §4.12): handed to
+    /// a `string` parameter or an `<sce:append>`, or copied into another
+    /// record's text field ([`transpile_lent_record_text`]). Lowered as an
+    /// operand is, the one place a record's text stands as the whole expression
+    /// ([`reject_record_text_misuse`] admits it there).
+    LentRecordText,
 }
 
 fn transpile_at(
@@ -1058,7 +1065,7 @@ fn resolve_then_rename(
     source: &str,
     position: Position,
 ) -> Result<(), Refusal> {
-    resolve_names(ast, ctx, source)?;
+    resolve_names(ast, ctx, source, position == Position::LentRecordText)?;
     // Judged on the tree as the author wrote it: a rename makes a read a
     // fragment of no type.
     reject_unlowered_optional(ast, target)?;
@@ -1536,7 +1543,15 @@ fn lower_byte_views(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
 ///
 /// The `eq` builtin leaves it as the comparison it means ([`lower_bytes_eq`]),
 /// once its arguments are judged: no emitter has an `eq` to call.
-fn resolve_names(ast: &mut TypedExpr, ctx: &TypeCtx<'_>, source: &str) -> Result<(), Refusal> {
+///
+/// `text_lent` says the whole expression stands where a record's text is lent
+/// whole ([`Position::LentRecordText`]), so a read of one is admitted as it.
+fn resolve_names(
+    ast: &mut TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+    text_lent: bool,
+) -> Result<(), Refusal> {
     lower_build_limits(ast, ctx)?;
     lower_previous(ast, ctx);
     infer_types(ast, ctx);
@@ -1548,7 +1563,7 @@ fn resolve_names(ast: &mut TypedExpr, ctx: &TypeCtx<'_>, source: &str) -> Result
     reject_misread_keys(ast, ctx, source)?;
     reject_unreadable_element_fields(ast, ctx, source)?;
     reject_records_as_operands(ast, ctx, source, RecordPlace::Whole)?;
-    reject_record_text_misuse(ast, ctx, source, false)?;
+    reject_record_text_misuse(ast, ctx, source, text_lent)?;
     reject_buffers_as_values(ast, ctx, source)?;
     reject_optional_misuse(ast, &ctx.proven, source)?;
     reject_unproven_union_reads(ast, ctx, &ctx.proven, source)?;
@@ -2403,8 +2418,8 @@ fn lower_list_arguments(
 /// element's schema does not declare: the place `<list>[].<field>` is typed by
 /// walking the list's type ([`TypeCtx::value_of`]), at any depth, so a field the
 /// schema does not have is no place, and would reach every backend as an
-/// operand of no type. An algorithm types only the fields of a number or a
-/// `bool` there ([`TypeCtx::indexed_records`]), and refuses any other by name.
+/// operand of no type. An algorithm types every field of the element of a list
+/// of records its body holds there ([`TypeCtx::indexed_records`]).
 fn reject_unreadable_element_fields(
     expr: &TypedExpr,
     ctx: &TypeCtx<'_>,
@@ -2437,23 +2452,11 @@ fn reject_unreadable_element_fields(
                 crate::forge::type_ctx::INDEXED_ELEMENT
             );
             if expr.ty == InferredType::Unknown && !ctx.declares(&path) {
-                // An algorithm reads an element of a list of records at an index
-                // by a field of a number or a `bool` alone (SCE_FORGE.md §4.12).
-                let construct = if ctx.indexed_records.contains(list.as_str()) {
-                    format!(
-                        "`{list}[…].{property}`, no field of a number or a `bool` the \
-                         element's schema declares (an element of a list of records is read at \
-                         an index by such a field; a text, a byte string, a value of an enum or \
-                         a field that may be absent through a <sce:foreach> item)"
-                    )
-                } else {
-                    format!(
+                return Err(ExprError::UnsupportedConstruct {
+                    construct: format!(
                         "`{list}[…].{property}`, a field the element's schema does not declare \
                          (a field the schema does not declare is read nowhere)"
-                    )
-                };
-                return Err(ExprError::UnsupportedConstruct {
-                    construct,
+                    ),
                     observed: expr
                         .span
                         .clone()
@@ -3200,13 +3203,46 @@ fn reject_record_text_misuse(
     }
 }
 
-/// The path of the record's text field `expr` reads whole (`t.label`), held in
-/// [`TypeCtx::record_text`]; `None` for any other expression.
+/// The path of the record's text field `expr` reads whole, held in
+/// [`TypeCtx::record_text`]: `t.label` of a record the body names, and
+/// `xs[].label` of the element of a list of records read at an index
+/// (`xs[i].label`, SCE_FORGE.md §4.12), whatever the index is. `None` for any
+/// other expression.
 fn record_text_place(expr: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<String> {
     if !matches!(expr.kind, ExprKind::Member { .. }) {
         return None;
     }
-    dotted_path(expr).filter(|path| ctx.record_text.contains(path.as_str()))
+    place_path(expr).filter(|path| ctx.record_text.contains(path.as_str()))
+}
+
+/// Whether `path`, a place [`record_text_place`] answers, is the text field of
+/// the element a list of records is read at an index at (`xs[].label`): a read
+/// whose element the backend reads where the index puts it, so it is lowered as
+/// the expression it is, the field renamed as a record's text field is.
+fn reads_an_element(path: &str) -> bool {
+    path.contains(crate::forge::value_path::ELEMENT)
+}
+
+/// The text field of the element of a list of records read at an index,
+/// `xs[i].label` (SCE_FORGE.md §4.12), written `written`, lowered whole where
+/// it is copied into another record's text field: the element read as the
+/// backend reads any element of the list, with the failure of an index outside
+/// it, and the field read through it as `renames` spells it. The caller judged
+/// the write ([`crate::forge::generator::judge_text_write`]).
+pub(crate) fn transpile_lent_record_text(
+    written: &str,
+    target: ExprTarget,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+) -> Result<String, Refusal> {
+    transpile_at(
+        written,
+        target,
+        ctx,
+        renames,
+        Expected::Slot(InferredType::Str),
+        Position::LentRecordText,
+    )
 }
 
 /// The argument written `written`, as a `<sce:call args>` lists it, handed to a
@@ -3226,6 +3262,18 @@ pub(crate) fn transpile_argument(
 ) -> Result<String, Refusal> {
     if param.ty() == InferredType::Str && !ctx.record_text.is_empty() {
         if let Some(path) = record_text_place(&parse_to_ast(written.trim())?, ctx) {
+            // The text of the element read at an index is the read of the
+            // element as the backend reads it, the field read through it.
+            if reads_an_element(&path) {
+                return transpile_at(
+                    written,
+                    target,
+                    ctx,
+                    renames,
+                    param,
+                    Position::LentRecordText,
+                );
+            }
             return Ok(renames.get(path.as_str()).map_or_else(
                 || target.local_spelling(&path),
                 |spelled| (*spelled).to_string(),
@@ -4825,7 +4873,7 @@ pub(crate) fn resolve(expr: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusa
         return Err(ExprError::Empty { what: "expression" }.at(None));
     }
     let mut ast = parse_to_ast(expr)?;
-    resolve_names(&mut ast, ctx, expr)?;
+    resolve_names(&mut ast, ctx, expr, false)?;
     Ok(ast)
 }
 
@@ -4877,7 +4925,7 @@ pub(crate) fn judged_tree(
     expected: Expected,
     source: &str,
 ) -> Result<TypedExpr, Refusal> {
-    resolve_names(&mut ast, ctx, source)?;
+    resolve_names(&mut ast, ctx, source, false)?;
     judge_value(&mut ast, expected, source)?;
     Ok(ast)
 }

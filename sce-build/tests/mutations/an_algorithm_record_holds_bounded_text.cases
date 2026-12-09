@@ -75,8 +75,8 @@ PY
 # bound (docs/adr/0055): the overlay is refused by the shape rule once it is not.
 mutation_case "the present value of an optional text field is taken for no text field" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     "        Some((id, expr::OPTIONAL_VALUE)) => (schema.field(id)?, true),",
-     "        Some((id, expr::OPTIONAL_VALUE)) => (schema.field(id)?, false),")
+     "        Some((id, expr::OPTIONAL_VALUE)) if !element => (schema.field(id)?, true),",
+     "        Some((id, expr::OPTIONAL_VALUE)) if !element => (schema.field(id)?, false),")
 PY
 
 # Each backend reads the present value by its proven read of the optional value, and
