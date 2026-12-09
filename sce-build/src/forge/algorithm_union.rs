@@ -418,6 +418,7 @@ mod tests {
                 return_type: returns.then_some(AlgorithmValueType::Scalar(SceType::Uint16)),
                 may_fail: false,
                 ensures: Vec::new(),
+                budget: None,
             },
             consts: Vec::new(),
             body,

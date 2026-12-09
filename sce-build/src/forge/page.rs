@@ -84,6 +84,9 @@ pub enum Word {
     Require,
     /// A postcondition (docs/adr/0170, D1): `ensure <cond>`.
     Ensure,
+    /// The most ticks a call of an algorithm may cost (docs/adr/0169, D2
+    /// item 5): `budget <ticks>`.
+    Budget,
     Send,
     Log,
     /// ⚠ These three are spelled with a space. The reader matches them
@@ -443,6 +446,7 @@ impl Word {
         Word::Call,
         Word::Require,
         Word::Ensure,
+        Word::Budget,
         Word::Send,
         Word::Log,
         Word::OnEntry,
@@ -688,6 +692,7 @@ fn en_word(w: Word) -> &'static str {
         Word::Call => "call",
         Word::Require => "require",
         Word::Ensure => "ensure",
+        Word::Budget => "budget",
         Word::Send => "send",
         Word::Log => "log",
         Word::OnEntry => "on entry",
@@ -1354,6 +1359,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::Call => "호출",
         Word::Require => "전제",
         Word::Ensure => "사후조건",
+        Word::Budget => "예산",
         Word::Send => "전송",
         Word::Log => "출력",
         Word::OnEntry => "진입 시",

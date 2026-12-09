@@ -1542,6 +1542,7 @@ mod tests {
             return_type,
             may_fail: false,
             ensures: Vec::new(),
+            budget: None,
         }
     }
 

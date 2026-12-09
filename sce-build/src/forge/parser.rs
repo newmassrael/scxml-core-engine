@@ -15575,8 +15575,9 @@ pub(crate) fn parse_algorithm_signature(
     let mut may_fail = false;
     let mut seen_return = false;
     let mut ensures = Vec::new();
+    let mut budget: Option<u64> = None;
 
-    let signature: &'static [&'static str] = &["param", "return", "ensure"];
+    let signature: &'static [&'static str] = &["param", "return", "ensure", "budget"];
     for child in sce_children_among(node, signature) {
         match child.tag_name().name() {
             "param" => {
@@ -15803,6 +15804,22 @@ pub(crate) fn parse_algorithm_signature(
             // algorithm promises when it returns, after its parameters and its
             // return.
             "ensure" => ensures.push(read_contract_clause(&child, "<sce:ensure>", doc_name)?),
+            // docs/adr/0169, D2 item 5: the most ticks a call of the algorithm
+            // may cost, in place of the default budget of a call.
+            "budget" => {
+                if budget.is_some() {
+                    return Err(located(
+                        &child,
+                        doc_name,
+                        ValidationError::DuplicateId {
+                            kind: ForgeKind::Algorithm,
+                            what: "budget declaration".into(),
+                            id: "sce:budget".into(),
+                        },
+                    ));
+                }
+                budget = Some(read_budget_ticks(&child, doc_name)?);
+            }
             other => unreachable!("sce_children_among yields only {signature:?}, not {other}"),
         }
     }
@@ -15812,7 +15829,48 @@ pub(crate) fn parse_algorithm_signature(
         return_type,
         may_fail,
         ensures,
+        budget,
     })
+}
+
+/// `<sce:budget ticks="N"/>`: the most ticks a call of an algorithm, or a
+/// macrostep of a statechart, may cost (docs/adr/0169, D2 item 5), a positive
+/// number held to 64 bits. A budget is the claim a reviewer reads, so a
+/// spelling the number does not take is refused rather than read as the
+/// default.
+pub(crate) fn read_budget_ticks(
+    node: &roxmltree::Node,
+    doc_name: &str,
+) -> Result<u64, Located<ForgeError>> {
+    let Some(raw) = node.attribute("ticks") else {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::MissingAttribute {
+                element: "<sce:budget>".into(),
+                attr: "ticks".into(),
+            },
+        ));
+    };
+    let digits = raw.trim();
+    digits
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| digits.parse::<u64>().ok())
+        .flatten()
+        .filter(|&ticks| ticks > 0)
+        .ok_or_else(|| {
+            located(
+                node,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:budget>".into(),
+                    attr: "ticks".into(),
+                    value: raw.into(),
+                    rule: "a positive integer that fits in 64 bits".into(),
+                },
+            )
+        })
 }
 
 fn parse_algorithm_const(

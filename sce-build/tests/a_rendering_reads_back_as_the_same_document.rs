@@ -334,6 +334,7 @@ fn a_local_reads_back_with_exactly_the_initializer_its_type_allows() {
             }),
             may_fail: false,
             ensures: Vec::new(),
+            budget: None,
         },
         consts: Vec::new(),
         body: vec![
