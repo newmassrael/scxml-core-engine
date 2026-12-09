@@ -48,6 +48,11 @@
 # document, its state graph to TLC's and every recorded run of the module to a
 # path of it. Storm is installed as the others are; the system libraries its
 # package asks for are the host image's.
+#
+# The first part also runs the tests of sce-build that a `#[ignore]` keeps out
+# of the Rust lanes because they run the pinned Java, TLC and Apalache
+# (`run_ignored` below). The two that need TLAPS are run by no gate, for the
+# reason the theorems' fixture is not proved here.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -92,6 +97,33 @@ judge() {
         15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
         *) sce_gate_fail "a model is not as $1 declares it" ;;
     esac
+}
+
+# The tests a `#[ignore]` keeps out of the Rust lanes because they run the
+# pinned tools installed above. The rule `every-ignored-test-is-run-by-a-gate`
+# of the gate registry holds every ignored test to a gate that runs it by name,
+# so this is where these are named. `$1` says what they are, and the rest is
+# the `cargo test` that runs them, which names its package, its target and,
+# after `--exact`, every test. libtest is held to having run each name it was
+# given: a name that matches no test would leave the part green over a test it
+# never ran.
+run_ignored() {
+    local what="$1" log result passed given=0 word after=0
+    shift
+    for word in "$@"; do
+        if (( after )); then
+            given=$((given + 1))
+        elif [[ "$word" == --exact ]]; then
+            after=1
+        fi
+    done
+    log="$(mktemp)"
+    sce_gate_on_exit "rm -f '$log'"
+    sce_gate_tested --log "$log" -- "$@" || sce_gate_fail "$what"
+    result="$(grep -E '^test result: ' "$log" | tail -1)"
+    passed="$(sed -nE 's/.* ([0-9]+) passed;.*/\1/p' <<<"$result")"
+    [[ "$passed" == "$given" ]] \
+        || sce_gate_fail "$what: libtest was given $given test(s) and passed ${passed:-none}"
 }
 
 # The properties judge (docs/adr/0115, D15) on the fixture of one machine: the
@@ -649,4 +681,13 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "the machine altered in 10 ways" \
         "no guarantee notices: transition 0 of state \`locked\` taken out"
     PROPERTIES_FLAGS=()
+    run_ignored "the judges' tests that run the pinned Java, TLC and Apalache" \
+        cargo test -p sce-build --features cli --test formal_judge -- --ignored --exact \
+        a_violation_among_several_properties_is_of_the_one_the_run_names \
+        the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate \
+        the_events_fixture_is_judged_as_declared_and_within_its_model \
+        every_printed_form_is_the_formula_it_means
+    run_ignored "the deployment verdicts' test that runs the pinned TLC" \
+        cargo test -p sce-build --features cli --lib -- --ignored --exact \
+        formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines
 fi
