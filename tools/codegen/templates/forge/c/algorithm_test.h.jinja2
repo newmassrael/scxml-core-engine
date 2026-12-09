@@ -58,18 +58,20 @@ static inline int test_vector_{{ name }}(void) {
 {% set call %}{{ primary_symbol }}({{ tv.args }}){% endset %}
 {% if return_kind == "scalar" %}
 {% if may_fail %}
-        /* SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it. */
-        const {{ primary_symbol }}_result_t result = {{ call }};
-        {{ return_type }} actual = result.value;
+        /* SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it. The
+         * value is written where `actual` is (docs/adr/0175, D11). */
+        {{ return_type }} actual = ({{ return_type }})0;
+        sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
+        const bool ok = {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual, &failure);
 {% else %}
         {{ return_type }} actual = {{ call }};
 {% endif %}
         const {{ return_type }} expected = {{ tv.expected }};
 {% if may_fail %}
-        if (!result.ok) {
+        if (!ok) {
             sce_text_writer_t _report = sce_forge_test_vector_line(_line, sizeof _line, {{ tv.source_line }}u);
             SCE_TEXT_PUT_LITERAL(&_report, "failed with ");
-            sce_text_put_text(&_report, sce_forge_algorithm_error_name(result.why));
+            sce_text_put_text(&_report, sce_forge_algorithm_error_name(failure.error));
             sce_forge_test_vector_failed("{{ primary_symbol }}", &_report);
             ++failures;
         } else if (actual != expected) {
@@ -111,10 +113,11 @@ static inline int test_vector_{{ name }}(void) {
         const bool ok = {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual{% if work_type %}, &work{% endif %}{% if may_fail %}, &failure{% endif %});
 {% endif %}
 {% elif may_fail %}
-        /* SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it. */
-        const {{ primary_symbol }}_result_t result = {{ call }};
-        const bool ok = result.ok;
-        const char *const actual = result.value;
+        /* SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it. The
+         * text is written where `actual` is (docs/adr/0175, D11). */
+        const char *actual = NULL;
+        sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
+        const bool ok = {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual, &failure);
 {% else %}
         const char *const actual = {{ call }};
         const bool ok = actual != NULL;
@@ -146,7 +149,7 @@ static inline int test_vector_{{ name }}(void) {
             if (!ok) {
 {% if may_fail %}
                 SCE_TEXT_PUT_LITERAL(&_report, "failed with ");
-                sce_text_put_text(&_report, sce_forge_algorithm_error_name({% if destination %}failure.error{% else %}result.why{% endif %}));
+                sce_text_put_text(&_report, sce_forge_algorithm_error_name(failure.error));
 {% elif destination %}
                 SCE_TEXT_PUT_LITERAL(&_report, "the destination refused the value");
 {% else %}

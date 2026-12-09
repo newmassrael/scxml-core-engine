@@ -45393,6 +45393,13 @@ pub(crate) struct LangCtx {
     /// Which constructor built this context — named in the panic when an
     /// enum reaches a context that was declared never to see one.
     origin: &'static str,
+    /// The parameters a C11 algorithm is lent by a const pointer, by the names
+    /// the document gives them (docs/adr/0175, D11): a record, a union and an
+    /// optional record, each read where its caller holds it and never copied
+    /// into the algorithm's frame ([`c11_lends`]). A read of one is spelled
+    /// through the pointer ([`LangCtx::local_id`]). Empty on every other
+    /// backend and for every other render.
+    lent: std::collections::BTreeSet<String>,
 }
 
 impl LangCtx {
@@ -45438,7 +45445,15 @@ impl LangCtx {
             lang,
             enum_types,
             origin: "LangCtx::new",
+            lent: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// This context, reading each of `names` through the const pointer a C11
+    /// algorithm is lent it by ([`LangCtx::lent`]).
+    fn lending(mut self, names: impl IntoIterator<Item = String>) -> Self {
+        self.lent.extend(names);
+        self
     }
 
     /// A context for a render whose types are primitive BY CONSTRUCTION —
@@ -45455,6 +45470,7 @@ impl LangCtx {
             lang,
             enum_types: Vec::new(),
             origin: "LangCtx::primitive",
+            lent: std::collections::BTreeSet::new(),
         }
     }
 
@@ -45486,6 +45502,7 @@ impl LangCtx {
                 })
                 .collect(),
             origin: "LangCtx::with_static_enums",
+            lent: std::collections::BTreeSet::new(),
         }
     }
 
@@ -45876,9 +45893,16 @@ impl LangCtx {
         }
     }
 
-    /// Language-specific identifier for local variables / parameters.
+    /// Language-specific identifier for local variables / parameters, as a
+    /// read of one spells it: a parameter a C11 algorithm is lent by a const
+    /// pointer is read through it, `(*name)` ([`LangCtx::lent`]).
     fn local_id(&self, id: &str) -> String {
-        forge_local_id(id, self.lang)
+        let local = forge_local_id(id, self.lang);
+        if self.lent.contains(id) {
+            format!("(*{local})")
+        } else {
+            local
+        }
     }
 
     fn template_ext(&self) -> &'static str {
@@ -48529,6 +48553,34 @@ fn record_param_type(lang: crate::generator::Language, record: &RecordImport) ->
     }
 }
 
+/// Whether a C11 algorithm takes a parameter of `ty` lent by a const pointer,
+/// `const T *name` (docs/adr/0175, D11): a record, a union and an optional
+/// record, whose value is as wide as its schema, are read where the caller
+/// holds them and never copied into the algorithm's frame. A number, a
+/// `bool`, a value of an enum and an optional one of them are narrow and
+/// taken by value; a text, a byte string, a list and a map are lent already,
+/// each as the view or the core its slot declares.
+fn c11_lends(ty: &AlgorithmValueType) -> bool {
+    ty.record_alias().is_some()
+        || ty.union_alias().is_some()
+        || matches!(ty.optional_elem(), Some(AlgorithmValueType::Record { .. }))
+}
+
+/// The type a parameter of `ty`, held in `held`, is declared in on `lang`:
+/// the const pointer to it on C11 where the algorithm is lent one
+/// ([`c11_lends`]), and `held` itself everywhere else.
+fn c11_lent_param(
+    lang: crate::generator::Language,
+    ty: &AlgorithmValueType,
+    held: String,
+) -> String {
+    if lang == crate::generator::Language::C11 && c11_lends(ty) {
+        format!("const {held} *")
+    } else {
+        held
+    }
+}
+
 /// A Rust record that holds text is not `Copy`, and the body reads the record
 /// again after it is passed, so what is handed on is a clone; every other
 /// backend copies a record by assignment or holds it as an immutable value.
@@ -50193,6 +50245,9 @@ struct AlgorithmBodyCfg<'a> {
     /// ([`crate::ForgeCompileOptions::count_ticks`]); `None` in every other
     /// build.
     ticks: Option<&'a TickCount<'a>>,
+    /// The parameters the body reads through the const pointer a C11
+    /// algorithm is lent each by ([`LangCtx::lent`]).
+    lent: &'a std::collections::BTreeSet<String>,
 }
 
 /// Lower an algorithm body into a multi-line code string in the target
@@ -50208,7 +50263,7 @@ fn lower_algorithm_body(
 ) -> Result<String, ForgeError> {
     let mut out = String::new();
     let pad = "    ".repeat(indent);
-    let l = LangCtx::new(cfg.lang, cfg.imports);
+    let l = LangCtx::new(cfg.lang, cfg.imports).lending(cfg.lent.iter().cloned());
     // Pre-pass: collect every local that an `<sce:assign target>` targets
     // anywhere in the body so the Var arm can choose `let` vs `let mut`
     // on Rust without triggering `unused_mut` under `-D warnings`
@@ -50822,6 +50877,32 @@ fn c11_whole_optional(
     )
     .map_err(|refusal| site.place(refusal))?;
     Ok(Some(format!("{stem}_some({value})")))
+}
+
+/// The C11 statement that writes `rhs`, whole a call of a generated algorithm
+/// that returns a record or an optional record, through `place`, the pointer
+/// to where the statement holds the value (docs/adr/0175, D11,
+/// [`expr::transpile_c11_written_call`]): the call, its answer of whether it
+/// wrote discarded where it has one, since the check after the statement reads
+/// the failure it recorded. `None` on every other backend and for any other
+/// value, which the statement lowers as it lowers any value.
+fn c11_written_call(
+    ctx: &AlgorithmLowerCtx<'_>,
+    type_ctx: &crate::forge::types::TypeCtx<'_>,
+    pad: &str,
+    (rhs, site): (&str, &ExpressionSite<'_>),
+    slot: crate::forge::types::InferredType,
+    place: &str,
+) -> Result<Option<String>, ForgeError> {
+    if ctx.lang != crate::generator::Language::C11 {
+        return Ok(None);
+    }
+    let written = expr::transpile_c11_written_call(rhs, type_ctx, ctx.renames, slot, place)
+        .map_err(|refusal| site.place(refusal))?;
+    Ok(written.map(|call| {
+        let discarded = if call.can_fail { "(void)" } else { "" };
+        format!("{pad}{discarded}{};\n", call.text)
+    }))
 }
 
 /// The map `map` a C11 algorithm is lent, with the C type of its key and of its
@@ -51934,6 +52015,20 @@ fn lower_algorithm_stmt(
                 }
             };
             let site = ExpressionSite::new(init, init_spelling.as_ref());
+            // docs/adr/0175, D11: an optional record a call returns whole is
+            // written by the call into the local, declared first.
+            let local = l.local_id(name);
+            if let Some(call) = c11_written_call(
+                ctx,
+                type_ctx,
+                pad,
+                (init, &site),
+                slot,
+                &format!("&{local}"),
+            )? {
+                out.push_str(&format!("{pad}{ty} {local};\n{call}"));
+                return Ok(());
+            }
             // A local OWNS what it is given. Rust holds a `string` there as a
             // `String`, and a string inside an expression is borrowed, so the
             // initial value is lowered for a place that owns it: `let mut r:
@@ -51962,7 +52057,6 @@ fn lower_algorithm_stmt(
                         .map_err(|refusal| site.place(refusal))?,
                     },
                 };
-            let local = l.local_id(name);
             // Rust: emit `let mut` only when the local is reassigned
             // somewhere in the body (`-D warnings` makes an unused `mut`
             // an error). The `<sce:assign>` pre-pass at
@@ -52130,6 +52224,21 @@ fn lower_algorithm_stmt(
                 ));
                 return Ok(());
             }
+            let local = l.local_id(name);
+            let ty = &record.qualified_type;
+            // docs/adr/0175, D11: the record a generated algorithm returns is
+            // written by the call into the local, declared first.
+            if let Some(call) = c11_written_call(
+                ctx,
+                type_ctx,
+                pad,
+                (init, &site),
+                InferredType::Record(record.id),
+                &format!("&{local}"),
+            )? {
+                out.push_str(&format!("{pad}{ty} {local};\n{call}"));
+                return Ok(());
+            }
             let value = expr::transpile_into(
                 init,
                 l.expr_target(),
@@ -52138,8 +52247,6 @@ fn lower_algorithm_stmt(
                 InferredType::Record(record.id),
             )
             .map_err(|refusal| site.place(refusal))?;
-            let local = l.local_id(name);
-            let ty = &record.qualified_type;
             let line = match lang {
                 Language::Rust => {
                     let rust_mut = if assigned.contains(name.as_str()) {
@@ -52596,6 +52703,19 @@ fn lower_algorithm_stmt(
                 return Ok(());
             }
             let rhs_site = ExpressionSite::new(rhs, expr_spelling.as_ref());
+            // docs/adr/0175, D11: an optional record a call returns whole is
+            // written by the call into the place assigned.
+            if let Some(call) = c11_written_call(
+                ctx,
+                type_ctx,
+                pad,
+                (rhs, &rhs_site),
+                lhs_ty,
+                &format!("&{lhs}"),
+            )? {
+                out.push_str(&call);
+                return Ok(());
+            }
             // The place assigned to owns the value, as a local's initial value
             // is lowered (see `AlgorithmStmt::Var`): `r = 'x'` must be a
             // `String` in Rust, not the `&str` the literal is.
@@ -52753,7 +52873,13 @@ fn lower_algorithm_stmt(
                                 .into();
                             return Err(at.place(refusal));
                         }
-                        expr::handed_union(l.expr_target(), name)
+                        // A union a C11 algorithm is lent is copied out of the
+                        // place its pointer names (docs/adr/0175, D11).
+                        if lang == Language::C11 {
+                            l.local_id(name)
+                        } else {
+                            expr::handed_union(l.expr_target(), name)
+                        }
                     }
                     other @ (AlgorithmValueType::Text { .. }
                     | AlgorithmValueType::Bytes { .. }
@@ -53902,6 +54028,19 @@ fn lower_algorithm_stmt(
                     // assignability — passing the explicit type lets
                     // every emitter route through its own coerce path.
                     let site = ExpressionSite::new(rhs, expr_spelling.as_ref());
+                    // docs/adr/0175, D11: a record or an optional record a call
+                    // returns whole is written by the call through this body's own
+                    // out pointer, which is the caller's place.
+                    let written = if lang == Language::C11 {
+                        expr::transpile_c11_written_call(rhs, type_ctx, renames, return_ty, C11_OUT)
+                            .map_err(|refusal| site.place(refusal))?
+                    } else {
+                        None
+                    };
+                    if let Some(call) = written {
+                        out.push_str(&channel.c11_written(pad, &call.text, call.can_fail));
+                        return Ok(());
+                    }
                     // An optional enum or record is returned whole, in the type the
                     // signature declares (docs/adr/0055, step 9).
                     let returned_optional = match return_value.and_then(|t| t.optional_elem()) {
@@ -54056,6 +54195,13 @@ fn lower_algorithm_stmt(
                 // The symbol the expression form calls, so the two forms
                 // cannot spell one algorithm two ways (`qualified_call` is
                 // the cross-document symbol SSOT, `StatelessFunction::qualified_call`).
+                // docs/adr/0175, D11: C11 hands the algorithm the place it writes
+                // its value through, which a call made for its failure alone
+                // holds in a block of its own ([`c11_called_for_nothing`]).
+                CallTarget::Algorithm(imp) if lang == Language::C11 => {
+                    out.push_str(&c11_called_for_nothing(pad, imp, &lowered_args));
+                    return Ok(());
+                }
                 CallTarget::Algorithm(imp) => {
                     let call = format!("{}({})", imp.qualified_call, lowered_args.join(", "));
                     // Reached only from a body that receives failures
@@ -54086,6 +54232,55 @@ fn lower_algorithm_stmt(
         }
     }
     Ok(())
+}
+
+/// The C11 statement of an `<sce:call>` of the imported algorithm `imp` with
+/// `args`, made for nothing but its failure, which the check after the
+/// statement reads (docs/adr/0175, D11): a value that is a record or an optional
+/// record is written into a place of a block of its own, of the type the
+/// algorithm names it by (`<symbol>_value_t`); a narrow value of one that may
+/// fail is taken by its `_take`, which records the failure in `sce_failure_`;
+/// and the call of one that cannot fail is made as it is.
+fn c11_called_for_nothing(pad: &str, imp: &ImportContext, args: &[String]) -> String {
+    let symbol = &imp.qualified_call;
+    let wide = imp
+        .record_slots
+        .as_ref()
+        .and_then(|slots| slots.ret.as_ref())
+        .is_some_and(|ret| {
+            matches!(
+                ret,
+                CalleeSlot::Record { .. } | CalleeSlot::OptionalRecord { .. }
+            )
+        });
+    let leading: String = args.iter().map(|arg| format!("{arg}, ")).collect();
+    if wide {
+        let (discarded, failure) = if imp.may_fail {
+            ("(void)", ", &sce_failure_")
+        } else {
+            ("", "")
+        };
+        return format!(
+            "{pad}{{\n\
+             {pad}    {} sce_discarded_;\n\
+             {pad}    {discarded}{symbol}({leading}&sce_discarded_{failure});\n\
+             {pad}}}\n",
+            c11_value_type(symbol)
+        );
+    }
+    if imp.may_fail {
+        let handed: String = args.iter().map(|arg| format!(", {arg}")).collect();
+        return format!("{pad}(void){symbol}_take(&sce_failure_{handed});\n");
+    }
+    format!("{pad}{symbol}({});\n", args.join(", "))
+}
+
+/// The name a C11 algorithm `symbol` that returns a record or an optional
+/// record declares the type of that value by (docs/adr/0175, D11): what a
+/// caller names the place it hands the algorithm to write the value in by,
+/// whatever document declares the record.
+fn c11_value_type(symbol: &str) -> String {
+    format!("{symbol}_value_t")
 }
 
 /// What an `<sce:call target>` reaches.
@@ -55615,11 +55810,60 @@ fn c11_result_struct(members: &str, primary_symbol: &str, may_fail: bool) -> Str
     format!("typedef struct {{\n{members}    bool ok;\n{why}}} {primary_symbol}_result_t;\n\n")
 }
 
-/// C11's `<symbol>_take`: a `may-fail` caller's view of a call to this
-/// algorithm (SCE_FORGE.md §3.4.1) — the value, or the failure recorded in
-/// the caller's `sce_failure_` and a zero the statement around it never
-/// uses, since it returns the failure first. Declared beside the result
-/// struct it reads, so every caller that includes this header has it.
+/// C11's `<symbol>_take` of an algorithm that may fail and returns a number, a
+/// `bool`, a value of an enum, a text or an optional one of them, whose
+/// function writes it through the caller's pointer and answers whether it did
+/// (docs/adr/0175, D11): the expression's view of a call, which takes the
+/// caller's failure record and every parameter that takes a value, `params` as
+/// the function declares them, and answers the value, or a zero the statement
+/// around it never uses, since it returns the failure first. Declared after
+/// the function it calls. The zero of a number, a `bool` or a value of an
+/// enum (`scalar`) is written `(T)0`, as [`c11_take_of_a_scalar`] writes it.
+fn c11_algorithm_take(
+    value_type: &str,
+    primary_symbol: &str,
+    params: &[String],
+    scalar: bool,
+) -> String {
+    let zero = if scalar {
+        format!("({value_type})0")
+    } else {
+        "{0}".to_string()
+    };
+    let leading: String = params.iter().map(|param| format!(", {param}")).collect();
+    let handed: String = params
+        .iter()
+        .map(|param| format!("{}, ", c11_parameter_name(param)))
+        .collect();
+    format!(
+        "/* docs/adr/0175, D11: the value `{primary_symbol}` writes, or the failure recorded\n \
+         * in `sce_failure_`, the caller's record, and a zero the caller never reads. */\n\
+         static inline {value_type} {primary_symbol}_take(\
+         sce_forge_algorithm_failure_t *sce_failure_{leading}) {{\n\
+         \x20   {value_type} sce_value_ = {zero};\n\
+         \x20   (void){primary_symbol}({handed}&sce_value_, sce_failure_);\n\
+         \x20   return sce_value_;\n\
+         }}"
+    )
+}
+
+/// The name a C11 parameter `declaration` declares, `T name` or `T *name`
+/// ([`c_declaration`]): the identifier it ends with.
+fn c11_parameter_name(declaration: &str) -> &str {
+    let start = declaration
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map_or(0, |at| at + 1);
+    &declaration[start..]
+}
+
+/// C11's `<name>_take` of a reading that answers its result struct
+/// ([`c11_result_struct`]), a lookup's found reading ([`c11_found_reading`]):
+/// a `may-fail` caller's view of a call of it (SCE_FORGE.md §3.4.1) — the
+/// value, or the failure recorded in the caller's `sce_failure_` and a zero
+/// the statement around it never uses, since it returns the failure first.
+/// Declared beside the result struct it reads, so every caller that includes
+/// the reading has it. An algorithm writes its value through its caller's
+/// pointer instead, and declares its own ([`c11_algorithm_take`]).
 fn c11_take(value_type: &str, primary_symbol: &str) -> String {
     format!(
         "static inline {value_type} {primary_symbol}_take(\
@@ -55698,13 +55942,13 @@ struct ReturnChannel<'a> {
     /// The declared return as the backend spells its value, before any
     /// failure channel wraps it (`std::int32_t`, `std::vector<…>`).
     value_type: &'a str,
-    /// C11's result struct, `<symbol>_result_t`: a scalar's or a record's
-    /// `{ value, ok, why }` when the algorithm declares `may-fail`.
-    c11_result: &'a str,
-    /// Whether the algorithm returns its buffer, which C11 writes into the
-    /// caller's destination (docs/adr/0082): its body then answers `bool` and
-    /// passes a failure on into the caller's [`C11_CALLER_FAILURE`].
-    c11_destination: bool,
+    /// Whether a C11 algorithm writes the value it returns through the
+    /// caller's [`C11_OUT`] (docs/adr/0175, D11): a record, a union and an
+    /// optional record whatever it declares, and every value of one that
+    /// declares `may-fail`, whose body then answers `bool` and passes a
+    /// failure on into the caller's [`C11_CALLER_FAILURE`], as one that writes
+    /// its buffer into the caller's destination does (docs/adr/0082).
+    c11_out: bool,
     /// The Rust destination a text the algorithm returns is written into
     /// ([`RUST_TEXT_DESTINATION`], docs/adr/0184, D1): a return writes the
     /// text there and answers that it did. `None` on every other backend and
@@ -55937,6 +56181,12 @@ const BYTE_BUFFER_TAKES: [&str; 3] = ["uint8", "bytes", "string"];
 /// when a statement leaves one.
 const C11_CALLER_FAILURE: &str = "sce_caller_failure_";
 
+/// The name of the C11 parameter an algorithm writes the value it returns
+/// through (docs/adr/0175, D11): the caller's place of a record, a union or an
+/// optional record, and of every value of an algorithm that declares
+/// `may-fail`, whose function answers whether it wrote it.
+const C11_OUT: &str = "sce_out_";
+
 /// How a C11 body spells its buffer, which is the caller's destination behind the
 /// pointer of the buffer's own name (docs/adr/0082): `(*out).len`, `(*out).items`.
 fn c11_destination(local: &str) -> String {
@@ -56029,16 +56279,11 @@ impl ReturnChannel<'_> {
             // and then wrapped.
             Language::C11 if buffer && self.appends_proven => format!("{pad}return;\n"),
             Language::C11 if buffer => format!("{}{pad}return true;\n", self.check(pad)),
-            Language::C11 if self.may_fail => format!(
-                "{pad}{{\n\
-                 {pad}    const {ty} sce_value_ = {value};\n\
-                 {check}\
-                 {pad}    return ({result}){{ .value = sce_value_, .ok = true }};\n\
-                 {pad}}}\n",
-                ty = self.value_type,
-                check = self.check(&format!("{pad}    ")),
-                result = self.c11_result,
-            ),
+            // The value is written where the caller's pointer names, and then
+            // checked, because computing it can fail (docs/adr/0175, D11).
+            Language::C11 if self.c11_out => {
+                format!("{pad}(*{C11_OUT}) = {value};\n{}", self.c11_returned(pad))
+            }
             // Declared at the value type: a bare literal would otherwise be
             // an `int` that the named result does not accept.
             Language::Go if self.may_fail => format!(
@@ -56059,6 +56304,27 @@ impl ReturnChannel<'_> {
         }
     }
 
+    /// What follows the statement a C11 body writes its value through
+    /// [`C11_OUT`] with: the check of the failure computing it may have
+    /// recorded, then the return that says it was written, or a bare return
+    /// in a body that cannot fail.
+    fn c11_returned(&self, pad: &str) -> String {
+        if self.may_fail {
+            format!("{}{pad}return true;\n", self.check(pad))
+        } else {
+            format!("{pad}return;\n")
+        }
+    }
+
+    /// C11's return of `call`, the whole call of a generated algorithm that
+    /// writes the value this body returns through the caller's [`C11_OUT`]
+    /// itself ([`expr::transpile_c11_written_call`]); `can_fail` says the call
+    /// answers whether it wrote it.
+    fn c11_written(&self, pad: &str, call: &str, can_fail: bool) -> String {
+        let discarded = if can_fail { "(void)" } else { "" };
+        format!("{pad}{discarded}{call};\n{}", self.c11_returned(pad))
+    }
+
     /// What follows a statement whose expressions may have failed: on C++
     /// and C11, a return of the recorded failure; nothing on a backend whose
     /// failure leaves the expression by itself, or in a body that cannot fail.
@@ -56069,14 +56335,11 @@ impl ReturnChannel<'_> {
                 "{pad}if (sce_failure_.failed()) return {}::failure(sce_failure_.error());\n",
                 self.cpp_result()
             ),
-            // A body that writes the caller's destination answers `false` and
-            // passes its failure on into the caller's record (docs/adr/0082).
-            Language::C11 if self.may_fail && self.c11_destination => format!(
-                "{pad}if (sce_failure_.failed) {{ sce_forge_algorithm_fail({C11_CALLER_FAILURE}, sce_failure_.error); return false; }}\n"
-            ),
+            // A body that writes the caller's destination or its out pointer
+            // answers `false` and passes its failure on into the caller's record
+            // (docs/adr/0082; docs/adr/0175, D11).
             Language::C11 if self.may_fail => format!(
-                "{pad}if (sce_failure_.failed) {{ return ({}){{ .ok = false, .why = sce_failure_.error }}; }}\n",
-                self.c11_result
+                "{pad}if (sce_failure_.failed) {{ sce_forge_algorithm_fail({C11_CALLER_FAILURE}, sce_failure_.error); return false; }}\n"
             ),
             // `sceValue` is the named result, still its zero value.
             Language::Go if self.may_fail => format!(
@@ -56216,14 +56479,10 @@ impl ReturnChannel<'_> {
                 "{pad}return {}::failure(SCE::Forge::AlgorithmError::Precondition);\n",
                 self.cpp_result()
             ),
-            // A body that writes the caller's destination answers `false` with the
-            // failure in the caller's record (docs/adr/0082).
-            Language::C11 if self.c11_destination => format!(
-                "{pad}sce_forge_algorithm_fail({C11_CALLER_FAILURE}, SCE_FORGE_ALGORITHM_PRECONDITION); return false;\n"
-            ),
+            // A body answers `false` with the failure in the caller's record
+            // (docs/adr/0082; docs/adr/0175, D11).
             Language::C11 => format!(
-                "{pad}return ({}){{ .ok = false, .why = SCE_FORGE_ALGORITHM_PRECONDITION }};\n",
-                self.c11_result
+                "{pad}sce_forge_algorithm_fail({C11_CALLER_FAILURE}, SCE_FORGE_ALGORITHM_PRECONDITION); return false;\n"
             ),
             Language::Go => format!("{pad}return sceValue, scealgorithm.Precondition\n"),
             Language::Python => format!(
@@ -57514,6 +57773,9 @@ impl<'a> AlgorithmTypes<'a> {
         // callee spelling — not its type.
         for imp in imports {
             if imp.kind == "algorithm" {
+                // docs/adr/0175, D11: a generated algorithm, which C11 calls
+                // as its signature takes a call.
+                type_ctx.algorithm_callees.insert(imp.alias.clone());
                 // docs/adr/0210, D4: the most bytes of the text or the byte
                 // string the callee returns, which a call of it appended whole
                 // adds to a buffer at most: what the proof of every append's
@@ -57629,6 +57891,18 @@ fn render_algorithm(
     reject_map_order_in_unsupported_lang(m, lang)?;
     reject_enum_list_in_unsupported_lang(m, lang)?;
     reject_text_buffer_in_unsupported_lang(m, lang)?;
+    // docs/adr/0175, D11: the parameters a C11 algorithm is lent by a const
+    // pointer ([`c11_lends`]), which its body reads through the pointer.
+    let lent: std::collections::BTreeSet<String> = if lang == Language::C11 {
+        m.signature
+            .params
+            .iter()
+            .filter(|p| c11_lends(&p.sce_type))
+            .map(|p| p.name.clone())
+            .collect()
+    } else {
+        std::collections::BTreeSet::new()
+    };
     // docs/adr/0169, D2 item 5: a build that counts the ticks a call spends
     // counts them in the Rust lane alone, against the term of the call.
     let costs = if options.count_ticks {
@@ -57650,7 +57924,7 @@ fn render_algorithm(
     } else {
         None
     };
-    let l = LangCtx::new(lang, imports);
+    let l = LangCtx::new(lang, imports).lending(lent.iter().cloned());
     let mut ctx = l.base_context(&m.name);
     // docs/adr/0108, D4 "Storage" and D6 on C11: every map the algorithm holds
     // is in its caller's storage ([`C11AlgorithmMaps`]).
@@ -57856,6 +58130,7 @@ fn render_algorithm(
         }
     }
     let mut type_ctx = types.type_ctx(m, imports);
+    type_ctx.c11_lent = lent.clone();
     // SCE_FORGE.md §3.4.1: what the interval analysis proved of the body,
     // judged in the scope `int_ranges::check` judged it in. A shift whose
     // count is proven below its width is the language's own operator, one
@@ -58050,12 +58325,18 @@ fn render_algorithm(
                     p.type_spelling.as_ref(),
                     &format!("<sce:param name=\"{}\">", p.name),
                 )?;
-                return Ok(l.place_param(&p.name, &record_param_type(lang, record)));
+                return Ok(l.place_param(
+                    &p.name,
+                    &c11_lent_param(lang, &p.sce_type, record_param_type(lang, record)),
+                ));
             }
             // A union is passed by value, as a record is: the type its own unit
-            // declares (docs/adr/0092, Landing order step 5).
+            // declares (docs/adr/0092, Landing order step 5); C11 lends it.
             if let Some(alias) = p.sce_type.union_alias() {
-                return Ok(l.place_param(&p.name, &algorithm_union_type(&l, imports, alias)?));
+                return Ok(l.place_param(
+                    &p.name,
+                    &c11_lent_param(lang, &p.sce_type, algorithm_union_type(&l, imports, alias)?),
+                ));
             }
             if let Some(elem) = p.sce_type.list_elem() {
                 return Ok(
@@ -58079,7 +58360,7 @@ fn render_algorithm(
                     p.type_spelling.as_ref(),
                     &format!("<sce:param name=\"{}\">", p.name),
                 )?;
-                return Ok(l.place_param(&p.name, &held));
+                return Ok(l.place_param(&p.name, &c11_lent_param(lang, &p.sce_type, held)));
             }
             p.sce_type
                 .scalar()
@@ -58117,8 +58398,8 @@ fn render_algorithm(
     // *parameters*. The bounded backends carry the fixed cap `N`
     // (`sce:returns-max-size`): Rust as the caller's `SceBytes<N>`, which the
     // body writes and the fallible `Result<()>` reports on (docs/adr/0082),
-    // C11 as a by-value `<symbol>_result_t` struct (`uint8_t
-    // bytes[N]` + len + ok). The heap backends ignore `N` and return their
+    // C11 as the caller's `<symbol>_bytes_t` (`uint8_t bytes[N]` + len),
+    // which the call answers whether it wrote. The heap backends ignore `N` and return their
     // native owned byte type. C/Cpp use literal `void` for no return; Rust
     // `()`.
     let primary_symbol = forge_algorithm_symbol(&m.name, lang);
@@ -58500,14 +58781,58 @@ fn render_algorithm(
     // the signature's `<sce:return>`, so there is always a value to wrap.
     let returns_buffer = declared_return.is_some_and(|t| t.is_append_buffer());
     let value_type = return_type.clone();
-    let c11_result_name = format!("{primary_symbol}_result_t");
+    // docs/adr/0175, D11: a C11 algorithm writes the value it returns through
+    // the caller's pointer, after every parameter that takes a value, where the
+    // value is wide (a record, a union, an optional record) or the algorithm
+    // declares `may-fail`, whose function then answers whether it wrote it
+    // and takes the caller's failure record last. A buffer, a text built in a
+    // text buffer and a map are written into the caller's destination already.
+    let c11_wide_return = declared_return.is_some_and(c11_lends);
+    let c11_out = lang == Language::C11
+        && declared_return.is_some()
+        && destination_buffer.is_none()
+        && c11_map_output.is_none()
+        && (may_fail || c11_wide_return);
+    // The parameters a call hands the value it takes in, in order: what a
+    // `_take` of the algorithm takes and hands on.
+    let c11_in_params: Vec<String> = declared_params
+        .iter()
+        .chain(bc_import_params.iter())
+        .chain(map_params.iter())
+        .cloned()
+        .collect();
+    if c11_out {
+        let mut parameter = c_declaration(&format!("{value_type} *"), C11_OUT);
+        if may_fail {
+            parameter.push_str(", ");
+            parameter.push_str(&c_declaration(
+                "sce_forge_algorithm_failure_t *",
+                C11_CALLER_FAILURE,
+            ));
+        }
+        params_str = if params_str.is_empty() {
+            parameter
+        } else {
+            format!("{params_str}, {parameter}")
+        };
+    }
+    // A narrow value of an algorithm that may fail is read by an expression
+    // through the algorithm's `_take`, declared after it.
+    let c11_after_function = if c11_out && may_fail && !c11_wide_return {
+        c11_algorithm_take(
+            &value_type,
+            &primary_symbol,
+            &c11_in_params,
+            return_scalar.is_some(),
+        )
+    } else {
+        String::new()
+    };
     let channel = ReturnChannel {
         lang,
         may_fail,
         value_type: &value_type,
-        c11_result: &c11_result_name,
-        c11_destination: lang == Language::C11
-            && (destination_buffer.is_some() || c11_map_output.is_some()),
+        c11_out,
         rust_text_destination,
         appends_proven: appends_proven && lang == Language::C11,
     };
@@ -58523,14 +58848,11 @@ fn render_algorithm(
             format!("com.sce.forge.runtime.AlgorithmResult<{return_type}>")
         }
         Language::Cpp if may_fail => channel.cpp_result(),
-        // A buffer return, and a text built in the caller's destination, answer
-        // `bool` and their failure goes into the caller's record (docs/adr/0082;
-        // docs/adr/0184, D3).
-        Language::C11
-            if may_fail && !returns_buffer && c11_map_output.is_none() && text_buffer.is_none() =>
-        {
-            c11_result_name.clone()
-        }
+        // A value written through the caller's pointer answers whether it was
+        // where the algorithm may fail, and nothing where it cannot
+        // (docs/adr/0175, D11).
+        Language::C11 if c11_out && may_fail => "bool".to_string(),
+        Language::C11 if c11_out => "void".to_string(),
         // Named, so a failure returns the value's zero (`ReturnChannel::check`).
         Language::Go if may_fail => format!("(sceValue {return_type}, sceErr error)"),
         // A may-fail Swift algorithm `throws` its failure, so its return is the value
@@ -58668,22 +58990,17 @@ fn render_algorithm(
                 c11_text_destination_type(&primary_symbol)
             )
         }
+        // A record, a union or an optional record written through the caller's
+        // pointer is of the type the algorithm names it by, which a caller that
+        // keeps none of it declares its place in (docs/adr/0175, D11,
+        // [`c11_called_for_nothing`]).
+        (_, Language::C11, _) if c11_wide_return => format!(
+            "/* docs/adr/0175, D11: the value {primary_symbol} writes through its caller's pointer. */\n\
+             typedef {value_type} {};\n\n",
+            c11_value_type(&primary_symbol)
+        ),
         // A map returned is in the caller's destination, which needs no type of
         // the algorithm's (docs/adr/0108, D5).
-        (_, Language::C11, _) if c11_map_output.is_some() => String::new(),
-        // SCE_FORGE.md §3.4.1: a `may-fail` scalar or record return rides in
-        // a result struct of its own, as a buffer's does — with the one
-        // unwrapping of it a `may-fail` caller passes the failure on through
-        // (`expr::pass_failure_on`).
-        (_, Language::C11, _) if may_fail => format!(
-            "{}{}",
-            c11_result_struct(&format!("    {value_type} value;\n"), &primary_symbol, true),
-            if return_scalar.is_some() {
-                c11_take_of_a_scalar(&value_type, &primary_symbol)
-            } else {
-                c11_take(&value_type, &primary_symbol)
-            }
-        ),
         (
             _,
             Language::Rust
@@ -58779,6 +59096,9 @@ fn render_algorithm(
             const_renames_owned.push((imp.alias.clone(), imp.qualified_call.clone()));
         }
     }
+    // A parameter a C11 algorithm is lent by a const pointer is read through it
+    // whole ([`LangCtx::lent`]), as a record's fields are above.
+    const_renames_owned.extend(lent.iter().map(|name| (name.clone(), l.local_id(name))));
     const_renames_owned.extend(record_renames.iter().cloned());
     // C11 reads each buffer where its caller's storage holds it (docs/adr/0082,
     // [`AppendBufferDecl::held`]): the output through the destination, the
@@ -58840,6 +59160,7 @@ fn render_algorithm(
             unions: &unions,
             maps: held_maps,
             ticks: ticks.as_ref(),
+            lent: &lent,
         },
         body_indent,
     )?;
@@ -58856,7 +59177,7 @@ fn render_algorithm(
                 .params
                 .iter()
                 .filter(|p| !reads.contains(&p.name))
-                .filter_map(|p| unread_on_purpose(lang, &l.local_id(&p.name)))
+                .filter_map(|p| unread_on_purpose(lang, &forge_local_id(&p.name, lang)))
                 .map(|said| format!("{pad}{said}\n"))
                 .collect();
             format!("{said}{body}")
@@ -59033,6 +59354,7 @@ fn render_algorithm(
     // Read before the body is handed to the template below.
     let c11_body_reads_text = lang == Language::C11 && body.contains("sce_text_");
     ctx.insert("body".into(), body.into());
+    ctx.insert("after_function".into(), c11_after_function.into());
     ctx.insert("may_fail".into(), may_fail.into());
     ctx.insert("needs_span".into(), needs_span.into());
     // C11 reads and writes a map it is lent through the functions of

@@ -242,7 +242,8 @@ fn swift_maps_the_machines_union_into_the_units_and_back() {
 /// returns back; a value in no case ends the process. Each writes the union
 /// where its place stands, handed a pointer to the leaving value, and the
 /// machine's case is started by its constructor and its record written into
-/// it field by field (docs/adr/0175, D11).
+/// it field by field, and the algorithm is lent the union it is handed by its
+/// address (docs/adr/0175, D11).
 #[test]
 fn c11_maps_the_machines_union_into_the_units_and_back() {
     let code = machine(Language::C11, &|name| {
@@ -269,6 +270,8 @@ fn c11_maps_the_machines_union_into_the_units_and_back() {
              (*made) = union_shape_minimal_case_circle((ShapeRadiusMinimalPayload_t){ .radius = \
              (*sce_case).radius });\n        return;\n    }\n",
             "    union_shape_minimal_t p0_crossed;\n    call_Extent__v_union_in0(&p0_crossed, &p0);\n",
+            // Lent to the algorithm by its address, never copied into its frame.
+            "(&p0_crossed);\n",
             // The union taken back.
             &format!(
                 "static inline void call_Grown__v_union_out({machine_union} *made, \

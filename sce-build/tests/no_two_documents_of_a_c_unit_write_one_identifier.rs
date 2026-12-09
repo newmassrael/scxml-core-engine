@@ -13,8 +13,9 @@
 //!   `SM_STATE_X_0J_MIN_BYTES`, and the enum `sm_state_x_0j` spells its
 //!   variant `min_bytes` the same;
 //! - the machine's typed `<invoke id="kid">` writes the record
-//!   `sm_invoke_kid_result_t`, and a `may-fail` algorithm named
-//!   `sm_invoke_kid` writes its result as the same type;
+//!   `sm_invoke_kid_result_t`, and an algorithm named
+//!   `sm_invoke_kid_result_t` writes its function as the same identifier (a C11
+//!   algorithm declares no result type of its own, docs/adr/0175, D11);
 //! - the enum `sm_reading` and the algorithm `sm_state_total` begin as the
 //!   machine's names do and write none of them, and the set is generated.
 
@@ -202,7 +203,7 @@ fn a_state_and_an_enum_variant_spelled_as_one_constant_are_refused() {
 }
 
 #[test]
-fn a_typed_invokes_record_and_an_algorithms_result_of_one_name_are_refused() {
+fn a_typed_invokes_record_and_an_algorithm_of_its_name_are_refused() {
     let identifier = format!("{}_t", c11_record_stem("sm", "kid", "Result"));
     assert_eq!(identifier, "sm_invoke_kid_result_t");
     let dir = tempfile::tempdir().expect("temp dir");
@@ -210,11 +211,15 @@ fn a_typed_invokes_record_and_an_algorithms_result_of_one_name_are_refused() {
         dir.path(),
         MACHINE_OF_A_TYPED_INVOKE,
         &[(
-            "sm_invoke_kid.scxml",
-            algorithm_named("sm_invoke_kid", true),
+            "sm_invoke_kid_result_t.scxml",
+            algorithm_named("sm_invoke_kid_result_t", false),
         )],
     );
-    refused_naming_both(outcome, &identifier, ["sm.scxml", "sm_invoke_kid.scxml"]);
+    refused_naming_both(
+        outcome,
+        &identifier,
+        ["sm.scxml", "sm_invoke_kid_result_t.scxml"],
+    );
 }
 
 #[test]
