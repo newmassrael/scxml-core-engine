@@ -15,7 +15,7 @@
 # the checked call under a seam's entry reads a contract's integers in one
 # (`sce/seam_call.h`), and the smoke leaves the package out there and says so.
 
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("@sce//:sce_codegen.bzl", "sce_generated_library")
 load("@seam_bodies_plan//:plan.bzl", SEAM_BODIES = "PLAN")
 load("@seam_machines_plan//:plan.bzl", SEAM_MACHINES = "PLAN")
