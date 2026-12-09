@@ -20391,9 +20391,10 @@ topology:
     /// document named by no file beside the invoking one, an id not written,
     /// values handed, events forwarded, a `<finalize>`, and an id two
     /// `<invoke>`s write. The parser refuses a value handed to a child it
-    /// did not read as a document of this data model first, so that value is
-    /// handed here on a parsed document. Turns red if any of them is held as
-    /// a child.
+    /// did not read as a document of this data model, and an id two
+    /// `<invoke>`s write, first, so those two are made here on
+    /// a parsed document. A `<finalize>` holds content the parser keeps. Turns
+    /// red if any of them is held as a child.
     #[test]
     fn each_part_of_an_invoke_the_composition_does_not_hold_is_refused_by_name() {
         let invoke = r#"<invoke id="kid" type="scxml" src="child.scxml"/>"#;
@@ -20411,13 +20412,9 @@ topology:
                 CHILD_FORWARDED,
             ),
             (
-                r#"<invoke id="kid" type="scxml" src="child.scxml"><finalize><raise event="go"/></finalize></invoke>"#
+                r#"<invoke id="kid" type="scxml" src="child.scxml"><finalize><log expr="'done'"/></finalize></invoke>"#
                     .to_string(),
                 CHILD_FINALIZED,
-            ),
-            (
-                format!(r#"{invoke}<invoke id="kid" type="scxml" src="other.scxml"/>"#),
-                CHILD_TWICE,
             ),
         ] {
             let found = invoker_refusals(invoke, &written);
@@ -20443,6 +20440,18 @@ topology:
         assert!(
             refuses(&found, Construct::ChildInvoke(CHILD_HANDED)),
             "{CHILD_HANDED}: {found:#?}"
+        );
+        let mut twice = static_fixture(INVOKER);
+        let busy = twice.states.get_mut("busy").expect("the state busy");
+        let mut other = busy.invokes[0].clone();
+        if let Invoke::Scxml(info) = &mut other {
+            info.src = "other.scxml".to_string();
+        }
+        busy.invokes.push(other);
+        let found = refused(&twice, composing());
+        assert!(
+            refuses(&found, Construct::ChildInvoke(CHILD_TWICE)),
+            "{CHILD_TWICE}: {found:#?}"
         );
     }
 
