@@ -22,7 +22,7 @@
    §4.12): its call returns `void` (`answers_nothing`), and the row compares
    it by length, then byte.
 
-   A failed row is reported through `sce/forge/test_vector.h`, the log
+   A failed row is reported through `sce/c/forge/test_vector.h`, the log
    seam the codec sidecar reports through too, labelled by the
    algorithm's symbol: the sidecar includes no hosted header and calls no
    `printf` (docs/adr/0110, D1), so a target's image runs the same rows.
@@ -41,7 +41,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "sce/text.h"
-#include "sce/forge/test_vector.h"
+#include "sce/c/forge/test_vector.h"
 #include "{{ name }}.h"
 
 static inline int test_vector_{{ name }}(void) {

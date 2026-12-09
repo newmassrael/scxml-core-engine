@@ -234,7 +234,7 @@ fn c11_schema_unit_holds_a_byte_string_with_its_length() {
         "    sce_static_bytes_8_t raw;\n",
         "#ifndef SCE_STATIC_BYTES_8\n",
         "    uint8_t data[8];\n    size_t len;\n",
-        "#include \"sce/forge/bytes.h\"",
+        "#include \"sce/c/forge/bytes.h\"",
     ] {
         assert!(unit.contains(expected), "missing `{expected}`:\n{unit}");
     }

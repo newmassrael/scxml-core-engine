@@ -10,7 +10,7 @@
 /*
  * SCE Protocol-Synthesis RFC §synth-5-C byte-stream link endpoint. The wrapper
  * composes a `sce_forge_link_t` driver handle (from
- * `backends/c/runtime`-adjacent contract `sce/forge/link.h`) through the
+ * `backends/c/runtime`-adjacent contract `sce/c/forge/link.h`) through the
  * canonical Linux-kernel separate-vtable shape.
 {% if events %}
 {# §synth-5-B: both paths run through the framer codec the link names. #} * Receive path: `{{ snake_name }}_link_pump` gives the driver its tick,
@@ -56,14 +56,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/link.h"
+#include "sce/c/forge/link.h"
 {% if events %}
-#include "sce/forge/codec.h"
+#include "sce/c/forge/codec.h"
 {% if events.stream %}
-#include "sce/forge/link_stream.h"
+#include "sce/c/forge/link_stream.h"
 {% endif %}
 {% if events.rx_pool %}
-#include "sce/forge/link_gather.h"
+#include "sce/c/forge/link_gather.h"
 {% endif %}
 {{ events.framer_include }}
 {% for line in events.includes %}

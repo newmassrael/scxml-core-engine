@@ -32,7 +32,7 @@
 #include "codec_cbor_record_list_least.h"
 #include "codec_cbor_signed_enum.h"
 #include "envelope.h"
-#include "sce/forge/codec.h"
+#include "sce/c/forge/codec.h"
 
 /* One decode and encode: 1 with `*out` and `*out_len` the bytes written (the
  * caller frees `*out`), 0 with `why` naming the refusal. */

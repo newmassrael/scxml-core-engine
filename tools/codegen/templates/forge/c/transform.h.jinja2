@@ -12,7 +12,7 @@
 #define {{ guard }}
 
 #include <stdint.h>
-{% if uses_forge_algorithm %}#include "sce/forge/algorithm.h"
+{% if uses_forge_algorithm %}#include "sce/c/forge/algorithm.h"
 {% endif %}#include <stdbool.h>
 {# `round(x)` and `floor(x)` lower to the forge runtime's `sce_forge_real_round`
    and `sce_forge_real_floor`, not to <math.h>: a transform a machine's core calls

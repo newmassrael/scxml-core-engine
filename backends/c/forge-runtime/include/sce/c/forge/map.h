@@ -92,15 +92,15 @@
  * Header-only, with no allocator: freestanding `<stdbool.h>`, `<stddef.h>`,
  * `<stdint.h>` and `<string.h>` only, and the runtime's byte view and failure record.
  */
-#ifndef SCE_FORGE_MAP_H
-#define SCE_FORGE_MAP_H
+#ifndef SCE_C_FORGE_MAP_H
+#define SCE_C_FORGE_MAP_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/algorithm.h"
-#include "sce/forge/bytes.h"
+#include "sce/c/forge/algorithm.h"
+#include "sce/c/forge/bytes.h"
 #include "sce/portability.h"
 #include "sce/slot_index.h"
 #include "sce/text.h"
@@ -1718,4 +1718,4 @@ static inline void sce_map_copy_for_walk(void *to, const void *from) {
 }
 #endif
 
-#endif /* SCE_FORGE_MAP_H */
+#endif /* SCE_C_FORGE_MAP_H */

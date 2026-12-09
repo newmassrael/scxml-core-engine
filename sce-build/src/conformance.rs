@@ -1912,7 +1912,7 @@ pub fn register_conformance_filters(env: &mut minijinja::Environment) {
     // JSON parsing every other backend does at test execution time.
     env.add_filter("c_type", |ty: String| c_type_for(&ty).to_string());
     // The struct C11 holds a value of `ty` that may be absent in
-    // (`sce_optional_int32_t`, `sce/forge/optional.h`), named by the one rule
+    // (`sce_optional_int32_t`, `sce/c/forge/optional.h`), named by the one rule
     // the generated algorithm's slot is named by.
     env.add_filter("c_optional_type", |ty: String| c_optional_type_for(&ty));
     // A string or a byte array as a C string literal, and its length in bytes

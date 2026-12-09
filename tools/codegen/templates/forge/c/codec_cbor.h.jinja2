@@ -166,9 +166,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/cbor.h"
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"
+#include "sce/c/forge/cbor.h"
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"
 {% for imp in all_imports %}
 {% if imp.include_stmt %}
 {{ imp.include_stmt }}
@@ -196,7 +196,7 @@ extern "C" {
  * ascending key order, every head in its shortest form. A required text or
  * byte string is held in a fixed array the size of its bound, with its length
  * beside it. An optional entry is the `sce_optional_<elem>_t` of its element
- * (sce/forge/optional.h), present when its `present` member is true: its
+ * (sce/c/forge/optional.h), present when its `present` member is true: its
  * `value` is a number, a `bool` or an enum as it is, a text the buffer of its
  * bound ended by its terminator, and a byte string that buffer and its length.
  * A zero-initialised value is the infallible starting value: every entry at

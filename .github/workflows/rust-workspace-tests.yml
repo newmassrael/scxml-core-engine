@@ -255,7 +255,7 @@ on:
       # The narrow row's runtime header, which the C11 broadcast-log tests read
       # to hold the stamp width the generator judges against to the one the
       # header keeps.
-      - 'backends/c/forge-runtime/include/sce/forge/broadcast_log_narrow.h'
+      - 'backends/c/forge-runtime/include/sce/c/forge/broadcast_log_narrow.h'
       # The C++ runtime's two broadcast-log headers, which the C++ broadcast-log
       # tests read: each name the generated headers call against a declaration
       # of it, and the stamp width the generator judges against the width the
@@ -497,7 +497,7 @@ on:
       # The narrow row's runtime header, which the C11 broadcast-log tests read
       # to hold the stamp width the generator judges against to the one the
       # header keeps.
-      - 'backends/c/forge-runtime/include/sce/forge/broadcast_log_narrow.h'
+      - 'backends/c/forge-runtime/include/sce/c/forge/broadcast_log_narrow.h'
       # The C++ runtime's two broadcast-log headers, which the C++ broadcast-log
       # tests read: each name the generated headers call against a declaration
       # of it, and the stamp width the generator judges against the width the

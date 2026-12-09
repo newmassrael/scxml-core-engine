@@ -19,7 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/map.h>
+#include <sce/c/forge/map.h>
 
 #include "any_above.h"
 #include "sce_mcu_board.h"

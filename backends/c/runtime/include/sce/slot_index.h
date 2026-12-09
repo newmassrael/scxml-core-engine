@@ -5,7 +5,7 @@
 // both as amended 2026-12-05), the C11 runtime's spelling of the Rust leaf
 // crate's `sce_portable_bytes::SlotIndex`: the name a slot crosses an interface
 // by, whether the slot is an entry of a map whose host lends its slots
-// (`sce/forge/map.h`) or a slot of a buffer pool over storage the caller holds
+// (`sce/c/forge/map.h`) or a slot of a buffer pool over storage the caller holds
 // (a generated `<pool>_over.h`). One type and one rule serve them all, so a
 // host that keeps a table of its own beside any of them indexes it the same way
 // and reads a stale name the same way.

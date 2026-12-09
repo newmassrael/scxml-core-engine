@@ -1842,7 +1842,7 @@ pub(crate) enum C11Held {
     /// which the seam's header names and the machine's own type of the
     /// enumeration is an alias of, so a value crosses as the value it is. A
     /// value that may be absent is one too, in the struct
-    /// `sce/forge/optional.h` gives every such value, which the seam's header
+    /// `sce/c/forge/optional.h` gives every such value, which the seam's header
     /// and the machine both name ([`c11_absent_type`]).
     Value(String),
     /// A byte string or a text, held in the seam's own type of it, `ty`,
@@ -1928,7 +1928,7 @@ impl C11Held {
 
 /// The C11 type a value of `elem` that may be absent is held in, of the
 /// elements a call carries one of ([`carried`]): the struct
-/// `sce/forge/optional.h` declares over the C type of a `bool` or an integer,
+/// `sce/c/forge/optional.h` declares over the C type of a `bool` or an integer,
 /// and over the buffer of a text's bound, named by the number the bound
 /// resolved to, as a seam's header and a machine's record both name it.
 /// `None` for any other element.
@@ -3111,7 +3111,7 @@ mod tests {
     }
 
     /// A C11 machine and a C++ machine each hold every value that may be
-    /// absent a call carries: C11 in the struct `sce/forge/optional.h` names
+    /// absent a call carries: C11 in the struct `sce/c/forge/optional.h` names
     /// for its element, the one type the seam's header and the machine's
     /// record share, and C++ in the pair an entry carries it as. One a call
     /// does not carry is held in none. Red if a lane loses a form `carried`

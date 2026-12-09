@@ -445,7 +445,7 @@ fn every_backend_spells_an_optional_parameter_and_return_in_its_optional_type() 
                 "return None",
             ],
             "c11" => &[
-                "#include \"sce/forge/optional.h\"",
+                "#include \"sce/c/forge/optional.h\"",
                 "sce_optional_int64_t day",
                 "sce_optional_int64_t value;",
                 "!day.present",

@@ -184,7 +184,7 @@ impl ExprTarget {
             ExprTarget::Kotlin => true,
             // Rust: `core`'s `Option<T>` ([`rust_optional`]).
             ExprTarget::Rust => true,
-            // C11: `sce_optional_<elem>_t` of `sce/forge/optional.h` ([`c_optional`]).
+            // C11: `sce_optional_<elem>_t` of `sce/c/forge/optional.h` ([`c_optional`]).
             ExprTarget::C => true,
             // Swift: `T?` ([`swift::swift_optional_form`]).
             ExprTarget::Swift => true,
@@ -223,7 +223,7 @@ impl ExprTarget {
             // Go: `optional.Of[R]` over the record's own struct, and `x.value.f`
             // is the member `f` of what `x.Proven()` answers ([`go_optional`]).
             ExprTarget::Go => true,
-            // C11: `sce_optional_record_<type>_t` of `sce/forge/optional.h`, whose
+            // C11: `sce_optional_record_<type>_t` of `sce/c/forge/optional.h`, whose
             // `.value` is the struct, and over which `.f` reads a field
             // ([`c_present_read`]).
             ExprTarget::C => true,
@@ -8017,7 +8017,7 @@ fn land_strings_in_bytes_slot(
 }
 
 /// The C function a text's bytes are lent by, as the view of them
-/// (`sce/forge/algorithm.h`): a C string is the bytes of its UTF-8.
+/// (`sce/c/forge/algorithm.h`): a C string is the bytes of its UTF-8.
 const C_TEXT_BYTES: &str = "sce_forge_text_bytes";
 
 /// The C++ function a `std::string` is copied into the `std::vector` of its
@@ -9435,7 +9435,7 @@ fn rust_typed_key_literal(key: &mut TypedExpr, held: &crate::forge::value_path::
     key.kind = ExprKind::Raw(typed);
 }
 
-/// What `len(m)` of a C11 machine's map or set calls (`sce/forge/map.h`).
+/// What `len(m)` of a C11 machine's map or set calls (`sce/c/forge/map.h`).
 const C_MAP_COUNT: &str = "sce_map_count";
 /// What `has(m, k)` calls.
 const C_MAP_HOLDS: &str = "sce_map_holds";
@@ -9452,7 +9452,7 @@ const C_MAP_VALUE_OF: &str = "SCE_MAP_VALUE_OF";
 const C_MAP_VALUE_AS: &str = "SCE_MAP_VALUE_AS";
 
 /// Each read of a map or a set of `expr` (docs/adr/0108, D3), spelled for a
-/// C11 machine, which holds one in the type `sce/forge/map.h` declares for its
+/// C11 machine, which holds one in the type `sce/c/forge/map.h` declares for its
 /// parts and its bound and reads it through the header's functions over the
 /// map's address: `len(m)` is its `sce_map_count`, a `uint32` as a list's
 /// length is; `has(m, k)` its `sce_map_holds`; and `m[k]` the value its
@@ -9681,7 +9681,7 @@ fn c_keyed_value(node: &mut TypedExpr, ctx: &TypeCtx<'_>) -> Result<bool, Refusa
 
 /// The probe of the key `key` of the map or the set `held` a C11 read hands the
 /// lookup, its own reads lowered first ([`lower_keyed_reads_for_c`]), and the
-/// function that writes the probe's canonical bytes (`sce/forge/map.h`,
+/// function that writes the probe's canonical bytes (`sce/c/forge/map.h`,
 /// docs/adr/0108, D1): an integer as a 64-bit integer of its sign, the key's
 /// where the literal states none, a value of an enum as the number its constant
 /// carries, a `bool`, a text and a byte string each by the header's probe of
@@ -17021,7 +17021,7 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
                 // `llround` and C++) and `floor`, not `<math.h>`'s: a machine's
                 // core and the kinds it calls link no mathematics library
                 // (docs/adr/0110, D1). Both answer an `int64_t`, and the name
-                // makes the kind's template include `sce/forge/algorithm.h`
+                // makes the kind's template include `sce/c/forge/algorithm.h`
                 // (`std_imports::c_uses_forge_algorithm`).
                 let inner = emit_c(&args[0], InferredType::Float { bits: 64 })?;
                 return Ok(CExpr::path_call(
@@ -17227,7 +17227,7 @@ fn c_settled_shift(
     })
 }
 
-/// The name `sce/forge/optional.h` declares the optional value of `elem` under
+/// The name `sce/c/forge/optional.h` declares the optional value of `elem` under
 /// (`sce_optional_<name>_t`) where the lattice names the element whole: a number
 /// or a `bool`, by the type the document writes (`int64`, `float64`, `bool`).
 /// `None` for a text, a byte string, an enum and a record, whose optional type
@@ -17289,7 +17289,7 @@ pub(crate) fn c_present_read(subject: &str, ty: InferredType) -> String {
 }
 
 /// The C11 spelling of each construct of an optional value (docs/adr/0055,
-/// section 5) over `sce_optional_<elem>_t` of `sce/forge/optional.h`: a test of
+/// section 5) over `sce_optional_<elem>_t` of `sce/c/forge/optional.h`: a test of
 /// `.present`, a proven read of `.value`, `x ?? d` as the conditional over the
 /// flag the runtime's `SCE_OPTIONAL_*_OR` spells, which evaluates `d` only when
 /// `x` is absent, and total equality through `SCE_OPTIONAL_SAME` of two optional
@@ -22783,7 +22783,7 @@ mod tests {
     }
 
     /// C11 spells each construct of an optional value over `sce_optional_<elem>_t`
-    /// of `sce/forge/optional.h` (docs/adr/0055, section 5): a test of the flag, a
+    /// of `sce/c/forge/optional.h` (docs/adr/0055, section 5): a test of the flag, a
     /// proven read of `.value`, a read with a default through the runtime's
     /// conditional over the flag, total equality with no type named, and `null`
     /// and a lifted value by the element's constructors where an optional value is

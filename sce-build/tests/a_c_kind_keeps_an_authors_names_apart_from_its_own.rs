@@ -123,7 +123,7 @@ fn expected_dir() -> PathBuf {
 }
 
 /// The runtime headers a generated header includes: the forge runtime's
-/// (`sce/forge/…`) and the platform one's (`sce/portability.h`).
+/// (`sce/c/forge/…`) and the platform one's (`sce/portability.h`).
 fn c_runtime_includes() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../backends/c");
     vec![

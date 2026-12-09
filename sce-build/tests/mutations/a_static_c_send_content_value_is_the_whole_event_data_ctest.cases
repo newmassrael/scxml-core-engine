@@ -30,7 +30,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_static_host_params$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 backends/c/forge-runtime/include/sce/forge/wire.h
+mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 backends/c/forge-runtime/include/sce/c/forge/wire.h
 mutation_oracles backends/c/tests/integration/test_static_host_params.c sce-build/tests/fixtures/host_processor/statechart_static_host_params.scxml
 
 # ── A value that cannot be computed is the empty string ────────────
@@ -74,7 +74,7 @@ PY
 # A string is quoted as JSON where it is the event's whole data as it is where it is
 # a pair's, from the one writer; the case writes it bare, and `"busy"` is `busy`.
 mutation_case "a string value is written without its quotes" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "    case SCE_FORGE_WIRE_STRING:\n        sce_forge_wire_put(w, \"\\\"\", 1u);\n        sce_forge_wire_put_text(w, value.as.s);\n        sce_forge_wire_put(w, \"\\\"\", 1u);\n        break;\n    case SCE_FORGE_WIRE_BYTES:",
      "    case SCE_FORGE_WIRE_STRING:\n        sce_forge_wire_put_text(w, value.as.s);\n        break;\n    case SCE_FORGE_WIRE_BYTES:")
 PY

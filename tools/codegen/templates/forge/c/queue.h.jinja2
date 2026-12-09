@@ -137,17 +137,17 @@
  * not a keyword. */
 #include <sce/portability.h>
 
-#include <sce/forge/queue.h>
+#include <sce/c/forge/queue.h>
 {% if segmented %}
-#include <sce/forge/queue_segmented.h>
+#include <sce/c/forge/queue_segmented.h>
 {% endif %}
 {% if runtime_type == "irq" or runtime_type == "intrusive_irq" or ring_lock == "irq" %}
-#include <sce/forge/queue_irq.h>
+#include <sce/c/forge/queue_irq.h>
 {% endif %}
 {% if ring_lock == "critical" %}
-#include <sce/forge/queue_locked.h>
+#include <sce/c/forge/queue_locked.h>
 {% elif ring_row %}
-#include <sce/forge/queue_ring.h>
+#include <sce/c/forge/queue_ring.h>
 {% endif %}
 
 #include "{{ element_snake }}.h"

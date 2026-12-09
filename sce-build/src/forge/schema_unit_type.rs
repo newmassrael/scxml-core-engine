@@ -300,7 +300,7 @@ pub(crate) fn unit_type(
 /// The name a C11 composition's type is mangled from, by its structure: one
 /// word per constructor and its bound, outermost first, as
 /// `list_3_list_4_string_8`. An optional is `opt_`, which no type
-/// `sce/forge/optional.h` declares begins with, so a composition's optional
+/// `sce/c/forge/optional.h` declares begins with, so a composition's optional
 /// and the runtime's optional scalar never share a name.
 fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
     match ty {

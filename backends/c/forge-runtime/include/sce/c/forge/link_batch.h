@@ -23,7 +23,7 @@
  * so, sce_link_close; C11 has no destructor, so that call is the only end.
  *
  * The pool and the stack are reached through tables of operations, the
- * separate-vtable shape of sce/forge/link.h: a generated link supplies the
+ * separate-vtable shape of sce/c/forge/link.h: a generated link supplies the
  * table over its pool's lending form (<link>_over.h), and the storage of the
  * places, their batches and their armed slots is the caller's. The driver is
  * a body of the seam sce:std/link/link_lend.scxml, proved against its
@@ -33,8 +33,8 @@
  * This is the behaviour docs/formal/LinkChannel.tla states.
  */
 
-#ifndef SCE_FORGE_LINK_BATCH_H
-#define SCE_FORGE_LINK_BATCH_H
+#ifndef SCE_C_FORGE_LINK_BATCH_H
+#define SCE_C_FORGE_LINK_BATCH_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -42,8 +42,8 @@
 
 #include <sce/sample.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/link.h"
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/link.h"
 /* The seam sce:std/link/link_lend.scxml, generated into the C11 runtime's
  * seams (tools/codegen/trees/runtime-c.toml): the operations of the body the
  * pump runs and the world it runs them over. */
@@ -1061,4 +1061,4 @@ static inline void sce_link_close(sce_link_instance_t *instance, sce_link_close_
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_LINK_BATCH_H */
+#endif /* SCE_C_FORGE_LINK_BATCH_H */

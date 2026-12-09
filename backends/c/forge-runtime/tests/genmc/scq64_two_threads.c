@@ -74,7 +74,7 @@ static void *genmc_copy(void *destination, const void *source, size_t bytes) {
 
 #define memcpy genmc_copy
 
-#include <sce/forge/queue.h>
+#include <sce/c/forge/queue.h>
 
 /* GenMC's assumption primitive: an execution that violates it is not explored
  * further and is not a counterexample. The header comes with the install

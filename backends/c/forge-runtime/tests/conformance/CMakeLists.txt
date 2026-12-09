@@ -203,7 +203,7 @@ target_compile_options(numerical_conformance_test_c PRIVATE
 
 # The host's definition of the log seams (backends/c/runtime/posix/log.c,
 # docs/adr/0110 D2): a fixture's test-vector sidecar reports a failed row
-# through `_sce_log_write` (sce/forge/test_vector.h) and holds no printf of its
+# through `_sce_log_write` (sce/c/forge/test_vector.h) and holds no printf of its
 # own, so the program that runs it links a definition, as a host does, each
 # line to stderr. A bare-metal image links its own.
 add_library(sce_conformance_log_posix STATIC "${REPO_ROOT}/backends/c/runtime/posix/log.c")
@@ -218,7 +218,7 @@ enable_testing()
 add_test(NAME numerical_conformance_c COMMAND numerical_conformance_test_c)
 
 # A value a generated codec holds that may be absent is the struct
-# sce/forge/optional.h declares for its element, the one a statechart's variable
+# sce/c/forge/optional.h declares for its element, the one a statechart's variable
 # of the same type is held in (docs/adr/0055, section 8): decoded from the
 # codec_cbor_map and codec_content_line_event codecs this directory generates, it is
 # taken whole by a variable of the runtime's own type, which compiles only where the
@@ -263,7 +263,7 @@ target_include_directories(codec_borrowed_test_c PRIVATE
 target_compile_options(codec_borrowed_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME codec_borrowed_c COMMAND codec_borrowed_test_c)
 
-# The runtime's CBOR items on their own (sce/forge/cbor.h), under the same
+# The runtime's CBOR items on their own (sce/c/forge/cbor.h), under the same
 # -Werror bar; what a generated CBOR codec does with them is judged by the
 # harness above (codec_cbor_map).
 add_executable(cbor_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/cbor_runtime_test.c")
@@ -271,7 +271,7 @@ target_include_directories(cbor_runtime_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" 
 target_compile_options(cbor_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME cbor_runtime_c COMMAND cbor_runtime_test_c)
 
-# The cursor's VLE readers on their own (sce/forge/codec.h, RFC Appendix B),
+# The cursor's VLE readers on their own (sce/c/forge/codec.h, RFC Appendix B),
 # under the same -Werror bar: the wire is a ZInt64 at every width and the type
 # bounds the value. What a generated codec does with them is judged by the
 # harness above (codec_vle_zint_u16, _u32 and _u64).
@@ -281,14 +281,14 @@ target_compile_options(vle_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -Werr
 add_test(NAME vle_runtime_c COMMAND vle_runtime_test_c)
 
 # The cursor's and the writer's QUIC variable-length integers on their own
-# (sce/forge/codec.h, RFC 9000 section 16, docs/adr/0198), under the same
+# (sce/c/forge/codec.h, RFC 9000 section 16, docs/adr/0198), under the same
 # -Werror bar, with the vectors of RFC 9000 Appendix A.1.
 add_executable(quic_varint_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/quic_varint_runtime_test.c")
 target_include_directories(quic_varint_runtime_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" "${CORE_RUNTIME_INCLUDE_DIR}")
 target_compile_options(quic_varint_runtime_test_c PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME quic_varint_runtime_c COMMAND quic_varint_runtime_test_c)
 
-# The runtime's content lines on their own (sce/forge/content_line.h), under the
+# The runtime's content lines on their own (sce/c/forge/content_line.h), under the
 # same -Werror bar; what a generated content-line codec does with them is judged
 # by the harness above (codec_content_line_event).
 add_executable(content_line_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/content_line_runtime_test.c")
@@ -297,7 +297,7 @@ target_compile_options(content_line_runtime_test_c PRIVATE -Wall -Wextra -Wpedan
 add_test(NAME content_line_runtime_c COMMAND content_line_runtime_test_c)
 
 # The writer a text-template unit renders into, and the removal of its fence
-# markers (sce/forge/text_template.h, docs/adr/0087 section 3.1), under the
+# markers (sce/c/forge/text_template.h, docs/adr/0087 section 3.1), under the
 # same -Werror bar.
 add_executable(text_template_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/text_template_runtime_test.c")
 target_include_directories(text_template_runtime_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" "${CORE_RUNTIME_INCLUDE_DIR}")
@@ -305,7 +305,7 @@ target_compile_options(text_template_runtime_test_c PRIVATE -Wall -Wextra -Wpeda
 add_test(NAME text_template_runtime_c COMMAND text_template_runtime_test_c)
 
 # The runtime's wrapping and saturating integer helpers on their own
-# (sce/forge/algorithm.h, docs/adr/0063) against their definition, under the
+# (sce/c/forge/algorithm.h, docs/adr/0063) against their definition, under the
 # same -Werror bar and the conversion warnings a bare-metal consumer builds
 # with: the helpers convert only where they say so. What a generated algorithm
 # does with them is the conformance fixtures' (docs/adr/0063, section 9).
@@ -319,7 +319,7 @@ add_test(NAME total_arith_runtime_c COMMAND total_arith_runtime_test_c)
 # The queue kind (SCE Protocol-Synthesis RFC §synth-5-P)
 # ---------------------------------------------------------------------------
 #
-# The runtime's queues on their own (sce/forge/queue.h, queue_irq.h, and the
+# The runtime's queues on their own (sce/c/forge/queue.h, queue_irq.h, and the
 # rings of ADR 0157 D3 in queue_ring.h and queue_locked.h), under the same
 # -Werror bar, against a hosted implementation of the `sce_atomic_*` and
 # `sce_irq_*` symbols and of the deployment's critical section they are built on
@@ -462,7 +462,7 @@ target_compile_options(queue_ring_runtime_test_c PRIVATE -Wall -Wextra -Wpedanti
 target_link_libraries(queue_ring_runtime_test_c PRIVATE sce_queue_host_intrinsics)
 add_test(NAME queue_ring_runtime_c COMMAND queue_ring_runtime_test_c)
 
-# The waiting order of ADR 0157 D3 (sce/forge/queue_wait.h) over the locked ring,
+# The waiting order of ADR 0157 D3 (sce/c/forge/queue_wait.h) over the locked ring,
 # with the host's park and wake on POSIX threads. A lost wake-up hangs a waiter,
 # which the timeout turns into a failure.
 add_executable(queue_wait_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/queue_wait_runtime_test.c")
@@ -506,7 +506,7 @@ set_tests_properties(queue_history_check_c_refuses PROPERTIES
 # The broadcast-log kind (ADR 0062)
 # ---------------------------------------------------------------------------
 #
-# The runtime's log on its own (sce/forge/broadcast_log.h), under the same -Werror
+# The runtime's log on its own (sce/c/forge/broadcast_log.h), under the same -Werror
 # bar and against the same hosted `sce_atomic_*` symbols as the queues: the unit
 # tests of the Rust row, the refusals of the constructor, and real threads.
 add_executable(broadcast_log_runtime_test_c "${CMAKE_CURRENT_SOURCE_DIR}/broadcast_log_runtime_test.c")
@@ -514,7 +514,7 @@ target_compile_options(broadcast_log_runtime_test_c PRIVATE -Wall -Wextra -Wpeda
 target_link_libraries(broadcast_log_runtime_test_c PRIVATE sce_queue_host_intrinsics)
 add_test(NAME broadcast_log_runtime_c COMMAND broadcast_log_runtime_test_c)
 
-# The narrow row's runtime (sce/forge/broadcast_log_narrow.h), for a target whose atomics are
+# The narrow row's runtime (sce/c/forge/broadcast_log_narrow.h), for a target whose atomics are
 # 32 bits wide or only loads and stores, under the same bar and the same hosted atomics. Two
 # programs because the stamp's width is a compile-time parameter of one translation unit: the
 # first sets a stamp of 3 bits, so that the wrap is a few publishes away, and the second keeps
@@ -1073,7 +1073,7 @@ target_sources(generate_link_events_headers_c PRIVATE ${_LINK_EVENTS_C_HEADERS})
 
 # The pump of the batching link runs the C11 runtime's lending body of the seam
 # sce:std/link/link_lend.scxml (seams/link_lend_loopback.c), whose generated
-# header sce/forge/link_batch.h includes from the runtime's root. The receive
+# header sce/c/forge/link_batch.h includes from the runtime's root. The receive
 # pool is shared, so its book moves through the sce_atomic_* intrinsics and the
 # test links the host's.
 add_executable(link_events_test_c "${CMAKE_CURRENT_SOURCE_DIR}/link_events_test.c" ${_LINK_EVENTS_C_SOURCES}
@@ -1106,7 +1106,7 @@ target_link_libraries(link_latch_test_c PRIVATE sce_queue_host_intrinsics)
 add_test(NAME link_latch_c COMMAND link_latch_test_c)
 
 # The reader of a stream's frames (docs/adr/0111, amendments of 2026-12-07 and
-# 2026-12-08): sce/forge/link_stream.h of the C11 runtime, asked what it asks
+# 2026-12-08): sce/c/forge/link_stream.h of the C11 runtime, asked what it asks
 # its stream for and told what it was given, as the Rust runtime's module is.
 add_executable(link_stream_test_c "${CMAKE_CURRENT_SOURCE_DIR}/link_stream_test.c")
 target_include_directories(link_stream_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" "${CORE_RUNTIME_INCLUDE_DIR}")
@@ -1114,7 +1114,7 @@ target_compile_options(link_stream_test_c PRIVATE -Wall -Wextra -Wpedantic -Werr
 add_test(NAME link_stream_c COMMAND link_stream_test_c)
 
 # Frames gathered in the slots of a link's receive pool (docs/adr/0111, D2 and
-# D4, amendment of 2026-12-08): sce/forge/link_gather.h of the C11 runtime over
+# D4, amendment of 2026-12-08): sce/c/forge/link_gather.h of the C11 runtime over
 # a pool and a world of the test's own, as the Rust runtime's module is.
 add_executable(link_gather_test_c "${CMAKE_CURRENT_SOURCE_DIR}/link_gather_test.c")
 target_include_directories(link_gather_test_c PRIVATE "${RUNTIME_INCLUDE_DIR}" "${CORE_RUNTIME_INCLUDE_DIR}")

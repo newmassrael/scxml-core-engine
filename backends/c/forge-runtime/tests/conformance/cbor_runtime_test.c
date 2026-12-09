@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * sce/forge/cbor.h — the properties the Rust runtime's own tests pin
+ * sce/c/forge/cbor.h — the properties the Rust runtime's own tests pin
  * (backends/rust/forge-runtime/src/cbor.rs): shortest heads and floats on
  * write, any valid head length and float precision on read, a signed integer
  * at every head boundary, each refusal by its kind (docs/adr/0101 §3.3), a
@@ -13,7 +13,7 @@
  * conformance harness's (codec_cbor_map), which this file does not repeat.
  */
 
-#include "sce/forge/cbor.h"
+#include "sce/c/forge/cbor.h"
 
 #include <stdint.h>
 #include <stdio.h>

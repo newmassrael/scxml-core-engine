@@ -132,7 +132,7 @@ fn published_c_headers_compile_as_cxx17() {
     let roots = [
         core_include_dir().join("sce"),
         core_include_dir().join("sce/test"),
-        forge_include_dir().join("sce/forge"),
+        forge_include_dir().join("sce/c/forge"),
     ];
     let include_dirs = [core_include_dir(), forge_include_dir()];
 

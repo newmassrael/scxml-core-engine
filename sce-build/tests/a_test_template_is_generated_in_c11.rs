@@ -189,7 +189,7 @@ fn every_matcher_is_spelled_over_the_schemas_record() {
     // A matcher that reads no element (`any-value` in a list) compares none.
     assert!(!matches.contains("(*value).codes.items[1]"), "{text}");
     // Nothing the template holds of its own may be absent.
-    assert!(!text.contains("sce/forge/optional.h"), "{text}");
+    assert!(!text.contains("sce/c/forge/optional.h"), "{text}");
 }
 
 /// A specific template's value: the initializer of its record, every field by
@@ -454,7 +454,7 @@ fn a_byte_string_is_compared_counted_built_and_logged_by_its_length_and_octets()
              (((sce_forge_bytes_view_t){ (const uint8_t *)\"\\000\\377\\020\\240\", 4u })).data, \
              (*value).voucher_code.len) == 0)",
             ".voucher_code = { .data = { 0x00, 0xff, 0x10, 0xa0 }, .len = 4u }",
-            "#include \"sce/forge/bytes.h\"",
+            "#include \"sce/c/forge/bytes.h\"",
             "    sce_jcs_key(jcs, \"voucher_code\");\n    sce_test_canonical_bytes(jcs, \
              (*value).voucher_code.data, (*value).voucher_code.len);\n",
         ],
@@ -649,7 +649,7 @@ fn a_parameter_that_may_be_absent_is_compared_by_its_two_parts() {
             "((*value).tag.present == param_tag.present && (!(*value).tag.present || \
              (*value).tag.value == param_tag.value))",
             ".tag = param_tag,",
-            "#include \"sce/forge/optional.h\"",
+            "#include \"sce/c/forge/optional.h\"",
         ],
     );
     assert!(!text.contains("(*value).tag == "), "{text}");
@@ -758,7 +758,7 @@ fn a_reference_inside_a_list_to_a_template_of_an_optional_type_is_refused() {
         &[
             "typedef sce_optional_uint8_t no_tag_value_t;\n",
             "    return !(*value).present;\n",
-            "#include \"sce/forge/optional.h\"",
+            "#include \"sce/c/forge/optional.h\"",
         ],
     );
 }

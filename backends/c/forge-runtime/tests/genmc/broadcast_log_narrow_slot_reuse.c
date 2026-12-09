@@ -21,7 +21,7 @@
 
 /*
  * Layer 3 of the broadcast-log kind's verification (ADR 0062 section 6), for the narrow
- * row: the C11 narrow log (sce/forge/broadcast_log_narrow.h) under GenMC, with a slot
+ * row: the C11 narrow log (sce/c/forge/broadcast_log_narrow.h) under GenMC, with a slot
  * that is reused after the stamp has wrapped. It is the C counterpart of the loom models
  * of the Rust lane `Narrow<3>`
  * (backends/rust/forge-runtime/tests/loom_broadcast_log_narrow.rs) and of
@@ -57,7 +57,7 @@
 #include "../conformance/sce_atomic_host.c"
 
 #define SCE_BLOGN_STAMP_BITS 3u
-#include <sce/forge/broadcast_log_narrow.h>
+#include <sce/c/forge/broadcast_log_narrow.h>
 
 #include <genmc.h>
 

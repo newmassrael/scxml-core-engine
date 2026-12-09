@@ -147,7 +147,7 @@ impl EncodeFailure {
                 // Go spells the initialism in capitals (`CodecFailure::runtime_name`).
                 EncodeFailure::VleWidthOverflow => "codec.ErrVLEWidthOverflow",
             }),
-            // The C runtime's status codes (`sce/forge/codec.h`).
+            // The C runtime's status codes (`sce/c/forge/codec.h`).
             Language::C11 => Some(match self {
                 EncodeFailure::LengthOutOfRange => "SCE_FORGE_CODEC_LENGTH_OUT_OF_RANGE",
                 EncodeFailure::PresentIfMismatch => "SCE_FORGE_CODEC_PRESENT_IF_MISMATCH",

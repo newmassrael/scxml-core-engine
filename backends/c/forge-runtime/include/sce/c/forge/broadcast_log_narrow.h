@@ -3,7 +3,7 @@
 
 /*
  * SCE Forge -- the narrow row of the runtime half of `sce:kind="broadcast-log"`
- * (ADR 0062, "Stamp width") for C11: the log of sce/forge/broadcast_log.h for a
+ * (ADR 0062, "Stamp width") for C11: the log of sce/c/forge/broadcast_log.h for a
  * target whose atomics are 32 bits wide or only loads and stores (Cortex-M0 and
  * M3, RISC-V 32). It is the C counterpart of the Rust runtime's narrow row
  * (backends/rust/forge-runtime/src/broadcast_log_core.rs, the lane `Narrow<B>`,
@@ -13,14 +13,14 @@
  * they were.
  *
  * The stamp, the head and every word of an entry are `uint32_t` objects accessed
- * through the u32 `sce_atomic_*` family of sce/forge/atomics.h: acquire and
+ * through the u32 `sce_atomic_*` family of sce/c/forge/atomics.h: acquire and
  * relaxed loads, release and relaxed stores, and the two fences. The row needs no
  * 64-bit atomic and no read-modify-write instruction; the one function that does,
  * sce_blogn_publisher_acquire (a 32-bit compare-and-swap), has an ownership form
  * beside it for a target that has none (see "The publisher" below), and a header
  * that never calls it never references the symbol.
  *
- * The protocol is the 64-bit row's (sce/forge/broadcast_log.h): the publisher
+ * The protocol is the 64-bit row's (sce/c/forge/broadcast_log.h): the publisher
  * writes a slot as `stamp := busy(n)` (release), a release fence, the words
  * (relaxed), `stamp := done(n)` (release), then `head := n + 1` (release); a reader
  * holding cursor `r` loads `head` (acquire), answers Empty at the head and Lagged
@@ -89,7 +89,7 @@
  * sce_blogn_publisher_release gives it back; a successor continues the sequence
  * from the head.
  *
- * What is the 64-bit row's, as for the queues (sce/forge/queue.h): the storage is
+ * What is the 64-bit row's, as for the queues (sce/c/forge/queue.h): the storage is
  * the caller's, a control block and `slots * (1 + words)` 32-bit words laid out by
  * the generated type, so nothing here allocates; an entry is `words` 32-bit words,
  * the wire form of the element (ADR 0049/0058) and never a value with ownership; a
@@ -102,18 +102,18 @@
  * that the wrap is a few publishes away, as the Rust lane's parameter does. A row
  * keeps 32, and the generated header asserts it.
  *
- * The atomics are the `sce_atomic_*` externs of sce/forge/atomics.h, which the
+ * The atomics are the `sce_atomic_*` externs of sce/c/forge/atomics.h, which the
  * platform implements; this header contains no compiler builtin and no
  * <stdatomic.h>.
  */
 
-#ifndef SCE_FORGE_BROADCAST_LOG_NARROW_H
-#define SCE_FORGE_BROADCAST_LOG_NARROW_H
+#ifndef SCE_C_FORGE_BROADCAST_LOG_NARROW_H
+#define SCE_C_FORGE_BROADCAST_LOG_NARROW_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/atomics.h>
+#include <sce/c/forge/atomics.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -534,4 +534,4 @@ static inline sce_blogn_read_t sce_blogn_read(const sce_blogn_t *log, sce_blogn_
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_BROADCAST_LOG_NARROW_H */
+#endif /* SCE_C_FORGE_BROADCAST_LOG_NARROW_H */

@@ -911,7 +911,7 @@ fn an_entry_carries_each_value_in_a_type_c_and_cpp_spell_alike() {
 /// present and its value, either way, and a text that may be absent where it
 /// answers one, as whether it is present and the buffer a text is answered
 /// through (docs/adr/0170, the amendment for a value that may be absent): the
-/// struct `sce/forge/optional.h` gives the value is the header's, and a C++
+/// struct `sce/c/forge/optional.h` gives the value is the header's, and a C++
 /// machine names none of it. The entry fills the struct the checked call takes
 /// member by member, absent unless the caller said present, and hands the
 /// answer back as the flag and the value. An operation that takes a text that
@@ -1334,7 +1334,7 @@ fn inquiry(language: Language) -> String {
 /// taken by reference as a byte string is, and starts each at its literal; the
 /// checked caller reads `null`, `.value`, `??`, `len` and an element as the
 /// contract writes them, with no parentheses its unit would be warned of. C11
-/// holds the first in the struct `sce/forge/optional.h` gives every such value
+/// holds the first in the struct `sce/c/forge/optional.h` gives every such value
 /// and the second in a struct of its elements and their count, named by its
 /// element and its bound and taken by a pointer to the caller's. A text or a
 /// byte string that may be absent is the `Option` of the seam's type of it,
@@ -1350,7 +1350,7 @@ fn inquiry(language: Language) -> String {
 /// (the unit then moves out of a borrow and does not compile), if
 /// `bounds_of` declares no text for the element of a list, if
 /// `RustNames::literal` or `CNames::literal` starts one otherwise, if the C11
-/// header leaves out `sce/forge/optional.h` or the declaration of an optional
+/// header leaves out `sce/c/forge/optional.h` or the declaration of an optional
 /// enumeration (`render_seam_c11`), or if the translation of `x.value`,
 /// `x ?? d` and `xs[i]` in `seam_contract` (`present_value`, `otherwise`,
 /// the `Index` arm) writes another term.
@@ -1447,7 +1447,7 @@ fn a_value_that_may_be_absent_and_a_list_of_a_count_are_held_in_both_languages()
 
     let header = inquiry(Language::C11);
     for expected in [
-        "#include \"sce/forge/optional.h\"",
+        "#include \"sce/c/forge/optional.h\"",
         "} sce_static_string_8_t;",
         "typedef TxResult_t tx_result_enum_t;",
         "SCE_OPTIONAL_DECLARE(enum_tx_result, tx_result_enum_t, SCE_OPTIONAL_SAME_VALUE)",
@@ -1641,7 +1641,7 @@ fn a_c11_call_refuses_two_lists_of_texts_compared_whole_by_name() {
 
 /// A seam of no value that may be absent and no list of a count writes none
 /// of what holds one: the header of `every_form` includes no
-/// `sce/forge/optional.h`, so every header written before the amendment for a
+/// `sce/c/forge/optional.h`, so every header written before the amendment for a
 /// value that may be absent is written as it was. Turns red if
 /// `render_seam_c11` sets `holds_optional` for a seam that holds none.
 #[test]
@@ -1650,6 +1650,6 @@ fn a_seam_of_no_value_that_may_be_absent_includes_no_header_of_one() {
         std::fs::read_to_string(fixture_dir().join("every_form.scxml")).expect("read the seam");
     let (_, header) = generate(&content, "every_form", Language::C11, &fixture_dir())
         .unwrap_or_else(|why| panic!("every_form is refused: {why}"));
-    assert!(!header.contains("sce/forge/optional.h"), "{header}");
+    assert!(!header.contains("sce/c/forge/optional.h"), "{header}");
     assert!(!header.contains("_list_"), "{header}");
 }

@@ -441,7 +441,7 @@ fn a_body_is_presented_as_its_codecs_source_and_written_by_its_encode() {
         "codec_embed_basic",
         &text,
         &[
-            "#include \"sce/forge/optional.h\"",
+            "#include \"sce/c/forge/optional.h\"",
             "typedef struct {\n    const codec_embed_basic_source_t *table;\n    \
              const void *ctx;\n} codec_embed_basic_source_ref_t;\n",
             "SCE_OPTIONAL_DECLARE_NAMED(codec_embed_basic_source_ref_optional, \

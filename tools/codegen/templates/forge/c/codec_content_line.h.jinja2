@@ -122,9 +122,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/content_line.h"
-#include "sce/forge/optional.h"
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/content_line.h"
+#include "sce/c/forge/optional.h"
 {% for imp in all_imports %}
 {% if imp.include_stmt %}
 {{ imp.include_stmt }}
@@ -168,7 +168,7 @@ static const sce_forge_cl_enum_text_t kTexts_{{ t.alias }}[] = {
  * decode of a frame inside every bound and past what is held reads the frame
  * whole and answers SCE_FORGE_CODEC_CAPACITY_EXCEEDED after every other refusal.
  * An optional entry or parameter is the `sce_optional_<elem>_t` of its element
- * (sce/forge/optional.h), present when its `present` member is true: its `value`
+ * (sce/c/forge/optional.h), present when its `present` member is true: its `value`
  * is a number, a `bool` or an enum as it is, and a string the buffer of its
  * bound ended by its terminator. A zero-initialised value is the infallible
  * starting value: every entry at its zero, every optional one absent. */

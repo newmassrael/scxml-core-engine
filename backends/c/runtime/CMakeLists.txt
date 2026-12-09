@@ -252,8 +252,8 @@ target_include_directories(sce_c_runtime
 # `sce:std/clock/monotonic_clock`, the transmitting and the lending sides of a
 # link and the enumerations and records they import. Their root is this
 # directory, so a header is named `seams/generated/<seam>.h`, as the C forge
-# runtime's pump of a batching link names `link_lend.h` (`sce/forge/link_batch.h`).
-# A seam of a byte string includes the C forge runtime's `sce/forge/bytes.h`,
+# runtime's pump of a batching link names `link_lend.h` (`sce/c/forge/link_batch.h`).
+# A seam of a byte string includes the C forge runtime's `sce/c/forge/bytes.h`,
 # so the target links that runtime. The bodies beside the directory are not
 # part of it: a deployment links the body of a seam it runs.
 #

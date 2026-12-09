@@ -9,7 +9,7 @@
  * the names in it are the names the runtime and the codecs have, or whether the
  * bytes it packs read back. Here the headers the generator writes for three logs
  * are compiled over the element headers they include and the runtime's real log
- * (sce/forge/broadcast_log.h), and the typed functions are used on one thread: a
+ * (sce/c/forge/broadcast_log.h), and the typed functions are used on one thread: a
  * rename in the runtime or a codec, or a constant the template computes wrongly,
  * stops the build or fails an assertion. The runtime's own properties, under real
  * threads, are broadcast_log_runtime_test.c's; this file holds what a generated

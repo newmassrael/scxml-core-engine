@@ -408,7 +408,7 @@ const SIDECAR_DOCUMENTS: [&str; 4] = [
 /// docs/adr/0110, D1: a test-vector sidecar (`<stem>_test.h`) compiles wherever
 /// its unit does, so it reaches no hosted header either, and reports a row that
 /// fails through the log seam by the one report both sidecars share
-/// (`sce/forge/test_vector.h`), not through a stream of its own.
+/// (`sce/c/forge/test_vector.h`), not through a stream of its own.
 #[test]
 fn a_test_vector_sidecar_reaches_only_freestanding_headers() {
     let resources = repo_root().join("tests/forge/resources");

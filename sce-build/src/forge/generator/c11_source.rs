@@ -913,7 +913,7 @@ fn element_of<'p, 'm>(plan: &'p EncodePlan<'m>, id: &str) -> Option<&'p Element<
 ///
 /// An element a gate decides, or a number the value states while its content
 /// is absent, is presented as the optional value of that type: a number in the
-/// type `sce/forge/optional.h` holds it in, which the value's struct holds it
+/// type `sce/c/forge/optional.h` holds it in, which the value's struct holds it
 /// in too, and a view, a pair or a list in the optional type declared beside
 /// it.
 fn presented_type(
@@ -986,7 +986,7 @@ impl BoundedList {
     }
 
     /// The optional value of it, which a source presents a list a gate
-    /// decides as, made as `sce/forge/optional.h` makes one.
+    /// decides as, made as `sce/c/forge/optional.h` makes one.
     fn optional(&self) -> String {
         format!("{}_optional_t", self.base)
     }
@@ -1260,7 +1260,7 @@ impl BoundedView {
 
     /// The optional value of it, which a source presents an element a gate
     /// decides as: `{ present, value }`, made by `{base}_optional_some(view)`
-    /// and `{base}_optional_none()`, as `sce/forge/optional.h` makes one.
+    /// and `{base}_optional_none()`, as `sce/c/forge/optional.h` makes one.
     fn optional(&self) -> String {
         format!("{}_optional_t", self.base)
     }

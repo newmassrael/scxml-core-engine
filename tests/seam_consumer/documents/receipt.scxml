@@ -5,7 +5,7 @@
   receipt.scxml - a second seam of the consumer's own, beside the dispenser:
   the printer of the kiosk's receipts, whose code is a byte string
   (docs/SCE_SEAMS.md, section 4). Its C11 header includes the C forge
-  runtime's sce/forge/bytes.h, so the C11 program in c11/ builds against an
+  runtime's sce/c/forge/bytes.h, so the C11 program in c11/ builds against an
   installed SCE only where sce_add_forge links that runtime: the probe seam of
   tests/install_tree_consumer builds it with the dispenser.
 

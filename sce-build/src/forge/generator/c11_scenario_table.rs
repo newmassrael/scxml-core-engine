@@ -195,7 +195,7 @@ pub fn render_c11_scenario_table(
         String::new()
     };
     let seed_include = if seeded {
-        "#include <sce/forge/map.h>\n"
+        "#include <sce/c/forge/map.h>\n"
     } else {
         ""
     };
@@ -841,7 +841,7 @@ impl Table<'_> {
     /// then each entry in the map's order, the slot of each handed to `entry` as
     /// the C place `slot`. The position starts at the view's `first` and moves to
     /// each slot's `links.next`; the slot at position `p` is `entries[p - 1]`
-    /// (`sce/forge/map.h`).
+    /// (`sce/c/forge/map.h`).
     fn walk(
         &mut self,
         place: &str,

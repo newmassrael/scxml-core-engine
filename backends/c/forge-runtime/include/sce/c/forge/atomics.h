@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * SCE Forge -- the intrinsics the queue runtime (sce/forge/queue.h) is built on.
+ * SCE Forge -- the intrinsics the queue runtime (sce/c/forge/queue.h) is built on.
  *
  * Every symbol here is one of the SCE Protocol-Synthesis RFC §synth-5-I
  * whitelist (the `sce_atomic_*` family, `sce_intrinsics_runtime`), declared
@@ -39,18 +39,18 @@
  * relaxed pair moves the words of an entry of the narrow broadcast log as well
  * (below).
  *
- * The broadcast log (sce/forge/broadcast_log.h, ADR 0062) adds, for u64 only,
+ * The broadcast log (sce/c/forge/broadcast_log.h, ADR 0062) adds, for u64 only,
  * a relaxed load and a relaxed store, which move the words of an entry, and
  * the acquire and the release fence that order those words against the stamp
  * of their slot. A target that has no 64-bit atomic loads and stores has no
  * 64-bit broadcast log, as it has no SCQ over 64-bit entries; it has the narrow
- * row (sce/forge/broadcast_log_narrow.h), which keeps a 32-bit stamp and 32-bit
+ * row (sce/c/forge/broadcast_log_narrow.h), which keeps a 32-bit stamp and 32-bit
  * words and moves them with the u32 relaxed pair and the same two fences, and
  * needs no 64-bit atomic.
  */
 
-#ifndef SCE_FORGE_ATOMICS_H
-#define SCE_FORGE_ATOMICS_H
+#ifndef SCE_C_FORGE_ATOMICS_H
+#define SCE_C_FORGE_ATOMICS_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -110,4 +110,4 @@ extern void sce_atomic_fence_release(void);
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_ATOMICS_H */
+#endif /* SCE_C_FORGE_ATOMICS_H */

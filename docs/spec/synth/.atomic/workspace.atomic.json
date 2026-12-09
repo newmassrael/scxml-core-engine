@@ -401,21 +401,6 @@
       "decision_status": "active",
       "bindings": [
         {
-          "file": "backends/c/forge-runtime/include/sce/forge/codec.h",
-          "symbol": "sce_forge_cursor_read_vle_inner",
-          "kind": "implements"
-        },
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/codec.h",
-          "symbol": "sce_forge_is_valid_utf8",
-          "kind": "implements"
-        },
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/codec.h",
-          "symbol": "sce_forge_writer_write_vle_inner",
-          "kind": "implements"
-        },
-        {
           "file": "backends/c/forge-runtime/tests/conformance/CMakeLists.txt",
           "kind": "references"
         },
@@ -1712,6 +1697,21 @@
           "file": "sce-build/src/forge/generator.rs",
           "symbol": "varint_encode_block",
           "kind": "implements"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/codec.h",
+          "symbol": "sce_forge_cursor_read_vle_inner",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/codec.h",
+          "symbol": "sce_forge_is_valid_utf8",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/codec.h",
+          "symbol": "sce_forge_writer_write_vle_inner",
+          "kind": "implements"
         }
       ]
     },
@@ -1721,10 +1721,6 @@
       "parent_section": "synth-5",
       "decision_status": "active",
       "bindings": [
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/link.h",
-          "kind": "references"
-        },
         {
           "file": "sce-build/src/forge/codegen_matrix.rs",
           "symbol": "kind_class",
@@ -2002,6 +1998,10 @@
           "file": "sce-build/src/forge/generator.rs",
           "symbol": "of",
           "kind": "implements"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/link.h",
+          "kind": "references"
         }
       ]
     },
@@ -3227,18 +3227,6 @@
           "kind": "implements"
         },
         {
-          "file": "backends/c/forge-runtime/include/sce/forge/atomics.h",
-          "kind": "implements"
-        },
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/queue.h",
-          "kind": "references"
-        },
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/queue_irq.h",
-          "kind": "references"
-        },
-        {
           "file": "backends/c/forge-runtime/tests/conformance/host_irq.h",
           "kind": "references"
         },
@@ -3249,10 +3237,6 @@
         {
           "file": "backends/c/forge-runtime/tests/conformance/sce_irq_host.c",
           "kind": "implements"
-        },
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/queue_segmented.h",
-          "kind": "references"
         },
         {
           "file": "sce-build/src/forge/intrinsic_registry.rs",
@@ -3293,6 +3277,22 @@
           "file": "sce-build/tests/c5_cache_maintenance.rs",
           "symbol": "cache_maintain_auto_injects_three_externs_in_sidecar_rust",
           "kind": "references"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/atomics.h",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/queue.h",
+          "kind": "references"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/queue_irq.h",
+          "kind": "references"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/queue_segmented.h",
+          "kind": "references"
         }
       ]
     },
@@ -3315,10 +3315,6 @@
       "parent_section": "synth-5-J",
       "decision_status": "active",
       "bindings": [
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/link.h",
-          "kind": "references"
-        },
         {
           "file": "backends/c/runtime/include/sce/types.h",
           "kind": "references"
@@ -3385,6 +3381,10 @@
         },
         {
           "file": "tools/codegen/templates/c/state_machine.h.jinja2",
+          "kind": "references"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/link.h",
           "kind": "references"
         }
       ]
@@ -4776,10 +4776,6 @@
       "decision_status": "active",
       "bindings": [
         {
-          "file": "backends/c/forge-runtime/include/sce/forge/link.h",
-          "kind": "references"
-        },
-        {
           "file": "sce-build/src/forge/diagnostic.rs",
           "symbol": "ALL_DIAGNOSTIC_CODES",
           "kind": "implements"
@@ -4882,6 +4878,10 @@
         },
         {
           "file": "sce-build/tests/sourcemap_addr2sce.rs",
+          "kind": "references"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/link.h",
           "kind": "references"
         }
       ]
@@ -5555,18 +5555,6 @@
           "kind": "references"
         },
         {
-          "file": "backends/c/forge-runtime/include/sce/forge/queue.h",
-          "kind": "implements"
-        },
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/queue_irq.h",
-          "kind": "implements"
-        },
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/queue_scq_width.inc",
-          "kind": "implements"
-        },
-        {
           "file": "tools/codegen/templates/forge/c/queue.h.jinja2",
           "kind": "implements"
         },
@@ -5652,10 +5640,6 @@
         },
         {
           "file": "sce-build/tests/mutations/a_segmented_queue_keeps_tail_off_a_retired_segment.cases",
-          "kind": "references"
-        },
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/queue_segmented.h",
           "kind": "references"
         },
         {
@@ -5809,6 +5793,22 @@
         {
           "file": "sce-build/src/cli/mod.rs",
           "kind": "references"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/queue.h",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/queue_irq.h",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/queue_scq_width.inc",
+          "kind": "implements"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/queue_segmented.h",
+          "kind": "references"
         }
       ]
     },
@@ -5906,10 +5906,6 @@
       "parent_section": "synth-5",
       "decision_status": "active",
       "bindings": [
-        {
-          "file": "backends/c/forge-runtime/include/sce/forge/broadcast_log.h",
-          "kind": "implements"
-        },
         {
           "file": "backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h",
           "kind": "implements"
@@ -6137,6 +6133,10 @@
         {
           "file": "sce-build/src/cli/mod.rs",
           "kind": "references"
+        },
+        {
+          "file": "backends/c/forge-runtime/include/sce/c/forge/broadcast_log.h",
+          "kind": "implements"
         }
       ]
     },
@@ -8156,6 +8156,96 @@
       "target_kind": "section",
       "target_id": "synth-5-O",
       "reason": "the provenance check moved with the judgement of one document into check_one_document"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-B",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-C",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-I",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-I",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-I",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-I",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-J-1",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-N",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-P",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-P",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-P",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-P",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
+    },
+    {
+      "primitive": "remove_section_binding",
+      "target_kind": "section",
+      "target_id": "synth-5-S",
+      "reason": "The C forge runtime headers moved to sce/c/forge (ADR 0111, order step 4)"
     }
   ],
   "frames": {},

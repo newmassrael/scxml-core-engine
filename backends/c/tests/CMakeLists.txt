@@ -6086,7 +6086,7 @@ set_tests_properties(c11_integration_forge_bounded_collection PROPERTIES
 # (integration/test_a_test_template_matches_its_values.c, the twin of the C++
 # ATestTemplateMatchesItsValuesTest). `voucher_is` and its record hold a byte
 # string of one entry, which the event schema unit holds in the buffer of its
-# bound beside its length (`sce/forge/bytes.h` the view it is filled through).
+# bound beside its length (`sce/c/forge/bytes.h` the view it is filled through).
 # The two over a union (shape_is_circle, order_placed_match) are generated beside
 # the unions their headers name, the tags' enums and the cases' records, and the
 # record order_placed holds beside its union (order_customer).
@@ -6858,7 +6858,7 @@ set_tests_properties(c11_unit_text PROPERTIES
     LABELS "unit;c11"
 )
 # The expression language's round(x) and floor(x) as the forge runtime's integer
-# header computes them for a machine's core (sce/forge/algorithm.h, docs/adr/0110
+# header computes them for a machine's core (sce/c/forge/algorithm.h, docs/adr/0110
 # D1), held to C99's llround and floor, which only this test links (libm).
 add_executable(sce_c_forge_real_unit_test unit/forge_real_test.c)
 target_include_directories(sce_c_forge_real_unit_test PRIVATE
@@ -7024,7 +7024,7 @@ add_executable(sce_c_test_case_run_unit_test unit/test_case_run_test.c)
 target_link_libraries(sce_c_test_case_run_unit_test PRIVATE sce_c_runtime m)
 # The suite's runner reads a recorded trace's values through
 # sce/test/from_canonical.h, which holds a text's UTF-8 to the forge runtime's
-# one check (sce/forge/codec.h).
+# one check (sce/c/forge/codec.h).
 target_include_directories(sce_c_test_case_run_unit_test PRIVATE
     "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include")
 target_compile_definitions(sce_c_test_case_run_unit_test PRIVATE
@@ -7172,7 +7172,7 @@ set_tests_properties(c11_unit_forge_wire_bytes PROPERTIES
 # ─── Forge optional unit test ───────────────────────────────────────
 #
 # A value that may be absent (docs/adr/0055): the flag and the value of
-# `sce/forge/optional.h`, built only by its constructors, compared as `===` compares
+# `sce/c/forge/optional.h`, built only by its constructors, compared as `===` compares
 # two optional values, and read with a default evaluated only when it is absent; an
 # absent value crosses the wire as `null`, and the payload reader tells a value,
 # `null` and a missing key apart. Header-only code.
@@ -7193,7 +7193,7 @@ set_tests_properties(c11_unit_forge_optional PROPERTIES
 
 # ─── Forge map unit test ────────────────────────────────────────────
 #
-# A map and a set (docs/adr/0108, D8) as `sce/forge/map.h` holds them: SipHash-1-3
+# A map and a set (docs/adr/0108, D8) as `sce/c/forge/map.h` holds them: SipHash-1-3
 # held to the reference vectors, keys equal by their canonical bytes, the order a
 # map's keys were first put kept through any sequence of puts, removes and clears,
 # a remove that moves no entry, a full map that answers `full` unchanged, keys
@@ -7371,7 +7371,7 @@ set_tests_properties(c11_unit_payload_refusal PROPERTIES
 # A value of any bounded type at its path (docs/adr/0086): the list cursor and the
 # record view of `sce/event_payload.h` over every element kind at three depths, the
 # nested containers of the wire writer, and the bounded list of
-# `sce/forge/bounded_list.h`. Header-only code.
+# `sce/c/forge/bounded_list.h`. Header-only code.
 add_executable(sce_c_payload_composed_unit_test unit/payload_composed_test.c)
 target_link_libraries(sce_c_payload_composed_unit_test PRIVATE sce_c_runtime sce_c_text)
 target_include_directories(sce_c_payload_composed_unit_test PRIVATE
@@ -7390,7 +7390,7 @@ set_tests_properties(c11_unit_payload_composed PROPERTIES
 # ─── C++ consumption gate ───────────────────────────────────────────
 #
 # Every header the C11 backend publishes (`backends/c/runtime/include/sce`,
-# `backends/c/forge-runtime/include/sce/forge`) and every header it
+# `backends/c/forge-runtime/include/sce/c/forge`) and every header it
 # generates opens `#ifdef __cplusplus extern "C"`. That is a contract
 # with C++ consumers — an AP-side application links the same generated
 # machine an MCU compiles — and nothing checked it until this gate.
@@ -7422,7 +7422,7 @@ if(SCE_C_RUNTIME_POSIX)
 endif()
 set(_sce_cxx_scan_roots
     "${CMAKE_SOURCE_DIR}/backends/c/runtime/include/sce"
-    "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include/sce/forge"
+    "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include/sce/c/forge"
     "${CMAKE_SOURCE_DIR}/backends/c/sim/include/sce"
     ${_sce_cxx_generated_roots}
 )

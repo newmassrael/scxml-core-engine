@@ -263,7 +263,7 @@ fn the_rust_datagram_link_is_pumped_over_its_receive_pool() {
 fn the_c11_stream_link_is_pumped_over_its_receive_pool() {
     let files = generated(STREAM, Language::C11);
     let (header, over) = c11_link(&files);
-    assert_has(header, "#include \"sce/forge/link_gather.h\"");
+    assert_has(header, "#include \"sce/c/forge/link_gather.h\"");
     assert_has(
         header,
         "    sce_link_gather_t gather;\n} link_events_gathered_link_t;",

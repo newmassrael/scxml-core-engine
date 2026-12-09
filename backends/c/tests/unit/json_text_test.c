@@ -18,8 +18,8 @@
 // cases live in tests/json_text/float32_text.json, each value as its binary32
 // bits, and `sce_number_text_float32` is held to them.
 
+#include <sce/c/forge/wire.h>
 #include <sce/event_payload.h>
-#include <sce/forge/wire.h>
 /* The spelling of a real the text unit writes with (docs/adr/0110, D2), which a
    machine's core reaches only through `_sce_real_text`. */
 #include <sce/number_text.h>

@@ -31,13 +31,13 @@
  * lifetime (the view MUST NOT outlive the buffer it points at).
  */
 
-#ifndef SCE_FORGE_BYTES_H
-#define SCE_FORGE_BYTES_H
+#ifndef SCE_C_FORGE_BYTES_H
+#define SCE_C_FORGE_BYTES_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/limits.h"
+#include "sce/c/forge/limits.h"
 
 /* Owned bytes container — fixed-cap stack-only buffer, copied by value. */
 typedef struct {
@@ -53,4 +53,4 @@ typedef struct {
     size_t len;
 } sce_forge_bytes_view_t;
 
-#endif /* SCE_FORGE_BYTES_H */
+#endif /* SCE_C_FORGE_BYTES_H */

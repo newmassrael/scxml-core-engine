@@ -24,8 +24,8 @@
  * stack or in a static arena and run `{name}_encode_to_buf` over it.
  */
 
-#ifndef SCE_FORGE_CODEC_H
-#define SCE_FORGE_CODEC_H
+#ifndef SCE_C_FORGE_CODEC_H
+#define SCE_C_FORGE_CODEC_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -734,4 +734,4 @@ static inline bool sce_forge_is_valid_utf8(const uint8_t *p, size_t n) {
 }
 #endif
 
-#endif /* SCE_FORGE_CODEC_H */
+#endif /* SCE_C_FORGE_CODEC_H */

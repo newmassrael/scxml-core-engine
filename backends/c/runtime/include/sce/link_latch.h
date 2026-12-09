@@ -43,7 +43,7 @@
 // does. An empty latch of an entry never opened is all zero.
 //
 // The word moves through the `sce_atomic_*` intrinsics the door's table moves
-// through (sce/forge/atomics.h), which the platform supplies.
+// through (sce/c/forge/atomics.h), which the platform supplies.
 
 #ifndef SCE_LINK_LATCH_H
 #define SCE_LINK_LATCH_H
@@ -51,7 +51,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <sce/forge/atomics.h>
+#include <sce/c/forge/atomics.h>
 
 #include "sce/link_table.h"
 #include "sce/slot_index.h"

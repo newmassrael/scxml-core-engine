@@ -1789,7 +1789,7 @@ fn a_forge_document_is_added_through_one_function() {
 /// forge runtime and the C seam runtime, for `LANGUAGE c11` and for no other
 /// language, and refuses a configuration that declares neither (docs/adr/0111,
 /// the amendments of 2026-12-07). A seam of a byte string includes the C forge
-/// runtime's `sce/forge/bytes.h`, so a C project that builds one against an
+/// runtime's `sce/c/forge/bytes.h`, so a C project that builds one against an
 /// installed SCE has that runtime's include root from this link and from
 /// nothing else.
 /// Red if the link is dropped, loses either target, is made for every

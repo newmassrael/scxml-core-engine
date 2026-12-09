@@ -2048,10 +2048,10 @@ fn c11_generates_a_log_over_the_runtime_sized_from_its_element() {
         &code,
         &[
             r#"/* SCE Forge: Auto-generated from Extended SCXML (sce:kind="broadcast-log") */"#,
-            "/* Runtime: sce/forge/broadcast_log.h */",
+            "/* Runtime: sce/c/forge/broadcast_log.h */",
             "#ifndef SCE_FORGE_EVENT_RING_H",
-            "#include <sce/forge/broadcast_log.h>",
-            "#include <sce/forge/codec.h>",
+            "#include <sce/c/forge/broadcast_log.h>",
+            "#include <sce/c/forge/codec.h>",
             "#include \"event_record.h\"",
             "#define EVENT_RING_RETENTION ((uint32_t)7u)",
             "#define EVENT_RING_SLOTS ((uint32_t)(EVENT_RING_RETENTION + 1u))",
@@ -2932,7 +2932,7 @@ fn c11_the_narrow_row_derives_a_flag_the_element_says_in_some_values() {
     assert_holds(
         &code,
         &[
-            "#include <sce/forge/broadcast_log_narrow.h>",
+            "#include <sce/c/forge/broadcast_log_narrow.h>",
             "typedef struct {\n    bool t;\n    bool u;\n} event_ring_given_flags_t;",
             "const event_record_t *element, const event_ring_given_flags_t *given)\n{\n",
             C11_DERIVED_SAID_PARTLY_AND_GIVEN,
@@ -3260,8 +3260,8 @@ fn c11_a_target_with_32_bit_atomics_is_generated_over_the_narrow_row() {
     assert_holds(
         &code,
         &[
-            "/* Runtime: sce/forge/broadcast_log_narrow.h */",
-            "#include <sce/forge/broadcast_log_narrow.h>",
+            "/* Runtime: sce/c/forge/broadcast_log_narrow.h */",
+            "#include <sce/c/forge/broadcast_log_narrow.h>",
             "#define EVENT_RING_RETENTION ((uint32_t)7u)",
             "#define EVENT_RING_STAMP_BITS ((uint32_t)32u)",
             "#define EVENT_RING_WRAP_BOUND_OPS ((uint64_t)2147483640u)",
@@ -3301,7 +3301,7 @@ fn c11_a_target_with_32_bit_atomics_is_generated_over_the_narrow_row() {
         "uint64_t entry[",
         "uint64_t storage[",
         "sce_blog_",
-        "sce/forge/broadcast_log.h",
+        "sce/c/forge/broadcast_log.h",
         "_PUBLISH_HORIZON",
         "SCE_BLOG_HORIZON",
     ] {
@@ -3325,7 +3325,7 @@ fn c11_a_target_with_loads_and_stores_only_has_no_compare_and_swap_publisher() {
         assert_holds(
             &code,
             &[
-                "/* Runtime: sce/forge/broadcast_log_narrow.h */",
+                "/* Runtime: sce/c/forge/broadcast_log_narrow.h */",
                 "static inline int event_ring_split(event_ring_t *log, event_ring_publisher_t *publisher)",
                 "static inline event_ring_publisher_t event_ring_publisher_unchecked(event_ring_t *log)",
                 "takes the one place of the publisher from a log the",
@@ -3365,8 +3365,8 @@ fn c11_a_64_bit_target_or_a_deploy_that_says_nothing_keeps_the_64_bit_row() {
     assert_holds(
         &said_nothing,
         &[
-            "/* Runtime: sce/forge/broadcast_log.h */",
-            "#include <sce/forge/broadcast_log.h>",
+            "/* Runtime: sce/c/forge/broadcast_log.h */",
+            "#include <sce/c/forge/broadcast_log.h>",
             "((uint32_t)(1u + EVENT_RING_MAX_ENCODED_BYTES / 8u + \
              (EVENT_RING_MAX_ENCODED_BYTES % 8u != 0u ? 1u : 0u)))",
             "uint64_t storage[SCE_BLOG_STORAGE_WORDS(EVENT_RING_SLOTS, EVENT_RING_WORDS)];",
@@ -3587,7 +3587,7 @@ topology:
     assert_holds(
         &code,
         &[
-            "/* Runtime: sce/forge/broadcast_log_narrow.h */",
+            "/* Runtime: sce/c/forge/broadcast_log_narrow.h */",
             "#define EVENT_RING_MAX_ENCODED_BYTES ((size_t)2u)",
             "#define EVENT_RING_CONTEXT_WORDS ((uint32_t)1u)",
             "typedef struct {\n    bool s;\n} event_ring_flags_t;",
@@ -3683,7 +3683,7 @@ topology:
     assert_holds(
         &code,
         &[
-            "/* Runtime: sce/forge/broadcast_log_narrow.h */",
+            "/* Runtime: sce/c/forge/broadcast_log_narrow.h */",
             "#define EVENT_RING_RETENTION ((uint32_t)15u)",
             "#define EVENT_RING_WRAP_BOUND_OPS ((uint64_t)2147483632u)",
         ],
@@ -3709,7 +3709,7 @@ topology:
 fn c11_the_stamp_the_generator_judges_is_the_one_the_narrow_row_keeps() {
     let source = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../backends/c/forge-runtime/include/sce/forge/broadcast_log_narrow.h"),
+            .join("../backends/c/forge-runtime/include/sce/c/forge/broadcast_log_narrow.h"),
     )
     .expect("the narrow row's header");
     let declared = format!("#define SCE_BLOGN_STAMP_BITS {BROADCAST_LOG_NARROW_STAMP_BITS}u");
@@ -3728,7 +3728,7 @@ fn c11_the_names_the_narrow_header_calls_are_the_ones_the_narrow_runtime_declare
     .expect("a 32-bit target gets the narrow row");
     let runtime = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../backends/c/forge-runtime/include/sce/forge/broadcast_log_narrow.h"),
+            .join("../backends/c/forge-runtime/include/sce/c/forge/broadcast_log_narrow.h"),
     )
     .expect("the narrow row's header");
     // What the header writes, and the declaration in the runtime's header that it names.
@@ -4641,7 +4641,7 @@ fn cpp_rust_and_c11_choose_one_row_from_one_deploy_and_refuse_it_with_one_error(
                 .contains("broadcast_log_narrow"),
             Language::C11 => compile_single_c(&event_ring(), options)
                 .expect("c11 generates")
-                .contains("sce/forge/broadcast_log_narrow.h"),
+                .contains("sce/c/forge/broadcast_log_narrow.h"),
             Language::Cpp => compile_single_cpp(&event_ring(), options)
                 .expect("c++ generates")
                 .contains("sce/forge/broadcast_log_narrow.h"),
