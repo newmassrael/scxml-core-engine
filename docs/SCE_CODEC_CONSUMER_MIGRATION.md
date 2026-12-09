@@ -7736,3 +7736,12 @@ the conformance harnesses change. A consumer regenerates its forge code.
   Python and Swift**, where the list grew past it; Rust and C11 failed there already. A case that read a longer list
   on those backends now reads the failure, the same answer every backend gives. Their signatures do not change:
   each returns the list as it did, in its failure channel when the algorithm declares `may-fail`.
+## A store reads the values of one session at one version (ADR 0152, D4)
+
+Landing: the commit that adds this section. No generated tree moves.
+
+- **`ValueStore` gains `owed_together`**, required: what the cursors of several changelogs of one session are owed,
+  read in one transaction, with the last page of a reset caught up from its first page's version (`Owing`,
+  `CaughtUp`). **`ValueStore::owed` becomes a provided method** over it. A store written outside this repository
+  implements `owed_together` in place of `owed`, and runs the kit's
+  `a_session_is_owed_at_one_version_and_a_last_page_is_caught_up`.

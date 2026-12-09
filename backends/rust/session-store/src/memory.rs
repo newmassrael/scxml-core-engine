@@ -33,8 +33,8 @@ use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
-    Address, Changelog, Cursor, Edit, Generation, Owed, Published, Removed, Row, ValueRow,
-    ValueStore, ValueWrite,
+    Address, CaughtUp, Changelog, Cursor, Edit, Generation, Owed, Owing, Published, Removed, Row,
+    ValueRow, ValueStore, ValueWrite,
 };
 use crate::{
     moment, AcquireError, Due, Failure, Lease, LeaseError, SessionStore, Stored, WriteError,
@@ -1990,44 +1990,57 @@ impl ValueStore for MemoryStore {
             .map(|held| records.changelog_of(held)))
     }
 
-    fn owed(
+    /// Under the records' one lock, so every changelog is read at one version of the session.
+    fn owed_together(
         &self,
         key: &str,
-        of: Published<'_>,
-        cursor: Cursor<'_>,
+        asked: &[(Published<'_>, Cursor<'_>)],
         limit: usize,
-    ) -> Result<Option<Owed>, Failure> {
+    ) -> Result<Vec<Option<Owing>>, Failure> {
         let records = self.records();
         let named = self.session(key);
-        let Some(held) = records.value_logs.get(&value_place(&named, of)) else {
-            return Ok(None);
-        };
         let version = records.version_of(&named);
-        Ok(Some(
-            match value_rules::reading(&held.generation, held.floor, version, cursor) {
-                Reading::Changes { from } => {
-                    let (rows, removed) = records.changes_of(held.log, from);
-                    Owed::Changes {
-                        generation: held.generation,
-                        version,
-                        from,
-                        rows,
-                        removed,
-                    }
-                }
-                Reading::Page { first, after } => {
-                    let (rows, last) = records.page_of(held.log, after, limit);
-                    Owed::Page {
-                        generation: held.generation,
-                        version,
-                        first,
-                        after: after.map(<[u8]>::to_vec),
-                        rows,
-                        last,
-                    }
-                }
-            },
-        ))
+        Ok(asked
+            .iter()
+            .map(|(of, cursor)| {
+                let held = records.value_logs.get(&value_place(&named, *of))?;
+                Some(
+                    match value_rules::reading(&held.generation, held.floor, version, *cursor) {
+                        Reading::Changes { from } => {
+                            let (rows, removed) = records.changes_of(held.log, from);
+                            Owing {
+                                owed: Owed::Changes {
+                                    generation: held.generation,
+                                    version,
+                                    from,
+                                    rows,
+                                    removed,
+                                },
+                                caught_up: None,
+                            }
+                        }
+                        Reading::Page { first, after } => {
+                            let (rows, last) = records.page_of(held.log, after, limit);
+                            let caught_up = last.then(|| {
+                                let (rows, removed) = records.changes_of(held.log, first);
+                                CaughtUp { rows, removed }
+                            });
+                            Owing {
+                                owed: Owed::Page {
+                                    generation: held.generation,
+                                    version,
+                                    first,
+                                    after: after.map(<[u8]>::to_vec),
+                                    rows,
+                                    last,
+                                },
+                                caught_up,
+                            }
+                        }
+                    },
+                )
+            })
+            .collect())
     }
 
     fn held(&self, address: &Address) -> Result<u64, Failure> {

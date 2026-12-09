@@ -18,6 +18,7 @@ macro_rules! kit {
                 what_is_owed_after_a_version_is_exactly_the_rows_and_markers_above_it,
                 a_marker_is_dropped_past_its_time_and_past_the_count_and_the_floor_follows,
                 a_version_below_the_floor_is_answered_as_a_reset,
+                a_session_is_owed_at_one_version_and_a_last_page_is_caught_up,
                 a_changelog_started_again_has_a_new_generation_and_ends_what_it_held,
                 a_row_holds_a_grant_of_each_blob_it_names,
                 a_restart_keeps_every_version,
