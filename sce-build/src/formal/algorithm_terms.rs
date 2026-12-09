@@ -634,13 +634,6 @@ impl Body<'_, '_> {
                 max_iter,
                 ..
             } => {
-                let Some(max_iter) = max_iter else {
-                    return Err(format!(
-                        "the <sce:while cond=\"{}\"> states no max-iter, so no bound holds its \
-                         passes (docs/adr/0169, D2)",
-                        cond.trim()
-                    ));
-                };
                 // A bound of bound parameters has its number in an instance
                 // alone (docs/adr/0192, D4), and a generic is modelled as the
                 // instances its imports make.

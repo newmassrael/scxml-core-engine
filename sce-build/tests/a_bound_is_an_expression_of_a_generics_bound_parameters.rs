@@ -547,8 +547,8 @@ fn chunks(declarations: &str, data_type: &str, bound: &str) -> String {
 
 /// The `max-iter` of every `<sce:while>` of the algorithm `document`, the
 /// outer loop before the loops it holds.
-fn loop_bounds(document: &ForgeDocument) -> Vec<Option<Bound>> {
-    fn walk(body: &[AlgorithmStmt], into: &mut Vec<Option<Bound>>) {
+fn loop_bounds(document: &ForgeDocument) -> Vec<Bound> {
+    fn walk(body: &[AlgorithmStmt], into: &mut Vec<Bound>) {
         for stmt in body {
             if let AlgorithmStmt::While { body, max_iter, .. } = stmt {
                 into.push(max_iter.clone());
@@ -582,10 +582,10 @@ fn a_loops_bound_of_the_bound_parameters_is_written_by_each_instance_as_its_numb
     let written = Bound::read("($N + 4) / 5").expect("a bound expression");
     let bounds = loop_bounds(&document);
     assert_eq!(bounds.len(), 2, "{bounds:?}");
-    let outer = bounds[0].as_ref().expect("the outer loop states its bound");
+    let outer = &bounds[0];
     assert!(outer.expr.is_some(), "{outer:?}");
     assert_eq!(outer.to_string(), written.to_string());
-    let inner = bounds[1].as_ref().expect("the inner loop states its bound");
+    let inner = &bounds[1];
     assert_eq!((inner.max, inner.expr.is_none()), (5, true));
 
     let rendered = render(&document).expect("the algorithm renders");
@@ -620,10 +620,7 @@ fn a_loops_bound_of_the_bound_parameters_is_written_by_each_instance_as_its_numb
     assert!(instance.parameters.is_empty());
     let numbers: Vec<(u32, bool)> = loop_bounds(&instance.document)
         .into_iter()
-        .map(|bound| {
-            let bound = bound.expect("each loop states its bound");
-            (bound.max, bound.expr.is_none())
-        })
+        .map(|bound| (bound.max, bound.expr.is_none()))
         .collect();
     assert_eq!(numbers, vec![(7, true), (5, true)]);
 }

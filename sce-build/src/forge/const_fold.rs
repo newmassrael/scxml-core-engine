@@ -697,7 +697,7 @@ fn eval_stmt(
             max_iter,
             ..
         } => {
-            let cap = max_iter.as_ref().map_or(u32::MAX, |bound| bound.max);
+            let cap = max_iter.max;
             let mut ticks = 0u32;
             while eval_expr(cond, scope, InferredType::Bool)?.to_bool()? {
                 if ticks >= cap {
@@ -1410,7 +1410,7 @@ mod tests {
                 AlgorithmStmt::While {
                     cond: "bit < 8".into(),
                     cond_spelling: None,
-                    max_iter: Some(crate::forge::value_type::Bound::of(8)),
+                    max_iter: crate::forge::value_type::Bound::of(8),
                     body: vec![
                         AlgorithmStmt::If {
                             cond: "(c & 0x8000) !== 0".into(),
@@ -1574,7 +1574,7 @@ mod tests {
             body: vec![AlgorithmStmt::While {
                 cond: "i === i".into(), // always true
                 cond_spelling: None,
-                max_iter: Some(crate::forge::value_type::Bound::of(4)),
+                max_iter: crate::forge::value_type::Bound::of(4),
                 body: vec![],
             }],
             yield_expr: "i".into(),

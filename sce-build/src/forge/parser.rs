@@ -15553,6 +15553,19 @@ pub(crate) fn read_boolean_attr(
     }
 }
 
+/// The name an algorithm's refusals call it by, `node` any element of its
+/// document read from `doc_name`: the `name` its root writes, or the stem of
+/// the file where it writes none.
+fn algorithm_name_of(node: &roxmltree::Node, doc_name: &str) -> String {
+    match node.document().root_element().attribute("name") {
+        Some(name) => name.to_string(),
+        None => std::path::Path::new(doc_name).file_stem().map_or_else(
+            || doc_name.to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        ),
+    }
+}
+
 pub(crate) fn parse_algorithm_signature(
     node: &roxmltree::Node,
     doc_name: &str,
@@ -15598,6 +15611,27 @@ pub(crate) fn parse_algorithm_signature(
                     type_str,
                     AlgorithmSlot::Parameter,
                 )?;
+                // docs/adr/0169, D2.4: a parameter of a list, a map, a set, a
+                // text or a byte string, seen through every `optional<…>`,
+                // states the most its argument holds. It is the precondition of
+                // every call, which a call from a document is held to
+                // ([`crate::forge::expr`]'s judges of an argument) and the body
+                // reads `len` of the parameter as at most; a parameter that
+                // stated none would take an argument of any length, and no loop
+                // over it nor the cost of a call would have a bound.
+                if bound.is_none() && sce_type.outermost_bounded().is_some() {
+                    let refusal: ForgeError = ValidationError::AlgorithmParamUnbounded {
+                        algorithm: algorithm_name_of(node, doc_name),
+                        param: name,
+                        ty: type_as_written(&child, "type", type_str),
+                    }
+                    .into();
+                    let spelling = AttributeSpelling::of(&child, None, "type");
+                    return Err(Located::in_file(
+                        WrittenAt::value(spelling.as_ref()).place_reporting(refusal),
+                        doc_name,
+                    ));
+                }
                 // A parameter is a view of its argument (SCE_FORGE.md §4.12):
                 // its type is passed with no outermost bound. The bound written
                 // there is the most the argument may hold, which each call is
@@ -16613,11 +16647,25 @@ pub(crate) fn parse_algorithm_stmt(
             // attribute is not in. The declared bound was accepted by
             // the XSD and dropped here — the silent-drop class this
             // file's `SCE_ATTRIBUTES` comment names, one namespace over.
-            let max_iter = read_iteration_bound(node, doc_name)?;
+            let cond_spelling = AttributeSpelling::of(node, None, "cond");
+            // docs/adr/0169, D2.3: every loop of an algorithm states the most
+            // passes it makes, so a loop that states none is refused where it
+            // is read, on every backend and in `check` alike.
+            let Some(max_iter) = read_iteration_bound(node, doc_name)? else {
+                let refusal: ForgeError = ValidationError::AlgorithmWhileUnbounded {
+                    algorithm: algorithm_name_of(node, doc_name),
+                    cond: value_as_written(node, "cond", &cond),
+                }
+                .into();
+                return Err(Located::in_file(
+                    WrittenAt::value(cond_spelling.as_ref()).place_reporting(refusal),
+                    doc_name,
+                ));
+            };
             let body = parse_algorithm_body(node, doc_name)?;
             Ok(AlgorithmStmt::While {
                 cond,
-                cond_spelling: AttributeSpelling::of(node, None, "cond"),
+                cond_spelling,
                 body,
                 max_iter,
             })
@@ -23252,7 +23300,7 @@ fn under_the_deployments_limit(node: &roxmltree::Node, attr: &str, written: u32)
 /// `($N + 4) / 5` (docs/adr/0192, D1), which each instance writes as its
 /// number (D4). Every parameter such a bound names is held to the document's
 /// own before this reads it (`type_param::hold_uses`). `None` where the loop
-/// states no bound.
+/// states no bound, which its reader refuses (`algorithm/while-unbounded`).
 fn read_iteration_bound(
     node: &roxmltree::Node,
     doc_name: &str,

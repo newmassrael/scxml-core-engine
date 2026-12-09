@@ -1510,20 +1510,22 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
             // line breaks — no fixture does today (measured: 6
             // conditions, none of them), and the rule is not a bet on
             // that staying true.
-            let mut parts = vec![Part::Word(Word::While)];
-            if let Some(bound) = max_iter {
-                parts.push(Part::Word(Word::Max));
-                // A number as it is; a bound of bound parameters
-                // (docs/adr/0192, D1) or a named limit (docs/adr/0050) in its
-                // brackets, so the reader takes the spaces of an expression
-                // as one bound and keeps the name.
-                parts.push(Part::Text(match (&bound.expr, &bound.limit) {
-                    (None, None) => bound.max.to_string(),
-                    _ => bound.to_string(),
-                }));
-            }
-            parts.push(Part::Text(text(cond).into_owned()));
-            parts.push(Part::Glued(":".into()));
+            //
+            // A number as it is; a bound of bound parameters (docs/adr/0192,
+            // D1) or a named limit (docs/adr/0050) in its brackets, so the
+            // reader takes the spaces of an expression as one bound and keeps
+            // the name.
+            let bound = match (&max_iter.expr, &max_iter.limit) {
+                (None, None) => max_iter.max.to_string(),
+                _ => max_iter.to_string(),
+            };
+            let parts = vec![
+                Part::Word(Word::While),
+                Part::Word(Word::Max),
+                Part::Text(bound),
+                Part::Text(text(cond).into_owned()),
+                Part::Glued(":".into()),
+            ];
             out.line_of(parts);
             out.nested(|out| {
                 for s in body {

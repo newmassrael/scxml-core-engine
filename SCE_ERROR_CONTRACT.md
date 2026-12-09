@@ -782,11 +782,13 @@ references against a real document and drift silently.
 | `algorithm/inout-on-may-fail` | `validation` | no | ADR 0108 D6 |
 | `algorithm/local-shadows-param` | `validation` | no | SCE Protocol-Synthesis RFC §5.A |
 | `algorithm/lvalue-unsupported` | `validation` | no | SCE Protocol-Synthesis RFC §5.A |
+| `algorithm/param-unbounded` | `validation` | no | ADR 0169 D2 |
 | `algorithm/require-without-may-fail` | `validation` | no | SCE Forge §3.4.1 |
 | `algorithm/return-missing` | `validation` | no | SCE Protocol-Synthesis RFC §5.A |
 | `algorithm/statement-after-else` | `validation` | no | SCE Forge §4.12 |
 | `algorithm/test-vector-unsupported-kind` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `algorithm/undeclared-integer-failure` | `validation` | no | SCE Forge §3.4.1 |
+| `algorithm/while-unbounded` | `validation` | `add_attribute` | ADR 0169 D2 |
 | `bound-expr/constant` | `validation` | no | ADR 0192 D1 |
 | `bound-expr/no-parameter` | `validation` | no | ADR 0192 D1 |
 | `bound-expr/not-comparable` | `validation` | no | ADR 0192 D2 |

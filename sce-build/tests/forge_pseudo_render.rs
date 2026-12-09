@@ -73,7 +73,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
                     type_spelling: None,
                     inout: false,
                     inout_spelling: None,
-                    bound: None,
+                    bound: Some(Bound::of(64)),
                 },
                 AlgorithmParam {
                     name: "seed".to_string(),
@@ -180,7 +180,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
                         .collect(),
                     args_spelling: None,
                 }],
-                max_iter: Some(Bound::of(16)),
+                max_iter: Bound::of(16),
             },
             AlgorithmStmt::Foreach {
                 item: "b".to_string(),
@@ -224,7 +224,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
     };
 
     let expected = "\
-algorithm crc(data: bytes, seed: uint16) -> bytes returns-max 64
+algorithm crc(data: bytes[64], seed: uint16) -> bytes returns-max 64
   const POLY: uint16 = 0x1021
   const TABLE: array<uint16, 4> = fold i in 0..4 -> uint16:
     var acc: uint16 = i
@@ -1850,5 +1850,55 @@ fn a_send_over_a_link_renders_as_its_send_and_reads_back_as_the_statement() {
     assert_eq!(
         (read.params[0].name.as_str(), read.params[0].expr.as_str()),
         ("query_id", "7")
+    );
+}
+
+/// A page states the bound of every loop and of every parameter of a type with
+/// a length, as the document does (docs/adr/0169, D2): a page that states them
+/// reads back with each, and one that leaves either out is refused on its line,
+/// as the document's reader refuses the document. Turns red if
+/// `unpseudo::parse_stmt` reads a `while` with no `max`, or
+/// `unpseudo::parse_algorithm` a `bytes` parameter with no bracket.
+#[test]
+fn a_page_that_leaves_a_loops_or_a_parameters_bound_out_is_refused() {
+    let bounded = "\
+algorithm probe(data: bytes[16], n: uint8) -> uint8
+  var i: uint8 = 0
+  while max 8 i < n:
+    i = i + 1
+  return i
+";
+    let ForgeDocument::Algorithm(m) = unpseudo::parse(bounded).expect("the page reads back") else {
+        panic!("an algorithm page reads back as an algorithm");
+    };
+    assert_eq!(
+        m.signature.params[0].bound.as_ref().map(|bound| bound.max),
+        Some(16)
+    );
+    let Some(AlgorithmStmt::While { max_iter, .. }) = m.body.get(1) else {
+        panic!("the loop is the body's second statement: {:?}", m.body);
+    };
+    assert_eq!(max_iter.max, 8);
+
+    let unbounded_loop = bounded.replace("while max 8 i < n:", "while i < n:");
+    let refused = unpseudo::parse(&unbounded_loop).expect_err("a loop states its bound");
+    assert_eq!(
+        refused.line, 3,
+        "the refusal names the loop's line: {refused:?}"
+    );
+    assert!(
+        refused.why.contains("the most passes it makes"),
+        "the refusal names what the loop leaves out: {refused:?}"
+    );
+
+    let unbounded_param = bounded.replace("data: bytes[16]", "data: bytes");
+    let refused = unpseudo::parse(&unbounded_param).expect_err("a parameter states its bound");
+    assert_eq!(
+        refused.line, 1,
+        "the refusal names the head's line: {refused:?}"
+    );
+    assert!(
+        refused.why.contains("`data: bytes` states no bound"),
+        "the refusal names the parameter: {refused:?}"
     );
 }

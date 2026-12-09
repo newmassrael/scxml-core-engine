@@ -3536,6 +3536,46 @@ pub enum ValidationError {
     )]
     AlgorithmStatementAfterElse { statement: String, else_tag: String },
 
+    /// docs/adr/0169, D2.4: a parameter of a list, a map, a set, a text or a
+    /// byte string, an optional one among them, whose type states no bound. A
+    /// parameter is a view of its argument, and its bound is the precondition
+    /// of every call: the most the argument holds, which a call from a
+    /// document is held to and the range analysis reads `len` of the
+    /// parameter as at most. `ty` is the type as the document spells it, the
+    /// record's `actual`.
+    ///
+    /// No `fix`: the bound is the most any caller hands the parameter, which
+    /// the author chooses (D9), and no number the record could name is it.
+    ///
+    /// Wire code: `algorithm/param-unbounded`.
+    #[error(
+        "algorithm '{algorithm}': <sce:param name=\"{param}\" type=\"{ty}\"> states no bound — a \
+         parameter of a list, a map, a set, a text or a byte string states the most its \
+         argument holds, which every call is held to (docs/adr/0169, D2): write it in the \
+         type's outermost bracket, a number, a named limit (`name=N`) or a bound parameter \
+         (`list<T>[N]`, `bytes[N]`, `optional<string[N]>`)"
+    )]
+    AlgorithmParamUnbounded {
+        algorithm: String,
+        param: String,
+        ty: String,
+    },
+
+    /// docs/adr/0169, D2.3: a `<sce:while>` that states no `max-iter`, the
+    /// most passes it makes. Every loop of an algorithm is bounded: a
+    /// `<sce:foreach>` by the collection it walks, a `<sce:while>` by the
+    /// number it states. `cond` is the loop's condition as the document
+    /// spells it, the record's `actual`, on the row the loop begins.
+    ///
+    /// Wire code: `algorithm/while-unbounded`.
+    #[error(
+        "algorithm '{algorithm}': <sce:while cond=\"{cond}\"> states no max-iter — every loop of \
+         an algorithm states the most passes it makes (docs/adr/0169, D2): add max-iter, a \
+         number, a named limit (`name=N`) or, in a generic, an expression of its bound \
+         parameters"
+    )]
+    AlgorithmWhileUnbounded { algorithm: String, cond: String },
+
     /// SCE_FORGE.md §4.6, docs/adr/0065 §3: a codec that does not declare
     /// `sce:encode-may-fail="true"` states that its encode is total, and the
     /// encode refuses a value its source admits at `element`. Reported once

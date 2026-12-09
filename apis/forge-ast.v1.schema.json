@@ -551,7 +551,7 @@
               "type": "null"
             }
           ],
-          "description": "The bound the parameter states of the value it takes, its `type`'s outermost (`<sce:param type=\"bytes[$N]\">`, docs/adr/0192, D3): a call passes only an argument that fits it, and the range analysis reads `len` of the parameter as at most it. The parameter is still a view of its argument, so [`Self::sce_type`] writes no outermost bound and is passed as it always was; `None` for a parameter that states none, which takes an argument of any bound."
+          "description": "The bound the parameter states of the value it takes, its `type`'s outermost (`<sce:param type=\"bytes[$N]\">`, docs/adr/0192, D3): a call passes only an argument that fits it, and the range analysis reads `len` of the parameter as at most it. The parameter is still a view of its argument, so [`Self::sce_type`] writes no outermost bound and is passed as it always was. Every parameter of a list, a map, a set, a text or a byte string states one (docs/adr/0169, D2.4), which the document's reader holds; `None` for a parameter of a type with no length."
         },
         "inout": {
           "description": "`<sce:param inout=\"true\">` (docs/adr/0108, D6 item 2): a map or a set the algorithm writes in place with `<sce:put>`, `<sce:remove>` and `<sce:clear>`, each write seen by the caller when the call returns. Only a map or a set is written so, and only by an algorithm that does not declare `may-fail`, which the parser holds; every other parameter is a read-only view of its argument.",
@@ -853,7 +853,7 @@
           "type": "object"
         },
         {
-          "description": "`<sce:while cond=\"...\" max-iter=\"N\">...</sce:while>`: a loop of at most `max_iter` passes (docs/adr/0169, D2). The bound is a number, or in a generic an expression of its bound parameters (docs/adr/0192, D1), which each instance writes as its number (D4). `None` where the loop states none, which no model of the algorithm is written for.",
+          "description": "`<sce:while cond=\"...\" max-iter=\"N\">...</sce:while>`: a loop of at most `max_iter` passes (docs/adr/0169, D2). The bound is a number, a named limit (docs/adr/0050), or in a generic an expression of its bound parameters (docs/adr/0192, D1), which each instance writes as its number (D4). Every loop states one: a loop that states none is refused where it is read (`algorithm/while-unbounded`).",
           "properties": {
             "body": {
               "items": {
@@ -867,20 +867,13 @@
             "max_iter": {
               "anyOf": [
                 {
-                  "anyOf": [
-                    {
-                      "format": "uint32",
-                      "minimum": 0.0,
-                      "type": "integer"
-                    },
-                    {
-                      "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
-                      "type": "string"
-                    }
-                  ]
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
                 },
                 {
-                  "type": "null"
+                  "pattern": "^[0-9A-Za-z_+*/() ]*\\$[0-9A-Za-z_$+*/() ]*$",
+                  "type": "string"
                 }
               ]
             },
@@ -894,6 +887,7 @@
           "required": [
             "body",
             "cond",
+            "max_iter",
             "stmt"
           ],
           "type": "object"

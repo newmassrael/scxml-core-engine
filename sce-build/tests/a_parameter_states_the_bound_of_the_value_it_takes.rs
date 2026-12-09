@@ -5,8 +5,8 @@
 //! takes (docs/adr/0192, D3): `<sce:param name="data" type="bytes[256]"/>`
 //! takes an argument of at most 256 bytes, each call is held to it where the
 //! call is judged, and the range analysis reads `len(data)` as at most 256. A
-//! parameter that states no bound takes an argument of any bound, and either
-//! way the parameter is a view of its argument (SCE_FORGE.md §4.12).
+//! parameter that states no bound is refused at its type (docs/adr/0169,
+//! D2.4), and the parameter is a view of its argument (SCE_FORGE.md §4.12).
 //!
 //! A call is judged on every backend that generates algorithms before any
 //! renders the body (`compile_forge_file`), a statechart's call where the
@@ -21,6 +21,7 @@ use sce_build::forge::check_once::check_imports;
 use sce_build::forge::codegen_matrix::emitting;
 use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, Located};
+use sce_build::forge::import_source::{imported, ImportFailure};
 use sce_build::forge::model::{ForgeDocument, ForgeKind, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::generator::{GeneratedOutput, Language};
@@ -84,14 +85,13 @@ fn refused_on(path: &Path, language: Language) -> (DiagnosticCode, String) {
 
 /// A bound written on a parameter is the most its argument holds; the type the
 /// parameter is passed as states none, so a parameter is a view of its argument
-/// whether it states a bound or not.
+/// beside the bound it states.
 #[test]
-fn a_parameter_is_a_view_whether_or_not_it_states_a_bound() {
+fn a_parameter_is_a_view_beside_the_bound_it_states() {
     let text = algorithm(
         "probe",
         "",
-        r#"    <sce:param name="free" type="string"/>
-    <sce:param name="name" type="string[8]"/>
+        r#"    <sce:param name="name" type="string[8]"/>
     <sce:param name="data" type="bytes[16]"/>
     <sce:return type="uint32"/>"#,
         r#"    <sce:return expr="len(data)"/>"#,
@@ -116,7 +116,6 @@ fn a_parameter_is_a_view_whether_or_not_it_states_a_bound() {
         })
         .collect();
     let expected: Vec<(String, String, Option<u32>, String)> = [
-        ("free", "string", None, "string"),
         ("name", "string", Some(8), "string[8]"),
         ("data", "bytes", Some(16), "bytes[16]"),
     ]
@@ -178,46 +177,50 @@ fn call(label_ty: &str, name_ty: &str, body: &str) -> (tempfile::TempDir, PathBu
 }
 
 /// An argument of at most the bound its parameter states is taken, in both
-/// forms of the call; one that may be longer, or whose bound nothing states,
-/// is refused where the call is judged, before any backend renders it, so
-/// every backend refuses it alike, naming both bounds.
+/// forms of the call; one that may be longer is refused where the call is
+/// judged, before any backend renders it, so every backend refuses it alike,
+/// naming both bounds.
 #[test]
 fn a_call_is_held_to_the_bound_its_parameter_states() {
     for body in CALLS {
         let (_dir, path) = call("string[8]", "string[8]", body);
         generated(&path, Language::Rust)
             .unwrap_or_else(|e| panic!("a text of at most 8 bytes is taken: {e}\n{body}"));
-        for (name_ty, held) in [
-            ("string[16]", "`name`, a string[16],"),
-            ("string", "`name`, a string of no bound the build knows,"),
-        ] {
-            let (_dir, path) = call("string[8]", name_ty, body);
-            for language in emitting(ForgeKind::Algorithm) {
-                let (code, why) = refused_on(&path, language);
-                assert!(
-                    matches!(code, DiagnosticCode::ExpressionTypeMismatch),
-                    "{language:?}: {name_ty}: {code:?}: {why}\n{body}"
-                );
-                assert!(why.contains(held), "{language:?}: {why}");
-                assert!(
-                    why.contains("string[8], the most the parameter of `Label` takes"),
-                    "{language:?}: {why}"
-                );
-            }
+        let (_dir, path) = call("string[8]", "string[16]", body);
+        for language in emitting(ForgeKind::Algorithm) {
+            let (code, why) = refused_on(&path, language);
+            assert!(
+                matches!(code, DiagnosticCode::ExpressionTypeMismatch),
+                "{language:?}: {code:?}: {why}\n{body}"
+            );
+            assert!(why.contains("`name`, a string[16],"), "{language:?}: {why}");
+            assert!(
+                why.contains("string[8], the most the parameter of `Label` takes"),
+                "{language:?}: {why}"
+            );
         }
     }
 }
 
-/// A parameter that states no bound takes an argument of any bound, as every
-/// parameter did before one could state a bound.
+/// A parameter that states no bound is refused at its type, on every backend
+/// alike, before any call of it is judged: the bound is the precondition of
+/// every call (docs/adr/0169, D2.4). Turns red if `parse_algorithm_signature`
+/// takes a parameter of a text whose type states no bound.
 #[test]
-fn a_parameter_that_states_no_bound_takes_an_argument_of_any_bound() {
-    for body in CALLS {
-        for name_ty in ["string[16]", "string"] {
-            let (_dir, path) = call("string", name_ty, body);
-            generated(&path, Language::Rust)
-                .unwrap_or_else(|e| panic!("{name_ty} is taken: {e}\n{body}"));
-        }
+fn a_parameter_that_states_no_bound_is_refused_at_its_type() {
+    let dir = tempdir().expect("tempdir");
+    write_all(dir.path(), &[("probe_label.scxml", label("string"))]);
+    let path = dir.path().join("probe_label.scxml");
+    for language in emitting(ForgeKind::Algorithm) {
+        let (code, why) = refused_on(&path, language);
+        assert!(
+            matches!(code, DiagnosticCode::AlgorithmParamUnbounded),
+            "{language:?}: {code:?}: {why}"
+        );
+        assert!(
+            why.contains("algorithm 'probe_label': <sce:param name=\"s\" type=\"string\">"),
+            "{language:?}: {why}"
+        );
     }
 }
 
@@ -238,8 +241,8 @@ fn count(ty: &str) -> String {
 
 /// The range analysis reads `len` of a parameter as at most the bound it
 /// states: a length of at most 255 bytes fits a `uint8`, so the store is
-/// proven safe, and one of 256, or of no stated bound, is an operation that
-/// can fail, which an algorithm that declares no `may-fail` is refused for.
+/// proven safe, and one of 256 is an operation that can fail, which an
+/// algorithm that declares no `may-fail` is refused for.
 #[test]
 fn the_length_of_a_parameter_is_at_most_the_bound_it_states() {
     let written = |ty: &str| {
@@ -251,15 +254,13 @@ fn the_length_of_a_parameter_is_at_most_the_bound_it_states() {
     let (_dir, path) = written("bytes[255]");
     generated(&path, Language::Rust)
         .unwrap_or_else(|e| panic!("len(data) is at most 255 and fits a uint8: {e}"));
-    for ty in ["bytes[256]", "bytes"] {
-        let (_dir, path) = written(ty);
-        for language in emitting(ForgeKind::Algorithm) {
-            let (code, why) = refused_on(&path, language);
-            assert!(
-                matches!(code, DiagnosticCode::AlgorithmUndeclaredIntegerFailure),
-                "{language:?}: {ty}: {code:?}: {why}"
-            );
-        }
+    let (_dir, path) = written("bytes[256]");
+    for language in emitting(ForgeKind::Algorithm) {
+        let (code, why) = refused_on(&path, language);
+        assert!(
+            matches!(code, DiagnosticCode::AlgorithmUndeclaredIntegerFailure),
+            "{language:?}: {code:?}: {why}"
+        );
     }
 }
 
@@ -394,35 +395,123 @@ fn an_algorithm_argument_is_held_to_the_bounds_its_parameters_state() {
         &[
             ("size_of.scxml", size_of),
             ("apply_8.scxml", apply("bytes[8]")),
-            ("apply_free.scxml", apply("bytes")),
             ("apply_32.scxml", apply("bytes[32]")),
         ],
     );
     check_imports(&importer("apply_8.scxml"), dir.path(), "probe.scxml")
         .expect("an argument of at most 8 bytes is one of at most 16");
-    for (src, declared, said) in [
+    let err = check_imports(&importer("apply_32.scxml"), dir.path(), "probe.scxml")
+        .expect_err("a call of the declared signature may pass more");
+    let (code, why) = refusal_of(&err);
+    assert!(
+        matches!(code, DiagnosticCode::TypeParamArgumentOutsideClass),
+        "{code:?}: {why}"
+    );
+    assert!(
+        why.contains("its parameter `x` takes an argument of at most `[16]`"),
+        "{why}"
+    );
+    assert!(
+        why.contains("and the declared signature's states `[32]`, which does not fit it"),
+        "{why}"
+    );
+}
+
+/// A generic `apply_t` over a type `T`, whose algorithm parameter `measure`
+/// takes `x` of `T`, as its own parameter `data` does.
+fn apply_t() -> String {
+    algorithm(
+        "apply_t",
+        r#"  <sce:type-param name="T"/>
+  <sce:algorithm-param name="measure">
+    <sce:signature>
+      <sce:param name="x" type="$T"/>
+      <sce:return type="uint32"/>
+    </sce:signature>
+  </sce:algorithm-param>"#,
+        r#"    <sce:param name="data" type="$T"/>
+    <sce:return type="uint32"/>"#,
+        r#"    <sce:return expr="measure(data)"/>"#,
+    )
+}
+
+/// A parameter of `$T` states the bound its argument brings (docs/adr/0169,
+/// D2.4): the instance writes `T`'s argument whole on it, which the reader
+/// reads as a view that takes at most that bound, and the signature the
+/// generic declares at the arguments states it too, so an algorithm that takes
+/// at most 16 bytes fits it at `bytes[8]` and not at `bytes[32]`. Turns red
+/// if the instance writes the parameter as a view of no bound
+/// (`instance::At::attribute`), or if `check_once::signature_at` leaves the
+/// bound the argument brings out of the declared parameter.
+#[test]
+fn a_parameter_of_a_type_parameter_states_its_arguments_bound() {
+    let dir = tempdir().expect("tempdir");
+    let size_of = algorithm(
+        "size_of",
+        "",
+        r#"    <sce:param name="x" type="bytes[16]"/>
+    <sce:return type="uint32"/>"#,
+        r#"    <sce:return expr="len(x)"/>"#,
+    );
+    write_all(
+        dir.path(),
+        &[("size_of.scxml", size_of), ("apply_t.scxml", apply_t())],
+    );
+    // The importer of `apply_t` at `T` = `held`, handing it `size_of`.
+    let importer = |held: &str| {
+        parse_forge_with_imports(
+            &algorithm(
+                "probe",
+                &format!(
+                    r#"  <sce:import kind="algorithm" src="size_of.scxml" as="size_of"/>
+  <sce:import kind="algorithm" src="apply_t.scxml" as="apply">
+    <sce:type-arg name="T" type="{held}"/>
+    <sce:algorithm-arg name="measure" ref="size_of"/>
+  </sce:import>"#
+                ),
+                r#"    <sce:param name="data" type="bytes[8]"/>
+    <sce:return type="uint32"/>"#,
+                r#"    <sce:return expr="apply(data)"/>"#,
+            ),
+            LABEL,
+        )
+        .unwrap_or_else(|e| panic!("the importer parses: {e:?}"))
+        .expect("a forge document")
+    };
+    let at_8 = importer("bytes[8]");
+    check_imports(&at_8, dir.path(), "probe.scxml")
+        .expect("a call of the declared signature passes at most 8 bytes, which fits 16");
+    let import = at_8
+        .imports
+        .iter()
+        .find(|import| import.src == "apply_t.scxml")
+        .expect("the import of the generic");
+    let instance = match imported(dir.path(), import) {
+        Ok(read) => read.parsed.expect("an instance is a forge document"),
+        Err(ImportFailure::Refused(refusal)) => panic!("the instance is read: {refusal}"),
+        Err(ImportFailure::Unread(error)) => panic!("the generic reads: {error}"),
+    };
+    let ForgeDocument::Algorithm(model) = &instance.document else {
+        panic!("an algorithm, got {:?}", instance.document.kind());
+    };
+    let data = &model.signature.params[0];
+    assert_eq!(
         (
-            "apply_free.scxml",
-            "bytes",
-            "and the declared signature's states no bound",
+            data.sce_type.to_string(),
+            data.bound.as_ref().map(|bound| bound.max)
         ),
-        (
-            "apply_32.scxml",
-            "bytes[32]",
-            "and the declared signature's states `[32]`, which does not fit it",
-        ),
-    ] {
-        let err = check_imports(&importer(src), dir.path(), "probe.scxml")
-            .expect_err("a call of the declared signature may pass more");
-        let (code, why) = refusal_of(&err);
-        assert!(
-            matches!(code, DiagnosticCode::TypeParamArgumentOutsideClass),
-            "{declared}: {code:?}: {why}"
-        );
-        assert!(
-            why.contains("its parameter `x` takes an argument of at most `[16]`"),
-            "{declared}: {why}"
-        );
-        assert!(why.contains(said), "{declared}: {why}");
-    }
+        ("bytes".to_string(), Some(8)),
+        "the instance's parameter is a view that takes at most 8 bytes"
+    );
+    let err = check_imports(&importer("bytes[32]"), dir.path(), "probe.scxml")
+        .expect_err("a call of the declared signature may pass 32 bytes");
+    let (code, why) = refusal_of(&err);
+    assert!(
+        matches!(code, DiagnosticCode::TypeParamArgumentOutsideClass),
+        "{code:?}: {why}"
+    );
+    assert!(
+        why.contains("and the declared signature's states `[32]`, which does not fit it"),
+        "{why}"
+    );
 }
