@@ -57,8 +57,10 @@ type ProcedurePolicy interface {
 	IsFinal(state int) bool
 	// FinalStateName returns the SCXML id of the final state.
 	FinalStateName(state int) string
-	// SetPendingEventData stores _event.data for access in guards/actions.
-	SetPendingEventData(data string)
+	// SceSetPendingEventData stores _event.data for access in guards/actions.
+	// It is named in the generator's space (Sce), as the Rust and C++
+	// runtimes name theirs, apart from a setter a host calls.
+	SceSetPendingEventData(data string)
 	// DoneData returns the collected <donedata> from final states.
 	DoneData() map[string]string
 	// ExecuteEntryActions executes entry actions for a state; returns (event, eventData).
@@ -92,7 +94,7 @@ func RunProcedure(policy ProcedurePolicy) ProcedureRunResult {
 	entryEvent, entryData := policy.ExecuteEntryActions(current)
 	event = entryEvent
 	if entryData != "" {
-		policy.SetPendingEventData(entryData)
+		policy.SceSetPendingEventData(entryData)
 	}
 
 	for i := 0; i < maxIterations; i++ {
@@ -116,7 +118,7 @@ func RunProcedure(policy ProcedurePolicy) ProcedureRunResult {
 		entryEvent, entryData = policy.ExecuteEntryActions(current)
 		event = entryEvent
 		if entryData != "" {
-			policy.SetPendingEventData(entryData)
+			policy.SceSetPendingEventData(entryData)
 		}
 	}
 

@@ -368,6 +368,48 @@ fn an_initial_value_reads_an_input_where_the_backend_holds_it() {
     assert!(line.contains("_st.v_ecu_addr"), "{line}");
 }
 
+/// An input named for the function the runtime hands an event's data to
+/// (docs/adr/0213, step 6d): the setter is the host's, `set` and the input's
+/// name, and the runtime's function is the generator's, `sce` and its name,
+/// so each is defined once. Turns red where a template names the runtime's
+/// function `setPendingEventData`, `set_pending_event_data` or
+/// `SetPendingEventData` again: on C++ and Rust the input's setter is then a
+/// second function of that name, and Go writes the old name.
+#[test]
+fn an_input_named_for_the_runtimes_function_has_a_setter_of_its_own() {
+    let fixture = "procedure_security_access";
+    let text = document(fixture).replace("ecuAddr", "pendingEventData");
+    for (language, setter, setters, runtime) in [
+        (
+            Language::Cpp,
+            "void setPendingEventData(",
+            1,
+            "void sceSetPendingEventData(std::string data) {",
+        ),
+        (
+            Language::Rust,
+            "fn set_pending_event_data(",
+            1,
+            "fn sce_set_pending_event_data(&mut self, data: String) {",
+        ),
+        (
+            Language::Go,
+            ") SetPendingEventData(",
+            0,
+            "SceSetPendingEventData(d string)",
+        ),
+    ] {
+        let code = generate(&text, fixture, language)
+            .unwrap_or_else(|code| panic!("{language:?}: `pendingEventData` is refused: {code}"));
+        assert_eq!(
+            code.matches(setter).count(),
+            setters,
+            "{language:?}: `{setter}` is not written {setters} time(s):\n{code}"
+        );
+        assert_holds(&code, &[runtime], language);
+    }
+}
+
 /// The identifiers of `source` that are code, with how often each is
 /// written: comments and literals are blanked first.
 fn names_of(source: &str, syntax: Syntax) -> BTreeMap<String, usize> {
