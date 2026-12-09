@@ -194,8 +194,7 @@ fn a_python_module_path_with_an_empty_segment_is_refused() {
         &[],
         &options(&[("what_am_i", "kinds..what_am_i")]),
     )
-    .err()
-    .expect("a module path with an empty segment is refused");
+    .expect_err("a module path with an empty segment is refused");
     let language = match refused.error {
         ForgeError::Generate(boxed) => match *boxed {
             GenerateError::ExternPathMalformed { language, .. } => language,

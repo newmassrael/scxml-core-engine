@@ -206,8 +206,7 @@ fn a_grandchilds_refusal_for_want_of_a_hash_is_placed_in_the_document() {
     let templates = sce_build::template_registry::embedded_templates_for(Language::Rust);
     let refused =
         sce_build::compile_from_string_lang_typed(&text, "host", &templates, Language::Rust)
-            .err()
-            .expect("the in-memory entry has no hash for the grandchild's function");
+            .expect_err("the in-memory entry has no hash for the grandchild's function");
     let record = refused
         .to_diagnostics()
         .into_iter()

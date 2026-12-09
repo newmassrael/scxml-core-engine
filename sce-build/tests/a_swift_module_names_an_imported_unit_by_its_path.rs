@@ -229,8 +229,7 @@ fn a_swift_module_path_of_two_names_is_refused() {
         &[],
         &options(&[("what_am_i", "Kinds.WhatAmI")]),
     )
-    .err()
-    .expect("a module path of two names is refused");
+    .expect_err("a module path of two names is refused");
     let language = match refused.error {
         ForgeError::Generate(boxed) => match *boxed {
             GenerateError::ExternPathMalformed { language, .. } => language,
