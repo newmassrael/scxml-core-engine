@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A call of pairs_checked, whose own body calls pairs_budgeted, a document
+  this one does not import: the call costs what the callee's callee costs,
+  past the default budget of a call, 2^24, which this one declares no budget
+  above (docs/adr/0169, D2 item 5): refused.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="pairs_relayed" version="1.0">
+  <sce:import kind="algorithm" src="pairs_checked.scxml" as="pairs_checked"/>
+  <sce:signature>
+    <sce:param name="known" type="bytes[4096]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="pairs_checked(known)"/>
+  </sce:body>
+</scxml>

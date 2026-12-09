@@ -804,7 +804,12 @@ fn judge_at_members(
 /// The body of `algorithm`, a written algorithm that imports nothing, judged
 /// as the lowerings judge it before any of them renders it: each value landed
 /// in the place it is declared for, and the judges every backend asks
-/// (`crate::judge_algorithm_body`).
+/// (`crate::judge_algorithm_body`). The empty imports it is judged with are
+/// its own, all of them: [`judge_at_members`] asks it only of a body whose
+/// document imports nothing, so no call of it is of another document's
+/// algorithm, whose cost would be read as nothing here. A body that imports is
+/// judged by each instance, where its imports are read and each callee's cost
+/// with them (docs/adr/0169, D2 item 5).
 fn judge_body(algorithm: &AlgorithmModel, file: &str) -> Result<(), Located<ForgeError>> {
     let types = AlgorithmTypes::collect(algorithm, &[])
         .map_err(|refused| Located::in_file(refused, file))?;
