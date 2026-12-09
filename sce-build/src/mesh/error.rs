@@ -4434,6 +4434,27 @@ pub enum CodegenError {
         role: SubscriptionRole,
     },
 
+    /// A value of a machine's `subscribable:` (docs/adr/0152, D1 and D9),
+    /// valid as the deployment and the document write it, that the Rust host
+    /// core, which serves subscriptions, does not serve: a variable that holds
+    /// a view, a published variable of a type other than a record, or a record
+    /// the record codec cannot write or read. Its server keeps a value in a
+    /// session's changelog as one row, the deterministic CBOR of the record,
+    /// and its client core reads the row by the record of the event the
+    /// subscriber is given it by. Refused by name, on the machine that
+    /// publishes the value and on one whose instances may subscribe to it,
+    /// rather than emitted as a subscription nothing answers.
+    #[error(
+        "machine '{machine}': `subscribable:` entry '{value}' in deploy.yaml {reason}: the Rust \
+         host core serves a published variable of a record's type, kept as one row \
+         (docs/adr/0152, D9)."
+    )]
+    SubscribedValueUnserved {
+        machine: String,
+        value: String,
+        reason: String,
+    },
+
     /// A value of a machine's `subscribable:` (docs/adr/0152, D1) that its
     /// document does not hold as the entry says: no variable of the document
     /// by the name, one that is neither published (`sce:direction="out"`) nor
@@ -7551,6 +7572,20 @@ fn codegen_fields(e: &CodegenError) -> DiagnosticPayload {
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), backend.clone(), role.tag().to_string()],
+        },
+        CodegenError::SubscribedValueUnserved {
+            machine,
+            value,
+            reason,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshCodegenSubscriptionsUnsupported,
+            stage: Stage::MeshCodegen,
+            // The value as the deployment names it.
+            actual: Some(value.clone()),
+            // Publish another value, or remove the entry: the author's.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), value.clone(), reason.clone()],
         },
         CodegenError::SubscribableMismatch {
             machine,

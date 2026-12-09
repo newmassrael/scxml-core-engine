@@ -5087,6 +5087,7 @@ mod tests {
                 lease_ms: 60_000,
                 provisional_ms: 60_000,
                 max_instances: 1,
+                max_subscriptions: 0,
             },
         }],
         instances: crate::peers::Instances::One,

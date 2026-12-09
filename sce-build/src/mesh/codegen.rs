@@ -1279,6 +1279,12 @@ pub struct MeshCodegenInputs<'a> {
     /// session store are not there: its keyed pool is kept in storage the host
     /// lends ([`super::bounded_pool`]). False for every other backend.
     pub no_std: bool,
+    /// The subscriptions the machine takes part in (docs/adr/0152, D1, D6 and
+    /// D9), as [`super::subscribable::values`] read them against its document:
+    /// the values its sessions publish, and those of other machines its
+    /// instances may subscribe to. Only the Rust host core's peer table carries
+    /// them; [`refuse_subscriptions`] refused them for every other backend.
+    pub values: &'a super::subscribable::Values,
 }
 
 /// The backends whose router runs as an instance of an open machine
@@ -2638,6 +2644,9 @@ enum HostLinkContext {
         /// Under `receipt: durable` (docs/adr/0109, D10), how the machine's durable bindings
         /// send; `None` for `receipt: transport`.
         receipt: Option<super::deploy::ReceiptConfig>,
+        /// The values of the peer the machine's instances may subscribe to over the binding
+        /// (docs/adr/0152, D6).
+        subscribed: Vec<super::subscribable::SubscribedValue>,
     },
     /// The HTTPS binding on the side that keeps the mailbox: the address it listens on, the
     /// `authenticator` word and the bounds of the accepting binding.
@@ -2764,6 +2773,7 @@ fn generate_host_mesh(
         open,
         open_members,
         store_pools,
+        values,
         ..
     } = inputs;
     use super::error::HostCoreGap;
@@ -2849,6 +2859,11 @@ fn generate_host_mesh(
                     verify: verify.clone(),
                     receipt: (*receipt == super::deploy::ReceiptMode::Durable)
                         .then_some(machine_receipt),
+                    subscribed: values
+                        .subscribed
+                        .get(t.target.name())
+                        .cloned()
+                        .unwrap_or_default(),
                 },
                 TransportState::Https {
                     listen: Some(listen),
@@ -2993,6 +3008,9 @@ fn generate_host_mesh(
             sessions => sessions,
             open_peers => open_peers,
             open => open,
+            // The values the pool's sessions publish (docs/adr/0152, D1); the
+            // values a binding carries a subscription to stand on its link.
+            published => values.published,
         })
         .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;
     Ok(GeneratedOutput {

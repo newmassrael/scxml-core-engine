@@ -375,6 +375,7 @@ fn two_hundred_instances_never_listed_are_each_answered_once() {
             lease_ms: 600_000,
             provisional_ms: 600_000,
             max_instances: 256,
+            max_subscriptions: 0,
         },
     );
     let keys: Vec<String> = (0..20).map(|n| format!("k{n}")).collect();
@@ -416,6 +417,7 @@ fn a_request_whose_response_was_lost_is_answered_from_its_record() {
             lease_ms: 600_000,
             provisional_ms: 600_000,
             max_instances: 8,
+            max_subscriptions: 0,
         },
     );
     let incarnation = served.join("a1", "join");
@@ -460,6 +462,7 @@ fn an_instance_whose_lease_ran_out_is_fenced_and_joins_again() {
             lease_ms: 1_000,
             provisional_ms: 1_000,
             max_instances: 8,
+            max_subscriptions: 0,
         },
     );
     let first = served.join("a1", "join-1");
@@ -606,6 +609,7 @@ fn an_instance_acts_for_the_person_its_proof_bound_in_the_pools_session() {
         lease_ms: 600_000,
         provisional_ms: 600_000,
         max_instances: 8,
+        max_subscriptions: 0,
     });
     let server_name = machine.name;
     let pool: Arc<OnceLock<Arc<PoolOf<Witnesses>>>> = Arc::new(OnceLock::new());
@@ -758,6 +762,7 @@ fn an_instance_asks_again_of_a_killed_server_and_is_answered_once() {
         lease_ms: 600_000,
         provisional_ms: 600_000,
         max_instances: 8,
+        max_subscriptions: 0,
     };
     let (asked, wire_id) = take("a1", 1, "k", "once", 1);
     let incarnation = {
@@ -947,6 +952,7 @@ fn an_instance_is_told_the_outcome_of_a_fenced_request_is_unknown_and_joins_anew
             lease_ms: 600_000,
             provisional_ms: 600_000,
             max_instances: 8,
+            max_subscriptions: 0,
         },
     );
     let port = Arc::new(EndingBeforeASend {

@@ -4215,6 +4215,7 @@ mod tests {
         commit_delay_us: 0,
         follows: crate::peers::Follows::NONE,
         position_from: None,
+        subscribable: &[],
     };
 
     /// [`ROOMS`] holding at most `max_live` sessions in memory and
@@ -6529,6 +6530,7 @@ mod tests {
             lease_ms: 60_000,
             provisional_ms: 60_000,
             max_instances: 1,
+            max_subscriptions: 0,
         },
     };
 
