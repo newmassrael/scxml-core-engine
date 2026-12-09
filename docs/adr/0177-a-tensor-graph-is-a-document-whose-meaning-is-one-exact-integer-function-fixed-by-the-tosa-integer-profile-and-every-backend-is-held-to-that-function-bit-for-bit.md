@@ -283,10 +283,11 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
      enrols, each `§tosa-` cite bound to the section it implements. Its test,
      `backends/rust/tensor-graph-reference/tests/the_first_operators_compute_what_tosa_defines.rs`, holds each operator
      to values worked by hand from the pseudocode and each refusal to its condition.
-   - Not built: the Verus specification (D9.3), and the run of the TOSA reference model over the fixtures (D9.2),
-     which is where RESCALE with `output_unsigned` is to be held first: `apply_clip_u<i32_t>` reads the 32-bit
-     result unsigned, so a negative result clips to the most value of the output, and the crate computes what the
-     pseudocode writes.
+   - Not built: the Verus specification (D9.3), and the run of the TOSA reference model over the fixtures (D9.2).
+   - RESCALE with `output_unsigned` follows the specification's text, which is the norm: `apply_clip_u<i32_t>` reads
+     the 32-bit result unsigned, so a negative result clips to the most value of the output
+     (`a_negative_result_read_unsigned_clips_to_the_most_unsigned_value`). The reference model may clamp it to 0;
+     the run of D9.2 holds the two against each other.
 4. The grammar: `sce-forge-ext.xsd`, the parser, the AST export, the codes and their acceptance rows, the kind
    catalog's entry with an example document (D5, D10).
 5. The obligations of D2 derived per operator instance and discharged over D7's domain (ADR 0169).
