@@ -24299,14 +24299,16 @@ mod tests {
             ),
             (
                 "mesh/deploy-subscribable-unsigned",
-                DeployError::SubscribableUnsigned {
-                    machine: "phone".into(),
-                    binding: "#rooms".into(),
-                    field: "verify",
-                    publisher: "rooms".into(),
-                    value: "board".into(),
-                    reason: "it names no `verify:`, the key the client verifies the server's responses by".into(),
-                }
+                DeployError::SubscribableUnsigned(Box::new(
+                    crate::mesh::error::SubscribableUnsignedPayload {
+                        machine: "phone".into(),
+                        binding: "#rooms".into(),
+                        field: "verify",
+                        publisher: "rooms".into(),
+                        value: "board".into(),
+                        reason: "it names no `verify:`, the key the client verifies the server's responses by".into(),
+                    },
+                ))
                 .into(),
                 r#"{"v":1,"id":"fnv1a:56fc9790893d6862","code":"mesh/deploy-subscribable-unsigned","stage":"mesh-deploy","spec":"ADR 0152 D3","message":"machine 'phone': binding '#rooms' in deploy.yaml carries the subscriptions to `subscribable:` entry 'board' of machine 'rooms', and it names no `verify:`, the key the client verifies the server's responses by: a subscription's cursors travel in a request body the client signs, and what is owed to it in a response the server signs and the client verifies (docs/adr/0152, D3 and D9)."}"#,
             ),
@@ -25909,13 +25911,15 @@ mod tests {
             ),
             (
                 "mesh/codegen-subscribable-cursors-exceed-body",
-                CodegenError::SubscribableCursorsExceedBody {
-                    machine: "rooms".into(),
-                    value: "board".into(),
-                    audience: "phone".into(),
-                    binding: "#phone".into(),
-                    reason: "its `max_subscriptions` (4) cursors of `subscribable:` entry 'board', each of 300 bytes at its largest, are 1200 bytes, past the binding's `max_body_bytes` (1000): raise `max_body_bytes`, or lower `max_subscriptions`".into(),
-                }
+                CodegenError::SubscribableCursorsExceedBody(Box::new(
+                    crate::mesh::error::SubscribableCursorsExceedBodyPayload {
+                        machine: "rooms".into(),
+                        value: "board".into(),
+                        audience: "phone".into(),
+                        binding: "#phone".into(),
+                        reason: "its `max_subscriptions` (4) cursors of `subscribable:` entry 'board', each of 300 bytes at its largest, are 1200 bytes, past the binding's `max_body_bytes` (1000): raise `max_body_bytes`, or lower `max_subscriptions`".into(),
+                    },
+                ))
                 .into(),
                 r#"{"v":1,"id":"fnv1a:63cba09fa4ee0dec","code":"mesh/codegen-subscribable-cursors-exceed-body","stage":"mesh-codegen","spec":"ADR 0152 D4","message":"machine 'rooms': binding '#phone' in deploy.yaml takes in one request body the cursors of the subscriptions an instance of 'phone' holds, and its `max_subscriptions` (4) cursors of `subscribable:` entry 'board', each of 300 bytes at its largest, are 1200 bytes, past the binding's `max_body_bytes` (1000): raise `max_body_bytes`, or lower `max_subscriptions` (docs/adr/0152, D4 and D9).","actual":"#phone"}"#,
             ),

@@ -257,6 +257,45 @@ pub struct LinkDriverClassMismatchPayload {
     pub driver_candidates: Vec<String>,
 }
 
+/// Payload for [`DeployError::SubscribableUnsigned`], boxed for the same
+/// reason as [`ScxmlInvokeCrossDeviceTransportPayload`]: the inline form was
+/// 136 B (five `String`s and a `&'static str`) and made
+/// `Result<_, DeployError>` flag everywhere it was returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscribableUnsignedPayload {
+    /// The machine whose binding does not sign the subscriptions.
+    pub machine: String,
+    /// The binding, by its target as the deployment writes it.
+    pub binding: String,
+    /// The key of the binding the refusal stands on.
+    pub field: &'static str,
+    /// The machine that publishes the value.
+    pub publisher: String,
+    /// The value of the publisher's `subscribable:`.
+    pub value: String,
+    /// What the binding writes, or leaves out, that does not sign them.
+    pub reason: String,
+}
+
+/// Payload for [`CodegenError::SubscribableCursorsExceedBody`], boxed for the
+/// same reason as [`ScxmlInvokeCrossDeviceTransportPayload`]: the inline form
+/// was 120 B (five `String`s), the largest of the enum, and carried
+/// `MeshError` with it, and `DeployMutationError`, which holds one beside its
+/// stage, to clippy's `result_large_err` threshold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscribableCursorsExceedBodyPayload {
+    /// The machine that publishes the value.
+    pub machine: String,
+    /// The value of the machine's `subscribable:`.
+    pub value: String,
+    /// The machine whose instances hold the cursors.
+    pub audience: String,
+    /// The binding whose `max_body_bytes` the cursors pass.
+    pub binding: String,
+    /// The bytes counted, or why a cursor has no largest size.
+    pub reason: String,
+}
+
 /// What a link's entry wrote of `bind` and `listeners`, where it did not
 /// write exactly one of the two ([`DeployError::LinkEndpointNotExactlyOne`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1334,19 +1373,13 @@ pub enum DeployError {
     /// verify a response. `field` is the key of the binding the refusal stands
     /// on. Read off the deployment alone, at parse time.
     #[error(
-        "machine '{machine}': binding '{binding}' in deploy.yaml carries the subscriptions to \
-         `subscribable:` entry '{value}' of machine '{publisher}', and {reason}: a subscription's \
+        "machine '{}': binding '{}' in deploy.yaml carries the subscriptions to \
+         `subscribable:` entry '{}' of machine '{}', and {}: a subscription's \
          cursors travel in a request body the client signs, and what is owed to it in a response \
-         the server signs and the client verifies (docs/adr/0152, D3 and D9)."
+         the server signs and the client verifies (docs/adr/0152, D3 and D9).",
+        .0.machine, .0.binding, .0.value, .0.publisher, .0.reason
     )]
-    SubscribableUnsigned {
-        machine: String,
-        binding: String,
-        field: &'static str,
-        publisher: String,
-        value: String,
-        reason: String,
-    },
+    SubscribableUnsigned(Box<SubscribableUnsignedPayload>),
 
     /// A machine's `receipt: { window, retry_ms }` block cannot be kept (SCE_MESH.md section
     /// 10.11; docs/adr/0109, D10): a field below 1, or a machine none of whose bindings is
@@ -3372,12 +3405,9 @@ impl DeployError {
             }
             .key_path(machine),
             Self::SubscribableNotDurable { machine } => SubscribableAt::List.key_path(machine),
-            Self::SubscribableUnsigned {
-                machine,
-                binding: target,
-                field,
-                ..
-            } => binding(machine, target).key(field),
+            Self::SubscribableUnsigned(payload) => {
+                binding(&payload.machine, &payload.binding).key(payload.field)
+            }
             Self::InvalidReceipt { machine, .. } => P::machine(machine).key("receipt"),
             Self::ReceiptWithoutPersistence {
                 machine, target, ..
@@ -4489,17 +4519,12 @@ pub enum CodegenError {
     /// a cursor whose key has no largest size. Only the records' bytes are
     /// counted. Read where the machine is generated with its deployment.
     #[error(
-        "machine '{machine}': binding '{binding}' in deploy.yaml takes in one request body the \
-         cursors of the subscriptions an instance of '{audience}' holds, and {reason} \
-         (docs/adr/0152, D4 and D9)."
+        "machine '{}': binding '{}' in deploy.yaml takes in one request body the \
+         cursors of the subscriptions an instance of '{}' holds, and {} \
+         (docs/adr/0152, D4 and D9).",
+        .0.machine, .0.binding, .0.audience, .0.reason
     )]
-    SubscribableCursorsExceedBody {
-        machine: String,
-        value: String,
-        audience: String,
-        binding: String,
-        reason: String,
-    },
+    SubscribableCursorsExceedBody(Box<SubscribableCursorsExceedBodyPayload>),
 }
 
 /// Which declaration of the event journal (docs/adr/0114) a
@@ -5250,32 +5275,35 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![machine.clone(), value.clone(), audience.clone()],
         },
-        DeployError::SubscribableUnsigned {
-            machine,
-            binding,
-            field,
-            publisher,
-            value,
-            reason,
-        } => DiagnosticPayload {
-            code: DiagnosticCode::MeshDeploySubscribableUnsigned,
-            stage: Stage::MeshDeploy,
-            // The refusal stands on the binding's key by its path, which may
-            // be the key the binding does not write.
-            actual: None,
-            // `authenticator: key` with `sign:` and `verify:` written, or the
-            // entry removed: which keys sign them is the deployment's.
-            expected: None,
-            fix: None,
-            key_fragments: vec![
-                machine.clone(),
-                binding.clone(),
-                (*field).to_string(),
-                publisher.clone(),
-                value.clone(),
-                reason.clone(),
-            ],
-        },
+        DeployError::SubscribableUnsigned(payload) => {
+            let SubscribableUnsignedPayload {
+                machine,
+                binding,
+                field,
+                publisher,
+                value,
+                reason,
+            } = payload.as_ref();
+            DiagnosticPayload {
+                code: DiagnosticCode::MeshDeploySubscribableUnsigned,
+                stage: Stage::MeshDeploy,
+                // The refusal stands on the binding's key by its path, which may
+                // be the key the binding does not write.
+                actual: None,
+                // `authenticator: key` with `sign:` and `verify:` written, or the
+                // entry removed: which keys sign them is the deployment's.
+                expected: None,
+                fix: None,
+                key_fragments: vec![
+                    machine.clone(),
+                    binding.clone(),
+                    (*field).to_string(),
+                    publisher.clone(),
+                    value.clone(),
+                    reason.clone(),
+                ],
+            }
+        }
         DeployError::SubscribableNotDurable { machine } => DiagnosticPayload {
             code: DiagnosticCode::MeshDeploySubscribableNotDurable,
             stage: Stage::MeshDeploy,
@@ -7615,28 +7643,31 @@ fn codegen_fields(e: &CodegenError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![machine.clone(), value.clone(), view.clone()],
         },
-        CodegenError::SubscribableCursorsExceedBody {
-            machine,
-            value,
-            audience,
-            binding,
-            reason,
-        } => DiagnosticPayload {
-            code: DiagnosticCode::MeshCodegenSubscribableCursorsExceedBody,
-            stage: Stage::MeshCodegen,
-            actual: Some(binding.clone()),
-            // A larger body, fewer subscriptions or a smaller key: the
-            // deployment's or the document's to choose.
-            expected: None,
-            fix: None,
-            key_fragments: vec![
-                machine.clone(),
-                value.clone(),
-                audience.clone(),
-                binding.clone(),
-                reason.clone(),
-            ],
-        },
+        CodegenError::SubscribableCursorsExceedBody(payload) => {
+            let SubscribableCursorsExceedBodyPayload {
+                machine,
+                value,
+                audience,
+                binding,
+                reason,
+            } = payload.as_ref();
+            DiagnosticPayload {
+                code: DiagnosticCode::MeshCodegenSubscribableCursorsExceedBody,
+                stage: Stage::MeshCodegen,
+                actual: Some(binding.clone()),
+                // A larger body, fewer subscriptions or a smaller key: the
+                // deployment's or the document's to choose.
+                expected: None,
+                fix: None,
+                key_fragments: vec![
+                    machine.clone(),
+                    value.clone(),
+                    audience.clone(),
+                    binding.clone(),
+                    reason.clone(),
+                ],
+            }
+        }
     }
 }
 

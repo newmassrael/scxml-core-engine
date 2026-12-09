@@ -55,7 +55,10 @@ use crate::forge::value_type::{cbor_head_len, codec_cbor_max_len, TypeEnv, Value
 use crate::mesh::deploy::{
     DeployConfig, MachineConfig, SessionKeySource, MAX_MESH_MILLIS, MAX_SESSION_KEY_BYTES,
 };
-use crate::mesh::error::{CodegenError, DeployError, SubscribableAt, SubscriptionRole};
+use crate::mesh::error::{
+    CodegenError, DeployError, SubscribableAt, SubscribableCursorsExceedBodyPayload,
+    SubscribableUnsignedPayload, SubscriptionRole,
+};
 use crate::mesh::principal::DEFAULT_AUTHENTICATOR;
 use crate::model::SCXMLModel;
 
@@ -422,13 +425,15 @@ fn signed(
         else {
             continue;
         };
-        let refuse = |field: &'static str, reason: String| DeployError::SubscribableUnsigned {
-            machine: owner.to_string(),
-            binding: target.as_str().to_string(),
-            field,
-            publisher: publisher.to_string(),
-            value: value.to_string(),
-            reason,
+        let refuse = |field: &'static str, reason: String| {
+            DeployError::SubscribableUnsigned(Box::new(SubscribableUnsignedPayload {
+                machine: owner.to_string(),
+                binding: target.as_str().to_string(),
+                field,
+                publisher: publisher.to_string(),
+                value: value.to_string(),
+                reason,
+            }))
         };
         let authenticator = binding
             .extra
@@ -717,13 +722,15 @@ pub fn check_document(
                 }
             };
             if let Some(reason) = reason {
-                return Err(CodegenError::SubscribableCursorsExceedBody {
-                    machine: machine.to_string(),
-                    value: value.clone(),
-                    audience: member.to_string(),
-                    binding: target.as_str().to_string(),
-                    reason,
-                });
+                return Err(CodegenError::SubscribableCursorsExceedBody(Box::new(
+                    SubscribableCursorsExceedBodyPayload {
+                        machine: machine.to_string(),
+                        value: value.clone(),
+                        audience: member.to_string(),
+                        binding: target.as_str().to_string(),
+                        reason,
+                    },
+                )));
             }
         }
     }
@@ -1396,14 +1403,15 @@ topology:
             ),
         ] {
             match parse_deploy_str(&rewritten(&entries, old, new)) {
-                Err(DeployError::SubscribableUnsigned {
-                    machine: refused,
-                    binding: target,
-                    field: key,
-                    publisher,
-                    value,
-                    reason,
-                }) => {
+                Err(DeployError::SubscribableUnsigned(payload)) => {
+                    let SubscribableUnsignedPayload {
+                        machine: refused,
+                        binding: target,
+                        field: key,
+                        publisher,
+                        value,
+                        reason,
+                    } = *payload;
                     assert_eq!(refused, machine, "{old}");
                     assert_eq!(target, binding, "{old}");
                     assert_eq!(key, field, "{old}");
@@ -1708,13 +1716,14 @@ topology:
         };
         assert!(check_document("rooms", &model, &bounded(4 * one)).is_ok());
         match check_document("rooms", &model, &bounded(4 * one - 1)) {
-            Err(CodegenError::SubscribableCursorsExceedBody {
-                machine,
-                value,
-                audience,
-                binding,
-                reason,
-            }) => {
+            Err(CodegenError::SubscribableCursorsExceedBody(payload)) => {
+                let SubscribableCursorsExceedBodyPayload {
+                    machine,
+                    value,
+                    audience,
+                    binding,
+                    reason,
+                } = *payload;
                 assert_eq!(machine, "rooms");
                 assert_eq!(value, "board");
                 assert_eq!(audience, "phone");
@@ -1733,7 +1742,8 @@ topology:
 
         let unbounded = document(vec![published("board", Some("list<int64>"))], false);
         match check_document("rooms", &unbounded, &cfg) {
-            Err(CodegenError::SubscribableCursorsExceedBody { reason, .. }) => {
+            Err(CodegenError::SubscribableCursorsExceedBody(payload)) => {
+                let reason = &payload.reason;
                 assert!(reason.contains("no largest size"), "{reason}");
             }
             other => panic!("expected SubscribableCursorsExceedBody, got {other:?}"),

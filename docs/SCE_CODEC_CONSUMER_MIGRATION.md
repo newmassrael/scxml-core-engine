@@ -7592,11 +7592,13 @@ Landing: the commit that adds this section. No generated tree moves.
 
 Landing: the commit that adds this section. No generated tree moves.
 
-- **`DeployError` gains `SubscribableUnsigned { machine, binding, field, publisher, value, reason }`**,
-  `mesh/deploy-subscribable-unsigned`. **`CodegenError` gains `SubscribableMismatch { machine, value, reason }` and
-  `SubscribableCursorsExceedBody { machine, value, audience, binding, reason }`**,
-  `mesh/codegen-subscribable-mismatch` and `mesh/codegen-subscribable-cursors-exceed-body`. A consumer that matches
-  either enum exhaustively adds the arms.
+- **`DeployError` gains `SubscribableUnsigned(Box<SubscribableUnsignedPayload>)`**, whose payload holds
+  `machine, binding, field, publisher, value, reason`, `mesh/deploy-subscribable-unsigned`. **`CodegenError` gains
+  `SubscribableMismatch { machine, value, reason }` and
+  `SubscribableCursorsExceedBody(Box<SubscribableCursorsExceedBodyPayload>)`**, whose payload holds
+  `machine, value, audience, binding, reason`, `mesh/codegen-subscribable-mismatch` and
+  `mesh/codegen-subscribable-cursors-exceed-body`. Each payload is boxed so the enum stays under clippy's
+  `result_large_err` threshold. A consumer that matches either enum exhaustively adds the arms.
 - **`ResolvedView` gains `key: Vec<String>`**, the columns of a row that key the view's rows. A consumer that builds
   one by its fields writes the result's key.
 
