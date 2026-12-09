@@ -8,7 +8,8 @@
 // the value is refused on its own code, an open bound stands only where it names an
 // open value of the document, a whole collection is taken into a place of open bound
 // only where the build proves it fits, and every lane refuses the machine by name
-// until it opens one.
+// until it opens one: Rust opens one whose open bounds are those of a map whose values
+// lie in stripes (step 3), and refuses every other open bound naming that shape.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -259,22 +260,26 @@ fn a_child_that_declares_an_open_value_is_refused_at_its_invoke() {
     assert!(out.contains("cells"), "the child's value is named:\n{out}");
 }
 
-/// No lane opens a machine with an open value yet: every backend, and the
-/// Interpreter's lowering, refuses the document by name.
+/// Every lane but Rust opens no machine with an open value yet, and every
+/// backend but Rust, and the Interpreter's lowering, refuses the document by
+/// name. Rust opens one (docs/adr/0206, "Order of work", step 3) and holds an
+/// open bound only in a map whose values lie in stripes: the list of
+/// `instances` rows is refused by name, naming that shape.
 #[test]
 fn every_lane_refuses_a_machine_with_an_open_value_by_name() {
     let doc = statechart("", "", READS);
     for language in Language::ALL {
         let name = language.canonical_name();
         let (ok, out) = check(&["check", "-l", name], &doc);
+        assert!(!ok, "{name} opens no machine with an open list yet:\n{out}");
+        let landing = if *language == Language::Rust {
+            "docs/adr/0206, D4"
+        } else {
+            "docs/adr/0206, D7"
+        };
         assert!(
-            !ok,
-            "{name} opens no machine with an open value yet:\n{out}"
-        );
-        assert!(
-            out.contains("\"code\":\"generate/unsupported-feature\"")
-                && out.contains("docs/adr/0206, D7"),
-            "{name} refuses it by name:\n{out}"
+            out.contains("\"code\":\"generate/unsupported-feature\"") && out.contains(landing),
+            "{name} refuses it by name, naming {landing}:\n{out}"
         );
     }
     let (ok, out) = check(&["lower"], &doc);
@@ -286,4 +291,123 @@ fn every_lane_refuses_a_machine_with_an_open_value_by_name() {
         out.contains("generate/unsupported-feature") && out.contains("docs/adr/0206, D7"),
         "the Interpreter refuses it by name:\n{out}"
     );
+}
+
+/// A statechart whose one open bound is that of a map whose values lie in
+/// stripes (docs/adr/0206, D4): `frames`, a frame of at most `room` bytes for
+/// each of at most `instances` keys, declared with `attrs` beside its type,
+/// `decl` one more declaration, and the `go` transition holding `body`.
+fn striped(attrs: &str, decl: &str, body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="probe">
+  <datamodel>
+    <data id="room" sce:type="uint16" sce:from="open" sce:range-min="4" sce:range-max="64"/>
+    <data id="instances" sce:type="uint8" sce:from="open" sce:range-min="1"/>
+    <data id="frames" sce:type="map&lt;uint32, bytes[@room]&gt;[@instances]"{attrs}/>
+    <data id="held" sce:type="uint32" expr="0"/>
+    <data id="last" sce:type="bytes[64]" expr="''"/>
+{decl}
+  </datamodel>
+  <state id="s">
+    <transition event="go" type="internal">
+{body}
+    </transition>
+  </state>
+</scxml>
+"#
+    )
+}
+
+/// A body that puts into the map, counts it, asks it, reads a key of it, walks
+/// it lent where it stands, and removes from it and empties it.
+const STRIPED_WRITES: &str = r#"      <sce:put target="frames" key="held" expr="last"/>
+      <assign location="held" expr="len(frames)"/>
+      <if cond="has(frames, 7)"><assign location="last" expr="frames[7]"/></if>
+      <foreach array="frames" item="frame" sce:key="sensor"><assign location="held" expr="held + len(frame)"/></foreach>
+      <sce:remove target="frames" key="7"/>
+      <sce:clear target="frames"/>"#;
+
+/// Rust opens a machine whose open bounds are those of a map whose values lie
+/// in stripes (docs/adr/0206, "Order of work", step 3): the values it reads, the
+/// runs it is lent and its one constructor that takes them, the map over those
+/// runs, a put that answers a value past the open width, and a read of a key
+/// through the stripe that holds it.
+#[test]
+fn rust_opens_a_machine_whose_open_bounds_are_a_striped_maps() {
+    let doc = striped("", "", STRIPED_WRITES);
+    let out_dir = tempdir().expect("an output directory");
+    let out = out_dir.path().to_str().expect("a utf-8 path").to_string();
+    let (ok, printed) = check(&["generate", "-l", "rust", "-o", out.as_str()], &doc);
+    assert!(ok, "Rust opens the machine:\n{printed}");
+    let code: String = std::fs::read_dir(out_dir.path())
+        .expect("the output directory")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "rs"))
+        .map(|path| std::fs::read_to_string(path).expect("a generated file"))
+        .collect();
+    for part in [
+        "pub struct ProbeOpen",
+        "pub struct ProbeNeeds",
+        "pub struct ProbeLent<'sce_open>",
+        "::sce_rust_runtime::StripedMap<'sce_open, u32, u8,",
+        "::sce_rust_runtime::open::striped_map::<",
+        "pub fn open(",
+        "::sce_rust_runtime::portable::stripes::value",
+    ] {
+        assert!(code.contains(part), "the machine holds `{part}`:\n{code}");
+    }
+    assert!(
+        !code.contains("pub fn new_with_session_id("),
+        "a machine opened with values has no constructor that takes none:\n{code}"
+    );
+}
+
+/// Every other way of holding the striped map is refused by name on Rust,
+/// naming the shape it holds (docs/adr/0206, D4): published to a host, walked by
+/// a body that writes it, taken whole from another map, and an open bound of
+/// any other variable.
+#[test]
+fn rust_refuses_what_it_does_not_hold_of_a_striped_map_by_name() {
+    let cases = [
+        (
+            striped(r#" sce:direction="out""#, "", STRIPED_WRITES),
+            "is lent to no host",
+        ),
+        (
+            striped(
+                "",
+                "",
+                r#"      <foreach array="frames" item="frame" sce:key="sensor"><sce:remove target="frames" key="sensor"/></foreach>"#,
+            ),
+            "is walked where it stands",
+        ),
+        (
+            striped(
+                "",
+                r#"    <data id="spare" sce:type="map&lt;uint32, bytes[@room]&gt;[@instances]"/>"#,
+                r#"      <assign location="frames" expr="spare"/>"#,
+            ),
+            "taken whole into or out of no other map",
+        ),
+        (
+            striped(
+                "",
+                r#"    <data id="rows" sce:type="list&lt;uint32&gt;[@instances]"/>"#,
+                STRIPED_WRITES,
+            ),
+            "only in a map whose count and whose values' bound are open values",
+        ),
+    ];
+    for (doc, part) in cases {
+        let (ok, out) = check(&["check", "-l", "rust"], &doc);
+        assert!(!ok, "Rust refuses it:\n{out}");
+        assert!(
+            out.contains("\"code\":\"generate/unsupported-feature\"")
+                && out.contains(part)
+                && out.contains("docs/adr/0206, D4"),
+            "Rust refuses it by name, `{part}`:\n{out}"
+        );
+    }
 }

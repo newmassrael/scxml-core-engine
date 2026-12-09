@@ -532,7 +532,7 @@ pub const DECIMAL_BACKENDS: &[Language] = &[Language::Rust];
 /// listed here, before it reads the document's imports; so does the lowering
 /// every target shares, the Interpreter's among them, before it reads a
 /// variable.
-pub const OPEN_VALUE_BACKENDS: &[Language] = &[];
+pub const OPEN_VALUE_BACKENDS: &[Language] = &[Language::Rust];
 
 /// The backends of [`UNION_BACKENDS`] whose test profile (docs/SCE_TEST_PROFILE.md
 /// §11.9, §12.3) matches a union: a test template whose type reaches one,
