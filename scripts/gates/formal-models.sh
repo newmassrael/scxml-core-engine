@@ -502,6 +502,11 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties listen_ended_properties.scxml listen_exploration.scxml 1 \
         "ENDED-1 (<sce:always>): violated" \
         "the run in the documents:"
+    # docs/adr/0214, D8; docs/adr/0156, D17: a property of a deployment reads
+    # the text each of two lockers publishes in the form its model holds it,
+    # so a term written otherwise than the member's model writes it fails.
+    judge_properties published_values_deployed_properties.scxml published_values_deployed_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0214, D9: a post and the gate it guards, each of which keeps
     # silent as long as the other does, a bell that tells the gate it was
     # checked, and the two guarantees of their deployment judged both ways,

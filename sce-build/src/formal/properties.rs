@@ -3767,6 +3767,18 @@ fn compared(op: Comparison, l: Typed<Tla>, r: Typed<Tla>) -> Result<Typed<Tla>, 
     written_value(&computation).map(|tla| reads(tla, Ty::Bool))
 }
 
+/// `null` compared with a value of the type `against` (docs/adr/0055): the
+/// absent value of an optional value, and of nothing else.
+fn absent(against: &Ty) -> Result<Typed<Tla>, String> {
+    match against {
+        Ty::Value(Held::Optional(_)) => Ok(reads(Tla::atom("Absent".to_string()), Ty::Absent)),
+        other => Err(format!(
+            "compares {} with null, the absent value of an optional value alone",
+            other.word()
+        )),
+    }
+}
+
 /// The field `field` of `read`, a record the model holds (docs/adr/0156,
 /// D17), written as the model writes a field of a record of the machine's
 /// own, of the type its kind is read as ([`Ty::of_held`]).
@@ -4034,13 +4046,7 @@ impl Scope for PropertyScope<'_> {
     }
 
     fn null(&mut self, against: &Ty) -> Result<Typed<Tla>, String> {
-        match against {
-            Ty::Value(Held::Optional(_)) => Ok(reads(Tla::atom("Absent".to_string()), Ty::Absent)),
-            other => Err(format!(
-                "compares {} with null, the absent value of an optional value alone",
-                other.word()
-            )),
-        }
+        absent(against)
     }
 
     fn needs_integers(&mut self) {
