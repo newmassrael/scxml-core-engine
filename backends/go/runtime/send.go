@@ -163,17 +163,8 @@ func ClassifyTarget(target, ownSessionID string) SendTarget {
 	if target == ParentTarget {
 		return SendTarget{Kind: TargetParent}
 	}
-	if sessionID, ok := strings.CutPrefix(target, SCXMLSessionTargetPrefix); ok {
-		if sessionID == "" || sessionID == ownSessionID {
-			return SendTarget{Kind: TargetSelfExternal}
-		}
-		return SendTarget{Kind: TargetSession, ID: sessionID}
-	}
-	if located := SessionIDFromScxmlLocation(target); located != "" {
-		if located == ownSessionID {
-			return SendTarget{Kind: TargetSelfExternal}
-		}
-		return SendTarget{Kind: TargetSession, ID: located}
+	if session, ok := ClassifySessionTarget(target, ownSessionID); ok {
+		return session
 	}
 	if IsChildInvokeTarget(target) {
 		return SendTarget{Kind: TargetInvocation, ID: ExtractInvokeID(target)}
@@ -182,6 +173,40 @@ func ClassifyTarget(target, ownSessionID string) SendTarget {
 		return SendTarget{Kind: TargetMesh}
 	}
 	return SendTarget{Kind: TargetUnsupported}
+}
+
+// ClassifySessionTarget reads a target that names a session by its id, for
+// ClassifyTarget, and reports false for a value that is neither spelling of one.
+//
+// A session has two spellings of its address: `#_scxml_<id>`, the id as
+// written, and the location it publishes, `sce://scxml/<id>`, the id
+// percent-encoded (ScxmlProcessorLocation), whose escapes are read as the
+// octets RFC 3986 makes them; those octets are an id only when they are UTF-8.
+// The sender's own id, and the empty id of `#_scxml_`, is TargetSelfExternal;
+// a location whose id is empty or is not UTF-8 names no session and is
+// TargetUnreachable; any other id is TargetSession, which the engine reaches
+// only when it is the sender's parent or a running child. The one reading of
+// a session address on this runtime: ClassifyTarget takes it for every target
+// value, written or computed. tests/send_target/session_target_cases.json holds
+// the cases every lane's reader is held to.
+func ClassifySessionTarget(target, ownSessionID string) (SendTarget, bool) {
+	if sessionID, ok := strings.CutPrefix(target, SCXMLSessionTargetPrefix); ok {
+		if sessionID == "" || sessionID == ownSessionID {
+			return SendTarget{Kind: TargetSelfExternal}, true
+		}
+		return SendTarget{Kind: TargetSession, ID: sessionID}, true
+	}
+	if !strings.HasPrefix(target, scxmlLocationPrefix) {
+		return SendTarget{}, false
+	}
+	switch located := SessionIDFromScxmlLocation(target); located {
+	case "":
+		return SendTarget{Kind: TargetUnreachable}, true
+	case ownSessionID:
+		return SendTarget{Kind: TargetSelfExternal}, true
+	default:
+		return SendTarget{Kind: TargetSession, ID: located}, true
+	}
 }
 
 // RequiresTargetAttribute checks if send type requires a target attribute

@@ -3,7 +3,10 @@
 
 package sce
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // IoProcessorDescriptor is one entry of the _ioprocessors system variable:
 // the key it is filed under, and the address external entities use to reach
@@ -38,7 +41,9 @@ func ScxmlProcessorLocation(sessionID string) string {
 }
 
 // SessionIDFromScxmlLocation returns the session id an SCXML Event I/O
-// Processor location names, or "" when the argument is not such a location.
+// Processor location names, or "" when the argument is not such a location or
+// names no session: nothing after the prefix, or escapes whose octets are not
+// UTF-8 (RFC 3986 reads an escape as one octet, and a session id is a text).
 //
 // The inverse of ScxmlProcessorLocation, kept beside it so the two spellings of
 // one address cannot drift apart. §scxml-C-1 requires the location a session
@@ -48,7 +53,11 @@ func SessionIDFromScxmlLocation(uri string) string {
 	if len(uri) <= len(scxmlLocationPrefix) || !strings.HasPrefix(uri, scxmlLocationPrefix) {
 		return ""
 	}
-	return percentDecode(uri[len(scxmlLocationPrefix):])
+	id := percentDecode(uri[len(scxmlLocationPrefix):])
+	if !utf8.ValidString(id) {
+		return ""
+	}
+	return id
 }
 
 // ScxmlOrigin is the origin the SCXML Event I/O Processor writes for an event
@@ -180,9 +189,11 @@ func percentEncode(value string) string {
 	return encoded.String()
 }
 
-// percentDecode reverses percentEncode. A malformed escape is left verbatim
-// rather than dropped: the input is an address a document supplied, and
-// silently rewriting it would turn a bad target into a different valid one.
+// percentDecode reverses percentEncode: each escape is the one octet RFC 3986
+// reads it as, and every other byte is itself. A malformed escape is left
+// verbatim rather than dropped: the input is an address a document supplied,
+// and silently rewriting it would turn a bad target into a different valid one.
+// The result is octets; whether they are a text is the caller's question.
 func percentDecode(value string) string {
 	var decoded strings.Builder
 	decoded.Grow(len(value))
