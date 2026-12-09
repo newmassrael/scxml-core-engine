@@ -369,12 +369,12 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        `well-formed` one for every operator (ADR 0169, D2.1), which its check discharges, and a `total` one for
        each whose operation function states a `REQUIRE` (D2.2), which the interval analysis discharges, each
        named by its `<sce:op>` and its value. This is the input ADR 0169's manifest reads; the manifest's rows
-       for a tensor graph are not added here.
+       for a tensor graph are not added here (step 6 names them).
      - Not built: a linear constraint over the elements, which needs the polyhedra of D2's fourth point rather
        than intervals; and the check of the domain at the entry of a generated function, which belongs with the
        lowering of step 6 (built since, step 6).
 6. The Rust lowering, its fixtures in the numerical harness, and the amendments of `SCE_FORGE.md` §3.2, §8 and §10.
-   - Built 2026-12-09: `sce_build::forge::tensor_graph::rust` and `forge/rust/tensor_graph.rs.jinja2` lower a graph
+   - Built 2026-12-09: `sce_build::forge::tensor_graph::lowering` and `forge/rust/tensor_graph.rs.jinja2` lower a graph
      the build admits to one function of its inputs, each a reference to a fixed-size array of the integer type its
      elements are held in (`bool` for `bool_t`, `i8` for `i4_t` and `i8_t`, `i16`, `i32`, `i64` for `i48_t`),
      whose outputs are one struct of such arrays (`RustDeriveCategory::TensorGraphOutputs`). A CONST is a `static`
@@ -395,12 +395,49 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
      (`kinds/tensor-graph.rs.jinja2`) that holds the function to it bit for bit. Every case of the oracle is held to
      the reference evaluator (`tensor_graph::evaluate_graph`) by
      `sce-build/tests/a_tensor_graph_is_held_to_tosa_integer_profile.rs`, so the oracle is the evaluator's.
-   - `codegen_matrix::TENSOR_GRAPH_BACKENDS` is `[Rust]`; every other backend, and the Interpreter, refuses a tensor
-     graph by name (`generate/unsupported-feature`) and its harness leaves the fixture out.
+   - The other six lanes, built since 2026-12-09, one commit each: C11, C++, Go, Kotlin, Python and Swift print the
+     same lowering, each with its template `forge/<lane>/tensor_graph.<ext>.jinja2` and its harness fragment
+     `conformance/kinds/tensor-graph.<ext>.jinja2`, which holds the function to the oracle of `tensor_graph_mlp`.
+     - One lowering decides what every lane prints: `tensor_graph::lowering::Unit`, the graph's parameters, its
+       statics, the steps that compute each value read (fill, copy, sum, clip, product, index of the greatest,
+       scale), the check of the domain at the entry and the outputs. Every integer a step computes with, the
+       multiplier, shift and rounding term of a scale, the clip of an unsigned result and the offset each argument is
+       read at, is computed there once from the constants; a template only spells it in its language.
+     - Each element is held in the language's integer type of its width. A lane whose array type does not state its
+       length checks it at the entry by its own failure for a misuse (Kotlin's `require`, Swift's `precondition`,
+       Python's `ValueError`); C11 declares it in the parameter's type. An input outside the domain is the forge
+       runtime's `precondition` failure in each.
+     - A local is never spelled as a name the lane's body calls bare (`len` and `range` in Python, `precondition`
+       in Swift): it is shifted off it, and a graph whose function is spelled as one is refused by name.
+   - `codegen_matrix::TENSOR_GRAPH_BACKENDS` lists every backend, and the refusal of a lane that does not lower a
+     graph (`tensor_graph::NOT_GENERATED`) is retired with its last caller. The Interpreter runs no forge document.
    - `SCE_FORGE.md`: §3.2 lists the kind among the document-level kinds and among those not yet inline-eligible
      (D8), §8 gains its row, and §10's Axis 1 row and an "Application" entry record the admission (D1).
-   - Not built: the run of the TOSA reference model over the fixture (D9.2) and the Verus proof (D9.3); the
-     obligations' rows in ADR 0169's manifest, which `tensor_graph::obligations` lists for it to read; another lane.
+   - The generator's witness covers `sce-tensor-graph-reference`, whose checks and interval analysis decide which
+     graph the generator admits, so a change to them moves the generator's digest.
+   - Not built: the run of the TOSA reference model over the fixture (D9.2) and the Verus proof (D9.3); and the
+     rows of ADR 0169's manifest, which `sce-codegen formal obligations` lists for no document but a statechart.
+     They are, for a tensor graph read at the build's limits, exactly:
+     - Its entry under `documents` is `{document, kind: "tensor-graph", source_hash}`, with no `model`.
+     - One obligation for each that `tensor_graph::obligations` returns, in its order (document order, the
+       `well-formed` one of an operator before its `total` one): `kind` the `ObligationKind::name`,
+       `node` `/scxml/sce:op[@output='<output>']`, which names the operator while the document keeps it since
+       a value is defined once, `name` `<kind>:<document>:<node>`, `statement` the `Obligation::statement`,
+       and `dischargers` the one `ObligationKind::discharger` names, `["operator-check"]` or
+       `["interval-analysis"]`.
+     - Its `inputs` are `{document, generator}`: the document's source hash, which holds each CONST file's
+       digest, and the generator's digest, since the evaluator that discharges it is the generator's own code. Its
+       `key` is `KeyInputs::obligation(kind)` fed `statement`, `node`, `document`, `features` and
+       `generator`, in that order; no limit of a statechart's queue and no pinned model checker is an input.
+     - `tensor_graph_mlp` has 27: a `well-formed` one for each of its 20 operators, and a `total` one for its
+       MATMUL, its two ADDs, its two RESCALEs, its CLAMP and its ARGMAX.
+     - What the manifest gains with them: `schemas/sce-obligations.v1.schema.json` admits the kinds
+       `well-formed` and `total`, the dischargers `operator-check` and `interval-analysis`, and the inputs of a
+       graph's obligation beside a statechart's (pre-release, so the change needs no version); `UNDERIVED` keeps
+       both kinds for a statechart, its reason narrowed to it; and `formal::obligations::listing` counts a graph's
+       obligations by its operators in place of "no obligation is derived yet". Every row is discharged when the
+       document is read, since `tensor_graph::check` refuses a graph one of them fails; the manifest lists it so
+       that a set's account is whole (ADR 0169, D5).
 7. The remaining PRO-INT operators, one at a time, toward D4's end state, which is the release (D4).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
