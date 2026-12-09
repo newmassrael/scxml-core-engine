@@ -842,6 +842,9 @@ pub struct Product {
     /// index (`desk[2]`, docs/adr/0214, the amendment of 2026-12-09, S2). As
     /// many as `members` where no member is a family, numbered alike.
     pub sessions: Vec<String>,
+    /// The member each session is of, by the session's place in `sessions`:
+    /// the member's place in `members`.
+    pub session_members: Vec<usize>,
     pub wires: Vec<Wire>,
     /// Each journal a member follows, in order of the member that keeps it
     /// and then of the one that follows: the journal numbered `n` from 1 is
@@ -1022,7 +1025,7 @@ impl Product {
         after: &behaviour::State,
     ) -> Result<Placed, String> {
         if let Some((number, "")) = numbered(action, "Step") {
-            let member = self.member(number)?;
+            let member = self.session(number)?;
             let told = after
                 .variables
                 .get(&format!("m{number}_told"))
@@ -1043,8 +1046,17 @@ impl Product {
                 "a step of its interpreter".to_string(),
             ));
         }
+        if let Some((number, "")) = numbered(action, "Inside") {
+            let member = self.session(number)?;
+            return Ok(Placed::of(
+                action,
+                member,
+                Vec::new(),
+                "a step inside it, of a child its <invoke>s start".to_string(),
+            ));
+        }
         if let Some((number, "")) = numbered(action, "Arrive") {
-            let member = self.member(number)?;
+            let member = self.session(number)?;
             return Ok(Placed::of(
                 action,
                 member,
@@ -1052,20 +1064,53 @@ impl Product {
                 "an event from its environment".to_string(),
             ));
         }
+        // docs/adr/0214, the amendment of 2026-12-09, S3 and S4: what comes to
+        // a family is the family's, by the member's number.
+        for (prefix, what) in [
+            ("OpenFamily", "the environment opens an instance of it"),
+            (
+                "ArriveFamily",
+                "an event from its environment, to one of its sessions",
+            ),
+        ] {
+            if let Some((number, "")) = numbered(action, prefix) {
+                let member = self.member(number)?;
+                return Ok(Placed::of(action, member, Vec::new(), what.to_string()));
+            }
+        }
         for (prefix, between) in [("Deliver", "to"), ("Lose", "to"), ("Take", "of")] {
-            let Some((first, rest)) = numbered(action, prefix) else {
+            let Some((first, second)) = action
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.split_once(between))
+            else {
                 continue;
             };
-            let Some((second, "")) = numbered(rest, between) else {
+            let (Some(first), Some(second)) = (self.receiving(first), self.receiving(second))
+            else {
                 continue;
             };
-            let (from, to) = (self.member(first)?, self.member(second)?);
+            let ((first, from), (second, to)) = (first?, second?);
             let (at, what) = match prefix {
-                "Deliver" => (to, format!("an event off the wire from `{}`", from.name)),
-                "Lose" => (from, format!("the wire to `{}` drops an event", to.name)),
-                _ => (from, format!("an entry of the journal of `{}`", to.name)),
+                "Deliver" => (second, format!("an event off the wire from `{from}`")),
+                "Lose" => (first, format!("the wire to `{to}` drops an event")),
+                _ => (first, format!("an entry of the journal of `{to}`")),
             };
             return Ok(Placed::of(action, at, Vec::new(), what));
+        }
+        if let Some((number, rest)) = numbered(action, "Group") {
+            if let Some((by, "")) = numbered(rest, "to") {
+                let group = number
+                    .checked_sub(1)
+                    .and_then(|at| self.groups.get(at))
+                    .ok_or_else(|| format!("the product holds no causal group {number}"))?;
+                let member = self.session(by)?;
+                return Ok(Placed::of(
+                    action,
+                    member,
+                    Vec::new(),
+                    format!("a change of the causal group `{}` comes to it", group.name),
+                ));
+            }
         }
         for prefix in ["Open", "Hear", "Refuse", "End"] {
             let Some((number, rest)) = numbered(action, prefix) else {
@@ -1141,6 +1186,38 @@ impl Product {
             .checked_sub(1)
             .and_then(|at| self.members.get(at))
             .ok_or_else(|| format!("the product holds no member {number}"))
+    }
+
+    /// The member the session numbered `number` from 1 is of: the instance
+    /// `M<number>` of the module, one of a family's sessions or a member's
+    /// one (docs/adr/0214, the amendment of 2026-12-09, S2).
+    fn session(&self, number: usize) -> Result<&WrittenMember, String> {
+        number
+            .checked_sub(1)
+            .and_then(|at| self.session_members.get(at))
+            .and_then(|member| self.members.get(*member))
+            .ok_or_else(|| format!("the product holds no session {number}"))
+    }
+
+    /// What `text`, a side of the name of an action between two parties,
+    /// names: `Family<k>`, the family of the member numbered `k`, or the
+    /// number of a session; with the member, and the words a step names the
+    /// party by, the session's name or the family's member's. None where it
+    /// names neither.
+    fn receiving(&self, text: &str) -> Option<Result<(&WrittenMember, &str), String>> {
+        if let Some((k, "")) = numbered(text, "Family") {
+            return Some(self.member(k).map(|member| (member, member.name.as_str())));
+        }
+        let (number, "") = numbered(text, "")? else {
+            return None;
+        };
+        Some(self.session(number).map(|member| {
+            let named = self
+                .sessions
+                .get(number - 1)
+                .map_or(member.name.as_str(), String::as_str);
+            (member, named)
+        }))
     }
 }
 
@@ -2320,6 +2397,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         text,
         members: written,
         sessions: session_names,
+        session_members: session_member,
         wires,
         journals,
         links,
@@ -3529,6 +3607,8 @@ fn module_text(parts: &Parts<'_>) -> String {
         if instance.children {
             let mut kept = vec!["wires".to_string(), "cut".to_string()];
             kept.extend(journals_kept());
+            kept.extend(links_but(&[]));
+            kept.extend(groups_kept());
             kept.extend(others(&[number]));
             kept.extend(parts.families_kept(None, true));
             text.push_str(&format!(
@@ -3559,6 +3639,7 @@ fn module_text(parts: &Parts<'_>) -> String {
             let mut left = vec!["wires".to_string(), "cut".to_string()];
             left.extend(journals_kept());
             left.extend(links_but(&[]));
+            left.extend(groups_kept());
             left.extend(others(&[]));
             left.extend(parts.families_kept(Some(member), true));
             text.push_str(&format!(
@@ -3579,6 +3660,7 @@ fn module_text(parts: &Parts<'_>) -> String {
         let mut kept = vec!["wires".to_string(), "cut".to_string()];
         kept.extend(journals_kept());
         kept.extend(links_but(&[]));
+        kept.extend(groups_kept());
         kept.extend(others(&parts.numbers(member)));
         let arrives = match family.keyed {
             Keyed::Opened => {
@@ -5995,6 +6077,169 @@ mod tests {
                 leads.text
             );
         }
+    }
+
+    /// The text of the action `name` of a product's module `text`, from its
+    /// name to the blank line that ends it.
+    fn action_text<'t>(text: &'t str, name: &str) -> &'t str {
+        let head = format!("\n{name} ==\n");
+        let at = text
+            .find(&head)
+            .unwrap_or_else(|| panic!("no action {name} in\n{text}"))
+            + 1;
+        let rest = &text[at..];
+        &rest[..rest.find("\n\n").unwrap_or(rest.len())]
+    }
+
+    /// The talk fixture with the group's view cut to the asker and the
+    /// answerer, so that the reader is no member of the group and its
+    /// environment gives it what they say, held as the family `family`.
+    fn talk_beside(family: Family) -> Documents {
+        let mut documents = talk("talk_exploration.scxml");
+        for at in [0, 1] {
+            documents.members[at].channels.insert(
+                "talk".to_string(),
+                Channel::Causal(CausalView {
+                    name: "talk".to_string(),
+                    machines: vec!["asker".to_string(), "answerer".to_string()],
+                }),
+            );
+        }
+        documents.members[2].family = Some(family);
+        documents
+    }
+
+    /// docs/adr/0214, D6 and the amendment of 2026-12-09: a causal group whose
+    /// view names a member the product holds as a family is refused by name,
+    /// since the group's model holds its members by their machines, one
+    /// session each. Turns red if such a group is judged as though the family
+    /// were one session.
+    #[test]
+    fn a_family_in_a_causal_groups_view_is_refused_by_name() {
+        let mut documents = talk("talk_exploration.scxml");
+        documents.members[2].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Client,
+            max_instances: None,
+        });
+        let refusals = untranslated(&documents);
+        let expected = "the causal group `talk` names `reader` in its view, which the product \
+                        holds as a family of sessions: a change of a group a family is in has no \
+                        translation until each session is a member of the group of its own \
+                        (docs/adr/0214, D6 and the amendment of 2026-12-09)";
+        assert!(
+            refusals.iter().any(|refusal| refusal == expected),
+            "{refusals:?}"
+        );
+    }
+
+    /// docs/adr/0214, D6 and the amendment of 2026-12-09, S14: where the
+    /// product's events carry their origin, as beside an open machine, a
+    /// change comes to its reader with its maker's address for its origin,
+    /// told by the author the group's log holds; and the actions of the open
+    /// machine's family leave the group as it is. Turns red if a change comes
+    /// with no origin or another maker's, or an action of the family leaves
+    /// the group's variables unsaid.
+    #[test]
+    fn a_change_beside_an_open_machine_comes_with_its_makers_origin() {
+        let product = write(&talk_beside(Family {
+            sessions: 2,
+            keyed: Keyed::Opened,
+            max_instances: Some(2),
+        }))
+        .expect("a product");
+        let routes = || BTreeSet::from(["#talk".to_string()]);
+        assert_eq!(
+            product.groups,
+            [Group {
+                name: "talk".to_string(),
+                members: vec![0, 1],
+                authors: BTreeMap::from([(0, routes()), (1, routes())]),
+            }]
+        );
+        assert_eq!(
+            product.sessions,
+            ["asker", "answerer", "reader[1]", "reader[2]"]
+        );
+        let text = &product.text;
+        for (action, maker, reader) in [("Group1to1", 2, 1), ("Group1to2", 1, 2)] {
+            let given = action_text(text, action);
+            assert!(
+                given.contains(&format!(
+                    "/\\ M{reader}!PArrive(CASE g1_log[p_i].author = {maker} -> \
+                     WithOrigin(Carried(g1_carried[p_i]), "
+                )),
+                "{given}"
+            );
+        }
+        assert!(!text.contains("Group1to3 =="), "{text}");
+        for action in ["OpenFamily3", "ArriveFamily3"] {
+            let left = action_text(text, action);
+            assert!(
+                left.contains("gvars1") && left.contains("crowded"),
+                "{left}"
+            );
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S2: a run of a product
+    /// that holds a family is placed by the sessions its actions number: a
+    /// step or a delivery of a session at the member it is a session of, a
+    /// delivery to a family at the family's member, and a change of a causal
+    /// group at its reader. Turns red if a session's number is read as a
+    /// member's, an action of a family is not placed, or a change is placed
+    /// at another member.
+    #[test]
+    fn a_run_of_a_product_with_a_family_is_placed_by_its_sessions() {
+        let mut documents = holders("holders_exploration.scxml");
+        documents.members[2].family = Some(Family {
+            sessions: 2,
+            keyed: Keyed::Client,
+            max_instances: None,
+        });
+        let product = write(&documents).expect("a product");
+        assert_eq!(product.session_members, [0, 1, 2, 2]);
+        let none = || vec![("cut", "FALSE".to_string())];
+        let output = reported(&[
+            ("", none()),
+            ("Step4", vec![("m4_told", told(&[]))]),
+            ("Deliver1toFamily3", none()),
+            ("Deliver4to2", none()),
+            ("Lose3to1", none()),
+            ("ArriveFamily3", none()),
+        ]);
+        let said: Vec<(String, String)> = product
+            .placed(&output)
+            .expect("the run is placed")
+            .into_iter()
+            .map(|step| (step.member, step.what))
+            .collect();
+        let pair = |member: &str, what: &str| (member.to_string(), what.to_string());
+        assert_eq!(
+            said,
+            [
+                pair("ledger", "a step of its interpreter"),
+                pair("ledger", "an event off the wire from `first`"),
+                pair("second", "an event off the wire from `ledger[2]`"),
+                pair("ledger", "the wire to `first` drops an event"),
+                pair(
+                    "ledger",
+                    "an event from its environment, to one of its sessions"
+                ),
+            ]
+        );
+        for action in ["Step5", "Deliver1toFamily4", "Group1to1"] {
+            let unknown = reported(&[("", none()), (action, none())]);
+            assert!(product.placed(&unknown).is_err(), "{action} is placed");
+        }
+
+        let talked = write(&talk("talk_exploration.scxml")).expect("a product");
+        let output = reported(&[("", none()), ("Group1to3", none())]);
+        let placed = talked.placed(&output).expect("the run is placed");
+        assert_eq!(
+            (placed[0].member.as_str(), placed[0].what.as_str()),
+            ("reader", "a change of the causal group `talk` comes to it")
+        );
     }
 
     /// docs/adr/0214, D7: an exploration of a deployment names machines the
