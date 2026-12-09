@@ -561,7 +561,11 @@ COST_MEASURED: dict[str, str] = {
 # 42 -> 43 on 2026-12-09, the same direction: `cpp-thread-safe` arrived as the
 # lane for the event queue's thread-safety cases, which no tree compiled, with
 # the cost of the nearest gate, `ecma262-lowered-cpp`. Its first run reads it.
-UNMEASURED_COST_CEILING = 43
+# 43 -> 44 on 2026-12-09, the same direction: `cpp-thread-safe-suites` arrived
+# as the lane that runs the C++ W3C label and the BasicHTTP integration cases
+# in that configuration, priced at w3c-tests.yml's median. Its first run reads
+# it.
+UNMEASURED_COST_CEILING = 44
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -5413,7 +5417,9 @@ OPTION_GUARDED_TESTS: dict[str, tuple[tuple[str, str, str], ...]] = {
     ),
     # The event queue built thread-safe, in a tree of its own.
     "SCE_THREAD_SAFE": (
-        ("cpp-thread-safe", "scripts/gates/cpp-thread-safe.sh", r"-DSCE_THREAD_SAFE=ON\b"),),
+        ("cpp-thread-safe", "scripts/gates/lib.sh", r"-DSCE_THREAD_SAFE=ON\b"),
+        ("cpp-thread-safe", "scripts/gates/cpp-thread-safe.sh",
+         r"^sce_gate_thread_safe_tree \"\$BUILD_DIR\" thread_safe$"),),
     # The install-tree consumer: its gate builds a tree of its own and runs the
     # script the option registers, without ctest.
     "SCE_BUILD_INSTALL_CONSUMER_TEST": (

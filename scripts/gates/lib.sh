@@ -971,6 +971,139 @@ _sce_gate_w3c_report_attr() {
     sed -n "/[^a-z]$2=\"[0-9]\{1,\}\"/{s/.*[^a-z]$2=\"\([0-9]\{1,\}\)\".*/\1/p;q;}" "$1"
 }
 
+# ── A tree built thread-safe, under ThreadSanitizer ────────────────────
+#
+# `cpp-thread-safe` and `cpp-thread-safe-suites` build the engine with
+# SCE_THREAD_SAFE=ON and run what they build under ThreadSanitizer. Each keeps a
+# tree of its own, scoped to the test families it runs, and the two trees
+# differ in those families alone: one tree shared by both would be configured
+# again whenever the other gate had run in it, and the larger configure of the
+# second gate would be paid by every run of the first. Both configure, read
+# back and start their programs here, so the two trees are one configuration.
+#
+# WHY A TREE OF ITS OWN: the definition SCE_THREAD_SAFE makes is PUBLIC on
+# sce_base, so the option is a property of the whole tree, as SCE_SCRIPT_ENGINE
+# is for `ecma262-lowered-cpp`; and ThreadSanitizer is a setting of the whole
+# program (ENABLE_TSAN in the root CMakeLists.txt, which acts on a Debug tree
+# only). The families a tree registers (SCE_TEST_FAMILIES,
+# cmake/SCETestFamilies.cmake) keep every other suite unconfigured, unplanned
+# and unbuilt there. The tree is kept between runs as a build cache, as
+# `build_lua` is.
+#
+# Usage: sce_gate_thread_safe_tree <build dir> <families>
+#   <build dir>  a `build_*` leaf .gitignore names (the root CMakeLists refuses
+#                a build directory whose leaf is not `build` or `build_*`)
+#   <families>   the test families the tree registers, as a CMake list
+# Fails the gate when the configure fails, or when the tree's cache holds
+# another configuration than the one asked for.
+sce_gate_thread_safe_tree() {
+    local dir="$1" families="$2" codegen
+    # The root configure resolves the generator (cmake/SCEFindCodegen.cmake),
+    # so it is resolved the way every other in-tree consumer resolves it.
+    codegen="$(sce_gate_codegen)" \
+        || sce_gate_fail "could not provide sce-codegen, which the configure of the main project needs"
+
+    sce_gate_step "configuring $dir: SCE_THREAD_SAFE=ON, ThreadSanitizer, the test families $families"
+    sce_gate_configure_tree "$SCE_REPO_ROOT" "$dir" \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DENABLE_TSAN=ON \
+          -DSCE_THREAD_SAFE=ON \
+          -DSCE_TEST_FAMILIES="$families" \
+          -DBUILD_EXAMPLES=OFF \
+          -DSCE_CODEGEN="$codegen" \
+        || { tail -40 "$dir/sce_gate_configure.log" >&2; sce_gate_fail "SCE_THREAD_SAFE=ON configure of $dir"; }
+
+    # What the configure decided, read back from the cache rather than assumed
+    # from the arguments: a kept tree, or a cache restored by CI, could hold
+    # other values, and the gate would then describe a tree that does not exist.
+    local safe tsan type registered
+    safe="$(_sce_gate_cache_value "$dir" SCE_THREAD_SAFE)"
+    tsan="$(_sce_gate_cache_value "$dir" ENABLE_TSAN)"
+    type="$(_sce_gate_cache_value "$dir" CMAKE_BUILD_TYPE)"
+    registered="$(_sce_gate_cache_value "$dir" SCE_TEST_FAMILIES)"
+    [[ "$safe" == ON ]] \
+        || sce_gate_fail "$dir is configured with SCE_THREAD_SAFE='$safe', not ON: the queue would be built without its lock"
+    [[ "$tsan" == ON && "$type" == Debug ]] \
+        || sce_gate_fail "$dir is configured with ENABLE_TSAN='$tsan' and CMAKE_BUILD_TYPE='$type'; ThreadSanitizer is built only with ENABLE_TSAN=ON in a Debug tree"
+    [[ "$registered" == "$families" ]] \
+        || sce_gate_fail "$dir registers the test families '$registered', not '$families'"
+}
+
+# The value <name> holds in the CMake cache of the tree <dir>, whatever its type.
+_sce_gate_cache_value() {
+    sed -n "s/^$2:[A-Z]*=//p" "$1/CMakeCache.txt"
+}
+
+# The command a gate's tests are started under, read by the runs of this file
+# that start a tree's programs (`sce_gate_w3c_cpp_suite`). Empty, but where
+# `sce_gate_tsan_start` found that ThreadSanitizer starts on this machine only
+# with address randomisation off.
+SCE_GATE_RUN_UNDER=()
+
+# Usage: sce_gate_tsan_start <program> <list file> [<argument>...]
+#
+# Hold <program> to being ThreadSanitizer's, find how this machine starts one,
+# and leave the list of the cases it holds in <list file>: the program is asked
+# for `--gtest_list_tests` with the arguments given (a `--gtest_filter`, say).
+# Exports TSAN_OPTIONS and sets SCE_GATE_RUN_UNDER for every program of the
+# tree, since the reason a program cannot start is the machine's and not the
+# program's. Ends the gate with 3 (it cannot run) when ThreadSanitizer cannot
+# start here at all.
+sce_gate_tsan_start() {
+    local program="$1" list="$2"
+    shift 2
+
+    # The program is ThreadSanitizer's, or a run would judge a program that
+    # reports no race at all. An instrumented module calls the runtime's
+    # initialiser from its constructor, under GCC and Clang alike. The symbols
+    # are read whole before they are searched: `nm | grep -q` is a race under
+    # pipefail, `grep` closing the pipe while `nm` still writes.
+    local symbols
+    symbols="$(nm "$program")" \
+        || sce_gate_fail "could not read the symbols of $program"
+    grep -q '__tsan_init' <<<"$symbols" \
+        || sce_gate_fail "$program is not compiled with ThreadSanitizer (no __tsan_init): the -fsanitize=thread of ENABLE_TSAN did not reach it"
+
+    # halt_on_error: the first race ends the program, non-zero, with its report.
+    # ignore_noninstrumented_modules: the system's libraries are not built with
+    # ThreadSanitizer, and their accesses are not the engine's.
+    export TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:ignore_noninstrumented_modules=1"
+
+    # WHETHER ThreadSanitizer CAN START HERE. Its runtime keeps its shadow memory
+    # at fixed addresses and refuses to start when the kernel has placed a
+    # mapping where it does not expect one ("unexpected memory mapping"; a newer
+    # runtime says its "memory layout is incompatible" and tries to turn the
+    # randomisation off itself), which a kernel randomising mmap with more bits
+    # than the runtime knows does: measured 2026-09-25 on the build machine
+    # (scripts/build_tsan.sh), every program died so before its first test and
+    # ran to completion under `setarch -R`. So the program is asked for its list
+    # of cases first, and when the runtime refuses, asked again with address
+    # randomisation off. A sandbox that refuses that too (Docker's default
+    # seccomp profile refuses the personality it asks for) is a fact about the
+    # machine, not about the tree.
+    SCE_GATE_RUN_UNDER=()
+    if "$program" --gtest_list_tests "$@" >"$list" 2>&1; then
+        return 0
+    fi
+    grep -qE 'unexpected memory mapping|memory layout is incompatible' "$list" || {
+        cat "$list" >&2
+        sce_gate_fail "$program did not list its cases"
+    }
+    local refused
+    refused="$(mktemp)"
+    sce_gate_on_exit "rm -f '$refused'"
+    SCE_GATE_RUN_UNDER=(setarch "$(uname -m)" -R)
+    if ! "${SCE_GATE_RUN_UNDER[@]}" true 2>"$refused"; then
+        cat "$list" "$refused" >&2
+        sce_gate_cannot_run "ThreadSanitizer's runtime refused this kernel's address layout, and this machine will not turn address randomisation off for it (setarch -R, above). Nothing is claimed about the tree; run the gate where vm.mmap_rnd_bits is at most 28, or where setarch -R is allowed."
+    fi
+    "${SCE_GATE_RUN_UNDER[@]}" "$program" --gtest_list_tests "$@" >"$list" 2>&1 || {
+        cat "$list" >&2
+        sce_gate_fail "$program did not list its cases with address randomisation off either"
+    }
+    sce_gate_step "ThreadSanitizer starts here only with address randomisation off; the cases run under setarch -R"
+}
+
 # ── The C++ W3C programs of one tree ──────────────────────────────────
 #
 # tests/w3c/W3CPrograms.cmake declares, in every tree that includes it (the
@@ -1060,7 +1193,11 @@ sce_gate_w3c_cpp_suite() {
     # in the log either way.
     # Through `sce_gate_tested`, so a red run ends with the one test number to
     # rerun (its program built alone, `ctest -R '^w3c_cpp_<n>$'`).
-    sce_gate_tested --quiet --log "$log" -- env SPDLOG_LEVEL="${SPDLOG_LEVEL:-off}" \
+    # Under what the gate starts its tests under (SCE_GATE_RUN_UNDER, empty
+    # but where ThreadSanitizer needs address randomisation off), which ctest
+    # and every program it starts inherit.
+    sce_gate_tested --quiet --log "$log" -- ${SCE_GATE_RUN_UNDER[@]+"${SCE_GATE_RUN_UNDER[@]}"} \
+        env SPDLOG_LEVEL="${SPDLOG_LEVEL:-off}" \
         ctest --test-dir "$dir" -L w3c_cpp ${selection[@]+"${selection[@]}"} \
               --output-on-failure --no-tests=error -j "$(sce_build_jobs)" \
         || status=$?
@@ -1087,8 +1224,12 @@ sce_gate_w3c_cpp_suite() {
         sce_gate_fail "ran $SCE_GATE_W3C_EXECUTED of the $expected test(s) of $what (full log: $log)"
     fi
 
+    # The whole label, unplanned or planned as one shard, is held to every
+    # fixture of the registry.
     local cases collect_status=0 whole=()
-    [[ -n "$plan" ]] || whole=(--whole)
+    if [[ -z "$plan" ]] || [[ "$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["count"])' "$plan/plan.json")" == 1 ]]; then
+        whole=(--whole)
+    fi
     cases="$(python3 tests/w3c/scripts/w3c_reports.py collect \
         --registry tests/w3c/conformance/fixtures.json --runs "$runs" \
         --tests "$tests_file" --out "$report/w3c_test_results.xml" ${whole[@]+"${whole[@]}"})" \
