@@ -43,7 +43,7 @@ use crate::forge::exemption::{self, Exemption};
 use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr};
 use crate::forge::generator::ImportContext;
 use crate::forge::import_source::Imported;
-use crate::forge::intrinsic_registry::{operation_cost, Operation};
+use crate::forge::intrinsic_registry::{operation_cost, placing_comparisons, Operation};
 use crate::forge::model::{
     AlgorithmConstType, AlgorithmModel, AlgorithmStmt, EventSchemaModel, ForgeDocument,
     ForgeImport, ForgeKind, SceType,
@@ -76,10 +76,13 @@ pub enum Shape {
     /// A list of at most `len` elements, each an `elem`.
     Seq { len: Term, elem: Box<Shape> },
     /// A map or a set of at most `len` entries; a set's value is its key.
+    /// `order` is the alias of the comparison its type names its order by
+    /// (docs/adr/0207, D1), `None` for the order each key was first put.
     Keyed {
         len: Term,
         key: Box<Shape>,
         value: Box<Shape>,
+        order: Option<String>,
     },
     /// A record, each field with what it holds.
     Record(Fields),
@@ -526,6 +529,21 @@ impl<'a> ContentCost<'a> {
         self.analysis.entries(target)
     }
 
+    /// What a put into the map or the set `target` names costs, apart from
+    /// its key's and its value's expressions: its search, and for a map whose
+    /// type names its order the move of the order and the calls of its
+    /// comparison (docs/adr/0207, D5).
+    pub fn put(&self, target: &str) -> Term {
+        self.analysis.put(target)
+    }
+
+    /// What a remove from the map or the set `target` names costs, apart
+    /// from its key's expression: its search, and for a map whose type names
+    /// its order the scan and the move of the order (docs/adr/0207, D5).
+    pub fn remove(&self, target: &str) -> Term {
+        self.analysis.remove(target)
+    }
+
     /// How many rounds a walk of `source` makes at most, and what its item
     /// and its key are.
     pub fn walked(&self, source: &str) -> (Term, Shape, Shape) {
@@ -755,18 +773,23 @@ fn shape_of<B: Slot>(ty: &TypeOf<B>, of: &str, records: &dyn Fn(&str) -> Option<
             elem: Box::new(shape_of(elem, &format!("{of} element"), records)),
         },
         TypeOf::Map {
-            key, value, max, ..
+            key,
+            value,
+            max,
+            order,
         } => Shape::Keyed {
             len: fixed_length(of, max.stated()),
             key: Box::new(shape_of(key, &format!("{of} key"), records)),
             value: Box::new(shape_of(value, &format!("{of} value"), records)),
+            order: order.comparison().map(str::to_string),
         },
-        TypeOf::Set { key, max, .. } => {
+        TypeOf::Set { key, max, order } => {
             let key = shape_of(key, &format!("{of} key"), records);
             Shape::Keyed {
                 len: fixed_length(of, max.stated()),
                 key: Box::new(key.clone()),
                 value: Box::new(key),
+                order: order.comparison().map(str::to_string),
             }
         }
         TypeOf::Union { .. } | TypeOf::Param { .. } | TypeOf::Inductive { .. } => Shape::Unknown,
@@ -779,10 +802,13 @@ fn with_length(shape: Shape, length: Term) -> Shape {
     match shape {
         Shape::Text(_) => Shape::Text(length),
         Shape::Seq { elem, .. } => Shape::Seq { len: length, elem },
-        Shape::Keyed { key, value, .. } => Shape::Keyed {
+        Shape::Keyed {
+            key, value, order, ..
+        } => Shape::Keyed {
             len: length,
             key,
             value,
+            order,
         },
         other => other,
     }
@@ -803,6 +829,21 @@ pub fn contract(operation: Operation, units: &Term) -> Term {
     let cost = operation_cost(operation);
     Term::constant(u128::from(cost.base))
         .plus(&Term::constant(u128::from(cost.per_unit)).times(units))
+}
+
+/// How many calls of its comparison a put of an absent key makes into a map
+/// or a set whose type names its order and which holds at most `entries`
+/// (docs/adr/0207, D5): [`placing_comparisons`] of the length's value at the
+/// build, and, where it has none there, the length itself, which is never
+/// fewer.
+fn placing_calls(entries: &Term) -> Term {
+    match entries
+        .at_build()
+        .and_then(|value| u64::try_from(value).ok())
+    {
+        Some(value) => Term::constant(u128::from(placing_comparisons(value))),
+        None => entries.clone(),
+    }
 }
 
 /// Of two lengths, one the walk of the shorter is at most: the one with the
@@ -912,6 +953,47 @@ impl Analysis<'_> {
             .and_then(length)
             .cloned()
             .unwrap_or_else(|| Term::atom(Atom::unbounded(target.trim())))
+    }
+
+    /// What a put into the map or the set `target` names costs, apart from
+    /// the expressions of its key and its value: the search of its entries
+    /// (`KeyedAccess`) and, where its type names its order (docs/adr/0207,
+    /// D5), the move of the order's positions (`KeyedOrder`) and the calls
+    /// of the comparison that place an absent key, each its tick and the
+    /// comparison's work over two keys.
+    fn put(&self, target: &str) -> Term {
+        let entries = self.entries(target);
+        let searched = contract(Operation::KeyedAccess, &entries);
+        match self.declared(target.trim()) {
+            Some(Shape::Keyed {
+                key,
+                order: Some(order),
+                ..
+            }) => {
+                let keys = [(**key).clone(), (**key).clone()];
+                let call = Term::constant(1).plus(&self.called(order, &keys));
+                searched
+                    .plus(&contract(Operation::KeyedOrder, &entries))
+                    .plus(&placing_calls(&entries).times(&call))
+            }
+            _ => searched,
+        }
+    }
+
+    /// What a remove from the map or the set `target` names costs, apart
+    /// from the expression of its key: the search of its entries
+    /// (`KeyedAccess`) and, where its type names its order (docs/adr/0207,
+    /// D5), the scan and the move of the order's positions (`KeyedOrder`).
+    /// No remove calls the comparison (D4).
+    fn remove(&self, target: &str) -> Term {
+        let entries = self.entries(target);
+        let searched = contract(Operation::KeyedAccess, &entries);
+        match self.declared(target.trim()) {
+            Some(Shape::Keyed { order: Some(_), .. }) => {
+                searched.plus(&contract(Operation::KeyedOrder, &entries))
+            }
+            _ => searched,
+        }
     }
 
     /// What a store into a place of `shape` costs, the statement's own tick
@@ -1254,7 +1336,9 @@ impl Analysis<'_> {
     fn walked(&self, source: &str) -> (Term, Shape, Shape) {
         match self.tree_shape(source) {
             Shape::Seq { len, elem } => (len, *elem, Shape::Scalar),
-            Shape::Keyed { len, key, value } => (len, *value, *key),
+            Shape::Keyed {
+                len, key, value, ..
+            } => (len, *value, *key),
             Shape::Text(len) => (len, Shape::Scalar, Shape::Scalar),
             Shape::Scalar | Shape::Record(_) | Shape::Unknown => (
                 Term::atom(Atom::unbounded(source.trim())),
@@ -1318,13 +1402,9 @@ impl Analysis<'_> {
                     Some(expr) => self.expr(expr),
                     None => Term::zero(),
                 };
-                contract(Operation::KeyedAccess, &self.entries(target))
-                    .plus(&self.expr(key))
-                    .plus(&value)
+                self.put(target).plus(&self.expr(key)).plus(&value)
             }
-            AlgorithmStmt::Remove { target, key, .. } => {
-                contract(Operation::KeyedAccess, &self.entries(target)).plus(&self.expr(key))
-            }
+            AlgorithmStmt::Remove { target, key, .. } => self.remove(target).plus(&self.expr(key)),
             AlgorithmStmt::Clear { target, .. } => {
                 contract(Operation::KeyedClear, &self.entries(target))
             }

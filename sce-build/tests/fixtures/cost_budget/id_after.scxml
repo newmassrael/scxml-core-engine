@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The comparison a map's type names as its order (docs/adr/0207, D2): whether
+  the id `a` is walked before the id `b`, which is so when it is the higher
+  one. What a call of it costs is what a put into a map ordered by it pays for
+  each halving of the entries (docs/adr/0169, D2 item 5).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="id_after" version="1.0">
+  <sce:signature>
+    <sce:param name="a" type="uint32"/>
+    <sce:param name="b" type="uint32"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="a &gt; b"/>
+  </sce:body>
+</scxml>

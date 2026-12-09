@@ -1134,8 +1134,17 @@ pub enum Operation {
     /// `has(m, k)`, `m[k]`, a put or a remove of a map or a set: a search
     /// of its entries, the worst case of a lane that keeps them in a list.
     KeyedAccess,
-    /// A clear of a map or a set: each entry let go.
+    /// A clear of a map or a set: each slot it took let go, the cell of each
+    /// entry's key emptied with it and no other cell read (docs/adr/0108, D8
+    /// as amended 2026-12-09).
     KeyedClear,
+    /// A put into a map or a set whose type names its order, or a remove from
+    /// one (docs/adr/0207, D5), beside its search (`KeyedAccess`): the
+    /// positions of the order after its entry's, moved by one, and a remove's
+    /// scan of the positions for its own. The calls of the comparison that
+    /// place an absent key are the comparison's own work, one call for each
+    /// halving of the entries ([`placing_comparisons`]).
+    KeyedOrder,
     /// A codec's decode or encode called from a body: its frame read or
     /// written a byte a tick.
     CodecCall,
@@ -1211,6 +1220,12 @@ pub const OPERATION_COSTS: &[OperationCost] = &[
         per: "entry of the map or the set",
     },
     OperationCost {
+        operation: Operation::KeyedOrder,
+        base: 1,
+        per_unit: 1,
+        per: "position of the order of the map or the set",
+    },
+    OperationCost {
         operation: Operation::CodecCall,
         base: 1,
         per_unit: 1,
@@ -1247,6 +1262,15 @@ pub const OPERATION_COSTS: &[OperationCost] = &[
         per: "",
     },
 ];
+
+/// How many calls of its comparison a put of an absent key makes at most into
+/// a map or a set of at most `entries` entries whose type names its order
+/// (docs/adr/0207, D5): a binary search of the positions it holds, fewer than
+/// `entries` where the key is put, one call for each halving of them, which
+/// is the count of the binary digits of `entries`, none for no entry.
+pub const fn placing_comparisons(entries: u64) -> u64 {
+    (u64::BITS - entries.leading_zeros()) as u64
+}
 
 /// The cost contract of `operation` ([`OPERATION_COSTS`]).
 pub fn operation_cost(operation: Operation) -> &'static OperationCost {
@@ -1332,6 +1356,36 @@ mod tests {
         assert!(ordering_suffix_completions("not_a_base").is_none());
     }
 
+    /// docs/adr/0207, D5: the binary search that places an absent key in a
+    /// map's order halves the fewer than `n` positions it searches once a
+    /// call of the comparison, a range of `s` positions leaving at most
+    /// `s / 2`, so it calls the comparison at most once for each binary digit
+    /// of `n`. Turns red if the count is one short for a bound whose search
+    /// of `n - 1` positions needs every digit.
+    #[test]
+    fn a_placing_put_calls_its_comparison_once_for_each_halving() {
+        assert_eq!(placing_comparisons(0), 0);
+        assert_eq!(placing_comparisons(1), 1);
+        assert_eq!(placing_comparisons(2), 2);
+        assert_eq!(placing_comparisons(8), 4);
+        assert_eq!(placing_comparisons(64), 7);
+        assert_eq!(placing_comparisons(4096), 13);
+        for n in 1..=300u64 {
+            let most = (0..n)
+                .map(|positions| {
+                    let (mut left, mut halvings) = (positions, 0u64);
+                    while left > 0 {
+                        left /= 2;
+                        halvings += 1;
+                    }
+                    halvings
+                })
+                .max()
+                .unwrap_or(0);
+            assert!(most <= placing_comparisons(n), "bound {n}");
+        }
+    }
+
     /// Every operation has one contract, in the order the operations are
     /// declared, so a new operation is costed before any analysis reads it.
     #[test]
@@ -1344,7 +1398,7 @@ mod tests {
             operations, sorted,
             "one contract each, in declaration order"
         );
-        assert_eq!(operations.len(), 12, "a contract for every operation");
+        assert_eq!(operations.len(), 13, "a contract for every operation");
         for cost in OPERATION_COSTS {
             assert!(
                 cost.base >= 1,

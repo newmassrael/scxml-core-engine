@@ -187,6 +187,89 @@ fn a_call_costs_the_callees_term_read_at_its_argument() {
     assert_eq!(callee.term.to_string(), "5*|data| + 6");
 }
 
+/// An algorithm `probe` that is lent `ranked`, a map of the type `map_type`,
+/// to write, and the id and the amount it does `body` with; it imports the
+/// comparison `id_after` as `After`, which an ordered type names.
+fn keyed(map_type: &str, body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe" version="1.0">
+  <sce:import kind="algorithm" src="id_after.scxml" as="After"/>
+  <sce:signature>
+    <sce:param name="ranked" type="{map_type}" inout="true"/>
+    <sce:param name="id" type="uint32"/>
+    <sce:param name="amount" type="int32"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+{body}
+    <sce:return expr="true"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// The map of the order of the puts, and the one walked by `After`.
+const PUT_ORDER: &str = "map&lt;uint32, int32&gt;[64]";
+const ID_ORDER: &str = "map&lt;uint32, int32, order:After&gt;[64]";
+
+/// The ticks the body `body` costs more over a map ordered by `After` than
+/// over a map of the order of the puts, at the build.
+fn ordered_over_put_order(body: &str) -> u128 {
+    let at = |map_type: &str| {
+        cost_of(&keyed(map_type, body))
+            .term
+            .at_build()
+            .expect("every length is bounded")
+    };
+    at(ID_ORDER) - at(PUT_ORDER)
+}
+
+/// docs/adr/0207, D5 and docs/adr/0169, R4 as amended 2026-12-09: a put into
+/// a map whose type names its order costs, beside its search, the move of the
+/// order's positions (`KeyedOrder`, `1 + n`) and a call of the comparison
+/// for each halving of the entries, seven at 64, each its tick and the
+/// comparison's term; a remove the move alone, and a lookup and a clear
+/// nothing more. Turns red if the cost analysis reads an ordered put or
+/// remove as a put or remove of the put order, or counts a call of the
+/// comparison for a remove.
+#[test]
+fn a_put_into_an_ordered_map_costs_its_moves_and_its_comparisons() {
+    use sce_build::forge::intrinsic_registry::{operation_cost, placing_comparisons, Operation};
+    let moves = {
+        let cost = operation_cost(Operation::KeyedOrder);
+        u128::from(cost.base + cost.per_unit * 64)
+    };
+    let comparison =
+        cost_of(&std::fs::read_to_string(fixture("id_after")).expect("the fixture reads"))
+            .term
+            .at_build()
+            .expect("a comparison of two ids has a constant cost");
+    let calls = u128::from(placing_comparisons(64));
+    assert_eq!(calls, 7);
+    assert_eq!(
+        ordered_over_put_order(r#"    <sce:put target="ranked" key="id" expr="amount"/>"#),
+        moves + calls * (1 + comparison),
+        "a put: the move of the order and seven calls of the comparison"
+    );
+    assert_eq!(
+        ordered_over_put_order(r#"    <sce:remove target="ranked" key="id"/>"#),
+        moves,
+        "a remove: the move of the order and no call of the comparison"
+    );
+    assert_eq!(
+        ordered_over_put_order(
+            r#"    <sce:if cond="has(ranked, id)">
+      <sce:clear target="ranked"/>
+    </sce:if>"#
+        ),
+        0,
+        "a lookup and a clear read no order"
+    );
+}
+
 /// The fixture `name`, generated for Rust.
 fn generated(
     name: &str,

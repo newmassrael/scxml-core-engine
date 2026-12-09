@@ -373,17 +373,15 @@ impl Walk<'_> {
                 }
                 _ => one,
             },
-            "sce_put" => contract(
-                Operation::KeyedAccess,
-                &self.content.entries(&action.location),
-            )
-            .plus(&self.content.expr(&action.key))
-            .plus(&self.written(&action.expr)),
-            "sce_remove" => contract(
-                Operation::KeyedAccess,
-                &self.content.entries(&action.location),
-            )
-            .plus(&self.content.expr(&action.key)),
+            "sce_put" => self
+                .content
+                .put(&action.location)
+                .plus(&self.content.expr(&action.key))
+                .plus(&self.written(&action.expr)),
+            "sce_remove" => self
+                .content
+                .remove(&action.location)
+                .plus(&self.content.expr(&action.key)),
             "sce_call" => {
                 let stored = if action.location.trim().is_empty() {
                     Term::zero()
