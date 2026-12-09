@@ -23,8 +23,8 @@
        sce:kind="algorithm" name="causal_raise" version="1.0">
   <sce:import kind="event-schema" src="causal_entry.scxml" as="Entry"/>
   <sce:signature>
-    <sce:param name="vector" type="list&lt;record:Entry&gt;"/>
-    <sce:param name="other" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="vector" type="list&lt;record:Entry&gt;[64]"/>
+    <sce:param name="other" type="list&lt;record:Entry&gt;[64]"/>
     <sce:return type="list&lt;record:Entry&gt;[64]"/>
   </sce:signature>
   <sce:body>

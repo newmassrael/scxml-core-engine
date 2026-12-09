@@ -35,7 +35,7 @@
        sce:kind="algorithm" name="merkle_insert" version="1.0">
   <sce:import kind="event-schema" src="merkle_node.scxml" as="Node"/>
   <sce:signature>
-    <sce:param name="nodes" type="list&lt;record:Node&gt;"/>
+    <sce:param name="nodes" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
     <sce:param name="minute" type="int64"/>
     <sce:param name="hash" type="uint32"/>
     <sce:return type="list&lt;record:Node&gt;[merge_digest=2048]" may-fail="true"/>

@@ -23,7 +23,9 @@
   The padding is read while each block is parsed, not built: byte p of the
   padded message is the input's below n, 0x80 at n and 0 past it, and the last
   block's words 14 and 15 are the length in bits. The padded length is the least
-  multiple of 64 bytes that holds n + 9, ((n + 72) / 64) * 64.
+  multiple of 64 bytes that holds n + 9, ((n + 72) / 64) * 64. `data` holds at
+  most 65536 bytes, so the padded message has at most (65536 + 72) / 64 = 1025
+  blocks, one pass of the block loop each.
 
   Vectors (FIPS 180-2 appendix B, NIST CAVP SHA256ShortMsg):
   "" -> e3b0c442 98fc1c14 9afbf4c8 996fb924 27ae41e4 649b934c a495991b 7852b855
@@ -33,7 +35,7 @@
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="sha256" version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[65536]"/>
     <sce:return type="bytes[32]"/>
   </sce:signature>
   <sce:const name="ROUND_CONSTANTS" type="array&lt;u32, 64&gt;" sce:compute-at="build">
@@ -157,7 +159,7 @@
     <sce:var name="h7" type="uint64" init="INITIAL_HASH[7]"/>
     <sce:var name="block" type="uint64" init="0"/>
     <!-- Section 6.2.2, once for each 64-byte block of the padded message. -->
-    <sce:while cond="block &lt; total">
+    <sce:while cond="block &lt; total" max-iter="1025">
       <!-- The message schedule, one word appended a round. -->
       <sce:var name="w" type="list&lt;uint32&gt;[64]"/>
       <sce:var name="last" type="bool" init="block + 64 === total"/>

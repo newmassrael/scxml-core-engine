@@ -18,7 +18,7 @@
        sce:kind="algorithm" name="causal_lacks" version="1.0">
   <sce:import kind="event-schema" src="causal_entry.scxml" as="Entry"/>
   <sce:signature>
-    <sce:param name="vector" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="vector" type="list&lt;record:Entry&gt;[64]"/>
     <sce:param name="dot" type="record:Entry"/>
     <sce:return type="bool"/>
   </sce:signature>

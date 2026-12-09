@@ -37,8 +37,8 @@
        sce:kind="algorithm" name="mailbox_resume" version="1.0">
   <sce:signature>
     <sce:param name="restored" type="int64"/>
-    <sce:param name="held" type="list&lt;int64&gt;"/>
-    <sce:param name="cursors" type="list&lt;int64&gt;"/>
+    <sce:param name="held" type="list&lt;int64&gt;[256]"/>
+    <sce:param name="cursors" type="list&lt;int64&gt;[256]"/>
     <sce:return type="int64" may-fail="true"/>
   </sce:signature>
   <sce:body>

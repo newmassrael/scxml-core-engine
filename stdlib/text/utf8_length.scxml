@@ -50,23 +50,25 @@
   `sce:max-size`), and this document answers the question the byte cap
   cannot.
 
-  The count is as wide as the input is long, and the input's length is a
-  uint32, so no string fails `overflow`; the declaration is `may-fail` because
-  the document has the `precondition` failure and the contract holds every
-  checked integer step of a `may-fail` document to its declared width.
+  `data` holds at most 65536 bytes, and each pass of the outer loop reads at
+  least one of them, so it takes at most 65536 passes. The count is as wide as
+  the input is long, so no string fails `overflow`; the declaration is
+  `may-fail` because the document has the `precondition` failure and the
+  contract holds every checked integer step of a `may-fail` document to its
+  declared width.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="utf8_length" version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[65536]"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>
     <sce:var name="n" type="uint32" init="len(data)"/>
     <sce:var name="i" type="uint32" init="0"/>
     <sce:var name="count" type="uint32" init="0"/>
-    <sce:while cond="i &lt; n">
+    <sce:while cond="i &lt; n" max-iter="65536">
       <sce:var name="lead" type="uint32" init="data[i]"/>
       <!-- The continuation bytes the lead asks for, and the range of the
            first of them, which is the one the grammar narrows. -->

@@ -23,7 +23,8 @@
 
   `tree` holds each privilege once, DAV:all (0) first as its own parent,
   every other parent earlier in the list; otherwise it fails
-  `precondition`.
+  `precondition`. It holds at most 256 privileges, and the climb from one
+  takes at most one pass more than the privileges before it: at most 256.
 
   tree {all, read⊂all, read-acl⊂read, write⊂all}, acl {authenticated:
   read}, user 7 → {read, read-acl} · user 0 → {}.
@@ -34,10 +35,10 @@
   <sce:import kind="event-schema" src="acl_privilege.scxml" as="Privilege"/>
   <sce:import kind="event-schema" src="acl_ace.scxml" as="Ace"/>
   <sce:signature>
-    <sce:param name="tree" type="list&lt;record:Privilege&gt;"/>
-    <sce:param name="acl" type="list&lt;record:Ace&gt;"/>
+    <sce:param name="tree" type="list&lt;record:Privilege&gt;[256]"/>
+    <sce:param name="acl" type="list&lt;record:Ace&gt;[256]"/>
     <sce:param name="user" type="uint32"/>
-    <sce:param name="groups" type="list&lt;uint32&gt;"/>
+    <sce:param name="groups" type="list&lt;uint32&gt;[256]"/>
     <sce:param name="owner" type="uint32"/>
     <sce:return type="list&lt;uint32&gt;[256]" may-fail="true"/>
   </sce:signature>
@@ -65,7 +66,7 @@
       <sce:var name="granted" type="bool" init="false"/>
       <sce:var name="climbing" type="bool" init="true"/>
       <sce:var name="steps" type="uint32" init="0"/>
-      <sce:while cond="climbing">
+      <sce:while cond="climbing" max-iter="256">
         <sce:foreach item="a" in="acl">
           <sce:if cond="a.privilege === at">
             <sce:var name="applies" type="bool"

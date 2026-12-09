@@ -17,7 +17,7 @@
        sce:kind="algorithm" name="orset_observed" version="1.0">
   <sce:import kind="event-schema" src="orset_entry.scxml" as="Entry"/>
   <sce:signature>
-    <sce:param name="live" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="live" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <sce:param name="element" type="uint64"/>
     <sce:return type="list&lt;record:Entry&gt;[merge_entries=1024]" may-fail="true"/>
   </sce:signature>

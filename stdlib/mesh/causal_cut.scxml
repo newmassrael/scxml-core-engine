@@ -56,7 +56,7 @@
   <sce:import kind="event-schema" src="envelope_id.scxml" as="Id"/>
   <sce:signature>
     <sce:param name="members" type="uint32"/>
-    <sce:param name="known" type="list&lt;record:Known&gt;"/>
+    <sce:param name="known" type="list&lt;record:Known&gt;[4096]"/>
     <sce:return type="list&lt;record:Entry&gt;[64]"/>
   </sce:signature>
   <sce:body>

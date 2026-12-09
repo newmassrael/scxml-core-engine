@@ -17,7 +17,7 @@
        sce:kind="algorithm" name="rga_holds" version="1.0">
   <sce:import kind="event-schema" src="rga_node.scxml" as="Node"/>
   <sce:signature>
-    <sce:param name="nodes" type="list&lt;record:Node&gt;"/>
+    <sce:param name="nodes" type="list&lt;record:Node&gt;[256]"/>
     <sce:param name="key" type="uint64"/>
     <sce:return type="bool"/>
   </sce:signature>

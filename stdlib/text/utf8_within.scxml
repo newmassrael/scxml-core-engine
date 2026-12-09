@@ -20,7 +20,7 @@
        sce:kind="algorithm" name="utf8_within" version="1.0">
   <sce:import kind="algorithm" src="utf8_length.scxml" as="length"/>
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[65536]"/>
     <sce:param name="limit" type="uint32"/>
     <sce:return type="bool" may-fail="true"/>
   </sce:signature>

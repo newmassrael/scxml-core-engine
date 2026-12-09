@@ -34,7 +34,9 @@
   only minutes of a signed 64-bit millisecond clock, whose milliseconds fit, so
   it never fails; a digest written by hand with a node past the last such minute
   fails `overflow`. Both digests are read as merkle_insert writes them: thirty
-  levels, so that the search takes at most thirty steps down.
+  levels, so that the search takes at most thirty steps down, and below each
+  node the three prefixes of the next base-3 digit of the minute, so that each
+  step looks at three children.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -42,8 +44,8 @@
   <sce:import kind="event-schema" src="merkle_node.scxml" as="Node"/>
   <sce:import kind="event-schema" src="merkle_divergence.scxml" as="Divergence"/>
   <sce:signature>
-    <sce:param name="a" type="list&lt;record:Node&gt;"/>
-    <sce:param name="b" type="list&lt;record:Node&gt;"/>
+    <sce:param name="a" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
+    <sce:param name="b" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
     <sce:return type="record:Divergence" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -75,43 +77,29 @@
     <!-- One pass for each depth it descends from, 0 to 29. -->
     <sce:while cond="descending &amp;&amp; d &lt; 30" max-iter="30">
       <sce:assign target="descending" expr="false"/>
-      <sce:var name="started" type="bool" init="false"/>
-      <sce:var name="last" type="uint64" init="0"/>
+      <!-- The children of (d, k) in ascending prefix: 3k, 3k + 1 and 3k + 2, one
+           for each base-3 digit of the minute below it. -->
+      <sce:var name="digit" type="uint64" init="0"/>
       <sce:var name="scanning" type="bool" init="true"/>
-      <sce:while cond="scanning">
-        <!-- The smallest child prefix of (d, k) on either side after `last`. -->
-        <sce:var name="found" type="bool" init="false"/>
-        <sce:var name="next" type="uint64" init="0"/>
-        <sce:foreach item="childOfA" in="a">
-          <sce:if cond="childOfA.depth === d + 1 &amp;&amp; (d === 0 || childOfA.prefix / 3 === k) &amp;&amp; (!started || childOfA.prefix &gt; last) &amp;&amp; (!found || childOfA.prefix &lt; next)">
-            <sce:assign target="found" expr="true"/>
-            <sce:assign target="next" expr="childOfA.prefix"/>
+      <sce:while cond="scanning &amp;&amp; digit &lt; 3" max-iter="3">
+        <sce:var name="next" type="uint64" init="k * 3 + digit"/>
+        <sce:var name="inA" type="bool" init="false"/>
+        <sce:var name="hashA" type="uint32" init="0"/>
+        <sce:foreach item="matchInA" in="a">
+          <sce:if cond="matchInA.depth === d + 1 &amp;&amp; matchInA.prefix === next">
+            <sce:assign target="inA" expr="true"/>
+            <sce:assign target="hashA" expr="matchInA.hash"/>
           </sce:if>
         </sce:foreach>
-        <sce:foreach item="childOfB" in="b">
-          <sce:if cond="childOfB.depth === d + 1 &amp;&amp; (d === 0 || childOfB.prefix / 3 === k) &amp;&amp; (!started || childOfB.prefix &gt; last) &amp;&amp; (!found || childOfB.prefix &lt; next)">
-            <sce:assign target="found" expr="true"/>
-            <sce:assign target="next" expr="childOfB.prefix"/>
+        <sce:var name="inB" type="bool" init="false"/>
+        <sce:var name="hashB" type="uint32" init="0"/>
+        <sce:foreach item="matchInB" in="b">
+          <sce:if cond="matchInB.depth === d + 1 &amp;&amp; matchInB.prefix === next">
+            <sce:assign target="inB" expr="true"/>
+            <sce:assign target="hashB" expr="matchInB.hash"/>
           </sce:if>
         </sce:foreach>
-        <sce:assign target="scanning" expr="found"/>
-        <sce:if cond="found">
-          <sce:var name="inA" type="bool" init="false"/>
-          <sce:var name="hashA" type="uint32" init="0"/>
-          <sce:foreach item="matchInA" in="a">
-            <sce:if cond="matchInA.depth === d + 1 &amp;&amp; matchInA.prefix === next">
-              <sce:assign target="inA" expr="true"/>
-              <sce:assign target="hashA" expr="matchInA.hash"/>
-            </sce:if>
-          </sce:foreach>
-          <sce:var name="inB" type="bool" init="false"/>
-          <sce:var name="hashB" type="uint32" init="0"/>
-          <sce:foreach item="matchInB" in="b">
-            <sce:if cond="matchInB.depth === d + 1 &amp;&amp; matchInB.prefix === next">
-              <sce:assign target="inB" expr="true"/>
-              <sce:assign target="hashB" expr="matchInB.hash"/>
-            </sce:if>
-          </sce:foreach>
+        <sce:if cond="inA || inB">
           <sce:if cond="!inA || !inB">
             <sce:assign target="scanning" expr="false"/>
             <sce:else>
@@ -119,14 +107,11 @@
                 <sce:assign target="scanning" expr="false"/>
                 <sce:assign target="descending" expr="true"/>
                 <sce:assign target="k" expr="next"/>
-                <sce:else>
-                  <sce:assign target="started" expr="true"/>
-                  <sce:assign target="last" expr="next"/>
-                </sce:else>
               </sce:if>
             </sce:else>
           </sce:if>
         </sce:if>
+        <sce:assign target="digit" expr="digit + 1"/>
       </sce:while>
       <sce:if cond="descending">
         <sce:assign target="d" expr="d + 1"/>

@@ -34,8 +34,8 @@
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="stable_point" version="1.0">
   <sce:signature>
-    <sce:param name="cursors" type="list&lt;uint64&gt;"/>
-    <sce:param name="lastSeen" type="list&lt;int64&gt;"/>
+    <sce:param name="cursors" type="list&lt;uint64&gt;[256]"/>
+    <sce:param name="lastSeen" type="list&lt;int64&gt;[256]"/>
     <sce:param name="now" type="int64"/>
     <sce:param name="maxIdle" type="int64"/>
     <sce:return type="uint64" may-fail="true"/>

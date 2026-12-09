@@ -28,7 +28,7 @@
        sce:kind="algorithm" name="merkle_prune" version="1.0">
   <sce:import kind="event-schema" src="merkle_node.scxml" as="Node"/>
   <sce:signature>
-    <sce:param name="nodes" type="list&lt;record:Node&gt;"/>
+    <sce:param name="nodes" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
     <sce:param name="keep" type="uint32"/>
     <sce:return type="list&lt;record:Node&gt;[merge_digest=2048]" may-fail="true"/>
   </sce:signature>
