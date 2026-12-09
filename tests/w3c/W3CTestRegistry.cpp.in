@@ -77,6 +77,14 @@ std::vector<std::string> W3CTestRegistry::httpTestIds() {
     return ids;
 }
 
+std::vector<std::string> W3CTestRegistry::fixtureIds() {
+    std::vector<std::string> ids;
+    for (const auto& entry : getHarnesses()) {
+        ids.push_back(entry.first);
+    }
+    return ids;
+}
+
 int W3CTestRegistry::largestTestNumber() {
     return @W3C_LARGEST_TEST_NUMBER@;
 }
