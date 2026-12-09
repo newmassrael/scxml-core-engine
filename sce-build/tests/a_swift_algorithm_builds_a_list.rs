@@ -98,11 +98,12 @@ fn an_algorithm_that_does_not_declare_may_fail_returns_its_list_without_throwing
 
 #[test]
 fn lists_of_records_are_local_arrays_each_of_its_own_bound() {
-    // The stable cut of a causal route builds the members it has heard from,
-    // the authors the first of them names, the authors it has judged and the
-    // members that name one author in working lists, and the cut in the list
-    // it returns (SCE_FORGE.md §4.12, byte-buffer-build v2): arrays of two
-    // record types, each with the capacity its own declaration states reserved.
+    // The stable cut of a causal route builds the members it has heard from, the
+    // member bit of each entry, the authors the first member names, and the
+    // authors in the cut beside the positions of their first entries in working
+    // lists, and the cut in the list it returns (SCE_FORGE.md §4.12,
+    // byte-buffer-build v2): arrays of two record types and of two number types,
+    // each with the capacity its own declaration states reserved.
     let code = swift_of("stdlib/mesh/causal_cut.scxml");
     assert!(
         code.contains(
@@ -112,40 +113,55 @@ fn lists_of_records_are_local_arrays_each_of_its_own_bound() {
         "{code}"
     );
     assert!(!code.contains("throws"), "{code}");
-    for list in ["holders", "named", "listed", "naming"] {
+    for (list, element, bound) in [
+        ("holders", "EnvelopeIdPayload", 64),
+        ("bitOf", "UInt64", 4096),
+        ("named", "EnvelopeIdPayload", 64),
+        ("out", "CausalEntryPayload", 64),
+        ("stable", "CausalEntryPayload", 64),
+        ("firstAt", "UInt32", 64),
+    ] {
         assert!(
-            code.contains(&format!("var {list}: [EnvelopeIdPayload] = []")),
+            code.contains(&format!("var {list}: [{element}] = []")),
             "{list}: {code}"
         );
         assert!(
-            code.contains(&format!("{list}.reserveCapacity(64)")),
+            code.contains(&format!("{list}.reserveCapacity({bound})")),
             "{list}: {code}"
         );
     }
-    assert!(
-        code.contains("var out: [CausalEntryPayload] = []"),
-        "{code}"
-    );
-    assert!(code.contains("out.reserveCapacity(64)"), "{code}");
-    // A list declared inside a loop is a new array at each pass of it.
+    // A list declared inside a block is a new array each time the block runs:
+    // the lists of the judgement are declared after the test of the members
+    // heard from opens it, and before the walk of the authors.
+    let test = code
+        .find("if UInt32(truncatingIfNeeded: holders.count) >= members {")
+        .expect("the test of the members heard from");
+    let stable = code
+        .find("var stable: [CausalEntryPayload] = []")
+        .expect("the authors in the cut");
     let walk = code
-        .find("for author in known {")
+        .find("for author in named {")
         .expect("the walk of the authors");
-    let naming = code
-        .find("var naming: [EnvelopeIdPayload] = []")
-        .expect("the members that name one author");
-    assert!(walk < naming, "{code}");
+    assert!(test < stable && stable < walk, "{code}");
     // Each list is walked by a loop that does not append to it, and appended to
-    // after that loop.
+    // outside that loop; a list of numbers is read at a position.
     assert!(code.contains("for holder in holders {"), "{code}");
-    assert!(code.contains("for told in named {"), "{code}");
-    assert!(code.contains("for candidate in named {"), "{code}");
-    assert!(code.contains("for seen in listed {"), "{code}");
-    assert!(code.contains("for namer in naming {"), "{code}");
+    assert!(code.contains("for candidate in stable {"), "{code}");
     assert!(code.contains("holders.append(member)"), "{code}");
+    assert!(code.contains("bitOf.append(bit)"), "{code}");
     assert!(code.contains("named.append(column)"), "{code}");
-    assert!(code.contains("listed.append(judged)"), "{code}");
-    assert!(code.contains("naming.append(signer)"), "{code}");
-    assert!(code.contains("out.append(stable)"), "{code}");
+    assert!(code.contains("stable.append(judged)"), "{code}");
+    assert!(code.contains("firstAt.append(first)"), "{code}");
+    assert!(code.contains("out.append(taken)"), "{code}");
+    assert!(code.contains("bitOf[Int(t)]"), "{code}");
+    assert!(code.contains("firstAt[Int(k)]"), "{code}");
     assert!(code.contains("return out"), "{code}");
+    // `known` is walked twice, once to index it and once in each author's
+    // judgement, and no walk of it stands inside another (docs/adr/0085,
+    // section 3.5).
+    assert_eq!(code.matches(" in known {").count(), 2, "{code}");
+    let judgement = code
+        .find("for entry in known {")
+        .expect("a judgement's walk");
+    assert!(walk < judgement, "{code}");
 }
