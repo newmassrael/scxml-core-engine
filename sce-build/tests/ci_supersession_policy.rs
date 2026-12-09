@@ -410,6 +410,16 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // prefix, so the true median may sit on either side; the lane states the figure in its own
     // workflow, as a long lane must. Replace it after 25 runs of its own and delete this paragraph.
     ("install-consumer.yml", 23.7, 0, 0, 0),
+    // ⚠ STAND-IN, borrowed 2026-12-09 for a lane of no history. It landed 2026-12-07
+    // (9460928766a) without a row, and `every_workflow_is_classified` was red from then. It builds every
+    // target of the workspace with `cli,sce-rust-mesh/wss` in a target directory of its own, after a
+    // `cargo update`, and runs the unit tests, as `clippy-check.yml` (7.7) checks the same targets with
+    // the same features through the same compile cache. A build is a check plus code generation and
+    // links, and the unit tests follow it, so the true median sits above 7.7: its registry entry prices
+    // it at 900s. Both are under the 17.6-minute push gap, which is the first thing its own runs must
+    // confirm; past it, its workflow must state its figure. Replace it after 25 runs of its own (it runs
+    // weekly and on a manifest change, so that is months) and delete this paragraph.
+    ("latest-dependencies.yml", 7.7, 0, 0, 0),
     ("license-verify.yml", 0.3, 0, 3, 0),
     // ⚠⚠⚠ This row is why the fifth column exists, and it was taken under a
     // group that no longer exists. Measured 2026-09-02 its concurrency group
