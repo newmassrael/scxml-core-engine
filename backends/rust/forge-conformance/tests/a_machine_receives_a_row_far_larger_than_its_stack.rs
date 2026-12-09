@@ -8,7 +8,9 @@
 //! (`link_events_copied`) receives into no pool, so the record a post queues
 //! copies the user data, onto the heap at the length it has; under the drive
 //! the machine is lent it where the pump decoded it. Neither holds an array
-//! of the bound, so the machine's payload of every event is a few words.
+//! of the bound, so the machine's payload of every event is a few words. The
+//! machine keeps the user data in a variable of the whole bound, which it
+//! writes where the variable stands (docs/adr/0175, amendment of 2026-12-09).
 //!
 //! Before the amendment the posted record held the user data at its bound in
 //! place, and the machine's payload, the size of its largest variant, was
@@ -187,12 +189,13 @@ impl Handed {
     }
 }
 
-/// The host of `link_events_copier`: it performs the machine's two duties,
+/// The host of `link_events_copier`: it performs the machine's three duties,
 /// and keeps what each call handed it.
 #[derive(Default)]
 struct Copying {
     can: Vec<Handed>,
     data: Vec<Handed>,
+    kept: Vec<Vec<u8>>,
 }
 
 impl LinkEventsCopierActions for Copying {
@@ -204,6 +207,10 @@ impl LinkEventsCopierActions for Copying {
 
     fn put_can(&mut self, can_id: u16, frame: &[u8]) {
         self.can.push(Handed::of(can_id, 0, frame));
+    }
+
+    fn keep(&mut self, kept: &[u8]) {
+        self.kept.push(kept.to_vec());
     }
 }
 
@@ -222,21 +229,34 @@ fn the_machine_s_payload_is_a_few_words_whatever_its_rows_bound() {
 }
 
 /// Under the drive and off it, the machine receives user data of the whole
-/// bound, and the rows of the header alone, on a stack of half that bound.
-/// Under the drive its duty is lent the bytes where the pump decoded them, in
-/// the room the pump read the frame into; a post copies them, and the duty
-/// reads the copy after the room was written over.
+/// bound, and the rows of the header alone, on a stack of half that bound,
+/// and keeps the user data in its variable of the whole bound. Under the
+/// drive its duty is lent the bytes where the pump decoded them, in the room
+/// the pump read the frame into; a post copies them, and the duty reads the
+/// copy after the room was written over.
 ///
 /// Red if any frame the machine runs in holds a copy of the user data at its
-/// bound (the thread overflows its stack and the process aborts), if the
-/// drive copies the bytes, or if a posted event reads the room past the
-/// pump's call.
+/// bound (the thread overflows its stack and the process aborts): the record
+/// of a row holding it in place, or the assignment to the variable building
+/// a byte string of the bound beside it (docs/adr/0175, amendment of
+/// 2026-12-09). Red, too, if the drive copies the bytes, or if a posted event
+/// reads the room past the pump's call.
 #[test]
 fn a_row_of_its_whole_bound_is_received_on_a_stack_of_half_the_bound() {
+    // The engine is built in its box before the thread starts: the variable
+    // that keeps the user data holds its bound in place, and a construction
+    // holds its largest field on the stack once (docs/adr/0175, D2), which
+    // the small stack has no room for. Every step runs on the small stack.
+    let Ok(engine) = Engine::new_boxed_with(|slot| {
+        Ok::<_, std::convert::Infallible>(LinkEventsCopierPolicy::new_in_place(
+            slot,
+            Copying::default(),
+        ))
+    });
     let ran = std::thread::Builder::new()
         .name("a stack of half the bound".to_string())
         .stack_size(STACK)
-        .spawn(receive_on_a_small_stack)
+        .spawn(move || receive_on_a_small_stack(engine))
         .expect("the thread starts")
         .join();
     if let Err(panic) = ran {
@@ -245,19 +265,13 @@ fn a_row_of_its_whole_bound_is_received_on_a_stack_of_half_the_bound() {
 }
 
 /// The body of [`a_row_of_its_whole_bound_is_received_on_a_stack_of_half_the_bound`],
-/// on the small stack: the engine is built in its box and every buffer is on
-/// the heap, so what the stack holds is the frames of the calls.
-fn receive_on_a_small_stack() {
+/// on the small stack: the engine is in its box and every buffer is on the
+/// heap, so what the stack holds is the frames of the calls.
+fn receive_on_a_small_stack(mut engine: Box<Engine<LinkEventsCopierPolicy<Copying>>>) {
     let user_data: Vec<u8> = (0..BOUND).map(|at| (at % 251) as u8).collect();
     let mut room = vec![0u8; HEADER + ADDRESSES + BOUND];
     let room_span = room.as_ptr() as usize..room.as_ptr() as usize + room.len();
 
-    let Ok(mut engine) = Engine::new_boxed_with(|slot| {
-        Ok::<_, std::convert::Infallible>(LinkEventsCopierPolicy::new_in_place(
-            slot,
-            Copying::default(),
-        ))
-    });
     engine.set_clock(SceClock::Manual(0));
     let Ok(()) = engine.initialize();
     let Ok(handle) =
@@ -292,6 +306,12 @@ fn receive_on_a_small_stack() {
     assert!(
         room_span.contains(&lent.at),
         "under the drive the duty is lent the user data in the room the pump read it into"
+    );
+    assert_eq!(host.kept.len(), 1);
+    assert!(
+        host.kept[0] == user_data,
+        "the variable keeps the user data whole, {} bytes of {BOUND}",
+        host.kept[0].len()
     );
     assert_eq!(host.can.len(), 1);
     assert_eq!(
@@ -330,6 +350,12 @@ fn receive_on_a_small_stack() {
     assert!(
         !room_span.contains(&copied.at),
         "a posted record holds a copy of its own, which outlives the room"
+    );
+    assert_eq!(host.kept.len(), 2);
+    assert!(
+        host.kept[1] == user_data,
+        "the variable keeps the posted user data whole, {} bytes of {BOUND}",
+        host.kept[1].len()
     );
     assert_eq!(engine.discarded_external_events(), 0);
 }
