@@ -1557,11 +1557,42 @@ impl SchemaField {
     /// reading of the rule, so the judge that refuses a field with no start and
     /// the lowering that spells each start cannot disagree.
     pub fn start(&self) -> FieldStart {
+        FieldStart::of(&self.sce_type)
+    }
+}
+
+/// How a field of a record that holds a composition starts where a `record:R`
+/// variable of the record is declared ([`SchemaField::start`]).
+#[derive(Debug, Clone)]
+pub enum FieldStart {
+    /// A field of one entry, a scalar or an optional scalar: given by one
+    /// `<sce:set>`, judged as a field of a record of entries is
+    /// ([`EventSchemaModel::given_fields`]).
+    Given,
+    /// `optional<T>` over a composition: it starts absent.
+    Absent,
+    /// A list whose type states no lower count, or one of 0, a map or a set
+    /// (docs/adr/0108, D13 item 2): it starts empty.
+    Empty,
+    /// A union, a record, or a list whose type states a lower count above 0: no
+    /// value of it exists without a writer, and no expression of the language
+    /// builds one. Holds what it is, as a refusal names it ("a union").
+    Unstarted(String),
+}
+
+impl FieldStart {
+    /// How a field of the type `ty` starts where a record that holds it is
+    /// declared with no writer of it ([`SchemaField::start`]): one entry is
+    /// given, a composition starts at the one value its type has without a
+    /// writer, or has no start. Read by the judge, by each lane's lowering and
+    /// by the formal model of a `<data>` the record is held in, so none of
+    /// them starts a field another does not.
+    pub fn of(ty: &crate::forge::value_type::ValueType) -> Self {
         use crate::forge::value_type::ValueType;
-        if self.entry_field().is_ok() {
+        if ty.entry().is_ok() {
             return FieldStart::Given;
         }
-        match &self.sce_type {
+        match ty {
             ValueType::Optional { .. } => FieldStart::Absent,
             ValueType::List { max, .. } if max.min == 0 => FieldStart::Empty,
             ValueType::List { max, .. } => FieldStart::Unstarted(format!(
@@ -1592,25 +1623,6 @@ impl SchemaField {
             }
         }
     }
-}
-
-/// How a field of a record that holds a composition starts where a `record:R`
-/// variable of the record is declared ([`SchemaField::start`]).
-#[derive(Debug, Clone)]
-pub enum FieldStart {
-    /// A field of one entry, a scalar or an optional scalar: given by one
-    /// `<sce:set>`, judged as a field of a record of entries is
-    /// ([`EventSchemaModel::given_fields`]).
-    Given,
-    /// `optional<T>` over a composition: it starts absent.
-    Absent,
-    /// A list whose type states no lower count, or one of 0, a map or a set
-    /// (docs/adr/0108, D13 item 2): it starts empty.
-    Empty,
-    /// A union, a record, or a list whose type states a lower count above 0: no
-    /// value of it exists without a writer, and no expression of the language
-    /// builds one. Holds what it is, as a refusal names it ("a union").
-    Unstarted(String),
 }
 
 /// A field of an event schema whose type is a composition a lowering does not
