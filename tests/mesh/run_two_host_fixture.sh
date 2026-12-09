@@ -26,8 +26,16 @@
 # route the first sendto fails and the routing manager stays without peers).
 # The worker runs on its side through `nsenter --net`, the parent on its own.
 # No mount namespace is made and nothing is mounted, which a container's
-# AppArmor profile would refuse. Every namespace ends with the run: nothing is
-# left on the machine to set up before it or tear down after it.
+# AppArmor profile would refuse. So /sys stays the one mounted for the
+# machine's own network namespace, and its /sys/class/net names that
+# namespace's links, not the two sides'. Nothing a fixture runs reads it:
+# vsomeip 3.7.3, zenoh 1.5.0 (with every crate of zenoh-c's lock) and glibc
+# find links and addresses over netlink or an ioctl on a socket, both of
+# which answer for the caller's network namespace, and /proc/net, which
+# vsomeip reads, is /proc/self/net, the reader's own. A transport raised past
+# those pins is read again for /sys before this stays true. Every namespace
+# ends with the run: nothing is left on the machine to set up before it or
+# tear down after it.
 #
 # A machine that does not let an unprivileged process make a user namespace
 # (a container under Docker's default seccomp profile, a kernel with
