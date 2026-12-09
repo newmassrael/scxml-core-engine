@@ -2331,9 +2331,10 @@ fn judge_bounded_argument(
 /// The bound the place `arg` reads states of what it holds, its outermost one,
 /// seen through every `optional<…>`: the bound a parameter of the algorithm
 /// whose body `ctx` types states (docs/adr/0169, D2.4), the bound of a list
-/// the body holds ([`TypeCtx::held_lists`]), or the bound the type of a place
-/// of `ctx` states. Each keeps the name a build moves it by. `None` for a
-/// value that reads no such place.
+/// the body holds ([`TypeCtx::held_lists`]), or the bound the declared type
+/// of a place of `ctx` states, a field of a record the body holds among them
+/// ([`TypeCtx::declared_place`]). Each keeps the name a build moves it by.
+/// `None` for a value that reads no such place.
 fn held_bound(arg: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<crate::forge::value_type::Bound> {
     let path = place_path(arg)?;
     if let Some(stated) = ctx.stated_lengths.get(path.as_str()) {
@@ -2342,7 +2343,7 @@ fn held_bound(arg: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<crate::forge::value_
     if let Some(held) = ctx.held_lists.get(path.as_str()) {
         return held.max.clone();
     }
-    let place = ctx.value_of(&path)?;
+    let place = ctx.declared_place(&path)?;
     place.ty.outermost_bound().map(|(bound, _)| bound.clone())
 }
 

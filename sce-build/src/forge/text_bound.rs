@@ -14,8 +14,10 @@
 //! The rules follow the lattice of lengths, whose top is [`TextBound::Unbounded`]:
 //! - a typed place takes the `B` of its `string[B]` (a variable's
 //!   `sce:capacity`, a record's or a payload's field's `sce:max-size`, a loop
-//!   item's field), read through the place's type, the bound a parameter
-//!   states, or the bound the data model declares for its name;
+//!   item's field, a field of a record an algorithm holds at any depth), read
+//!   through the place's declared type ([`TypeCtx::declared_place`]), the
+//!   bound a parameter states, or the bound the data model declares for its
+//!   name;
 //! - a string literal takes the bytes of the text it denotes, its escapes read;
 //! - a concatenation takes the saturating sum of its operands', a conditional
 //!   the larger of its branches', and `x ?? d` the larger of `x`'s present text
@@ -250,7 +252,7 @@ pub(crate) fn present_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     if let ExprKind::Call { callee, .. } = &node.kind {
         return call_bound(node, callee, ctx);
     }
-    let held = expr::place_path(node).and_then(|path| ctx.value_of(&path));
+    let held = expr::place_path(node).and_then(|path| ctx.declared_place(&path));
     if let Some(place) = held {
         if let ValueType::Optional { elem } = &place.ty {
             if let ValueType::Text { max } | ValueType::Bytes { max } = elem.as_ref() {
@@ -270,7 +272,7 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     let Some(path) = expr::place_path(node) else {
         return TextBound::Unbounded(Unbounded::at(node, "reads no place a type bounds"));
     };
-    if let Some(place) = ctx.value_of(&path) {
+    if let Some(place) = ctx.declared_place(&path) {
         if let ValueType::Text { max } = &place.ty {
             return TextBound::Bounded(u64::from(max.max));
         }
@@ -292,13 +294,14 @@ fn place_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
 
 /// The name a build moves the bound of the text or the byte string the place
 /// `node` reads by (`string[name=B]`, `bytes[name=B]`, docs/adr/0050), where
-/// its type states one, or the parameter it reads states one. A refusal of
-/// the value for its length names it ([`crate::forge::expr`]'s judge of a
-/// bounded argument): the number such a bound has is the build's, so one
-/// build takes what another refuses, and the name says which number moved.
+/// its declared type states one ([`TypeCtx::declared_place`]), or the
+/// parameter it reads states one. A refusal of the value for its length names
+/// it ([`crate::forge::expr`]'s judge of a bounded argument): the number such
+/// a bound has is the build's, so one build takes what another refuses, and
+/// the name says which number moved.
 pub(crate) fn place_limit(node: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<String> {
     let path = expr::place_path(node)?;
-    if let Some(place) = ctx.value_of(&path) {
+    if let Some(place) = ctx.declared_place(&path) {
         if let ValueType::Text { max } | ValueType::Bytes { max } = place.ty {
             return max.limit;
         }
@@ -388,7 +391,7 @@ pub(crate) fn byte_string_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBoun
     match &node.kind {
         ExprKind::Ident(_) | ExprKind::Member { .. } | ExprKind::Index { .. } => {
             let path = expr::place_path(node);
-            let held = path.as_deref().and_then(|path| ctx.value_of(path));
+            let held = path.as_deref().and_then(|path| ctx.declared_place(path));
             // A parameter that states the bound of what it takes holds at
             // most it (docs/adr/0192, D3).
             let stated = path
@@ -570,6 +573,107 @@ mod tests {
         assert_eq!(limit("note"), None);
         assert_eq!(limit("wait"), None);
         assert_eq!(limit("note + 'x'"), None);
+    }
+
+    /// [`ctx`] holding `order`, a record of `Order`, `part`, a loop's item
+    /// that is one, and `maybe`, an optional one, as an algorithm's body holds
+    /// them: `Order`'s `label` is a text of 16 bytes the name `label_max`
+    /// moves, its `note` an optional text of 8, and its `inner` a record of
+    /// `Inner`, whose `code` is a byte string of 4. Each field read is typed
+    /// as the body types it, by its path.
+    fn holding_ctx() -> TypeCtx<'static> {
+        use crate::forge::model::SceType;
+        use crate::forge::types::OptionalElem;
+        use crate::forge::value_type::{ScopedRecord, TypeScope};
+        let inner = ScopedRecord {
+            fields: vec![("code".to_string(), ValueType::Bytes { max: Bound::of(4) })],
+            ..ScopedRecord::default()
+        };
+        let mut nested = TypeScope::default();
+        nested.records.insert("Inner".to_string(), inner);
+        let order = ScopedRecord {
+            fields: vec![
+                (
+                    "label".to_string(),
+                    ValueType::Text {
+                        max: Bound::named("label_max", 16),
+                    },
+                ),
+                (
+                    "note".to_string(),
+                    ValueType::Optional {
+                        elem: Box::new(ValueType::Text { max: Bound::of(8) }),
+                    },
+                ),
+                (
+                    "inner".to_string(),
+                    ValueType::Record {
+                        alias: "Inner".to_string(),
+                    },
+                ),
+            ],
+            scope: nested,
+            ..ScopedRecord::default()
+        };
+        let mut scope = TypeScope::default();
+        scope.records.insert("Order".to_string(), order);
+        let scope: &'static TypeScope = Box::leak(Box::new(scope));
+        let record = || ValueType::Record {
+            alias: "Order".to_string(),
+        };
+        let mut ctx = ctx();
+        ctx.held_records.insert("order", Place::of(record()));
+        ctx.held_records.insert("part", Place::of(record()));
+        ctx.held_records.insert(
+            "maybe",
+            Place::of(ValueType::Optional {
+                elem: Box::new(record()),
+            }),
+        );
+        ctx.record_scope = Some(scope);
+        for path in ["order.label", "part.label", "maybe.value.label"] {
+            ctx.insert_var(path, InferredType::Str);
+        }
+        ctx.insert_var(
+            "order.note",
+            InferredType::Optional(OptionalElem::of(&SceType::String)),
+        );
+        ctx.insert_var("order.inner.code", InferredType::Bytes);
+        ctx
+    }
+
+    /// A field read from a record an algorithm's body holds takes the bound
+    /// its schema declares of it, through a loop's item, an optional record's
+    /// present value and a nested record alike, and names the limit that
+    /// moves it; the same read where the body holds no such record has no
+    /// bound. Red where `TypeCtx::declared_place` reads `values` alone, or
+    /// where `place_bound`, `present_bound`, `byte_string_bound` or
+    /// `place_limit` read a place by `TypeCtx::value_of`.
+    #[test]
+    fn a_field_of_a_held_record_takes_the_bound_its_schema_declares() {
+        let ctx = holding_ctx();
+        let text = |written: &str| text_bound_of(written, &ctx).expect("the expression resolves");
+        assert_eq!(text("order.label"), TextBound::Bounded(16));
+        assert_eq!(text("part.label"), TextBound::Bounded(16));
+        assert_eq!(text("maybe.value.label"), TextBound::Bounded(16));
+        // 16 + 1: a field is an operand as any bounded text is.
+        assert_eq!(text("order.label + 'x'"), TextBound::Bounded(17));
+        assert_eq!(
+            present_bound_of("order.note", &ctx).expect("the expression resolves"),
+            TextBound::Bounded(8)
+        );
+        assert_eq!(
+            byte_string_bound_of("order.inner.code", &ctx).expect("the expression resolves"),
+            TextBound::Bounded(4)
+        );
+        let tree = expr::resolve("order.label", &ctx).expect("the expression resolves");
+        assert_eq!(place_limit(&tree, &ctx).as_deref(), Some("label_max"));
+        let mut unheld = ctx.clone();
+        unheld.held_records.clear();
+        assert!(text_bound_of("order.label", &unheld)
+            .expect("the expression resolves")
+            .bounded()
+            .is_none());
     }
 
     #[test]

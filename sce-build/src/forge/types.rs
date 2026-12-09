@@ -1964,6 +1964,21 @@ pub struct TypeCtx<'a> {
     /// and unions in: the algorithm's own imports. `None` wherever
     /// [`TypeCtx::held_lists`] is empty.
     pub list_scope: Option<&'a crate::forge::value_type::TypeScope>,
+    /// Each record an algorithm's body holds, by its name: a record parameter
+    /// or local, an optional one, and the item of a `<sce:foreach>` over a list
+    /// of records, with the place its type declares (`record:<alias>`,
+    /// `optional<record:<alias>>`), walked in [`TypeCtx::record_scope`]. What
+    /// the bound of a value read from a field of one at any depth is read from
+    /// ([`TypeCtx::declared_place`]): the bytes of a text or a byte string,
+    /// and the most a list or an optional value holds. A read is still typed by
+    /// [`TypeCtx::vars`], so a record here types nothing.
+    ///
+    /// Empty everywhere but an algorithm's body.
+    pub held_records: HashMap<&'a str, crate::forge::value_path::Place>,
+    /// The scope the places of [`TypeCtx::held_records`] name their records
+    /// in: the algorithm's own imports. `None` wherever
+    /// [`TypeCtx::held_records`] is empty.
+    pub record_scope: Option<&'a crate::forge::value_type::TypeScope>,
     /// Each list local of [`TypeCtx::held_lists`] the backend lends to another
     /// algorithm's list parameter by a spelling other than the place it reads it
     /// at, by the local's name: Kotlin's `SceListBuf` as the primitive array a
@@ -2276,6 +2291,8 @@ impl<'a> TypeCtx<'a> {
             value_scope: None,
             held_lists: HashMap::new(),
             list_scope: None,
+            held_records: HashMap::new(),
+            record_scope: None,
             lent_lists: HashMap::new(),
             indexed_records: HashMap::new(),
             place_items: std::collections::HashSet::new(),
@@ -2335,6 +2352,25 @@ impl<'a> TypeCtx<'a> {
             path,
             Some(&self.proven),
         )
+    }
+
+    /// The place `path` reads, typed as its declaration states it: a place of
+    /// [`TypeCtx::values`] ([`TypeCtx::value_of`]), or a field of a record an
+    /// algorithm's body holds ([`TypeCtx::held_records`]) at any depth, an
+    /// element of its list field and the present value of an optional one on
+    /// the way. What the bound of the value a place holds is read from, one
+    /// reading for a text, a byte string, a list and an optional value
+    /// ([`crate::forge::text_bound`], the judge of a lent argument in
+    /// [`crate::forge::expr`]). `None` for a path neither starts.
+    pub fn declared_place(&self, path: &str) -> Option<crate::forge::value_path::Place> {
+        self.value_of(path).or_else(|| {
+            crate::forge::value_path::resolve_narrowed(
+                self.record_scope,
+                |name| self.held_records.get(name),
+                path,
+                Some(&self.proven),
+            )
+        })
     }
 
     /// Opens the statement whose expressions are lowered next: the joins it
