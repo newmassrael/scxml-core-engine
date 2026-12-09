@@ -243,7 +243,9 @@ fn swift_maps_the_machines_union_into_the_units_and_back() {
 /// where its place stands, handed a pointer to the leaving value, and the
 /// machine's case is started by its constructor and its record written into
 /// it field by field, and the algorithm is lent the union it is handed by its
-/// address (docs/adr/0175, D11).
+/// address; the adapter writes the union it answers where the machine holds it
+/// and answers its address, which the machine reads it through (docs/adr/0175,
+/// D11).
 #[test]
 fn c11_maps_the_machines_union_into_the_units_and_back() {
     let code = machine(Language::C11, &|name| {
@@ -281,13 +283,16 @@ fn c11_maps_the_machines_union_into_the_units_and_back() {
              statechart_shape_crossing_union_union_shape_minimal_case_circle(&((*made))); \
              memset(&(((*made)).as.circle), 0, sizeof(((*made)).as.circle)); \
              (((*made)).as.circle).radius = (*sce_case).radius;\n        return;\n",
-            &format!(
-                "    {machine_union} sce_made;\n    call_Grown__v_union_out(&(sce_made), &(r));\n    \
-                 return sce_made;\n"
-            ),
+            // ... written where the machine holds the adapter's answer, whose
+            // address the adapter answers (docs/adr/0175, D11).
+            &format!("static inline const {machine_union} *call_Grown__v("),
+            &format!("{machine_union} *out"),
+            "    call_Grown__v_union_out(&((*out)), &(r));\n    return out;\n}",
+            "(*call_Grown__v(",
         ],
     );
     assert!(!code.contains("__typeof__(value.as."), "{code}");
+    assert!(!code.contains("sce_made;"), "{code}");
 }
 
 /// The module path a Go machine imports the generated packages under.

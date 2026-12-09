@@ -350,9 +350,14 @@ fn a_c11_caller_hands_on_the_pointer_it_was_lent() {
 /// declares for it: a record the machine holds is made in the algorithm's type
 /// where the adapter holds it and lent by its address, and a record an
 /// algorithm that may fail returns is written into the adapter's own local, its
-/// failure into the adapter's own record, held to
+/// failure into the statement's record the machine hands the adapter last. The
+/// adapter writes the machine's record where the machine holds its answer and
+/// answers the address, which the machine reads it through, never a record
+/// returned by value; held to
 /// `sce-build/tests/fixtures/static_datamodel/static_state_algorithm.scxml`.
-/// Pinned by `CTarget::state_adapter` (`sce-build/src/forge/static_lowering.rs`).
+/// Pinned by `CTarget::state_adapter`, `CTarget::adapter_answer`,
+/// `CTarget::hand_call_storage` and `CTarget::scratch`
+/// (`sce-build/src/forge/static_lowering.rs`).
 #[test]
 fn a_c11_machine_lends_an_algorithm_the_record_it_makes_and_names_the_place_it_writes() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -371,10 +376,30 @@ fn a_c11_machine_lends_an_algorithm_the_record_it_makes_and_names_the_place_it_w
         .collect::<Vec<_>>()
         .join("\n");
     holds(&text, "(&p0_lent, ");
+    let total = "static_state_algorithm_record_total_t";
     holds(
         &text,
-        "    sce_forge_algorithm_failure_t sce_f = { false, SCE_FORGE_ALGORITHM_OVERFLOW };\n",
+        &format!("static inline const {total} *call_Bump__v("),
     );
-    holds(&text, ", &r, &sce_f)) {\n");
-    holds(&text, ".why = sce_f.error }");
+    holds(
+        &text,
+        &format!("{total} *out, sce_forge_algorithm_failure_t *failure) {{\n"),
+    );
+    holds(
+        &text,
+        ", &r, failure)) {\n        memset(out, 0, sizeof(*out));\n        return out;\n    }\n",
+    );
+    holds(&text, "    return out;\n}");
+    // The machine hands the place it holds the answer in and the statement's
+    // failure record, and reads the record through the address answered.
+    holds(&text, "(*call_Bump__v(");
+    holds(&text, "&sm->scratch.answered.call_Bump__v, &sce_failure_))");
+    holds(&text, &format!("        {total} call_Bump__v;\n"));
+    holds(&text, "    } answered;\n");
+    for gone in ["call_Bump__v_take(", "call_Bump__v_result_t", "sce_f.error"] {
+        assert!(
+            !text.contains(gone),
+            "no adapter answers a result by value: `{gone}`\n{text}"
+        );
+    }
 }
