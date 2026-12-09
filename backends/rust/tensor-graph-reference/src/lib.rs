@@ -33,7 +33,8 @@
 //!   [`clamp`], [`matmul`], [`rescale`] and [`argmax`]; and the elementwise
 //!   operators of the profile, each computed by [`elementwise`] as
 //!   [`Elementwise`] names it, ADD among them; the reductions, each computed
-//!   by [`reduce`] as [`Reduction`] names it; [`cast`]; and [`table`].
+//!   by [`reduce`] as [`Reduction`] names it; [`cast`]; [`table`]; and
+//!   [`reverse`] and [`transpose`].
 //!   Every other operator of the profile is added one at a time, toward D4's
 //!   end state.
 //!
@@ -54,6 +55,7 @@ mod arith;
 pub mod bounds;
 mod cast;
 mod elementwise;
+mod layout;
 mod ops;
 mod reduce;
 mod table;
@@ -61,6 +63,7 @@ mod tensor;
 
 pub use cast::{cast, check_cast};
 pub use elementwise::{check_elementwise, elementwise, Elementwise};
+pub use layout::{check_reverse, check_transpose, reverse, transpose};
 pub use ops::{
     add, argmax, check_add, check_argmax, check_clamp, check_constant, check_identity,
     check_matmul, check_rescale, check_reshape, clamp, constant, identity, matmul, rescale,

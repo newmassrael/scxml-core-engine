@@ -55,6 +55,7 @@ const MLP: &str = "tensor_graph_mlp";
 const ELEMENTWISE: &str = "tensor_graph_elementwise";
 const REDUCE_CAST: &str = "tensor_graph_reduce_cast";
 const TABLE: &str = "tensor_graph_table";
+const LAYOUT: &str = "tensor_graph_layout";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -387,6 +388,8 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
                     "REDUCE_SUM",
                     "CAST",
                     "TABLE",
+                    "REVERSE",
+                    "TRANSPOSE",
                 ]
             );
         }
@@ -520,6 +523,49 @@ fn an_operator_whose_types_or_shapes_tosa_refuses_is_refused_by_the_condition() 
     match validation(checked(&short).expect_err("three values of [2]").error) {
         ValidationError::TensorGraphShapeMismatch { condition, .. } => {
             assert!(condition.starts_with("CONST: "), "{condition}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// TRANSPOSE's `perms` is written as a list of `i32_t`, read as one and
+/// shown as one on the document's page; a list of another form is refused by
+/// its rule, and a list that is no permutation of the input's dimensions by
+/// the check's condition.
+#[test]
+fn a_permutation_is_written_as_a_list_of_i32() {
+    let transposed = |perms: &str| {
+        graph_of(
+            "PRO-INT",
+            &[
+                port("x", "in", "i8_t", "[2, 3]"),
+                port("y", "out", "i8_t", "[3, 2]"),
+            ]
+            .join("\n"),
+            &format!(
+                r#"  <sce:op operator="TRANSPOSE" output="y" dtype="i8_t" shape="[3, 2]" input1="x" perms="{perms}"/>"#
+            ),
+        )
+    };
+    let read = parsed(&transposed("[1, 0]"));
+    assert_eq!(
+        model(&read).ops[0].argument("perms"),
+        Some(&TensorArgumentValue::Integers(vec![1, 0]))
+    );
+    let page = sce_build::forge::pseudo::render(&read.document).expect("a tensor graph renders");
+    assert!(page.contains("perms: [1, 0]"), "{page}");
+    for written in ["1 0", "[1, ten]", "[2147483648, 0]"] {
+        let (attr, rule) = rule_refused(&transposed(written));
+        assert_eq!(attr, "perms", "{written}");
+        assert!(rule.contains("a list of integers of i32_t"), "{rule}");
+    }
+    match validation(
+        checked(&transposed("[0, 0]"))
+            .expect_err("a dimension named twice")
+            .error,
+    ) {
+        ValidationError::TensorGraphShapeMismatch { condition, .. } => {
+            assert!(condition.starts_with("TRANSPOSE: "), "{condition}");
         }
         other => panic!("{other:?}"),
     }
@@ -1755,6 +1801,44 @@ fn every_lane_spells_a_table_lookup() {
     }
 }
 
+/// Every lane reads a reversed axis from its other end, the index's distance
+/// from the axis's last index in the place of the index, and a transposed
+/// value at the input's own strides, permuted.
+#[test]
+fn every_lane_spells_a_reversal_and_a_transposition() {
+    let path = resource_dir().join(format!("{LAYOUT}.scxml"));
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    for &language in Language::ALL {
+        let unit = sce_build::compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers the graph: {e}"))
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit");
+        // REVERSE of [2, 3] along 1 and along 0, and of [2, 3, 4] along 1;
+        // Python's division of an index is `//`.
+        let div = if language == Language::Python {
+            "//"
+        } else {
+            "/"
+        };
+        for line in [
+            "(2 - sce_o % 3)]".to_string(),
+            format!("(1 - sce_o {div} 3 % 2) * 3]"),
+            format!("(2 - sce_o {div} 4 % 3) * 4]"),
+        ] {
+            assert!(
+                unit.contains(&line),
+                "{language:?} spells {line:?}:\n{unit}"
+            );
+        }
+    }
+}
+
 /// The oracle of the numerical harness (`tensor_graphs` of
 /// tests/forge/conformance/numerical_reference.json), which every lane that
 /// lowers a tensor graph is held to bit for bit, is the reference evaluator's
@@ -1775,6 +1859,7 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
         (ELEMENTWISE, 12, 4),
         (REDUCE_CAST, 5, 2),
         (TABLE, 5, 2),
+        (LAYOUT, 5, 2),
     ];
     let mut graphs: Vec<&str> = oracle["tensor_graphs"]
         .as_object()

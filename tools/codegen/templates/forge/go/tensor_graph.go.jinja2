@@ -21,7 +21,7 @@
 {% macro array(held, size) %}[{{ size }}]{{ gotype(held) }}{% endmacro %}
 {% macro lit64(v) %}{% if v < -9223372036854775807 %}(-9223372036854775807 - 1){% else %}{{ v }}{% endif %}{% endmacro %}
 {% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% else %}{{ lit64(v) }}{% endif %}{% endmacro %}
-{% macro part(p) %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
+{% macro part(p) %}{% if p.reversed %}({{ p.modulus - 1 }} - sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %} % {{ p.modulus }}){% else %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
 {% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
 {% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
 {% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
@@ -263,6 +263,8 @@ func {{ unit.function }}({% for p in unit.params %}{{ p.ident }} {{ array(p.held
 		sce_next := int64({{ at(c.next) }})
 		{{ s.ident }}[sce_o] = {{ t }}(sce_base*128 + (sce_next-sce_base)*(sce_a&127))
 {% endif %}
+{% elif c.kind == "rearrange" %}
+		{{ s.ident }}[sce_o] = {{ at(c.input) }}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
 		sce_value := {% if r.mask is not none %}(int64({{ at(r.input) }}) & {{ r.mask }}){% else %}int64({{ at(r.input) }}){% endif %}{{ minus(r.input_zp) }}

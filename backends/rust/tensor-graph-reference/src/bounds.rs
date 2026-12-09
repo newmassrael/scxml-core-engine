@@ -38,6 +38,7 @@ use crate::elementwise::{
     constant_requires, most_shift, plan_elementwise, product_round, shift_condition, Elementwise,
     Plan,
 };
+use crate::layout::{plan_reverse, plan_transpose};
 use crate::ops::{
     check_clamp, check_reshape, plan_argmax, plan_matmul, plan_rescale, MatmulPlan, Rescale,
     RescalePlan, RoundingMode,
@@ -1001,5 +1002,56 @@ pub fn table(input: &Bounds, table: &Tensor) -> Result<Bounds, Invalid> {
             .copied()
             .map(looked_up)
             .collect::<Result<Vec<Interval>, Invalid>>()?,
+    })
+}
+
+/// REVERSE's bounds: the input's intervals reversed along `axis`.
+pub fn reverse(input: &Bounds, axis: i32) -> Result<Bounds, Invalid> {
+    let axis = plan_reverse(input.tensor_type(), axis, input.tensor_type())?;
+    let extents = input.extents.clone();
+    let along = extents.get(axis).copied().unwrap_or(1);
+    tabulate(
+        Operator::Reverse,
+        input.dtype,
+        &input.shape,
+        extents,
+        |index| {
+            let mut read = index.to_vec();
+            read[axis] = along - 1 - index[axis];
+            Ok(input.at(&read))
+        },
+    )
+}
+
+/// TRANSPOSE's bounds: the input's intervals with their dimensions permuted,
+/// the output varying along its dimension `i` where the input varies along
+/// its dimension `perms[i]`.
+pub fn transpose(input: &Bounds, perms: &[i32], shape: &[usize]) -> Result<Bounds, Invalid> {
+    let permutation = plan_transpose(
+        input.tensor_type(),
+        perms,
+        TensorType {
+            dtype: input.dtype,
+            shape,
+        },
+    )?;
+    let rank = input.shape.len();
+    let extents = permutation
+        .iter()
+        .zip(shape)
+        .map(|(&from, &extent)| {
+            if input.varies_along(rank, from) {
+                extent
+            } else {
+                1
+            }
+        })
+        .collect();
+    tabulate(Operator::Transpose, input.dtype, shape, extents, |index| {
+        let mut read = vec![0; rank];
+        for (&from, &at) in permutation.iter().zip(index) {
+            read[from] = at;
+        }
+        Ok(input.at(&read))
     })
 }

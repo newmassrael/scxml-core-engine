@@ -13,7 +13,7 @@
    computes. A value is an array; a step's array is built element by element
    (`::core::array::from_fn`), its element at `sce_o`, each argument read at
    the sum of its offset's terms. An input read by nothing is bound to `_`. #}
-{% macro part(p) %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
+{% macro part(p) %}{% if p.reversed %}({{ p.modulus - 1 }} - sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %} % {{ p.modulus }}){% else %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
 {% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
 {% macro whole(s) %}{% if s.held_as == "parameter" %}*{{ s.ident }}{% else %}{{ s.ident }}{% endif %}{% endmacro %}
 {% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% else %}{{ v }}{% endif %}{% endmacro %}
@@ -190,6 +190,8 @@ pub fn {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: &[{{ p.held 
         sce_r as {{ s.held }}
 {% endif %}
     });
+{% elif c.kind == "rearrange" %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {{ at(c.input) }});
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
     let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {

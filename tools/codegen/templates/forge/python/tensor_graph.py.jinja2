@@ -26,7 +26,7 @@
 {% macro half(held) %}{{ {"i8": "128", "i16": "32768", "i32": "2147483648", "i64": "9223372036854775808"}[held] }}{% endmacro %}
 {% macro mask(held) %}{{ {"i8": "255", "i16": "65535", "i32": "4294967295", "i64": "18446744073709551615"}[held] }}{% endmacro %}
 {% macro truncated(held, v) %}(({{ v }} + {{ half(held) }}) & {{ mask(held) }}) - {{ half(held) }}{% endmacro %}
-{% macro part(p) %}sce_{{ p.variable }}{% if p.divisor != 1 %} // {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
+{% macro part(p) %}{% if p.reversed %}({{ p.modulus - 1 }} - sce_{{ p.variable }}{% if p.divisor != 1 %} // {{ p.divisor }}{% endif %} % {{ p.modulus }}){% else %}sce_{{ p.variable }}{% if p.divisor != 1 %} // {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
 {% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
 {% macro pick(c) %}{% if c.one is not none %}{{ c.one }}{% else %}({{ c.each | join(", ") }})[sce_channel]{% endif %}{% endmacro %}
 {% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
@@ -199,6 +199,8 @@ def {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: Sequence[{{ pyt
         sce_next = {{ at(c.next) }}
         {{ s.ident }}[sce_o] = sce_base * 128 + (sce_next - sce_base) * (sce_a & 127)
 {% endif %}
+{% elif c.kind == "rearrange" %}
+        {{ s.ident }}[sce_o] = {{ at(c.input) }}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         sce_value = {% if r.mask is not none %}({{ at(r.input) }} & {{ r.mask }}){% else %}{{ at(r.input) }}{% endif %}{{ minus(r.input_zp) }}

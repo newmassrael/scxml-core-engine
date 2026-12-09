@@ -592,6 +592,26 @@ fn read_op(
                     }
                 }
             }
+            Role::Attribute(AttributeType::I32List) => {
+                let text = written()?;
+                match read_i32_list(&text) {
+                    Some(values) => TensorArgumentValue::Integers(values),
+                    None => {
+                        return Err(located(
+                            node,
+                            doc,
+                            ValidationError::AttributeRuleViolated {
+                                element,
+                                attr: argument.name.into(),
+                                value: text,
+                                rule: "a list of integers of i32_t, [1, 0], each written in \
+                                       decimal, 0x hex or 0b binary"
+                                    .into(),
+                            },
+                        ))
+                    }
+                }
+            }
             Role::Attribute(AttributeType::InOut) => {
                 let text = written()?;
                 match parse_int_literal(text.trim()).and_then(|n| i64::try_from(n).ok()) {
@@ -750,6 +770,23 @@ fn hold_attributes(
         }
     }
     Ok(())
+}
+
+/// The integers of `i32_t` the list `written` writes, `[1, 0]`, or `None`
+/// where it is no such list.
+fn read_i32_list(written: &str) -> Option<Vec<i64>> {
+    let inner = written.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(|element| {
+            parse_int_literal(element.trim())
+                .and_then(|n| i32::try_from(n).ok())
+                .map(i64::from)
+        })
+        .collect()
 }
 
 /// The refusal of an attribute that is no integer of `of`.

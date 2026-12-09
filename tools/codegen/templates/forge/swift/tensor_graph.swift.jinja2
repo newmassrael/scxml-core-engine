@@ -25,7 +25,7 @@
 {% macro swtype(held) %}{{ {"bool": "Bool", "i8": "Int8", "i16": "Int16", "i32": "Int32", "i64": "Int64"}[held] }}{% endmacro %}
 {% macro lit64(v) %}{% if v < -9223372036854775807 %}Int64.min{% else %}{{ v }}{% endif %}{% endmacro %}
 {% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% else %}{{ lit64(v) }}{% endif %}{% endmacro %}
-{% macro part(p) %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
+{% macro part(p) %}{% if p.reversed %}({{ p.modulus - 1 }} - sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %} % {{ p.modulus }}){% else %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
 {% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
 {% macro wide(r) %}Int64({{ at(r) }}){% endmacro %}
 {% macro to(held, v) %}{{ swtype(held) }}(truncatingIfNeeded: {{ v }}){% endmacro %}
@@ -215,6 +215,8 @@ public enum {{ struct_name }} {
             let sce_r: Int64 = sce_base * 128 + (sce_next - sce_base) * (sce_a & 127)
             {{ s.ident }}[sce_o] = {{ to(s.held, "sce_r") }}
 {% endif %}
+{% elif c.kind == "rearrange" %}
+            {{ s.ident }}[sce_o] = {{ at(c.input) }}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
             let sce_value: Int64 = {% if r.mask is not none %}({{ wide(r.input) }} & {{ lit64(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp) }}

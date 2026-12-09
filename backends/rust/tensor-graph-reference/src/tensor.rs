@@ -158,6 +158,8 @@ pub enum Operator {
     ReduceSum,
     Cast,
     Table,
+    Reverse,
+    Transpose,
 }
 
 impl Operator {
@@ -202,6 +204,8 @@ impl Operator {
             Operator::ReduceSum => "REDUCE_SUM",
             Operator::Cast => "CAST",
             Operator::Table => "TABLE",
+            Operator::Reverse => "REVERSE",
+            Operator::Transpose => "TRANSPOSE",
         }
     }
 }
