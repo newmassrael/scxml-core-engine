@@ -186,14 +186,13 @@ packages = ["libssl-dev", "openjdk-17-jdk-headless", "curl", "binutils", "libc6-
 # still go only to the large machines, and the small ones may use the rest.
 min_free_gb = 60
 
-# A hint for the run-time parallelism calculation, not a limit. Rust test
-# processes here are small; the C++ link steps are what peak.
-#
-# ⚠ It sat at the end of the file, INSIDE [commands], until 2026-10-17. By
-# TOML's rules that made it a command named `peak_gb_per_task`; bx's old
-# line-by-line reader found it anyway, which is the only reason it ever had
-# effect. bx.toml is read by TOML's tables, so it belongs in the platform's.
-peak_gb_per_task = 4
+# No `peak_gb_per_task`. Until 2026-12-09 it was 4, described here as a hint;
+# bx reads it as the repository's word on every command it has not measured,
+# ahead of what its neighbours measured, and holds the run to it. One rustc or
+# clippy of sce-build alone peaks at 4.6 to 6.9 GB, so a first run of any new
+# command that builds it was killed at 4096 MB and judged nothing. Without the
+# line a first run is promised what the repository's nearest commands needed,
+# and every later run what it measured itself.
 
 # The citation gate's binary, at the revision CI installs. The revision is read
 # from the workflow, the one place that declares it, with the shape
