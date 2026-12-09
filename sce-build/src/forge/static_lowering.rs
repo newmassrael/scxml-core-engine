@@ -12052,12 +12052,12 @@ fn write_held_place(
     let place = match &field {
         Some((var, record, field)) if rewrites.optional_records.contains_key(*var) => {
             HeldPlace::PresentField {
-                record: *record,
+                record,
                 field: field.as_str(),
             }
         }
         Some((_, record, field)) => HeldPlace::Field {
-            record: *record,
+            record,
             field: field.as_str(),
         },
         None => HeldPlace::Place(renames.get(location).copied().unwrap_or(location)),
@@ -24642,7 +24642,7 @@ fn c11_zero_initializer(text: &str) -> bool {
         .split(|c: char| matches!(c, '{' | '}' | ',' | '=') || c.is_whitespace())
         .filter(|token| !token.is_empty())
         .collect();
-    let zero = |token: &str| token.trim_end_matches(|c| c == 'u' || c == 'U') == "0";
+    let zero = |token: &str| token.trim_end_matches(['u', 'U']) == "0";
     let designator = |token: &str| {
         token.strip_prefix('.').is_some_and(|member| {
             member.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
