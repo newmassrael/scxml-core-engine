@@ -3895,6 +3895,21 @@ module: `Complete<Machine><Id>` (Go), `complete<Machine><Id>` (Swift),
 Python), and on C11, whose one namespace holds every name of a machine,
 `<machine>_invoke_<id>_request_t` and `<machine>_invoke_<id>_result_t`.
 
+The invoker and its registration are built from the invoke's `type`
+(docs/adr/0213, step 8c), spelled from an identifier distinct types never
+share: a type in lower kebab case (`x-app-host`) as its words joined by
+`_`, any other (`camera.v1`, `cameraV1`) as `z0z` followed by its
+characters escaped as an escaped invoke id's are. Where the registration
+stands among the engine's own functions it is `register_invoker_of_<type>`
+(Rust, a function of the engine) or `registerInvokerOf<Type>` (Kotlin, a
+member of the machine); C11 writes the invoker's table, its adapter and its
+registration behind `invoker_of_`: `<machine>_invoker_of_<type>_t` and
+`<machine>_register_invoker_of_<type>`. C++ (`register<Type>Invoker`),
+Python (`register_<type>_invoker`), Go (`Register<Machine><Type>Invoker`)
+and Swift (`register<Machine><Type>Invoker`) write the type between a half
+and a tail nothing their engine or module fixes has. The host's registry is
+keyed by the type as written.
+
 **A field that may be absent** (docs/adr/0055, step 10). A `sce:result` schema's
 field may be `optional<T>` of a number, a `bool`, a text or a byte string: the
 host completes the invocation with the record's JSON, which spells an absent

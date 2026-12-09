@@ -507,6 +507,9 @@ well (an enum's `<name>_enum_t`, an algorithm's `<name>_result_t`). Whether a na
 another is not the rule of this step, which holds the names of one kind apart from each other and from the
 fixed names.
 
+Step 8c takes the rule across kinds for the names built from an invoke's `type` ("Amendment, 2026-12-09: the
+names built from an invoke's type").
+
 ## The Interpreter (D11)
 
 The Interpreter runs a `sce-static` document as the ECMAScript document `sce-codegen lower` writes for it
@@ -831,6 +834,7 @@ the three namespaces by name, as it did before this step. That is no change, and
 | 7 | The Rust `<assign>` and `<send idlocation>` arms, and the Kotlin `<assign>` arm, that wrote the location as a member of the machine where it has no script engine and no lowered statement: reached by no document, and removed ("The arms nothing reached") | Landed |
 | 8 | The names every lane builds from an invoke's id for the machine that holds the invoke (`child_<id>` and its like), against the lane's fixed members and against each other: read for all seven, and C11's three names that went on behind the id are written with the id last ("What a lane builds from an invoke's id") | Landed |
 | 8b | The typed host-invoke interface, spelled from an invoke's id in names a host writes, under the same rule: the completion behind a half of its own on Rust, C++, Kotlin and C11 (`complete_invoke_<id>`, `completeInvoke<Id>`, `postCompleteInvoke<Id>`) and C11's records behind `invoke_`; the runtime's names, `start_<id>`, `cancel_<id>` and the other lanes keep theirs (D12, "What a lane builds from an invoke's id") | Landed |
+| 8c | The names built from an invoke's `type` (the invoker a host implements, its registration, and on C11 its table and adapter), against the names of every other kind in the namespace they are written to: spelled from an identifier distinct types never share (`model::invoke_type_identifier`); the registration behind a half of its own on Rust and Kotlin (`register_invoker_of_<type>`, `registerInvokerOf<Type>`), and C11's table, adapter and registration behind `invoker_of_`; C++, Python, Go and Swift keep theirs ("Amendment, 2026-12-09: the names built from an invoke's type") | Landed |
 
 The tests, each of which reads the generator's names from the generator:
 
@@ -919,6 +923,9 @@ The tests, each of which reads the generator's names from the generator:
   members of the C++ and Kotlin machines and the fixed names of C11; each lane's interface is rendered from it,
   and no name of it is a fixed name, no fixed name or other shape is one a shape spells, and C11 declares each
   type and defines each function once.
+- `a_c11_machine_holds_the_names_built_from_an_invokes_type_apart` and
+  `no_registration_of_a_typed_invoker_is_a_function_its_engine_has` (the same file), and
+  `distinct_types_have_distinct_identifiers_in_every_case` (`model.rs`): step 8c.
 - `a_rust_machine_writes_a_location_only_to_the_member_of_its_variable`
   (`sce-build/tests/a_static_datamodel_holds_every_variable_to_a_type.rs`): two variables named as fields of the
   policy, written by an `<assign>` and a `<send idlocation>`, beside a twin named for nothing; the policy's own
@@ -1127,3 +1134,63 @@ The tests, each of which reads the generator's names from the generator:
   (`a_reader_is_withheld_for_every_function_a_unit_has`).
 - Migration: the goldens of the seven procedures in `tests/forge/expected` (`.h`, `.rs`, `.go`) are generated
   again. `ProcedureStateMachine.h` is an embed input and lands with the manifest it moves. No document changes.
+
+## Amendment, 2026-12-09: the names built from an invoke's type (step 8c)
+
+- Requested by: step 8's "Left open". Read from the renderers of `forge::host_invoker_interface` and the runtimes,
+  not generated. A document that types an invoke a host runs is given, for each `type` it types one of, an
+  invoker the host implements and a registration; C11 also writes the invoker's table and an adapter. Each was
+  spelled from the type folded to snake or Pascal case, and on Rust, Kotlin and C11 the type stood between a half
+  and a tail other names have:
+  - Rust and Kotlin: `register_<type>_invoker`, `register<Type>Invoker`, a function of the engine and a member of
+    the machine that extends it, where the engine's own `register_mesh_rpc_invoker`, `registerMeshRpcInvoker`
+    stand. An `<invoke type="mesh-rpc">` the host serves was given the engine's function.
+  - C11: `<machine>_<type>_invoker_t`, its tag `_s`, `<machine>_<type>_invoker_adapter` and
+    `<machine>_register_<type>_invoker`, in the one namespace that holds the names built from an invoke's id and
+    from a link's name. The adapter of `complete-invoke-q` was the completion of `<invoke id="q_invoker_adapter">`
+    (`<machine>_complete_invoke_q_invoker_adapter`); the registration of `link-sender-x` was the registration of
+    the sender of a link `x_invoker` (`<machine>_register_link_sender_x_invoker`); the registration of
+    `mesh-rpc` was the machine's own.
+  - Every lane: the fold made `camera-v1`, `camera_v1` and `camera.v1` one name, so a document that typed
+    invokes of two of them declared one invoker and one registration twice. A type that holds a character no
+    identifier holds (`:`) gave no identifier at all.
+- **The rule of step 8, across kinds.** A name built from a document name is a half of its kind, the name's
+  spelling and a tail of its kind; a fixed name is a shape with no name. For any two shapes written into one
+  namespace, whatever kinds they are of (an invoke's id, an invoke's type, a link's name, a fixed name), it may
+  not be that one half begins the other and one tail ends the other. The halves are then a prefix code: the half
+  says the kind, and the kind's spelling says the name.
+- **The type's identifier is distinct for distinct types** (`model::invoke_type_identifier`). A type in lower
+  kebab case, every type the tree holds, gives its words joined by `_`, the spelling it always had. Any other
+  gives `z0z` followed by its characters, escaped as an escaped invoke id's are (step 8). No plain identifier
+  holds a digit followed by a letter, so an escaped one is never a plain one, and it begins with a letter, as a
+  lane that writes the type first needs. Two types are never refused for their spelling: a type is the host's
+  protocol string, and refusing a pair would take it from the host (D8, D13).
+- **What moves.** Rust and Kotlin write the registration behind a half no function of either engine begins
+  with: `register_invoker_of_<type>`, `registerInvokerOf<Type>`. C11 writes the table, its tag and the adapter
+  behind `invoker_of_` (`<machine>_invoker_of_<type>_t`, `_s`, `_adapter`) and the registration as
+  `<machine>_register_invoker_of_<type>`. No name C11 builds from another kind or fixes begins with
+  `invoker_of_` or `register_invoker_of_`, and neither begins one of those. The constants are
+  `REGISTRATION_HALF`, `REGISTRATION_HALF_CAMEL` and `C11_INVOKER_HALF`, which the renderers and the tests read.
+- **What stays.** C++ keeps `register<Type>Invoker`: its static engine registers through `registerInvoker` alone.
+  Python keeps `register_<type>_invoker`, a function of the generated module, where the engine's
+  `register_mesh_rpc_invoker` is a method of another class. Go and Swift name the machine in theirs
+  (`Register<Machine><Type>Invoker`). The invoker's own name (`<Machine><Type>Invoker`, `<Type>Invoker`) keeps its
+  shape on every lane: its tail is no tail another kind's type has. Each of these changes its spelling only for a
+  type outside lower kebab case.
+- **Across documents** (C11): a document's names begin with its stem, and an algorithm a machine imports whose
+  stem is `<machine>_invoke_<id>` writes `<machine>_invoke_<id>_result_t`, the record of the machine's typed
+  invoke `<id>`. A half cannot keep two stems apart where one is the other and `_`; that is the module joint's,
+  a later step of its own, and not this one.
+- Tests: `a_c11_machine_holds_the_names_built_from_an_invokes_type_apart` and
+  `no_registration_of_a_typed_invoker_is_a_function_its_engine_has`
+  (`sce-build/tests/a_typed_host_invoke_is_named_apart_from_its_engine.rs`) read the types off the engines, as
+  step 8b reads the ids: every registration a runtime or a machine has, and every name C11 builds behind
+  `register_` from another kind, gives a type; `complete-invoke-q` with the invoke `q_invoker_adapter`, the
+  three spellings of `camera-v1` and a probe stand beside them. On C11 each type's four names are declared once,
+  none is a name every machine has, and the probe type's shapes and the probe id's hold the rule against each
+  other and against the fixed names and the prefixes of every other kind; on Rust, Kotlin and C++ each type is
+  registered once under a name its engine or machine does not have. `distinct_types_have_distinct_identifiers_in_every_case`
+  (`model.rs`) spells the types in every case a lane writes.
+- Migration (docs/SCE_CODEC_CONSUMER_MIGRATION.md): a host on Rust, Kotlin or C11 that registers a typed invoker
+  calls the new name, and a C11 host declares its table by the new type. The committed Kotlin trees that type a
+  host-run invoke are generated again. No document changes.
