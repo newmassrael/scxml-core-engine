@@ -65,8 +65,9 @@ use super::document_flat::NO_OVERFLOW;
 use super::document_model::{DocumentModel, ModelTables, SEMANTICS_MODULES};
 use super::models::{semantics_extend_apalache, Report};
 use super::properties::{
-    Check, Documents, Judged, PropertiesModule, Spec, INTEGER_RANGE, MACROSTEPS_END, SETTLES_AGAIN,
-    WITHIN_INTEGER_RANGE, WITHIN_MOST,
+    Check, Documents, Judged, PropertiesModule, Spec, COPIES_NO_OVERFLOW, HAND_OFF_BOUND,
+    INTEGER_RANGE, MACROSTEPS_END, SETTLES_AGAIN, WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE,
+    WITHIN_MOST,
 };
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
@@ -749,6 +750,7 @@ fn judge_coverage(
             promise: documents.promise.clone(),
             exploration: documents.exploration.clone(),
             deployed_as: documents.deployed_as.clone(),
+            children: documents.children.clone(),
         };
         let altered = match super::properties::write(&altered_documents) {
             Ok(altered) => altered,
@@ -817,6 +819,17 @@ pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<()
     {
         stage_module(dir, module, text)?;
     }
+    // docs/adr/0214, the amendment of 2026-12-09, S20: each child the
+    // machine's model composes is a copy of its flat module, which extends
+    // its module of assumptions.
+    for child in &written.children {
+        stage_module(dir, &child.model.flat_module(), &child.model.flat)?;
+        stage_module(
+            dir,
+            &child.model.assumptions_module(),
+            &child.model.assumptions,
+        )?;
+    }
     Ok(())
 }
 
@@ -847,13 +860,16 @@ impl Runner<'_> {
     /// refuses that step, and is a bound the search reached besides, since
     /// the model does not take the step; one it does not declare is a bound
     /// reached alone. Either way TLC's integer range is a bound of its own
-    /// where a step can be withheld at it ([`Runner::integer_range`]).
+    /// where a step can be withheld at it ([`Runner::integer_range`]), and so
+    /// is a hand-off to a child withheld ([`Runner::hand_offs`]).
     pub(super) fn bounds(&self) -> Result<(Verdict, Option<Verdict>), FormalError> {
         let range = self.integer_range()?;
+        let handed = self.hand_offs()?;
         let named = &self.written.machine.tables.bounds;
         if !self.written.arrives_settled {
             let holding = within_named(self.holding()?, named);
-            return Ok((within_integer_range(holding, range), None));
+            let holding = within_integer_range(holding, range);
+            return Ok((within_bound(holding, handed, HAND_OFF_BOUND), None));
         }
         let mut reached = Vec::new();
         let mut unanswered = None;
@@ -893,6 +909,7 @@ impl Runner<'_> {
             None => Verdict::HoldsWithin { bounds: reached },
         };
         let holding = within_integer_range(within_named(holding, named), range);
+        let holding = within_bound(holding, handed, HAND_OFF_BOUND);
         let declared = self
             .written
             .capacities
@@ -944,6 +961,26 @@ impl Runner<'_> {
             tlc::SAFETY => Ok(true),
             status => Err(not_answered(
                 "whether a step was withheld at TLC's integers",
+                status,
+                &answer.output,
+            )),
+        })
+    }
+
+    /// Whether the search withheld a hand-off to a child (docs/adr/0214, the
+    /// amendment of 2026-12-09, S25): `Ok(true)` where a run of
+    /// [`WITHIN_HAND_OFFS`] found one, `Ok(false)` where it found none or
+    /// the machine has no child, and why not where the run did not answer.
+    fn hand_offs(&self) -> Result<Result<bool, String>, FormalError> {
+        if self.written.children.is_empty() {
+            return Ok(Ok(false));
+        }
+        let answer = self.run(Spec::Safe, Check::Invariant(WITHIN_HAND_OFFS))?;
+        Ok(match answer.status {
+            tlc::HOLDS => Ok(false),
+            tlc::SAFETY => Ok(true),
+            status => Err(not_answered(
+                "whether a hand-off to a child was withheld",
                 status,
                 &answer.output,
             )),
@@ -1134,14 +1171,22 @@ fn within_named(holding: Verdict, named: &[String]) -> Verdict {
 /// reached where a step was withheld there, and nothing is judged where
 /// whether one was is not known, unless nothing was judged already.
 fn within_integer_range(holding: Verdict, range: Result<bool, String>) -> Verdict {
-    match range {
+    within_bound(holding, range, INTEGER_RANGE)
+}
+
+/// What a run that holds is said to show, `holding`, once whether the
+/// search reached `bound` is read (`reached`): the bound is named beside
+/// those already reached where it was, and nothing is judged where whether it
+/// was is not known, unless nothing was judged already.
+fn within_bound(holding: Verdict, reached: Result<bool, String>, bound: &str) -> Verdict {
+    match reached {
         Ok(false) => holding,
         Ok(true) => match holding {
             Verdict::HoldsOfTheWholeSpace => Verdict::HoldsWithin {
-                bounds: vec![INTEGER_RANGE.to_string()],
+                bounds: vec![bound.to_string()],
             },
             Verdict::HoldsWithin { mut bounds } => {
-                bounds.push(INTEGER_RANGE.to_string());
+                bounds.push(bound.to_string());
                 Verdict::HoldsWithin { bounds }
             }
             other => other,
@@ -1279,14 +1324,16 @@ fn account(output: &str) -> String {
 
 /// Why a run of `module` is refused where TLC found that it gave a queue
 /// more events than the capacity the machine's flat module holds
-/// (`NoOverflow`, which every run checks, docs/adr/0156, D17): past it the
+/// (`NoOverflow`, which every run checks, docs/adr/0156, D17), or of a copy
+/// of a child (`CopiesNoOverflow`, docs/adr/0214, the amendment of
+/// 2026-12-09, S20): past it the
 /// queue is no longer Appendix D's, so the run says nothing of what it
 /// checked, and no lane could replay its last step. None where TLC found no
 /// such state.
 fn overflowed(module: &str, answer: &tlc::Answer) -> Option<FormalError> {
     tlc::violated_invariants(&answer.output)
         .iter()
-        .any(|name| name == NO_OVERFLOW)
+        .any(|name| name == NO_OVERFLOW || name == COPIES_NO_OVERFLOW)
         .then(|| FormalError::Verdict {
             manifest: module.to_string(),
             runs: 1,
@@ -1315,8 +1362,9 @@ mod tests {
 
     /// A run that passes a queue's capacity is refused by name, whatever it
     /// checked, and one that breaks only what it checked is not. Turns red if
-    /// a violation of `NoOverflow` is read as one of the property the run
-    /// checked, or another invariant's violation as a queue passed.
+    /// a violation of `NoOverflow` or of `CopiesNoOverflow` is read as one of
+    /// the property the run checked, or another invariant's violation as a
+    /// queue passed.
     #[test]
     fn a_run_that_passes_a_capacity_is_refused() {
         let answer = |output: &str| tlc::Answer {
@@ -1344,6 +1392,13 @@ mod tests {
             }
             other => panic!("expected formal/verdict, got {other:?}"),
         }
+        // docs/adr/0214, the amendment of 2026-12-09, S20: a copy of a child's
+        // queues is held to its slots as the machine's are.
+        let copies = answer("Error: Invariant CopiesNoOverflow is violated.\n");
+        assert!(
+            overflowed("turnstileProperties", &copies).is_some(),
+            "a copy's queue passed"
+        );
         for output in [
             "Error: Invariant Guarantee1 is violated.\n",
             "Model checking completed. No error has been found.\n",
@@ -1948,6 +2003,27 @@ mod tests {
             possible_verdict(Ok(false), &reached),
             Verdict::NotJudged { why } if why.contains(INTEGER_RANGE)
         ));
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S25: a search that withheld
+    /// a hand-off to a child names `hand-off-withheld` after the bounds it
+    /// reached, TLC's integers among them, and nothing where it was not
+    /// withheld. Turns red if the bound is dropped, named where no hand-off
+    /// was withheld, or put before the bounds already reached.
+    #[test]
+    fn a_search_that_withheld_a_hand_off_holds_within_that_bound() {
+        let reached = within_integer_range(Verdict::HoldsOfTheWholeSpace, Ok(true));
+        assert_eq!(
+            within_bound(reached.clone(), Ok(false), HAND_OFF_BOUND),
+            reached
+        );
+        assert_eq!(
+            within_bound(reached, Ok(true), HAND_OFF_BOUND),
+            Verdict::HoldsWithin {
+                bounds: vec![INTEGER_RANGE.to_string(), HAND_OFF_BOUND.to_string()]
+            }
+        );
+        assert_eq!(HAND_OFF_BOUND, "hand-off-withheld");
     }
 
     /// docs/adr/0156, D17: a model that writes a literal TLC cannot hold is
