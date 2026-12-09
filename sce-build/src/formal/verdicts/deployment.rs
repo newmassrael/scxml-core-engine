@@ -18,9 +18,12 @@
 //!
 //! A violation is said with TLC's account of the run and no scenario: a
 //! scenario is the run of one machine every lane replays, and a run of a
-//! product is of several. A possibility that holds has no witness written
-//! for the same reason. That every macrostep of a member ends is that
-//! member's own judgement alone.
+//! product is of several. Before the account the run is placed in the
+//! documents (docs/adr/0214, the amendment of 2026-12-09): each step of a
+//! member at the lines of the transitions it took, and each step of a link a
+//! member imports at the line of its import. A possibility that holds has
+//! no witness written for the same reason. That every macrostep of a member
+//! ends is that member's own judgement alone.
 
 use std::path::Path;
 
@@ -236,6 +239,23 @@ impl Runner<'_> {
         })
     }
 
+    /// `verdict`, with the run of a violation placed in the documents it is of
+    /// (docs/adr/0214, the amendment of 2026-12-09) before TLC's account of
+    /// it, which `output` holds: each step of a member at the lines of the
+    /// transitions it took, each step of a link at its import
+    /// ([`Product::placed`]). A run that cannot be placed says why, and keeps
+    /// TLC's account.
+    fn placed(&self, mut verdict: Verdict, output: &str) -> Verdict {
+        if let Verdict::Violated { run, .. } = &mut verdict {
+            let said = match self.product.placed(output) {
+                Ok(steps) => product::in_documents(&steps),
+                Err(why) => format!("the run is not placed in the documents: {why}"),
+            };
+            *run = format!("{said}\n{run}");
+        }
+        verdict
+    }
+
     /// What the run that judges `operator` as `judged` says of it;
     /// `holding` is what a run that holds is said to show. An invariant is
     /// a run of the product's specification, a progress guarantee one of the
@@ -251,11 +271,11 @@ impl Runner<'_> {
         Ok(match judged {
             Judged::Invariant => {
                 let answer = self.run(Check::Invariant(operator))?;
-                classify(&answer, tlc::SAFETY, holding)
+                self.placed(classify(&answer, tlc::SAFETY, holding), &answer.output)
             }
             Judged::Temporal => {
                 let answer = self.run(Check::Property(operator))?;
-                classify(&answer, tlc::LIVENESS, holding)
+                self.placed(classify(&answer, tlc::LIVENESS, holding), &answer.output)
             }
             Judged::Possible => {
                 let (name, text) = self.product.possible_module(operator);
@@ -275,5 +295,123 @@ impl Runner<'_> {
                 why: "a refinement is of one machine, and is judged of no product".to_string(),
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::formal::properties::{read_subject, Subject};
+
+    /// A document of the fixture the properties judge is run on.
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/formal_properties")
+            .join(name)
+    }
+
+    /// The lines of listen_server.scxml: the import of its link, and the
+    /// transitions that take the open, the close and a note after the close.
+    const IMPORT: u32 = 9;
+    const OPENED: u32 = 11;
+    const CLOSED: u32 = 15;
+    const STALE: u32 = 18;
+
+    /// docs/adr/0214, the amendment of 2026-12-09: the run TLC finds of the
+    /// product of a member and the link it imports, without the engine's
+    /// promise that a frame of an instance no longer held is discarded, comes
+    /// back as the lines of the documents: each step of the member at the
+    /// transition it took, the open, then the close, then the note after the
+    /// close, and each step of the link at its import, a frame handed on
+    /// after the close among them. Turns red if a step of the member is
+    /// placed at another line, a step of the link at another than its
+    /// import, the frame after the close is said discarded, or the product
+    /// breaks LISTEN-1 otherwise than by that frame.
+    #[test]
+    #[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+    fn the_run_without_discarding_stale_frames_comes_back_as_document_lines() {
+        let documents = match read_subject(
+            &fixture("listen_properties.scxml"),
+            &fixture("listen_exploration.scxml"),
+            crate::formal::document_model::Reading::default(),
+        ) {
+            Ok(Subject::Deployment(documents)) => *documents,
+            Ok(Subject::Machine(_)) => panic!("the documents of a deployment"),
+            Err(refused) => panic!("the documents are read: {refused:?}"),
+        };
+        let written = product::write(&documents).expect("a product");
+        let text = std::fs::read_to_string(fixture("listen_server.scxml")).expect("the fixture");
+        let lines: Vec<&str> = text.lines().collect();
+        for (line, holds) in [
+            (IMPORT, r#"kind="link""#),
+            (OPENED, r#"event="peer.opened""#),
+            (CLOSED, r#"event="peer.closed""#),
+            (STALE, r#"target="stale""#),
+        ] {
+            let at = lines[line as usize - 1];
+            assert!(at.contains(holds), "line {line}: {at}");
+        }
+        let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())
+            .expect("the pinned TLC is installed");
+        let stage = WorkDir::new("properties").expect("a working directory");
+        for member in &written.members {
+            stage_modules(stage.path(), &member.written).expect("staged");
+        }
+        stage_module(stage.path(), &written.module, &written.text).expect("staged");
+        for (module, text) in written.promised() {
+            stage_module(stage.path(), module, text).expect("staged");
+        }
+        let operator = &written.guarantees[0].operator;
+        let promised = written.config(Check::Invariant(operator));
+        assert!(promised.contains("    DiscardStale = TRUE\n"), "{promised}");
+        let withheld = promised.replace("    DiscardStale = TRUE\n", "    DiscardStale = FALSE\n");
+        let module = &written.module;
+        let config_name = format!("{module}.cfg");
+        let answer = tlc::run(&tlc::Run {
+            tools: admitted.tools(),
+            sources: stage.path(),
+            module,
+            config_name: &config_name,
+            config_text: &withheld,
+            extra: &[],
+            resources: tlc::Resources {
+                workers: NonZeroUsize::MIN,
+                memory: tlc::Memory::of_total(4096),
+            },
+            write_graph: false,
+        })
+        .expect("TLC runs");
+        assert_eq!(answer.status, tlc::SAFETY, "{}", answer.output);
+        let placed = written.placed(&answer.output).expect("the run is placed");
+        let said = product::in_documents(&placed);
+        let of_member: Vec<u32> = placed
+            .iter()
+            .filter(|step| step.action == "Step1")
+            .flat_map(|step| step.lines.iter().copied())
+            .collect();
+        assert_eq!(of_member, [OPENED, CLOSED, STALE], "{said}");
+        let of_link: Vec<&str> = placed
+            .iter()
+            .filter(|step| step.action != "Step1")
+            .map(|step| {
+                assert_eq!(step.lines, [IMPORT], "{said}");
+                step.action.as_str()
+            })
+            .collect();
+        assert_eq!(of_link, ["Open1", "End1", "Hear1Row1"], "{said}");
+        assert!(
+            said.contains("the link `peer` hands on a frame as `peer.note` ("),
+            "{said}"
+        );
+        assert!(
+            placed
+                .iter()
+                .all(|step| step.member == "server"
+                    && step.document.ends_with("listen_server.scxml")),
+            "{said}"
+        );
     }
 }
