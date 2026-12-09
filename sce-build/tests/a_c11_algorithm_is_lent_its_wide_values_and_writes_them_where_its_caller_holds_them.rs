@@ -310,7 +310,7 @@ fn a_c11_algorithm_is_lent_a_record_and_writes_the_one_it_returns_through_its_ca
     holds(
         &text,
         "static inline void page_kept(const WidePagePayload_t *page, \
-         WidePagePayload_t *restrict sce_out_) {",
+         WidePagePayload_t *SCE_RESTRICT sce_out_) {",
     );
     // docs/adr/0175, D11: the place is `restrict`, the record lent is not, and
     // the header states the rule the place carries, before the function: no
@@ -322,12 +322,23 @@ fn a_c11_algorithm_is_lent_a_record_and_writes_the_one_it_returns_through_its_ca
         &text,
         "/* docs/adr/0175, D11: no argument overlaps the place `sce_out_` points to.\n \
          * The function writes that place part by part while it still reads its\n \
-         * arguments, so `sce_out_` is restrict. */\n\
+         * arguments, so `sce_out_` is restrict (SCE_RESTRICT, sce/portability.h). */\n\
          static inline void page_kept(",
     );
     assert!(
-        !text.contains("*restrict page"),
+        !text.contains("SCE_RESTRICT page"),
         "a record lent is no restrict pointer:\n{text}"
+    );
+    // The macro, not the keyword: C++ has no `restrict`, and a C++ unit
+    // includes this header too (`c11_cxx_consumption.rs`).
+    holds(
+        &text,
+        "#include \"sce/portability.h\"  /* SCE_RESTRICT, the place the function writes, \
+         docs/adr/0175 D11 */\n",
+    );
+    assert!(
+        !text.contains(" restrict sce_out_") && !text.contains("*restrict "),
+        "the C keyword written where a C++ unit reads it:\n{text}"
     );
     holds(
         &text,
@@ -356,7 +367,7 @@ fn a_c11_algorithm_that_may_fail_hands_its_place_on_to_the_algorithm_it_returns_
     holds(
         &text,
         "static inline bool page_relayed(const WidePagePayload_t *page, \
-         WidePagePayload_t *restrict sce_out_, \
+         WidePagePayload_t *SCE_RESTRICT sce_out_, \
          sce_forge_algorithm_failure_t *sce_caller_failure_) {",
     );
     holds(&text, "page_kept(page, sce_out_);\n");
@@ -380,7 +391,7 @@ fn a_c11_algorithm_that_may_fail_writes_a_number_through_its_place_and_declares_
     holds(
         &text,
         "static inline bool page_counted(const WidePagePayload_t *page, uint32_t stamp, \
-         uint32_t *restrict sce_out_, \
+         uint32_t *SCE_RESTRICT sce_out_, \
          sce_forge_algorithm_failure_t *sce_caller_failure_) {",
     );
     holds(&text, "(*page).count");
@@ -418,7 +429,7 @@ fn a_c11_algorithm_that_may_fail_writes_a_record_by_name_as_its_last_statement()
     holds(
         &text,
         "static inline bool page_checked(const WidePagePayload_t *page, \
-         WidePagePayload_t *restrict sce_out_, \
+         WidePagePayload_t *SCE_RESTRICT sce_out_, \
          sce_forge_algorithm_failure_t *sce_caller_failure_) {",
     );
     holds(
@@ -467,7 +478,7 @@ fn a_c11_caller_names_the_place_an_optional_record_a_call_returns_is_written_in(
     holds(
         &picked,
         "static inline void page_picked(const WidePagePayload_t *page, \
-         sce_optional_record_WidePagePayload_t *restrict sce_out_) {",
+         sce_optional_record_WidePagePayload_t *SCE_RESTRICT sce_out_) {",
     );
     // docs/adr/0175, D11: the local it returns is built where its caller's
     // place stands from its declaration on, so no frame holds it, and its

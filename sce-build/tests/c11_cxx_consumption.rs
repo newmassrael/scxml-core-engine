@@ -290,6 +290,87 @@ fn generated_c11_state_machine_header_compiles_as_cxx17() {
     }
 }
 
+/// A generated C11 algorithm header that writes its value through `sce_out_`
+/// compiles standalone as C++17 and as C11.
+///
+/// The place is declared `T *SCE_RESTRICT sce_out_` (docs/adr/0175, D11):
+/// no argument overlaps it. C++ has no `restrict`, so a header that wrote the
+/// C keyword would stop parsing in every C++ unit that includes it; the macro
+/// `sce/portability.h` declares is `restrict` in C and `__restrict` in C++,
+/// and the header includes it. Turns red where `render_algorithm` declares
+/// the place with the bare keyword, or where the algorithm template stops
+/// including `sce/portability.h` for it.
+#[test]
+fn generated_c11_algorithm_header_with_a_restricted_place_compiles_as_cxx17_and_c11() {
+    let fixture = repo_root().join("tests/forge/resources/algorithm_checked_arith.scxml");
+    let output = sce_build::compile_forge_file(
+        &fixture,
+        Language::C11,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|e| {
+        panic!(
+            "C11 codegen succeeds for algorithm_checked_arith: {}",
+            e.error
+        )
+    });
+
+    let dir = tempdir().expect("tempdir");
+    for (name, body) in &output.files {
+        let staged = dir.path().join(name);
+        if let Some(parent) = staged.parent() {
+            std::fs::create_dir_all(parent).expect("create output dir");
+        }
+        std::fs::write(&staged, body).expect("stage generated file");
+    }
+    let header = dir.path().join("algorithm_checked_arith.h");
+    let body = std::fs::read_to_string(&header)
+        .unwrap_or_else(|e| panic!("C11 codegen writes algorithm_checked_arith.h: {e}"));
+    assert!(
+        body.contains("int32_t *SCE_RESTRICT sce_out_")
+            && body.contains("#include \"sce/portability.h\""),
+        "the place is declared through SCE_RESTRICT, which the header includes:\n{body}"
+    );
+    assert!(
+        !body.contains("*restrict "),
+        "the header writes the C keyword, which no C++ unit parses:\n{body}"
+    );
+
+    let include_dirs = [
+        core_include_dir(),
+        forge_include_dir(),
+        dir.path().to_path_buf(),
+    ];
+    if let Err(stderr) = compile_header_as_cxx17(&header, &include_dirs) {
+        panic!(
+            "generated C11 algorithm header does not compile as C++17, though a C++ unit \
+             includes it:\n{stderr}"
+        );
+    }
+
+    let tu = dir.path().join("tu.c");
+    std::fs::write(
+        &tu,
+        format!(
+            "#include \"{}\"\nint main(void) {{ return 0; }}\n",
+            header.display()
+        ),
+    )
+    .expect("write translation unit");
+    let mut cmd = Command::new(cxx_compiler());
+    cmd.args(["-x", "c", "-std=c11", "-fsyntax-only"]);
+    for inc in &include_dirs {
+        cmd.arg(format!("-I{}", inc.display()));
+    }
+    let out = cmd.arg(&tu).output().expect("run C compiler");
+    assert!(
+        out.status.success(),
+        "generated C11 algorithm header does not compile as C11:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// `SCE_STATIC_ASSERT` diagnoses a false condition in both languages.
 ///
 /// A macro that expands to nothing would satisfy every "compiles as

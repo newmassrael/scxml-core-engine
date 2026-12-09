@@ -32,6 +32,7 @@
 {% endif %}{% if needs_map %}#include "sce/c/forge/map.h"  /* a map lent by its caller, docs/adr/0108 */
 {% endif %}{% if needs_mem %}#include "sce/mem.h"  /* a whole value written where its place stands, docs/adr/0175 D11 */
 {% endif %}{% if appends_proven %}#include "sce/portability.h"  /* SCE_UNREACHED, past an append proven within its capacity, SCE_FORGE.md §4.12 */
+{% elif c11_out_declared %}#include "sce/portability.h"  /* SCE_RESTRICT, the place the function writes, docs/adr/0175 D11 */
 {% endif %}{% for line in runtime_imports %}{{ line }}
 {% endfor %}{% if all_imports %}{% for imp in all_imports %}{{ imp.include_stmt }}
 {% endfor %}{% endif %}
@@ -41,7 +42,7 @@
 {% endfor %}
 {{ consts_prelude }}{% if c11_out_declared %}/* docs/adr/0175, D11: no argument overlaps the place `sce_out_` points to.
  * The function writes that place part by part while it still reads its
- * arguments, so `sce_out_` is restrict. */
+ * arguments, so `sce_out_` is restrict (SCE_RESTRICT, sce/portability.h). */
 {% endif %}static inline {{ return_type }} {{ primary_symbol }}({{ params_str }}) {
 {% if may_fail %}
     /* SCE_FORGE.md §3.4.1: each checked operation records a failure here,
