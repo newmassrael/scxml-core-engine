@@ -895,7 +895,8 @@ view with a viewer is one per viewer and no variable of the machine: no expressi
 it (`generate/unsupported-feature`, naming where it flows), and neither the snapshot nor
 a saved state holds it. A Rust host holds a viewer through the machine's observer,
 `hold_<name>(&viewer)`, reads its value by `view_<name>(&hold)` and lets it go by
-`release_<name>(hold)`; at most `max_viewers` viewers are kept, a bound the build gives
+`release_<name>(hold)`, each refusing as `ForeignHold` a hold another machine gave, or
+this machine before a restore; at most `max_viewers` viewers are kept, a bound the build gives
 with no default (`--limit max_viewers=N`, a machine given none refused by that name),
 and a viewer past it is refused with no viewer kept evicted. A view with a
 viewer has rows with an audience, and its construct requires its property
