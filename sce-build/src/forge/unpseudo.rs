@@ -1814,7 +1814,7 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
             .strip_prefix("budget ")
             .filter(|_| !signature_ends && m.signature.budget.is_none())
         {
-            m.signature.budget = Some(read_budget(ticks, line.number)?);
+            m.signature.budget = Some(read_budget(ticks, line.number, true)?);
             continue;
         }
         signature_ends = true;
@@ -4240,14 +4240,21 @@ fn parse_codec_test(
 // than models. See the gate's own note; the split is stated there.
 
 /// The budget a page writes after `budget`, a number or a term of named
-/// limits, read as the document's `<sce:budget ticks>` is
-/// ([`crate::forge::budget::DeclaredBudget::read`]): a spelling it does not
+/// limits, and in an algorithm's signature, where `parameters` holds, of a
+/// generic's bound parameters too, read as the document's `<sce:budget ticks>`
+/// is ([`crate::forge::budget::DeclaredBudget::read`]): a spelling it does not
 /// take is refused, never read as the default.
 fn read_budget(
     written: &str,
     line: usize,
+    parameters: bool,
 ) -> Result<crate::forge::budget::DeclaredBudget, ParseError> {
-    crate::forge::budget::DeclaredBudget::read(written).ok_or_else(|| ParseError {
+    let read = if parameters {
+        crate::forge::budget::DeclaredBudget::read_admitting_parameters(written)
+    } else {
+        crate::forge::budget::DeclaredBudget::read(written)
+    };
+    read.ok_or_else(|| ParseError {
         line,
         why: format!(
             "`budget {}` is not {}",
@@ -4293,7 +4300,7 @@ fn parse_statechart(
             "binding" => m.binding = undo(value, head.number)?,
             "queue" => m.event_queue_capacity = value.parse().ok(),
             "scheduler" => m.scheduler_capacity = value.parse().ok(),
-            "budget" => m.budget = Some(read_budget(value, head.number)?),
+            "budget" => m.budget = Some(read_budget(value, head.number, false)?),
             other => {
                 return Err(ParseError {
                     line: head.number,

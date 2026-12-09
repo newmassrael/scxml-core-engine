@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The ticks a `<sce:budget>` declares (docs/adr/0169, D2 item 5): a number,
-//! or a term of named limits, read at the build's limits.
+//! or a term of named limits, read at the build's limits, and in a generic a
+//! term of its bound parameters too.
 //!
 //! ```text
 //! budget  = product { "+" product }
 //! product = factor { "*" factor }
-//! factor  = natural | limit "=" natural | "(" budget ")"
+//! factor  = natural | limit "=" natural | "$" parameter | "(" budget ")"
 //! ```
 //!
 //! A limit is written as a type's bracket writes a named bound (docs/adr/0050):
@@ -18,15 +19,27 @@
 //! non-decreasing in each limit, as the cost it bounds is. Its value at the
 //! build is computed where the document is read, as every named bound is, and
 //! is a positive number that fits 64 bits.
+//!
+//! A parameter is a bound parameter of the generic algorithm whose signature
+//! declares the budget (docs/adr/0166, D1), written as a bound of it is
+//! (docs/adr/0192, D1): its budget is then a polynomial of its parameters, which
+//! the cost of a call, a polynomial of the same parameters, is compared with
+//! once, coefficient by coefficient, where the generic is read
+//! (`crate::forge::cost_term::check_generic`), and which each instance writes as
+//! its number at its arguments ([`DeclaredBudget::at_arguments`]).
 
 use serde::Serialize;
 
+use crate::forge::bound_expr::BoundExpr;
+
 /// The budget a document declares: its value at this build, and the term it is
-/// written as where it names a limit.
+/// written as where it names a limit or a parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct DeclaredBudget {
-    /// The most ticks the budget allows at this build's limits.
+    /// The most ticks the budget allows at this build's limits; of a budget
+    /// that names a generic's bound parameter, the least it allows at any
+    /// instance, each parameter at 1.
     pub ticks: u64,
     /// The term of named limits the budget is written as, as written, read at
     /// the build's limits into `ticks`; `None` for a budget written as a number.
@@ -38,16 +51,32 @@ impl DeclaredBudget {
     /// The rule a `ticks` that is no budget is refused under.
     pub const RULE: &'static str = "a positive integer that fits in 64 bits, or a term of named \
                                     limits (name=N) joined by + and *, whose value at the \
-                                    build's limits is one";
+                                    build's limits is one; in a generic, a term of its bound \
+                                    parameters ($N) as well";
 
     /// A budget written as the number `ticks`.
     pub fn of(ticks: u64) -> Self {
         Self { ticks, term: None }
     }
 
-    /// Read `text`, a `ticks` as written, at the build's limits
+    /// Read `text`, a `ticks` as written in a document that declares no
+    /// bound parameter (a statechart's root), at the build's limits
     /// (`crate::limits::resolve`); `None` where it is no budget.
     pub fn read(text: &str) -> Option<Self> {
+        Self::read_in(text, false)
+    }
+
+    /// Read `text`, a `ticks` as an algorithm's signature writes it, where a
+    /// generic may name its bound parameters (`$N`): a budget of them has the
+    /// least value it takes at any instance as its `ticks`, and is written as
+    /// its number by each instance. That each `$` names a bound parameter of the
+    /// document is held where every use of one is
+    /// (`crate::forge::type_param::hold_uses`).
+    pub fn read_admitting_parameters(text: &str) -> Option<Self> {
+        Self::read_in(text, true)
+    }
+
+    fn read_in(text: &str, parameters: bool) -> Option<Self> {
         let written = text.trim();
         if !written.is_empty() && written.bytes().all(|b| b.is_ascii_digit()) {
             return written
@@ -56,18 +85,14 @@ impl DeclaredBudget {
                 .filter(|&ticks| ticks > 0)
                 .map(Self::of);
         }
-        let mut reader = Reader {
-            text: written,
-            pos: 0,
-            limits: Vec::new(),
-        };
-        let value = reader.sum()?;
-        reader.skip_ws();
-        if reader.pos < written.len() || reader.limits.is_empty() {
+        let read = Read::of(written, parameters)?;
+        // A term names a limit or a parameter: one of numbers alone is
+        // written as its number.
+        if read.limits.is_empty() && read.form.constant_value().is_some() {
             return None;
         }
-        let ticks = u64::try_from(value).ok().filter(|&ticks| ticks > 0)?;
-        Some(Self {
+        let ticks = read.form.least(&|_| 1);
+        (ticks > 0).then(|| Self {
             ticks,
             term: Some(written.to_string()),
         })
@@ -77,14 +102,110 @@ impl DeclaredBudget {
     pub fn written(&self) -> String {
         self.term.clone().unwrap_or_else(|| self.ticks.to_string())
     }
+
+    /// The budget as a polynomial of the bound parameters it names, each named
+    /// limit at its number at this build: what the cost of a generic is
+    /// compared with, coefficient by coefficient. A number, and a term of
+    /// limits alone, is its `ticks`.
+    pub fn form(&self) -> BoundExpr {
+        self.term
+            .as_deref()
+            .and_then(|term| Read::of(term, true))
+            .map_or_else(|| BoundExpr::natural(self.ticks), |read| read.form)
+    }
+
+    /// Whether the budget names a bound parameter of a generic, so has no
+    /// value until an instance gives each its number.
+    pub fn over_parameters(&self) -> bool {
+        self.form().constant_value().is_none()
+    }
+
+    /// Each bound parameter `text`, a `ticks` as written, names after a `$`,
+    /// once each, in the order of their names: the uses of a generic's
+    /// parameters a budget makes.
+    pub fn parameters_in(text: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut rest = text;
+        while let Some(at) = rest.find('$') {
+            let after = &rest[at + 1..];
+            let len = after
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(after.len());
+            out.push(&after[..len]);
+            rest = &after[len..];
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// `text`, a `ticks` a generic writes, as its instance writes it, each
+    /// bound parameter at the number `argument` gives it (docs/adr/0192, D4):
+    /// its number where it names no limit, and else the term with each
+    /// parameter written as its number, read at the instance's build as any
+    /// term of limits is. `None` where it names no parameter, where a
+    /// parameter has no argument, or where it is no budget at them: the
+    /// instance writes it as it is, and its own read refuses it.
+    pub fn at_arguments(text: &str, argument: &dyn Fn(&str) -> Option<u32>) -> Option<String> {
+        let names = Self::parameters_in(text);
+        if names.is_empty() {
+            return None;
+        }
+        let mut written = text.trim().to_string();
+        for name in names {
+            let value = argument(name)?;
+            written = crate::forge::check_once::write_word(
+                &written,
+                &format!("${name}"),
+                &value.to_string(),
+            );
+        }
+        let read = Read::of(&written, false)?;
+        if read.limits.is_empty() {
+            read.form.constant_value().map(|ticks| ticks.to_string())
+        } else {
+            Some(written)
+        }
+    }
 }
 
-/// A reader over the text of one term, its value computed as it is read, and
-/// each limit it named with the number written for it.
+/// One term read whole: its polynomial, each named limit at its number at
+/// this build, and each limit it named with the number written for it.
+struct Read {
+    form: BoundExpr,
+    limits: Vec<(String, u32)>,
+}
+
+impl Read {
+    /// `text` read whole, a parameter admitted where `parameters` holds;
+    /// `None` where it is no term, or a value in it passes 2^64 - 1.
+    fn of(text: &str, parameters: bool) -> Option<Self> {
+        let mut reader = Reader {
+            text,
+            pos: 0,
+            limits: Vec::new(),
+            parameters,
+        };
+        let form = reader.sum()?;
+        reader.skip_ws();
+        if reader.pos < text.len() {
+            return None;
+        }
+        Some(Self {
+            form,
+            limits: reader.limits,
+        })
+    }
+}
+
+/// A reader over the text of one term, its polynomial built as it is read,
+/// and each limit it named with the number written for it.
 struct Reader<'t> {
     text: &'t str,
     pos: usize,
     limits: Vec<(String, u32)>,
+    /// Whether a `$` names a bound parameter, as in a generic's signature.
+    parameters: bool,
 }
 
 impl Reader<'_> {
@@ -105,42 +226,53 @@ impl Reader<'_> {
         }
     }
 
-    fn sum(&mut self) -> Option<u128> {
+    /// The word at the reader, letters, digits and `_`, taken.
+    fn word(&mut self) -> &str {
+        self.skip_ws();
+        let rest = &self.text[self.pos..];
+        let len = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        self.pos += len;
+        &rest[..len]
+    }
+
+    // Past 64 bits no budget is held: a sum or a product past it is refused
+    // as soon as it is passed.
+    fn sum(&mut self) -> Option<BoundExpr> {
         let mut value = self.product()?;
         while self.take('+') {
-            value = value.checked_add(self.product()?)?;
+            value = value.plus(&self.product()?)?;
         }
         Some(value)
     }
 
-    fn product(&mut self) -> Option<u128> {
+    fn product(&mut self) -> Option<BoundExpr> {
         let mut value = self.factor()?;
         while self.take('*') {
-            value = value.checked_mul(self.factor()?)?;
+            value = value.times(&self.factor()?)?;
         }
-        // Past 64 bits no budget is held: refused as soon as it is passed.
-        (value <= u128::from(u64::MAX)).then_some(value)
+        Some(value)
     }
 
-    fn factor(&mut self) -> Option<u128> {
+    fn factor(&mut self) -> Option<BoundExpr> {
         if self.take('(') {
             let value = self.sum()?;
             return self.take(')').then_some(value);
         }
-        self.skip_ws();
-        let rest = &self.text[self.pos..];
-        let word_len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(rest.len());
-        let word = &rest[..word_len];
+        if self.parameters && self.take('$') {
+            let name = self.word();
+            return crate::forge::value_type::is_parameter_name(name)
+                .then(|| BoundExpr::parameter(name));
+        }
+        let word = self.word().to_string();
         if word.is_empty() {
             return None;
         }
-        self.pos += word_len;
         if word.bytes().all(|b| b.is_ascii_digit()) {
-            return word.parse::<u64>().ok().map(u128::from);
+            return word.parse::<u64>().ok().map(BoundExpr::natural);
         }
-        if !crate::limits::is_name(word) || !self.take('=') {
+        if !crate::limits::is_name(&word) || !self.take('=') {
             return None;
         }
         self.skip_ws();
@@ -150,12 +282,14 @@ impl Reader<'_> {
             .unwrap_or(rest.len());
         let written = rest[..digits_len].parse::<u32>().ok().filter(|&n| n > 0)?;
         self.pos += digits_len;
-        match self.limits.iter().find(|(name, _)| name == word) {
+        match self.limits.iter().find(|(name, _)| *name == word) {
             Some((_, before)) if *before != written => return None,
             Some(_) => {}
-            None => self.limits.push((word.to_string(), written)),
+            None => self.limits.push((word.clone(), written)),
         }
-        Some(u128::from(crate::limits::resolve(word, written)))
+        Some(BoundExpr::natural(u64::from(crate::limits::resolve(
+            &word, written,
+        ))))
     }
 }
 
@@ -219,5 +353,56 @@ mod tests {
         ] {
             assert_eq!(DeclaredBudget::read(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn a_generic_budget_is_a_polynomial_of_its_parameters() {
+        let _scope = limits::scope(&Limits::none());
+        assert_eq!(
+            DeclaredBudget::read("64 * $N"),
+            None,
+            "a document that declares no bound parameter writes none"
+        );
+        let read = DeclaredBudget::read_admitting_parameters("64 * $N * $N + 8 * frame_max=64")
+            .expect("a term of a parameter and a limit");
+        assert!(read.over_parameters());
+        // Its least at any instance: each parameter at 1.
+        assert_eq!(read.ticks, 64 + 8 * 64);
+        assert_eq!(read.form().to_string(), "64 * $N * $N + 512");
+        assert_eq!(read.written(), "64 * $N * $N + 8 * frame_max=64");
+        let limited = DeclaredBudget::read("8 * frame_max=64").expect("a term of a limit");
+        assert!(!limited.over_parameters());
+        assert_eq!(limited.form().constant_value(), Some(512));
+        for refused in ["$", "64 * $", "64 * $1", "$N - 1", "$N / 2"] {
+            assert_eq!(
+                DeclaredBudget::read_admitting_parameters(refused),
+                None,
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_instance_writes_a_generic_budget_at_its_arguments() {
+        let _scope = limits::scope(&Limits::none());
+        let at = |name: &str| (name == "N").then_some(16);
+        assert_eq!(
+            DeclaredBudget::parameters_in("64 * $N * $N + $M"),
+            ["M", "N"]
+        );
+        assert_eq!(
+            DeclaredBudget::at_arguments("64 * $N * $N + 3", &at).as_deref(),
+            Some("16387")
+        );
+        assert_eq!(
+            DeclaredBudget::at_arguments("8 * $N * frame_max=64", &at).as_deref(),
+            Some("8 * 16 * frame_max=64")
+        );
+        assert_eq!(DeclaredBudget::at_arguments("4096", &at), None);
+        assert_eq!(
+            DeclaredBudget::at_arguments("$M + 1", &at),
+            None,
+            "a parameter with no argument is written as it is"
+        );
     }
 }

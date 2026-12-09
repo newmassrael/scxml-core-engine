@@ -217,6 +217,7 @@ fn pending_sends(model: &SCXMLModel) -> Term {
         of: PENDING.to_string(),
         bound,
         limit: None,
+        over: None,
     })
 }
 
