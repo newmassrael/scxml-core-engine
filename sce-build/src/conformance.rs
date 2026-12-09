@@ -1394,11 +1394,12 @@ pub enum FixtureSpec {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         builds_text: bool,
         /// Derived at harness-rendering time: the algorithm builds working lists
-        /// beside the value it returns (SCE_FORGE.md §4.12, v2,
-        /// [`crate::forge::model::AlgorithmModel::working_buffers`]), read with
-        /// the parse the generator reads. C11 holds them in a `<fn>_work_t` its
-        /// caller hands after the destination (docs/adr/0082, section 7), so its
-        /// harness holds one and hands it. Never present in fixtures.json.
+        /// beside the value it returns (SCE_FORGE.md §4.12, v2), or takes a list
+        /// whole from a call ([`crate::forge::model::AlgorithmModel::holds_work`]),
+        /// read with the parse the generator reads. C11 holds both in a
+        /// `<fn>_work_t` its caller hands after the destination (docs/adr/0082,
+        /// section 7), so its harness holds one and hands it. Never present in
+        /// fixtures.json.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         holds_work: bool,
     },
@@ -3395,16 +3396,15 @@ fn read_algorithm_builds_text(
 }
 
 /// Whether an algorithm fixture builds working lists beside the value it
-/// returns (SCE_FORGE.md §4.12, v2), which a C11 caller holds in the
-/// `<fn>_work_t` it hands the call (docs/adr/0082, section 7): the question the
-/// generator asks (`AlgorithmModel::working_buffers`), of the parse it reads.
+/// returns (SCE_FORGE.md §4.12, v2) or takes a list whole from a call, which a
+/// C11 caller holds in the `<fn>_work_t` it hands the call (docs/adr/0082,
+/// section 7): the question the generator asks (`AlgorithmModel::holds_work`),
+/// of the parse it reads.
 fn read_algorithm_holds_work(
     document: &FixtureDocument,
     fixture_name: &str,
 ) -> Result<bool, String> {
-    Ok(!read_algorithm_model(document, fixture_name)?
-        .working_buffers()
-        .is_empty())
+    Ok(read_algorithm_model(document, fixture_name)?.holds_work())
 }
 
 /// The algorithm fixture's document, as the generator parses it.

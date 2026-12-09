@@ -1954,6 +1954,15 @@ pub struct TypeCtx<'a> {
     /// and unions in: the algorithm's own imports. `None` wherever
     /// [`TypeCtx::held_lists`] is empty.
     pub list_scope: Option<&'a crate::forge::value_type::TypeScope>,
+    /// Each list local of [`TypeCtx::held_lists`] the backend lends to another
+    /// algorithm's list parameter by a spelling other than the place it reads it
+    /// at, by the local's name: Kotlin's `SceListBuf` as the primitive array a
+    /// parameter is, C11's list as the view a parameter is, over the items its
+    /// caller's storage holds (SCE_FORGE.md section 4.12, "Where a list
+    /// crosses"). Written by the backend that renders the body, which spells
+    /// the local; empty on every other backend and everywhere but an
+    /// algorithm's body.
+    pub lent_lists: HashMap<String, String>,
     /// Each name of [`TypeCtx::values`] that is the item of a `<foreach>` over a
     /// list a place holds, the payload or an enclosing loop's item, rather than
     /// a list variable (docs/adr/0086, section 6.1): a part of a composed value,
@@ -2249,6 +2258,7 @@ impl<'a> TypeCtx<'a> {
             value_scope: None,
             held_lists: HashMap::new(),
             list_scope: None,
+            lent_lists: HashMap::new(),
             place_items: std::collections::HashSet::new(),
             unit_unions: HashMap::new(),
             c11_lent: std::collections::BTreeSet::new(),

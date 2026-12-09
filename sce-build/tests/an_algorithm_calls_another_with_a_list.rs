@@ -4,7 +4,9 @@
 //! An algorithm calls another algorithm that takes or returns a list, and takes
 //! a record whose schema holds a bounded list (SCE_FORGE.md section 4.12,
 //! "Where a list crosses" and "A record that holds a list"; docs/adr/0086,
-//! section 7.3), on the backends that lend a list across: Rust.
+//! section 7.3). Every algorithm backend lends a list and takes one whole, and
+//! the Interpreter's lowering does; a record that holds a list is held by Rust
+//! alone.
 //!
 //! * `probe_caller` takes `record:Order`, whose `lines` is a
 //!   `list<uint16>[4]`, lent by reference in the type the schema's unit
@@ -19,8 +21,13 @@
 //!   the bound is not; a
 //!   returned list that does not fit the local, one taken where no failure is
 //!   received or by a `<sce:call>`, and a record that holds a list anywhere but
-//!   a parameter are refused by name; every other backend refuses the caller by
+//!   a parameter are refused by name; every other backend refuses the record by
 //!   name.
+//! * Every backend that generates algorithms, and the Interpreter's lowering,
+//!   lends a list parameter and a list local to another algorithm and takes
+//!   whole into a list local the list one returns; C11 holds the callee's
+//!   destination, and the storage the callee works in, in the caller's
+//!   `<symbol>_work_t`.
 //!
 //! What was wrong: an algorithm that takes or returns a list was called by a
 //! host alone, and a record whose schema holds a list was refused by every
@@ -346,46 +353,176 @@ fn every_other_backend_refuses_a_record_that_holds_a_list_by_name() {
     }
 }
 
-/// Every other backend refuses a call that lends a list, naming the slot. Pinned
-/// by the list arm of `algorithm_record_slots` and its gate on
-/// `ALGORITHM_LIST_CALL_BACKENDS` (`sce-build/src/lib.rs`).
-#[test]
-fn every_other_backend_refuses_a_call_that_lends_a_list_by_name() {
-    let body = r#"    <sce:var name="kept" type="list&lt;uint16&gt;[4]"/>
-    <sce:var name="total" type="uint32" init="Sum(extra)"/>
+/// A caller without the record, which every backend lends lists from and takes
+/// them into: its parameter lent to `Tail`, whose list it takes whole into its
+/// working list `head`; `head` lent to `Tail` again, whose list it takes whole
+/// into the list it returns, `kept`; and `head` lent to `Sum`.
+const LANES_BODY: &str = r#"    <sce:var name="kept" type="list&lt;uint16&gt;[4]"/>
+    <sce:var name="head" type="list&lt;uint16&gt;[3]"/>
+    <sce:assign target="head" expr="Tail(extra)"/>
+    <sce:assign target="kept" expr="Tail(head)"/>
+    <sce:var name="total" type="uint32" init="Sum(extra) + Sum(head)"/>
     <sce:if cond="total &gt; 3">
       <sce:append target="kept" expr="1"/>
     </sce:if>
     <sce:return expr="kept"/>"#;
-    let text = caller(body, true).replace(
-        r#"  <sce:import kind="event-schema" src="probe_order.scxml" as="Order"/>
+
+/// The caller over `body` without the record of the order: a parameter `extra`
+/// alone, which every backend takes.
+fn caller_without_order(body: &str) -> String {
+    caller(body, true)
+        .replace(
+            r#"  <sce:import kind="event-schema" src="probe_order.scxml" as="Order"/>
 "#,
-        "",
-    );
-    let text = text.replace(
-        r#"    <sce:param name="order" type="record:Order"/>
+            "",
+        )
+        .replace(
+            r#"    <sce:param name="order" type="record:Order"/>
 "#,
-        "",
-    );
-    let (_dir, path) = fixture(&text);
+            "",
+        )
+}
+
+/// Every file `language` writes for the document at `path`, joined: a C11
+/// header and its source alike.
+fn written(path: &Path, language: Language) -> String {
+    let output = generated(path, language).unwrap_or_else(|e| {
+        panic!(
+            "{language:?}: {} does not generate: {}",
+            path.display(),
+            e.error
+        )
+    });
+    output
+        .files
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whether one line of `text` holds every piece of `pieces`.
+fn a_line_holds(text: &str, pieces: &[&str]) -> bool {
+    text.lines()
+        .any(|line| pieces.iter().all(|piece| line.contains(piece)))
+}
+
+/// Every backend that generates algorithms lends a list parameter and a list
+/// local to another algorithm's list parameter and takes whole into a list
+/// local the list one returns, each in its own spelling. Pinned by
+/// `ALGORITHM_LIST_CALL_BACKENDS` (`sce-build/src/forge/codegen_matrix.rs`),
+/// whose absence of a backend refuses the call as one a host alone makes;
+/// `lower_whole_list_call` (`sce-build/src/forge/generator.rs`), each lane's
+/// arm of it; and `TypeCtx::lent_lists`, which Kotlin and C11 lend a list local
+/// through (a Kotlin buffer lent as itself, or a C11 list as its struct, names
+/// no parameter's type).
+#[test]
+fn every_backend_lends_a_list_and_takes_one_whole() {
+    let (_dir, path) = fixture(&caller_without_order(LANES_BODY));
     for language in emitting_in_part(ForgeKind::Algorithm) {
-        let result = generated(&path, language);
-        if language == Language::Rust {
-            assert!(result.is_ok(), "Rust lends the list: {:?}", result.err());
-            continue;
+        let text = written(&path, language);
+        let lines: &[&[&str]] = match language {
+            Language::Rust => &[
+                &["let sce_taken_head = {"],
+                &["head.clear();"],
+                &["head.extend_from_slice(&sce_taken_head)?;"],
+                &["kept.extend_from_slice(&sce_taken_kept)?;"],
+                &["(head.as_slice())?"],
+            ],
+            Language::C11 => &[
+                &["} sce_call_Tail;"],
+                &["_list_t list;"],
+                &["&sce_work_->sce_call_Tail.list, &sce_failure_)"],
+                &[".data = sce_work_->head.items, .len = sce_work_->head.len }"],
+                &["sce_work_->head.items[sce_copied_] = sce_work_->sce_call_Tail.list.items[sce_copied_];"],
+                &["head.len = sce_work_->sce_call_Tail.list.len;"],
+            ],
+            Language::Cpp => &[
+                &["head = SCE::Forge::Checked::take(sce_failure_, "],
+                &["kept = SCE::Forge::Checked::take(sce_failure_, "],
+            ],
+            Language::Go => &[
+                &["head = scealgorithm.Take[[]uint16](&sceFailure)("],
+                &["kept = scealgorithm.Take[[]uint16](&sceFailure)("],
+            ],
+            Language::Kotlin => &[
+                &["val sce_taken = com.sce.forge.runtime.SceChecked.take("],
+                &["head.clear()"],
+                &["for (sce_element in sce_taken) head.add(sce_element)"],
+                &["head.toUShortArray()"],
+            ],
+            Language::Python => &[&["head = ", "(extra)"], &["kept = ", "(head)"]],
+            Language::Swift => &[&["head = ", "try", "extra"], &["kept = ", "try", "head"]],
+        };
+        for pieces in lines {
+            assert!(
+                a_line_holds(&text, pieces),
+                "{language:?}: no line holds {pieces:?}:\n{text}"
+            );
         }
-        // A backend that lowers no part of the caller refuses it by name for
-        // that part; one that lowers the rest refuses the call, naming the
-        // list slot no algorithm of it fills.
-        let (code, why) = refused(result);
-        match code {
-            DiagnosticCode::ExpressionUnsupportedConstruct => assert!(
-                why.contains("takes list<uint16> `xs`") && why.contains("on Rust alone"),
-                "{language:?}: {why}"
-            ),
-            DiagnosticCode::GenerateUnsupportedFeature => {}
-            other => panic!("{language:?}: {other:?}: {why}"),
-        }
+    }
+}
+
+/// The Interpreter's lowering takes whole into a list local the array the call
+/// answers, and lends a list local by its name. Pinned by the list-call arm of
+/// `Body::statement` (`sce-build/src/forge/static_js_algorithm.rs`) and by the
+/// Interpreter's imports being read on a backend in
+/// `ALGORITHM_LIST_CALL_BACKENDS`.
+#[test]
+fn the_interpreter_takes_a_list_whole_and_lends_one() {
+    let (_dir, path) = fixture(&caller_without_order(LANES_BODY));
+    let lowered =
+        sce_build::forge::static_js::lower_algorithm_document(path.to_str().expect("a utf-8 path"))
+            .unwrap_or_else(|e| panic!("the caller lowers for the Interpreter: {}", e.error));
+    for expected in [
+        "head = $SceStatic.algorithms.probe_tail(extra);",
+        "kept = $SceStatic.algorithms.probe_tail(head);",
+        "$SceStatic.algorithms.probe_sum(head)",
+    ] {
+        assert!(
+            lowered.install.contains(expected),
+            "the Interpreter lowers `{expected}`:\n{}",
+            lowered.install
+        );
+    }
+}
+
+/// An algorithm that takes whole the list of an algorithm that itself takes a
+/// list whole holds, on C11, the callee's destination and the callee's own
+/// `<symbol>_work_t` in its `<symbol>_work_t`, and hands both. Pinned by
+/// `c11_work_typedef` and `ImportContext::holds_work` (`AlgorithmModel::holds_work`):
+/// without the work member the callee is handed no storage for its own lists.
+#[test]
+fn a_c11_caller_holds_the_storage_of_each_call_it_takes_a_list_from() {
+    let (dir, _) = fixture(&caller_without_order(LANES_BODY));
+    let outer = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_outer" version="1.0">
+  <sce:import kind="algorithm" src="probe_caller.scxml" as="Caller"/>
+  <sce:signature>
+    <sce:param name="extra" type="list&lt;uint16&gt;"/>
+    <sce:return type="list&lt;uint16&gt;[4]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;uint16&gt;[4]"/>
+    <sce:assign target="out" expr="Caller(extra)"/>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#;
+    let path = dir.path().join("probe_outer.scxml");
+    std::fs::write(&path, outer).expect("write the document");
+    let text = written(&path, Language::C11);
+    for pieces in [
+        &["probe_caller_list_t list;"][..],
+        &["probe_caller_work_t work;"],
+        &["} sce_call_Caller;"],
+        &["&sce_work_->sce_call_Caller.list, &sce_work_->sce_call_Caller.work, &sce_failure_)"],
+    ] {
+        assert!(
+            a_line_holds(&text, pieces),
+            "the C11 caller holds {pieces:?}:\n{text}"
+        );
     }
 }
 

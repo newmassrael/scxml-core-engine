@@ -155,6 +155,15 @@ public class SceListBuf(initialCapacity: Int = 0) {
     /** Elements appended so far. */
     public val size: Int get() = len
 
+    /**
+     * Empty the buffer, keeping the slots it has grown: a list local that takes
+     * whole the list another algorithm returns holds that list alone after
+     * (SCE_FORGE.md Section 4.12, "Where a list crosses").
+     */
+    public fun clear() {
+        len = 0
+    }
+
     public fun add(v: Long): Unit = push(v)
     public fun add(v: Int): Unit = push(v.toLong())
     public fun add(v: Short): Unit = push(v.toLong())
