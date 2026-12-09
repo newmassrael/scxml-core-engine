@@ -473,6 +473,13 @@ if [[ "$FIRST_PART" == 1 ]]; then
     # after the close.
     judge_properties listen_lost_properties.scxml listen_lost_exploration.scxml 0 \
         "every property holds as judged"
+    # A property the server breaks with every promise of its link kept: it
+    # never takes the close. The run TLC finds is placed in the documents
+    # before TLC's account (Product::placed), its steps read from the actions
+    # TLC names; a run that could not be placed would say so on that line.
+    judge_properties listen_ended_properties.scxml listen_exploration.scxml 1 \
+        "ENDED-1 (<sce:always>): violated" \
+        "the run in the documents:"
     # docs/adr/0214, D9: a post and the gate it guards, each of which keeps
     # silent as long as the other does, a bell that tells the gate it was
     # checked, and the two guarantees of their deployment judged both ways,

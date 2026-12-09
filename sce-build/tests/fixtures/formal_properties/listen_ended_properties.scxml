@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: a property of
+     listen_deploy.yaml that its server breaks with every promise of its link
+     kept: it never takes the close of its instance (ENDED-1). The host opens
+     the instance, the server takes the open, the host closes the instance
+     and the server takes the close, so TLC finds the run, and the verdict
+     places it in the documents, each step of the server at the transition it
+     took and each step of the link at its import, before TLC's account. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="listen_ended_properties">
+  <sce:deployment src="listen_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="ENDED-1" cond="!server.In('ended')"/>
+  </sce:guarantee>
+</scxml>
