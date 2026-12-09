@@ -8325,15 +8325,13 @@ return false;\n{indent}}}\n"
 /// What the C11 typed channel writes of the payload of one event: its struct's
 /// members, the statements of its lift after the decode, the statements of
 /// the seam's writer of its JSON before `return true`, the decode, what the
-/// seam puts on the typed carrier beside the JSON, and whether the lift fills
-/// the machine's pending payload in place rather than a copy of it.
+/// seam puts on the typed carrier beside the JSON.
 struct C11PayloadParts {
     field_lines: String,
     field_reads: String,
     wire_body: String,
     decode: String,
     owned_payload: String,
-    in_place: bool,
 }
 
 /// [`C11PayloadParts`] of a payload whose schema holds a composition, with the
@@ -8537,7 +8535,6 @@ return false;\n    }}\n",
             wire_body,
             decode,
             owned_payload: String::new(),
-            in_place: true,
         },
         defs: spelling
             .take_declarations()
@@ -8747,6 +8744,9 @@ pub fn build_c11_event_payload(
     // event, and the reading of the payload the machine holds as it.
     let mut data_union_lines = String::new();
     let mut data_of_arms = String::new();
+    // docs/adr/0175, D11: the copy into a payload the machine holds of the one
+    // an event handed on names, a struct per event.
+    let mut keep_arms = String::new();
     // docs/adr/0124, D2: the door of the data a host lends, a check per event
     // whose schema bounds a text or a byte string.
     let mut admit_readers = String::new();
@@ -8800,7 +8800,6 @@ pub fn build_c11_event_payload(
             wire_body,
             decode,
             owned_payload,
-            in_place,
         } = match entry_schemas.get(event) {
             None => {
                 let composed_payload =
@@ -8906,7 +8905,10 @@ return false;\n    }}\n"
                 };
                 // Strings arrive as borrowed C pointers. Queue the owned JSON and
                 // lift it on dequeue; copying the pointer into the queue would keep
-                // reading a caller's subsequently modified or expired storage.
+                // reading a caller's subsequently modified or expired storage. A
+                // payload of no string is handed on as a view of the caller's
+                // struct, which the queue copies into its entry before the seam
+                // returns (docs/adr/0175, D11).
                 let owned_payload = if schema
                     .fields
                     .iter()
@@ -8914,7 +8916,7 @@ return false;\n    }}\n"
                 {
                     String::new()
                 } else {
-                    format!("    evt.payload.tag = {tag_const};\n    evt.payload.as.{member} = *payload;\n")
+                    format!("    evt.payload.tag = {tag_const};\n    evt.payload.as.{member} = payload;\n")
                 };
                 C11PayloadParts {
                     field_lines,
@@ -8922,7 +8924,6 @@ return false;\n    }}\n"
                     wire_body,
                     decode,
                     owned_payload,
-                    in_place: false,
                 }
             }
         };
@@ -8946,28 +8947,17 @@ if (_refusal != NULL) {{\n        \
 {undecoded}\n        \
 return false;\n    }}\n    (void)sm;\n{field_reads}    return true;\n}}\n\n"
             ));
-            // A composed payload is lifted where the machine holds it, so no copy of
-            // its size stands on a stack; the tag says it is held once the whole of
-            // it was read.
-            lift_arms.push_str(&if in_place {
-                format!(
-                    "    case {event_const}: {{\n        \
+            // A payload is lifted where the machine holds it, so no copy of its
+            // size stands on a stack (docs/adr/0175, D11); the tag says it is held
+            // once the whole of it was read.
+            lift_arms.push_str(&format!(
+                "    case {event_const}: {{\n        \
 memset(&sm->pending_payload.as.{member}, 0, sizeof(sm->pending_payload.as.{member}));\n        \
 if (!{sm}_lift_{member}(sm, evt->data, &sm->pending_payload.as.{member}, _message,\n                \
 SCE_SCRATCH_CAP(message))) {{\n            \
 break;\n        }}\n        \
 sm->pending_payload.tag = {tag_const};\n        return {sm_upper}_DOOR_ADMITTED;\n    }}\n"
-                )
-            } else {
-                format!(
-                    "    case {event_const}: {{\n        \
-{struct_name} _payload;\n        memset(&_payload, 0, sizeof(_payload));\n        \
-if (!{sm}_lift_{member}(sm, evt->data, &_payload, _message, SCE_SCRATCH_CAP(message))) {{\n            \
-break;\n        }}\n        \
-sm->pending_payload.tag = {tag_const};\n        \
-sm->pending_payload.as.{member} = _payload;\n        return {sm_upper}_DOOR_ADMITTED;\n    }}\n"
-                )
-            });
+            ));
         } else {
             // docs/adr/0086, section 8, item 8: nothing lifts the record of an
             // event a link's coupling raises out of text, so the event has no
@@ -9001,6 +8991,12 @@ carries none is not read. */\n        \
         data_union_lines.push_str(&format!("        const {struct_name} *{member};\n"));
         data_of_arms.push_str(&format!(
             "    case {tag_const}:\n        data.as.{member} = &payload->as.{member};\n        break;\n"
+        ));
+        keep_arms.push_str(&format!(
+            "    case {tag_const}:\n        \
+if (src->as.{member} == NULL) {{\n            \
+dst->tag = {name_upper}_PAYLOAD_NONE;\n        }} else {{\n            \
+dst->as.{member} = *src->as.{member};\n        }}\n        break;\n"
         ));
 
         // A host-run invocation's completion has a typed payload and no
@@ -9112,7 +9108,7 @@ bool {fn_name}({sm}_t *sm, const {struct_name} *payload);\n\n"
         // the machine's scratch, in place, and the event is a view of it.
         entry_defs.push_str(&format!(
             "SCE_SM_FN bool {fn_name}({sm}_t *sm, const {struct_name} *payload) {{\n    \
-const {struct_name} _zero = {{0}};\n    \
+static const {struct_name} _zero = {{0}};\n    \
 if (payload == NULL) {{ payload = &_zero; }}\n    \
 {sm}_event_with_meta_t evt = {{0}};\n    \
 evt.event = {event_const};\n    \
@@ -9242,7 +9238,11 @@ from the data it carries, when no typed payload rode with it. */\n\
 static {sm}_door_t {sm}_lift_payload({sm}_t *sm, {sm}_event_with_meta_t *evt);\n\n\
 /* docs/adr/0124, D1: the data of the event being processed, read out of the\n   \
 payload the machine holds for it. */\n\
-static {data_type} {sm}_event_data_of(const {union_type} *payload);\n{lend_decls}"
+static {data_type} {sm}_event_data_of(const {union_type} *payload);\n\n\
+/* docs/adr/0175, D11: copy into `dst`, a payload the machine holds, the one `src`\n   \
+is a view of: its tag, and the struct it names. A view that names none is\n   \
+held as its tag alone. */\n\
+static void {sm}_payload_keep({union_type} *dst, const {data_type} *src);\n{lend_decls}"
     );
     // docs/adr/0124, D2: the door of the data a host lent, which a reader of a
     // schema of entries holds to the bounds the lift holds a delivery to, in the
@@ -9290,6 +9290,14 @@ _queued->payload.tag = {name_upper}_PAYLOAD_NONE;\n        }}\n    }}\n}}\n"
     } else {
         String::new()
     };
+    // docs/adr/0175, D11: an event handed on carries a view of its payload, so
+    // the mark of the event a call lent its data to rides in the view's tag and
+    // is kept as it is, naming no struct.
+    let lent_data_arm = if lends {
+        format!("    case {name_upper}_PAYLOAD_LENT:\n        break;\n")
+    } else {
+        String::new()
+    };
     // docs/adr/0086, section 8.6 (d): the reason is written into the scratch's
     // `message`, which holds the longest reason the machine raises once it is
     // reserved (`<SM>_DATA_LEN_REASONS`): a fixed slot that holds it already
@@ -9317,9 +9325,12 @@ payload the machine holds for a queued event: a pointer to its member. */\n\
 static {data_type} {sm}_event_data_of(const {union_type} *payload) {{\n    \
 {data_type} data = {{0}};\n    \
 data.tag = payload->tag;\n    \
-switch (payload->tag) {{\n{data_of_arms}    default:\n        \
+switch (payload->tag) {{\n{data_of_arms}{lent_data_arm}    default:\n        \
 data.tag = {name_upper}_PAYLOAD_NONE;\n        break;\n    }}\n    \
-return data;\n}}\n{lend_defs}"
+return data;\n}}\n\n\
+static void {sm}_payload_keep({union_type} *dst, const {data_type} *src) {{\n    \
+dst->tag = src->tag;\n    \
+switch (src->tag) {{\n{keep_arms}    default:\n        break;\n    }}\n}}\n{lend_defs}"
     );
     C11EventPayload {
         defs,
