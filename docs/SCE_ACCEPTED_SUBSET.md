@@ -543,7 +543,7 @@ producer side really holds is that it says when it did not validate.
 
 The `sce:kind` attribute on the root `<scxml>` element selects the
 forge kind the document compiles to. The closed value set is the
-thirty-three variants of `ForgeKind`, written in the `sce:kind` attribute
+thirty-five variants of `ForgeKind`, written in the `sce:kind` attribute
 as the kebab-case tokens below (source of truth:
 `sce-build/src/forge/model.rs` `ForgeKind::from_attr`; see
 `forge_kinds_catalog.md` for the stateful/stateless/inline-eligible
@@ -559,7 +559,7 @@ text-template                         union
 test-template          test-port-type test-component
 test-configuration     test-case      test-suite
 properties             exploration  view
-inductive
+inductive              seam           tensor-graph
 ```
 
 `inductive` (docs/adr/0164, D1) is a recursive group of types: one `<sce:record name>` per
@@ -589,6 +589,30 @@ value of a member yet: generating an inductive document, and every position that
 such a value, is refused by name (`generate/unsupported-feature`); so are an
 algorithm's `<sce:function>`, `<sce:measure>` and an `<sce:assign outcome>`, whose
 recursion D8 decides. `sce-codegen model` refuses each variable of a member by name.
+
+`tensor-graph` (docs/adr/0177, D5) is one exact integer function written as TOSA's operator
+graph, of TOSA 1.1.0's integer profile: `sce:tosa-profile="PRO-INT"` on the root, the one
+profile admitted (`tensor-graph/profile-not-admitted` for PRO-FP and a floating-point type,
+`validation/invalid-attribute` for any other). Its inputs and outputs are the `<data id
+sce:direction sce:type="tensor" sce:dtype sce:shape>` of its `<datamodel>`, `sce:dtype` a
+TOSA data type and `sce:shape` a static shape, `[1, 4, 8]`. Its operators are root-level
+`<sce:op operator output dtype shape>` in static single assignment form, each argument an
+attribute of its TOSA name (`A`, `B_zp`, `rounding_mode`): CONST, IDENTITY, RESHAPE, ADD,
+CLAMP, MATMUL, RESCALE and ARGMAX (`tensor-graph/operator-not-admitted`, with the admitted
+set as the fix's candidates). The extensions a graph needs, EXT-INT16, EXT-INT4 and
+EXT-DOUBLEROUND, are read from the types and the rounding modes its operators use; a type, an
+operator or a mode of an experimental extension is `tensor-graph/extension-not-admitted`. A
+value is defined once (`tensor-graph/value-redefined`), an input names a value defined above
+it (`tensor-graph/graph-not-acyclic`), and a zero point, a multiplier and a shift name the
+output of a CONST (`tensor-graph/argument-not-constant`). A CONST writes its values as its
+text, in row-major order, or names the file of their bytes with `src` and `sha256`, read
+through the document's directory and held to that digest
+(`tensor-graph/constant-digest-mismatch`). Each operator, and each graph output, is held to
+TOSA's checks of its argument table and its `ERROR_IF` and `LEVEL_CHECK` conditions over
+its arguments' types and its compile-time constants, by the reference evaluator
+`sce-tensor-graph-reference` (`tensor-graph/shape-mismatch`, naming the condition as the
+specification writes it). No backend lowers a tensor graph yet: generating one is refused by
+name on every backend (`generate/unsupported-feature`).
 
 `properties` and `exploration` are the documents of a formal judgement of one machine
 (docs/adr/0115, D15), declarations that emit nothing on any backend and are read by
@@ -14115,7 +14139,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (710 codes)
+## Appendix — `DiagnosticCode` index (719 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14506,6 +14530,14 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/seam-modifies-undeclared` | Validation |
 | `validation/seam-modifies-not-a-field` | Validation |
 | `validation/seam-modifies-repeated` | Validation |
+| `tensor-graph/profile-not-admitted` | Validation |
+| `tensor-graph/extension-not-admitted` | Validation |
+| `tensor-graph/operator-not-admitted` | Validation |
+| `tensor-graph/value-redefined` | Validation |
+| `tensor-graph/graph-not-acyclic` | Validation |
+| `tensor-graph/shape-mismatch` | Validation |
+| `tensor-graph/constant-digest-mismatch` | Validation |
+| `tensor-graph/argument-not-constant` | Validation |
 | `timer/period-below-tick-rate` | Validation |
 | `timer/slot-overflow` | Mesh Deploy |
 | `extern/symbol-not-in-whitelist` | Validation |

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0177, D9: the smallest tensor graph, one CLAMP, which every
+     backend reads and checks and refuses to generate by name. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="clamp_graph"
+       sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+    <data id="y" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]"/>
+  </datamodel>
+  <sce:op operator="CLAMP" output="y" dtype="i8_t" shape="[1, 4]"
+          input="x" min_val="-10" max_val="10"/>
+</scxml>

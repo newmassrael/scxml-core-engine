@@ -392,6 +392,9 @@ use crate::forge::model::{
 };
 use crate::forge::model::{HoleKind, InductiveModel, MemberBody, TemplatePart, UnionModel};
 use crate::forge::model::{
+    TensorArgumentValue, TensorConstant, TensorGraphModel, TensorOp, TensorPort,
+};
+use crate::forge::model::{
     TestCaseModel, TestConfigurationModel, TestMatcher, TestMatcherForm, TestPortTypeModel,
     TestSuiteModel, TestTemplateModel, TestValue,
 };
@@ -625,6 +628,7 @@ pub fn render_nodes(
         ForgeDocument::Union(m) => Ok(render_union(m)),
         ForgeDocument::Inductive(m) => render_inductive(m),
         ForgeDocument::Seam(m) => Ok(render_seam(m)),
+        ForgeDocument::TensorGraph(m) => Ok(render_tensor_graph(m)),
         ForgeDocument::TestTemplate(m) => Ok(render_test_template(m)),
         ForgeDocument::TestPortType(m) => Ok(render_test_port_type(m)),
         ForgeDocument::TestConfiguration(m) => Ok(render_test_configuration(m)),
@@ -3068,6 +3072,89 @@ fn render_inductive(m: &InductiveModel) -> Result<Vec<Node>, Unsupported> {
         return Err(Unsupported::feature("inductive", gap));
     }
     Ok(out.nodes)
+}
+
+// ── Tensor graph (docs/adr/0177, D5) ───────────────────────────
+
+/// A tensor graph: its head, then its profile, the extensions its operators
+/// require, its inputs and outputs, each with its type and shape, and its
+/// operators in order, each line the value it defines, its type and shape,
+/// and the operator with its arguments; a CONST's values as written, or the
+/// file it names with the digest of its bytes.
+fn render_tensor_graph(m: &TensorGraphModel) -> Vec<Node> {
+    let mut out = Out::new();
+    out.line_of(vec![
+        Part::Word(Word::TensorGraph),
+        Part::Text(text(&m.name).into_owned()),
+    ]);
+    out.nested(|out| {
+        out.line(&format!("profile {}", text(&m.profile)));
+        for extension in &m.extensions {
+            out.line(&format!("extension {}", text(extension)));
+        }
+        for port in &m.inputs {
+            out.line(&format!("in {}", tensor_port(port)));
+        }
+        for port in &m.outputs {
+            out.line(&format!("out {}", tensor_port(port)));
+        }
+        for op in &m.ops {
+            out.line(&tensor_op_line(op));
+        }
+    });
+    out.nodes
+}
+
+/// A tensor's type as a tensor graph writes it: its data type and its shape.
+fn tensor_type(dtype: &str, shape: &[usize]) -> String {
+    let dimensions: Vec<String> = shape.iter().map(usize::to_string).collect();
+    format!("{}[{}]", text(dtype), dimensions.join(", "))
+}
+
+/// An input or an output: `<name>: <dtype>[<shape>]`.
+fn tensor_port(port: &TensorPort) -> String {
+    format!(
+        "{}: {}",
+        text(&port.name),
+        tensor_type(&port.dtype, &port.shape)
+    )
+}
+
+/// One operator: `<output>: <dtype>[<shape>] = <OPERATOR>(<name>: <value>, ...)`,
+/// a CONST's values after its name.
+fn tensor_op_line(op: &TensorOp) -> String {
+    let arguments: Vec<String> = op
+        .arguments
+        .iter()
+        .map(|argument| {
+            let value = match &argument.value {
+                TensorArgumentValue::Value(name) | TensorArgumentValue::RoundingMode(name) => {
+                    text(name).into_owned()
+                }
+                TensorArgumentValue::Bool(value) => value.to_string(),
+                TensorArgumentValue::Integer(value) => value.to_string(),
+            };
+            format!("{}: {value}", text(&argument.name))
+        })
+        .collect();
+    let mut line = format!(
+        "{}: {} = {}({})",
+        text(&op.output),
+        tensor_type(&op.dtype, &op.shape),
+        text(&op.operator),
+        arguments.join(", ")
+    );
+    match &op.constant {
+        Some(TensorConstant::Inline { values }) => {
+            let values: Vec<String> = values.iter().map(i64::to_string).collect();
+            let _ = write!(line, " values {}", values.join(" "));
+        }
+        Some(TensorConstant::File { src, sha256 }) => {
+            let _ = write!(line, " file {} sha256 {}", word(src), text(sha256));
+        }
+        None => {}
+    }
+    line
 }
 
 // ── Seam (docs/adr/0170, D1) ───────────────────────────────────

@@ -104,6 +104,9 @@ pub fn pictures(
         // A seam is its operations and their contracts; the pseudocode page
         // carries it (docs/adr/0170, D1).
         ForgeDocument::Seam(_) => Ok(Vec::new()),
+        // A tensor graph is its inputs, its outputs and its operators; the
+        // pseudocode page carries it (docs/adr/0177, D5).
+        ForgeDocument::TensorGraph(_) => Ok(Vec::new()),
         // A broadcast log has no picture of its own yet, as a queue has none:
         // the pseudocode page and the field table carry it.
         ForgeDocument::BroadcastLog(_) => Ok(Vec::new()),

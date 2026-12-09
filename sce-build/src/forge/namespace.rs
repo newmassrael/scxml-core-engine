@@ -255,6 +255,9 @@ fn declarations(parsed: &ParsedForge) -> Vec<(&str, Declared)> {
         // A seam's names are held, each in the scope its contract reads it
         // in, by the seam parser (docs/adr/0170, D1).
         | ForgeDocument::Seam(_)
+        // A tensor graph's values are named by its own elements and held to
+        // one definition each by the tensor-graph parser (docs/adr/0177, D5).
+        | ForgeDocument::TensorGraph(_)
         | ForgeDocument::Statechart(_) => {}
     }
     out

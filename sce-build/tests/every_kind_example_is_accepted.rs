@@ -99,17 +99,18 @@ fn every_example_checks_as_its_kind_and_renders() {
         );
         checked += 1;
     }
-    // The catalog covers thirty-four kinds, and every one has an example
+    // The catalog covers thirty-five kinds, and every one has an example
     // today (worker's own check follows the link it imports, which
     // imports the codec and buffer pool it names, from one file; union's
     // follows the enum and event-schema examples beside it; the six kinds
     // of the test profile import each other and the event-schema and
     // feature-model examples; properties and exploration name the
     // statechart example; view and inductive read the event-schema
-    // example; seam imports its init's outcome from the standard library).
+    // example; seam imports its init's outcome from the standard library;
+    // tensor-graph writes its constants inline).
     // A walk that checked far fewer found the catalog shrunk, not the
     // examples sound.
-    assert_eq!(checked, 34, "only {checked} examples checked");
+    assert_eq!(checked, 35, "only {checked} examples checked");
 }
 
 /// Every file in the example directory is the example of the kind it is

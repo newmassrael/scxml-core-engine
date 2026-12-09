@@ -1037,6 +1037,14 @@ references against a real document and drift silently.
 | `scxml/unknown-session-role-kind` | `validation` | `replace_one_of` |  |
 | `scxml/unreachable-state` | `validation` | no |  |
 | `scxml/unsupported-datamodel` | `validation` | `replace_one_of` | W3C SCXML §3.2 |
+| `tensor-graph/argument-not-constant` | `validation` | no | ADR 0177 D5 |
+| `tensor-graph/constant-digest-mismatch` | `validation` | no | ADR 0177 D5 |
+| `tensor-graph/extension-not-admitted` | `validation` | no | ADR 0177 D2 |
+| `tensor-graph/graph-not-acyclic` | `validation` | no | ADR 0177 D5 |
+| `tensor-graph/operator-not-admitted` | `validation` | `replace_one_of` | ADR 0177 D4 |
+| `tensor-graph/profile-not-admitted` | `validation` | no | ADR 0177 D2 |
+| `tensor-graph/shape-mismatch` | `validation` | no | ADR 0177 D5 |
+| `tensor-graph/value-redefined` | `validation` | no | ADR 0177 D5 |
 | `test-profile/branch` | `validation` | no | SCE Test Profile §8.2 |
 | `test-profile/component-construct` | `validation` | no | SCE Test Profile §8.2 |
 | `test-profile/datamodel` | `validation` | no | SCE Test Profile §11.2 |

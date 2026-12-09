@@ -2283,6 +2283,38 @@ pub enum DiagnosticCode {
     #[serde(rename = "validation/seam-modifies-repeated")]
     ValidationSeamModifiesRepeated,
 
+    // ── docs/adr/0177, D2, D4 and D5: a tensor graph, judged when it is read
+    //    and where its constants are read, before anything is generated.
+    /// A tensor graph that declares TOSA's floating-point profile or writes a
+    /// floating-point data type.
+    #[serde(rename = "tensor-graph/profile-not-admitted")]
+    TensorGraphProfileNotAdmitted,
+    /// A data type, an operator or a rounding mode of an experimental
+    /// extension of TOSA.
+    #[serde(rename = "tensor-graph/extension-not-admitted")]
+    TensorGraphExtensionNotAdmitted,
+    /// An operator outside the accepted set, its fix the admitted operators.
+    #[serde(rename = "tensor-graph/operator-not-admitted")]
+    TensorGraphOperatorNotAdmitted,
+    /// A value of a tensor graph defined twice.
+    #[serde(rename = "tensor-graph/value-redefined")]
+    TensorGraphValueRedefined,
+    /// A value read before it is defined, which is how a cycle is written, or
+    /// a graph output no operator defines.
+    #[serde(rename = "tensor-graph/graph-not-acyclic")]
+    TensorGraphGraphNotAcyclic,
+    /// An operator's arguments its table does not admit, an `ERROR_IF` that
+    /// holds or a `LEVEL_CHECK` that fails, or a graph output of another type
+    /// or shape than its value.
+    #[serde(rename = "tensor-graph/shape-mismatch")]
+    TensorGraphShapeMismatch,
+    /// A constant's file whose bytes do not hash to its declared digest.
+    #[serde(rename = "tensor-graph/constant-digest-mismatch")]
+    TensorGraphConstantDigestMismatch,
+    /// A compile time constant input that reads no CONST's output.
+    #[serde(rename = "tensor-graph/argument-not-constant")]
+    TensorGraphArgumentNotConstant,
+
     // ── §synth-5-J-2 Rust no_std variant rejection (item C3).
     //    Producer: `cmd_generate` walks the parsed SCXML model when
     //    `--no-std` is passed to `sce-codegen generate -l rust` and
@@ -5211,6 +5243,14 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationSeamModifiesUndeclared,
         ValidationSeamModifiesNotAField,
         ValidationSeamModifiesRepeated,
+        TensorGraphProfileNotAdmitted,
+        TensorGraphExtensionNotAdmitted,
+        TensorGraphOperatorNotAdmitted,
+        TensorGraphValueRedefined,
+        TensorGraphGraphNotAcyclic,
+        TensorGraphShapeMismatch,
+        TensorGraphConstantDigestMismatch,
+        TensorGraphArgumentNotConstant,
         // Codegen Rust no_std variant rejection (SCE Protocol-Synthesis RFC §synth-5-J-2,
         // item C3)
         CodegenNoStdScriptNotSupported,
@@ -5846,6 +5886,13 @@ impl DiagnosticCode {
             | ValidationSeamModifiesNotAField
             | ValidationSeamModifiesRepeated => Some("ADR 0170 D1"),
             ValidationSeamCall => Some("ADR 0170 D8"),
+            TensorGraphProfileNotAdmitted | TensorGraphExtensionNotAdmitted => Some("ADR 0177 D2"),
+            TensorGraphOperatorNotAdmitted => Some("ADR 0177 D4"),
+            TensorGraphValueRedefined
+            | TensorGraphGraphNotAcyclic
+            | TensorGraphShapeMismatch
+            | TensorGraphConstantDigestMismatch
+            | TensorGraphArgumentNotConstant => Some("ADR 0177 D5"),
             FormalNoTranslation => Some("ADR 0115 D7"),
             FormalIsolation => Some("ADR 0115 D11"),
             FormalPropertyRefused => Some("ADR 0115 D15"),
@@ -7674,6 +7721,14 @@ impl DiagnosticCode {
             | ValidationSeamModifiesUndeclared
             | ValidationSeamModifiesNotAField
             | ValidationSeamModifiesRepeated
+            | TensorGraphProfileNotAdmitted
+            | TensorGraphExtensionNotAdmitted
+            | TensorGraphOperatorNotAdmitted
+            | TensorGraphValueRedefined
+            | TensorGraphGraphNotAcyclic
+            | TensorGraphShapeMismatch
+            | TensorGraphConstantDigestMismatch
+            | TensorGraphArgumentNotConstant
             | ValidationMigrationChainBroken
             | ValidationHostHandleScope
             | ValidationHostHandleType
@@ -8186,6 +8241,14 @@ impl DiagnosticCode {
             ValidationSeamModifiesUndeclared => "validation/seam-modifies-undeclared",
             ValidationSeamModifiesNotAField => "validation/seam-modifies-not-a-field",
             ValidationSeamModifiesRepeated => "validation/seam-modifies-repeated",
+            TensorGraphProfileNotAdmitted => "tensor-graph/profile-not-admitted",
+            TensorGraphExtensionNotAdmitted => "tensor-graph/extension-not-admitted",
+            TensorGraphOperatorNotAdmitted => "tensor-graph/operator-not-admitted",
+            TensorGraphValueRedefined => "tensor-graph/value-redefined",
+            TensorGraphGraphNotAcyclic => "tensor-graph/graph-not-acyclic",
+            TensorGraphShapeMismatch => "tensor-graph/shape-mismatch",
+            TensorGraphConstantDigestMismatch => "tensor-graph/constant-digest-mismatch",
+            TensorGraphArgumentNotConstant => "tensor-graph/argument-not-constant",
             TimerPeriodBelowTickRate => "timer/period-below-tick-rate",
             TimerSlotOverflow => "timer/slot-overflow",
             ExternSymbolNotInWhitelist => "extern/symbol-not-in-whitelist",
@@ -10667,6 +10730,104 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(field.clone()),
             fix: None,
             key_fragments: vec![element.clone(), field.clone()],
+        },
+        // ── docs/adr/0177, D2, D4 and D5: the refusals of a tensor graph. What
+        //    the document writes is `actual`; the repair is the author's (a
+        //    quantized type, another operator, a name, a shape, a file or its
+        //    digest), so only an operator outside the accepted set, whose
+        //    candidates are closed, carries a `Fix`.
+        ValidationError::TensorGraphProfileNotAdmitted { element, written } => DiagnosticPayload {
+            code: DiagnosticCode::TensorGraphProfileNotAdmitted,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), written.clone()],
+        },
+        ValidationError::TensorGraphExtensionNotAdmitted {
+            element,
+            written,
+            extension,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TensorGraphExtensionNotAdmitted,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), written.clone(), extension.clone()],
+        },
+        ValidationError::TensorGraphOperatorNotAdmitted {
+            element,
+            operator,
+            admitted,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TensorGraphOperatorNotAdmitted,
+            stage: Stage::Validation,
+            // The accepted set rides `fix` alone (the non-overlap rule).
+            expected: None,
+            actual: Some(operator.clone()),
+            fix: Some(Fix::ReplaceOneOf {
+                candidates: admitted.clone(),
+            }),
+            key_fragments: vec![element.clone(), operator.clone()],
+        },
+        ValidationError::TensorGraphValueRedefined { element, value } => DiagnosticPayload {
+            code: DiagnosticCode::TensorGraphValueRedefined,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), value.clone()],
+        },
+        ValidationError::TensorGraphNotAcyclic { element, value } => DiagnosticPayload {
+            code: DiagnosticCode::TensorGraphGraphNotAcyclic,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), value.clone()],
+        },
+        // The condition is TOSA's, about the arguments together: no one token
+        // the document writes is it, so it travels in `message` alone.
+        ValidationError::TensorGraphShapeMismatch { element, condition } => DiagnosticPayload {
+            code: DiagnosticCode::TensorGraphShapeMismatch,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![element.clone(), condition.clone()],
+        },
+        // The digest the document declares is the token it writes; the one
+        // its file's bytes hash to travels in `message`.
+        ValidationError::TensorGraphConstantDigestMismatch {
+            element,
+            path,
+            declared,
+            computed,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TensorGraphConstantDigestMismatch,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(declared.clone()),
+            fix: None,
+            key_fragments: vec![
+                element.clone(),
+                path.clone(),
+                declared.clone(),
+                computed.clone(),
+            ],
+        },
+        ValidationError::TensorGraphArgumentNotConstant {
+            element,
+            argument,
+            value,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TensorGraphArgumentNotConstant,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(value.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), argument.clone(), value.clone()],
         },
         // ── docs/adr/0151, D12: the refusals of a view's plan. Each repair is
         //    the author's (a key, an order, a type, a relation), so none carries
@@ -17732,7 +17893,7 @@ mod tests {
             (
                 "forge/unsupported-kind",
                 ValidationError::UnsupportedKind("bogus".into()).into(),
-                r#"{"v":1,"id":"fnv1a:812898e1a23fda4d","code":"validation/unsupported-kind","stage":"validation","spec":"SCE Forge §3.2","message":"unsupported sce:kind value: 'bogus'","actual":"bogus","fix":{"kind":"replace_one_of","candidates":["statechart","transform","lookup","condition","codec","procedure","validator","filter","interpolation","timer","observer","algorithm","link","buffer-pool","worker","bounded-collection","enum","event-schema","queue","feature-model","broadcast-log","text-template","union","test-template","test-port-type","test-component","test-configuration","test-case","test-suite","properties","exploration","view","inductive","seam"]}}"#,
+                r#"{"v":1,"id":"fnv1a:812898e1a23fda4d","code":"validation/unsupported-kind","stage":"validation","spec":"SCE Forge §3.2","message":"unsupported sce:kind value: 'bogus'","actual":"bogus","fix":{"kind":"replace_one_of","candidates":["statechart","transform","lookup","condition","codec","procedure","validator","filter","interpolation","timer","observer","algorithm","link","buffer-pool","worker","bounded-collection","enum","event-schema","queue","feature-model","broadcast-log","text-template","union","test-template","test-port-type","test-component","test-configuration","test-case","test-suite","properties","exploration","view","inductive","seam","tensor-graph"]}}"#,
             ),
             (
                 "forge/duplicate-id",
@@ -18270,6 +18431,101 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:51ec2b52f0b19b13","code":"validation/seam-modifies-repeated","stage":"validation","spec":"ADR 0170 D1","message":"<sce:operation name=\"tx\">: the frame lists `count` twice: a frame lists each field its element may change once (docs/adr/0170, D1)","actual":"count"}"#,
+            ),
+            (
+                // A data type of the floating-point profile: the type written is `actual`.
+                "forge/tensor-graph-profile-not-admitted",
+                ValidationError::TensorGraphProfileNotAdmitted {
+                    element: "<data id=\"x\">".into(),
+                    written: "fp32_t".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2a6d2916eb59ddc1","code":"tensor-graph/profile-not-admitted","stage":"validation","spec":"ADR 0177 D2","message":"<data id=\"x\">: 'fp32_t' is of TOSA's floating-point profile, whose compliance is a tolerance; a tensor graph is of the integer profile PRO-INT, whose every operation is exact, and a floating-point model enters SCE quantized to it (docs/adr/0177, D2)","actual":"fp32_t"}"#,
+            ),
+            (
+                // A rounding mode of an experimental extension: the mode written is
+                // `actual`.
+                "forge/tensor-graph-extension-not-admitted",
+                ValidationError::TensorGraphExtensionNotAdmitted {
+                    element: "<sce:op output=\"h\">".into(),
+                    written: "INEXACT_ROUND".into(),
+                    extension: "EXT-INEXACTROUND".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:39033ef746bc3d51","code":"tensor-graph/extension-not-admitted","stage":"validation","spec":"ADR 0177 D2","message":"<sce:op output=\"h\">: 'INEXACT_ROUND' is of EXT-INEXACTROUND, an experimental extension of TOSA whose compatibility is not guaranteed, which a tensor graph does not admit until its status is Complete (docs/adr/0177, D2)","actual":"INEXACT_ROUND"}"#,
+            ),
+            (
+                // An operator of TOSA outside the accepted set: the fix is the set.
+                "forge/tensor-graph-operator-not-admitted",
+                ValidationError::TensorGraphOperatorNotAdmitted {
+                    element: "<sce:op output=\"h\">".into(),
+                    operator: "CONV2D".into(),
+                    admitted: [
+                        "CONST", "IDENTITY", "RESHAPE", "ADD", "CLAMP", "MATMUL", "RESCALE",
+                        "ARGMAX",
+                    ]
+                    .map(String::from)
+                    .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f5376393a748e34e","code":"tensor-graph/operator-not-admitted","stage":"validation","spec":"ADR 0177 D4","message":"<sce:op output=\"h\">: 'CONV2D' is not an operator a tensor graph admits (expected: CONST, IDENTITY, RESHAPE, ADD, CLAMP, MATMUL, RESCALE, ARGMAX); the accepted set grows one operator of PRO-INT at a time, and an operator outside it is never lowered approximately (docs/adr/0177, D4)","actual":"CONV2D","fix":{"kind":"replace_one_of","candidates":["CONST","IDENTITY","RESHAPE","ADD","CLAMP","MATMUL","RESCALE","ARGMAX"]}}"#,
+            ),
+            (
+                // A value two operators define: the name is `actual`.
+                "forge/tensor-graph-value-redefined",
+                ValidationError::TensorGraphValueRedefined {
+                    element: "<sce:op output=\"h\">".into(),
+                    value: "h".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:4e1f5d1d6ef93005","code":"tensor-graph/value-redefined","stage":"validation","spec":"ADR 0177 D5","message":"<sce:op output=\"h\">: the value 'h' is defined twice; every value of a tensor graph is defined once, by one input or by one operator (docs/adr/0177, D5)","actual":"h"}"#,
+            ),
+            (
+                // A value read above the operator that defines it: the name read is
+                // `actual`.
+                "forge/tensor-graph-graph-not-acyclic",
+                ValidationError::TensorGraphNotAcyclic {
+                    element: "<sce:op output=\"h\">".into(),
+                    value: "w".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f8f49101b561ca93","code":"tensor-graph/graph-not-acyclic","stage":"validation","spec":"ADR 0177 D5","message":"<sce:op output=\"h\">: 'w' is no value defined above it; an operator reads only the graph's inputs and the outputs of the operators above it, and a graph output names the output of an operator, so the graph has no cycle (docs/adr/0177, D5)","actual":"w"}"#,
+            ),
+            (
+                // Two matrices whose inner dimensions differ: the condition is
+                // TOSA's, about both arguments, and no `actual`.
+                "forge/tensor-graph-shape-mismatch",
+                ValidationError::TensorGraphShapeMismatch {
+                    element: "<sce:op output=\"h\">".into(),
+                    condition: "MATMUL: ERROR_IF: C != B_shape[rank(B_shape) - 2]".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:11cbf1ba0912361e","code":"tensor-graph/shape-mismatch","stage":"validation","spec":"ADR 0177 D5","message":"<sce:op output=\"h\">: TOSA refuses it, MATMUL: ERROR_IF: C != B_shape[rank(B_shape) - 2]; the graph is not valid (docs/adr/0177, D5)"}"#,
+            ),
+            (
+                // An empty file held to another digest: the digest written is
+                // `actual`.
+                "forge/tensor-graph-constant-digest-mismatch",
+                ValidationError::TensorGraphConstantDigestMismatch {
+                    element: "<sce:op output=\"w\">".into(),
+                    path: "w.bin".into(),
+                    declared: "0".repeat(64),
+                    computed: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:39d3a1c1b0f6ab77","code":"tensor-graph/constant-digest-mismatch","stage":"validation","spec":"ADR 0177 D5","message":"<sce:op output=\"w\">: the bytes of 'w.bin' hash to sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855, not to the 0000000000000000000000000000000000000000000000000000000000000000 the document declares; a constant's file is the one its digest names (docs/adr/0177, D5)","actual":"0000000000000000000000000000000000000000000000000000000000000000"}"#,
+            ),
+            (
+                // A zero point read from a graph input: the value read is `actual`.
+                "forge/tensor-graph-argument-not-constant",
+                ValidationError::TensorGraphArgumentNotConstant {
+                    element: "<sce:op output=\"h\">".into(),
+                    argument: "A_zp".into(),
+                    value: "x".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f914598cd75575d2","code":"tensor-graph/argument-not-constant","stage":"validation","spec":"ADR 0177 D5","message":"<sce:op output=\"h\">: A_zp reads 'x', which no CONST defines; PRO-INT makes A_zp a compile time constant, which a conformant graph connects to the output of a CONST (docs/adr/0177, D5)","actual":"x"}"#,
             ),
             (
                 // A map whose key is a float (docs/adr/0108, D1): the type as
@@ -27516,6 +27772,18 @@ mod tests {
             ValidationSeamModifiesUndeclared
             | ValidationSeamModifiesNotAField
             | ValidationSeamModifiesRepeated => NeutralOrDeterministic,
+            // docs/adr/0177, D4: the accepted set of operators is closed, and
+            // its names are the candidates.
+            TensorGraphOperatorNotAdmitted => FixCarriesCandidates,
+            // docs/adr/0177, D2 and D5: each repair is the author's choice of a
+            // type, a name, a shape, a file or a digest, and none is offered.
+            TensorGraphProfileNotAdmitted
+            | TensorGraphExtensionNotAdmitted
+            | TensorGraphValueRedefined
+            | TensorGraphGraphNotAcyclic
+            | TensorGraphShapeMismatch
+            | TensorGraphConstantDigestMismatch
+            | TensorGraphArgumentNotConstant => NeutralOrDeterministic,
         }
     }
 
@@ -28356,7 +28624,15 @@ mod tests {
                 | ValidationSeamBelowCycle
                 | ValidationSeamModifiesUndeclared
                 | ValidationSeamModifiesNotAField
-                | ValidationSeamModifiesRepeated => true,
+                | ValidationSeamModifiesRepeated
+                | TensorGraphProfileNotAdmitted
+                | TensorGraphExtensionNotAdmitted
+                | TensorGraphOperatorNotAdmitted
+                | TensorGraphValueRedefined
+                | TensorGraphGraphNotAcyclic
+                | TensorGraphShapeMismatch
+                | TensorGraphConstantDigestMismatch
+                | TensorGraphArgumentNotConstant => true,
             }
         }
         for &code in ALL_DIAGNOSTIC_CODES {
@@ -28368,9 +28644,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            710,
+            719,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 710 distinct variants to match the DiagnosticCode \
+             expected 719 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -29707,6 +29983,17 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             ValidationSeamModifiesUndeclared
             | ValidationSeamModifiesNotAField
             | ValidationSeamModifiesRepeated => Registered(NoAnchor::NotYetMeasured),
+            // docs/adr/0177, D2, D4 and D5: placed on the `<data>` or the
+            // `<sce:op>` the refusal is about, through `Located`; no scenario
+            // raises one yet.
+            TensorGraphProfileNotAdmitted
+            | TensorGraphExtensionNotAdmitted
+            | TensorGraphOperatorNotAdmitted
+            | TensorGraphValueRedefined
+            | TensorGraphGraphNotAcyclic
+            | TensorGraphShapeMismatch
+            | TensorGraphConstantDigestMismatch
+            | TensorGraphArgumentNotConstant => Registered(NoAnchor::NotYetMeasured),
             // docs/adr/0111, D3: raised on the `<sce:host-handle>` refused
             // while the document is parsed, as `validation/duplicate-id` is
             // (which a run placed below); no scenario raises one yet.
