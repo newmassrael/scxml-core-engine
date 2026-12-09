@@ -183,6 +183,7 @@
 #include "static_composed_relay_sm.h"
 #include "static_counter_sm.h"
 #include "static_deployed_frames_sm.h"
+#include "static_deployed_ledger_sm.h"
 #include "static_deployed_table_saved.h"
 #include "static_deployed_table_sm.h"
 #include "static_deployment_saved.h"
@@ -3878,6 +3879,68 @@ static int a_table_past_its_bound_is_refused_by_the_machines_reader(void) {
     return bad;
 }
 
+// static_deployed_ledger (docs/adr/0109, D12): a machine lends an algorithm a table its deployment
+// supplies, six records where the machine's own list of them holds two. The adapter copies a lent
+// list into storage of the largest bound a list its parameter could be lent has, the table's, and
+// hands the algorithm a view of as many records as it copied: every line of the table is summed,
+// and none past it. Storage sized for the machine's own lists alone held two lines and a view of
+// six, so the total read four records the copy never wrote.
+static bool ledger_raise(static_deployed_ledger_t *sm, const char *name, const char *data) {
+    static_deployed_ledger_event_with_meta_t meta;
+    memset(&meta, 0, sizeof(meta));
+    if (!static_deployed_ledger_resolve_event_by_name(name, &meta.event)) {
+        return false;
+    }
+    meta.data = data;
+    static_deployed_ledger_raise_external(sm, &meta);
+    static_deployed_ledger_step(sm);
+    return true;
+}
+
+static int a_table_its_deployment_supplies_is_lent_whole_to_an_algorithm(void) {
+    static const char configuration[] = "{\"table\":[{\"id\":1,\"amount\":3},{\"id\":2,\"amount\":5},"
+                                        "{\"id\":3,\"amount\":7},{\"id\":4,\"amount\":11},"
+                                        "{\"id\":5,\"amount\":13},{\"id\":6,\"amount\":17}]}";
+    static static_deployed_ledger_deployment_t values;
+    memset(&values, 0, sizeof(values));
+    char pointer[STATIC_DEPLOYED_LEDGER_DEPLOYMENT_POINTER_CAP];
+    pointer[0] = '\0';
+    uint32_t bound = 0u;
+    const char *refused =
+        static_deployed_ledger_deployment_read(configuration, &values, pointer, sizeof(pointer), &bound);
+    if (refused != NULL) {
+        (void)fprintf(stderr, "static_deployed_ledger: FAIL - the table was refused at '%s': %s\n", pointer, refused);
+        return 1;
+    }
+    static static_deployed_ledger_t sm;
+    REQUIRE_STARTED(static_deployed_ledger_init(&sm, &values), STATIC_DEPLOYED_LEDGER_START_OK);
+    int bad = 0;
+    if (!ledger_raise(&sm, "ledger.entry", "{\"id\":7,\"amount\":19}") || !ledger_raise(&sm, "totals", NULL)) {
+        (void)fprintf(stderr, "static_deployed_ledger: FAIL - the machine has no ledger.entry or totals\n");
+        static_deployed_ledger_destroy(&sm);
+        return 1;
+    }
+    const static_deployed_ledger_record_total_t table = static_deployed_ledger_get_table_total(&sm);
+    if (table.count != 6u || table.sum != 56) {
+        (void)fprintf(stderr, "static_deployed_ledger: FAIL - the table totals %u lines summing to %d, want 6 and 56\n",
+                      (unsigned)table.count, (int)table.sum);
+        bad = 1;
+    }
+    const static_deployed_ledger_record_total_t recent = static_deployed_ledger_get_recent_total(&sm);
+    if (recent.count != 1u || recent.sum != 19) {
+        (void)fprintf(stderr, "static_deployed_ledger: FAIL - the recent lines total %u summing to %d, want 1 and 19\n",
+                      (unsigned)recent.count, (int)recent.sum);
+        bad = 1;
+    }
+    if (static_deployed_ledger_get_refusals(&sm) != 0u) {
+        (void)fprintf(stderr, "static_deployed_ledger: FAIL - %u statements failed, want none\n",
+                      (unsigned)static_deployed_ledger_get_refusals(&sm));
+        bad = 1;
+    }
+    static_deployed_ledger_destroy(&sm);
+    return bad;
+}
+
 // todo_peer: replayed through the readers `todo_peer_scenario.h` declares, which
 // `test_static_large.c` replays it through at the bounds of a team.
 
@@ -4641,6 +4704,7 @@ int main(void) {
     bad |= a_payload_enum_field_is_written_as_the_name_its_enum_declares();
     bad |= the_wire_writer_escapes_text_and_refuses_a_full_buffer();
     bad |= a_table_past_its_bound_is_refused_by_the_machines_reader();
+    bad |= a_table_its_deployment_supplies_is_lent_whole_to_an_algorithm();
     if (bad != 0) {
         return 1;
     }

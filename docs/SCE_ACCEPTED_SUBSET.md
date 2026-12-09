@@ -8850,7 +8850,12 @@ stack that holds the table once. `static_deployed_table.scxml` is the machine, r
 over a table of twenty-four rows and over one of none by the Rust, C++ and C11 drivers
 (`scenarios/static_deployed_table.json`, `scenarios/static_deployed_table_empty.json`),
 and `sce-build/tests/a_machine_reads_the_values_its_deployment_supplies.rs` holds each
-refusal and the limit.
+refusal and the limit. A table is lent to an imported algorithm by its name, as a list of
+the machine's own is (`TotalOf(table)`). C11, which copies a lent list into storage the
+machine holds for the call, sizes that storage at the largest bound of every list the
+parameter could be lent, the table's among them, and hands the algorithm a view of as many
+records as it copied: `static_deployed_ledger.scxml` lends a table of six records where
+its own list of them holds two, run by `backends/c/tests/integration/test_static_scalars.c`.
 
 **A value its opener gives: `sce:from="open"`** (docs/adr/0206, D1, D2 and D5).
 `<data id="room" sce:type="uint32" sce:from="open" sce:range-min="1" sce:range-max="4096"/>`
