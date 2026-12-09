@@ -4868,4 +4868,20 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- The domain of a tensor graph's input (docs/adr/0177, D7), one child of
+       its `<data>` at most: `least` and `most`, both included, each one
+       integer every element takes as its bound or one per element in
+       row-major order; a bound not written is the data type's own. An output
+       has none. `xs:string` for `sce:dtype`'s reason: the parser holds each
+       bound to the input's type and shape with its own diagnostic; and any
+       other attribute is admitted unnamed for `op`'s reason, so the parser
+       refuses it by name. -->
+  <xs:element name="requires">
+    <xs:complexType>
+      <xs:attribute name="least" type="xs:string"/>
+      <xs:attribute name="most" type="xs:string"/>
+      <xs:anyAttribute namespace="##local" processContents="skip"/>
+    </xs:complexType>
+  </xs:element>
+
 </xs:schema>

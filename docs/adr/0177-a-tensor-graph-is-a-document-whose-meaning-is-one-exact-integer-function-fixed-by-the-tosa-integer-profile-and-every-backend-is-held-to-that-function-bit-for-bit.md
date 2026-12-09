@@ -9,6 +9,8 @@
   entry, amended as step 4 records ("Order of work", step 4).
 - Built 2026-12-09: step 5 over the default domain of D7, every value of each input's data type, without
   `<sce:requires>` and without the obligations' rows in ADR 0169's manifest ("Order of work", step 5).
+- Built 2026-12-09: D7's `<sce:requires>` as per-element intervals, without linear constraints, and the list of
+  each operator's obligations that ADR 0169's manifest reads ("Order of work", step 5, "Built since").
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -342,8 +344,8 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
      intervals, and every element each operator computes on inputs drawn from the domain within its bounds) and
      the three of `sce-build/tests/a_tensor_graph_is_held_to_tosa_integer_profile.rs` on the domain.
    - Not built here:
-     - D7's `<sce:requires>`, the narrowing of an input's domain to intervals or linear constraints. Until it
-       lands the domain is every value of each input's type, so a graph whose totality needs a narrower domain (an
+     - D7's `<sce:requires>`, the narrowing of an input's domain to intervals or linear constraints (intervals
+       built since, below). Until it lands the domain is every value of each input's type, so a graph whose totality needs a narrower domain (an
        `i32_t` input added to a bias) is refused; a linear constraint asks for more than intervals (the polyhedra
        of D2's fourth point), an interval does not.
      - The obligations' rows in `sce-codegen formal obligations` (ADR 0169, D5): the manifest lists the totality
@@ -352,6 +354,23 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
      - The Verus proof of the analysis's soundness, which belongs with D9.3's proof of the evaluator.
    - The export fixture of step 4, `tests/forge/resources/tensor_graph_ast_export_min.scxml`, added an `i32_t`
      input to a bias, which may leave `i32_t`; its input is now `i8_t`, widened by a RESCALE before the bias.
+   - Built since, 2026-12-09:
+     - D7's `<sce:requires least most>`, one child of an input's `<data>` at most: each bound one integer of the
+       input's type that every element takes, or one per element in row-major order, both included, a bound not
+       written the type's own. The parser refuses a bound that is no value of the type, a list of another length,
+       an element whose least is above its most, a second `<sce:requires>` and one on an output
+       (`validation/attribute-rule-violated`); `TensorPort::requires` carries it, and the forge AST gains it
+       additively. The interval analysis starts each input from its domain
+       (`sce_tensor_graph_reference::bounds::Bounds::within`), and a witness sets each element to the least or the
+       most its own domain gives it, or to 0 or -1 where every element's domain holds it.
+     - The obligations of D2 each operator carries, `sce_build::forge::tensor_graph::obligations`: a
+       `well-formed` one for every operator (ADR 0169, D2.1), which its check discharges, and a `total` one for
+       each whose operation function states a `REQUIRE` (D2.2), which the interval analysis discharges, each
+       named by its `<sce:op>` and its value. This is the input ADR 0169's manifest reads; the manifest's rows
+       for a tensor graph are not added here.
+     - Not built: a linear constraint over the elements, which needs the polyhedra of D2's fourth point rather
+       than intervals; and the check of the domain at the entry of a generated function, which belongs with the
+       lowering of step 6.
 6. The Rust lowering, its fixtures in the numerical harness, and the amendments of `SCE_FORGE.md` §3.2, §8 and §10.
 7. The remaining PRO-INT operators, one at a time, toward D4's end state, which is the release (D4).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;

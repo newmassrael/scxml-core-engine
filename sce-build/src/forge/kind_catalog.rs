@@ -1318,9 +1318,11 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  checks of its types and shapes (tensor-graph/shape-mismatch)",
                 "a CONST writes its values as its text, or names a file with src and sha256, the \
                  digest of its bytes (tensor-graph/constant-digest-mismatch)",
-                "the graph is total on every value of its inputs' types: an operator whose \
-                 REQUIRE the bounds of what it reads do not show to hold, an accumulator that \
-                 may leave its type, is refused (tensor-graph/unpredictable-reachable)",
+                "the graph is total on its domain, every value of each input's type, narrowed by \
+                 an input's <sce:requires least most>, one bound for every element or one per \
+                 element: an operator whose REQUIRE the bounds of what it reads do not show to \
+                 hold, an accumulator that may leave its type, is refused \
+                 (tensor-graph/unpredictable-reachable)",
                 "every backend reads and checks it and refuses to generate it by name until a \
                  lane lowers it (docs/adr/0177, D9)",
             ],

@@ -22,7 +22,8 @@
 //!
 //! A value's bounds are held per element along the dimensions where they vary
 //! and once along every other: a graph input of the whole range of its type is
-//! one interval, a CONST one interval per element, and an operator's output
+//! one interval, an input whose `<sce:requires>` bounds each element one
+//! interval per element, a CONST one interval per element, and an operator's output
 //! varies along a dimension only where an argument it reads there varies.
 
 use alloc::vec;
@@ -113,6 +114,35 @@ impl Bounds {
         }
     }
 
+    /// The bounds of a graph input whose domain its `<sce:requires>` narrows
+    /// (docs/adr/0177, D7): every element in the one interval of `intervals`,
+    /// or each element in its own, one interval per element in row-major
+    /// order. `None` where `intervals` is neither one long nor one per
+    /// element, or where an interval is empty or holds a value that is not of
+    /// the data type.
+    pub fn within(ty: TensorType<'_>, intervals: Vec<Interval>) -> Option<Bounds> {
+        let whole = Interval::of_type(ty.dtype);
+        if intervals.iter().any(|interval| {
+            interval.least > interval.most
+                || interval.least < whole.least
+                || interval.most > whole.most
+        }) {
+            return None;
+        }
+        if intervals.len() == 1 {
+            return Some(Bounds::uniform(ty.dtype, ty.shape, intervals[0]));
+        }
+        if Some(intervals.len()) != tensor_size(ty.shape) {
+            return None;
+        }
+        Some(Bounds {
+            dtype: ty.dtype,
+            shape: ty.shape.to_vec(),
+            extents: ty.shape.to_vec(),
+            intervals,
+        })
+    }
+
     /// The bounds of a value of `dtype` and `shape` whose every element is in
     /// `interval`.
     fn uniform(dtype: DType, shape: &[usize], interval: Interval) -> Bounds {
@@ -161,6 +191,12 @@ impl Bounds {
             .map(|(&extent, &at)| if extent == 1 { 0 } else { at })
             .collect();
         self.intervals[offset_of(&self.extents, &read)]
+    }
+
+    /// The interval of the element at `offset` in row-major order, which is
+    /// below the value's number of elements.
+    pub fn of_element(&self, offset: usize) -> Interval {
+        self.at(&index_of(&self.shape, offset))
     }
 
     /// Whether the intervals vary along `axis` of a value of `rank`

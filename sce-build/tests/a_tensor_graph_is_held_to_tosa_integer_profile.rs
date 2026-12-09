@@ -20,7 +20,7 @@ use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
 use sce_build::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use sce_build::forge::model::{
     ForgeDocument, ForgeKind, ParsedForge, RuntimeDep, TensorArgumentValue, TensorConstant,
-    TensorGraphModel,
+    TensorDomain, TensorGraphModel,
 };
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::tensor_graph;
@@ -63,6 +63,16 @@ fn graph_of(profile: &str, ports: &str, ops: &str) -> String {
 fn port(id: &str, direction: &str, dtype: &str, shape: &str) -> String {
     format!(
         r#"    <data id="{id}" sce:direction="{direction}" sce:type="tensor" sce:dtype="{dtype}" sce:shape="{shape}"/>"#
+    )
+}
+
+/// An input of the graph whose domain the `<sce:requires>` of the attributes
+/// `requires` narrows.
+fn input_requiring(id: &str, dtype: &str, shape: &str, requires: &str) -> String {
+    format!(
+        r#"    <data id="{id}" sce:direction="in" sce:type="tensor" sce:dtype="{dtype}" sce:shape="{shape}">
+      <sce:requires {requires}/>
+    </data>"#
     )
 }
 
@@ -572,6 +582,198 @@ fn a_graph_whose_every_require_holds_on_its_domain_is_admitted() {
   <sce:op operator="MATMUL" output="y" dtype="i32_t" shape="[1, 1, 3]" A="x" B="w" A_zp="zp" B_zp="zp"/>"#,
     ))
     .expect("four products of bytes less a zero point are a value of i32_t");
+}
+
+// ── The domain an input's requires narrows (D7) ─────────────────────────
+
+/// `x + 1` of `i32_t` over `[1, 2]`, `x` the input `input`.
+fn bias_of_one(input: &str) -> String {
+    let ports = [input.to_string(), port("y", "out", "i32_t", "[1, 2]")].join("\n");
+    graph_of(
+        "PRO-INT",
+        &ports,
+        r#"  <sce:op operator="CONST" output="bias" dtype="i32_t" shape="[1, 2]">1 1</sce:op>
+  <sce:op operator="ADD" output="y" dtype="i32_t" shape="[1, 2]" input1="x" input2="bias"/>"#,
+    )
+}
+
+#[test]
+fn a_domain_its_requires_narrows_admits_a_sum_every_value_of_the_type_would_not() {
+    let text = bias_of_one(&input_requiring(
+        "x",
+        "i32_t",
+        "[1, 2]",
+        r#"least="-1000" most="1000""#,
+    ));
+    assert_eq!(
+        model(&parsed(&text)).inputs[0].requires,
+        Some(TensorDomain {
+            least: vec![-1000],
+            most: vec![1000],
+        })
+    );
+    checked(&text).expect("x + 1 is a value of i32_t for every x of [-1000, 1000]");
+    let whole = bias_of_one(&port("x", "in", "i32_t", "[1, 2]"));
+    assert_eq!(model(&parsed(&whole)).inputs[0].requires, None);
+    assert_eq!(
+        code_of(
+            &checked(&whole)
+                .expect_err("x + 1 leaves i32_t at its most value")
+                .error
+        ),
+        DiagnosticCode::TensorGraphUnpredictableReachable
+    );
+}
+
+#[test]
+fn a_bound_requires_does_not_write_is_its_data_types_own() {
+    let text = graph_of(
+        "PRO-INT",
+        &[
+            input_requiring("x", "i8_t", "[1, 4]", r#"most="5""#),
+            port("y", "out", "i8_t", "[1, 4]"),
+        ]
+        .join("\n"),
+        CLAMP_Y,
+    );
+    assert_eq!(
+        model(&parsed(&text)).inputs[0].requires,
+        Some(TensorDomain {
+            least: vec![-128],
+            most: vec![5],
+        })
+    );
+    checked(&text).expect("a CLAMP holds on every domain");
+}
+
+#[test]
+fn a_witness_is_drawn_from_the_domain_element_by_element() {
+    // The first element's most is 2147483646, so x + 1 holds there; the
+    // second's is 2147483647, where it leaves i32_t. No element of the
+    // domain is -1, so that extreme is not tried.
+    let text = bias_of_one(&input_requiring(
+        "x",
+        "i32_t",
+        "[1, 2]",
+        r#"least="0 0" most="2147483646 2147483647""#,
+    ));
+    assert_eq!(
+        model(&parsed(&text)).inputs[0].requires,
+        Some(TensorDomain {
+            least: vec![0, 0],
+            most: vec![2147483646, 2147483647],
+        })
+    );
+    let refusal = checked(&text).expect_err("the second element at its most leaves i32_t");
+    match validation(refusal.error) {
+        ValidationError::TensorGraphUnpredictableReachable {
+            condition, witness, ..
+        } => {
+            assert_eq!(
+                condition,
+                "ADD: REQUIRE: apply_add_s: a + b is a value of in_t"
+            );
+            assert_eq!(
+                witness.as_deref(),
+                Some("x at the most of its domain in every element")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The attribute and the rule of the refusal of `text` where it is read.
+fn rule_refused(text: &str) -> (String, String) {
+    match validation(refused(text).error) {
+        ValidationError::AttributeRuleViolated { attr, rule, .. } => (attr, rule),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_requires_that_is_no_domain_of_its_input_is_refused_by_its_rule() {
+    let with = |input: String| {
+        graph_of(
+            "PRO-INT",
+            &[input, port("y", "out", "i8_t", "[1, 4]")].join("\n"),
+            CLAMP_Y,
+        )
+    };
+    let requiring = |requires: &str| with(input_requiring("x", "i8_t", "[1, 4]", requires));
+
+    let (attr, rule) = rule_refused(&requiring(r#"least="1 2 3""#));
+    assert_eq!(attr, "least");
+    assert!(rule.contains("one per element"), "{rule}");
+    let (attr, _) = rule_refused(&requiring(r#"most="128""#));
+    assert_eq!(attr, "most", "128 is no value of i8_t");
+    let (attr, _) = rule_refused(&requiring(r#"least="ten""#));
+    assert_eq!(attr, "least");
+    let (attr, rule) = rule_refused(&requiring(r#"least="0 0 6 0" most="5""#));
+    assert_eq!(attr, "least", "the third element's least is above its most");
+    assert!(rule.contains("no more than most"), "{rule}");
+    let (attr, _) = rule_refused(&requiring(r#"least="0" step="2""#));
+    assert_eq!(attr, "step");
+    let (attr, rule) = rule_refused(&requiring(""));
+    assert_eq!(attr, "<sce:requires>");
+    assert!(rule.contains("narrows nothing"), "{rule}");
+
+    let twice = with(
+        r#"    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]">
+      <sce:requires least="0"/>
+      <sce:requires most="5"/>
+    </data>"#
+            .to_string(),
+    );
+    let (attr, _) = rule_refused(&twice);
+    assert_eq!(attr, "<sce:requires> count 2");
+
+    let on_output = graph_of(
+        "PRO-INT",
+        &[
+            port("x", "in", "i8_t", "[1, 4]"),
+            r#"    <data id="y" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4]">
+      <sce:requires least="0"/>
+    </data>"#
+                .to_string(),
+        ]
+        .join("\n"),
+        CLAMP_Y,
+    );
+    let (attr, rule) = rule_refused(&on_output);
+    assert_eq!(attr, "<sce:requires>");
+    assert!(rule.contains("only an input has a domain"), "{rule}");
+}
+
+// ── The obligations each operator carries (D2) ──────────────────────────────
+
+#[test]
+fn each_operator_carries_its_well_formedness_and_each_that_states_a_require_its_totality() {
+    let text = std::fs::read_to_string(kind_example()).expect("the example reads");
+    let listed: Vec<(String, &str, &str)> = tensor_graph::obligations(model(&parsed(&text)))
+        .into_iter()
+        .map(|o| (o.output, o.operator, o.kind.name()))
+        .collect();
+    let expected = [
+        ("weights", "CONST", "well-formed"),
+        ("zero_i8", "CONST", "well-formed"),
+        ("zero_i32", "CONST", "well-formed"),
+        ("multiplier", "CONST", "well-formed"),
+        ("shift", "CONST", "well-formed"),
+        ("scores", "MATMUL", "well-formed"),
+        ("scores", "MATMUL", "total"),
+        ("logits", "RESCALE", "well-formed"),
+        ("logits", "RESCALE", "total"),
+        ("gesture", "ARGMAX", "well-formed"),
+        ("gesture", "ARGMAX", "total"),
+    ]
+    .map(|(output, operator, kind)| (output.to_string(), operator, kind));
+    assert_eq!(listed, expected);
+    let total = tensor_graph::ObligationKind::Total;
+    assert_eq!(total.discharger(), "interval-analysis");
+    assert_eq!(
+        tensor_graph::ObligationKind::WellFormed.discharger(),
+        "operator-check"
+    );
 }
 
 // ── A constant's file (D5) ────────────────────────────────────────────────

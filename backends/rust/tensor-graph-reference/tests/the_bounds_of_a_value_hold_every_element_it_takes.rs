@@ -171,6 +171,108 @@ fn a_sum_that_may_leave_i32_t_is_not_shown_to_hold() {
 }
 
 #[test]
+fn a_domain_its_requires_narrows_bounds_a_sum_the_whole_type_would_not() {
+    // x of [-1000, 1000] in every element, as `<sce:requires least="-1000"
+    // most="1000"/>` writes it: x + [0, 1] is a value of i32_t on every
+    // input, element by element [-1000, 1000] and [-999, 1001].
+    let ty = TensorType {
+        dtype: DType::I32,
+        shape: &[1, 2],
+    };
+    let x = Bounds::within(
+        ty,
+        vec![Interval {
+            least: -1000,
+            most: 1000,
+        }],
+    )
+    .expect("one interval of i32_t");
+    assert_eq!(
+        x.at(&[0, 1]),
+        Interval {
+            least: -1000,
+            most: 1000
+        }
+    );
+    let bias = Bounds::of_tensor(&t(DType::I32, &[1, 2], vec![0, 1]));
+    let sum = bounds::add(&x, &bias, &[1, 2]).expect("every sum is a value of i32_t");
+    assert_eq!(
+        sum.at(&[0, 0]),
+        Interval {
+            least: -1000,
+            most: 1000
+        }
+    );
+    assert_eq!(
+        sum.at(&[0, 1]),
+        Interval {
+            least: -999,
+            most: 1001
+        }
+    );
+    assert!(
+        bounds::add(&Bounds::of_type(ty), &bias, &[1, 2]).is_err(),
+        "over every value of i32_t the same sum is not shown to hold"
+    );
+}
+
+#[test]
+fn a_domain_is_one_interval_or_one_per_element_each_of_its_type() {
+    let ty = TensorType {
+        dtype: DType::I8,
+        shape: &[2, 2],
+    };
+    let each = [
+        Interval { least: -1, most: 1 },
+        Interval { least: 0, most: 0 },
+        Interval {
+            least: -128,
+            most: 127,
+        },
+        Interval { least: 5, most: 9 },
+    ];
+    let domain = Bounds::within(ty, each.to_vec()).expect("one interval per element");
+    for (offset, interval) in each.iter().enumerate() {
+        assert_eq!(domain.of_element(offset), *interval, "element {offset}");
+    }
+    assert_eq!(domain.at(&[1, 0]), each[2]);
+    let one = Bounds::within(ty, vec![each[3]]).expect("one interval");
+    assert!((0..4).all(|offset| one.of_element(offset) == each[3]));
+    assert_eq!(
+        Bounds::within(ty, each[..3].to_vec()),
+        None,
+        "three intervals for four elements"
+    );
+    assert_eq!(
+        Bounds::within(ty, vec![Interval { least: 1, most: 0 }]),
+        None,
+        "an empty interval"
+    );
+    assert_eq!(
+        Bounds::within(
+            ty,
+            vec![Interval {
+                least: 0,
+                most: 128
+            }]
+        ),
+        None,
+        "an interval past the most value of i8_t"
+    );
+    assert_eq!(
+        Bounds::within(
+            TensorType {
+                dtype: DType::I4,
+                shape: &[1],
+            },
+            vec![Interval { least: -8, most: 0 }],
+        ),
+        None,
+        "-8 is no value of i4_t"
+    );
+}
+
+#[test]
 fn a_sum_of_widened_bytes_is_bounded_element_by_element() {
     let scaling = Scaling::unit(DType::I8, DType::I32);
     let wide = bounds::rescale(

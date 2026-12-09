@@ -16,7 +16,8 @@
 //! reads its arguments' types, its attributes and its compile time constants
 //! and never an element of a graph input. Then each operator's `REQUIRE`s,
 //! the obligations of D2, are discharged over the graph's domain, every value
-//! of each input's data type (D7): the bounds of every value the graph
+//! of each input's data type or what its `<sce:requires>` narrows it to (D7),
+//! listed for each operator by [`obligations`]: the bounds of every value the graph
 //! computes are derived operator by operator by the reference evaluator's
 //! interval analysis (`sce_tensor_graph_reference::bounds`), and an operator
 //! whose `REQUIRE` they do not show to hold is refused, with an input that
@@ -29,7 +30,7 @@ use std::path::Path;
 
 use sce_tensor_graph_reference as reference;
 use sce_tensor_graph_reference::admission::{self, Admission};
-use sce_tensor_graph_reference::bounds::{self, Bounds};
+use sce_tensor_graph_reference::bounds::{self, Bounds, Interval};
 use sce_tensor_graph_reference::{
     check_add, check_argmax, check_clamp, check_constant, check_identity, check_matmul,
     check_rescale, check_reshape, tensor_size, DType, Invalid, Operator, Rescale, RoundingMode,
@@ -39,8 +40,8 @@ use sha2::{Digest as _, Sha256};
 
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
-    ForgeDocument, ParsedForge, TensorArgumentValue, TensorConstant, TensorGraphModel, TensorOp,
-    TensorPort,
+    ForgeDocument, ParsedForge, TensorArgumentValue, TensorConstant, TensorDomain,
+    TensorGraphModel, TensorOp, TensorPort,
 };
 
 /// Why every backend refuses to generate a tensor graph.
@@ -73,6 +74,104 @@ pub fn check(
     }
 }
 
+/// The kind of an obligation an operator of a graph carries, as
+/// docs/adr/0169, D2 names the kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObligationKind {
+    /// docs/adr/0169, D2.1: no condition that makes the graph invalid holds,
+    /// an argument its operator's table does not admit, an `ERROR_IF` or a
+    /// `LEVEL_CHECK`. Its operator's check in the reference evaluator
+    /// discharges it, over its arguments' types, its attributes and its
+    /// compile time constants.
+    WellFormed,
+    /// docs/adr/0169, D2.2: no `REQUIRE` its operator's operation function
+    /// states fails for an input of the graph's domain. The reference
+    /// evaluator's interval analysis discharges it.
+    Total,
+}
+
+impl ObligationKind {
+    /// The kind's name in docs/adr/0169's manifest.
+    pub const fn name(self) -> &'static str {
+        match self {
+            ObligationKind::WellFormed => "well-formed",
+            ObligationKind::Total => "total",
+        }
+    }
+
+    /// What discharges it where the document is read.
+    pub const fn discharger(self) -> &'static str {
+        match self {
+            ObligationKind::WellFormed => "operator-check",
+            ObligationKind::Total => "interval-analysis",
+        }
+    }
+}
+
+/// One obligation of D2 an operator of a graph carries (docs/adr/0177, D2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Obligation {
+    /// The operator's element, `<sce:op output="y">`.
+    pub element: String,
+    /// The value the operator defines.
+    pub output: String,
+    /// The operator's name in the specification.
+    pub operator: &'static str,
+    pub kind: ObligationKind,
+    /// What is to hold, in words.
+    pub statement: String,
+}
+
+/// The obligations of D2 each operator of `model` carries, in document order
+/// (docs/adr/0177, D2; docs/adr/0169, D2 and D5): what a manifest of a set's
+/// obligations lists for a tensor graph. [`check`] discharges every one of
+/// them or refuses the document, so each obligation of a graph it admits is
+/// discharged.
+pub fn obligations(model: &TensorGraphModel) -> Vec<Obligation> {
+    model
+        .ops
+        .iter()
+        .flat_map(|op| {
+            let operator = operator_of(&op.operator);
+            let element = format!("<sce:op output=\"{}\">", op.output);
+            let well_formed = Obligation {
+                element: element.clone(),
+                output: op.output.clone(),
+                operator: operator.name(),
+                kind: ObligationKind::WellFormed,
+                statement: format!(
+                    "no argument table, ERROR_IF or LEVEL_CHECK condition of {} fails on its \
+                     arguments' types, its attributes and its compile time constants",
+                    operator.name()
+                ),
+            };
+            let total = states_require(operator).then(|| Obligation {
+                element,
+                output: op.output.clone(),
+                operator: operator.name(),
+                kind: ObligationKind::Total,
+                statement: format!(
+                    "no REQUIRE of {} fails for an input of the graph's domain",
+                    operator.name()
+                ),
+            });
+            std::iter::once(well_formed).chain(total)
+        })
+        .collect()
+}
+
+/// Whether the operation function of `operator` states a `REQUIRE`.
+const fn states_require(operator: Operator) -> bool {
+    match operator {
+        Operator::Const | Operator::Identity | Operator::Reshape => false,
+        Operator::Add
+        | Operator::Clamp
+        | Operator::Matmul
+        | Operator::Rescale
+        | Operator::Argmax => true,
+    }
+}
+
 /// Each operator of `model` in document order, against the types of the
 /// values above it and the constants the CONSTs above it hold; then the
 /// bounds of the value it defines, over the graph's domain, from the bounds
@@ -91,7 +190,7 @@ fn check_graph(
     let mut bounded: BTreeMap<&str, Bounds> = model
         .inputs
         .iter()
-        .map(|port| (port.name.as_str(), Bounds::of_type(port_type(port))))
+        .map(|port| (port.name.as_str(), domain_of(port)))
         .collect();
     let mut constants: BTreeMap<&str, Tensor> = BTreeMap::new();
     for (through, op) in model.ops.iter().enumerate() {
@@ -216,22 +315,42 @@ const EXTREMES: [Extreme; 4] = [
 ];
 
 impl Extreme {
-    /// The value of `dtype` it is, read signed; -1 is no value of `bool_t`.
-    fn value(self, dtype: DType) -> Option<i64> {
-        let value = match self {
-            Extreme::Least => dtype.minimum_s(),
-            Extreme::Most => dtype.maximum_s(),
-            Extreme::Zero => 0,
-            Extreme::MinusOne => -1,
-        };
-        dtype.holds(value).then_some(value)
+    /// The `size` elements of an input whose domain is `domain`, each set to
+    /// it: the least or the most value its domain gives it, or 0 or -1; `None`
+    /// where the domain of an element does not hold 0 or -1 (no value of
+    /// `bool_t` is -1).
+    fn values(self, domain: &Bounds, size: usize) -> Option<Vec<i64>> {
+        (0..size)
+            .map(|offset| {
+                let interval = domain.of_element(offset);
+                let value = match self {
+                    Extreme::Least => interval.least,
+                    Extreme::Most => interval.most,
+                    Extreme::Zero => 0,
+                    Extreme::MinusOne => -1,
+                };
+                interval.contains(value).then_some(value)
+            })
+            .collect()
+    }
+
+    /// How a witness names an input set to it whose elements are not all one
+    /// value.
+    const fn of_domain(self) -> &'static str {
+        match self {
+            Extreme::Least => "the least of its domain",
+            Extreme::Most => "the most of its domain",
+            Extreme::Zero => "0",
+            Extreme::MinusOne => "-1",
+        }
     }
 }
 
 /// An input of the graph on which its operators, up to the one at `through`,
 /// reach a `REQUIRE` that fails, written as it is set: each graph input with
-/// every element the least value of its type, the most, 0 or -1, each input
-/// set apart where the graph has at most two and all set alike otherwise.
+/// every element the least value its domain gives it, the most, 0 or -1 (D7),
+/// each input set apart where the graph has at most two and all set alike
+/// otherwise.
 /// `None` where none of these fails, or where the inputs hold more than
 /// [`WITNESS_ELEMENTS`] elements together. The interval analysis is sound and
 /// not complete, so a refusal with no witness may be of a graph no input
@@ -274,14 +393,17 @@ fn witness(
         let mut inputs: BTreeMap<&str, Tensor> = BTreeMap::new();
         let mut parts = Vec::new();
         for (port, extreme) in model.inputs.iter().zip(assignment) {
-            let dtype = dtype_of(&port.dtype);
-            let Some(value) = extreme.value(dtype) else {
+            let size = tensor_size(&port.shape)?;
+            let Some(values) = extreme.values(&domain_of(port), size) else {
                 continue 'assignment;
             };
-            let size = tensor_size(&port.shape)?;
-            let tensor = Tensor::new(dtype, &port.shape, vec![value; size]).ok()?;
+            let set = match values.first() {
+                Some(&first) if values.iter().all(|&value| value == first) => first.to_string(),
+                _ => extreme.of_domain().to_string(),
+            };
+            let tensor = Tensor::new(dtype_of(&port.dtype), &port.shape, values).ok()?;
             inputs.insert(port.name.as_str(), tensor);
-            parts.push(format!("{} at {value}", port.name));
+            parts.push(format!("{} at {set}", port.name));
         }
         if matches!(
             evaluate(model, constants, inputs, through),
@@ -343,6 +465,35 @@ fn port_type(port: &TensorPort) -> TensorType<'_> {
         dtype: dtype_of(&port.dtype),
         shape: &port.shape,
     }
+}
+
+/// The bounds of the graph input `port` over its domain (docs/adr/0177, D7):
+/// every value of its data type, or what its `<sce:requires>` narrows it to.
+fn domain_of(port: &TensorPort) -> Bounds {
+    let ty = port_type(port);
+    match &port.requires {
+        None => Bounds::of_type(ty),
+        Some(domain) => Bounds::within(ty, intervals(domain))
+            .expect("the parser held the domain to the input's data type and shape"),
+    }
+}
+
+/// The interval of each element `domain` gives, one for every element where
+/// both its bounds are one.
+fn intervals(domain: &TensorDomain) -> Vec<Interval> {
+    let of = |bounds: &[i64], offset: usize| {
+        if bounds.len() == 1 {
+            bounds[0]
+        } else {
+            bounds[offset]
+        }
+    };
+    (0..domain.least.len().max(domain.most.len()))
+        .map(|offset| Interval {
+            least: of(&domain.least, offset),
+            most: of(&domain.most, offset),
+        })
+        .collect()
 }
 
 /// The value the input `name` of `op` reads.
