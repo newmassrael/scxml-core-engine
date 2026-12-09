@@ -286,33 +286,63 @@ JournalTypeOK ==
     /\ asked \in SUBSET {[r |-> q, held |-> AsOf(q)] : q \in 1..MaxPos}
     /\ crashes \in 0..MaxCrash
 
-FollowerInductive ==
-    /\ JournalTypeOK
-    /\ FollowedOnce
-    /\ pend = {} /\ staged = 0
-    \* Positions: each given once, below the next.
+\* The parts of the invariant, each named so that a proof can cite it (docs/adr/0179). Nothing waits to
+\* be written apart from what it belongs with.
+NoneWaiting == pend = {} /\ staged = 0
+
+\* Positions: each given once, below the next.
+PositionsBelowNext ==
     /\ \A t \in open : t.pos < nextpos
     /\ \A e \in log : e.pos < nextpos
+
+PositionsOnce ==
     /\ \A t, u \in open : t.pos = u.pos => t = u
     /\ \A e, d \in log : e.pos = d.pos => e = d
     /\ \A t \in open : \A e \in log : t.pos # e.pos
-    \* The lease: one holder of the fence, which has the state its write continues.
-    /\ \A s \in Sess :
-           /\ \A p \in Procs : hold[p][s] <= fence[s]
-           /\ \A p, q \in Procs : (hold[p][s] # 0 /\ hold[p][s] = hold[q][s]) => p = q
-           /\ \A p \in Procs : (hold[p][s] # 0 /\ hold[p][s] = fence[s]) => mem[p][s] = st[s]
+
+\* The lease: one holder of the fence, which has the state its write continues.
+LeaseHeld ==
+    \A s \in Sess :
+        /\ \A p \in Procs : hold[p][s] <= fence[s]
+        /\ \A p, q \in Procs : (hold[p][s] # 0 /\ hold[p][s] = hold[q][s]) => p = q
+        /\ \A p \in Procs : (hold[p][s] # 0 /\ hold[p][s] = fence[s]) => mem[p][s] = st[s]
+
+OpenFenced ==
     /\ \A t \in open : t.f <= fence[t.s]
     /\ \A t \in open : t.f = fence[t.s] => (hold[t.p][t.s] = t.f /\ t.n = st[t.s] + 1)
-    /\ \A t, u \in open : (t.p = u.p /\ t.s = u.s) => t = u
-    \* One entry per input.
-    /\ \A e \in log : e.n <= st[e.s]
+
+OneOpenPerHolder == \A t, u \in open : (t.p = u.p /\ t.s = u.s) => t = u
+
+\* One entry per input, with AppendOnce.
+EntriesWritten == \A e \in log : e.n <= st[e.s]
+
+\* The follower: below the horizon, each entry at or below its cursor done once and none above.
+CursorBelowNext == cursor < nextpos
+
+CursorBelowOpen == \A t \in open : cursor < t.pos
+
+AppliedByCursor == \A e \in log : applied[<<e.s, e.n>>] = IF e.pos <= cursor THEN 1 ELSE 0
+
+AppliedOnlyLogged == \A k \in DOMAIN applied : (\A e \in log : <<e.s, e.n>> # k) => applied[k] = 0
+
+\* An answer as of a position: below the horizon.
+AskedBelow == \A a \in asked : a.r < nextpos /\ \A t \in open : a.r < t.pos
+
+FollowerInductive ==
+    /\ JournalTypeOK
+    /\ FollowedOnce
+    /\ NoneWaiting
+    /\ PositionsBelowNext
+    /\ PositionsOnce
+    /\ LeaseHeld
+    /\ OpenFenced
+    /\ OneOpenPerHolder
+    /\ EntriesWritten
     /\ AppendOnce
-    \* The follower: below the horizon, each entry at or below its cursor done once and none above.
-    /\ cursor < nextpos
-    /\ \A t \in open : cursor < t.pos
-    /\ \A e \in log : applied[<<e.s, e.n>>] = IF e.pos <= cursor THEN 1 ELSE 0
-    /\ \A k \in DOMAIN applied : (\A e \in log : <<e.s, e.n>> # k) => applied[k] = 0
-    \* An answer as of a position: below the horizon.
-    /\ \A a \in asked : a.r < nextpos /\ \A t \in open : a.r < t.pos
+    /\ CursorBelowNext
+    /\ CursorBelowOpen
+    /\ AppliedByCursor
+    /\ AppliedOnlyLogged
+    /\ AskedBelow
 
 =============================================================================
