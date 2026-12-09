@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: the answerer of talk_deploy.yaml. A question the group
+     brings it is answered in the group: `talk.answered` to `#talk`, made
+     after the question it has delivered, so every member of the group
+     delivers the answer after the question.
+
+     Built with `eager` it answers a prompt from outside as well, before any
+     question has come to it, the defect TALK-ORDER-1 of
+     talk_properties.scxml finds in the product. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="talk_answerer" initial="listening">
+  <sce:import kind="feature-model" src="talk_features.scxml" as="features"/>
+  <datamodel>
+    <data id="answered" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="listening">
+    <transition event="talk.prompt" sce:requires="eager" target="done">
+      <assign location="answered" expr="1"/>
+      <send target="#talk" event="talk.answered"/>
+    </transition>
+    <transition event="talk.asked" target="done">
+      <assign location="answered" expr="1"/>
+      <send target="#talk" event="talk.answered"/>
+    </transition>
+  </state>
+  <state id="done"/>
+</scxml>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6 and D8: what the causal group gives the deployment
+     talk_deploy.yaml. The reader is never broken (TALK-ORDER-1): it delivers
+     no answer before the question it answers. No machine keeps it alone:
+     the reader judged alone is given the two in any order. It holds of the
+     product, where the answer is made after the answerer delivered the
+     question, so every member delivers it after the question; the answerer
+     built with `eager` answers a prompt before any question, and the reader
+     breaks. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="talk_properties">
+  <sce:deployment src="talk_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="TALK-ORDER-1" cond="!reader.In('broken')"/>
+  </sce:guarantee>
+</scxml>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6 and ADR 0057: the features talk_answerer.scxml is
+     written against. `eager` builds the answerer with a defect, an answer to
+     a prompt from outside before any question has come to it, so the
+     properties of the deployment are judged of the one that has it as well
+     as of the one that does not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="talk_features">
+  <sce:feature name="eager"/>
+</scxml>

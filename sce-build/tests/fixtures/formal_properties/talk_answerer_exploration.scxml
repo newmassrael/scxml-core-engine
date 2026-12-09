@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6 and D7: the answerer of talk_deploy.yaml built with no
+     feature on, searched with at most one event arriving: the asker's
+     question, which in the product comes off the group. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="talk_answerer_exploration">
+  <sce:machine src="talk_answerer.scxml" features=""/>
+  <sce:outside most="1">
+    <sce:event name="talk.asked"/>
+  </sce:outside>
+</scxml>
