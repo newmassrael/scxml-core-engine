@@ -36,6 +36,7 @@ from .extraction import Extraction
 from .ledger import Allotment, Destination, Ledger
 
 SCHEMA_VERSION = 1
+SCHEMA_STATUS = "pre-release"
 
 
 @dataclass(frozen=True)

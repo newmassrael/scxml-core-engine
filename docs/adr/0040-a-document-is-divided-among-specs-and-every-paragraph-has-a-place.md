@@ -213,7 +213,11 @@ What it says, and what was done about it:
 - An intake outlives a spec it names and says so; a confirm that stopped partway is visible and finished by
   pressing it again.
 - The ledger, the check's report of it, and the carried draft are `pre-release` surfaces, to be registered in
-  `SCE_WIRE_CONTRACTS.md` when they are built.
+  `SCE_WIRE_CONTRACTS.md` when they are built. They are registered there (2026-12-09), with the scope of
+  ADR 0039: the ledger (the draft is one), `tools/authoring/schema/ledger-report.v1.schema.json` of
+  `check-ledger --json` and `carry-report.v1.schema.json` of `carry-ledger --json`, each held to what
+  the tools write and shown refusing what they do not by
+  `tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py`.
 
 ## Not decided here
 

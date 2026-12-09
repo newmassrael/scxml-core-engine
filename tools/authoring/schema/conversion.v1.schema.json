@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sce.dev/schemas/authoring/conversion.v1.schema.json",
   "title": "Conversion",
-  "description": "Markdown made of an extraction, block by block, each Markdown block naming the blocks of the extraction it was made from (docs/adr/0026-a-conversion-is-held-to-the-original-block-by-block.md). SCE checks the citation: what matched, what is not in the original and what the conversion left out are SCE's counts, and the form has no field in which a conversion could say it is complete. The extraction it is of is named by its revision, the SHA-256 of its canonical text.",
+  "description": "Markdown made of an extraction, block by block, each Markdown block naming the blocks of the extraction it was made from (docs/adr/0026-a-conversion-is-held-to-the-original-block-by-block.md). SCE checks the citation: what matched, what is not in the original and what the conversion left out are SCE's counts, and the form has no field in which a conversion could say it is complete. The extraction it is of is named by its revision, the SHA-256 of its canonical text. Its stability status, and what that obliges a reader to do, are in SCE_WIRE_CONTRACTS.md.",
   "x-sce-schema-status": "pre-release",
   "type": "object",
   "required": ["v", "converter", "extraction", "blocks"],

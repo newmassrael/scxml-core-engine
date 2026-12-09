@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sce.dev/schemas/authoring/carry-report.v1.schema.json",
+  "title": "Carry report",
+  "description": "What `carry-ledger --json` prints of carrying a ledger to the revision of its document (docs/adr/0040-a-document-is-divided-among-specs-and-every-paragraph-has-a-place.md): the draft ledger of the revision it wrote, by its revision, how many paragraphs were carried, and by id what is asked of the owner: a paragraph that changed where an old one stood (never carried), a paragraph with no old one at its place, and an old paragraph nothing stands for, each with where the old one had been placed. The draft itself is a ledger (ledger.v1.schema.json). The extractions and the draft are named by their revisions, the SHA-256 of their canonical texts, and the report says no word of either document. Its stability status, and what that obliges a reader to do, are in SCE_WIRE_CONTRACTS.md.",
+  "x-sce-schema-status": "pre-release",
+  "type": "object",
+  "required": [
+    "v",
+    "old_extraction",
+    "extraction",
+    "ledger",
+    "carried",
+    "changed",
+    "fresh",
+    "gone",
+    "destinations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "old_extraction": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "extraction": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "ledger": {
+      "description": "The revision of the draft ledger of the revised document.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "carried": {
+      "description": "The paragraphs placed where their twins were.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/changed"
+      }
+    },
+    "fresh": {
+      "description": "New paragraphs with no old one at their place, in the order of the revised document.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "gone": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/gone"
+      }
+    },
+    "destinations": {
+      "description": "The destinations of the old ledger, in its order, each once, kept when no paragraph went to it.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/destination"
+      }
+    }
+  },
+  "$defs": {
+    "changed": {
+      "description": "A new paragraph that stands where an old one with no twin stood, shown beside it and not carried.",
+      "type": "object",
+      "required": [
+        "block",
+        "from_block",
+        "was"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "block": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from_block": {
+          "type": "string",
+          "minLength": 1
+        },
+        "was": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/place"
+          }
+        }
+      }
+    },
+    "gone": {
+      "description": "An old paragraph that nothing in the revised document stands for.",
+      "type": "object",
+      "required": [
+        "block",
+        "was"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "block": {
+          "type": "string",
+          "minLength": 1
+        },
+        "was": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/place"
+          }
+        }
+      }
+    },
+    "place": {
+      "description": "Where an old paragraph had been placed.",
+      "type": "object",
+      "required": [
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "to": {
+          "$ref": "#/$defs/destination"
+        },
+        "reason": {
+          "description": "Why the part was left out, written only when it is not empty; only what is left out has one.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "if": {
+        "properties": {
+          "to": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "spec",
+                  "new"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    },
+    "destination": {
+      "oneOf": [
+        {
+          "description": "A spec that exists, by the id the specs folder gave it.",
+          "type": "object",
+          "required": [
+            "kind",
+            "spec"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "spec"
+            },
+            "spec": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,79}$"
+            }
+          }
+        },
+        {
+          "description": "A spec to be made when the division is confirmed, by the title the owner gave it.",
+          "type": "object",
+          "required": [
+            "kind",
+            "title"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "new"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "description": "Out of the document, on purpose.",
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "left-out"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
