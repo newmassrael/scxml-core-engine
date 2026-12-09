@@ -1678,8 +1678,8 @@ def text_slot_latest(a: dict, b: dict):
 def text_slot_retitled(slots: list):
     """sce:std/text/text_slot_retitled — each place in order, an empty text titled
     "untitled", the rest carried over. The result holds 16 places at most; a list
-    past that is where the bounded backends fail and the heap backends grow, so a
-    case never reaches it."""
+    past that fails `capacity-exceeded` on every backend, and no case asks for
+    one."""
     assert len(slots) <= SLOT_CAPACITY
     return ("ok", [dict(held, text=held["text"] or UNTITLED) for held in slots])
 
@@ -1707,8 +1707,8 @@ def task_phase_advance(tasks: list):
     """algorithm_task_phase_advance — each task in order, one phase on, a shipped
     task staying shipped. A phase is the name its variant declares, which is what
     the cases write and every backend's harness builds the enum field from. The
-    result holds four tasks at most; a list past that is where the bounded backends
-    fail and the heap backends grow, so a case never reaches it."""
+    result holds four tasks at most; a list past that fails `capacity-exceeded` on
+    every backend, and no case asks for one."""
     assert len(tasks) <= TASK_CAPACITY
     return ("ok", [task_record(held["taskId"], TASK_NEXT_PHASE[held["phase"]]) for held in tasks])
 
@@ -1747,8 +1747,8 @@ def mv_value_holds(values: list, probe: dict):
 def mv_value_keep(values: list, held: dict):
     """sce:std/merge/mv_value_keep — the values, in order, then `held` unless a value
     of the same write is already there. The result holds 128 values at most; a list
-    past that is where the bounded backends fail and the heap backends grow, so a
-    case never reaches it."""
+    past that fails `capacity-exceeded` on every backend, and no case asks for
+    one."""
     if any(same_write(there, held) for there in values):
         return ("ok", [dict(there) for there in values])
     assert len(values) < MV_CAPACITY
@@ -2426,20 +2426,30 @@ def ordering_gap_end(pending: list, nxt: int, now: int, timeout_ms: int):
     return ("ok", resume)
 
 
+def held_append(out: list, bound: int, value) -> None:
+    """`value` appended to `out`, a list the document declares of at most
+    `bound` elements, or the `capacity-exceeded` an append past the bound
+    fails with on every backend (SCE_FORGE.md §4.12)."""
+    if len(out) >= bound:
+        raise Failure("capacity-exceeded")
+    out.append(value)
+
+
 def ordering_hold(pending: list, seq: int, now: int):
     """sce:std/mesh/ordering_hold — the arrival placed before the first held
-    slot with a larger sequence; a sequence already held is kept as it was."""
+    slot with a larger sequence; a sequence already held is kept as it was. At
+    most 256 slots are held."""
     arrived = slot(seq, now)
     out, placed = [], False
     for held in pending:
         if held["seq"] == seq:
             placed = True
         if not placed and seq < held["seq"]:
-            out.append(arrived)
+            held_append(out, 256, arrived)
             placed = True
-        out.append(held)
+        held_append(out, 256, held)
     if not placed:
-        out.append(arrived)
+        held_append(out, 256, arrived)
     return ("ok", out)
 
 
@@ -2773,7 +2783,8 @@ def weekly_expand(dtstart: int, mask: int, interval: int, window_start: int, win
     """algorithm_weekly_expand — each day of the window, on or after `dtstart`,
     whose weekday (day 0 is a Thursday) is in `mask` and whose week since `dtstart`
     is a multiple of `interval`. Every operation is checked, and `week % interval`
-    is reached only for a day the mask names, as `&&` short-circuits."""
+    is reached only for a day the mask names, as `&&` short-circuits; the list
+    holds at most 366 days, and a 367th fails `capacity-exceeded`."""
     out = []
     day = window_start if window_start > dtstart else dtstart
     while day < window_end:
@@ -2783,7 +2794,7 @@ def weekly_expand(dtstart: int, mask: int, interval: int, window_start: int, win
             if interval == 0:
                 raise Failure("divide-by-zero")
             if truncated_remainder(week, interval) == 0:
-                out.append(day)
+                held_append(out, 366, day)
         day = checked(day + 1)
     return ("ok", out)
 
@@ -4621,9 +4632,9 @@ def list_below_args(rng: SplitMix64):
 
 
 def weekly_args(rng: SplitMix64):
-    """A recurrence and a window of at most 366 days at or after day 0: the
-    usual week, a window at the end of int64, and a start far enough before it
-    that the difference overflows."""
+    """A recurrence and a window of at most 367 days at or after day 0, one more
+    than the list it answers holds: the usual week, a window at the end of
+    int64, and a start far enough before it that the difference overflows."""
     kind = rng.below(10)
     if kind < 7:
         dtstart = rng.pick([0, 1, 3, 4, 19723, 20000]) + rng.between(0, 30)
@@ -4634,7 +4645,7 @@ def weekly_args(rng: SplitMix64):
     else:
         dtstart = I64_MIN + rng.between(0, 5)
         window_start = rng.between(0, 30)
-    window_end = min(window_start + rng.pick([0, 1, 7, 8, 14, 31, 100, 365, 366, rng.between(0, 366)]), I64_MAX)
+    window_end = min(window_start + rng.pick([0, 1, 7, 8, 14, 31, 100, 365, 366, 367, rng.between(0, 366)]), I64_MAX)
     interval = rng.pick([1, 1, 2, 3, 4, 0, -1, rng.between(1, 8)])
     return [dtstart, rng.between(0, 255), interval, window_start, window_end]
 
@@ -5065,7 +5076,7 @@ FIXTURES = {
     "dedup_holds": (lambda args: dedup_holds(*args), holds_args, 200, 0xE110_001D),
     "ordering_drain": (lambda args: ordering_drain(*args), drain_args, 300, 0xE110_001E),
     "ordering_gap_end": (lambda args: ordering_gap_end(*args), gap_end_args, 400, 0xE110_001F),
-    "ordering_hold": (lambda args: ordering_hold(*args), hold_args, 400, 0xE110_0020),
+    "ordering_hold": (lambda args: answering(ordering_hold)(*args), hold_args, 400, 0xE110_0020),
     "ordering_prune": (lambda args: ordering_prune(*args), prune_args, 250, 0xE110_0021),
     "outbound_overflows": (
         lambda args: outbound_overflows(*args),
