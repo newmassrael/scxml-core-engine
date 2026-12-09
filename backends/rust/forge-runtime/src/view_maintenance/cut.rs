@@ -214,9 +214,73 @@ impl Cut {
     }
 }
 
+/// The order of a lifted view's rows and its cut, one for each viewer
+/// (docs/adr/0151, D6): every row carries its viewer as its first part, and
+/// the first column of its key, so a change of one viewer's rows moves that
+/// viewer's cut alone, and each viewer's value is its own first rows.
+#[derive(Debug, Clone)]
+pub struct Cuts {
+    bound: usize,
+    viewers: BTreeMap<Atom, Cut>,
+}
+
+impl Cuts {
+    /// No row, each viewer's rows cut at `bound`.
+    pub fn new(bound: usize) -> Self {
+        Self {
+            bound,
+            viewers: BTreeMap::new(),
+        }
+    }
+
+    /// Take in the changes `input`, each of one viewer's rows, as
+    /// [`Cut::apply`] does, and give the change of each viewer's first rows.
+    pub fn apply(
+        &mut self,
+        input: Vec<Update>,
+        order: impl Fn(&Atom) -> SortKey,
+        key: impl Fn(&Atom) -> Atom,
+        work: &mut ViewWork,
+    ) -> Vec<Update> {
+        let mut by_viewer: BTreeMap<Atom, Vec<Update>> = BTreeMap::new();
+        for update in input {
+            let viewer = update
+                .new
+                .as_ref()
+                .or(update.old.as_ref())
+                .map_or(Atom::Absent, |row| row.part(0).clone());
+            by_viewer.entry(viewer).or_default().push(update);
+        }
+        let bound = self.bound;
+        let mut out = Vec::new();
+        for (viewer, updates) in by_viewer {
+            let cut = self
+                .viewers
+                .entry(viewer.clone())
+                .or_insert_with(|| Cut::new(bound));
+            out.extend(cut.apply(updates, &order, &key, work));
+            if cut.total() == 0 {
+                self.viewers.remove(&viewer);
+            }
+        }
+        out
+    }
+
+    /// The first rows of `viewer`, in their order; none for a viewer that has
+    /// none, kept or not (docs/adr/0151, open question 4).
+    pub fn rows(&self, viewer: &Atom) -> impl Iterator<Item = &Atom> {
+        self.viewers.get(viewer).into_iter().flat_map(Cut::rows)
+    }
+
+    /// The count of every row of `viewer`, before the cut.
+    pub fn total(&self, viewer: &Atom) -> usize {
+        self.viewers.get(viewer).map_or(0, Cut::total)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Cut, SortKey, Term};
+    use super::{Cut, Cuts, SortKey, Term};
     use crate::view_maintenance::{Atom, Update, ViewWork};
     use alloc::vec;
     use alloc::vec::Vec;
@@ -291,6 +355,50 @@ mod tests {
             new: Some(due(2, Some(9))),
         };
         assert!(cut.apply(vec![after], place, key, &mut work).is_empty());
+    }
+
+    #[test]
+    fn each_viewer_is_cut_apart_from_the_others() {
+        // A row `[viewer, task, due]`, by viewer, then due date, then task.
+        let row = |viewer: i128, task: i128, due: i128| {
+            Atom::record([
+                Atom::Integer(viewer),
+                Atom::Integer(task),
+                Atom::Integer(due),
+            ])
+        };
+        let place = |row: &Atom| {
+            SortKey::of([
+                Term::new(row.part(0).clone(), false, true),
+                Term::new(row.part(2).clone(), false, false),
+                Term::new(row.part(1).clone(), false, true),
+            ])
+        };
+        let key = |row: &Atom| Atom::record([row.part(0).clone(), row.part(1).clone()]);
+        let put = |row: Atom| Update {
+            key: key(&row),
+            old: None,
+            new: Some(row),
+        };
+        let mut cuts = Cuts::new(1);
+        let mut work = ViewWork::default();
+        cuts.apply(
+            vec![put(row(7, 1, 5)), put(row(7, 2, 3)), put(row(8, 1, 5))],
+            place,
+            key,
+            &mut work,
+        );
+        let tasks = |cuts: &Cuts, viewer: i128| -> Vec<i128> {
+            cuts.rows(&Atom::Integer(viewer))
+                .map(|row| row.part(1).as_integer())
+                .collect()
+        };
+        assert_eq!(tasks(&cuts, 7), vec![2]);
+        assert_eq!(cuts.total(&Atom::Integer(7)), 2);
+        assert_eq!(tasks(&cuts, 8), vec![1]);
+        assert_eq!(cuts.total(&Atom::Integer(8)), 1);
+        assert!(tasks(&cuts, 9).is_empty());
+        assert_eq!(cuts.total(&Atom::Integer(9)), 0);
     }
 
     #[test]

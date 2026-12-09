@@ -19,6 +19,11 @@
 //! left side's changes against the right side before the step and then the
 //! right side's against the left side after it, which is the join's delta,
 //! `dL x R + L' x dR`.
+//!
+//! A join of a plan lifted over its viewers ([`Join::lifted`]) meets two rows
+//! that each carry their viewer as their first part, indexed by it first, so
+//! it meets the rows of one viewer with that viewer's alone (docs/adr/0151,
+//! D6); the joined row carries the viewer once, the left row's.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -55,16 +60,20 @@ struct Met {
 pub struct Join {
     outer: bool,
     right_aliases: usize,
+    /// The parts of a right row the joined row does not repeat: its viewer,
+    /// in a lifted plan.
+    right_skip: usize,
     left: BTreeMap<Atom, BTreeMap<Atom, Met>>,
     right: BTreeMap<Atom, BTreeMap<Atom, Atom>>,
 }
 
-/// The row of a join of `left` and `right`: the left row's aliases, and the
-/// right row's beside them, each absent where the right row is.
-fn joined(left: &Atom, right: Option<&Atom>, right_aliases: usize) -> Atom {
+/// The row of a join of `left` and `right`: the left row's parts, and the
+/// right row's after its first `right_skip` beside them, each of its
+/// `right_aliases` aliases absent where the right row is.
+fn joined(left: &Atom, right: Option<&Atom>, right_aliases: usize, right_skip: usize) -> Atom {
     let mut parts = left.parts().to_vec();
     match right {
-        Some(right) => parts.extend(right.parts().iter().cloned()),
+        Some(right) => parts.extend(right.parts().iter().skip(right_skip).cloned()),
         None => parts.extend(iter::repeat_n(Atom::Absent, right_aliases)),
     }
     Atom::Record(parts)
@@ -77,9 +86,24 @@ impl Join {
         Self {
             outer,
             right_aliases,
+            right_skip: 0,
             left: BTreeMap::new(),
             right: BTreeMap::new(),
         }
+    }
+
+    /// An empty join of a plan lifted over its viewers: each side's rows carry
+    /// their viewer first, which the joined row holds once.
+    pub fn lifted(outer: bool, right_aliases: usize) -> Self {
+        Self {
+            right_skip: 1,
+            ..Self::new(outer, right_aliases)
+        }
+    }
+
+    /// The joined row of `left` and `right`.
+    fn row(&self, left: &Atom, right: Option<&Atom>) -> Atom {
+        joined(left, right, self.right_aliases, self.right_skip)
     }
 
     /// Take in the changes `input` of the left side, against the right side as
@@ -105,14 +129,14 @@ impl Join {
                 if let Some(rights) = self.right.get(&on) {
                     for right in rights.values() {
                         work.count_read(1);
-                        let row = joined(&old, Some(right), self.right_aliases);
+                        let row = self.row(&old, Some(right));
                         if (rule.on)(&row) {
                             out.remove((rule.key)(&row), row);
                         }
                     }
                 }
                 if self.outer && met == 0 {
-                    let row = joined(&old, None, self.right_aliases);
+                    let row = self.row(&old, None);
                     out.remove((rule.key)(&row), row);
                 }
             }
@@ -122,7 +146,7 @@ impl Join {
                 if let Some(rights) = self.right.get(&on) {
                     for right in rights.values() {
                         work.count_read(1);
-                        let row = joined(&new, Some(right), self.right_aliases);
+                        let row = self.row(&new, Some(right));
                         if (rule.on)(&row) {
                             met += 1;
                             out.insert((rule.key)(&row), row);
@@ -130,7 +154,7 @@ impl Join {
                     }
                 }
                 if self.outer && met == 0 {
-                    let row = joined(&new, None, self.right_aliases);
+                    let row = self.row(&new, None);
                     out.insert((rule.key)(&row), row);
                 }
                 self.left
@@ -150,6 +174,7 @@ impl Join {
         out: &mut Changes,
         work: &mut ViewWork,
     ) {
+        let (right_aliases, right_skip) = (self.right_aliases, self.right_skip);
         for update in input {
             if let Some(old) = update.old {
                 let on = (rule.right_on)(&old);
@@ -163,12 +188,12 @@ impl Join {
                 if let Some(lefts) = self.left.get_mut(&on) {
                     for left in lefts.values_mut() {
                         work.count_read(1);
-                        let row = joined(&left.row, Some(&old), self.right_aliases);
+                        let row = joined(&left.row, Some(&old), right_aliases, right_skip);
                         if (rule.on)(&row) {
                             out.remove((rule.key)(&row), row);
                             left.met -= 1;
                             if self.outer && left.met == 0 {
-                                let alone = joined(&left.row, None, self.right_aliases);
+                                let alone = joined(&left.row, None, right_aliases, right_skip);
                                 out.insert((rule.key)(&alone), alone);
                             }
                         }
@@ -180,10 +205,10 @@ impl Join {
                 if let Some(lefts) = self.left.get_mut(&on) {
                     for left in lefts.values_mut() {
                         work.count_read(1);
-                        let row = joined(&left.row, Some(&new), self.right_aliases);
+                        let row = joined(&left.row, Some(&new), right_aliases, right_skip);
                         if (rule.on)(&row) {
                             if self.outer && left.met == 0 {
-                                let alone = joined(&left.row, None, self.right_aliases);
+                                let alone = joined(&left.row, None, right_aliases, right_skip);
                                 out.remove((rule.key)(&alone), alone);
                             }
                             left.met += 1;

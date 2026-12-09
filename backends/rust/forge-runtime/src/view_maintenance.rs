@@ -25,7 +25,16 @@
 //!   group in order for a `min`, a `max` and a field, and the rows of a nest
 //!   in their order.
 //! - [`Cut`]: the order and its cut, the first rows apart from the rest, so a
-//!   change moves at most the one row that crosses the cut.
+//!   change moves at most the one row that crosses the cut; [`Cuts`], one cut
+//!   for each viewer of a plan lifted over its viewers.
+//! - [`Filter`]: the filter of a plan lifted over its viewers (D6, D9), the
+//!   semi-join of a table's rows with the viewers kept that may read them,
+//!   each row after it carrying its viewer first.
+//! - [`Relations`]: a document of relations (D5) kept as its tuples change,
+//!   stratum by stratum by delete and rederive, whose changes grant and refuse
+//!   a filter's viewers the objects they stand in a relation to.
+//! - [`Viewers`]: the viewers a machine keeps for their holds, at most
+//!   `max_viewers` (D8, D9).
 //! - [`ViewWork`]: the rows each operator reads from its state and writes to
 //!   its output, which a test holds to the work D4 states.
 //!
@@ -36,14 +45,22 @@ mod atom;
 mod cut;
 mod delta;
 pub mod expr;
+mod filter;
 mod group;
 mod join;
+mod relations;
+mod viewers;
 mod work;
 
 pub use atom::{bytes_in, compare, count, list_in, text_in, unproven, Atom};
-pub use cut::{Cut, SortKey, Term};
+pub use cut::{Cut, Cuts, SortKey, Term};
 pub use delta::{map, scan, Changes, Update, Updates};
+pub use filter::{lift, Filter, FilterRule};
 pub use group::{Aggregate, Group};
 pub use join::{Join, JoinRule};
+pub use relations::{
+    name_of, PairChange, Principal, RelationRule, Relations, Rewrite, RewriteTerm, Tuple,
+};
 pub use sce_portable_bytes::exact_sum::Format;
+pub use viewers::{ViewHold, Viewers, ViewersFull};
 pub use work::ViewWork;
