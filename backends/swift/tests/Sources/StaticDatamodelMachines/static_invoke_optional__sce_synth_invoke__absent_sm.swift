@@ -255,11 +255,11 @@ public final class StaticInvokeOptionalSceSynthInvokeAbsentPolicy: InvocablePoli
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeOptionalSceSynthInvokeAbsentState {
-        preconditionFailure("StaticInvokeOptionalSceSynthInvokeAbsentPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeOptionalSceSynthInvokeAbsentPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeOptionalSceSynthInvokeAbsentTarget] {
-        preconditionFailure("StaticInvokeOptionalSceSynthInvokeAbsentPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeOptionalSceSynthInvokeAbsentPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeOptionalSceSynthInvokeAbsentState]? { nil }

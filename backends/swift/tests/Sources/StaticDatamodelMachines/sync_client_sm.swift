@@ -443,11 +443,11 @@ public final class SyncClientPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> SyncClientState {
-        preconditionFailure("SyncClientPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("SyncClientPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [SyncClientTarget] {
-        preconditionFailure("SyncClientPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("SyncClientPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [SyncClientState]? { nil }

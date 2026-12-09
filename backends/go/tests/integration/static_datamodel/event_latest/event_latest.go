@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0e353a5de660b6ba8ffb94ccb0bee588ba57d684cd863696945ccb7706e808d8
+// source-hash: 57bc7fadb8250cf57b5ecd0bf8a0d076f8f3ddefafccacb56e2a126a1efd76de
 // source: event_latest.scxml
 // SCE-MAP: event_latest.scxml:10 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x0e353a5de660b6ba
+const SceDocumentDigest uint64 = 0x57bc7fadb8250cf5
 
 func EventLatest(values []sce_mv_value.MvValuePayload, id uint64, field uint64, none int64) int64 {
     var found bool = false

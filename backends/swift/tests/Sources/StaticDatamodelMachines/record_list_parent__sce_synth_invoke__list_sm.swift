@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 82b82910c187283c177dc6dc842504e00bc5b0ae5edc5a6d46c665765716f060
+// source-hash: 73f45c60c544ba27172233b74a8b0aef051df92d005f01c65e1250b66ecbc20d
 // source: record_list_parent.scxml
 
 
@@ -849,6 +849,8 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
     var vAdds: [RecordListParentSceSynthInvokeListEntryRecord]
     /// W3C SCXML 5.2: the `one` datamodel variable.
     var vOne: [RecordListParentSceSynthInvokeListEntryRecord]
+    /// W3C SCXML 5.2: the `unwound` datamodel variable.
+    var vUnwound: [RecordListParentSceSynthInvokeListEntryRecord]
     /// W3C SCXML 5.2: the `entry` datamodel variable.
     var vEntry: RecordListParentSceSynthInvokeListEntryRecord
     /// W3C SCXML 5.2: the `values` datamodel variable, published (`sce:direction="out"`).
@@ -1054,6 +1056,7 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
         let vDot: RecordListParentSceSynthInvokeListHlcRecord = RecordListParentSceSynthInvokeListHlcRecord(wallTime: 0, counter: 0, nodeId: 0)
         let vAdds: [RecordListParentSceSynthInvokeListEntryRecord] = []
         let vOne: [RecordListParentSceSynthInvokeListEntryRecord] = []
+        let vUnwound: [RecordListParentSceSynthInvokeListEntryRecord] = []
         let vEntry: RecordListParentSceSynthInvokeListEntryRecord = RecordListParentSceSynthInvokeListEntryRecord(element: 0, wallTime: 0, counter: 0, nodeId: 0)
         let vValues: [RecordListParentSceSynthInvokeListValueRecord] = []
         let vHeld: RecordListParentSceSynthInvokeListValueRecord = RecordListParentSceSynthInvokeListValueRecord(id: 0, field: 0, value: 0, text: "", wallTime: 0, counter: 0, nodeId: 0)
@@ -1266,6 +1269,7 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
         self.vDot = vDot
         self.vAdds = vAdds
         self.vOne = vOne
+        self.vUnwound = vUnwound
         self.vEntry = vEntry
         self.vValues = vValues
         self.vHeld = vHeld
@@ -1331,6 +1335,7 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
         let vDot: RecordListParentSceSynthInvokeListHlcRecord = RecordListParentSceSynthInvokeListHlcRecord(wallTime: 0, counter: 0, nodeId: 0)
         let vAdds: [RecordListParentSceSynthInvokeListEntryRecord] = []
         let vOne: [RecordListParentSceSynthInvokeListEntryRecord] = []
+        let vUnwound: [RecordListParentSceSynthInvokeListEntryRecord] = []
         let vEntry: RecordListParentSceSynthInvokeListEntryRecord = RecordListParentSceSynthInvokeListEntryRecord(element: 0, wallTime: 0, counter: 0, nodeId: 0)
         let vValues: [RecordListParentSceSynthInvokeListValueRecord] = []
         let vHeld: RecordListParentSceSynthInvokeListValueRecord = RecordListParentSceSynthInvokeListValueRecord(id: 0, field: 0, value: 0, text: "", wallTime: 0, counter: 0, nodeId: 0)
@@ -1393,6 +1398,7 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
         self.vDot = vDot
         self.vAdds = vAdds
         self.vOne = vOne
+        self.vUnwound = vUnwound
         self.vEntry = vEntry
         self.vValues = vValues
         self.vHeld = vHeld
@@ -1554,11 +1560,11 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> RecordListParentSceSynthInvokeListState {
-        preconditionFailure("RecordListParentSceSynthInvokeListPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("RecordListParentSceSynthInvokeListPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [RecordListParentSceSynthInvokeListTarget] {
-        preconditionFailure("RecordListParentSceSynthInvokeListPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("RecordListParentSceSynthInvokeListPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [RecordListParentSceSynthInvokeListState]? { nil }
@@ -4222,7 +4228,7 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
 
                 // SCE Accepted Subset §2.15: <sce:append target="one">
 
-                if ({ () -> Bool in if self.vOne.count >= 1024 { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
+                if ({ () -> Bool in if self.vOne.count >= 1 { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
@@ -4418,7 +4424,7 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
 
                 // SCE Accepted Subset §2.15: <sce:append target="one">
 
-                if ({ () -> Bool in if self.vOne.count >= 1024 { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
+                if ({ () -> Bool in if self.vOne.count >= 1 { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
@@ -4827,9 +4833,9 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
                 }
 
 
-                // SCE Accepted Subset §2.15: <sce:clear target="one">
+                // SCE Accepted Subset §2.15: <sce:clear target="unwound">
 
-                self.vOne.removeAll()
+                self.vUnwound.removeAll()
 
 
                 // W3C SCXML 4.6: <foreach array="adds" item="a">, a native loop over a sce-static list
@@ -4838,9 +4844,9 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
 
                 if (a.wallTime == self.vStanding.wallTime && a.counter == self.vStanding.counter && a.nodeId == self.vNode) {
 
-                // SCE Accepted Subset §2.15: <sce:append target="one">
+                // SCE Accepted Subset §2.15: <sce:append target="unwound">
 
-                if ({ () -> Bool in if self.vOne.count >= 1024 { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; let sceValue = Checked.element(of: self.vOne, a); self.vOne.append(sceValue); return false }()) {
+                if ({ () -> Bool in if self.vUnwound.count >= 1024 { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='unwound'>: the list already holds its capacity of 1024")); return true }; let sceValue = Checked.element(of: self.vUnwound, a); self.vUnwound.append(sceValue); return false }()) {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
@@ -4849,13 +4855,13 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
                 }
 
 
-                if ({ () -> Bool in do { let sceValue = (try Checked.within((try call_OrsetLive__vv(self.vAdds, self.vOne)), capacity: 1024)); self.vAdds = sceValue } catch { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .expressionFailed, message: "<assign location='adds'>: an integer operation overflowed or failed")); return true }; return false }()) {
+                if ({ () -> Bool in do { let sceValue = (try Checked.within((try call_OrsetLive__vv(self.vAdds, self.vUnwound)), capacity: 1024)); self.vAdds = sceValue } catch { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .expressionFailed, message: "<assign location='adds'>: an integer operation overflowed or failed")); return true }; return false }()) {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
 
-                // W3C SCXML 4.6: <foreach array="one" item="a">, a native loop over a sce-static list
-                for a in self.vOne {
+                // W3C SCXML 4.6: <foreach array="unwound" item="a">, a native loop over a sce-static list
+                for a in self.vUnwound {
                     _ = a
 
 
@@ -4964,7 +4970,7 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
 
                 // SCE Accepted Subset §2.15: <sce:append target="one">
 
-                if ({ () -> Bool in if self.vOne.count >= 1024 { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
+                if ({ () -> Bool in if self.vOne.count >= 1 { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
@@ -5739,9 +5745,7 @@ public final class RecordListParentSceSynthInvokeListPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(RecordListParentSceSynthInvokeListEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
 
                 if (self.vProbing) {
@@ -6064,10 +6068,10 @@ extension RecordListParentSceSynthInvokeListPolicy: SavedPolicy {
     /// re-typed or moved something a saved state names refuses it.
     public static var savedShape: SavedShape {
         SavedShape(
-            first: "54ae020ce3da36cbee2cb77e732b4a4d1632678b6aeefc2b1779783ccc1103af",
-            revised: "4bdb42f302b58cee24b7a9a585b8c61922676c367d9f9d9e2a85a4479016f03f",
-            format2First: "c6779279e566c8bceb786919ac42a1b6e825b9906726e5ea2e9970ab8dd06ac2",
-            format2Revised: "6de25742cdda2d2175b8af7453fd27733dbd4b9a54c816dcdeaa0a1c5375c98d",
+            first: "2d46162ef0e731e8285783924b89e91b5a23b9e9af9652f0f4ac695ae86c0869",
+            revised: "a60a9d95ecec66485a61ef0a4b996e41beffff0ba90589158bd475ae095e41eb",
+            format2First: "fa6a98f8cf62a96ff3b76a12876ad8e1bdaab52305ca0536e9d50e8f257a9409",
+            format2Revised: "860105c291b5f745b48c5c147734703a70c82353e3d080c9fd73634360a92197",
             records: [
                 SavedRecordLineage(
                     event: "merge.hlc_timestamp", revision: 1,
@@ -6106,6 +6110,7 @@ extension RecordListParentSceSynthInvokeListPolicy: SavedPolicy {
                     holders: [
                         SavedRecordHolder(variable: "adds", list: true),
                         SavedRecordHolder(variable: "one", list: true),
+                        SavedRecordHolder(variable: "unwound", list: true),
                         SavedRecordHolder(variable: "entry", list: false),
                     ]),
                 SavedRecordLineage(
@@ -6204,6 +6209,7 @@ extension RecordListParentSceSynthInvokeListPolicy: SavedPolicy {
             SavedEntry("dot", vDot.toSaved()),
             SavedEntry("adds", SavedValues.list(vAdds) { $0.toSaved() }),
             SavedEntry("one", SavedValues.list(vOne) { $0.toSaved() }),
+            SavedEntry("unwound", SavedValues.list(vUnwound) { $0.toSaved() }),
             SavedEntry("entry", vEntry.toSaved()),
             SavedEntry("values", SavedValues.list(vValues) { $0.toSaved() }),
             SavedEntry("held", vHeld.toSaved()),
@@ -6277,62 +6283,63 @@ extension RecordListParentSceSynthInvokeListPolicy: SavedPolicy {
         let value3 = try RecordListParentSceSynthInvokeListHlcRecord.fromSaved(try saved.variable("stamp"), "stamp")
         let value4 = try RecordListParentSceSynthInvokeListHlcRecord.fromSaved(try saved.variable("dot"), "dot")
         let value5 = try SavedValues.list(try saved.variable("adds"), "adds", capacity: 1024) { e, w in try RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
-        let value6 = try SavedValues.list(try saved.variable("one"), "one", capacity: 1024) { e, w in try RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
-        let value7 = try RecordListParentSceSynthInvokeListEntryRecord.fromSaved(try saved.variable("entry"), "entry")
-        let value8 = try SavedValues.list(try saved.variable("values"), "values", capacity: 512) { e, w in try RecordListParentSceSynthInvokeListValueRecord.fromSaved(e, w) }
-        let value9 = try RecordListParentSceSynthInvokeListValueRecord.fromSaved(try saved.variable("held"), "held")
-        let value10 = try SavedValues.uint32(try saved.variable("shareId"), "shareId")
-        let value11 = try SavedValues.uint16(try saved.variable("shareField"), "shareField")
-        let value12 = try SavedValues.bool(try saved.variable("wasLive"), "wasLive")
-        let value13 = try SavedValues.bool(try saved.variable("present"), "present")
-        let value14 = try SavedValues.uint32(try saved.variable("refusals"), "refusals")
-        let value15 = try SavedValues.uint32(try saved.variable("roomValues"), "roomValues")
-        let value16 = try SavedValues.uint32(try saved.variable("full"), "full")
-        let value17 = try SavedValues.list(try saved.variable("roster"), "roster", capacity: 64) { e, w in try RecordListParentSceSynthInvokeListMemberRecord.fromSaved(e, w) }
-        let value18 = try SavedValues.uint32(try saved.variable("denied"), "denied")
-        let value19 = try SavedValues.bool(try saved.variable("forbidden"), "forbidden")
-        let value20 = try SavedValues.bool(try saved.variable("authorized"), "authorized")
-        let value21 = try SavedValues.bool(try saved.variable("announce"), "announce")
-        let value22 = try SavedValues.uint32(try saved.variable("announced"), "announced")
-        let value23 = try SavedValues.list(try saved.variable("moved"), "moved", capacity: 64) { e, w in try SavedValues.uint64(e, w) }
-        let value24 = try SavedValues.bool(try saved.variable("listed"), "listed")
-        let value25 = try SavedValues.list(try saved.variable("live"), "live", capacity: 512) { e, w in try RecordListParentSceSynthInvokeListValueRecord.fromSaved(e, w) }
-        let value26 = try SavedValues.uint32(try saved.variable("ordinal"), "ordinal")
-        let value27 = try RecordListParentSceSynthInvokeListValueRecord.fromSaved(try saved.variable("empty"), "empty")
-        let value28 = try SavedValues.list(try saved.variable("staged"), "staged", capacity: 32) { e, w in try RecordListParentSceSynthInvokeListStagedRecord.fromSaved(e, w) }
-        let value29 = try RecordListParentSceSynthInvokeListStagedRecord.fromSaved(try saved.variable("staging"), "staging")
-        let value30 = try SavedValues.bool(try saved.variable("holding"), "holding")
-        let value31 = try SavedValues.int64(try saved.variable("closingNow"), "closingNow")
-        let value32 = try SavedValues.bool(try saved.variable("spoiled"), "spoiled")
-        let value33 = try SavedValues.bool(try saved.variable("probing"), "probing")
-        let value34 = try SavedValues.uint32(try saved.variable("gone"), "gone")
-        let value35 = try SavedValues.uint32(try saved.variable("writes"), "writes")
-        let value36 = try SavedValues.bool(try saved.variable("covered"), "covered")
-        let value37 = try SavedValues.enumeration(try saved.variable("probe"), "probe", as: RecordListParentSceSynthInvokeListRefusalEnum.self)
-        let value38 = try SavedValues.enumeration(try saved.variable("spoiledFor"), "spoiledFor", as: RecordListParentSceSynthInvokeListRefusalEnum.self)
-        let value39 = try SavedValues.uint32(try saved.variable("namedId"), "namedId")
-        let value40 = try SavedValues.uint16(try saved.variable("namedField"), "namedField")
-        let value41 = try SavedValues.enumeration(try saved.variable("namedKind"), "namedKind", as: RecordListParentSceSynthInvokeListCommandEnum.self)
-        let value42 = try SavedValues.list(try saved.variable("taking"), "taking", capacity: 64) { e, w in try RecordListParentSceSynthInvokeListOpRecord.fromSaved(e, w) }
-        let value43 = try SavedValues.uint32(try saved.variable("took"), "took")
-        let value44 = try RecordListParentSceSynthInvokeListOpRecord.fromSaved(try saved.variable("op"), "op")
-        let value45 = try SavedValues.bool(try saved.variable("restoring"), "restoring")
-        let value46 = try SavedValues.bool(try saved.variable("tentative"), "tentative")
-        let value47 = try SavedValues.uint64(try saved.variable("closingCommand"), "closingCommand")
-        let value48 = try SavedValues.list(try saved.variable("offered"), "offered", capacity: 64) { e, w in try RecordListParentSceSynthInvokeListOpRecord.fromSaved(e, w) }
-        let value49 = try RecordListParentSceSynthInvokeListHlcRecord.fromSaved(try saved.variable("offeredAt"), "offeredAt")
-        let value50 = try SavedValues.enumeration(try saved.variable("refusedFor"), "refusedFor", as: RecordListParentSceSynthInvokeListRefusalEnum.self)
-        let value51 = try SavedValues.uint32(try saved.variable("closedOps"), "closedOps")
-        let value52 = try SavedValues.optional(try saved.variable("closedFor"), "closedFor") { e, w in try SavedValues.enumeration(e, w, as: RecordListParentSceSynthInvokeListRefusalEnum.self) }
-        let value53 = try RecordListParentSceSynthInvokeListHlcRecord.fromSaved(try saved.variable("closedAt"), "closedAt")
-        let value54 = try SavedValues.list(try saved.variable("provisional"), "provisional", capacity: 8) { e, w in try RecordListParentSceSynthInvokeListProvisionalRecord.fromSaved(e, w) }
-        let value55 = try SavedValues.list(try saved.variable("provisionalKept"), "provisionalKept", capacity: 8) { e, w in try RecordListParentSceSynthInvokeListProvisionalRecord.fromSaved(e, w) }
-        let value56 = try RecordListParentSceSynthInvokeListProvisionalRecord.fromSaved(try saved.variable("standing"), "standing")
-        let value57 = try SavedValues.bool(try saved.variable("provisionalFound"), "provisionalFound")
-        let value58 = try SavedValues.uint32(try saved.variable("withdrawFrom"), "withdrawFrom")
-        let value59 = try SavedValues.list(try saved.variable("undo"), "undo", capacity: 512) { e, w in try RecordListParentSceSynthInvokeListUndoRecord.fromSaved(e, w) }
-        let value60 = try SavedValues.list(try saved.variable("undoKept"), "undoKept", capacity: 512) { e, w in try RecordListParentSceSynthInvokeListUndoRecord.fromSaved(e, w) }
-        let value61 = try RecordListParentSceSynthInvokeListUndoRecord.fromSaved(try saved.variable("undoing"), "undoing")
+        let value6 = try SavedValues.list(try saved.variable("one"), "one", capacity: 1) { e, w in try RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
+        let value7 = try SavedValues.list(try saved.variable("unwound"), "unwound", capacity: 1024) { e, w in try RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
+        let value8 = try RecordListParentSceSynthInvokeListEntryRecord.fromSaved(try saved.variable("entry"), "entry")
+        let value9 = try SavedValues.list(try saved.variable("values"), "values", capacity: 512) { e, w in try RecordListParentSceSynthInvokeListValueRecord.fromSaved(e, w) }
+        let value10 = try RecordListParentSceSynthInvokeListValueRecord.fromSaved(try saved.variable("held"), "held")
+        let value11 = try SavedValues.uint32(try saved.variable("shareId"), "shareId")
+        let value12 = try SavedValues.uint16(try saved.variable("shareField"), "shareField")
+        let value13 = try SavedValues.bool(try saved.variable("wasLive"), "wasLive")
+        let value14 = try SavedValues.bool(try saved.variable("present"), "present")
+        let value15 = try SavedValues.uint32(try saved.variable("refusals"), "refusals")
+        let value16 = try SavedValues.uint32(try saved.variable("roomValues"), "roomValues")
+        let value17 = try SavedValues.uint32(try saved.variable("full"), "full")
+        let value18 = try SavedValues.list(try saved.variable("roster"), "roster", capacity: 64) { e, w in try RecordListParentSceSynthInvokeListMemberRecord.fromSaved(e, w) }
+        let value19 = try SavedValues.uint32(try saved.variable("denied"), "denied")
+        let value20 = try SavedValues.bool(try saved.variable("forbidden"), "forbidden")
+        let value21 = try SavedValues.bool(try saved.variable("authorized"), "authorized")
+        let value22 = try SavedValues.bool(try saved.variable("announce"), "announce")
+        let value23 = try SavedValues.uint32(try saved.variable("announced"), "announced")
+        let value24 = try SavedValues.list(try saved.variable("moved"), "moved", capacity: 64) { e, w in try SavedValues.uint64(e, w) }
+        let value25 = try SavedValues.bool(try saved.variable("listed"), "listed")
+        let value26 = try SavedValues.list(try saved.variable("live"), "live", capacity: 512) { e, w in try RecordListParentSceSynthInvokeListValueRecord.fromSaved(e, w) }
+        let value27 = try SavedValues.uint32(try saved.variable("ordinal"), "ordinal")
+        let value28 = try RecordListParentSceSynthInvokeListValueRecord.fromSaved(try saved.variable("empty"), "empty")
+        let value29 = try SavedValues.list(try saved.variable("staged"), "staged", capacity: 32) { e, w in try RecordListParentSceSynthInvokeListStagedRecord.fromSaved(e, w) }
+        let value30 = try RecordListParentSceSynthInvokeListStagedRecord.fromSaved(try saved.variable("staging"), "staging")
+        let value31 = try SavedValues.bool(try saved.variable("holding"), "holding")
+        let value32 = try SavedValues.int64(try saved.variable("closingNow"), "closingNow")
+        let value33 = try SavedValues.bool(try saved.variable("spoiled"), "spoiled")
+        let value34 = try SavedValues.bool(try saved.variable("probing"), "probing")
+        let value35 = try SavedValues.uint32(try saved.variable("gone"), "gone")
+        let value36 = try SavedValues.uint32(try saved.variable("writes"), "writes")
+        let value37 = try SavedValues.bool(try saved.variable("covered"), "covered")
+        let value38 = try SavedValues.enumeration(try saved.variable("probe"), "probe", as: RecordListParentSceSynthInvokeListRefusalEnum.self)
+        let value39 = try SavedValues.enumeration(try saved.variable("spoiledFor"), "spoiledFor", as: RecordListParentSceSynthInvokeListRefusalEnum.self)
+        let value40 = try SavedValues.uint32(try saved.variable("namedId"), "namedId")
+        let value41 = try SavedValues.uint16(try saved.variable("namedField"), "namedField")
+        let value42 = try SavedValues.enumeration(try saved.variable("namedKind"), "namedKind", as: RecordListParentSceSynthInvokeListCommandEnum.self)
+        let value43 = try SavedValues.list(try saved.variable("taking"), "taking", capacity: 64) { e, w in try RecordListParentSceSynthInvokeListOpRecord.fromSaved(e, w) }
+        let value44 = try SavedValues.uint32(try saved.variable("took"), "took")
+        let value45 = try RecordListParentSceSynthInvokeListOpRecord.fromSaved(try saved.variable("op"), "op")
+        let value46 = try SavedValues.bool(try saved.variable("restoring"), "restoring")
+        let value47 = try SavedValues.bool(try saved.variable("tentative"), "tentative")
+        let value48 = try SavedValues.uint64(try saved.variable("closingCommand"), "closingCommand")
+        let value49 = try SavedValues.list(try saved.variable("offered"), "offered", capacity: 64) { e, w in try RecordListParentSceSynthInvokeListOpRecord.fromSaved(e, w) }
+        let value50 = try RecordListParentSceSynthInvokeListHlcRecord.fromSaved(try saved.variable("offeredAt"), "offeredAt")
+        let value51 = try SavedValues.enumeration(try saved.variable("refusedFor"), "refusedFor", as: RecordListParentSceSynthInvokeListRefusalEnum.self)
+        let value52 = try SavedValues.uint32(try saved.variable("closedOps"), "closedOps")
+        let value53 = try SavedValues.optional(try saved.variable("closedFor"), "closedFor") { e, w in try SavedValues.enumeration(e, w, as: RecordListParentSceSynthInvokeListRefusalEnum.self) }
+        let value54 = try RecordListParentSceSynthInvokeListHlcRecord.fromSaved(try saved.variable("closedAt"), "closedAt")
+        let value55 = try SavedValues.list(try saved.variable("provisional"), "provisional", capacity: 8) { e, w in try RecordListParentSceSynthInvokeListProvisionalRecord.fromSaved(e, w) }
+        let value56 = try SavedValues.list(try saved.variable("provisionalKept"), "provisionalKept", capacity: 8) { e, w in try RecordListParentSceSynthInvokeListProvisionalRecord.fromSaved(e, w) }
+        let value57 = try RecordListParentSceSynthInvokeListProvisionalRecord.fromSaved(try saved.variable("standing"), "standing")
+        let value58 = try SavedValues.bool(try saved.variable("provisionalFound"), "provisionalFound")
+        let value59 = try SavedValues.uint32(try saved.variable("withdrawFrom"), "withdrawFrom")
+        let value60 = try SavedValues.list(try saved.variable("undo"), "undo", capacity: 512) { e, w in try RecordListParentSceSynthInvokeListUndoRecord.fromSaved(e, w) }
+        let value61 = try SavedValues.list(try saved.variable("undoKept"), "undoKept", capacity: 512) { e, w in try RecordListParentSceSynthInvokeListUndoRecord.fromSaved(e, w) }
+        let value62 = try RecordListParentSceSynthInvokeListUndoRecord.fromSaved(try saved.variable("undoing"), "undoing")
         return { [self] in
             self.vNode = value0
             self.vJournal = value1
@@ -6341,61 +6348,62 @@ extension RecordListParentSceSynthInvokeListPolicy: SavedPolicy {
             self.vDot = value4
             self.vAdds = value5
             self.vOne = value6
-            self.vEntry = value7
-            self.vValues = value8
-            self.vHeld = value9
-            self.vShareId = value10
-            self.vShareField = value11
-            self.vWasLive = value12
-            self.vPresent = value13
-            self.vRefusals = value14
-            self.vRoomValues = value15
-            self.vFull = value16
-            self.vRoster = value17
-            self.vDenied = value18
-            self.vForbidden = value19
-            self.vAuthorized = value20
-            self.vAnnounce = value21
-            self.vAnnounced = value22
-            self.vMoved = value23
-            self.vListed = value24
-            self.vLive = value25
-            self.vOrdinal = value26
-            self.vEmpty = value27
-            self.vStaged = value28
-            self.vStaging = value29
-            self.vHolding = value30
-            self.vClosingNow = value31
-            self.vSpoiled = value32
-            self.vProbing = value33
-            self.vGone = value34
-            self.vWrites = value35
-            self.vCovered = value36
-            self.vProbe = value37
-            self.vSpoiledFor = value38
-            self.vNamedId = value39
-            self.vNamedField = value40
-            self.vNamedKind = value41
-            self.vTaking = value42
-            self.vTook = value43
-            self.vOp = value44
-            self.vRestoring = value45
-            self.vTentative = value46
-            self.vClosingCommand = value47
-            self.vOffered = value48
-            self.vOfferedAt = value49
-            self.vRefusedFor = value50
-            self.vClosedOps = value51
-            self.vClosedFor = value52
-            self.vClosedAt = value53
-            self.vProvisional = value54
-            self.vProvisionalKept = value55
-            self.vStanding = value56
-            self.vProvisionalFound = value57
-            self.vWithdrawFrom = value58
-            self.vUndo = value59
-            self.vUndoKept = value60
-            self.vUndoing = value61
+            self.vUnwound = value7
+            self.vEntry = value8
+            self.vValues = value9
+            self.vHeld = value10
+            self.vShareId = value11
+            self.vShareField = value12
+            self.vWasLive = value13
+            self.vPresent = value14
+            self.vRefusals = value15
+            self.vRoomValues = value16
+            self.vFull = value17
+            self.vRoster = value18
+            self.vDenied = value19
+            self.vForbidden = value20
+            self.vAuthorized = value21
+            self.vAnnounce = value22
+            self.vAnnounced = value23
+            self.vMoved = value24
+            self.vListed = value25
+            self.vLive = value26
+            self.vOrdinal = value27
+            self.vEmpty = value28
+            self.vStaged = value29
+            self.vStaging = value30
+            self.vHolding = value31
+            self.vClosingNow = value32
+            self.vSpoiled = value33
+            self.vProbing = value34
+            self.vGone = value35
+            self.vWrites = value36
+            self.vCovered = value37
+            self.vProbe = value38
+            self.vSpoiledFor = value39
+            self.vNamedId = value40
+            self.vNamedField = value41
+            self.vNamedKind = value42
+            self.vTaking = value43
+            self.vTook = value44
+            self.vOp = value45
+            self.vRestoring = value46
+            self.vTentative = value47
+            self.vClosingCommand = value48
+            self.vOffered = value49
+            self.vOfferedAt = value50
+            self.vRefusedFor = value51
+            self.vClosedOps = value52
+            self.vClosedFor = value53
+            self.vClosedAt = value54
+            self.vProvisional = value55
+            self.vProvisionalKept = value56
+            self.vStanding = value57
+            self.vProvisionalFound = value58
+            self.vWithdrawFrom = value59
+            self.vUndo = value60
+            self.vUndoKept = value61
+            self.vUndoing = value62
         }
     }
 }

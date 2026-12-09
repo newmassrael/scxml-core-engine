@@ -419,11 +419,11 @@ public final class StaticComposedRelayPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticComposedRelayState {
-        preconditionFailure("StaticComposedRelayPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticComposedRelayPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticComposedRelayTarget] {
-        preconditionFailure("StaticComposedRelayPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticComposedRelayPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticComposedRelayState]? { nil }

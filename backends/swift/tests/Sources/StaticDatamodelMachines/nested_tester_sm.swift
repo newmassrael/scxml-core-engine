@@ -135,7 +135,7 @@ public final class NestedTesterPolicy: InvocablePolicy {
     /// program, as the Rust machine's accessor panics.
     private var sceTestContext: SceTestProfile.ComponentContext {
         guard let context = sceTestContextBound else {
-            preconditionFailure("a test component's context is bound before its machine starts")
+            Swift.preconditionFailure("a test component's context is bound before its machine starts")
         }
         return context
     }
@@ -257,11 +257,11 @@ public final class NestedTesterPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> NestedTesterState {
-        preconditionFailure("NestedTesterPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("NestedTesterPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [NestedTesterTarget] {
-        preconditionFailure("NestedTesterPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("NestedTesterPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [NestedTesterState]? { nil }
@@ -699,7 +699,7 @@ public final class NestedTesterComponent: SceTestProfile.ComponentMachine {
         do {
             try policy.setSessionID(context.name)
         } catch {
-            preconditionFailure("a test component's name is an XML Name, which names a session: \(error)")
+            Swift.preconditionFailure("a test component's name is an XML Name, which names a session: \(error)")
         }
         policy.sceTestContextBound = context
         let machine = Engine(policy: policy)
@@ -712,7 +712,7 @@ public final class NestedTesterComponent: SceTestProfile.ComponentMachine {
             // docs/SCE_TEST_PROFILE.md §12.5).
             try machine.registerEventProcessor("http://sce.dev/ext/test-port") { request in
                 guard let sent = request.value?.value as? any SceTestProfile.TestValue else {
-                    preconditionFailure("a test-port send carries its template's value")
+                    Swift.preconditionFailure("a test-port send carries its template's value")
                 }
                 context.send(request.target, SceTestProfile.Message(event: request.eventName, value: sent))
                 return []
@@ -732,14 +732,14 @@ public final class NestedTesterComponent: SceTestProfile.ComponentMachine {
             // Neither type is under the prefix the runtime reserves for its own
             // processors (`reservedProcessorTypePrefix`), which is all a
             // registration refuses.
-            preconditionFailure("the test profile's doors are no reserved processor type: \(error)")
+            Swift.preconditionFailure("the test profile's doors are no reserved processor type: \(error)")
         }
         // A test component runs no script engine (`test_component::rules::refuse_script_engine`),
         // so its start has no script session to fail and is never refused (docs/adr/0096).
         do {
             try machine.initialize()
         } catch {
-            preconditionFailure("a test component runs no script engine, and its start was refused: \(error)")
+            Swift.preconditionFailure("a test component runs no script engine, and its start was refused: \(error)")
         }
         sceMachine = machine
     }

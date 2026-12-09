@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 31071edc0f3a3c41a1dbae9f64a21be692c4067d95608a5e78bc9b5e39351dd1
+// source-hash: d0b5bbe315f34cacba6d323b0c06fdd2f8a14972b2d2aba2b637eefcfad20fa2
 // source: ordering_gap_end.scxml
 #![doc = "SCE-MAP: ordering_gap_end.scxml:21 :: _forge_body"]
 // SCE-MAP: ordering_gap_end.scxml:21 :: _forge_body
@@ -17,7 +17,7 @@ use super::ordering_slot;
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x31071edc0f3a3c41;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0xd0b5bbe315f34cac;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]

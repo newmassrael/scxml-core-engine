@@ -449,11 +449,11 @@ public final class StaticPayloadEnumUnimportedPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticPayloadEnumUnimportedState {
-        preconditionFailure("StaticPayloadEnumUnimportedPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticPayloadEnumUnimportedPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticPayloadEnumUnimportedTarget] {
-        preconditionFailure("StaticPayloadEnumUnimportedPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticPayloadEnumUnimportedPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticPayloadEnumUnimportedState]? { nil }

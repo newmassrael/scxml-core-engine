@@ -598,11 +598,11 @@ public final class StaticHostKvPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticHostKvState {
-        preconditionFailure("StaticHostKvPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHostKvPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticHostKvTarget] {
-        preconditionFailure("StaticHostKvPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHostKvPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticHostKvState]? { nil }

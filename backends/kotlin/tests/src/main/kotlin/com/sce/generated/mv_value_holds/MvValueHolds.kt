@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: d139efb45351acfb5bdcfc11b51988976c69dea447aeeb3f94896d79c1ce8a34
+// source-hash: 6233c32af3a9f0c7f1b63a5f1820beb53457efd61082e6be65e8c1541346ef0c
 // source: sce:std/merge/mv_value_holds.scxml
 // SCE-MAP: mv_value_holds.scxml:13 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.mv_value_holds
 import com.sce.generated.mv_value.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0xd139efb45351acfbuL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x6233c32af3a9f0c7uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_d139efb45351acfb: ULong = 0xd139efb45351acfbuL
+const val SCE_DOCUMENT_DIGEST_6233c32af3a9f0c7: ULong = 0x6233c32af3a9f0c7uL
 
 fun mvValueHolds(values: List<MvValuePayload>, probe: MvValuePayload): Boolean {
     var found: Boolean = false

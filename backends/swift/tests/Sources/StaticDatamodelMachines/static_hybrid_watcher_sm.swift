@@ -243,11 +243,11 @@ public final class StaticHybridWatcherPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticHybridWatcherState {
-        preconditionFailure("StaticHybridWatcherPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHybridWatcherPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticHybridWatcherTarget] {
-        preconditionFailure("StaticHybridWatcherPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHybridWatcherPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticHybridWatcherState]? { nil }

@@ -441,11 +441,11 @@ public final class StaticInvokeChannelsPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeChannelsState {
-        preconditionFailure("StaticInvokeChannelsPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeChannelsPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeChannelsTarget] {
-        preconditionFailure("StaticInvokeChannelsPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeChannelsPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeChannelsState]? { nil }
@@ -1083,16 +1083,16 @@ public final class StaticInvokeChannelsPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneCam0, let due = sceInvokeChildCam0?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneCam1, let due = sceInvokeChildCam1?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneCam2, let due = sceInvokeChildCam2?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneCam3, let due = sceInvokeChildCam3?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

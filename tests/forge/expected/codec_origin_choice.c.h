@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_ORIGIN_CHOICE_H
-#define SCE_FORGE_CODEC_ORIGIN_CHOICE_H
+#ifndef SCE_C_GENERATED_CODEC_ORIGIN_CHOICE_H
+#define SCE_C_GENERATED_CODEC_ORIGIN_CHOICE_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 #include "codec_origin_leaf.h"
 #include "codec_origin_scalar.h"
 
@@ -254,4 +254,4 @@ static inline sce_forge_codec_status_t codec_origin_choice_encode_to_buf(const c
     return _st;
 }
 
-#endif  /* SCE_FORGE_CODEC_ORIGIN_CHOICE_H */
+#endif  /* SCE_C_GENERATED_CODEC_ORIGIN_CHOICE_H */

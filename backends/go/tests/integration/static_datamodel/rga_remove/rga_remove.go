@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e2bf212dfcacc07a5f234cb226581db9ed3d138a2139d84366a976d9c4f3be1d
+// source-hash: 7f5bed14f277c3181be39e3314a85f28e1516688c80a0462edf0fa89d060a5fb
 // source: sce:std/merge/rga_remove.scxml
 // SCE-MAP: rga_remove.scxml:20 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0xe2bf212dfcacc07a
+const SceDocumentDigest uint64 = 0x7f5bed14f277c318
 
 func RgaRemove(gone []sce_rga_gone.RgaGonePayload, removal sce_rga_gone.RgaGonePayload) (sceValue []sce_rga_gone.RgaGonePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

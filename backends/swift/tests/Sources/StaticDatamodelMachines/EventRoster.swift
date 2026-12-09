@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3cddce7af437606ca21e2ae633d8f99b588c204b8215299750b257f6b94f5dd1
+// source-hash: d80c5dce8214d38b6fa1ea6dad240e6b53ca096c247d0dc5ec70f9d4a28329d2
 // source: event_roster.scxml
 // SCE-MAP: event_roster.scxml:10 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_EventRoster_3cddce7af437606c {}
+public enum SceDocumentDigest_EventRoster_d80c5dce8214d38b {}
 
 public enum EventRoster {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x3cddce7af437606c
+    public static let sceDocumentDigest: UInt64 = 0xd80c5dce8214d38b
 
     public static func eventRoster(_ roster: [EventMemberPayload], _ node: UInt64, _ role: UInt8) throws(AlgorithmError) -> [EventMemberPayload] {
         var out: [EventMemberPayload] = []

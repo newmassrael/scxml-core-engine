@@ -2742,9 +2742,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="outcome">
-            self.v_outcome = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
-                &&ev.bundle[..],
-            );
+            self.v_outcome.assign_within::<64>(&&ev.bundle[..]);
 
             // W3C SCXML 5.3: <assign location="verdict">
             self.v_verdict = RequestLifeVerdictEnum::Ok;
@@ -2938,9 +2936,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="holder">
-            self.v_holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
-                &&ev.holder[..],
-            );
+            self.v_holder.assign_within::<64>(&&ev.holder[..]);
 
             // W3C SCXML 5.3: <assign location="attempt">
             let sce_failed =
@@ -2990,9 +2986,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="holder">
-            self.v_holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
-                &&ev.holder[..],
-            );
+            self.v_holder.assign_within::<64>(&&ev.holder[..]);
 
             // W3C SCXML 5.3: <assign location="attempt">
             let sce_failed =
@@ -3059,9 +3053,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="holder">
-            self.v_holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
-                &&ev.holder[..],
-            );
+            self.v_holder.assign_within::<64>(&&ev.holder[..]);
 
             // W3C SCXML 5.3: <assign location="attempt">
             let sce_failed =
@@ -3213,9 +3205,7 @@ impl RequestLifePolicy {
         // W3C SCXML 4.9: a transition's content is one block; an error ends it.
         'action_block: {
             // W3C SCXML 5.3: <assign location="outcome">
-            self.v_outcome = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
-                &&ev.bundle[..],
-            );
+            self.v_outcome.assign_within::<64>(&&ev.bundle[..]);
 
             // W3C SCXML 5.3: <assign location="verdict">
             self.v_verdict = RequestLifeVerdictEnum::Ok;

@@ -7,8 +7,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_LINK_LEND_H
-#define SCE_FORGE_LINK_LEND_H
+#ifndef SCE_C_GENERATED_LINK_LEND_H
+#define SCE_C_GENERATED_LINK_LEND_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -334,4 +334,4 @@ int link_lend_enter_complete(struct link_lend_caller *sce_seam_caller, uint64_t 
 }
 #endif
 
-#endif  /* SCE_FORGE_LINK_LEND_H */
+#endif  /* SCE_C_GENERATED_LINK_LEND_H */

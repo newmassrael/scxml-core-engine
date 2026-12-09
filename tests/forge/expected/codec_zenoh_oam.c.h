@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_ZENOH_OAM_H
-#define SCE_FORGE_CODEC_ZENOH_OAM_H
+#ifndef SCE_C_GENERATED_CODEC_ZENOH_OAM_H
+#define SCE_C_GENERATED_CODEC_ZENOH_OAM_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 #include "codec_zenoh_ext_entry.h"
 #include "codec_zenoh_ext_unit.h"
 #include "codec_zenoh_ext_zint.h"
@@ -470,4 +470,4 @@ static inline void codec_zenoh_oam_set_z(codec_zenoh_oam_t *self, bool v) {
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_ZENOH_OAM_H */
+#endif  /* SCE_C_GENERATED_CODEC_ZENOH_OAM_H */

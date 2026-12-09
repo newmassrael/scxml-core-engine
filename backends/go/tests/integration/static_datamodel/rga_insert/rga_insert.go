@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 607b51c541cf644947e40240456418f014ad0d48b2c61feb6768156929cb6290
+// source-hash: 41b59af5497cf320c165819fb31df74e5a97f821086c9d344ae17ad5397c5405
 // source: sce:std/merge/rga_insert.scxml
 // SCE-MAP: rga_insert.scxml:25 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x607b51c541cf6449
+const SceDocumentDigest uint64 = 0x41b59af5497cf320
 
 func RgaInsert(nodes []sce_rga_node.RgaNodePayload, node sce_rga_node.RgaNodePayload) (sceValue []sce_rga_node.RgaNodePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

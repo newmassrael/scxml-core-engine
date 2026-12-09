@@ -216,11 +216,11 @@ public final class ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv2Policy: Inv
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv2State {
-        preconditionFailure("ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv2Policy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv2Policy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv2Target] {
-        preconditionFailure("ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv2Policy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv2Policy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [ABadInvokeArgumentIsReportedOnceSceSynthInvokeInv2State]? { nil }

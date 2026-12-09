@@ -8,8 +8,8 @@
 /* RFC §synth-5-J-5 emitter table: `static T <snake>(...)` with `bytes` */
 /* lowered to the borrowed `sce_forge_bytes_view_t` (zero-copy). */
 
-#ifndef SCE_FORGE_ALGORITHM_LCG_TABLE_H
-#define SCE_FORGE_ALGORITHM_LCG_TABLE_H
+#ifndef SCE_C_GENERATED_ALGORITHM_LCG_TABLE_H
+#define SCE_C_GENERATED_ALGORITHM_LCG_TABLE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -20,4 +20,4 @@ static inline uint32_t algorithm_lcg_table(uint8_t n) {
     return LCG_TABLE[n & 15];
 }
 
-#endif  /* SCE_FORGE_ALGORITHM_LCG_TABLE_H */
+#endif  /* SCE_C_GENERATED_ALGORITHM_LCG_TABLE_H */

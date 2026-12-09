@@ -218,11 +218,11 @@ public final class AChildMaySendManyEventsInOneTickPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AChildMaySendManyEventsInOneTickState {
-        preconditionFailure("AChildMaySendManyEventsInOneTickPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AChildMaySendManyEventsInOneTickPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AChildMaySendManyEventsInOneTickTarget] {
-        preconditionFailure("AChildMaySendManyEventsInOneTickPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AChildMaySendManyEventsInOneTickPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AChildMaySendManyEventsInOneTickState]? { nil }
@@ -403,7 +403,7 @@ public final class AChildMaySendManyEventsInOneTickPolicy: InvocablePolicy {
     /// no session.
     private var scriptSession: LuaState {
         guard let lua else {
-            preconditionFailure("the script session of AChildMaySendManyEventsInOneTick was asked for before a start established it")
+            Swift.preconditionFailure("the script session of AChildMaySendManyEventsInOneTick was asked for before a start established it")
         }
         return lua
     }
@@ -471,7 +471,7 @@ public final class AChildMaySendManyEventsInOneTickPolicy: InvocablePolicy {
                     defer { try? session.setGlobal("_scxml_seed", .nilValue) }
                     try session.defineGlobal(
                         id,
-                        as: "(function() local value, isJson = JSON._parse_document(_scxml_seed) if not isJson then error(\"the handed value is not JSON\") end return value end)()",
+                        as: "(function() local value, isJson = _sce_engine.JSON._parse_document(_scxml_seed) if not isJson then _sce_engine.error(\"the handed value is not JSON\") end return value end)()",
                         chunkName: "=seed"
                     )
                 }
@@ -540,7 +540,7 @@ public final class AChildMaySendManyEventsInOneTickPolicy: InvocablePolicy {
     private func beginForeach(_ depth: Int, _ array: String) -> Int? {
         let slot = "_scxml_foreach_\(depth)"
         let copied = executeScript(
-            "local source = \(array); if not _isArray(source) then error('<foreach> array is not an array') end; "
+            "local source = \(array); if not _isArray(source) then _sce_engine.error('<foreach> array is not an array') end; "
                 + "local copy = {}; for i = 1, #source do copy[i] = source[i] end; \(slot) = copy",
             name: "=foreach")
         guard copied, case .integer(let count)? = try? scriptSession.evaluate("#\(slot)", name: "=foreach") else {
@@ -568,7 +568,7 @@ public final class AChildMaySendManyEventsInOneTickPolicy: InvocablePolicy {
     /// function) is `null`, and an expression that cannot be run is nil (the caller's `error.execution`).
     private func evaluateJSON(_ expression: String) -> String? {
         do {
-            if case .string(let text) = try scriptSession.evaluate("JSON.stringify(\(expression))", name: "=value") {
+            if case .string(let text) = try scriptSession.evaluate("_sce_engine.JSON.stringify(\(expression))", name: "=value") {
                 return text
             }
             return "null"
@@ -588,11 +588,11 @@ public final class AChildMaySendManyEventsInOneTickPolicy: InvocablePolicy {
             // is kept in a global the kind and the value are then read from.
             try session.defineGlobal("_scxml_seed_value", as: expression, chunkName: "=seed")
             defer { try? session.setGlobal("_scxml_seed_value", .nilValue) }
-            let kind = try session.evaluate("type(_scxml_seed_value)", name: "=seed")
+            let kind = try session.evaluate("_sce_engine.type(_scxml_seed_value)", name: "=seed")
             if case .string(let name) = kind, ["boolean", "number", "string"].contains(name) {
                 return .scalar(try session.evaluate("_scxml_seed_value", name: "=seed"))
             }
-            if case .string(let text) = try session.evaluate("JSON.stringify(_scxml_seed_value)", name: "=seed") {
+            if case .string(let text) = try session.evaluate("_sce_engine.JSON.stringify(_scxml_seed_value)", name: "=seed") {
                 return .json(text)
             }
             return .json("null")
@@ -827,7 +827,7 @@ public final class AChildMaySendManyEventsInOneTickPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneChatty, let due = sceInvokeChildChatty?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: a6185feec05e169357ee1fd35faa04f86d959153c41d1eb6424537ee925168cb
+// source-hash: a1cee9c136ae26771959ba2cbbd305cdf8dd701a47d24b9c6aff4bb43ce53561
 // source: algorithm_ledger_add.scxml
 // SCE-MAP: algorithm_ledger_add.scxml:8 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_LedgerAdd_a6185feec05e1693 {}
+public enum SceDocumentDigest_LedgerAdd_a1cee9c136ae2677 {}
 
 public enum LedgerAdd {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xa6185feec05e1693
+    public static let sceDocumentDigest: UInt64 = 0xa1cee9c136ae2677
 
     public static func ledgerAdd(_ entries: [SchemaEntryPayload], _ id: UInt32, _ amount: Int32) throws(AlgorithmError) -> [SchemaEntryPayload] {
         let fresh: SchemaEntryPayload = SchemaEntryPayload(id: id, amount: amount)

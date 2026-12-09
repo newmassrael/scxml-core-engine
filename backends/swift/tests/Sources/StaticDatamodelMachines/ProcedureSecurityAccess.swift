@@ -50,7 +50,7 @@ public final class ProcedureSecurityAccess: ProcedureStateMachine {
     private var vRetryCount: Int32 = 0
 
     // <sce:helper> DI closures: each fails fast until the host sets it.
-    private var vComputeKey: ([UInt8]) -> [UInt8] = { _ in fatalError("helper 'computeKey' not set: call setComputeKey() before runToCompletion()") }
+    private var vComputeKey: ([UInt8]) -> [UInt8] = { _ in Swift.fatalError("helper 'computeKey' not set: call setComputeKey() before runToCompletion()") }
 
     public init() {}
 

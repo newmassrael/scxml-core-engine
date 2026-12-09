@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6a327a9ee376f39fed99384c28d6c7322bb1b8f2f648e5239005cc68b7e61b33
+// source-hash: b8f6a1ccd6d67dbc60c9af2790785a24152a6e85178ad07e3dffdf1c93d6352b
 // source: algorithm_ledger_ids.scxml
 // SCE-MAP: algorithm_ledger_ids.scxml:5 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_LedgerIds_6a327a9ee376f39f {}
+public enum SceDocumentDigest_LedgerIds_b8f6a1ccd6d67dbc {}
 
 public enum LedgerIds {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x6a327a9ee376f39f
+    public static let sceDocumentDigest: UInt64 = 0xb8f6a1ccd6d67dbc
 
     public static func ledgerIds(_ ids: [UInt32]) throws(AlgorithmError) -> UInt32 {
         var sum: UInt32 = 0

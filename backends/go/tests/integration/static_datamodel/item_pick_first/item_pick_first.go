@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 201c2cab5ec09a038ee2711905bb9880b83643fb3a8f60755c85d8c1bcc38efa
+// source-hash: 955e16b263fba8189583f43bbd492cc15d2e3a617cfe9c64d08a2da1b4f5de3f
 // source: algorithm_item_pick_first.scxml
 // SCE-MAP: algorithm_item_pick_first.scxml:9 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x201c2cab5ec09a03
+const SceDocumentDigest uint64 = 0x955e16b263fba818
 
 func ItemPickFirst(items []sce_schema_item_pick.SchemaItemPickPayload, least int32) optional.Of[sce_schema_item_pick.SchemaItemPickPayload] {
     var found optional.Of[sce_schema_item_pick.SchemaItemPickPayload] = optional.None[sce_schema_item_pick.SchemaItemPickPayload]()

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: d3495fb62176332a10644d56c21a8821d7d8d4139f8e29b449e0d708325991a4
+// source-hash: 2f8e76553166e2f9d168af377639615c11c33034e2d2f79ad6641ec870227504
 // source: causal_lacks.scxml
 // SCE-MAP: causal_lacks.scxml:16 :: _forge_body
 
@@ -17,7 +17,7 @@
 
 // The digest of the document this unit is generated from (docs/adr/0174): a unit
 // that names this header by its path is held to it where the two are compiled.
-#define SCE_DOCUMENT_DIGEST_CAUSAL_LACKS 0xd3495fb62176332aULL
+#define SCE_DOCUMENT_DIGEST_CAUSAL_LACKS 0x2f8e76553166e2f9ULL
 
 #include "causal_entry.h"
 #include <cstddef>

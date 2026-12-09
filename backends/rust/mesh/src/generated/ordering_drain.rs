@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6be628dc74cbb60a0fd003c6e4701135574abf3892ac204430511471fe19fe07
+// source-hash: 7bc823c79f1f4fe443d7dd8772a7910f47b6bdb0f0364d4ac7e742d8296003a6
 // source: ordering_drain.scxml
 #![doc = "SCE-MAP: ordering_drain.scxml:15 :: _forge_body"]
 // SCE-MAP: ordering_drain.scxml:15 :: _forge_body
@@ -17,7 +17,7 @@ use super::ordering_slot;
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x6be628dc74cbb60a;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x7bc823c79f1f4fe4;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]

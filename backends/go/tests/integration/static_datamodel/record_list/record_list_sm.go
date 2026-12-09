@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b87546ebc420a9249cfc45646de1afd3c761f6fbf2621f6aaf91fd1fae6ac28f
+// source-hash: ed33cd28901bf36d1305aa0cca02498c7b79aea2889b4a9711763ae71e46cc1c
 // source: sce:std/shared/record_list.scxml
 
 
@@ -1810,12 +1810,12 @@ const RecordListLimitSharedUndo uint32 = 512
 // this machine names when every record schema it holds is in its first
 // revision (docs/adr/0045, section 2). The generator computes it once, so it is
 // the text every backend's constant is.
-const RecordListSavedShapeFormat2 = "c6779279e566c8bceb786919ac42a1b6e825b9906726e5ea2e9970ab8dd06ac2"
+const RecordListSavedShapeFormat2 = "fa6a98f8cf62a96ff3b76a12876ad8e1bdaab52305ca0536e9d50e8f257a9409"
 
 // RecordListSavedShapeFormat2Revised is the shape a format-2 saved state
 // of this machine names when it names a later revision of a record schema or
 // an enum.
-const RecordListSavedShapeFormat2Revised = "6de25742cdda2d2175b8af7453fd27733dbd4b9a54c816dcdeaa0a1c5375c98d"
+const RecordListSavedShapeFormat2Revised = "860105c291b5f745b48c5c147734703a70c82353e3d080c9fd73634360a92197"
 
 // RecordListSavedEnumKeys names each enum a value of a saved state of
 // this machine is of, by its document (docs/adr/0044): the key `revisions`
@@ -1833,10 +1833,10 @@ var RecordListSavedEnumKeys = [...]string{
 // one saved at an earlier revision of a record schema is read with each field a
 // later revision added at its default.
 var RecordListSavedShape = sce.SavedShape{
-	First:          "54ae020ce3da36cbee2cb77e732b4a4d1632678b6aeefc2b1779783ccc1103af",
-	Revised:        "4bdb42f302b58cee24b7a9a585b8c61922676c367d9f9d9e2a85a4479016f03f",
-	Format2First:   "c6779279e566c8bceb786919ac42a1b6e825b9906726e5ea2e9970ab8dd06ac2",
-	Format2Revised: "6de25742cdda2d2175b8af7453fd27733dbd4b9a54c816dcdeaa0a1c5375c98d",
+	First:          "2d46162ef0e731e8285783924b89e91b5a23b9e9af9652f0f4ac695ae86c0869",
+	Revised:        "a60a9d95ecec66485a61ef0a4b996e41beffff0ba90589158bd475ae095e41eb",
+	Format2First:   "fa6a98f8cf62a96ff3b76a12876ad8e1bdaab52305ca0536e9d50e8f257a9409",
+	Format2Revised: "860105c291b5f745b48c5c147734703a70c82353e3d080c9fd73634360a92197",
 	Records: []sce.RecordLineage{
 		{
 			Event:     "merge.hlc_timestamp",
@@ -1880,6 +1880,7 @@ var RecordListSavedShape = sce.SavedShape{
 			Holders: []sce.RecordHolder{
 				{Variable: "adds", List: true},
 				{Variable: "one", List: true},
+				{Variable: "unwound", List: true},
 				{Variable: "entry", List: false},
 			},
 		},
@@ -2022,6 +2023,7 @@ func (p *RecordListPolicy) savedVariables() *sce.JSONObject {
 	variables.Set("dot", p.vDot.ToSaved())
 	variables.Set("adds", sce.SavedWriteList(p.vAdds, func(r RecordListEntryRecord) any { return r.ToSaved() }))
 	variables.Set("one", sce.SavedWriteList(p.vOne, func(r RecordListEntryRecord) any { return r.ToSaved() }))
+	variables.Set("unwound", sce.SavedWriteList(p.vUnwound, func(r RecordListEntryRecord) any { return r.ToSaved() }))
 	variables.Set("entry", p.vEntry.ToSaved())
 	variables.Set("values", sce.SavedWriteList(p.vValues, func(r RecordListValueRecord) any { return r.ToSaved() }))
 	variables.Set("held", p.vHeld.ToSaved())
@@ -2137,7 +2139,12 @@ func RecordListJudge(saved *sce.SavedState) error {
 	}
 	if raw, err := grown.Variable("one"); err != nil {
 		return err
-	} else if _, err := sce.SavedReadList(raw, "one", 1024, RecordListEntryRecordFromSaved); err != nil {
+	} else if _, err := sce.SavedReadList(raw, "one", 1, RecordListEntryRecordFromSaved); err != nil {
+		return err
+	}
+	if raw, err := grown.Variable("unwound"); err != nil {
+		return err
+	} else if _, err := sce.SavedReadList(raw, "unwound", 1024, RecordListEntryRecordFromSaved); err != nil {
 		return err
 	}
 	if raw, err := grown.Variable("entry"); err != nil {
@@ -2494,447 +2501,455 @@ func RecordListRestoreAt(policy *RecordListPolicy, saved *sce.SavedState, clock 
 	if err != nil {
 		return nil, err
 	}
-	read7, err := sce.SavedReadList(raw7, "one", 1024, RecordListEntryRecordFromSaved)
+	read7, err := sce.SavedReadList(raw7, "one", 1, RecordListEntryRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw8, err := grown.Variable("entry")
+	raw8, err := grown.Variable("unwound")
 	if err != nil {
 		return nil, err
 	}
-	read8, err := RecordListEntryRecordFromSaved(raw8, "entry")
+	read8, err := sce.SavedReadList(raw8, "unwound", 1024, RecordListEntryRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw9, err := grown.Variable("values")
+	raw9, err := grown.Variable("entry")
 	if err != nil {
 		return nil, err
 	}
-	read9, err := sce.SavedReadList(raw9, "values", 512, RecordListValueRecordFromSaved)
+	read9, err := RecordListEntryRecordFromSaved(raw9, "entry")
 	if err != nil {
 		return nil, err
 	}
-	raw10, err := grown.Variable("held")
+	raw10, err := grown.Variable("values")
 	if err != nil {
 		return nil, err
 	}
-	read10, err := RecordListValueRecordFromSaved(raw10, "held")
+	read10, err := sce.SavedReadList(raw10, "values", 512, RecordListValueRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw11, err := grown.Variable("shareId")
+	raw11, err := grown.Variable("held")
 	if err != nil {
 		return nil, err
 	}
-	read11, err := sce.SavedReadUint32(raw11, "shareId")
+	read11, err := RecordListValueRecordFromSaved(raw11, "held")
 	if err != nil {
 		return nil, err
 	}
-	raw12, err := grown.Variable("shareField")
+	raw12, err := grown.Variable("shareId")
 	if err != nil {
 		return nil, err
 	}
-	read12, err := sce.SavedReadUint16(raw12, "shareField")
+	read12, err := sce.SavedReadUint32(raw12, "shareId")
 	if err != nil {
 		return nil, err
 	}
-	raw13, err := grown.Variable("wasLive")
+	raw13, err := grown.Variable("shareField")
 	if err != nil {
 		return nil, err
 	}
-	read13, err := sce.SavedReadBool(raw13, "wasLive")
+	read13, err := sce.SavedReadUint16(raw13, "shareField")
 	if err != nil {
 		return nil, err
 	}
-	raw14, err := grown.Variable("present")
+	raw14, err := grown.Variable("wasLive")
 	if err != nil {
 		return nil, err
 	}
-	read14, err := sce.SavedReadBool(raw14, "present")
+	read14, err := sce.SavedReadBool(raw14, "wasLive")
 	if err != nil {
 		return nil, err
 	}
-	raw15, err := grown.Variable("refusals")
+	raw15, err := grown.Variable("present")
 	if err != nil {
 		return nil, err
 	}
-	read15, err := sce.SavedReadUint32(raw15, "refusals")
+	read15, err := sce.SavedReadBool(raw15, "present")
 	if err != nil {
 		return nil, err
 	}
-	raw16, err := grown.Variable("roomValues")
+	raw16, err := grown.Variable("refusals")
 	if err != nil {
 		return nil, err
 	}
-	read16, err := sce.SavedReadUint32(raw16, "roomValues")
+	read16, err := sce.SavedReadUint32(raw16, "refusals")
 	if err != nil {
 		return nil, err
 	}
-	raw17, err := grown.Variable("full")
+	raw17, err := grown.Variable("roomValues")
 	if err != nil {
 		return nil, err
 	}
-	read17, err := sce.SavedReadUint32(raw17, "full")
+	read17, err := sce.SavedReadUint32(raw17, "roomValues")
 	if err != nil {
 		return nil, err
 	}
-	raw18, err := grown.Variable("roster")
+	raw18, err := grown.Variable("full")
 	if err != nil {
 		return nil, err
 	}
-	read18, err := sce.SavedReadList(raw18, "roster", 64, RecordListMemberRecordFromSaved)
+	read18, err := sce.SavedReadUint32(raw18, "full")
 	if err != nil {
 		return nil, err
 	}
-	raw19, err := grown.Variable("denied")
+	raw19, err := grown.Variable("roster")
 	if err != nil {
 		return nil, err
 	}
-	read19, err := sce.SavedReadUint32(raw19, "denied")
+	read19, err := sce.SavedReadList(raw19, "roster", 64, RecordListMemberRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw20, err := grown.Variable("forbidden")
+	raw20, err := grown.Variable("denied")
 	if err != nil {
 		return nil, err
 	}
-	read20, err := sce.SavedReadBool(raw20, "forbidden")
+	read20, err := sce.SavedReadUint32(raw20, "denied")
 	if err != nil {
 		return nil, err
 	}
-	raw21, err := grown.Variable("authorized")
+	raw21, err := grown.Variable("forbidden")
 	if err != nil {
 		return nil, err
 	}
-	read21, err := sce.SavedReadBool(raw21, "authorized")
+	read21, err := sce.SavedReadBool(raw21, "forbidden")
 	if err != nil {
 		return nil, err
 	}
-	raw22, err := grown.Variable("announce")
+	raw22, err := grown.Variable("authorized")
 	if err != nil {
 		return nil, err
 	}
-	read22, err := sce.SavedReadBool(raw22, "announce")
+	read22, err := sce.SavedReadBool(raw22, "authorized")
 	if err != nil {
 		return nil, err
 	}
-	raw23, err := grown.Variable("announced")
+	raw23, err := grown.Variable("announce")
 	if err != nil {
 		return nil, err
 	}
-	read23, err := sce.SavedReadUint32(raw23, "announced")
+	read23, err := sce.SavedReadBool(raw23, "announce")
 	if err != nil {
 		return nil, err
 	}
-	raw24, err := grown.Variable("moved")
+	raw24, err := grown.Variable("announced")
 	if err != nil {
 		return nil, err
 	}
-	read24, err := sce.SavedReadList(raw24, "moved", 64, sce.SavedReadUint64)
+	read24, err := sce.SavedReadUint32(raw24, "announced")
 	if err != nil {
 		return nil, err
 	}
-	raw25, err := grown.Variable("listed")
+	raw25, err := grown.Variable("moved")
 	if err != nil {
 		return nil, err
 	}
-	read25, err := sce.SavedReadBool(raw25, "listed")
+	read25, err := sce.SavedReadList(raw25, "moved", 64, sce.SavedReadUint64)
 	if err != nil {
 		return nil, err
 	}
-	raw26, err := grown.Variable("live")
+	raw26, err := grown.Variable("listed")
 	if err != nil {
 		return nil, err
 	}
-	read26, err := sce.SavedReadList(raw26, "live", 512, RecordListValueRecordFromSaved)
+	read26, err := sce.SavedReadBool(raw26, "listed")
 	if err != nil {
 		return nil, err
 	}
-	raw27, err := grown.Variable("ordinal")
+	raw27, err := grown.Variable("live")
 	if err != nil {
 		return nil, err
 	}
-	read27, err := sce.SavedReadUint32(raw27, "ordinal")
+	read27, err := sce.SavedReadList(raw27, "live", 512, RecordListValueRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw28, err := grown.Variable("empty")
+	raw28, err := grown.Variable("ordinal")
 	if err != nil {
 		return nil, err
 	}
-	read28, err := RecordListValueRecordFromSaved(raw28, "empty")
+	read28, err := sce.SavedReadUint32(raw28, "ordinal")
 	if err != nil {
 		return nil, err
 	}
-	raw29, err := grown.Variable("staged")
+	raw29, err := grown.Variable("empty")
 	if err != nil {
 		return nil, err
 	}
-	read29, err := sce.SavedReadList(raw29, "staged", 32, RecordListStagedRecordFromSaved)
+	read29, err := RecordListValueRecordFromSaved(raw29, "empty")
 	if err != nil {
 		return nil, err
 	}
-	raw30, err := grown.Variable("staging")
+	raw30, err := grown.Variable("staged")
 	if err != nil {
 		return nil, err
 	}
-	read30, err := RecordListStagedRecordFromSaved(raw30, "staging")
+	read30, err := sce.SavedReadList(raw30, "staged", 32, RecordListStagedRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw31, err := grown.Variable("holding")
+	raw31, err := grown.Variable("staging")
 	if err != nil {
 		return nil, err
 	}
-	read31, err := sce.SavedReadBool(raw31, "holding")
+	read31, err := RecordListStagedRecordFromSaved(raw31, "staging")
 	if err != nil {
 		return nil, err
 	}
-	raw32, err := grown.Variable("closingNow")
+	raw32, err := grown.Variable("holding")
 	if err != nil {
 		return nil, err
 	}
-	read32, err := sce.SavedReadInt64(raw32, "closingNow")
+	read32, err := sce.SavedReadBool(raw32, "holding")
 	if err != nil {
 		return nil, err
 	}
-	raw33, err := grown.Variable("spoiled")
+	raw33, err := grown.Variable("closingNow")
 	if err != nil {
 		return nil, err
 	}
-	read33, err := sce.SavedReadBool(raw33, "spoiled")
+	read33, err := sce.SavedReadInt64(raw33, "closingNow")
 	if err != nil {
 		return nil, err
 	}
-	raw34, err := grown.Variable("probing")
+	raw34, err := grown.Variable("spoiled")
 	if err != nil {
 		return nil, err
 	}
-	read34, err := sce.SavedReadBool(raw34, "probing")
+	read34, err := sce.SavedReadBool(raw34, "spoiled")
 	if err != nil {
 		return nil, err
 	}
-	raw35, err := grown.Variable("gone")
+	raw35, err := grown.Variable("probing")
 	if err != nil {
 		return nil, err
 	}
-	read35, err := sce.SavedReadUint32(raw35, "gone")
+	read35, err := sce.SavedReadBool(raw35, "probing")
 	if err != nil {
 		return nil, err
 	}
-	raw36, err := grown.Variable("writes")
+	raw36, err := grown.Variable("gone")
 	if err != nil {
 		return nil, err
 	}
-	read36, err := sce.SavedReadUint32(raw36, "writes")
+	read36, err := sce.SavedReadUint32(raw36, "gone")
 	if err != nil {
 		return nil, err
 	}
-	raw37, err := grown.Variable("covered")
+	raw37, err := grown.Variable("writes")
 	if err != nil {
 		return nil, err
 	}
-	read37, err := sce.SavedReadBool(raw37, "covered")
+	read37, err := sce.SavedReadUint32(raw37, "writes")
 	if err != nil {
 		return nil, err
 	}
-	raw38, err := grown.Variable("probe")
+	raw38, err := grown.Variable("covered")
 	if err != nil {
 		return nil, err
 	}
-	read38, err := RecordListRefusalEnumFromSaved(raw38, "probe")
+	read38, err := sce.SavedReadBool(raw38, "covered")
 	if err != nil {
 		return nil, err
 	}
-	raw39, err := grown.Variable("spoiledFor")
+	raw39, err := grown.Variable("probe")
 	if err != nil {
 		return nil, err
 	}
-	read39, err := RecordListRefusalEnumFromSaved(raw39, "spoiledFor")
+	read39, err := RecordListRefusalEnumFromSaved(raw39, "probe")
 	if err != nil {
 		return nil, err
 	}
-	raw40, err := grown.Variable("namedId")
+	raw40, err := grown.Variable("spoiledFor")
 	if err != nil {
 		return nil, err
 	}
-	read40, err := sce.SavedReadUint32(raw40, "namedId")
+	read40, err := RecordListRefusalEnumFromSaved(raw40, "spoiledFor")
 	if err != nil {
 		return nil, err
 	}
-	raw41, err := grown.Variable("namedField")
+	raw41, err := grown.Variable("namedId")
 	if err != nil {
 		return nil, err
 	}
-	read41, err := sce.SavedReadUint16(raw41, "namedField")
+	read41, err := sce.SavedReadUint32(raw41, "namedId")
 	if err != nil {
 		return nil, err
 	}
-	raw42, err := grown.Variable("namedKind")
+	raw42, err := grown.Variable("namedField")
 	if err != nil {
 		return nil, err
 	}
-	read42, err := RecordListCommandEnumFromSaved(raw42, "namedKind")
+	read42, err := sce.SavedReadUint16(raw42, "namedField")
 	if err != nil {
 		return nil, err
 	}
-	raw43, err := grown.Variable("taking")
+	raw43, err := grown.Variable("namedKind")
 	if err != nil {
 		return nil, err
 	}
-	read43, err := sce.SavedReadList(raw43, "taking", 64, RecordListOpRecordFromSaved)
+	read43, err := RecordListCommandEnumFromSaved(raw43, "namedKind")
 	if err != nil {
 		return nil, err
 	}
-	raw44, err := grown.Variable("took")
+	raw44, err := grown.Variable("taking")
 	if err != nil {
 		return nil, err
 	}
-	read44, err := sce.SavedReadUint32(raw44, "took")
+	read44, err := sce.SavedReadList(raw44, "taking", 64, RecordListOpRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw45, err := grown.Variable("op")
+	raw45, err := grown.Variable("took")
 	if err != nil {
 		return nil, err
 	}
-	read45, err := RecordListOpRecordFromSaved(raw45, "op")
+	read45, err := sce.SavedReadUint32(raw45, "took")
 	if err != nil {
 		return nil, err
 	}
-	raw46, err := grown.Variable("restoring")
+	raw46, err := grown.Variable("op")
 	if err != nil {
 		return nil, err
 	}
-	read46, err := sce.SavedReadBool(raw46, "restoring")
+	read46, err := RecordListOpRecordFromSaved(raw46, "op")
 	if err != nil {
 		return nil, err
 	}
-	raw47, err := grown.Variable("tentative")
+	raw47, err := grown.Variable("restoring")
 	if err != nil {
 		return nil, err
 	}
-	read47, err := sce.SavedReadBool(raw47, "tentative")
+	read47, err := sce.SavedReadBool(raw47, "restoring")
 	if err != nil {
 		return nil, err
 	}
-	raw48, err := grown.Variable("closingCommand")
+	raw48, err := grown.Variable("tentative")
 	if err != nil {
 		return nil, err
 	}
-	read48, err := sce.SavedReadUint64(raw48, "closingCommand")
+	read48, err := sce.SavedReadBool(raw48, "tentative")
 	if err != nil {
 		return nil, err
 	}
-	raw49, err := grown.Variable("offered")
+	raw49, err := grown.Variable("closingCommand")
 	if err != nil {
 		return nil, err
 	}
-	read49, err := sce.SavedReadList(raw49, "offered", 64, RecordListOpRecordFromSaved)
+	read49, err := sce.SavedReadUint64(raw49, "closingCommand")
 	if err != nil {
 		return nil, err
 	}
-	raw50, err := grown.Variable("offeredAt")
+	raw50, err := grown.Variable("offered")
 	if err != nil {
 		return nil, err
 	}
-	read50, err := RecordListHlcRecordFromSaved(raw50, "offeredAt")
+	read50, err := sce.SavedReadList(raw50, "offered", 64, RecordListOpRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw51, err := grown.Variable("refusedFor")
+	raw51, err := grown.Variable("offeredAt")
 	if err != nil {
 		return nil, err
 	}
-	read51, err := RecordListRefusalEnumFromSaved(raw51, "refusedFor")
+	read51, err := RecordListHlcRecordFromSaved(raw51, "offeredAt")
 	if err != nil {
 		return nil, err
 	}
-	raw52, err := grown.Variable("closedOps")
+	raw52, err := grown.Variable("refusedFor")
 	if err != nil {
 		return nil, err
 	}
-	read52, err := sce.SavedReadUint32(raw52, "closedOps")
+	read52, err := RecordListRefusalEnumFromSaved(raw52, "refusedFor")
 	if err != nil {
 		return nil, err
 	}
-	raw53, err := grown.Variable("closedFor")
+	raw53, err := grown.Variable("closedOps")
 	if err != nil {
 		return nil, err
 	}
-	read53, err := sce.SavedReadOptional(raw53, "closedFor", RecordListRefusalEnumFromSaved, optional.None[RecordListRefusalEnum], optional.Some[RecordListRefusalEnum])
+	read53, err := sce.SavedReadUint32(raw53, "closedOps")
 	if err != nil {
 		return nil, err
 	}
-	raw54, err := grown.Variable("closedAt")
+	raw54, err := grown.Variable("closedFor")
 	if err != nil {
 		return nil, err
 	}
-	read54, err := RecordListHlcRecordFromSaved(raw54, "closedAt")
+	read54, err := sce.SavedReadOptional(raw54, "closedFor", RecordListRefusalEnumFromSaved, optional.None[RecordListRefusalEnum], optional.Some[RecordListRefusalEnum])
 	if err != nil {
 		return nil, err
 	}
-	raw55, err := grown.Variable("provisional")
+	raw55, err := grown.Variable("closedAt")
 	if err != nil {
 		return nil, err
 	}
-	read55, err := sce.SavedReadList(raw55, "provisional", 8, RecordListProvisionalRecordFromSaved)
+	read55, err := RecordListHlcRecordFromSaved(raw55, "closedAt")
 	if err != nil {
 		return nil, err
 	}
-	raw56, err := grown.Variable("provisionalKept")
+	raw56, err := grown.Variable("provisional")
 	if err != nil {
 		return nil, err
 	}
-	read56, err := sce.SavedReadList(raw56, "provisionalKept", 8, RecordListProvisionalRecordFromSaved)
+	read56, err := sce.SavedReadList(raw56, "provisional", 8, RecordListProvisionalRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw57, err := grown.Variable("standing")
+	raw57, err := grown.Variable("provisionalKept")
 	if err != nil {
 		return nil, err
 	}
-	read57, err := RecordListProvisionalRecordFromSaved(raw57, "standing")
+	read57, err := sce.SavedReadList(raw57, "provisionalKept", 8, RecordListProvisionalRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw58, err := grown.Variable("provisionalFound")
+	raw58, err := grown.Variable("standing")
 	if err != nil {
 		return nil, err
 	}
-	read58, err := sce.SavedReadBool(raw58, "provisionalFound")
+	read58, err := RecordListProvisionalRecordFromSaved(raw58, "standing")
 	if err != nil {
 		return nil, err
 	}
-	raw59, err := grown.Variable("withdrawFrom")
+	raw59, err := grown.Variable("provisionalFound")
 	if err != nil {
 		return nil, err
 	}
-	read59, err := sce.SavedReadUint32(raw59, "withdrawFrom")
+	read59, err := sce.SavedReadBool(raw59, "provisionalFound")
 	if err != nil {
 		return nil, err
 	}
-	raw60, err := grown.Variable("undo")
+	raw60, err := grown.Variable("withdrawFrom")
 	if err != nil {
 		return nil, err
 	}
-	read60, err := sce.SavedReadList(raw60, "undo", 512, RecordListUndoRecordFromSaved)
+	read60, err := sce.SavedReadUint32(raw60, "withdrawFrom")
 	if err != nil {
 		return nil, err
 	}
-	raw61, err := grown.Variable("undoKept")
+	raw61, err := grown.Variable("undo")
 	if err != nil {
 		return nil, err
 	}
-	read61, err := sce.SavedReadList(raw61, "undoKept", 512, RecordListUndoRecordFromSaved)
+	read61, err := sce.SavedReadList(raw61, "undo", 512, RecordListUndoRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
-	raw62, err := grown.Variable("undoing")
+	raw62, err := grown.Variable("undoKept")
 	if err != nil {
 		return nil, err
 	}
-	read62, err := RecordListUndoRecordFromSaved(raw62, "undoing")
+	read62, err := sce.SavedReadList(raw62, "undoKept", 512, RecordListUndoRecordFromSaved)
+	if err != nil {
+		return nil, err
+	}
+	raw63, err := grown.Variable("undoing")
+	if err != nil {
+		return nil, err
+	}
+	read63, err := RecordListUndoRecordFromSaved(raw63, "undoing")
 	if err != nil {
 		return nil, err
 	}
@@ -2948,61 +2963,62 @@ func RecordListRestoreAt(policy *RecordListPolicy, saved *sce.SavedState, clock 
 	policy.vDot = read5
 	policy.vAdds = read6
 	policy.vOne = read7
-	policy.vEntry = read8
-	policy.vValues = read9
-	policy.vHeld = read10
-	policy.vShareId = read11
-	policy.vShareField = read12
-	policy.vWasLive = read13
-	policy.vPresent = read14
-	policy.vRefusals = read15
-	policy.vRoomValues = read16
-	policy.vFull = read17
-	policy.vRoster = read18
-	policy.vDenied = read19
-	policy.vForbidden = read20
-	policy.vAuthorized = read21
-	policy.vAnnounce = read22
-	policy.vAnnounced = read23
-	policy.vMoved = read24
-	policy.vListed = read25
-	policy.vLive = read26
-	policy.vOrdinal = read27
-	policy.vEmpty = read28
-	policy.vStaged = read29
-	policy.vStaging = read30
-	policy.vHolding = read31
-	policy.vClosingNow = read32
-	policy.vSpoiled = read33
-	policy.vProbing = read34
-	policy.vGone = read35
-	policy.vWrites = read36
-	policy.vCovered = read37
-	policy.vProbe = read38
-	policy.vSpoiledFor = read39
-	policy.vNamedId = read40
-	policy.vNamedField = read41
-	policy.vNamedKind = read42
-	policy.vTaking = read43
-	policy.vTook = read44
-	policy.vOp = read45
-	policy.vRestoring = read46
-	policy.vTentative = read47
-	policy.vClosingCommand = read48
-	policy.vOffered = read49
-	policy.vOfferedAt = read50
-	policy.vRefusedFor = read51
-	policy.vClosedOps = read52
-	policy.vClosedFor = read53
-	policy.vClosedAt = read54
-	policy.vProvisional = read55
-	policy.vProvisionalKept = read56
-	policy.vStanding = read57
-	policy.vProvisionalFound = read58
-	policy.vWithdrawFrom = read59
-	policy.vUndo = read60
-	policy.vUndoKept = read61
-	policy.vUndoing = read62
+	policy.vUnwound = read8
+	policy.vEntry = read9
+	policy.vValues = read10
+	policy.vHeld = read11
+	policy.vShareId = read12
+	policy.vShareField = read13
+	policy.vWasLive = read14
+	policy.vPresent = read15
+	policy.vRefusals = read16
+	policy.vRoomValues = read17
+	policy.vFull = read18
+	policy.vRoster = read19
+	policy.vDenied = read20
+	policy.vForbidden = read21
+	policy.vAuthorized = read22
+	policy.vAnnounce = read23
+	policy.vAnnounced = read24
+	policy.vMoved = read25
+	policy.vListed = read26
+	policy.vLive = read27
+	policy.vOrdinal = read28
+	policy.vEmpty = read29
+	policy.vStaged = read30
+	policy.vStaging = read31
+	policy.vHolding = read32
+	policy.vClosingNow = read33
+	policy.vSpoiled = read34
+	policy.vProbing = read35
+	policy.vGone = read36
+	policy.vWrites = read37
+	policy.vCovered = read38
+	policy.vProbe = read39
+	policy.vSpoiledFor = read40
+	policy.vNamedId = read41
+	policy.vNamedField = read42
+	policy.vNamedKind = read43
+	policy.vTaking = read44
+	policy.vTook = read45
+	policy.vOp = read46
+	policy.vRestoring = read47
+	policy.vTentative = read48
+	policy.vClosingCommand = read49
+	policy.vOffered = read50
+	policy.vOfferedAt = read51
+	policy.vRefusedFor = read52
+	policy.vClosedOps = read53
+	policy.vClosedFor = read54
+	policy.vClosedAt = read55
+	policy.vProvisional = read56
+	policy.vProvisionalKept = read57
+	policy.vStanding = read58
+	policy.vProvisionalFound = read59
+	policy.vWithdrawFrom = read60
+	policy.vUndo = read61
+	policy.vUndoKept = read62
+	policy.vUndoing = read63
 	for _, recorded := range history {
 		policy.SetHistoryValue(recorded.History, recorded.States)
 	}
@@ -3244,6 +3260,8 @@ type RecordListPolicy struct {
 	vAdds []RecordListEntryRecord
 	// W3C SCXML 5.2: the `one` datamodel variable.
 	vOne []RecordListEntryRecord
+	// W3C SCXML 5.2: the `unwound` datamodel variable.
+	vUnwound []RecordListEntryRecord
 	// W3C SCXML 5.2: the `entry` datamodel variable.
 	vEntry RecordListEntryRecord
 	// W3C SCXML 5.2: the `values` datamodel variable, published (`sce:direction="out"`).
@@ -3377,6 +3395,7 @@ func NewRecordListPolicy() RecordListPolicy {
 	var vDot RecordListHlcRecord = RecordListHlcRecord{wallTime: 0, counter: 0, nodeId: 0}
 	var vAdds []RecordListEntryRecord = nil
 	var vOne []RecordListEntryRecord = nil
+	var vUnwound []RecordListEntryRecord = nil
 	var vEntry RecordListEntryRecord = RecordListEntryRecord{element: 0, wallTime: 0, counter: 0, nodeId: 0}
 	var vValues []RecordListValueRecord = nil
 	var vHeld RecordListValueRecord = RecordListValueRecord{id: 0, field: 0, value: 0, text: "", wallTime: 0, counter: 0, nodeId: 0}
@@ -3445,6 +3464,7 @@ func NewRecordListPolicy() RecordListPolicy {
 		vDot: vDot,
 		vAdds: vAdds,
 		vOne: vOne,
+		vUnwound: vUnwound,
 		vEntry: vEntry,
 		vValues: vValues,
 		vHeld: vHeld,
@@ -3627,6 +3647,7 @@ func (p *RecordListPolicy) AcceptParams(handed RecordListInvokeParams) {
 	var vDot RecordListHlcRecord = RecordListHlcRecord{wallTime: 0, counter: 0, nodeId: 0}
 	var vAdds []RecordListEntryRecord = nil
 	var vOne []RecordListEntryRecord = nil
+	var vUnwound []RecordListEntryRecord = nil
 	var vEntry RecordListEntryRecord = RecordListEntryRecord{element: 0, wallTime: 0, counter: 0, nodeId: 0}
 	var vValues []RecordListValueRecord = nil
 	var vHeld RecordListValueRecord = RecordListValueRecord{id: 0, field: 0, value: 0, text: "", wallTime: 0, counter: 0, nodeId: 0}
@@ -3839,6 +3860,7 @@ func (p *RecordListPolicy) AcceptParams(handed RecordListInvokeParams) {
 	p.vDot = vDot
 	p.vAdds = vAdds
 	p.vOne = vOne
+	p.vUnwound = vUnwound
 	p.vEntry = vEntry
 	p.vValues = vValues
 	p.vHeld = vHeld
@@ -4991,7 +5013,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	case RecordListStateOpen:
 		switch transitionIndex {
 		case 0:
-//line record_list.scxml:450
+//line record_list.scxml:455
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListJoin {
@@ -5007,7 +5029,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 1:
-//line record_list.scxml:458
+//line record_list.scxml:463
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRoom {
@@ -5019,7 +5041,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 2:
-//line record_list.scxml:467
+//line record_list.scxml:472
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRole {
@@ -5033,7 +5055,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 3:
-//line record_list.scxml:476
+//line record_list.scxml:481
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5044,7 +5066,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 4:
-//line record_list.scxml:479
+//line record_list.scxml:484
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5055,7 +5077,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 5:
-//line record_list.scxml:482
+//line record_list.scxml:487
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5066,7 +5088,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 6:
-//line record_list.scxml:496
+//line record_list.scxml:501
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListEdit {
@@ -5160,7 +5182,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 7:
-//line record_list.scxml:522
+//line record_list.scxml:527
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListClear {
@@ -5254,7 +5276,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 8:
-//line record_list.scxml:548
+//line record_list.scxml:553
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRetire {
@@ -5348,7 +5370,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 9:
-//line record_list.scxml:598
+//line record_list.scxml:603
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6028,7 +6050,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 10:
-//line record_list.scxml:766
+//line record_list.scxml:771
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6118,7 +6140,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 			}()
 		case 11:
-//line record_list.scxml:793
+//line record_list.scxml:798
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListVerdict {
@@ -6530,7 +6552,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 12:
-//line record_list.scxml:857
+//line record_list.scxml:862
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6541,7 +6563,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 13:
-//line record_list.scxml:864
+//line record_list.scxml:869
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6622,7 +6644,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 			}()
 		case 14:
-//line record_list.scxml:879
+//line record_list.scxml:884
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListChange {
@@ -6713,7 +6735,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 15:
-//line record_list.scxml:914
+//line record_list.scxml:919
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRecall {
@@ -6818,7 +6840,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 			}()
 		case 16:
-//line record_list.scxml:946
+//line record_list.scxml:951
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -6866,7 +6888,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 17:
-//line record_list.scxml:966
+//line record_list.scxml:971
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRestore {
@@ -6923,7 +6945,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 18:
-//line record_list.scxml:984
+//line record_list.scxml:989
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListRaise {
@@ -6943,7 +6965,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 19:
-//line record_list.scxml:1001
+//line record_list.scxml:1006
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -7040,7 +7062,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	// SCE Accepted Subset §2.15: <sce:append target="one">
 
-	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1024 { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
+	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1 { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
 		return  // W3C SCXML 4.9: the error ends the block
 	}
 
@@ -7249,7 +7271,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	// SCE Accepted Subset §2.15: <sce:append target="one">
 
-	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1024 { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
+	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1 { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
 		return  // W3C SCXML 4.9: the error ends the block
 	}
 
@@ -7311,7 +7333,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 20:
-//line record_list.scxml:1103
+//line record_list.scxml:1108
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -7397,7 +7419,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 			}()
 		case 21:
-//line record_list.scxml:1117
+//line record_list.scxml:1122
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListConfirm {
@@ -7622,7 +7644,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 22:
-//line record_list.scxml:1165
+//line record_list.scxml:1170
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListWithdraw {
@@ -7691,7 +7713,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 23:
-//line record_list.scxml:1194
+//line record_list.scxml:1199
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -7701,9 +7723,9 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 	}
 
 
-	// SCE Accepted Subset §2.15: <sce:clear target="one">
+	// SCE Accepted Subset §2.15: <sce:clear target="unwound">
 
-	p.vOne = p.vOne[:0]
+	p.vUnwound = p.vUnwound[:0]
 
 
 	// W3C SCXML 4.6: <foreach array="adds" item="a">, a native loop over a sce-static list
@@ -7712,9 +7734,9 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	if a.wallTime == p.vStanding.wallTime && a.counter == p.vStanding.counter && a.nodeId == p.vNode {
 
-	// SCE Accepted Subset §2.15: <sce:append target="one">
+	// SCE Accepted Subset §2.15: <sce:append target="unwound">
 
-	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1024 { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, a); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
+	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vUnwound) >= 1024 { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='unwound'>: the list already holds its capacity of 1024")); return true }; sceValue := scealgorithm.ElementOf(p.vUnwound, a); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='unwound'>: an integer operation overflowed or failed")); return true }; p.vUnwound = append(p.vUnwound, sceValue); return false }() {
 		return  // W3C SCXML 4.9: the error ends the block
 	}
 
@@ -7724,13 +7746,13 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.Within(&sceFailure, scealgorithm.TakeOutcome(&sceFailure, sceAdapt_RecordList_OrsetLive__vv(p.vAdds, p.vOne)), 1024); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='adds'>: an integer operation overflowed or failed")); return true }; p.vAdds = sceValue; return false }() {
+	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.Within(&sceFailure, scealgorithm.TakeOutcome(&sceFailure, sceAdapt_RecordList_OrsetLive__vv(p.vAdds, p.vUnwound)), 1024); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='adds'>: an integer operation overflowed or failed")); return true }; p.vAdds = sceValue; return false }() {
 		return  // W3C SCXML 4.9: the error ends the block
 	}
 
 
-	// W3C SCXML 4.6: <foreach array="one" item="a">, a native loop over a sce-static list
-	for _, a := range append(p.vOne[:0:0], p.vOne...) {
+	// W3C SCXML 4.6: <foreach array="unwound" item="a">, a native loop over a sce-static list
+	for _, a := range append(p.vUnwound[:0:0], p.vUnwound...) {
 		_ = a
 
 
@@ -7850,7 +7872,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 	// SCE Accepted Subset §2.15: <sce:append target="one">
 
-	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1024 { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
+	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1 { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
 		return  // W3C SCXML 4.9: the error ends the block
 	}
 
@@ -8153,7 +8175,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 24:
-//line record_list.scxml:1284
+//line record_list.scxml:1289
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != RecordListPayloadTagRecordListAnnounce {
@@ -8219,7 +8241,7 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 25:
-//line record_list.scxml:1307
+//line record_list.scxml:1312
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -8644,14 +8666,12 @@ func (p *RecordListPolicy) ExecuteTransitionContent(source RecordListState, tran
 
 			}()
 		case 26:
-//line record_list.scxml:1365
+//line record_list.scxml:1371
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(RecordListEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 
 	if p.vProbing {

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 430ef1ae7a6901deb6396ebd6d62ee0f3e1cc331c6625bf0fff360c7ae7a04d9
+// source-hash: 34c5035ff4721200cdf3edd2f5fee12af490f1860cae1f2d5adf8a3936ee3b5b
 // source: causal_partner.scxml
 #![doc = "SCE-MAP: causal_partner.scxml:31 :: _forge_body"]
 // SCE-MAP: causal_partner.scxml:31 :: _forge_body
@@ -19,7 +19,7 @@ use super::envelope_id;
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x430ef1ae7a6901de;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x34c5035ff4721200;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]

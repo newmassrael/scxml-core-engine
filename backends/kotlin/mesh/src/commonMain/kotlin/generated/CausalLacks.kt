@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: d3495fb62176332a10644d56c21a8821d7d8d4139f8e29b449e0d708325991a4
+// source-hash: 2f8e76553166e2f9d168af377639615c11c33034e2d2f79ad6641ec870227504
 // source: causal_lacks.scxml
 // SCE-MAP: causal_lacks.scxml:16 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.causal_lacks
 import com.sce.generated.causal_entry.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0xd3495fb62176332auL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x2f8e76553166e2f9uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_d3495fb62176332a: ULong = 0xd3495fb62176332auL
+const val SCE_DOCUMENT_DIGEST_2f8e76553166e2f9: ULong = 0x2f8e76553166e2f9uL
 
 fun causalLacks(vector: List<CausalEntryPayload>, dot: CausalEntryPayload): Boolean {
     var seen: ULong = 0.toULong()

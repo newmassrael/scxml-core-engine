@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ca826033e63ba3fd01d06de86a863902c219ea888b5168cc0db7addb3a367350
+// source-hash: a71363f6e64d06231dace82ddff458b3692e6d250bde42584f61d655933a2999
 // source: sce:std/merge/undo_set_readds.scxml
 // SCE-MAP: undo_set_readds.scxml:23 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_UndoSetReadds_ca826033e63ba3fd {}
+public enum SceDocumentDigest_UndoSetReadds_a71363f6e64d0623 {}
 
 public enum UndoSetReadds {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xca826033e63ba3fd
+    public static let sceDocumentDigest: UInt64 = 0xa71363f6e64d0623
 
     public static func undoSetReadds(_ batchTombstones: [OrsetEntryPayload], _ live: [OrsetEntryPayload]) throws(AlgorithmError) -> [UInt64] {
         if !(batchTombstones.count <= 256) {

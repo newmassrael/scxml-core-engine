@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_TRANSFORM_MULTI_OUTPUT_H
-#define SCE_FORGE_TRANSFORM_MULTI_OUTPUT_H
+#ifndef SCE_C_GENERATED_TRANSFORM_MULTI_OUTPUT_H
+#define SCE_C_GENERATED_TRANSFORM_MULTI_OUTPUT_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -18,4 +18,4 @@ static inline double transform_multi_output_compute_kelvin(double celsius) {
     return celsius + 273.15;
 }
 
-#endif  /* SCE_FORGE_TRANSFORM_MULTI_OUTPUT_H */
+#endif  /* SCE_C_GENERATED_TRANSFORM_MULTI_OUTPUT_H */

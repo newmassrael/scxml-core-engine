@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 4653d1615a5d186885108492bad2ad54705456b4a9964b926baa35ac39e3cd65
+// source-hash: c36354900eb079d75a65113e5c3f6d33042c6b89fe2d0502caf10cdbf6f5fb06
 // source: sce:std/mesh/envelope.scxml
 // SCE-MAP: envelope.scxml:22 :: _forge_body
 

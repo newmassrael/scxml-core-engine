@@ -235,11 +235,11 @@ public final class AutoforwardDequeuePointSceSynthInvokeInvProbePolicy: Invocabl
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AutoforwardDequeuePointSceSynthInvokeInvProbeState {
-        preconditionFailure("AutoforwardDequeuePointSceSynthInvokeInvProbePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardDequeuePointSceSynthInvokeInvProbePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AutoforwardDequeuePointSceSynthInvokeInvProbeTarget] {
-        preconditionFailure("AutoforwardDequeuePointSceSynthInvokeInvProbePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardDequeuePointSceSynthInvokeInvProbePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AutoforwardDequeuePointSceSynthInvokeInvProbeState]? { nil }

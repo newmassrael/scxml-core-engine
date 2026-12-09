@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_ZENOH_JOIN_H
-#define SCE_FORGE_CODEC_ZENOH_JOIN_H
+#ifndef SCE_C_GENERATED_CODEC_ZENOH_JOIN_H
+#define SCE_C_GENERATED_CODEC_ZENOH_JOIN_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 
 #define CODEC_ZENOH_JOIN_MIN_BYTES 6
 #define CODEC_ZENOH_JOIN_MAX_BYTES 48
@@ -335,4 +335,4 @@ static inline void codec_zenoh_join_set_zid_len_m1(codec_zenoh_join_t *self, uin
 }
 
 
-#endif  /* SCE_FORGE_CODEC_ZENOH_JOIN_H */
+#endif  /* SCE_C_GENERATED_CODEC_ZENOH_JOIN_H */

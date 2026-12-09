@@ -5,7 +5,7 @@
 \* DoorFlat extends it, so every run of either module of the document
 \* checks each assumption at the constants it is given, and a theorem of
 \* the flat module rests on these and on no other (docs/adr/0179, D4).
-\* sce-semantics-sha256: f2dcce13e882a6cd9746dd7d9149003fa9fe474748b6d7418a9f3f8f4512e61a
+\* sce-semantics-sha256: cfe8ba6d0754120fe738e198b96a43006780360c05d5709d7dae69375b721493
 EXTENDS Naturals
 
 CONSTANTS

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 934fa5f044ac7d5ff71d9aafbd54915f37545a1817cea4ba48dd6cb2c9468433
+// source-hash: e185f97520a441e371ef3f9befba67a2cbcb86cc5b5b1334be7fbcd78fd317c5
 // source: sheet_peer.scxml
 
 
@@ -856,11 +856,11 @@ public final class SheetPeerPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> SheetPeerState {
-        preconditionFailure("SheetPeerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("SheetPeerPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [SheetPeerTarget] {
-        preconditionFailure("SheetPeerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("SheetPeerPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [SheetPeerState]? { nil }
@@ -3058,9 +3058,7 @@ public final class SheetPeerPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(SheetPeerEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:

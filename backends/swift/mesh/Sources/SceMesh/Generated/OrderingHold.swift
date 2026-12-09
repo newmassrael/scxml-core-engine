@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8e245fa2a03ee32879c6a1bbff9926272de3844f2f17233c25373b9cf28e51e1
+// source-hash: c8f991498663309810952f8dfe9666189f5fce73d518ea28ab243b5b057b0fbc
 // source: ordering_hold.scxml
 // SCE-MAP: ordering_hold.scxml:16 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_OrderingHold_8e245fa2a03ee328 {}
+public enum SceDocumentDigest_OrderingHold_c8f9914986633098 {}
 
 public enum OrderingHold {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x8e245fa2a03ee328
+    public static let sceDocumentDigest: UInt64 = 0xc8f9914986633098
 
     public static func orderingHold(_ pending: [OrderingSlotPayload], _ seq: UInt64, _ now: Int64) -> [OrderingSlotPayload] {
         let arrived: OrderingSlotPayload = OrderingSlotPayload(seq: seq, arrivedAtMs: now)

@@ -343,11 +343,11 @@ public final class StaticChildHostSceSynthInvokeWorkerPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticChildHostSceSynthInvokeWorkerState {
-        preconditionFailure("StaticChildHostSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticChildHostSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticChildHostSceSynthInvokeWorkerTarget] {
-        preconditionFailure("StaticChildHostSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticChildHostSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticChildHostSceSynthInvokeWorkerState]? { nil }

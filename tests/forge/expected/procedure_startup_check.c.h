@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_PROCEDURE_STARTUP_CHECK_H
-#define SCE_FORGE_PROCEDURE_STARTUP_CHECK_H
+#ifndef SCE_C_GENERATED_PROCEDURE_STARTUP_CHECK_H
+#define SCE_C_GENERATED_PROCEDURE_STARTUP_CHECK_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -60,4 +60,4 @@ static inline procedure_startup_check_result_t procedure_startup_check_execute(f
     return (procedure_startup_check_result_t){false, ""};
 }
 
-#endif  /* SCE_FORGE_PROCEDURE_STARTUP_CHECK_H */
+#endif  /* SCE_C_GENERATED_PROCEDURE_STARTUP_CHECK_H */

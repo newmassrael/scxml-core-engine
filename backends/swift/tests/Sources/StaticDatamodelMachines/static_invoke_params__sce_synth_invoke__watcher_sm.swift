@@ -243,11 +243,11 @@ public final class StaticInvokeParamsSceSynthInvokeWatcherPolicy: InvocablePolic
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeParamsSceSynthInvokeWatcherState {
-        preconditionFailure("StaticInvokeParamsSceSynthInvokeWatcherPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeParamsSceSynthInvokeWatcherPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeParamsSceSynthInvokeWatcherTarget] {
-        preconditionFailure("StaticInvokeParamsSceSynthInvokeWatcherPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeParamsSceSynthInvokeWatcherPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeParamsSceSynthInvokeWatcherState]? { nil }

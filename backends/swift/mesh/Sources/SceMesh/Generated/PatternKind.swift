@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 877621f37229fecc457ee8a018ed01bc608e1a8e4c0614dec2a1a4502368fff1
+// source-hash: 609d987036f15287e49ca74a1276af0d23dd2ec4f6ed976f61acb37cb9289945
 // source: pattern_kind.scxml
-// SCE-MAP: pattern_kind.scxml:18 :: _forge_body
+// SCE-MAP: pattern_kind.scxml:24 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -24,6 +24,10 @@ public enum PatternKind: UInt16, CaseIterable, Sendable {
     case fieldRead = 7
     case fieldWrite = 8
     case fieldNotify = 9
+    case valueSubscribe = 10
+    case valueReset = 11
+    case valueChange = 12
+    case valueEnd = 13
     case invokeStart = 14
     case invokeStarted = 15
     case childEvent = 16
@@ -47,6 +51,10 @@ public enum PatternKind: UInt16, CaseIterable, Sendable {
         case .fieldRead: return "fieldRead"
         case .fieldWrite: return "fieldWrite"
         case .fieldNotify: return "fieldNotify"
+        case .valueSubscribe: return "valueSubscribe"
+        case .valueReset: return "valueReset"
+        case .valueChange: return "valueChange"
+        case .valueEnd: return "valueEnd"
         case .invokeStart: return "invokeStart"
         case .invokeStarted: return "invokeStarted"
         case .childEvent: return "childEvent"
@@ -83,6 +91,10 @@ public enum PatternKind: UInt16, CaseIterable, Sendable {
         case "fieldRead": self = .fieldRead
         case "fieldWrite": self = .fieldWrite
         case "fieldNotify": self = .fieldNotify
+        case "valueSubscribe": self = .valueSubscribe
+        case "valueReset": self = .valueReset
+        case "valueChange": self = .valueChange
+        case "valueEnd": self = .valueEnd
         case "invokeStart": self = .invokeStart
         case "invokeStarted": self = .invokeStarted
         case "childEvent": self = .childEvent
@@ -101,11 +113,11 @@ public enum PatternKind: UInt16, CaseIterable, Sendable {
 extension PatternKind {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x877621f37229fecc
+    public static let sceDocumentDigest: UInt64 = 0x609d987036f15287
 }
 
 /// The digest of the document this unit is generated from again, by name (docs/adr/0174):
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_PatternKind_877621f37229fecc {}
+public enum SceDocumentDigest_PatternKind_609d987036f15287 {}

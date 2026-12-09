@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2f8adebf1d7b3f79a1a8bee13480447e5622e9d2e4b4c9afd5b49bba58210f36
+// source-hash: 99d53753314d063b2c9a889c8079ccbc5ed76bbdef5b803aac359e94eddad2c1
 // source: causal_admit.scxml
 // SCE-MAP: causal_admit.scxml:25 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_CausalAdmit_2f8adebf1d7b3f79 {}
+public enum SceDocumentDigest_CausalAdmit_99d53753314d063b {}
 
 public enum CausalAdmit {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x2f8adebf1d7b3f79
+    public static let sceDocumentDigest: UInt64 = 0x99d53753314d063b
 
     public static func causalAdmit(_ delivered: [CausalEntryPayload], _ dot: CausalEntryPayload, _ context: [CausalEntryPayload]) throws(AlgorithmError) -> CausalAdmission {
         var seen: UInt64 = 0

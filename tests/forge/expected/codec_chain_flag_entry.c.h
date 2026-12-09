@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_CHAIN_FLAG_ENTRY_H
-#define SCE_FORGE_CODEC_CHAIN_FLAG_ENTRY_H
+#ifndef SCE_C_GENERATED_CODEC_CHAIN_FLAG_ENTRY_H
+#define SCE_C_GENERATED_CODEC_CHAIN_FLAG_ENTRY_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 
 #define CODEC_CHAIN_FLAG_ENTRY_MIN_BYTES 4
 #define CODEC_CHAIN_FLAG_ENTRY_MAX_BYTES 4
@@ -270,4 +270,4 @@ static inline void codec_chain_flag_entry_set_z(codec_chain_flag_entry_t *self, 
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_CHAIN_FLAG_ENTRY_H */
+#endif  /* SCE_C_GENERATED_CODEC_CHAIN_FLAG_ENTRY_H */

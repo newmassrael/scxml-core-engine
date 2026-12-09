@@ -50,7 +50,7 @@ data class StaticInvokeEndingOrderSceSynthInvokeWorkerClockResult(
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-clock-now">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostClockNowInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostClockNow`.
  */
 interface StaticInvokeEndingOrderSceSynthInvokeWorkerSceHostClockNowInvoker {
     /**
@@ -220,7 +220,7 @@ class StaticInvokeEndingOrderSceSynthInvokeWorkerStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-clock-now"`.
      */
-    fun registerSceHostClockNowInvoker(invoker: StaticInvokeEndingOrderSceSynthInvokeWorkerSceHostClockNowInvoker) {
+    fun registerInvokerOfSceHostClockNow(invoker: StaticInvokeEndingOrderSceSynthInvokeWorkerSceHostClockNowInvoker) {
         registerInvoker("sce-host-clock-now") { event ->
             val start = event.start
             val cancel = event.cancel

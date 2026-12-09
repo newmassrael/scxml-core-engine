@@ -210,11 +210,11 @@ public final class StaticMeshRelaySceSynthInvokeInnerPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticMeshRelaySceSynthInvokeInnerState {
-        preconditionFailure("StaticMeshRelaySceSynthInvokeInnerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticMeshRelaySceSynthInvokeInnerPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticMeshRelaySceSynthInvokeInnerTarget] {
-        preconditionFailure("StaticMeshRelaySceSynthInvokeInnerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticMeshRelaySceSynthInvokeInnerPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticMeshRelaySceSynthInvokeInnerState]? { nil }

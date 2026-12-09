@@ -16,7 +16,7 @@
 \* for each atomic state in document order. The
 \* module StaticHostCall instantiates AppendixD.tla over the same tables and checks
 \* that every step of this one is Appendix D's (Refines).
-\* sce-semantics-sha256: f2dcce13e882a6cd9746dd7d9149003fa9fe474748b6d7418a9f3f8f4512e61a
+\* sce-semantics-sha256: cfe8ba6d0754120fe738e198b96a43006780360c05d5709d7dae69375b721493
 EXTENDS DocumentTables, Effects, StaticHostCallAssumptions
 
 (*

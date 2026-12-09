@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: bc0fbe526c3e216ad54e2e051de4624c960877f759e20df51492fdcc1926df8b
+// source-hash: f9e05e015ac9bb84c7d2737fbe2c90037e959b423185054ff9753978ec134f53
 // source: sce:std/hash/sha256.scxml
-// SCE-MAP: sha256.scxml:32 :: _forge_body
+// SCE-MAP: sha256.scxml:34 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_Sha256_bc0fbe526c3e216a {}
+public enum SceDocumentDigest_Sha256_f9e05e015ac9bb84 {}
 
 public enum Sha256 {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xbc0fbe526c3e216a
+    public static let sceDocumentDigest: UInt64 = 0xf9e05e015ac9bb84
 
     public static let ROUND_CONSTANTS: [UInt32] = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
 

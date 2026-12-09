@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 607b51c541cf644947e40240456418f014ad0d48b2c61feb6768156929cb6290
+// source-hash: 41b59af5497cf320c165819fb31df74e5a97f821086c9d344ae17ad5397c5405
 // source: sce:std/merge/rga_insert.scxml
 // SCE-MAP: rga_insert.scxml:25 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_RgaInsert_607b51c541cf6449 {}
+public enum SceDocumentDigest_RgaInsert_41b59af5497cf320 {}
 
 public enum RgaInsert {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x607b51c541cf6449
+    public static let sceDocumentDigest: UInt64 = 0x41b59af5497cf320
 
     public static func rgaInsert(_ nodes: [RgaNodePayload], _ node: RgaNodePayload) throws(AlgorithmError) -> [RgaNodePayload] {
         var out: [RgaNodePayload] = []

@@ -8,14 +8,14 @@
 /* RFC §synth-5-J-5 emitter table: `static T <snake>(...)` with `bytes` */
 /* lowered to the borrowed `sce_forge_bytes_view_t` (zero-copy). */
 
-#ifndef SCE_FORGE_ALGORITHM_COBS_ENCODE_H
-#define SCE_FORGE_ALGORITHM_COBS_ENCODE_H
+#ifndef SCE_C_GENERATED_ALGORITHM_COBS_ENCODE_H
+#define SCE_C_GENERATED_ALGORITHM_COBS_ENCODE_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "sce/forge/bytes.h"  /* sce_forge_bytes_view_t */
-#include "sce/forge/algorithm.h"  /* integer operations, SCE_FORGE.md §3.4.1 and §3.4.2 */
+#include "sce/c/forge/bytes.h"  /* sce_forge_bytes_view_t */
+#include "sce/c/forge/algorithm.h"  /* integer operations, SCE_FORGE.md §3.4.1 and §3.4.2 */
 typedef struct {
     uint8_t bytes[32];
     size_t len;
@@ -102,4 +102,4 @@ static inline bool algorithm_cobs_encode(sce_forge_bytes_view_t data, algorithm_
     return true;
 }
 
-#endif  /* SCE_FORGE_ALGORITHM_COBS_ENCODE_H */
+#endif  /* SCE_C_GENERATED_ALGORITHM_COBS_ENCODE_H */

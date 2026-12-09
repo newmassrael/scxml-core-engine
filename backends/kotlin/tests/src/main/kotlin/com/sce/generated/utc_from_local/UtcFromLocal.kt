@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e0c69daf65eb90d07e7eaf1615c5f08d3d52cfe0996715b329e1b003ca5d6457
+// source-hash: 581134fd2ffef078241f039314004756317886354f614e98ca03fb826253a68d
 // source: sce:std/time/utc_from_local.scxml
 // SCE-MAP: utc_from_local.scxml:30 :: _forge_body
 
@@ -18,9 +18,9 @@
 package com.sce.generated.utc_from_local
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0xe0c69daf65eb90d0uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x581134fd2ffef078uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_e0c69daf65eb90d0: ULong = 0xe0c69daf65eb90d0uL
+const val SCE_DOCUMENT_DIGEST_581134fd2ffef078: ULong = 0x581134fd2ffef078uL
 
 fun utcFromLocal(starts: LongArray, offsets: IntArray, local: Long): com.sce.forge.runtime.AlgorithmResult<Long> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
@@ -34,25 +34,29 @@ fun utcFromLocal(starts: LongArray, offsets: IntArray, local: Long): com.sce.for
         }
         var n: UInt = starts.size.toUInt()
         var k: UInt = 0.toUInt()
-        while (k < n) {
+        var before: Long = 0
+        for (start in starts) {
             if (k > 0.toUInt()) {
-                if (!(starts[k.toInt()] > starts[(k - 1.toUInt()).toInt()])) {
+                if (!(start > before)) {
                     return com.sce.forge.runtime.AlgorithmResult.Failed(com.sce.forge.runtime.AlgorithmError.Precondition)
                 }
             }
-            var u: Long = com.sce.forge.runtime.SceChecked.sub(local, offsets[k.toInt()].toLong())
-            if (u >= starts[k.toInt()] && (k + 1.toUInt() == n || u < starts[(k + 1.toUInt()).toInt()])) {
+            var u: Long = com.sce.forge.runtime.SceChecked.sub(local, com.sce.forge.runtime.SceChecked.at(offsets, k.toLong()).toLong())
+            if (u >= start && (com.sce.forge.runtime.SceChecked.add(k, 1.toUInt()) == n || u < com.sce.forge.runtime.SceChecked.at(starts, com.sce.forge.runtime.SceChecked.add(k, 1.toUInt()).toLong()))) {
                 return com.sce.forge.runtime.AlgorithmResult.Ok(u)
             }
-            k = k + 1.toUInt()
+            before = start
+            k = com.sce.forge.runtime.SceChecked.add(k, 1.toUInt())
         }
-        var g: UInt = 1.toUInt()
-        while (g < n) {
-            var before: Long = com.sce.forge.runtime.SceChecked.sub(local, offsets[(g - 1.toUInt()).toInt()].toLong())
-            if (before >= starts[g.toInt()] && com.sce.forge.runtime.SceChecked.sub(local, offsets[g.toInt()].toLong()) < starts[g.toInt()]) {
-                return com.sce.forge.runtime.AlgorithmResult.Ok(before)
+        var g: UInt = 0.toUInt()
+        for (gapStart in starts) {
+            if (g > 0.toUInt()) {
+                var early: Long = com.sce.forge.runtime.SceChecked.sub(local, com.sce.forge.runtime.SceChecked.at(offsets, (g - 1.toUInt()).toLong()).toLong())
+                if (early >= gapStart && com.sce.forge.runtime.SceChecked.sub(local, com.sce.forge.runtime.SceChecked.at(offsets, g.toLong()).toLong()) < gapStart) {
+                    return com.sce.forge.runtime.AlgorithmResult.Ok(early)
+                }
             }
-            g = g + 1.toUInt()
+            g = com.sce.forge.runtime.SceChecked.add(g, 1.toUInt())
         }
         if (!(false)) {
             return com.sce.forge.runtime.AlgorithmResult.Failed(com.sce.forge.runtime.AlgorithmError.Precondition)

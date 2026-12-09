@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 934fa5f044ac7d5ff71d9aafbd54915f37545a1817cea4ba48dd6cb2c9468433
+// source-hash: e185f97520a441e371ef3f9befba67a2cbcb86cc5b5b1334be7fbcd78fd317c5
 // source: sheet_peer.scxml
 
 
@@ -2867,7 +2867,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 	case SheetPeerStateOpen:
 		switch transitionIndex {
 		case 0:
-//line sheet_peer.scxml:137
+//line sheet_peer.scxml:144
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetJoin {
@@ -2883,7 +2883,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 
 			}()
 		case 1:
-//line sheet_peer.scxml:146
+//line sheet_peer.scxml:153
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetEdit {
@@ -3103,7 +3103,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 	}
 			}()
 		case 2:
-//line sheet_peer.scxml:186
+//line sheet_peer.scxml:193
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetFormula {
@@ -3323,7 +3323,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 	}
 			}()
 		case 3:
-//line sheet_peer.scxml:225
+//line sheet_peer.scxml:232
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetCell {
@@ -3674,7 +3674,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 
 			}()
 		case 4:
-//line sheet_peer.scxml:264
+//line sheet_peer.scxml:271
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -3691,7 +3691,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 
 			}()
 		case 5:
-//line sheet_peer.scxml:271
+//line sheet_peer.scxml:278
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetAddRow {
@@ -3813,7 +3813,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 	}
 			}()
 		case 6:
-//line sheet_peer.scxml:288
+//line sheet_peer.scxml:295
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetRow {
@@ -4004,7 +4004,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 
 			}()
 		case 7:
-//line sheet_peer.scxml:314
+//line sheet_peer.scxml:321
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetDropRow {
@@ -4114,7 +4114,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 	}
 			}()
 		case 8:
-//line sheet_peer.scxml:327
+//line sheet_peer.scxml:334
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetGone {
@@ -4287,7 +4287,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 
 			}()
 		case 9:
-//line sheet_peer.scxml:349
+//line sheet_peer.scxml:356
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetAddCol {
@@ -4409,7 +4409,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 	}
 			}()
 		case 10:
-//line sheet_peer.scxml:362
+//line sheet_peer.scxml:369
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetCol {
@@ -4600,7 +4600,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 
 			}()
 		case 11:
-//line sheet_peer.scxml:387
+//line sheet_peer.scxml:394
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetDropCol {
@@ -4710,7 +4710,7 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 	}
 			}()
 		case 12:
-//line sheet_peer.scxml:398
+//line sheet_peer.scxml:405
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != SheetPeerPayloadTagSheetGoneCol {
@@ -4883,14 +4883,12 @@ func (p *SheetPeerPolicy) ExecuteTransitionContent(source SheetPeerState, transi
 
 			}()
 		case 13:
-//line sheet_peer.scxml:417
+//line sheet_peer.scxml:427
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(SheetPeerEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

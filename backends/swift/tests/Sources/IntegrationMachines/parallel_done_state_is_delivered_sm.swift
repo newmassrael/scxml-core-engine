@@ -274,11 +274,11 @@ public final class ParallelDoneStateIsDeliveredPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> ParallelDoneStateIsDeliveredState {
-        preconditionFailure("ParallelDoneStateIsDeliveredPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ParallelDoneStateIsDeliveredPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [ParallelDoneStateIsDeliveredTarget] {
-        preconditionFailure("ParallelDoneStateIsDeliveredPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ParallelDoneStateIsDeliveredPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [ParallelDoneStateIsDeliveredState]? { nil }

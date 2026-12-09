@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2bb0efdf4c49cba16891afcd8fa6d28ec26e10e5cb60b4e26e18ddf0238b7d94
+// source-hash: 6ff89f73c8b07c4c745d1853140c8e3ff03b86e4e2fa74973667a20d2a8a75e3
 // source: sce:std/merge/merkle_diff.scxml
-// SCE-MAP: merkle_diff.scxml:39 :: _forge_body
+// SCE-MAP: merkle_diff.scxml:41 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_MerkleDiff_2bb0efdf4c49cba1 {}
+public enum SceDocumentDigest_MerkleDiff_6ff89f73c8b07c4c {}
 
 public enum MerkleDiff {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x2bb0efdf4c49cba1
+    public static let sceDocumentDigest: UInt64 = 0x6ff89f73c8b07c4c
 
     public static func merkleDiff(_ a: [MerkleNodePayload], _ b: [MerkleNodePayload]) throws(AlgorithmError) -> MerkleDivergencePayload {
         var rootA: UInt32 = 0
@@ -49,42 +49,27 @@ public enum MerkleDiff {
         var descending: Bool = true
         while descending && d < 30 {
             descending = false
-            var started: Bool = false
-            var last: UInt64 = 0
+            var digit: UInt64 = 0
             var scanning: Bool = true
-            while scanning {
-                var found: Bool = false
-                var next: UInt64 = 0
-                for childOfA in a {
-                    if UInt32(childOfA.depth) == d + 1 && (d == 0 || childOfA.prefix / 3 == k) && (!started || childOfA.prefix > last) && (!found || childOfA.prefix < next) {
-                        found = true
-                        next = childOfA.prefix
+            while scanning && digit < 3 {
+                let next: UInt64 = (try Checked.add(try Checked.mul(k, 3), digit))
+                var inA: Bool = false
+                var hashA: UInt32 = 0
+                for matchInA in a {
+                    if UInt32(matchInA.depth) == d + 1 && matchInA.prefix == next {
+                        inA = true
+                        hashA = matchInA.hash
                     }
                 }
-                for childOfB in b {
-                    if UInt32(childOfB.depth) == d + 1 && (d == 0 || childOfB.prefix / 3 == k) && (!started || childOfB.prefix > last) && (!found || childOfB.prefix < next) {
-                        found = true
-                        next = childOfB.prefix
+                var inB: Bool = false
+                var hashB: UInt32 = 0
+                for matchInB in b {
+                    if UInt32(matchInB.depth) == d + 1 && matchInB.prefix == next {
+                        inB = true
+                        hashB = matchInB.hash
                     }
                 }
-                scanning = found
-                if found {
-                    var inA: Bool = false
-                    var hashA: UInt32 = 0
-                    for matchInA in a {
-                        if UInt32(matchInA.depth) == d + 1 && matchInA.prefix == next {
-                            inA = true
-                            hashA = matchInA.hash
-                        }
-                    }
-                    var inB: Bool = false
-                    var hashB: UInt32 = 0
-                    for matchInB in b {
-                        if UInt32(matchInB.depth) == d + 1 && matchInB.prefix == next {
-                            inB = true
-                            hashB = matchInB.hash
-                        }
-                    }
+                if inA || inB {
                     if !inA || !inB {
                         scanning = false
                     } else {
@@ -92,12 +77,10 @@ public enum MerkleDiff {
                             scanning = false
                             descending = true
                             k = next
-                        } else {
-                            started = true
-                            last = next
                         }
                     }
                 }
+                digit = digit + 1
             }
             if descending {
                 d = d + 1

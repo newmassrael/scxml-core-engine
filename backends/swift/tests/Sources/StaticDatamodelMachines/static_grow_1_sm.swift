@@ -227,7 +227,7 @@ public enum StaticGrow1GrowShape1Union: Equatable, Sendable {
 
     public var provenSingle: StaticGrow1InnerRecord {
         guard case .single(let sceRecord) = self else {
-            preconditionFailure("a value of grow_shape_1 read as single is in another case")
+            Swift.preconditionFailure("a value of grow_shape_1 read as single is in another case")
         }
         return sceRecord
     }
@@ -483,11 +483,11 @@ public final class StaticGrow1Policy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticGrow1State {
-        preconditionFailure("StaticGrow1Policy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticGrow1Policy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticGrow1Target] {
-        preconditionFailure("StaticGrow1Policy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticGrow1Policy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticGrow1State]? { nil }

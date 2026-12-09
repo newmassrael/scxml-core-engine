@@ -188,7 +188,7 @@ public struct BcWindowTable: Sequence, Sendable {
     /// The occupied slots in the order the collection is walked (`firstSlot()`, then
     /// `nextSlot(after:)` until `nil`).
     public func walk() -> UnfoldSequence<UInt32, UInt32?> {
-        sequence(state: firstSlot()) { (cursor: inout UInt32?) -> UInt32? in
+        Swift.sequence(state: firstSlot()) { (cursor: inout UInt32?) -> UInt32? in
             guard let slot = cursor else { return nil }
             cursor = self.nextSlot(after: slot)
             return slot

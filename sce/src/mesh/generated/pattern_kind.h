@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 877621f37229fecc457ee8a018ed01bc608e1a8e4c0614dec2a1a4502368fff1
+// source-hash: 609d987036f15287e49ca74a1276af0d23dd2ec4f6ed976f61acb37cb9289945
 // source: pattern_kind.scxml
-// SCE-MAP: pattern_kind.scxml:18 :: _forge_body
+// SCE-MAP: pattern_kind.scxml:24 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="enum")
 // Runtime: none
@@ -13,7 +13,7 @@
 
 // The digest of the document this unit is generated from (docs/adr/0174): a unit
 // that names this header by its path is held to it where the two are compiled.
-#define SCE_DOCUMENT_DIGEST_PATTERN_KIND 0x877621f37229feccULL
+#define SCE_DOCUMENT_DIGEST_PATTERN_KIND 0x609d987036f15287ULL
 
 #include <cstdint>
 #include <optional>
@@ -30,6 +30,10 @@ enum class PatternKind : uint16_t {
     FieldRead = 7,
     FieldWrite = 8,
     FieldNotify = 9,
+    ValueSubscribe = 10,
+    ValueReset = 11,
+    ValueChange = 12,
+    ValueEnd = 13,
     InvokeStart = 14,
     InvokeStarted = 15,
     ChildEvent = 16,
@@ -70,6 +74,14 @@ constexpr const char *declared_name(PatternKind value) noexcept {
         return "fieldWrite";
     case PatternKind::FieldNotify:
         return "fieldNotify";
+    case PatternKind::ValueSubscribe:
+        return "valueSubscribe";
+    case PatternKind::ValueReset:
+        return "valueReset";
+    case PatternKind::ValueChange:
+        return "valueChange";
+    case PatternKind::ValueEnd:
+        return "valueEnd";
     case PatternKind::InvokeStart:
         return "invokeStart";
     case PatternKind::InvokeStarted:
@@ -116,6 +128,14 @@ constexpr std::optional<PatternKind> from_underlying(uint16_t raw) noexcept {
         return PatternKind::FieldWrite;
     case 9:
         return PatternKind::FieldNotify;
+    case 10:
+        return PatternKind::ValueSubscribe;
+    case 11:
+        return PatternKind::ValueReset;
+    case 12:
+        return PatternKind::ValueChange;
+    case 13:
+        return PatternKind::ValueEnd;
     case 14:
         return PatternKind::InvokeStart;
     case 15:

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 934fa5f044ac7d5ff71d9aafbd54915f37545a1817cea4ba48dd6cb2c9468433
+// source-hash: e185f97520a441e371ef3f9befba67a2cbcb86cc5b5b1334be7fbcd78fd317c5
 // source: sheet_peer.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -1221,7 +1221,7 @@ class SheetPeerStateMachine(
 
 
     private fun onEntryOfOpen() {
-                // SCE-MAP: sheet_peer.scxml:136 :: open :: _state_body
+                // SCE-MAP: sheet_peer.scxml:143 :: open :: _state_body
     }
 
     // Exit Actions (W3C SCXML 3.9)
@@ -1234,7 +1234,7 @@ class SheetPeerStateMachine(
 
 
     private fun onExitOfOpen() {
-                // SCE-MAP: sheet_peer.scxml:136 :: open :: _state_body
+                // SCE-MAP: sheet_peer.scxml:143 :: open :: _state_body
     }
 
 
@@ -1275,7 +1275,7 @@ class SheetPeerStateMachine(
 
 
     private fun transitionContentOfOpenAt0() {
-                // SCE-MAP: sheet_peer.scxml:137 :: open :: _transition_0
+                // SCE-MAP: sheet_peer.scxml:144 :: open :: _transition_0
                 if (pendingSheetJoinPayload == null) {
                     return
                 }
@@ -1286,7 +1286,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt1() {
-                // SCE-MAP: sheet_peer.scxml:146 :: open :: _transition_1
+                // SCE-MAP: sheet_peer.scxml:153 :: open :: _transition_1
                 if (pendingSheetEditPayload == null) {
                     return
                 }
@@ -1414,7 +1414,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt2() {
-                // SCE-MAP: sheet_peer.scxml:186 :: open :: _transition_2
+                // SCE-MAP: sheet_peer.scxml:193 :: open :: _transition_2
                 if (pendingSheetFormulaPayload == null) {
                     return
                 }
@@ -1542,7 +1542,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt3() {
-                // SCE-MAP: sheet_peer.scxml:225 :: open :: _transition_3
+                // SCE-MAP: sheet_peer.scxml:232 :: open :: _transition_3
                 if (pendingSheetCellPayload == null) {
                     return
                 }
@@ -1764,7 +1764,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt4() {
-                // SCE-MAP: sheet_peer.scxml:264 :: open :: _transition_4
+                // SCE-MAP: sheet_peer.scxml:271 :: open :: _transition_4
 
             if (try { vTrail = com.sce.forge.runtime.SceChecked.within(com.sce.forge.runtime.SceChecked.take(call_SheetSettle__vvvvv(vCells, vRows, vGone, vCols, vGoneCols)), 768); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(SheetPeerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='trail'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -1776,7 +1776,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt5() {
-                // SCE-MAP: sheet_peer.scxml:271 :: open :: _transition_5
+                // SCE-MAP: sheet_peer.scxml:278 :: open :: _transition_5
                 if (pendingSheetAddRowPayload == null) {
                     return
                 }
@@ -1856,7 +1856,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt6() {
-                // SCE-MAP: sheet_peer.scxml:288 :: open :: _transition_6
+                // SCE-MAP: sheet_peer.scxml:295 :: open :: _transition_6
                 if (pendingSheetRowPayload == null) {
                     return
                 }
@@ -2000,7 +2000,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt7() {
-                // SCE-MAP: sheet_peer.scxml:314 :: open :: _transition_7
+                // SCE-MAP: sheet_peer.scxml:321 :: open :: _transition_7
                 if (pendingSheetDropRowPayload == null) {
                     return
                 }
@@ -2072,7 +2072,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt8() {
-                // SCE-MAP: sheet_peer.scxml:327 :: open :: _transition_8
+                // SCE-MAP: sheet_peer.scxml:334 :: open :: _transition_8
                 if (pendingSheetGonePayload == null) {
                     return
                 }
@@ -2202,7 +2202,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt9() {
-                // SCE-MAP: sheet_peer.scxml:349 :: open :: _transition_9
+                // SCE-MAP: sheet_peer.scxml:356 :: open :: _transition_9
                 if (pendingSheetAddColPayload == null) {
                     return
                 }
@@ -2282,7 +2282,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt10() {
-                // SCE-MAP: sheet_peer.scxml:362 :: open :: _transition_10
+                // SCE-MAP: sheet_peer.scxml:369 :: open :: _transition_10
                 if (pendingSheetColPayload == null) {
                     return
                 }
@@ -2426,7 +2426,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt11() {
-                // SCE-MAP: sheet_peer.scxml:387 :: open :: _transition_11
+                // SCE-MAP: sheet_peer.scxml:394 :: open :: _transition_11
                 if (pendingSheetDropColPayload == null) {
                     return
                 }
@@ -2498,7 +2498,7 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt12() {
-                // SCE-MAP: sheet_peer.scxml:398 :: open :: _transition_12
+                // SCE-MAP: sheet_peer.scxml:405 :: open :: _transition_12
                 if (pendingSheetGoneColPayload == null) {
                     return
                 }
@@ -2628,10 +2628,8 @@ class SheetPeerStateMachine(
     }
 
     private fun transitionContentOfOpenAt13() {
-                // SCE-MAP: sheet_peer.scxml:417 :: open :: _transition_13
+                // SCE-MAP: sheet_peer.scxml:427 :: open :: _transition_13
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(SheetPeerEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
     }
 }

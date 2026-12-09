@@ -8,13 +8,13 @@
 /* RFC §synth-5-J-5 emitter table: `static T <snake>(...)` with `bytes` */
 /* lowered to the borrowed `sce_forge_bytes_view_t` (zero-copy). */
 
-#ifndef SCE_FORGE_ALGORITHM_CHECKED_ARITH_H
-#define SCE_FORGE_ALGORITHM_CHECKED_ARITH_H
+#ifndef SCE_C_GENERATED_ALGORITHM_CHECKED_ARITH_H
+#define SCE_C_GENERATED_ALGORITHM_CHECKED_ARITH_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "sce/forge/algorithm.h"  /* integer operations, SCE_FORGE.md §3.4.1 and §3.4.2 */
+#include "sce/c/forge/algorithm.h"  /* integer operations, SCE_FORGE.md §3.4.1 and §3.4.2 */
 static inline bool algorithm_checked_arith(int32_t a, int32_t b, uint8_t op, int32_t *sce_out_, sce_forge_algorithm_failure_t *sce_caller_failure_) {
     /* SCE_FORGE.md §3.4.1: each checked operation records a failure here,
      * and the statement around it returns it before the next statement runs. */
@@ -95,4 +95,4 @@ static inline int32_t algorithm_checked_arith_take(sce_forge_algorithm_failure_t
     return sce_value_;
 }
 
-#endif  /* SCE_FORGE_ALGORITHM_CHECKED_ARITH_H */
+#endif  /* SCE_C_GENERATED_ALGORITHM_CHECKED_ARITH_H */

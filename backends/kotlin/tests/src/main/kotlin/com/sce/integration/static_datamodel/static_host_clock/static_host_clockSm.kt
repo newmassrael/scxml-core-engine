@@ -91,7 +91,7 @@ data class StaticHostClockZoneResult(
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-clock-now">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostClockNowInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostClockNow`.
  */
 interface StaticHostClockSceHostClockNowInvoker {
     /**
@@ -107,7 +107,7 @@ interface StaticHostClockSceHostClockNowInvoker {
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-clock-zone">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostClockZoneInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostClockZone`.
  */
 interface StaticHostClockSceHostClockZoneInvoker {
     /**
@@ -453,7 +453,7 @@ class StaticHostClockStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-clock-now"`.
      */
-    fun registerSceHostClockNowInvoker(invoker: StaticHostClockSceHostClockNowInvoker) {
+    fun registerInvokerOfSceHostClockNow(invoker: StaticHostClockSceHostClockNowInvoker) {
         registerInvoker("sce-host-clock-now") { event ->
             val start = event.start
             val cancel = event.cancel
@@ -508,7 +508,7 @@ class StaticHostClockStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-clock-zone"`.
      */
-    fun registerSceHostClockZoneInvoker(invoker: StaticHostClockSceHostClockZoneInvoker) {
+    fun registerInvokerOfSceHostClockZone(invoker: StaticHostClockSceHostClockZoneInvoker) {
         registerInvoker("sce-host-clock-zone") { event ->
             val start = event.start
             val cancel = event.cancel

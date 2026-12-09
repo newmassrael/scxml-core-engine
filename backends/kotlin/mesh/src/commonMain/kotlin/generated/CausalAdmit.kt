@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 2f8adebf1d7b3f79a1a8bee13480447e5622e9d2e4b4c9afd5b49bba58210f36
+// source-hash: 99d53753314d063b2c9a889c8079ccbc5ed76bbdef5b803aac359e94eddad2c1
 // source: causal_admit.scxml
 // SCE-MAP: causal_admit.scxml:25 :: _forge_body
 
@@ -21,9 +21,9 @@ import com.sce.generated.causal_entry.*
 import com.sce.generated.causal_admission.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x2f8adebf1d7b3f79uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x99d53753314d063buL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_2f8adebf1d7b3f79: ULong = 0x2f8adebf1d7b3f79uL
+const val SCE_DOCUMENT_DIGEST_99d53753314d063b: ULong = 0x99d53753314d063buL
 
 fun causalAdmit(delivered: List<CausalEntryPayload>, dot: CausalEntryPayload, context: List<CausalEntryPayload>): com.sce.forge.runtime.AlgorithmResult<CausalAdmission> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

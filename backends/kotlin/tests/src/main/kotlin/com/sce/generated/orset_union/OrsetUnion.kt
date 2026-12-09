@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 24dcea9de13c4f3bbe7ea15cff8a22925693c0d82841f930c9da9dae1f7b5825
+// source-hash: 9f7500381a5ea9deac7a363ec6b618f5a06d3b6e4d6a2a95281f6d72d6f292cf
 // source: sce:std/merge/orset_union.scxml
 // SCE-MAP: orset_union.scxml:23 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.orset_union
 import com.sce.generated.orset_entry.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x24dcea9de13c4f3buL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x9f7500381a5ea9deuL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_24dcea9de13c4f3b: ULong = 0x24dcea9de13c4f3buL
+const val SCE_DOCUMENT_DIGEST_9f7500381a5ea9de: ULong = 0x9f7500381a5ea9deuL
 
 fun orsetUnion(a: List<OrsetEntryPayload>, b: List<OrsetEntryPayload>): com.sce.forge.runtime.AlgorithmResult<List<OrsetEntryPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

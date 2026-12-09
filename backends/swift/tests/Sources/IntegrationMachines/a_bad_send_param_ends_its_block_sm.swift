@@ -219,11 +219,11 @@ public final class ABadSendParamEndsItsBlockPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> ABadSendParamEndsItsBlockState {
-        preconditionFailure("ABadSendParamEndsItsBlockPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ABadSendParamEndsItsBlockPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [ABadSendParamEndsItsBlockTarget] {
-        preconditionFailure("ABadSendParamEndsItsBlockPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ABadSendParamEndsItsBlockPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [ABadSendParamEndsItsBlockState]? { nil }
@@ -408,7 +408,7 @@ public final class ABadSendParamEndsItsBlockPolicy: InvocablePolicy {
     /// no session.
     private var scriptSession: LuaState {
         guard let lua else {
-            preconditionFailure("the script session of ABadSendParamEndsItsBlock was asked for before a start established it")
+            Swift.preconditionFailure("the script session of ABadSendParamEndsItsBlock was asked for before a start established it")
         }
         return lua
     }
@@ -476,7 +476,7 @@ public final class ABadSendParamEndsItsBlockPolicy: InvocablePolicy {
                     defer { try? session.setGlobal("_scxml_seed", .nilValue) }
                     try session.defineGlobal(
                         id,
-                        as: "(function() local value, isJson = JSON._parse_document(_scxml_seed) if not isJson then error(\"the handed value is not JSON\") end return value end)()",
+                        as: "(function() local value, isJson = _sce_engine.JSON._parse_document(_scxml_seed) if not isJson then _sce_engine.error(\"the handed value is not JSON\") end return value end)()",
                         chunkName: "=seed"
                     )
                 }
@@ -545,7 +545,7 @@ public final class ABadSendParamEndsItsBlockPolicy: InvocablePolicy {
     private func beginForeach(_ depth: Int, _ array: String) -> Int? {
         let slot = "_scxml_foreach_\(depth)"
         let copied = executeScript(
-            "local source = \(array); if not _isArray(source) then error('<foreach> array is not an array') end; "
+            "local source = \(array); if not _isArray(source) then _sce_engine.error('<foreach> array is not an array') end; "
                 + "local copy = {}; for i = 1, #source do copy[i] = source[i] end; \(slot) = copy",
             name: "=foreach")
         guard copied, case .integer(let count)? = try? scriptSession.evaluate("#\(slot)", name: "=foreach") else {
@@ -573,7 +573,7 @@ public final class ABadSendParamEndsItsBlockPolicy: InvocablePolicy {
     /// function) is `null`, and an expression that cannot be run is nil (the caller's `error.execution`).
     private func evaluateJSON(_ expression: String) -> String? {
         do {
-            if case .string(let text) = try scriptSession.evaluate("JSON.stringify(\(expression))", name: "=value") {
+            if case .string(let text) = try scriptSession.evaluate("_sce_engine.JSON.stringify(\(expression))", name: "=value") {
                 return text
             }
             return "null"
@@ -593,11 +593,11 @@ public final class ABadSendParamEndsItsBlockPolicy: InvocablePolicy {
             // is kept in a global the kind and the value are then read from.
             try session.defineGlobal("_scxml_seed_value", as: expression, chunkName: "=seed")
             defer { try? session.setGlobal("_scxml_seed_value", .nilValue) }
-            let kind = try session.evaluate("type(_scxml_seed_value)", name: "=seed")
+            let kind = try session.evaluate("_sce_engine.type(_scxml_seed_value)", name: "=seed")
             if case .string(let name) = kind, ["boolean", "number", "string"].contains(name) {
                 return .scalar(try session.evaluate("_scxml_seed_value", name: "=seed"))
             }
-            if case .string(let text) = try session.evaluate("JSON.stringify(_scxml_seed_value)", name: "=seed") {
+            if case .string(let text) = try session.evaluate("_sce_engine.JSON.stringify(_scxml_seed_value)", name: "=seed") {
                 return .json(text)
             }
             return .json("null")

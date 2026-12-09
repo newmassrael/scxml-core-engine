@@ -153,7 +153,7 @@ public:
 
     // ── Engine-visible datamodel slots (called by run_procedure) ──
 
-    void setPendingEventData(std::string data) {
+    void sceSetPendingEventData(std::string data) {
         pendingEventData_ = std::move(data);
     }
 

@@ -370,11 +370,11 @@ public final class StaticSchemaPendingPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticSchemaPendingState {
-        preconditionFailure("StaticSchemaPendingPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSchemaPendingPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticSchemaPendingTarget] {
-        preconditionFailure("StaticSchemaPendingPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSchemaPendingPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticSchemaPendingState]? { nil }

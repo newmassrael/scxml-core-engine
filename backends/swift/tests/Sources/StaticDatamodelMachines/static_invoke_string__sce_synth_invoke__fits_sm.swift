@@ -243,11 +243,11 @@ public final class StaticInvokeStringSceSynthInvokeFitsPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeStringSceSynthInvokeFitsState {
-        preconditionFailure("StaticInvokeStringSceSynthInvokeFitsPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeStringSceSynthInvokeFitsPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeStringSceSynthInvokeFitsTarget] {
-        preconditionFailure("StaticInvokeStringSceSynthInvokeFitsPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeStringSceSynthInvokeFitsPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeStringSceSynthInvokeFitsState]? { nil }

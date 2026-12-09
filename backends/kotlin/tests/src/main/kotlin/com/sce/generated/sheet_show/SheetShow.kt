@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1df72b4a2f6818b463432853c49cc766727fac37a0365e4502410fc77a38ab16
+// source-hash: 723cd030970f6a1b5f305bf3fa9ce13f2ae3ffdc987d1acdec30791a94ff6c65
 // source: sce:std/merge/sheet_show.scxml
-// SCE-MAP: sheet_show.scxml:24 :: _forge_body
+// SCE-MAP: sheet_show.scxml:25 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -21,9 +21,9 @@ import com.sce.generated.lww_cell.*
 import com.sce.generated.sheet_shown.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x1df72b4a2f6818b4uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x723cd030970f6a1buL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_1df72b4a2f6818b4: ULong = 0x1df72b4a2f6818b4uL
+const val SCE_DOCUMENT_DIGEST_723cd030970f6a1b: ULong = 0x723cd030970f6a1buL
 
 fun sheetShow(cells: List<LwwCellPayload>, trail: LongArray): com.sce.forge.runtime.AlgorithmResult<List<SheetShownPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

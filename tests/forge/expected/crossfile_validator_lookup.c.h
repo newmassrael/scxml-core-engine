@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CROSSFILE_VALIDATOR_LOOKUP_H
-#define SCE_FORGE_CROSSFILE_VALIDATOR_LOOKUP_H
+#ifndef SCE_C_GENERATED_CROSSFILE_VALIDATOR_LOOKUP_H
+#define SCE_C_GENERATED_CROSSFILE_VALIDATOR_LOOKUP_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -25,4 +25,4 @@ static inline crossfile_validator_lookup_result_t crossfile_validator_lookup_val
     return (crossfile_validator_lookup_result_t){true, ""};
 }
 
-#endif  /* SCE_FORGE_CROSSFILE_VALIDATOR_LOOKUP_H */
+#endif  /* SCE_C_GENERATED_CROSSFILE_VALIDATOR_LOOKUP_H */

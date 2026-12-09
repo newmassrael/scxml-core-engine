@@ -846,11 +846,11 @@ public final class StaticModelHarnessPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticModelHarnessState {
-        preconditionFailure("StaticModelHarnessPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticModelHarnessPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticModelHarnessTarget] {
-        preconditionFailure("StaticModelHarnessPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticModelHarnessPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticModelHarnessState]? { nil }

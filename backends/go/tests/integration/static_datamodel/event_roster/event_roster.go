@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3cddce7af437606ca21e2ae633d8f99b588c204b8215299750b257f6b94f5dd1
+// source-hash: d80c5dce8214d38b6fa1ea6dad240e6b53ca096c247d0dc5ec70f9d4a28329d2
 // source: event_roster.scxml
 // SCE-MAP: event_roster.scxml:10 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x3cddce7af437606c
+const SceDocumentDigest uint64 = 0xd80c5dce8214d38b
 
 func EventRoster(roster []sce_event_member.EventMemberPayload, node uint64, role uint8) (sceValue []sce_event_member.EventMemberPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3cddce7af437606ca21e2ae633d8f99b588c204b8215299750b257f6b94f5dd1
+// source-hash: d80c5dce8214d38b6fa1ea6dad240e6b53ca096c247d0dc5ec70f9d4a28329d2
 // source: event_roster.scxml
 // SCE-MAP: event_roster.scxml:10 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.event_roster
 import com.sce.generated.event_member.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x3cddce7af437606cuL
+const val SCE_DOCUMENT_DIGEST: ULong = 0xd80c5dce8214d38buL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_3cddce7af437606c: ULong = 0x3cddce7af437606cuL
+const val SCE_DOCUMENT_DIGEST_d80c5dce8214d38b: ULong = 0xd80c5dce8214d38buL
 
 fun eventRoster(roster: List<EventMemberPayload>, node: ULong, role: UByte): com.sce.forge.runtime.AlgorithmResult<List<EventMemberPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

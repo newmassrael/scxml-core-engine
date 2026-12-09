@@ -4,8 +4,8 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_INTERPOLATION_2D_BILINEAR_H
-#define SCE_FORGE_INTERPOLATION_2D_BILINEAR_H
+#ifndef SCE_C_GENERATED_INTERPOLATION_2D_BILINEAR_H
+#define SCE_C_GENERATED_INTERPOLATION_2D_BILINEAR_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -72,4 +72,4 @@ static inline double interpolation_2d_bilinear_lookup(uint16_t rpm, uint8_t load
     return sce_v0 + sce_ty * (sce_v1 - sce_v0);
 }
 
-#endif  /* SCE_FORGE_INTERPOLATION_2D_BILINEAR_H */
+#endif  /* SCE_C_GENERATED_INTERPOLATION_2D_BILINEAR_H */

@@ -214,11 +214,11 @@ public final class StaticInvokeEndingOrderSceSynthInvokeWorkerPolicy: InvocableP
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeEndingOrderSceSynthInvokeWorkerState {
-        preconditionFailure("StaticInvokeEndingOrderSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeEndingOrderSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeEndingOrderSceSynthInvokeWorkerTarget] {
-        preconditionFailure("StaticInvokeEndingOrderSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeEndingOrderSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeEndingOrderSceSynthInvokeWorkerState]? { nil }

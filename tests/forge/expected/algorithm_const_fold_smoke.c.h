@@ -8,8 +8,8 @@
 /* RFC §synth-5-J-5 emitter table: `static T <snake>(...)` with `bytes` */
 /* lowered to the borrowed `sce_forge_bytes_view_t` (zero-copy). */
 
-#ifndef SCE_FORGE_ALGORITHM_CONST_FOLD_SMOKE_H
-#define SCE_FORGE_ALGORITHM_CONST_FOLD_SMOKE_H
+#ifndef SCE_C_GENERATED_ALGORITHM_CONST_FOLD_SMOKE_H
+#define SCE_C_GENERATED_ALGORITHM_CONST_FOLD_SMOKE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -20,4 +20,4 @@ static inline uint16_t algorithm_const_fold_smoke() {
     return 0;
 }
 
-#endif  /* SCE_FORGE_ALGORITHM_CONST_FOLD_SMOKE_H */
+#endif  /* SCE_C_GENERATED_ALGORITHM_CONST_FOLD_SMOKE_H */

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 920e445d3ad03d42317943d9edfc7a94620fd214c0079e7ab07489589bfd7bbc
+// source-hash: 9b0ffc51a68cf36152361422f2e8ffe1d4c64c8114b4445fca02590087340f3d
 // source: algorithm_fingerprint_input.scxml
 // SCE-MAP: algorithm_fingerprint_input.scxml:26 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_AlgorithmFingerprintInput_920e445d3ad03d42 {}
+public enum SceDocumentDigest_AlgorithmFingerprintInput_9b0ffc51a68cf361 {}
 
 public enum AlgorithmFingerprintInput {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x920e445d3ad03d42
+    public static let sceDocumentDigest: UInt64 = 0x9b0ffc51a68cf361
 
     public static func algorithmFingerprintInput(_ machineId: [UInt8], _ facts: EventSchemaDeviceFactsPayload) throws(AlgorithmError) -> [UInt8] {
         if !(machineId.count <= 64) {

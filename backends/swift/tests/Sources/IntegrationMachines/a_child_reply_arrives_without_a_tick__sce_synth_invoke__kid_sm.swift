@@ -210,11 +210,11 @@ public final class AChildReplyArrivesWithoutATickSceSynthInvokeKidPolicy: Invoca
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AChildReplyArrivesWithoutATickSceSynthInvokeKidState {
-        preconditionFailure("AChildReplyArrivesWithoutATickSceSynthInvokeKidPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AChildReplyArrivesWithoutATickSceSynthInvokeKidPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AChildReplyArrivesWithoutATickSceSynthInvokeKidTarget] {
-        preconditionFailure("AChildReplyArrivesWithoutATickSceSynthInvokeKidPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AChildReplyArrivesWithoutATickSceSynthInvokeKidPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AChildReplyArrivesWithoutATickSceSynthInvokeKidState]? { nil }

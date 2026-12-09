@@ -239,11 +239,11 @@ public final class HostEventReachesTheChildPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> HostEventReachesTheChildState {
-        preconditionFailure("HostEventReachesTheChildPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("HostEventReachesTheChildPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [HostEventReachesTheChildTarget] {
-        preconditionFailure("HostEventReachesTheChildPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("HostEventReachesTheChildPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [HostEventReachesTheChildState]? { nil }
@@ -499,7 +499,7 @@ public final class HostEventReachesTheChildPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneInvProbe, let due = sceInvokeChildInvProbe?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

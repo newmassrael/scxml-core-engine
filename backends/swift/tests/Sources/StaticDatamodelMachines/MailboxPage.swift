@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 9104e5f031fb47f652361ef0fff50fc1461aab170f9492650f7ba95e8229cbff
+// source-hash: c3560fafc683f82caf634488e1f788f21c85f0e3907639e8b9fea20768769241
 // source: sce:std/sync/mailbox_page.scxml
 // SCE-MAP: mailbox_page.scxml:23 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_MailboxPage_9104e5f031fb47f6 {}
+public enum SceDocumentDigest_MailboxPage_c3560fafc683f82c {}
 
 public enum MailboxPage {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x9104e5f031fb47f6
+    public static let sceDocumentDigest: UInt64 = 0xc3560fafc683f82c
 
     public static func mailboxPage(_ queue: [MailboxSlotPayload], _ after: Int64, _ limit: UInt32) throws(AlgorithmError) -> [MailboxSlotPayload] {
         if !(limit >= 1 && limit <= 256) {

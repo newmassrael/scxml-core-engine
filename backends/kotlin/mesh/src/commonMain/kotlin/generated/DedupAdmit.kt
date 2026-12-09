@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 6a36d2762ffe9f8e6667e1fc0fa2419fa35f96f5100d2d0994988176d6a9ff7b
+// source-hash: f333d10440fa091c77845113d8f1b0a9ae608eada1ac44c2703c04dba10aa15b
 // source: dedup_admit.scxml
 // SCE-MAP: dedup_admit.scxml:26 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.dedup_admit
 import com.sce.generated.envelope_id.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x6a36d2762ffe9f8euL
+const val SCE_DOCUMENT_DIGEST: ULong = 0xf333d10440fa091cuL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_6a36d2762ffe9f8e: ULong = 0x6a36d2762ffe9f8euL
+const val SCE_DOCUMENT_DIGEST_f333d10440fa091c: ULong = 0xf333d10440fa091cuL
 
 fun dedupAdmit(window: List<EnvelopeIdPayload>, id: EnvelopeIdPayload, capacity: UInt): com.sce.forge.runtime.AlgorithmResult<List<EnvelopeIdPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

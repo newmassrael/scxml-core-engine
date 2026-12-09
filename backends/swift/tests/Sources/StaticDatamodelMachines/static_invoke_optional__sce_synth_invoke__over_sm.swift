@@ -243,11 +243,11 @@ public final class StaticInvokeOptionalSceSynthInvokeOverPolicy: InvocablePolicy
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeOptionalSceSynthInvokeOverState {
-        preconditionFailure("StaticInvokeOptionalSceSynthInvokeOverPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeOptionalSceSynthInvokeOverPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeOptionalSceSynthInvokeOverTarget] {
-        preconditionFailure("StaticInvokeOptionalSceSynthInvokeOverPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeOptionalSceSynthInvokeOverPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeOptionalSceSynthInvokeOverState]? { nil }

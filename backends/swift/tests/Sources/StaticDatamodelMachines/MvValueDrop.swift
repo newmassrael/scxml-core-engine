@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3877ca531470def51494583d7062ab6f0ee5afd1dcad19114040d4072a7c12f5
+// source-hash: fcfd9366df67a95ebff7d438ea382061c627f5468a40b5b6e6adcadb38ee64ed
 // source: sce:std/merge/mv_value_drop.scxml
 // SCE-MAP: mv_value_drop.scxml:16 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_MvValueDrop_3877ca531470def5 {}
+public enum SceDocumentDigest_MvValueDrop_fcfd9366df67a95e {}
 
 public enum MvValueDrop {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x3877ca531470def5
+    public static let sceDocumentDigest: UInt64 = 0xfcfd9366df67a95e
 
     public static func mvValueDrop(_ values: [MvValuePayload], _ gone: MvValuePayload) throws(AlgorithmError) -> [MvValuePayload] {
         var out: [MvValuePayload] = []

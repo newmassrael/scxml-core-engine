@@ -198,7 +198,7 @@ public enum StatechartShapeCrossingUnionShapeMinimalUnion: Equatable, Sendable {
 
     public var provenCircle: StatechartShapeCrossingRadiusRecord {
         guard case .circle(let sceRecord) = self else {
-            preconditionFailure("a value of union_shape_minimal read as circle is in another case")
+            Swift.preconditionFailure("a value of union_shape_minimal read as circle is in another case")
         }
         return sceRecord
     }
@@ -210,7 +210,7 @@ public enum StatechartShapeCrossingUnionShapeMinimalUnion: Equatable, Sendable {
 
     public var provenRect: StatechartShapeCrossingRectRecord {
         guard case .rect(let sceRecord) = self else {
-            preconditionFailure("a value of union_shape_minimal read as rect is in another case")
+            Swift.preconditionFailure("a value of union_shape_minimal read as rect is in another case")
         }
         return sceRecord
     }
@@ -425,11 +425,11 @@ public final class StatechartShapeCrossingPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StatechartShapeCrossingState {
-        preconditionFailure("StatechartShapeCrossingPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StatechartShapeCrossingPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StatechartShapeCrossingTarget] {
-        preconditionFailure("StatechartShapeCrossingPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StatechartShapeCrossingPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StatechartShapeCrossingState]? { nil }

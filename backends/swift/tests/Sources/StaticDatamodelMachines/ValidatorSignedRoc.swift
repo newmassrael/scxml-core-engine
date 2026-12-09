@@ -31,7 +31,7 @@ public final class ValidatorSignedRoc {
         if (Int64(speed) > Int64(scePrevSpeed) ? UInt64(bitPattern: Int64(speed) &- Int64(scePrevSpeed)) : UInt64(bitPattern: Int64(scePrevSpeed) &- Int64(speed))) > 50 {
             return SceForgeRuntime.ValidationResult(valid: false, reason: "speed_rate_of_change_exceeded")
         }
-        if abs(altitude - scePrevAltitude) > 100.0 {
+        if Swift.abs(altitude - scePrevAltitude) > 100.0 {
             return SceForgeRuntime.ValidationResult(valid: false, reason: "altitude_rate_of_change_exceeded")
         }
         scePrevSpeed = speed

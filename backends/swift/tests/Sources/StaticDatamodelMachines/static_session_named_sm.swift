@@ -263,11 +263,11 @@ public final class StaticSessionNamedPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticSessionNamedState {
-        preconditionFailure("StaticSessionNamedPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSessionNamedPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticSessionNamedTarget] {
-        preconditionFailure("StaticSessionNamedPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSessionNamedPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticSessionNamedState]? { nil }

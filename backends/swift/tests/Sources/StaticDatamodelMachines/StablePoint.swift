@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 61656e86d01d1e5e7ddec5f81a1066adefda759dfa20991a07594bf3faeb68d6
+// source-hash: 38d0aac684ef0dd084e2d1b1d77f68bb5cd0e48c298fbd94165462a365f42c3c
 // source: sce:std/merge/stable_point.scxml
 // SCE-MAP: stable_point.scxml:33 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_StablePoint_61656e86d01d1e5e {}
+public enum SceDocumentDigest_StablePoint_38d0aac684ef0dd0 {}
 
 public enum StablePoint {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x61656e86d01d1e5e
+    public static let sceDocumentDigest: UInt64 = 0x38d0aac684ef0dd0
 
     public static func stablePoint(_ cursors: [UInt64], _ lastSeen: [Int64], _ now: Int64, _ maxIdle: Int64) throws(AlgorithmError) -> UInt64 {
         if !(cursors.count == lastSeen.count) {
@@ -36,14 +36,14 @@ public enum StablePoint {
         var stable: UInt64 = 0
         var taking: Bool = false
         var i: UInt32 = 0
-        while i < UInt32(truncatingIfNeeded: cursors.count) {
-            if (try Checked.sub(now, lastSeen[Int(i)])) <= maxIdle {
-                if !taking || cursors[Int(i)] < stable {
-                    stable = cursors[Int(i)]
+        for cursor in cursors {
+            if (try Checked.sub(now, try Checked.at(lastSeen, i))) <= maxIdle {
+                if !taking || cursor < stable {
+                    stable = cursor
                 }
                 taking = true
             }
-            i = i + 1
+            i = (try Checked.add(i, 1))
         }
         return stable
     }

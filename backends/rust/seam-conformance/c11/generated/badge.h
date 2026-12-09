@@ -7,8 +7,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_BADGE_H
-#define SCE_FORGE_BADGE_H
+#ifndef SCE_C_GENERATED_BADGE_H
+#define SCE_C_GENERATED_BADGE_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -207,4 +207,4 @@ int badge_enter_read(struct badge_caller *sce_seam_caller, char *sce_seam_out, s
 }
 #endif
 
-#endif  /* SCE_FORGE_BADGE_H */
+#endif  /* SCE_C_GENERATED_BADGE_H */

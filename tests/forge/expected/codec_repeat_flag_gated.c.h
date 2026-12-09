@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_REPEAT_FLAG_GATED_H
-#define SCE_FORGE_CODEC_REPEAT_FLAG_GATED_H
+#ifndef SCE_C_GENERATED_CODEC_REPEAT_FLAG_GATED_H
+#define SCE_C_GENERATED_CODEC_REPEAT_FLAG_GATED_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 #include "codec_chain_flag_entry.h"
 
 #define CODEC_REPEAT_FLAG_GATED_MIN_BYTES 2
@@ -302,4 +302,4 @@ static inline void codec_repeat_flag_gated_set_l(codec_repeat_flag_gated_t *self
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_REPEAT_FLAG_GATED_H */
+#endif  /* SCE_C_GENERATED_CODEC_REPEAT_FLAG_GATED_H */
