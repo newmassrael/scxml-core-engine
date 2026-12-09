@@ -599,6 +599,7 @@ fn generated(
         },
         given: document_model::Given::default(),
         originated: false,
+        children: false,
     };
     match document_jani::write(&model, &decl.document, options, &decl.environment()) {
         Ok(written) => Ok(Ok(written)),

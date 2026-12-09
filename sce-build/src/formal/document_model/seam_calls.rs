@@ -152,7 +152,7 @@ impl<'m> Writer<'m> {
                 typed,
                 "Set(Str)",
                 &format!("{prefix}Invokers"),
-                "{}",
+                &self.invokers_set(&[]),
             ));
             text.push_str(&definition(
                 typed,
@@ -166,11 +166,19 @@ impl<'m> Writer<'m> {
                 &format!("{prefix}Services"),
                 "{[v \\in {} |-> 0]}",
             ));
+            // docs/adr/0214, the amendment of 2026-12-09, S20: a state that
+            // starts a child the model composes answers nothing of its own;
+            // the composition starts the child.
+            let answers = if self.children.is_empty() {
+                "{}"
+            } else {
+                "{NoAnswer(sv)}"
+            };
             text.push_str(&definition(
                 typed,
                 "(Str, $data, $event, $fconf, $services) => Set($fanswer)",
                 &format!("{prefix}Invoke(state, data, event, conf, sv)"),
-                "{}",
+                answers,
             ));
             return text;
         }
@@ -334,12 +342,11 @@ impl<'m> Writer<'m> {
             &format!("{prefix}InvokeAfter(state, acc, data, event, conf)"),
             &case_text(&arms),
         ));
-        let quoted: Vec<String> = invokers.iter().map(|state| tla_string(state)).collect();
         text.push_str(&definition(
             typed,
             "Set(Str)",
             &format!("{prefix}Invokers"),
-            &format!("{{{}}}", quoted.join(", ")),
+            &self.invokers_set(&invokers),
         ));
         let start = if starts.is_empty() {
             "{[v \\in {} |-> 0]}".to_string()
@@ -375,6 +382,22 @@ impl<'m> Writer<'m> {
         ));
         self.values.invokers = invokers;
         text
+    }
+
+    /// The set `Invokers` holds: each state of `seams`, which call a seam,
+    /// and each state that starts a child the model composes (docs/adr/0214,
+    /// the amendment of 2026-12-09, S20), in the tables' order.
+    fn invokers_set(&self, seams: &[String]) -> String {
+        let quoted: Vec<String> = self
+            .values
+            .order
+            .iter()
+            .filter(|state| {
+                seams.contains(state) || self.children.iter().any(|child| child.state == **state)
+            })
+            .map(|state| tla_string(state))
+            .collect();
+        format!("{{{}}}", quoted.join(", "))
     }
 
     /// The operators of the call `site`, each named after `base`, or none
