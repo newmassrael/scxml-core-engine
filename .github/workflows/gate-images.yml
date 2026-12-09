@@ -12,15 +12,15 @@ name: Gate Images
 # The commit is built only when main or a landing queue item
 # (refs/bx-land/main/items/*) reaches it, so an image is the image of a tree
 # that was pushed for a verdict. For each family it builds the image's context
-# at that commit and pushes it to the address the context's digest names,
-# unless the registry holds that address already: an address is written once,
-# and a run for a commit whose contexts were built before writes nothing. A
-# pushed image is then signed without a key, by this workflow's identity on
-# main, and attested twice: the provenance a reader checks (a SLSA v1 statement
-# naming the commit and the context by its digest, `predicate` in
-# gate_image.py), and GitHub's own build provenance. Last, a job that holds no
-# write permission checks the image with the commit's own code, as a judgment
-# of the commit will.
+# at that commit and pushes it by its digest, signs it without a key, by this
+# workflow's identity on main, attests it twice, GitHub's own build provenance
+# and then the provenance a reader checks (a SLSA v1 statement naming the
+# commit and the context by its digest, `predicate` in gate_image.py), and
+# last writes the address the context's digest names. An address the registry
+# holds is a finished build and is not built again; one this builder signed and
+# did not attest is attested where it is (the build job says how). Last, a job
+# that holds no write permission checks the image with the commit's own code,
+# as a judgment of the commit will.
 #
 # A rebuild of one context yields the same bytes: the base images are named by
 # digest, the packages read from a dated snapshot, BuildKit is pinned by digest,
@@ -145,9 +145,11 @@ jobs:
     name: Build, sign and attest ${{ matrix.image.family }}
     needs: plan
     runs-on: ubuntu-24.04
-    # The host image compiles its transports from source; a cold build on a
-    # hosted runner has not been timed, and this is the room it is given.
-    timeout-minutes: 240
+    # The host image compiles its transports from source and reads a few
+    # thousand packages from the snapshot archive; a cold build on a hosted
+    # runner has not been timed, and a build that is tried again needs room
+    # for it, so the job is given the most a job may declare.
+    timeout-minutes: 330
     permissions:
       contents: read
       packages: write
@@ -204,31 +206,93 @@ jobs:
         ACTOR: ${{ github.actor }}
       run: docker login ghcr.io --username "$ACTOR" --password-stdin <<<"$TOKEN"
 
-    # Written once: an address the registry holds is not pushed again, signed
-    # again or attested again. Only an answer that the registry holds nothing
-    # there lets the build go on; any other failure to ask stops the run.
-    - name: Ask whether the registry holds the address
-      id: held
-      run: |
-        if out="$(docker buildx imagetools inspect --raw "$ADDRESS" 2>&1)"; then
-          echo "::notice title=gate-images::the registry holds $ADDRESS already; it is not written again"
-          echo "held=true" >>"$GITHUB_OUTPUT"
-        elif [[ "$out" == *"not found"* || "$out" == *"manifest unknown"* ]]; then
-          echo "held=false" >>"$GITHUB_OUTPUT"
-        else
-          echo "::error title=gate-images::could not ask the registry for $ADDRESS: $out"
-          exit 1
-        fi
-
     - name: Install cosign
-      if: steps.held.outputs.held == 'false'
       run: |
         builder/scripts/install_cosign.sh
         cosign="$(cd builder && python3 -I tools/git-hooks/gate_image.py cosign)"
         echo "COSIGN=$cosign" >>"$GITHUB_ENV"
 
+    # Every time in the image is the commit's.
+    - name: Take the commit's time
+      run: |
+        SOURCE_DATE_EPOCH="$(git -C source log -1 --format=%ct HEAD)"
+        echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >>"$GITHUB_ENV"
+
+    # The address is written last, after the image it names is signed and
+    # attested, so an address the registry holds is a finished build. What it
+    # holds is asked first, by the image's digest and with main's check
+    # (`standing` in gate_image.py):
+    #
+    #   verified    signed and attested: nothing is written.
+    #   unattested  signed by this builder and not attested, as a run that
+    #               stopped between the two leaves it: that image, at the
+    #               digest it has, is attested, and is not built again, since
+    #               only its signature ties those bytes to this builder and a
+    #               rebuild need not give them. Its provenance names this
+    #               run's commit and the commit's time, so the image's own
+    #               time must be that time: run this for the commit the image
+    #               was built from.
+    #   refused     not signed by this builder, or attested as built from
+    #               other inputs: the run stops. The builder signs only what it
+    #               built and does not write over an address; the owner
+    #               deletes that version of the package and runs this again.
+    #
+    # An address the registry holds nothing at is built. Any other failure to
+    # ask stops the run.
+    - name: Ask what the registry holds at the address
+      id: held
+      run: |
+        if ! out="$(docker buildx imagetools inspect "$ADDRESS" --format '{{json .Manifest}}' 2>&1)"; then
+          if [[ "$out" == *"not found"* || "$out" == *"manifest unknown"* ]]; then
+            echo "state=absent" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error title=gate-images::could not ask the registry for $ADDRESS: $out"
+          exit 1
+        fi
+        digest="$(jq -r '.digest' <<<"$out")"
+        if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error title=gate-images::the registry named no digest for $ADDRESS: $out"
+          exit 1
+        fi
+        image="${ADDRESS%:*}@$digest"
+        if ! answer="$(cd builder && python3 -I tools/git-hooks/gate_image.py standing \
+            "$CONTAINERFILE" "$ADDRESS" "$image")"; then
+          echo "::error title=gate-images::could not check $image at $ADDRESS"
+          exit 1
+        fi
+        standing="$(sed -n 's/^standing=//p' <<<"$answer")"
+        case "$standing" in
+          verified)
+            echo "::notice title=gate-images::$ADDRESS holds $image, signed and attested; nothing is written"
+            ;;
+          unattested)
+            created="$(docker buildx imagetools inspect "$image" --format '{{json .Image}}' \
+              | jq -r 'if has("created") then .created else ."linux/amd64".created end')"
+            if [[ "$(date -u -d "$created" +%s)" != "$SOURCE_DATE_EPOCH" ]]; then
+              echo "::error title=gate-images::$image at $ADDRESS was built at $created, and $COMMIT is of $SOURCE_DATE_EPOCH; run this for the commit it was built from"
+              exit 1
+            fi
+            echo "::notice title=gate-images::$ADDRESS holds $image, signed by this builder and not attested; it is attested now"
+            ;;
+          refused)
+            echo "::error title=gate-images::$ADDRESS holds $image, which this builder did not sign or attested as built from other inputs; it is not signed or written over: delete that version of the package and run this again"
+            exit 1
+            ;;
+          *)
+            echo "::error title=gate-images::the check of $image named no standing: $answer"
+            exit 1
+            ;;
+        esac
+        {
+          echo "state=$standing"
+          echo "repository=${ADDRESS%:*}"
+          echo "digest=$digest"
+          echo "image=$image"
+        } >>"$GITHUB_OUTPUT"
+
     - name: Start the pinned BuildKit
-      if: steps.held.outputs.held == 'false'
+      if: steps.held.outputs.state == 'absent'
       run: |
         parameters="$(python3 -I builder/tools/git-hooks/gate_image.py build-parameters)"
         echo "$parameters" >>"$GITHUB_ENV"
@@ -236,58 +300,97 @@ jobs:
         docker buildx create --name gate-images --driver docker-container \
           --driver-opt "image=$buildkit" --bootstrap
 
-    - name: Build and push the image
+    # Pushed by its digest alone: no tag names it until it is signed and
+    # attested. The BuildKit this job started keeps every step it finished,
+    # and the package caches the Containerfiles mount, for as long as the job
+    # runs, so a build a download stopped is tried again from where it
+    # stopped, three times in all. No cache outlives the job or comes from
+    # another run: a cache another run could write would be a way into the
+    # bytes this job signs.
+    - name: Build and push the image by its digest
       id: build
-      if: steps.held.outputs.held == 'false'
+      if: steps.held.outputs.state == 'absent'
       run: |
-        SOURCE_DATE_EPOCH="$(git -C source log -1 --format=%ct HEAD)"
-        export SOURCE_DATE_EPOCH
-        echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >>"$GITHUB_ENV"
+        repository="${ADDRESS%:*}"
         context="source/$(dirname "$CONTAINERFILE")"
-        docker buildx build --builder gate-images \
-          --file "source/$CONTAINERFILE" \
-          --build-arg "BUILD_JOBS=$SCE_GATE_BUILD_JOBS" \
-          --provenance=mode=max \
-          --attest "type=sbom,generator=$SCE_GATE_SBOM_GENERATOR" \
-          --output "type=image,name=$ADDRESS,push=true,oci-mediatypes=true,rewrite-timestamp=true" \
-          --metadata-file "$RUNNER_TEMP/metadata.json" \
-          "$context"
+        for attempt in 1 2 3; do
+          if docker buildx build --builder gate-images \
+              --file "source/$CONTAINERFILE" \
+              --build-arg "BUILD_JOBS=$SCE_GATE_BUILD_JOBS" \
+              --provenance=mode=max \
+              --attest "type=sbom,generator=$SCE_GATE_SBOM_GENERATOR" \
+              --output "type=image,name=$repository,push-by-digest=true,push=true,oci-mediatypes=true,rewrite-timestamp=true" \
+              --metadata-file "$RUNNER_TEMP/metadata.json" \
+              "$context"; then
+            break
+          fi
+          if (( attempt == 3 )); then
+            echo "::error title=gate-images::the build of $CONTAINERFILE failed three times"
+            exit 1
+          fi
+          echo "::warning title=gate-images::try $attempt of the build of $CONTAINERFILE failed; it goes on from the steps it finished"
+          sleep $(( 120 * attempt ))
+        done
         digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/metadata.json")"
         if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
           echo "::error title=gate-images::the build named no digest for $ADDRESS ($digest)"
           exit 1
         fi
-        echo "repository=${ADDRESS%:*}" >>"$GITHUB_OUTPUT"
-        echo "digest=$digest" >>"$GITHUB_OUTPUT"
-        echo "image=${ADDRESS%:*}@$digest" >>"$GITHUB_OUTPUT"
-        echo "built ${ADDRESS%:*}@$digest at $ADDRESS"
+        {
+          echo "repository=$repository"
+          echo "digest=$digest"
+          echo "image=$repository@$digest"
+        } >>"$GITHUB_OUTPUT"
+        echo "built $repository@$digest for $ADDRESS"
 
     - name: Sign the image
-      if: steps.held.outputs.held == 'false'
+      if: steps.held.outputs.state == 'absent'
       env:
         IMAGE: ${{ steps.build.outputs.image }}
       run: '"$COSIGN" sign --yes "$IMAGE"'
 
+    # GitHub's attestation before the one a reader checks, so an image whose
+    # provenance verifies has both.
+    - name: Attest GitHub's build provenance
+      if: steps.held.outputs.state == 'absent' || steps.held.outputs.state == 'unattested'
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-name: ${{ steps.build.outputs.repository || steps.held.outputs.repository }}
+        subject-digest: ${{ steps.build.outputs.digest || steps.held.outputs.digest }}
+        push-to-registry: true
+
+    # Written over the commit's tree: the Containerfile it names is the one
+    # built.
     - name: Attest the provenance a reader checks
-      if: steps.held.outputs.held == 'false'
+      if: steps.held.outputs.state == 'absent' || steps.held.outputs.state == 'unattested'
+      working-directory: source
       env:
-        IMAGE: ${{ steps.build.outputs.image }}
+        IMAGE: ${{ steps.build.outputs.image || steps.held.outputs.image }}
         BUILDER: https://github.com/${{ github.workflow_ref }}
         INVOCATION: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
       run: |
-        python3 -I builder/tools/git-hooks/gate_image.py predicate "$CONTAINERFILE" \
+        python3 -I ../builder/tools/git-hooks/gate_image.py predicate "$CONTAINERFILE" \
           "$ADDRESS" "$COMMIT" "$SOURCE_DATE_EPOCH" "$BUILDER" "$INVOCATION" \
           >"$RUNNER_TEMP/predicate.json"
         "$COSIGN" attest --yes --type slsaprovenance1 \
           --predicate "$RUNNER_TEMP/predicate.json" "$IMAGE"
 
-    - name: Attest GitHub's build provenance
-      if: steps.held.outputs.held == 'false'
-      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-      with:
-        subject-name: ${{ steps.build.outputs.repository }}
-        subject-digest: ${{ steps.build.outputs.digest }}
-        push-to-registry: true
+    # The last write: the address names the image, by the very bytes of its
+    # index (one index given, imagetools writes it as it is), and is read back.
+    - name: Name the image by its address
+      if: steps.held.outputs.state == 'absent'
+      env:
+        IMAGE: ${{ steps.build.outputs.image }}
+        DIGEST: ${{ steps.build.outputs.digest }}
+      run: |
+        docker buildx imagetools create --tag "$ADDRESS" "$IMAGE"
+        named="$(docker buildx imagetools inspect "$ADDRESS" --format '{{json .Manifest}}' \
+          | jq -r '.digest')"
+        if [[ "$named" != "$DIGEST" ]]; then
+          echo "::error title=gate-images::$ADDRESS names $named, not the image built, $DIGEST"
+          exit 1
+        fi
+        echo "$ADDRESS names $IMAGE"
 
   check:
     name: Check ${{ matrix.image.family }} as a reader of the commit does
