@@ -3236,6 +3236,244 @@ def warnings_denial_failures(repo_root: Path) -> list[str]:
     return failures
 
 
+# ── A skip names what the run lacks, never what the subject did ───────────────
+#
+# A test that turns its own preparation failing (a document that does not
+# load, a machine that does not start, an insert the collection refuses) into
+# a skip reports a fault of the code under test as a case nobody chose to run,
+# and every gate that counts a skip as no failure passes it. Until 2026-12-09
+# the interactive W3C suite (tests/w3c/ComprehensiveInteractiveTest.cpp)
+# skipped every fixture it could not find, load or start, and the W3C gate's
+# floor was written around the skips that made (scripts/gates/lib.sh). A skip
+# is legitimate only where the run lacks what the test runs on, which
+# SKIP_KINDS names. So:
+#
+#   1. every tracked source that holds a skip is listed in SKIP_CONDITIONS, by
+#      its path or a directory above it, with the kinds of condition its skips
+#      name and why; an entry that holds no skip any more is stale;
+#   2. no skip's text says the subject failed to prepare
+#      (SKIP_SUBJECT_FAILURE), read from the line before the skip to the two
+#      after it, where a message split over lines ends;
+#   3. no Python skip turns on whether a path constant exists
+#      (SKIP_ON_A_TRACKED_PATH): such a constant names a file of the tree, which
+#      is part of what the test reads, so a file moved or deleted fails the test
+#      instead of silencing it. A tool is found by a function that locates it
+#      (`_default_codegen()`, `shutil.which`), which this does not read.
+SKIP_KINDS = {
+    # A program, library or build product the test runs is not on this
+    # machine: a compiler, a toolchain, the generator another lane builds. A
+    # lane that claims its tools sets SCE_REQUIRE_TOOLS or builds them first.
+    "tool",
+    # The run is on an operating system, architecture, sanitizer, build
+    # configuration or privilege the case cannot be judged on.
+    "platform",
+    # A record the test reads declares the case outside what its oracle judges
+    # (a fixture whose run is not the same twice, a row a backend does not
+    # lower and refuses by name), or the case is an instrument run by name.
+    "declared",
+}
+
+SKIP_LANGUAGE = {".cpp": "cpp", ".cc": "cpp", ".c": "cpp", ".h": "cpp", ".hpp": "cpp",
+                 ".swift": "swift", ".go": "go", ".kt": "kotlin", ".py": "python",
+                 ".rs": "rust"}
+
+# What a skip is written as, per language. Rust has no skip: a test that
+# cannot run says so and returns, or is `#[ignore]`d; the line that says so is
+# what is read (a skip word in a printed literal, before any interpolation).
+SKIP_SITE = {
+    "cpp": re.compile(r"\bGTEST_SKIP\b"),
+    "swift": re.compile(r"\bXCTSkip(?:If|Unless)?\b"),
+    "go": re.compile(r"\b[tb]\.Skip(?:f|Now)?\("),
+    "kotlin": re.compile(r"\bassume(?:True|False|That)\(|\bAssume\.|\bAssumptions\.|@Disabled\b|@Ignore\b"),
+    "python": re.compile(r"\bskipTest\(|\bskip(?:Unless|If)\(|\bunittest\.skip\b|\bpytest\.skip\("
+                         r"|\bpytest\.mark\.skip(?:if)?\b|\bimportorskip\("),
+    "rust": re.compile(r'\be?println!\(\s*"[^"{]*\b(?:[Ss]kip(?:ped|ping|s)?|SKIP(?:PED)?)\b|#\[ignore\b'),
+}
+
+# A line that is a comment, in any of the languages above (a Rust attribute
+# `#[...]` is not one).
+SKIP_COMMENT = re.compile(r"^\s*(?://|#(?!\[)|\*|/\*)")
+
+SKIP_SUBJECT_FAILURE = re.compile(
+    r"(?i)\b(?:fail(?:ed|s)?|unable|could\s+not|cannot|did\s+not)\s+(?:to\s+)?"
+    r"(?:load|initiali[sz]e|parse|start|generate|open|compile)\b"
+    r"|\b(?:was|is|were)\s+refused\b|\bfile\s+not\s+found\b")
+
+SKIP_ON_A_TRACKED_PATH = re.compile(
+    r"\bskip(?:Unless|If)\(\s*(?:[^()]*\band\s+)?[A-Z][A-Z0-9_]*\.(?:exists|is_file|is_dir)\(\)")
+
+# Every tracked source that holds a skip: a path, or a directory (ending in
+# "/") that holds such sources, mapped to the kinds of condition its skips
+# name and why.
+SKIP_CONDITIONS = {
+    "backends/go/forge-runtime/broadcastlog/history_test.go": (
+        ("tool",), "the histories are written only where a lane names their folder "
+        "(SCE_BROADCAST_HISTORY_DIR) for the checker that judges them"),
+    "backends/go/forge-runtime/queue/contract_test.go": (
+        ("platform", "declared"), "the SCQ row is absent on a GOARCH scq.go's build "
+        "constraint leaves out; the intrusive row is one the generator refuses for Go by name"),
+    "backends/go/forge-runtime/queue/history_test.go": (
+        ("tool",), "the histories are written only where a lane names their folder "
+        "(SCE_QUEUE_HISTORY_DIR) for the checker that judges them"),
+    "backends/go/tests/engine_inbox/an_inbox_history_of_every_run_is_linearizable_to_its_promise_test.go": (
+        ("tool",), "the judge of the runs is the sce-codegen SCE_CODEGEN names"),
+    "backends/kotlin/forge-runtime/src/jvmTest/kotlin/com/sce/forge/runtime/broadcastlog/BroadcastLogHistoryTest.kt": (
+        ("tool",), "the histories are written only where a lane names their folder for "
+        "the checker that judges them"),
+    "backends/kotlin/forge-runtime/src/jvmTest/kotlin/com/sce/forge/runtime/queue/QueueHistoryTest.kt": (
+        ("tool",), "the histories are written only where a lane names their folder for "
+        "the checker that judges them"),
+    "backends/rust/mesh/tests/zenoh_through_a_router.rs": (
+        ("tool",), "a Zenoh router (zenohd) on the PATH or named by ZENOH_ROUTER_BIN"),
+    "backends/rust/mls-capi/tests/a_c_abi_is_what_the_lanes_call_and_replays_the_recorded_scenario.rs": (
+        ("tool",), "a lane's compiler or runtime, or the Kotlin replay another lane builds; "
+        "SCE_REQUIRE_TOOLS fails the case"),
+    "backends/rust/peer-capi/tests/a_c_abi_is_what_the_lanes_call_and_replays_the_recorded_scenario.rs": (
+        ("tool",), "a lane's compiler or runtime, or a replay another lane builds; "
+        "SCE_REQUIRE_TOOLS fails the case"),
+    "sce-build/src/formal/verdicts/deployment.rs": (
+        ("tool",), "the pinned Java and TLC, which sce-codegen formal install puts in place"),
+    "sce-build/src/target_atomics.rs": (("tool",), "rustc"),
+    "sce-build/src/toolchain.rs": (
+        ("tool",), "the one place a located tool's absence is reported; SCE_REQUIRE_TOOLS "
+        "fails the case"),
+    "sce-build/tests/a_configure_asks_each_plan_once_per_input_state.rs": (("tool",), "cmake 3.20 or later"),
+    "sce-build/tests/a_forge_declaration_is_spelled_the_way_the_collision_rule_says.rs": (
+        ("declared",), "a measuring instrument for adding a row to the table, run by name"),
+    "sce-build/tests/a_plan_names_the_machine_a_hyphenated_stem_spells.rs": (("tool",), "cmake 3.20 or later"),
+    "sce-build/tests/c11_log_without_script_engine.rs": (("tool",), "a C compiler"),
+    "sce-build/tests/c11_session_identity.rs": (("tool",), "a C compiler"),
+    "sce-build/tests/cmake_option_guard_scope.rs": (("tool",), "cmake"),
+    "sce-build/tests/codegen_binary_resolution.rs": (("tool",), "cmake"),
+    "sce-build/tests/forge_conformance.rs": (
+        ("declared",), "the writer of the golden files, run by name"),
+    "sce-build/tests/formal_judge.rs": (
+        ("tool",), "the pinned Java, TLC, Apalache and TLAPS (sce-codegen formal install)"),
+    "sce-build/tests/mutation_a_binary_that_dies_is_not_a_survivor.rs": (("tool",), "kill(1)"),
+    "sce-build/tests/mutation_a_go_panic_leaves_the_tests_red.rs": (("tool",), "a Go toolchain"),
+    "sce-build/tests/mutation_baseline_says_why.rs": (("tool",), "pytest"),
+    "sce-build/tests/mutation_case_liveness.rs": (("tool",), "ninja and objcopy"),
+    "sce-build/tests/mutation_runner_under_miri.rs": (
+        ("tool",), "a rustup that can run the toolchain the probe declares"),
+    "sce-build/tests/sample_callback_codegen_wireup.rs": (("tool",), "a C compiler"),
+    "sce-build/tests/sce_driver_section.rs": (("tool",), "gcc and readelf"),
+    "sce-specs/tests/acceptance_product.rs": (("tool",), "the generator SCE_CODEGEN names"),
+    "sce-specs/tests/figures.rs": (("tool",), "the generator SCE_CODEGEN names"),
+    "tests/engine/SessionManagementTest.cpp": (
+        ("platform",), "WASM's synchronous mode runs no concurrent operation"),
+    "tests/integration/EventSchedulingTest.cpp": (("platform",), "ThreadSanitizer, under which no HTTP case runs"),
+    "tests/integration/HttpEventTargetTest.cpp": (("platform",), "ThreadSanitizer, under which no HTTP case runs"),
+    "tests/integration/SCXMLEventTest.cpp": (("platform",), "ThreadSanitizer, under which no HTTP case runs"),
+    "tests/integration/WhatAnotherThreadPostsEntersThroughTheInboxAotTest.cpp": (
+        ("platform",), "a release build, which makes no owner check"),
+    "tests/integration/WhatAnotherThreadPostsEntersThroughTheInboxTest.cpp": (
+        ("platform",), "WASM, which cannot spawn sce-codegen"),
+    "tests/server/tests/delayed_sends_survive_a_killed_server.rs": (
+        ("declared",), "ten thousand sessions take minutes; run by name"),
+    "tests/server/tests/group_commit_throughput.rs": (
+        ("declared",), "a measurement recorded in docs/SCE_SERVER_DEPLOY.md, not a gate"),
+    "tests/w3c/ComprehensiveInteractiveTest.cpp": (
+        ("declared",), "a fixture whose run is not the same run twice (test 579 and the "
+        "BasicHTTP fixtures the registry names) has no replay to compare; a fixture that "
+        "cannot be found, loaded or started fails"),
+    "tests/w3c/TXMLConverterTest.cpp": (
+        ("platform",), "WASM, where pthread and exceptions together are unstable under EXPECT_THROW"),
+    "tools/authoring/tests/": (
+        ("tool", "platform"), "the generator or the spec binary (authoring-core.sh builds both), "
+        "a pack (SCE_REQUIRE_PDF_PACK), jsonschema, Linux's kernel limits and /proc, fork, "
+        "symlinks"),
+    "tools/mnemosyne-adoption/tests/": (
+        ("tool",), "the pinned Mnemosyne CLI (_mnemosyne_bin.py)"),
+    "tools/targets/tests/": (("tool",), "the generator (targets.sh builds it) and a C++ compiler"),
+}
+
+
+def skip_sites(path: str, text: str) -> list[tuple[int, str]]:
+    """The skips of the source `path` holds as `text`: each line number, with
+    the line before it and the two after it, where its message ends."""
+    language = SKIP_LANGUAGE.get(Path(path).suffix)
+    if language is None:
+        return []
+    site = SKIP_SITE[language]
+    lines = text.splitlines()
+    return [(index + 1, "\n".join(lines[max(0, index - 1):index + 3]))
+            for index, line in enumerate(lines)
+            if site.search(line) and not SKIP_COMMENT.match(line)]
+
+
+def skip_condition_of(path: str, conditions: dict):
+    """The entry of `conditions` that lists `path`: its own, or the deepest
+    directory above it; `None` where none does."""
+    if path in conditions:
+        return path
+    above = [key for key in conditions if key.endswith("/") and path.startswith(key)]
+    return max(above, key=len) if above else None
+
+
+def skip_texts(repo_root: Path) -> dict[str, str]:
+    """Every tracked source of a language SKIP_SITE reads that may hold a skip,
+    by its path. Narrowed by git to the files that hold a skip's word; this file
+    is left out, since its cases write skips to be refused."""
+    out = subprocess.run(
+        ["git", "-C", str(repo_root), "grep", "-l", "-I", "-i", "-F",
+         "-e", "skip", "-e", "assum", "-e", "@disabled", "-e", "@ignore", "-e", "#[ignore",
+         "--", *(f"*{suffix}" for suffix in SKIP_LANGUAGE)],
+        capture_output=True, text=True, check=False)
+    if out.returncode not in (0, 1):
+        raise RuntimeError(f"git grep for skips failed: {out.stderr.strip()}")
+    own = Path(__file__).resolve()
+    texts = {}
+    for path in out.stdout.splitlines():
+        if (repo_root / path).resolve() == own:
+            continue
+        texts[path] = (repo_root / path).read_text(encoding="utf-8", errors="replace")
+    return texts
+
+
+def skip_condition_failures(repo_root: Path, conditions=None, texts=None) -> list[str]:
+    """Where a skip hides the subject's failure, or names no condition.
+
+    `conditions` replaces SKIP_CONDITIONS and `texts` the tracked sources, so
+    the self-test can show each refusal on a fixture.
+    """
+    conditions = SKIP_CONDITIONS if conditions is None else conditions
+    texts = skip_texts(repo_root) if texts is None else texts
+    failures: list[str] = []
+    listed = set()
+    for path in sorted(texts):
+        sites = skip_sites(path, texts[path])
+        if not sites:
+            continue
+        entry = skip_condition_of(path, conditions)
+        if entry is None:
+            failures.append(
+                f"{path}:{sites[0][0]}: a skip SKIP_CONDITIONS does not list; name the "
+                f"tool, platform or declaration it turns on there, or fail the case")
+        else:
+            listed.add(entry)
+        for number, window in sites:
+            if SKIP_SUBJECT_FAILURE.search(window):
+                failures.append(
+                    f"{path}:{number}: a skip that says the subject failed to prepare; "
+                    f"a document that does not load or a step the subject refuses is the "
+                    f"subject's failure, so the case fails")
+            if Path(path).suffix == ".py" and SKIP_ON_A_TRACKED_PATH.search(window):
+                failures.append(
+                    f"{path}:{number}: a skip on whether a path constant exists; the file "
+                    f"is the tree's and part of what the test reads, so a missing one fails it")
+    for key in sorted(conditions):
+        kinds, reason = conditions[key]
+        if key not in listed:
+            failures.append(f"SKIP_CONDITIONS lists {key}, which holds no skip any more")
+        unknown = sorted(set(kinds) - SKIP_KINDS)
+        if not kinds or unknown:
+            failures.append(f"SKIP_CONDITIONS gives {key} the kinds {list(kinds)}; each is "
+                            f"one of {sorted(SKIP_KINDS)}")
+        if not reason.strip():
+            failures.append(f"SKIP_CONDITIONS gives {key} no reason")
+    return failures
+
+
 def msrv_release(version: str):
     """The release a `rust-version` names: `1.87` is `1.87.0`, the oldest it
     admits (`sce_rust_msrv_release` in scripts/lib/rust_toolchains.sh)."""
@@ -9853,6 +10091,62 @@ def self_test(repo_root: Path) -> int:
             f"read {sorted(fixture_off)} and {fixture_guarded}")
     failures.extend(f"every-ignored-test-is-run-by-a-gate: {f}"
                     for f in ignored_test_failures(repo_root))
+
+    # a-skip-names-what-the-run-lacks. A skip is a tool, a platform or a
+    # declaration the test reads, never the subject failing to prepare.
+    cases += 1
+    fixture_texts = {
+        "t/a.cpp": "\n".join([
+            "    if (!runner.loadSCXML(path)) {",
+            '        GTEST_SKIP() << "Test " << id << " failed to load SCXML";',
+            "    }",
+            "    if (!runner.initialize()) {",
+            '        GTEST_SKIP() << "Test " << id << " failed to initialize";',
+            "    }",
+            "    if (isNonDeterministic(id)) {",
+            '        GTEST_SKIP() << "its run is not the same run twice";',
+            "    }",
+        ]),
+        "t/b.swift": "\n".join([
+            "        guard case .ok(let handle) = result else {",
+            '            throw XCTSkip("the insert was refused: " + String(describing: result))',
+            "        }",
+        ]),
+        "t/c.py": "\n".join([
+            '@unittest.skipUnless(MESH_MD.exists(), "SCE_MESH.md missing")',
+            "class A(unittest.TestCase):",
+            "    @unittest.skipUnless(",
+            "        MNEMOSYNE_CLI and SNAPSHOT.exists(), skip_reason()",
+            "    )",
+            '    @unittest.skipUnless(_default_codegen().exists(), "the generator is not built")',
+            "    def test_x(self):",
+        ]),
+        "t/d.rs": "\n".join([
+            '        eprintln!("SKIP: cmake not on PATH");',
+            '    eprintln!("oracle: {} documents ({} skipped)", a, b);',
+            '#[ignore = "needs a Zenoh router"]',
+            '    // eprintln!("skipped: a comment is not a skip")',
+        ]),
+        "t/e.go": '\t\tt.Skipf("the SCQ row is absent on this GOARCH: %s", id)',
+        "u/f.kt": "import org.junit.Assume.assumeTrue",
+    }
+    fixture_conditions = {
+        "t/": (("tool", "platform", "declared"), "the fixture's"),
+        "t/gone.cpp": (("tool",), "a source that holds no skip"),
+        "t/e.go": (("weather",), " "),
+    }
+    found = skip_condition_failures(repo_root, conditions=fixture_conditions,
+                                    texts=fixture_texts)
+    wanted = ["t/a.cpp:2:", "t/a.cpp:5:", "t/b.swift:2:", "t/c.py:1:", "t/c.py:3:",
+              "u/f.kt:1:", "SKIP_CONDITIONS lists t/gone.cpp",
+              "SKIP_CONDITIONS gives t/e.go the kinds", "SKIP_CONDITIONS gives t/e.go no reason"]
+    missed = [w for w in wanted if not any(f.startswith(w) for f in found)]
+    if missed or len(found) != len(wanted):
+        failures.append(
+            f"a-skip-names-what-the-run-lacks: the fixture's refusals are {wanted}; "
+            f"the reader missed {missed} and gave {found}")
+    failures.extend(f"a-skip-names-what-the-run-lacks: {f}"
+                    for f in skip_condition_failures(repo_root))
 
     if failures:
         return print_self_test_failures(failures)
