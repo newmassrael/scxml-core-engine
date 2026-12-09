@@ -3140,6 +3140,21 @@ pub trait StaticTarget {
     fn assign_present_bytes_field(&self, target: &str, field: &str, value: &str) -> Option<String> {
         self.assign_present_field(target, field, value)
     }
+    /// [`Self::assign_present_field`] of a copy of the value `source` refers to,
+    /// a value of the field's very type that the target does not copy as it reads
+    /// it ([`crate::forge::composed_lowering::Copied::source`]): written where the
+    /// field of the present record stands, so it keeps the storage it holds and no
+    /// copy of the whole value is built beside it (docs/adr/0175, D2), as
+    /// [`Self::assign_field_copy`] writes a field of a record variable. `None` for
+    /// a target whose copy is a value it writes ([`Self::assign_present_field`]).
+    fn assign_present_field_copy(
+        &self,
+        _target: &str,
+        _field: &str,
+        _source: &str,
+    ) -> Option<String> {
+        None
+    }
     /// `value`, an optional value whose present value is held in `present`,
     /// with `map` applied to its present value — `map(v)` spells it for a
     /// present value named `v`, a name the target binds — and absent where it
@@ -7864,6 +7879,15 @@ impl StaticTarget for RustTarget {
             crate::forge::rust_optional::proven_field_place(target, field)
         ))
     }
+    // A copy into a field of the present record is written where the field stands,
+    // through the same `proven_mut` place, by `Clone::clone_from`, as a field of a
+    // record variable takes one ([`Self::assign_field_copy`]).
+    fn assign_present_field_copy(&self, target: &str, field: &str, source: &str) -> Option<String> {
+        self.assign_copy(
+            &crate::forge::rust_optional::proven_field_place(target, field),
+            source,
+        )
+    }
     // The schema's id as written, as this file's payload structs spell their
     // fields — one file, one spelling of a schema field.
     fn record_field(&self, id: &str) -> String {
@@ -12001,9 +12025,10 @@ fn optional_places(
 }
 
 /// An optional record variable (docs/adr/0055, step 9), as an `<assign>` to it
-/// is lowered: the alias of the schema it holds, the schema, and the type its
-/// present value is held in on the target ([`StaticTarget::record_type`]) — what
-/// every hook of an optional value is handed as `present`.
+/// is lowered: the alias of the schema it holds, the schema's fields of one entry
+/// ([`SCXMLModel::given_records`], every field for a schema of entries), and the
+/// type its present value is held in on the target ([`StaticTarget::record_type`])
+/// — what every hook of an optional value is handed as `present`.
 #[derive(Debug, Clone)]
 struct OptionalRecordPlace {
     alias: String,
@@ -12313,13 +12338,15 @@ fn reads_its_own_place(location: &str, path: &str) -> bool {
 }
 
 /// The statement that writes `copy` ([`crate::forge::composed_lowering::copy_of`])
-/// into `location`, a variable or a field of a record variable: where the copy
-/// is of the place's very type and read out of another place
+/// into `location`, a variable, a field of a record variable or a field of the
+/// present value of an optional record variable: where the copy is of the
+/// place's very type and read out of another place
 /// ([`crate::forge::composed_lowering::Copied::source`]), written where the place
 /// stands by the target's own spelling of that ([`StaticTarget::assign_copy`],
-/// [`StaticTarget::assign_field_copy`]), so the place keeps its storage and no
-/// copy of the whole value is built beside it (docs/adr/0175, D2); as the value
-/// it is ([`write_place`]) otherwise, and on a target with no such spelling.
+/// [`StaticTarget::assign_field_copy`],
+/// [`StaticTarget::assign_present_field_copy`]), so the place keeps its storage
+/// and no copy of the whole value is built beside it (docs/adr/0175, D2); as the
+/// value it is ([`write_place`]) otherwise, and on a target with no such spelling.
 fn write_copy(
     rewrites: &Rewrites<'_>,
     renames: &HashMap<&str, &str>,
@@ -12330,15 +12357,18 @@ fn write_copy(
     let location = location.trim();
     let in_place = copy.source.as_deref().and_then(|source| {
         match field_location(location, rewrites) {
-            // The present value of an optional record is written through the
-            // target's own read of it, which takes a value
-            // ([`StaticTarget::assign_present_field`]).
-            Some((var, _)) if rewrites.optional_records.contains_key(var) => None,
-            Some((var, field)) => target.assign_field_copy(
-                renames.get(var).copied().unwrap_or(var),
-                &target.record_field(field.trim()),
-                source,
-            ),
+            Some((var, field)) => {
+                let name = renames.get(var).copied().unwrap_or(var);
+                let field = target.record_field(field.trim());
+                // A field of the present value of an optional record is written
+                // through the target's own place of it, where a test proves the
+                // record present ([`StaticTarget::assign_present_field_copy`]).
+                if rewrites.optional_records.contains_key(var) {
+                    target.assign_present_field_copy(name, &field, source)
+                } else {
+                    target.assign_field_copy(name, &field, source)
+                }
+            }
             None => target.assign_copy(renames.get(location).copied().unwrap_or(location), source),
         }
     });
@@ -12996,7 +13026,7 @@ pub fn lower(
         strings: string_vars,
         bytes: bytes_vars,
         optionals: optional_places(variables, &held_records, target, machine),
-        optional_records: optional_record_places(variables, &records, target, machine),
+        optional_records: optional_record_places(variables, &held_records, target, machine),
         machine,
         raises_error: model.events.contains("error.execution"),
         target,
@@ -13556,7 +13586,7 @@ pub fn lower(
             // starts absent: a record is put into it where the machine runs
             // (docs/adr/0055, step 9). A target that does not lower one yet was
             // refused above.
-            if let Some(place) = rewrites.optional_records.get(&var.id) {
+            if let Some(place) = rewrites.whole_optional_record(&var.id) {
                 let what = format!(
                     "<data id=\"{}\" sce:type=\"optional<record:{}>\">",
                     var.id, place.alias
@@ -17617,8 +17647,12 @@ struct Rewrites<'m> {
     /// (docs/adr/0055): what an `<assign>` to one writes the absent value of, a
     /// present value lifted into, and a text held to the bound of.
     optionals: OptionalPlaces,
-    /// The optional record variables (docs/adr/0055, step 9): what an `<assign>`
-    /// to one takes whole, and a field written through one is told by.
+    /// The optional record variables (docs/adr/0055, step 9), of every record, a
+    /// record whose schema holds a composition among them, with the fields of one
+    /// entry it holds ([`SCXMLModel::given_records`]): what a field written
+    /// through the present value of one is told by ([`field_location`]), and,
+    /// where the schema holds one entry per field ([`Self::whole_optional_record`]),
+    /// what an `<assign>` to one takes whole.
     optional_records: OptionalRecordPlaces,
     machine: &'m str,
     raises_error: bool,
@@ -17892,6 +17926,18 @@ impl Rewrites<'_> {
         self.records
             .get(name)
             .filter(|(alias, _)| self.schemas.contains_key(alias))
+    }
+
+    /// The optional record variable `name`, where the schema of the record it
+    /// holds holds one entry per field ([`Self::schemas`]): the optional record
+    /// declared, taken whole and copied field by field by that schema. An optional
+    /// record variable whose schema holds a composition is in
+    /// [`Self::optional_records`] for a write of a field of its present value, and
+    /// is no such variable, as [`Self::whole_record`] tells a record variable.
+    fn whole_optional_record(&self, name: &str) -> Option<&OptionalRecordPlace> {
+        self.optional_records
+            .get(name)
+            .filter(|place| self.schemas.contains_key(&place.alias))
     }
 
     /// The type the machine holds the map or the set `depth` keys below the
@@ -32840,7 +32886,7 @@ fn lower_action(
             }
             // ... and a place of an optional record takes a whole record, or
             // `null` (docs/adr/0055, step 9).
-            if let Some(place) = rewrites.optional_records.get(action.location.trim()) {
+            if let Some(place) = rewrites.whole_optional_record(action.location.trim()) {
                 lower_optional_record_assign(action, place, ctx, renames, rewrites)?;
                 return Ok(reads_payload);
             }
@@ -32978,12 +33024,13 @@ fn lower_action(
                 action.native_fails = false;
                 return Ok(reads_payload);
             }
-            // ... and a field of a record variable that holds a composition (a
-            // list, a record, a union, or an optional value of one) takes one a
-            // place holds whole, copied into the field's own type by the rule a
-            // list variable takes one by (docs/adr/0086, sections 5.1 and 6.1),
-            // and written through the record the machine reaches by its
-            // variable's name, as a field of one entry is.
+            // ... and a field of a record variable, or of the present value of an
+            // optional record variable, that holds a composition (a list, a
+            // record, a union, or an optional value of one) takes one a place
+            // holds whole, copied into the field's own type by the rule a list
+            // variable takes one by (docs/adr/0086, sections 5.1 and 6.1), and
+            // written through the record the machine reaches by its variable's
+            // name, as a field of one entry is.
             if let Some(copy) = composed_field_copy(action, ctx, renames, rewrites)? {
                 let location = action.location.trim().to_string();
                 // A target that rewrites the document itself writes the field as
@@ -34339,8 +34386,7 @@ fn lower_action(
             };
             let refusal = action.lift_refusal.trim();
             let refusal_place = rewrites
-                .optional_records
-                .get(refusal)
+                .whole_optional_record(refusal)
                 .ok_or_else(|| unlowered("its refusal names no optional record variable"))?;
             // Read in place, never copied (docs/adr/0087, section 2.1, item 2).
             let text = rewrites
@@ -34426,7 +34472,7 @@ fn lower_action(
             let (lifted, location_optional) = match rewrites.schemas.get(alias) {
                 Some(schema) if !rewrites.type_scope.unions.contains_key(alias) => (
                     Lifted::Record(schema),
-                    rewrites.optional_records.contains_key(location),
+                    rewrites.whole_optional_record(location).is_some(),
                 ),
                 _ => {
                     use crate::forge::value_type::ValueType;
@@ -34474,8 +34520,7 @@ fn lower_action(
             };
             let refusal = action.lift_refusal.trim();
             let refusal_place = rewrites
-                .optional_records
-                .get(refusal)
+                .whole_optional_record(refusal)
                 .ok_or_else(|| unlowered("its refusal names no optional record variable"))?;
             // Read in place, never copied (docs/adr/0087, section 2.1, item 2).
             let text = rewrites
@@ -34554,8 +34599,7 @@ fn lower_action(
                 None
             } else {
                 let place = rewrites
-                    .optional_records
-                    .get(refusal)
+                    .whole_optional_record(refusal)
                     .ok_or_else(|| unlowered("its refusal names no optional record variable"))?;
                 Some(RefusalPlace {
                     variable: renames.get(refusal).copied().unwrap_or(refusal),
@@ -36108,16 +36152,17 @@ fn whole_list_copy(
     place_copy(action, &path, &from, &to, "a list", ctx, renames, rewrites).map(Some)
 }
 
-/// The copy an `<assign>` writes into its location, a field of a record variable
-/// that holds a composition (a list, a record, a union, or an optional value of
-/// one: a field that is no entry of the record, [`SCXMLModel::given_records`]),
-/// from the place its value names (`<assign location="last.tags"
-/// expr="_event.data.tags"/>`): the walk's copy of what the place holds in the
-/// field's own type ([`place_copy`]), by the rule a list variable takes a list
-/// by ([`whole_list_copy`]), which the judge held to the same fit where the
-/// document was read (docs/adr/0086, section 5.1). `None` for an `<assign>` to
-/// any other place: a variable, and a field of one entry, which is written by the
-/// rule of its own type.
+/// The copy an `<assign>` writes into its location, a field of a record variable,
+/// or of the present value of an optional record variable (`pick.value.tags`,
+/// [`field_location`]), that holds a composition (a list, a record, a union, or
+/// an optional value of one: a field that is no entry of the record,
+/// [`SCXMLModel::given_records`]), from the place its value names
+/// (`<assign location="last.tags" expr="_event.data.tags"/>`): the walk's copy of
+/// what the place holds in the field's own type ([`place_copy`]), by the rule a
+/// list variable takes a list by ([`whole_list_copy`]), which the judge held to
+/// the same fit where the document was read (docs/adr/0086, section 5.1). `None`
+/// for an `<assign>` to any other place: a variable, and a field of one entry,
+/// which is written by the rule of its own type.
 ///
 /// Refused by name for a value no place holds, which the judge refused first:
 /// nothing in an expression makes a composed value.
@@ -36128,11 +36173,18 @@ fn composed_field_copy(
     rewrites: &Rewrites<'_>,
 ) -> Result<Option<crate::forge::composed_lowering::Copied>, GenerateError> {
     let location = action.location.trim();
-    let Some((var, field)) = location.split_once('.') else {
+    let Some((var, field)) = field_location(location, rewrites) else {
         return Ok(None);
     };
-    let Some((_, schema)) = rewrites.records.get(var.trim()) else {
-        return Ok(None);
+    // The fields of one entry the record's schema holds, by which a field that
+    // holds a composition is told apart: an optional record's present value is a
+    // record of its schema as a record variable is.
+    let schema = match rewrites.optional_records.get(var) {
+        Some(place) => &place.schema,
+        None => match rewrites.records.get(var) {
+            Some((_, schema)) => schema,
+            None => return Ok(None),
+        },
     };
     let field = field.trim();
     if field.contains('.') || schema.fields.iter().any(|entry| entry.id == field) {
@@ -36970,7 +37022,7 @@ fn lower_optional_record_assign(
             text: element,
             can_fail: true,
         })?
-    } else if rewrites.optional_records.contains_key(written.as_str()) {
+    } else if rewrites.whole_optional_record(written.as_str()).is_some() {
         // Another optional record, absent or present, is a copy of it, as a
         // record is: what holds it keeps its own.
         let value = lower(&written, InferredType::Unknown)?;

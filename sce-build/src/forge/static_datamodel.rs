@@ -7879,8 +7879,9 @@ impl<'a> Judge<'a> {
                         ));
                     }
                 }
-                // A field of a record variable that holds a composition (a list,
-                // a record, a union, or an optional value of one) takes one a
+                // A field of a record variable, or of the present value of an
+                // optional record variable, that holds a composition (a list, a
+                // record, a union, or an optional value of one) takes one a
                 // place holds whole, by the rule a list variable takes one by:
                 // a copy that cannot fail where the value's type fits the
                 // field's (docs/adr/0086, sections 5.1 and 6.1).
@@ -8432,32 +8433,47 @@ impl<'a> Judge<'a> {
         .map(|_| ())
     }
 
-    /// The place `location` names where it is a field of a record variable whose
-    /// type is a composition, a list, a record, a union, or an optional value of
-    /// one ([`crate::forge::value_type::ValueType::entry`]): what an `<assign>` to
-    /// it takes whole ([`Self::composed_field_copy`]). `None` for any other
-    /// place, a field of one entry among them.
+    /// The place `location` names where it is a field of a record variable, or of
+    /// the present value of an optional record variable where a test proves it
+    /// present (`pick.value.tags`, docs/adr/0055, step 9), whose type is a
+    /// composition, a list, a record, a union, or an optional value of one
+    /// ([`crate::forge::value_type::ValueType::entry`]): what an `<assign>` to it
+    /// takes whole ([`Self::composed_field_copy`]). `None` for any other place, a
+    /// field of one entry among them, and a field of a present value no test
+    /// proves, which the write of a field of one refuses by name.
     fn composed_field(
         &self,
         ctx: &TypeCtx<'_>,
         location: &str,
     ) -> Option<crate::forge::value_path::Place> {
-        let (var, field) = location.split_once('.')?;
-        if field.contains('.') {
-            return None;
+        match narrowing::present_record_of(location)
+            .filter(|holder| self.optional_record_alias(holder).is_some())
+        {
+            Some(holder) => {
+                if !ctx.proven.holds(holder) {
+                    return None;
+                }
+            }
+            None => {
+                let (var, field) = location.split_once('.')?;
+                if field.contains('.') {
+                    return None;
+                }
+                self.scope
+                    .variables
+                    .iter()
+                    .find(|v| v.id == var.trim())?
+                    .value_type
+                    .as_ref()?
+                    .record_alias()?;
+            }
         }
-        self.scope
-            .variables
-            .iter()
-            .find(|v| v.id == var.trim())?
-            .value_type
-            .as_ref()?
-            .record_alias()?;
         ctx.value_of(location).filter(|to| to.ty.entry().is_err())
     }
 
     /// `<assign location="last.tags" expr="_event.data.tags"/>`: the field of a
-    /// record variable at the place `to`, which holds a composition
+    /// record variable, or of the present value of an optional record variable,
+    /// at the place `to`, which holds a composition
     /// ([`Self::composed_field`]), takes a whole value of its type
     /// (docs/adr/0223, D1): the value a place holds (docs/adr/0086, section 6.1),
     /// a list, map or set variable named whole among them, a copy that cannot
