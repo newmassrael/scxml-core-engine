@@ -29,7 +29,25 @@
 # leaves what is installed checked as the archive always checks it: the index
 # is signed with the Ubuntu archive key the base image carries, and each
 # package is held to the hash the signed index gives. Every fetch after it
-# checks the certificate.
+# checks the certificate. apt says `No system certificates available` while
+# that step runs: it is that step's, and nothing it installs rests on the
+# certificate.
+#
+# ## A package archive that fails to answer
+#
+# The snapshot service answers some requests with 500, 502 or 503 when it is
+# loaded, and apt takes those for a failure that passes (`TransientCodes` in
+# methods/basehttp.cc of apt 2.7, Ubuntu 24.04's). The first step writes
+# /etc/apt/apt.conf.d/80-retries, which has every fetch tried ten times,
+# waiting twice as long before each try up to two minutes
+# (`Acquire::Retries::Delay`, in apt-pkg/acquire-worker.cc), and gives a slow
+# answer two minutes. The package lists and the downloaded packages are cache
+# mounts, which BuildKit keeps beside the build and never writes into a layer:
+# a build that is tried again goes on with what it fetched, and the image's
+# bytes do not depend on what the caches hold. The base image's
+# /etc/apt/apt.conf.d/docker-clean, which deletes the downloaded packages after
+# each `apt-get update` and install, is removed so that they stay in the
+# cache; it kept them out of the image, which the mount does.
 #
 # Moving a version is an edit of this directory: a new digest, a new image, and
 # a change every gate that runs here judges.
@@ -81,8 +99,19 @@ ARG UBUNTU_SNAPSHOT=20261126T000000Z
 RUN [[ "$(dpkg --print-architecture)" == amd64 ]] \
     || { echo "the image pins the x86_64 archives only" >&2; exit 1; }
 
-# The snapshot as the one package source, and the certificate authorities.
-RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list \
+# The snapshot as the one package source, a fetch that a failing answer does
+# not end, and the certificate authorities.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list \
+        /etc/apt/apt.conf.d/docker-clean \
+    && printf '%s\n' \
+        'Acquire::Retries "10";' \
+        'Acquire::Retries::Delay "true";' \
+        'Acquire::Retries::Delay::Maximum "120";' \
+        'Acquire::http::Timeout "120";' \
+        'Acquire::https::Timeout "120";' \
+        >/etc/apt/apt.conf.d/80-retries \
     && printf '%s\n' \
         'Types: deb' \
         "URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}" \
@@ -92,8 +121,7 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sourc
         >/etc/apt/sources.list.d/snapshot.sources \
     && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update \
     && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false \
-        install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+        install -y --no-install-recommends ca-certificates
 
 # The system packages, one line per group, and the gates that need each:
 #
@@ -150,7 +178,9 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sourc
 #      (tests/mesh/run_two_host_fixture.sh): `ip` (iproute2) for the veth pair
 #      and its addresses and routes, `unshare` and `nsenter` (util-linux) for
 #      the user and network namespaces it lies between.
-RUN apt-get update \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
     && apt-get install -y --no-install-recommends \
         bash ca-certificates curl git xz-utils unzip zstd file lsof psmisc procps tzdata \
         build-essential g++ g++-14 cmake ninja-build meson lld pkg-config binutils \
@@ -162,8 +192,7 @@ RUN apt-get update \
         libnss3 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libxfixes3 libdrm2 libpango-1.0-0 libcairo2 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libatspi2.0-0t64 libgtk-3-0t64 \
         libdbus-glib-1-2 libx11-xcb1 libxtst6 \
         patch rsync perl gawk time \
-        iproute2 util-linux \
-    && rm -rf /var/lib/apt/lists/*
+        iproute2 util-linux
 
 # ── The mesh transport SDKs, built apart ────────────────────────────────
 #

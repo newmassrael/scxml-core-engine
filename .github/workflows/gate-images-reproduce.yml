@@ -69,7 +69,7 @@ jobs:
     needs: plan
     runs-on: ubuntu-24.04
     # As long as the builder's own build of the image (gate-images.yml).
-    timeout-minutes: 240
+    timeout-minutes: 330
     permissions:
       contents: read
       issues: write
@@ -124,13 +124,25 @@ jobs:
       run: |
         docker buildx create --name reproduce --driver docker-container \
           --driver-opt "image=$BUILDKIT" --bootstrap
-        SOURCE_DATE_EPOCH="$EPOCH" docker buildx build --builder reproduce \
-          --file "$CONTAINERFILE" \
-          --build-arg "BUILD_JOBS=$BUILD_JOBS" \
-          --provenance=false --sbom=false \
-          --output "type=image,name=sce-gate-reproduce,push=false,oci-mediatypes=true,rewrite-timestamp=true" \
-          --metadata-file "$RUNNER_TEMP/metadata.json" \
-          "$(dirname "$CONTAINERFILE")"
+        # Tried again as the builder tries its build: from the steps the
+        # job's BuildKit finished, three times in all.
+        for attempt in 1 2 3; do
+          if SOURCE_DATE_EPOCH="$EPOCH" docker buildx build --builder reproduce \
+              --file "$CONTAINERFILE" \
+              --build-arg "BUILD_JOBS=$BUILD_JOBS" \
+              --provenance=false --sbom=false \
+              --output "type=image,name=sce-gate-reproduce,push=false,oci-mediatypes=true,rewrite-timestamp=true" \
+              --metadata-file "$RUNNER_TEMP/metadata.json" \
+              "$(dirname "$CONTAINERFILE")"; then
+            break
+          fi
+          if (( attempt == 3 )); then
+            echo "::error title=gate-images::the rebuild of $CONTAINERFILE failed three times"
+            exit 1
+          fi
+          echo "::warning title=gate-images::try $attempt of the rebuild of $CONTAINERFILE failed; it goes on from the steps it finished"
+          sleep $(( 120 * attempt ))
+        done
         digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/metadata.json")"
         if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
           echo "::error title=gate-images::the rebuild named no digest ($digest)"
