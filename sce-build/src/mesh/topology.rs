@@ -4581,7 +4581,20 @@ pub fn validate_pattern_capability(
         // support is a build error, not a warning. Collecting the mismatch
         // here is what makes the caller reject the build.
         let required = pattern.required_capability();
-        if !transport::supports(&binding.transport, required) {
+        // docs/adr/0152, D6: over `https`, which keeps no subscription of an
+        // event, `event.subscribe.X` and `event.unsubscribe.X` are a
+        // subscription to the value `X` the target publishes, carried as a
+        // `ValueSubscribe` (D4): admitted where the target's `subscribable:`
+        // lists `X` and its audience holds the sender, and refused with every
+        // other pattern the transport does not carry.
+        let subscribes_to_a_value = binding.transport == "https"
+            && super::subscribable::admits(
+                deploy,
+                machine_name,
+                action.target.name(),
+                &action.event,
+            );
+        if !transport::supports(&binding.transport, required) && !subscribes_to_a_value {
             violations.push(PatternViolation {
                 state: action.state.clone(),
                 target: action.target.clone(),
