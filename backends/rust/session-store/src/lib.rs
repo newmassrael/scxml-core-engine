@@ -92,7 +92,15 @@
 //! each last changed, the markers of the keys removed with their floor, its generation, and the
 //! blobs its rows name, written by the write that keeps the session's checkpoint
 //! ([`Write::values`]) and read as what a subscriber's cursor is owed. [`MemoryStore`] in memory,
-//! and `SqliteStore` in the same file (layout 15), held to [`value_conformance`].
+//! and `SqliteStore` in the same file (from layout 15), held to [`value_conformance`].
+//!
+//! What the sessions of one machine send the sessions of another over a store binding is kept in
+//! that binding's **queue**, behind [`QueueStore`] (ADR 0182; module [`queue`]): appended by the
+//! write that keeps the checkpoint that sent it ([`Write::queue`]), its sender the write's own
+//! session, read up to the horizon by the receiving machine, which keeps its mark, the rows at or
+//! below the mark deleted with it; beside the queues, the identity the store drew when it was made.
+//! [`MemoryStore`] in memory, and `SqliteStore` in the same file (layout 16), held to
+//! [`queue_conformance`].
 //!
 //! # Building the SQLite store
 //!
@@ -135,6 +143,8 @@ pub mod membership_conformance;
 mod memory;
 pub mod outbox;
 pub mod outbox_conformance;
+pub mod queue;
+pub mod queue_conformance;
 mod rules;
 #[cfg(feature = "sqlite")]
 mod sqlite;
@@ -164,6 +174,7 @@ pub use memory::MemoryStore;
 pub use outbox::{
     Append, Appended, Change, Expired, Expiry, NoOutbox, Note, Outbox, OutboxEntry, Write, Written,
 };
+pub use queue::{Enqueue, NoQueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
 pub use values::{
@@ -241,6 +252,12 @@ pub trait SessionStore: Send + Sync {
     /// drops every changelog of the session. A store that keeps no changelog fails a write that
     /// gives values with [`NoValues`], writing nothing; every store of this crate keeps them
     /// ([`ValueStore`]), held to [`value_conformance`].
+    ///
+    /// Each of [`Write::queue`] is appended to the queue from this handle's machine to its
+    /// receiver (module [`queue`]), at the next position of that queue, in the order given, its
+    /// sending key `key` and its moment [`Write::now_ms`]. A store that keeps no queue fails a
+    /// write that appends to one with [`NoQueue`], writing nothing; every store of this crate
+    /// keeps them ([`QueueStore`]), held to [`queue_conformance`].
     fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError>;
 
     /// Write `batch` in one transaction, durable as a whole when this returns, and decided item by

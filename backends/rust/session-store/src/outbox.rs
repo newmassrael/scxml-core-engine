@@ -27,6 +27,7 @@ use std::fmt;
 
 use crate::journal::Journal;
 use crate::membership::Under;
+use crate::queue::{Enqueue, Queued};
 use crate::values::ValueWrite;
 
 /// One envelope a write appends to a client's outbox.
@@ -123,8 +124,8 @@ pub enum Change<'a> {
 }
 
 /// One write of a session store: what it does to the session, under which version and fence, and
-/// what it appends to outboxes and to the journal, writes of the changelogs of its values and takes
-/// of the session's notes, all in one transaction.
+/// what it appends to outboxes, to the journal and to the queues of store bindings, writes of the
+/// changelogs of its values and takes of the session's notes, all in one transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Write<'a> {
     pub change: Change<'a>,
@@ -161,6 +162,11 @@ pub struct Write<'a> {
     /// that keeps no changelog refuses a write that gives any, as [`NoValues`](crate::NoValues);
     /// a removal gives none, and drops every changelog of the session.
     pub values: &'a [ValueWrite<'a>],
+    /// The envelopes the session sends over store bindings (ADR 0182, D2; module
+    /// [`crate::queue`]), each appended to the queue from the write's machine to its receiver, in
+    /// the order given, its sending session the one this write keeps or removes. A store that keeps
+    /// no queue refuses a write that appends to one, as [`NoQueue`](crate::NoQueue).
+    pub queue: &'a [Enqueue<'a>],
 }
 
 impl<'a> Write<'a> {
@@ -185,6 +191,7 @@ impl<'a> Write<'a> {
             sessions: &[],
             under: &[],
             values: &[],
+            queue: &[],
         }
     }
 
@@ -201,16 +208,19 @@ impl<'a> Write<'a> {
             sessions: &[],
             under: &[],
             values: &[],
+            queue: &[],
         }
     }
 }
 
-/// What a write answered: the session's new version (`0` once removed) and where each of its
-/// appends was kept, in their order.
+/// What a write answered: the session's new version (`0` once removed), where each of its appends
+/// to an outbox was kept and where each of its envelopes was queued (ADR 0182, D2), each in their
+/// order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     pub version: u64,
     pub appended: Vec<Appended>,
+    pub queued: Vec<Queued>,
 }
 
 /// The refusal of a store that keeps no outbox: it serves no durable `https` binding. The store

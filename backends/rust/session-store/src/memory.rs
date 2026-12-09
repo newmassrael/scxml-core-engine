@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, RangeInclusive};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::audit::{
@@ -26,6 +27,7 @@ use crate::membership::{
 use crate::outbox::{
     Append, Appended, Change, Expired, Expiry, Note, Outbox, OutboxEntry, Write, Written,
 };
+use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 use crate::rules::{self, Holding};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
@@ -166,6 +168,30 @@ struct Records {
     value_rows: BTreeMap<(u64, Vec<u8>), HeldRow>,
     value_versions: BTreeSet<(u64, u64, Vec<u8>)>,
     value_logs_last: u64,
+    /// The queues of store bindings (module [`crate::queue`]): each queue's head, and its rows by
+    /// the queue and their positions.
+    queue_heads: BTreeMap<QueueName, QueueHead>,
+    queue_rows: BTreeMap<(QueueName, u64), QueueEntry>,
+    /// The identity the store drew (ADR 0182, D1), from the first time it is asked: no handle can
+    /// tell a store that drew it when it was made from one that drew it then.
+    identity: Option<String>,
+}
+
+/// A queue's head: the last position it gave, and its mark.
+#[derive(Clone, Copy, Default)]
+struct QueueHead {
+    issued: u64,
+    mark: u64,
+}
+
+/// How many stores in memory this process made: what tells their identities apart.
+static STORES_DRAWN: AtomicU64 = AtomicU64::new(0);
+
+/// The identity of a store in memory: this process's and a number no other store of it took. A
+/// store in memory is never shared with another process, so the two are unique to it.
+fn drawn_identity() -> String {
+    let number = STORES_DRAWN.fetch_add(1, Ordering::Relaxed);
+    format!("memory:{}:{number}", std::process::id())
 }
 
 impl Records {
@@ -265,11 +291,12 @@ impl Records {
             .collect();
         value_rules::admit(matches!(write.change, Change::Remove), write.values, &held)
             .map_err(Failure::new)?;
-        // Before anything is changed, since a fact's bytes may fail to be made.
+        // Before anything is changed, since a fact's or an envelope's bytes may fail to be made.
         let journaled = match &write.journal {
             Some(journal) => self.journaled(key, journal, write.now_ms)?,
             None => Vec::new(),
         };
+        let queued = self.queued_rows(machine, key, write.queue, write.now_ms)?;
         let version = match write.change {
             Change::Keep {
                 state,
@@ -303,12 +330,92 @@ impl Records {
         for entry in journaled {
             self.keep_journaled(entry);
         }
+        let queued = queued
+            .into_iter()
+            .map(|(queue, entry)| self.keep_queued(queue, entry))
+            .collect();
         for under in write.under {
             if let Some(member) = self.members.get_mut(under.member) {
                 *member = judge::kept(member, write.now_ms);
             }
         }
-        Ok(Written { version, appended })
+        Ok(Written {
+            version,
+            appended,
+            queued,
+        })
+    }
+
+    /// The rows `enqueued` are, as a write of the session `key` of `machine` at `now_ms` appends
+    /// them, each at the next position of its queue; nothing is kept, and no position given,
+    /// until each is kept ([`Self::keep_queued`]).
+    fn queued_rows(
+        &self,
+        machine: &str,
+        key: &str,
+        enqueued: &[Enqueue<'_>],
+        now_ms: u64,
+    ) -> Result<Vec<(QueueName, QueueEntry)>, Failure> {
+        let mut issued: BTreeMap<QueueName, u64> = BTreeMap::new();
+        enqueued
+            .iter()
+            .map(|enqueue| {
+                let queue = Queue {
+                    sender: machine,
+                    receiver: enqueue.receiver,
+                }
+                .to_name();
+                let last = issued
+                    .get(&queue)
+                    .copied()
+                    .unwrap_or_else(|| self.queue_head(&queue).issued);
+                let position = rules::next_position(last)?;
+                issued.insert(queue.clone(), position);
+                let entry = QueueEntry {
+                    position,
+                    sender: key.to_string(),
+                    key: enqueue.key.to_string(),
+                    at_ms: moment(now_ms),
+                    envelope: enqueue.envelope.at(position)?.into_owned(),
+                };
+                Ok((queue, entry))
+            })
+            .collect()
+    }
+
+    /// Keep `entry` in `queue`, whose last position given is then its own.
+    fn keep_queued(&mut self, queue: QueueName, entry: QueueEntry) -> Queued {
+        self.queue_heads.entry(queue.clone()).or_default().issued = entry.position;
+        let queued = Queued {
+            receiver: queue.receiver.clone(),
+            key: entry.key.clone(),
+            position: entry.position,
+        };
+        self.queue_rows.insert((queue, entry.position), entry);
+        queued
+    }
+
+    /// The head of `queue`: none given and no mark for a queue never written.
+    fn queue_head(&self, queue: &QueueName) -> QueueHead {
+        self.queue_heads.get(queue).copied().unwrap_or_default()
+    }
+
+    /// The horizon of `queue`, its last position given, as the journal's is
+    /// ([`Self::journal_horizon`]): a position is given, and its row kept, under the one lock that
+    /// is the write's transaction.
+    fn queue_horizon(&self, queue: &QueueName) -> u64 {
+        rules::horizon(self.queue_head(queue).issued)
+    }
+
+    /// The rows of `queue` at `positions`, in the order of their positions.
+    fn queue_of<'a>(
+        &'a self,
+        queue: &QueueName,
+        positions: RangeInclusive<u64>,
+    ) -> impl Iterator<Item = &'a QueueEntry> + 'a {
+        let from = (queue.clone(), *positions.start());
+        let to = (queue.clone(), *positions.end());
+        self.queue_rows.range(from..=to).map(|(_, entry)| entry)
     }
 
     /// The journal's horizon, the last position given. A position is given, and its entry kept,
@@ -1654,6 +1761,96 @@ impl JournalStore for MemoryStore {
         let kept = records.readers.entry(reader.to_string()).or_insert(0);
         *kept = (*kept).max(position);
         Ok(*kept)
+    }
+}
+
+/// The queues, kept beside the sessions so that a write keeps its state and its rows under the one
+/// lock that is its transaction (ADR 0182, D2).
+impl QueueStore for MemoryStore {
+    fn identity(&self) -> Result<String, Failure> {
+        let mut records = self.records();
+        Ok(records.identity.get_or_insert_with(drawn_identity).clone())
+    }
+
+    fn queued(&self, queue: Queue<'_>, after: u64, limit: usize) -> Result<QueuePage, Failure> {
+        let records = self.records();
+        let name = queue.to_name();
+        let horizon = records.queue_horizon(&name);
+        let entries = match rules::readable(after, horizon) {
+            Some(positions) => records
+                .queue_of(&name, positions)
+                .take(limit)
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+        Ok(QueuePage { entries, horizon })
+    }
+
+    fn queue_depth(&self, queue: Queue<'_>) -> Result<u64, Failure> {
+        let records = self.records();
+        Ok(records.queue_of(&queue.to_name(), EVERY_POSITION).count() as u64)
+    }
+
+    fn queue_read_through(&self, queue: Queue<'_>) -> Result<u64, Failure> {
+        Ok(self.records().queue_head(&queue.to_name()).mark)
+    }
+
+    fn keep_queue_read(&self, queue: Queue<'_>, position: u64) -> Result<u64, Failure> {
+        let mut records = self.records();
+        let name = queue.to_name();
+        let horizon = records.queue_horizon(&name);
+        if position > horizon {
+            return Err(Failure::new(PastHorizon {
+                asked: position,
+                horizon,
+            }));
+        }
+        let head = records.queue_heads.entry(name.clone()).or_default();
+        head.mark = head.mark.max(position);
+        let mark = head.mark;
+        let passed: Vec<(QueueName, u64)> = records
+            .queue_of(&name, 0..=mark)
+            .map(|entry| (name.clone(), entry.position))
+            .collect();
+        for row in &passed {
+            records.queue_rows.remove(row);
+        }
+        Ok(mark)
+    }
+
+    fn queues_after(
+        &self,
+        after: Option<Queue<'_>>,
+        limit: usize,
+    ) -> Result<Vec<QueueName>, Failure> {
+        let from = after.map_or(Bound::Unbounded, |after| Bound::Excluded(after.to_name()));
+        Ok(self
+            .records()
+            .queue_heads
+            .range((from, Bound::Unbounded))
+            .take(limit)
+            .map(|(name, _)| name.clone())
+            .collect())
+    }
+
+    fn reseal_queued(
+        &self,
+        queue: Queue<'_>,
+        position: u64,
+        held: &[u8],
+        envelope: &[u8],
+    ) -> Result<bool, Failure> {
+        let mut records = self.records();
+        Ok(
+            match records.queue_rows.get_mut(&(queue.to_name(), position)) {
+                Some(entry) if entry.envelope == held => {
+                    entry.envelope = envelope.to_vec();
+                    true
+                }
+                _ => false,
+            },
+        )
     }
 }
 

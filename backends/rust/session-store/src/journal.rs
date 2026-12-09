@@ -401,8 +401,8 @@ impl Observation {
     }
 }
 
-/// Why a store refused an answer as of a position: it is above the horizon, below which nothing can
-/// still appear.
+/// Why a store refused an answer as of a position, or a reader's mark: it is above the horizon of
+/// the journal or of the queue asked (ADR 0182, D3), below which nothing can still appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PastHorizon {
     pub asked: u64,
@@ -413,8 +413,7 @@ impl fmt::Display for PastHorizon {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "position {} is above the journal's horizon, {}: what the journal held there can still \
-             change",
+            "position {} is above the horizon, {}: what is held there can still change",
             self.asked, self.horizon
         )
     }
