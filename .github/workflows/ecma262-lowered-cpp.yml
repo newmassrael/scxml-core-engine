@@ -111,6 +111,7 @@ on:
       - 'docs/formal/OrderingBuffer_live_durable.cfg'
       - 'docs/formal/ReceiptService.tla'
       - 'docs/formal/Values.tla'
+      - 'docs/formal/View.tla'
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/view-reference/**'

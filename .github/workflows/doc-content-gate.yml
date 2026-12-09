@@ -88,6 +88,7 @@ on:
       - 'docs/formal/OrderingBuffer_live_durable.cfg'
       - 'docs/formal/ReceiptService.tla'
       - 'docs/formal/Values.tla'
+      - 'docs/formal/View.tla'
       # The library suite compiles the module its tests include by path.
       - 'sce-build/tests/common/**'
       - 'SCE_ERROR_CONTRACT.md'
@@ -165,6 +166,7 @@ on:
       - 'docs/formal/OrderingBuffer_live_durable.cfg'
       - 'docs/formal/ReceiptService.tla'
       - 'docs/formal/Values.tla'
+      - 'docs/formal/View.tla'
       # The library suite compiles the module its tests include by path.
       - 'sce-build/tests/common/**'
       - 'SCE_ERROR_CONTRACT.md'

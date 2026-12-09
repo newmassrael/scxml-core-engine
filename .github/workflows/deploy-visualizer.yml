@@ -51,6 +51,7 @@ on:
       - 'docs/formal/OrderingBuffer_live_durable.cfg'
       - 'docs/formal/ReceiptService.tla'
       - 'docs/formal/Values.tla'
+      - 'docs/formal/View.tla'
       - 'sce-build-wasm/**'
       - 'tests/w3c/InteractiveTestRunner.cpp'
       - 'examples/doom_wasm/**'
