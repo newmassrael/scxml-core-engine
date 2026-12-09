@@ -16,8 +16,13 @@
 //!   D16), as the label of `ExchangeOutcome`.
 //! * `{"tell": "ready" | "restarted", "peer"}`, `{"tell": "lost" | "interrupted" |
 //!   "unauthenticated", "peer", "words"}`, `{"tell": "arrived" | "unsent", "peer", "envelope"}`,
-//!   `{"tell": "refused", "peer", "envelope", "status"}` and `{"tell": "carried" | "fenced",
-//!   "peer", "envelopes"}`: a [`LinkEvent`], each envelope in standard base64.
+//!   `{"tell": "refused", "peer", "envelope", "status"}`, `{"tell": "carried" | "fenced",
+//!   "peer", "envelopes"}`, `{"tell": "notified", "peer", "value", "data"}` (the value as JSON
+//!   text, read under the record its settings give it) and `{"tell": "unsubscribed", "peer",
+//!   "value", "words"}`: a [`LinkEvent`], each envelope in standard base64.
+//! * `{"tell": "held", "peer", "held"}`: what the client holds of its subscriptions now, as text
+//!   (docs/adr/0152, D7), which the page keeps under the incarnation in one write with the values
+//!   told before it, and gives back as the settings' `values` when it starts the client again.
 //! * `{"ask": "draw", "lane", "bytes"}`: draw that many random bytes and read the moment, then
 //!   [`BrowserClient::drawn`].
 //! * `{"ask": "sign", "lane", "base"}`: sign the base (standard base64 of its bytes) with the
@@ -67,8 +72,8 @@ use sce_rust_crypto::random::RandomSource;
 
 use super::client::{base_is_allowed, exchange_url, ClientSettings};
 use super::client_core::{
-    ClientCore, CoreSettings, Drawn, Effect, Input, Keep, Kept, Lane, Received, Task, Transmission,
-    Wait,
+    ClientCore, CoreSettings, Drawn, Effect, Input, Keep, Kept, Lane, Received, Subscribable, Task,
+    Transmission, Wait,
 };
 use super::signature::{
     draw_nonce, normalize_target_uri, RequestKey, UnsignedRequest, NONCE_BYTES,
@@ -78,6 +83,7 @@ use crate::frame;
 use crate::outbound::Attempts;
 use crate::peers::is_instance_id;
 use crate::reconnect::Backoff;
+use crate::values::holding::Holding;
 
 /// Why a browser client was not made, or an input was not taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,7 +182,12 @@ impl BrowserClient {
     ///   the open machine `own` (docs/adr/0113, D1), which posts under the pair and joins, and
     ///   then `kept`, an object of `incarnation` (the text of its digits) and `nonce`, each
     ///   `null` for none: what the page's store held of the membership when the page took the
-    ///   node's lock (docs/adr/0117, D5).
+    ///   node's lock (docs/adr/0117, D5);
+    /// * optionally, of an instance, `subscribed`, the values of the server it may subscribe to,
+    ///   each an object of `value` and `record`, the description of the record of
+    ///   `field.notify.<value>` its data is read under; and `values`, the text of the last
+    ///   `{"tell": "held"}` the page's store kept under the incarnation it holds, or `null`
+    ///   (docs/adr/0152, D6 and D7).
     ///
     /// `seed` is 32 random bytes the page drew, which the spread of each backoff is drawn from.
     /// The client asks nothing until [`Self::started`].
@@ -295,6 +306,29 @@ impl BrowserClient {
             serde_json::from_str(kept).map_err(|error| BrowserError::Input(error.to_string()))?;
         let kept = read_kept(&value).map_err(BrowserError::Input)?;
         Ok(self.run(Input::Kept(lane, kept)))
+    }
+
+    /// The machine asked to subscribe to the value `value` of the server, or to end its
+    /// subscription to it when `ends`, of the session `session_key` where the publisher keys its
+    /// sessions by a field of the subscribe's data, which the page read (docs/adr/0152, D6). A
+    /// value the settings do not list is refused, and the core is not stepped.
+    pub fn subscribe(
+        &mut self,
+        value: &str,
+        session_key: Option<String>,
+        ends: bool,
+    ) -> Result<String, BrowserError> {
+        if !self.core.subscribes_to(value) {
+            return Err(BrowserError::Input(alloc::format!(
+                "the binding to {} carries no subscription to {value}",
+                self.server
+            )));
+        }
+        Ok(self.run(Input::Subscribe {
+            value: value.to_string(),
+            session_key,
+            ends,
+        }))
     }
 
     /// The moment `lane` waited for has come.
@@ -531,6 +565,31 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), Brows
             Some(read_kept(kept).map_err(BrowserError::Settings)?)
         }
     };
+    // docs/adr/0152, D9: an audience lists the instances of open machines, so a node subscribes
+    // as an instance; D7: it starts from what its store kept of its subscriptions.
+    let subscribed = match value.get("subscribed") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(_) if instance.is_none() => {
+            return Err(BrowserError::Settings(
+                "a node subscribes to values as an instance of an open machine: `subscribed` needs `instance`"
+                    .to_string(),
+            ))
+        }
+        Some(listed) => read_subscribed(listed)?,
+    };
+    let values = match value.get("values") {
+        None | Some(Value::Null) => Holding::new(),
+        Some(Value::String(held)) if instance.is_some() => {
+            Holding::restored(held).map_err(|why| {
+                BrowserError::Settings(alloc::format!("`values` is no holding: {why}"))
+            })?
+        }
+        Some(_) => {
+            return Err(BrowserError::Settings(
+                "`values` is the text of a holding an instance's store kept".to_string(),
+            ))
+        }
+    };
     let url = exchange_url(trimmed, &own, instance.as_deref());
     let target_uri =
         normalize_target_uri(&url).ok_or_else(|| BrowserError::BadBase(base.clone()))?;
@@ -562,13 +621,33 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), Brows
         instance: instance.is_some(),
         own: own.clone(),
         own_instance: instance,
-        // docs/adr/0152, D9: an audience lists the instances of open machines, and a page's node
-        // is none (`instance: false`), so its binding carries no subscription.
-        subscribed: Vec::new(),
-        values: crate::values::holding::Holding::new(),
+        subscribed,
+        values,
         kept,
     };
     Ok((settings, RequestKey::new(&public_key), own))
+}
+
+/// The values of the server a node may subscribe to (docs/adr/0152, D6): an array of objects of
+/// `value` and `record`, each a text.
+fn read_subscribed(listed: &Value) -> Result<Vec<Subscribable>, BrowserError> {
+    let refused = || {
+        BrowserError::Settings(
+            "`subscribed` is not an array of objects of `value` and `record`".to_string(),
+        )
+    };
+    listed
+        .as_array()
+        .ok_or_else(refused)?
+        .iter()
+        .map(|entry| match (entry.get("value"), entry.get("record")) {
+            (Some(Value::String(value)), Some(Value::String(record))) => Ok(Subscribable {
+                value: value.clone(),
+                record: record.clone(),
+            }),
+            _ => Err(refused()),
+        })
+        .collect()
 }
 
 /// What a store holds of an instance's membership (docs/adr/0117, D5): an object of
@@ -1113,5 +1192,95 @@ mod tests {
             refused(json!({ "instance": "a b", "kept": { "incarnation": null, "nonce": null } })),
             Some(BrowserError::NotAnInstanceId("a b".to_string()))
         );
+    }
+
+    /// The record of the value `board`: one unsigned integer `id`.
+    const BOARD_RECORD: &str = r#"{"record":[["id",false,{"uint":32},null]]}"#;
+
+    /// The settings of the instance `a1`, which may subscribe to `board`, with `changes`
+    /// written over them.
+    fn subscribing_with(changes: Value) -> String {
+        let mut settings = json!({
+            "instance": "a1",
+            "kept": { "incarnation": null, "nonce": null },
+            "subscribed": [{ "value": "board", "record": BOARD_RECORD }],
+        });
+        if let (Some(settings), Some(changes)) = (settings.as_object_mut(), changes.as_object()) {
+            for (name, value) in changes {
+                settings.insert(name.clone(), value.clone());
+            }
+        }
+        settings_with(settings)
+    }
+
+    /// docs/adr/0152, D6 and D7: a subscribe of a value the settings list is the core's, which
+    /// tells the page what it holds now, to keep under the incarnation, and makes a request at
+    /// once; a client started again from what the page kept holds that subscription already.
+    /// Red if `BrowserClient::subscribe` does not step the core, or `read_settings` starts the
+    /// core from no holding.
+    #[test]
+    fn a_subscribe_is_told_to_be_kept_and_a_client_started_again_holds_it() {
+        let mut client = BrowserClient::start(&subscribing_with(json!({})), &[1u8; 32])
+            .expect("the settings are taken");
+        client.started();
+        let mut held = Holding::new();
+        held.subscribe("board", None);
+        assert_eq!(
+            effects(
+                client
+                    .subscribe("board", None, false)
+                    .expect("a listed value")
+            ),
+            json!([
+                { "tell": "held", "peer": "list", "held": held.saved() },
+                { "ask": "wake", "lane": "send", "ms": 0 },
+            ])
+        );
+        let mut again = BrowserClient::start(
+            &subscribing_with(json!({ "values": held.saved() })),
+            &[1u8; 32],
+        )
+        .expect("the settings are taken");
+        again.started();
+        assert_eq!(
+            effects(
+                again
+                    .subscribe("board", None, false)
+                    .expect("a listed value")
+            ),
+            json!([]),
+            "the subscription it was started with is not made again"
+        );
+    }
+
+    /// A subscribe of a value the settings do not list is refused, and so are the settings of a
+    /// node that subscribes and is no instance, or that start from what is no holding. Red if
+    /// `subscribe` steps the core for an unlisted value, or `read_settings` takes `subscribed`
+    /// without `instance`.
+    #[test]
+    fn a_subscription_the_settings_do_not_carry_is_refused() {
+        let mut client = BrowserClient::start(&subscribing_with(json!({})), &[1u8; 32])
+            .expect("the settings are taken");
+        assert!(matches!(
+            client.subscribe("other", None, false),
+            Err(BrowserError::Input(_))
+        ));
+        let refused = |settings: String| BrowserClient::start(&settings, &[1u8; 32]).err();
+        assert!(matches!(
+            refused(settings_with(
+                json!({ "subscribed": [{ "value": "board", "record": BOARD_RECORD }] })
+            )),
+            Some(BrowserError::Settings(_))
+        ));
+        assert!(matches!(
+            refused(subscribing_with(json!({ "values": "not a holding" }))),
+            Some(BrowserError::Settings(_))
+        ));
+        assert!(matches!(
+            refused(subscribing_with(
+                json!({ "subscribed": [{ "value": "board" }] })
+            )),
+            Some(BrowserError::Settings(_))
+        ));
     }
 }

@@ -89,6 +89,17 @@ impl Client {
         self.inner.kept(lane, kept).map_err(refused)
     }
 
+    pub fn subscribe(
+        &mut self,
+        value: &str,
+        session_key: Option<String>,
+        ends: bool,
+    ) -> Result<String, JsError> {
+        self.inner
+            .subscribe(value, session_key, ends)
+            .map_err(refused)
+    }
+
     pub fn received(&self) -> String {
         self.inner.received()
     }

@@ -33,10 +33,19 @@
 //                                             let it go, and no page carries it again
 //   { tell: "joined", incarnation }           an instance: the store took this incarnation, under
 //                                             which what the node keeps is kept from now on
-//   { tell: "fenced", peer, envelopes }       an instance: its server ended the incarnation the
+//   { tell: "fenced", peer, envelopes, values }
+//                                             an instance: its server ended the incarnation the
 //                                             store held; the store let go of it and of what was
 //                                             accepted under it, these envelopes, whose outcome is
-//                                             unknown (D6), and the node joins anew
+//                                             unknown (D6), and of what it presented of these
+//                                             values, which the page drops; the node joins anew
+//   { tell: "notified", peer, value, data }   an instance: the value `value` it subscribed to is
+//                                             now `data` (ADR 0152, D6), told once the store kept
+//                                             it with the cursor it moved (D7); and, as the node
+//                                             speaks, each value the store kept, as it kept it
+//   { tell: "unsubscribed", peer, value, words }
+//                                             an instance: its subscription to `value` ended, by
+//                                             the reason `words`, told once the store let it go
 //
 // The lock is a convenience of one storage bucket and no fence (D5): a page may go on as the node
 // after another took the lock, and what must be one is therefore the store's, each changed in one
@@ -111,7 +120,34 @@ const STRICT = { durability: "strict" };
 
 /** The key of the membership's one row, and what a store that holds none holds. */
 const JOIN = "join";
+/** The key of the one row of what an instance holds of its subscriptions (ADR 0152, D7). */
+const HELD = "held";
 const NO_MEMBERSHIP = Object.freeze({ incarnation: null, nonce: null });
+
+/**
+ * What is held of the subscriptions once `held` and `changes` are kept under `incarnation` (ADR
+ * 0152, D7), over `row`, what was kept before: what it presented is carried over from a row of the
+ * same incarnation alone, and each change, `[value, data]`, presents `data` or, when it is null,
+ * nothing more of `value`.
+ */
+export function heldWith(row, incarnation, held, changes) {
+  const presented = row && row.incarnation === incarnation ? { ...row.presented } : {};
+  for (const [value, data] of changes) {
+    if (data === null) delete presented[value];
+    else presented[value] = data;
+  }
+  return { incarnation, held, presented };
+}
+
+/**
+ * What `restored`, a store's `restored()`, kept presented of the values under the incarnation it
+ * holds; `null` where it kept none under it.
+ */
+function presentedOf(restored) {
+  const values = restored?.values;
+  if (!values || values.incarnation !== restored.membership.incarnation) return null;
+  return values.presented;
+}
 
 function requested(request) {
   return new Promise((resolve, reject) => {
@@ -134,8 +170,10 @@ function finished(transaction) {
  * `CryptoKey`s; the outbox of what the node accepted, numbered by the store, each with the
  * incarnation the store held when it was accepted; and an instance's membership, the incarnation
  * it took and the nonce of the join it waits on (D5), each `null` for none, an incarnation the
- * text of its digits. Every write is one transaction, completed with durability `strict` before
- * it resolves.
+ * text of its digits; and what it holds of its subscriptions (ADR 0152, D7), under the incarnation
+ * the store held when it was kept: the text of the core's holding and the data it presented of
+ * each value. Every write is one transaction, completed with durability `strict` before it
+ * resolves.
  */
 export async function openIndexedDbStore(factory, name) {
   const opening = factory.open(name, STORE_VERSION);
@@ -144,6 +182,7 @@ export async function openIndexedDbStore(factory, name) {
     if (!db.objectStoreNames.contains("key")) db.createObjectStore("key");
     if (!db.objectStoreNames.contains("outbox")) db.createObjectStore("outbox", { autoIncrement: true });
     if (!db.objectStoreNames.contains("membership")) db.createObjectStore("membership");
+    if (!db.objectStoreNames.contains("values")) db.createObjectStore("values");
     // The first version kept an accepted envelope as its bytes alone, of a node that was no
     // instance: each is kept under no incarnation.
     if (event.oldVersion === 1) {
@@ -229,6 +268,37 @@ export async function openIndexedDbStore(factory, name) {
       await done;
       return { ...kept };
     },
+    // The membership and what is held of the subscriptions, read together.
+    async restored() {
+      const transaction = db.transaction(["membership", "values"], "readonly");
+      const done = finished(transaction);
+      let membership;
+      let values;
+      readMembership(transaction.objectStore("membership"), (held) => {
+        membership = held;
+      });
+      const reading = transaction.objectStore("values").get(HELD);
+      reading.onsuccess = () => {
+        values = reading.result ?? null;
+      };
+      await done;
+      return { membership: { ...membership }, values };
+    },
+    // D7: what the core holds of its subscriptions, with `changes` to what was presented of the
+    // values (each `[value, data]`, `data` null for a subscription that ended), kept under the
+    // incarnation the store holds, in the transaction that reads it.
+    async keepValues(held, changes) {
+      const transaction = db.transaction(["membership", "values"], "readwrite", STRICT);
+      const done = finished(transaction);
+      const values = transaction.objectStore("values");
+      readMembership(transaction.objectStore("membership"), ({ incarnation }) => {
+        const reading = values.get(HELD);
+        reading.onsuccess = () => {
+          values.put(heldWith(reading.result, incarnation, held, changes), HELD);
+        };
+      });
+      await done;
+    },
     // PNonce: the nonce of a join is kept where the store holds neither an incarnation nor one.
     async keepNonce(nonce) {
       const transaction = db.transaction("membership", "readwrite", STRICT);
@@ -259,6 +329,11 @@ export async function openIndexedDbStore(factory, name) {
         kept = { incarnation, nonce: null };
         recorded = true;
         membership.put(kept, JOIN);
+        const values = transaction.objectStore("values");
+        const reading = values.get(HELD);
+        reading.onsuccess = () => {
+          if (reading.result?.incarnation === null) values.put({ ...reading.result, incarnation }, HELD);
+        };
         const cursor = transaction.objectStore("outbox").openCursor();
         cursor.onsuccess = () => {
           const at = cursor.result;
@@ -273,18 +348,26 @@ export async function openIndexedDbStore(factory, name) {
     // PFenced and D6: a fence lets go of the incarnation where the store holds it, and deletes
     // what was accepted under it, which it answers.
     async keepFenced(incarnation) {
-      const transaction = db.transaction(["membership", "outbox"], "readwrite", STRICT);
+      const transaction = db.transaction(["membership", "outbox", "values"], "readwrite", STRICT);
       const done = finished(transaction);
       const membership = transaction.objectStore("membership");
       let kept;
       let ended = false;
       const dropped = [];
+      let values = [];
       readMembership(membership, (held) => {
         kept = held;
         if (held.incarnation !== incarnation) return;
         kept = NO_MEMBERSHIP;
         ended = true;
         membership.put(kept, JOIN);
+        const presented = transaction.objectStore("values");
+        const reading = presented.get(HELD);
+        reading.onsuccess = () => {
+          if (reading.result?.incarnation !== incarnation) return;
+          values = Object.keys(reading.result.presented);
+          presented.delete(HELD);
+        };
         const cursor = transaction.objectStore("outbox").openCursor();
         cursor.onsuccess = () => {
           const at = cursor.result;
@@ -297,7 +380,7 @@ export async function openIndexedDbStore(factory, name) {
         };
       });
       await done;
-      return { kept: { ...kept }, ended, dropped };
+      return { kept: { ...kept }, ended, dropped, values };
     },
     async release(numbers) {
       if (numbers.length === 0) return;
@@ -395,6 +478,12 @@ class BrowserNode {
   #closed = false;
   #stopping = false;
   #lanesOver = null;
+  /**
+   * What the core told of the values in the step being taken, each an event and the change it
+   * makes to what was presented: published once the store kept them with the holding they moved
+   * (ADR 0152, D7).
+   */
+  #presenting = [];
 
   leading = false;
   persisted = null;
@@ -479,6 +568,33 @@ class BrowserNode {
     else this.#channel.postMessage({ kind: "held", mark });
   }
 
+  /**
+   * Subscribe to the value `value` of the server, of the session `sessionKey` where its publisher
+   * keys its sessions by a field of the subscribe's data (ADR 0152, D6). What the subscription
+   * presents is published as `notified`. A page that does not speak hands it to the page that
+   * does, as it hands what it held.
+   */
+  subscribe(value, sessionKey = null) {
+    this.#subscribe(value, sessionKey, false);
+  }
+
+  /** End the subscription to the value `value` of the session `sessionKey` (ADR 0152, D6). */
+  unsubscribe(value, sessionKey = null) {
+    this.#subscribe(value, sessionKey, true);
+  }
+
+  #subscribe(value, sessionKey, ends) {
+    if (this.#closed) throw new NodeRefused("closed", "the node was closed");
+    if (!(this.#settings.subscribed ?? []).some((listed) => listed.value === value)) {
+      throw new NodeRefused(
+        "not-subscribable",
+        `the binding to ${this.#settings.server} carries no subscription to ${value}`,
+      );
+    }
+    if (this.leading && this.#client) this.#step(() => this.#client.subscribe(value, sessionKey, ends));
+    else this.#channel.postMessage({ kind: "subscribe", value, sessionKey, ends });
+  }
+
   /** The `keyid` of the node's key, once this page speaks. */
   keyId() {
     return this.#client ? this.#client.keyId() : null;
@@ -511,10 +627,19 @@ class BrowserNode {
 
   // ── Speaking (D5) ──────────────────────────────────────────────────────────────────────────
 
-  /** A client of the node's settings; an instance's starts from `kept`, its store's membership. */
-  #makeClient(kept) {
+  /**
+   * A client of the node's settings. An instance's starts from what its store kept, `restored`:
+   * its membership (D5), and what it held of its subscriptions under the incarnation it holds
+   * (ADR 0152, D7); a store that kept none, `null`, holds neither.
+   */
+  #makeClient(restored) {
     const seed = this.#platform.crypto.getRandomValues(new Uint8Array(32));
-    const settings = this.#settings.instance === undefined ? this.#settings : { ...this.#settings, kept };
+    let settings = this.#settings;
+    if (settings.instance !== undefined) {
+      const kept = restored?.membership ?? NO_MEMBERSHIP;
+      const values = presentedOf(restored) === null ? null : restored.values.held;
+      settings = { ...settings, kept, values };
+    }
     return new this.#Client(JSON.stringify(settings), seed);
   }
 
@@ -527,12 +652,17 @@ class BrowserNode {
     const released = new Promise((resolve) => {
       this.#release = resolve;
     });
-    const kept = this.#settings.instance === undefined ? null : await this.#store.membership();
+    const restored = this.#settings.instance === undefined ? null : await this.#store.restored();
     if (this.#closed) return;
     this.leading = true;
-    this.#client = this.#makeClient(kept);
+    this.#client = this.#makeClient(restored);
     for (const lane of LANES) this.#lanes.set(lane, { timer: null, abort: null, over: false });
     this.#emit({ tell: "leading" });
+    // ADR 0152, D7: what the store kept of the values is presented as the node speaks, as its
+    // subscriptions resume from the cursors kept with it.
+    for (const [value, data] of Object.entries(presentedOf(restored) ?? {})) {
+      this.#publish({ tell: "notified", peer: this.#settings.server, value, data });
+    }
     this.#step(() => this.#client.started());
     // D6: what any page accepted and the server does not hold yet is carried by this page now;
     // and the node asks for a persistent bucket, and publishes which it has, while it speaks.
@@ -574,6 +704,9 @@ class BrowserNode {
     if (message.kind === "accepted" && this.leading) this.#pull();
     else if (message.kind === "held" && this.leading && this.#client) {
       this.#step(() => this.#client.held(JSON.stringify(message.mark)));
+    } else if (message.kind === "subscribe" && this.leading && this.#client) {
+      const { value, sessionKey, ends } = message;
+      this.#step(() => this.#client.subscribe(value, sessionKey, ends));
     } else if (message.kind === "event" && !this.leading) this.#tell(message.event);
   }
 
@@ -616,6 +749,14 @@ class BrowserNode {
           continue;
         }
         for (const effect of effects) this.#effect(effect);
+        // What was told of the values with no holding after it is kept nowhere: it is published
+        // after what waits on the store.
+        const told = this.#presenting.splice(0);
+        if (told.length > 0) {
+          this.#storeTask(async () => {}).then(() => {
+            for (const { event } of told) this.#publish(event);
+          });
+        }
       }
     } finally {
       this.#stepping = false;
@@ -668,6 +809,7 @@ class BrowserNode {
               tell: "fenced",
               peer: this.#settings.server,
               envelopes: fenced.dropped.map(({ bytes }) => bytes),
+              values: fenced.values,
             };
           }
         }
@@ -713,6 +855,19 @@ class BrowserNode {
       // was accepted under it.
       case "fenced":
         return this.#forget(effect.envelopes.map(fromBase64));
+      case "notified": {
+        const { peer, value } = effect;
+        const data = JSON.parse(effect.data);
+        this.#presenting.push({ event: { tell: "notified", peer, value, data }, change: [value, data] });
+        return;
+      }
+      case "unsubscribed": {
+        const { peer, value, words } = effect;
+        this.#presenting.push({ event: { tell: "unsubscribed", peer, value, words }, change: [value, null] });
+        return;
+      }
+      case "held":
+        return this.#keepHeld(effect.held);
       case "refused":
         return this.#refused(effect);
       case "unsent": {
@@ -728,6 +883,18 @@ class BrowserNode {
         return this.#publish(words === undefined ? { tell, peer } : { tell, peer, words });
       }
     }
+  }
+
+  /**
+   * ADR 0152, D7: the core holds `held` of its subscriptions now, after what it told of the values
+   * in this step. The store keeps both in one write, under the incarnation it holds, and then
+   * they are published, so that a page shows nothing the store would not present again.
+   */
+  #keepHeld(held) {
+    const told = this.#presenting.splice(0);
+    this.#storeTask(() => this.#store.keepValues(held, told.map(({ change }) => change))).then(() => {
+      for (const { event } of told) this.#publish(event);
+    });
   }
 
   /** The server holds `envelopes`: the store releases the oldest accepted ones they are. */

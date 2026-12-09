@@ -200,6 +200,9 @@ pub enum ClientError {
 struct Shared {
     /// The server machine's name: the peer the core addresses.
     server: String,
+    /// The values of the server the client may subscribe to, each with where its session's key
+    /// is read (docs/adr/0152, D6).
+    subscribed: Vec<Subscribed>,
     /// The key every request is signed by, under the `key` authenticator.
     signer: Option<RequestSigner>,
     port: Arc<dyn HttpsTransport>,
@@ -341,8 +344,12 @@ impl HttpsClientTransport {
         };
         let server = &self.shared.server;
         let value = ask.value;
-        let mut state = self.shared.lock();
-        let Some(subscribed) = state.core.subscribed(value) else {
+        let Some(subscribed) = self
+            .shared
+            .subscribed
+            .iter()
+            .find(|subscribed| subscribed.value == value)
+        else {
             return Err(refused(alloc::format!(
                 "the binding to {server} carries no subscription to {value}"
             )));
@@ -355,6 +362,7 @@ impl HttpsClientTransport {
             })?),
             KeyFrom::Client | KeyFrom::One => None,
         };
+        let mut state = self.shared.lock();
         if state.core.stopped() {
             return Err(refused(alloc::format!("the client of {server} stopped")));
         }
@@ -469,12 +477,13 @@ impl HttpsClient {
             instance: settings.instance.is_some(),
             own: settings.own.clone(),
             own_instance: settings.instance.clone(),
-            subscribed: settings.subscribed,
+            subscribed: settings.subscribed.iter().map(Into::into).collect(),
             values: settings.values,
             kept: None,
         });
         let shared = Arc::new(Shared {
             server: settings.server,
+            subscribed: settings.subscribed,
             signer,
             port,
             state: Mutex::new(State {

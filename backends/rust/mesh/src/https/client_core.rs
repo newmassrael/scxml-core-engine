@@ -77,7 +77,6 @@ use super::{
 use crate::frame::{self, LinkVersion, Unframed};
 use crate::generated::envelope::Envelope;
 use crate::outbound::Attempts;
-use crate::peers::Subscribed;
 use crate::reconnect::Backoff;
 use crate::values::holding::{Holding, Taken};
 use crate::values::wire::{read_envelope, Cursor, Value, WireError};
@@ -121,9 +120,8 @@ pub(super) struct CoreSettings {
     pub(super) own: String,
     pub(super) own_instance: Option<String>,
     /// The values of the server the client may subscribe to (docs/adr/0152, D1 and D6), each
-    /// with where its session's key is read and the record it is presented as. Empty for a
-    /// binding that carries no subscription.
-    pub(super) subscribed: Vec<Subscribed>,
+    /// with the record it is presented as. Empty for a binding that carries no subscription.
+    pub(super) subscribed: Vec<Subscribable>,
     /// What the client held of its subscriptions when its host last kept it (docs/adr/0152,
     /// D7): the subscriptions the machine made and their cursors, which the client names again
     /// from its first request, so that it is owed the change since them and the machine, which
@@ -133,6 +131,25 @@ pub(super) struct CoreSettings {
     /// native instance does; `Some` in the shell's store, which the pages of one browser share,
     /// with what the store held when the shell started. Read only of an instance.
     pub(super) kept: Option<Kept>,
+}
+
+/// A value of the server the client may subscribe to (docs/adr/0152, D1 and D6): the id of the
+/// publisher's variable it is, and the description of the record of `field.notify.<value>` it is
+/// presented to the machine as (`sce_rust_runtime::record_cbor::decode`). Where its session's
+/// key is read is the shell's, which gives the core the key of each subscribe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Subscribable {
+    pub(super) value: String,
+    pub(super) record: String,
+}
+
+impl From<&crate::peers::Subscribed> for Subscribable {
+    fn from(subscribed: &crate::peers::Subscribed) -> Self {
+        Subscribable {
+            value: subscribed.value.to_string(),
+            record: subscribed.record.to_string(),
+        }
+    }
 }
 
 /// What the shell's store holds of an instance's membership (docs/adr/0117, D5;
@@ -668,14 +685,27 @@ impl ClientCore {
         }
     }
 
+    /// Whether the binding lists the value `value` of the server among those the client may
+    /// subscribe to (docs/adr/0152, D6): what the browser shell asks before it steps the core,
+    /// as the native shell reads its own list for where a session's key is read.
+    #[cfg_attr(
+        not(feature = "browser"),
+        allow(
+            dead_code,
+            reason = "only the browser shell asks the core which values its binding lists"
+        )
+    )]
+    pub(super) fn subscribes_to(&self, value: &str) -> bool {
+        self.subscribable(value).is_some()
+    }
+
     /// The value the server publishes that this client may subscribe to by the name `value`
     /// (docs/adr/0152, D6), when its binding lists it.
-    pub(super) fn subscribed(&self, value: &str) -> Option<Subscribed> {
+    fn subscribable(&self, value: &str) -> Option<&Subscribable> {
         self.settings
             .subscribed
             .iter()
-            .find(|subscribed| subscribed.value == value)
-            .copied()
+            .find(|subscribable| subscribable.value == value)
     }
 
     /// Subscribe to the value `value` of the session `session_key`, or end the subscription
@@ -1223,7 +1253,9 @@ impl ClientCore {
     /// `field.notify.<value>`; or, when it cannot be read so, why, as an end.
     fn notified(&self, value: String, rows: &[(Vec<u8>, Vec<u8>)]) -> LinkEvent {
         let server = self.settings.server.clone();
-        let record = self.subscribed(&value).map(|subscribed| subscribed.record);
+        let record = self
+            .subscribable(&value)
+            .map(|subscribable| subscribable.record.as_str());
         let bytes = rows
             .iter()
             .find(|(key, _)| key.as_slice() == ONE_ROW)
@@ -3725,10 +3757,9 @@ mod tests {
     /// A client whose binding lists the value `board` of the server's one session.
     fn subscribing() -> CoreSettings {
         CoreSettings {
-            subscribed: alloc::vec![Subscribed {
-                value: "board",
-                key_from: crate::peers::KeyFrom::One,
-                record: BOARD_RECORD,
+            subscribed: alloc::vec![Subscribable {
+                value: "board".to_string(),
+                record: BOARD_RECORD.to_string(),
             }],
             ..settings()
         }
