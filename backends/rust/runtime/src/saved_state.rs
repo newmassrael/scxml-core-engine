@@ -175,7 +175,10 @@ pub const SCHEMA_STATUS: &str = "pre-release";
 
 /// Why a saved state cannot be restored, or a machine cannot be saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StateRefusal(String);
+pub struct StateRefusal {
+    reason: String,
+    past_open: bool,
+}
 
 /// What a refusal inside a child session of a tree begins with, before the
 /// session's path ([`StateRefusal::within`]).
@@ -184,12 +187,36 @@ const SESSION_AT: &str = "the session at ";
 impl StateRefusal {
     /// Refuse, saying why.
     pub fn new(reason: impl Into<String>) -> Self {
-        Self(reason.into())
+        Self {
+            reason: reason.into(),
+            past_open: false,
+        }
+    }
+
+    /// The refusal of a restore whose saved value `what` holds `held` where
+    /// the machine was opened to hold `open` (docs/adr/0206, D5 item 7): a
+    /// count past its open value, or a length past its own. The saved state is
+    /// one of the machine's type, saved by a machine opened with larger
+    /// values, and the restore leaves the machine as it was opened.
+    pub fn past_open(what: &str, held: usize, open: usize, of: &str) -> Self {
+        Self {
+            reason: format!(
+                "'{what}' holds {held} {of}, past the {open} the machine was opened with"
+            ),
+            past_open: true,
+        }
+    }
+
+    /// Whether this refuses a saved value past what the machine was opened
+    /// with ([`Self::past_open`]), and not a state no machine of the type
+    /// could hold.
+    pub fn is_past_open(&self) -> bool {
+        self.past_open
     }
 
     /// Why.
     pub fn reason(&self) -> &str {
-        &self.0
+        &self.reason
     }
 
     /// This refusal, of the child session at `path` of the session that reads
@@ -198,16 +225,29 @@ impl StateRefusal {
     /// (docs/adr/0045, section 2), `invokes[0].session.invokes[1].session`
     /// for a grandchild.
     pub fn within(self, path: &str) -> Self {
-        match self.0.strip_prefix(SESSION_AT) {
-            Some(deeper) => Self(format!("{SESSION_AT}{path}.{deeper}")),
-            None => Self(format!("{SESSION_AT}{path}: {}", self.0)),
+        let reason = match self.reason.strip_prefix(SESSION_AT) {
+            Some(deeper) => format!("{SESSION_AT}{path}.{deeper}"),
+            None => format!("{SESSION_AT}{path}: {}", self.reason),
+        };
+        Self {
+            reason,
+            past_open: self.past_open,
         }
     }
 }
 
 impl fmt::Display for StateRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.reason)
+    }
+}
+
+/// An open refused where a restore builds its machine (docs/adr/0206, D3): the
+/// policy a host writes for a restore is opened as it was for its first start,
+/// and a restore that cannot open it restores nothing.
+impl From<crate::open::OpenRefused> for StateRefusal {
+    fn from(refused: crate::open::OpenRefused) -> Self {
+        Self::new(refused.to_string())
     }
 }
 
@@ -2720,21 +2760,156 @@ pub fn map_read_into<
         what,
         N,
         |item, at| {
-            let Value::Array(pair) = item else {
-                return Err(not_a(item, at, "an entry [key, value]"));
-            };
-            let [held_key, held_value] = pair.as_slice() else {
-                return Err(StateRefusal::new(format!(
-                    "'{at}' is not an entry [key, value]: it holds {} items",
-                    pair.len()
-                )));
-            };
+            let (held_key, held_value) = entry_pair(item, at)?;
             Ok((
                 key(held_key, &format!("{at}[0]"))?,
                 value(held_value, &format!("{at}[1]"))?,
             ))
         },
         |(k, v)| map.put(k, v),
+    )
+}
+
+/// The key and the value of the saved entry `item`, named `at` in a refusal:
+/// an entry of a saved map is the array of its key and its value.
+fn entry_pair<'v>(item: &'v Value, at: &str) -> Result<(&'v Value, &'v Value), StateRefusal> {
+    let Value::Array(pair) = item else {
+        return Err(not_a(item, at, "an entry [key, value]"));
+    };
+    let [held_key, held_value] = pair.as_slice() else {
+        return Err(StateRefusal::new(format!(
+            "'{at}' is not an entry [key, value]: it holds {} items",
+            pair.len()
+        )));
+    };
+    Ok((held_key, held_value))
+}
+
+/// A map whose values lie in stripes (docs/adr/0206, D4), written as a map of
+/// byte strings or of texts is: the array of its entries in its order, each
+/// the array of its key, by `key`, and its value, by `value` ([`bytes_to_saved`],
+/// [`text_bytes_to_saved`]). The saved form is the one of the map's type at its
+/// build bounds, whatever the machine was opened with (D6).
+pub fn striped_map_to_saved<K, T, const N: usize, S: crate::MapStorage, O>(
+    map: &crate::StripedMap<'_, K, T, N, S, O>,
+    key: impl Fn(&K) -> Value,
+    value: impl Fn(&[T]) -> Value,
+) -> Value {
+    Value::Array(
+        map.iter()
+            .map(|(k, v)| Value::Array(vec![key(k), value(v)]))
+            .collect(),
+    )
+}
+
+/// [`map_read_into`] of a map whose values lie in stripes (docs/adr/0206, D4),
+/// `bound` the most bytes a value of its type holds, its open value's build
+/// maximum (D2): read into the map where it stands, emptied, each entry put in
+/// the order it was saved. A count past the map's bound `N`, a value past
+/// `bound`, a key held twice and an entry that is no pair are refused as any
+/// map's are; a count past the limit the machine was opened with, and a value
+/// past the width of its stripes, are refused as past the open
+/// ([`StateRefusal::past_open`], D5 item 7). A refusal leaves the map holding
+/// the entries read before it, and the restore that reads it drops the machine.
+pub fn striped_map_read_into<
+    K: crate::MapKey,
+    const N: usize,
+    S: crate::MapStorage,
+    O: crate::MapOrder<K>,
+>(
+    map: &mut crate::StripedMap<'_, K, u8, N, S, O>,
+    saved: &Value,
+    what: &str,
+    bound: usize,
+    mut key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
+    mut value: impl FnMut(&Value, &str) -> Result<Vec<u8>, StateRefusal>,
+) -> Result<(), StateRefusal> {
+    map.clear();
+    let Value::Array(items) = saved else {
+        return Err(not_a(saved, what, "an array"));
+    };
+    if items.len() > N {
+        return Err(StateRefusal::new(format!(
+            "'{what}' holds {} entries, past the {N} it is bounded by",
+            items.len()
+        )));
+    }
+    let limit = map.limit();
+    if items.len() > limit {
+        return Err(StateRefusal::past_open(what, items.len(), limit, "entries"));
+    }
+    for (i, item) in items.iter().enumerate() {
+        let at = format!("{what}[{i}]");
+        let (held_key, held_value) = entry_pair(item, &at)?;
+        let held_key = key(held_key, &format!("{at}[0]"))?;
+        let value_at = format!("{at}[1]");
+        let held_value = value(held_value, &value_at)?;
+        if held_value.len() > bound {
+            return Err(StateRefusal::new(format!(
+                "'{value_at}' holds {} bytes, past the {bound} it is bounded by",
+                held_value.len()
+            )));
+        }
+        let width = map.width();
+        if held_value.len() > width {
+            return Err(StateRefusal::past_open(
+                &value_at,
+                held_value.len(),
+                width,
+                "bytes",
+            ));
+        }
+        match map.put(held_key, &held_value) {
+            Ok(crate::PutOutcome::Inserted) => {}
+            Ok(crate::PutOutcome::Replaced) => {
+                return Err(StateRefusal::new(format!(
+                    "'{at}' holds a key an entry before it holds"
+                )))
+            }
+            // The count and the width were held to the open above, so neither
+            // stands; a map that answers so is past its open all the same.
+            Ok(crate::PutOutcome::Full) | Err(_) => {
+                return Err(StateRefusal::past_open(what, items.len(), limit, "entries"))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse the saved map `saved` unless a map whose values lie in stripes, of
+/// the bound `N` and values of at most `bound` bytes, could hold it, at the
+/// build maxima of its open values (docs/adr/0206, D2), keeping nothing of it:
+/// what a judge of a saved state asks of such a variable, which has no machine
+/// opened to read it into. Its keys are told apart in a set of them held on the
+/// heap, as [`map_judge`] tells them apart.
+pub fn striped_map_judge<K: crate::MapKey, const N: usize>(
+    saved: &Value,
+    what: &str,
+    bound: usize,
+    mut key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
+    mut value: impl FnMut(&Value, &str) -> Result<Vec<u8>, StateRefusal>,
+) -> Result<(), StateRefusal> {
+    let mut seen = crate::BoundedSet::<K, N, sce_portable_bytes::Heap, crate::PutOrder>::with_seed(
+        crate::map_seed(),
+    );
+    keyed_entries(
+        saved,
+        what,
+        N,
+        |item, at| {
+            let (held_key, held_value) = entry_pair(item, at)?;
+            let held_key = key(held_key, &format!("{at}[0]"))?;
+            let value_at = format!("{at}[1]");
+            let held_value = value(held_value, &value_at)?;
+            if held_value.len() > bound {
+                return Err(StateRefusal::new(format!(
+                    "'{value_at}' holds {} bytes, past the {bound} it is bounded by",
+                    held_value.len()
+                )));
+            }
+            Ok(held_key)
+        },
+        |held_key| seen.put(held_key),
     )
 }
 
@@ -2912,6 +3087,37 @@ pub fn bytes_to_saved(bytes: &[u8]) -> Value {
     Value::Text(bytes.iter().map(|&byte| char::from(byte)).collect())
 }
 
+/// The bytes of a saved byte string `value`, its Latin-1 text read back
+/// ([`bytes_to_saved`]): a character past U+00FF is no byte, and is refused
+/// rather than truncated. No bound is held here: each reader holds the bytes to
+/// the bound of the place it reads them into.
+pub fn latin1_bytes(value: &Value, what: &str) -> Result<Vec<u8>, StateRefusal> {
+    let text = String::from_saved(value, what)?;
+    text.chars()
+        .map(|c| {
+            u8::try_from(u32::from(c)).map_err(|_| {
+                StateRefusal::new(format!(
+                    "'{what}' holds U+{:04X}, which is past U+00FF and so no byte",
+                    u32::from(c)
+                ))
+            })
+        })
+        .collect()
+}
+
+/// The UTF-8 of a saved text `value`, as a map whose values lie in stripes
+/// holds a text (docs/adr/0206, D4); each reader holds it to its place's bound.
+pub fn text_bytes(value: &Value, what: &str) -> Result<Vec<u8>, StateRefusal> {
+    String::from_saved(value, what).map(String::into_bytes)
+}
+
+/// A text a map whose values lie in stripes holds (docs/adr/0206, D4), written
+/// as a text variable's is. Its stripe holds the UTF-8 of a text written whole,
+/// so no character is lost.
+pub fn text_bytes_to_saved(bytes: &[u8]) -> Value {
+    Value::Text(String::from_utf8_lossy(bytes).into_owned())
+}
+
 /// A saved byte string `value`, read back only if it is Latin-1 text of no more
 /// than the `N` bytes its type bounds it by ([`bytes_to_saved`], docs/adr/0086,
 /// section 7.4) — a machine never holds more, and a restored one must not be
@@ -2921,18 +3127,7 @@ pub fn bounded_bytes<const N: usize, S: crate::ListStorage>(
     value: &Value,
     what: &str,
 ) -> Result<crate::SceBytes<N, S>, StateRefusal> {
-    let text = String::from_saved(value, what)?;
-    let bytes = text
-        .chars()
-        .map(|c| {
-            u8::try_from(u32::from(c)).map_err(|_| {
-                StateRefusal::new(format!(
-                    "'{what}' holds U+{:04X}, which is past U+00FF and so no byte",
-                    u32::from(c)
-                ))
-            })
-        })
-        .collect::<Result<Vec<u8>, StateRefusal>>()?;
+    let bytes = latin1_bytes(value, what)?;
     crate::SceBytes::<N, S>::from_slice(&bytes).map_err(|_| {
         StateRefusal::new(format!(
             "'{what}' holds {} bytes, past the {N} it is bounded by",
@@ -4115,7 +4310,7 @@ pub fn enter_in_place<'s, P: StatePolicy>(
     wall_now_ms: u64,
 ) -> Result<&'s mut Engine<P>, StateRefusal> {
     let judged = judge_session::<P>(saved)?;
-    let engine = Engine::new_in_place_with(slot, |policy| {
+    let engine = Engine::new_in_place_with::<StateRefusal>(slot, |policy| {
         let policy = init(policy)?;
         // The session carries on under the id it was saved with; a format-1
         // state holds none, and the machine keeps the one it was created
@@ -6700,6 +6895,141 @@ mod tests {
             bounded_bytes
         )
         .is_err());
+    }
+
+    /// docs/adr/0206, D4, D6 and D5 item 7: a map whose values lie in stripes is
+    /// saved as a map of byte strings is, and read back into a machine opened
+    /// with values that hold it; a count past the open limit and a value past
+    /// the open width are refused as past the open, and a value past the build
+    /// maximum, a key twice and a count past the type's bound as any map's are.
+    /// The judge, which no open reaches, refuses only what no open could hold.
+    #[test]
+    fn a_map_in_stripes_is_restored_within_its_open_and_refused_past_it() {
+        type Striped<'a> =
+            crate::StripedMap<'a, u32, u8, 4, crate::LentIndexed<'a>, crate::PutOrder>;
+        fn opened(
+            runs: crate::open::StripedRuns<'_, u32, u8>,
+            count: u32,
+            width: u32,
+        ) -> Striped<'_> {
+            crate::open::striped_map::<u32, u8, 4, crate::PutOrder>(
+                crate::map_seed(),
+                ["slots", "cells", "values"],
+                runs,
+                count,
+                width,
+            )
+            .expect("the runs hold the open")
+        }
+        let mut slots: [crate::LentIndexedSlot<u32, u32>; 3] =
+            core::array::from_fn(|_| crate::LentIndexedSlot::empty());
+        let mut cells = [crate::LentCell::EMPTY; 6];
+        let mut values = [0u8; 12];
+        let mut held = opened((&mut slots, &mut cells, &mut values), 3, 4);
+        assert_eq!(held.put(5, &[0x00, 0xff]), Ok(crate::PutOutcome::Inserted));
+        assert_eq!(held.put(6, b"abcd"), Ok(crate::PutOutcome::Inserted));
+        let saved = striped_map_to_saved(&held, SavedValue::to_saved, bytes_to_saved);
+        assert_eq!(saved, json_of("[[5,\"\\u0000\\u00ff\"],[6,\"abcd\"]]"));
+        assert_eq!(
+            striped_map_read_into(
+                &mut held,
+                &saved,
+                "last",
+                8,
+                SavedValue::from_saved,
+                latin1_bytes
+            ),
+            Ok(())
+        );
+        assert_eq!(held.get(&5u32), Some(&[0x00, 0xff][..]));
+        assert_eq!(held.get(&6u32), Some(&b"abcd"[..]));
+        assert_eq!(
+            striped_map_judge::<u32, 4>(&saved, "last", 8, SavedValue::from_saved, latin1_bytes),
+            Ok(())
+        );
+
+        // Opened for two entries of three bytes: both are past it.
+        let mut slots: [crate::LentIndexedSlot<u32, u32>; 2] =
+            core::array::from_fn(|_| crate::LentIndexedSlot::empty());
+        let mut cells = [crate::LentCell::EMPTY; 4];
+        let mut values = [0u8; 6];
+        let mut small = opened((&mut slots, &mut cells, &mut values), 2, 3);
+        let wide = striped_map_read_into(
+            &mut small,
+            &saved,
+            "last",
+            8,
+            SavedValue::from_saved,
+            latin1_bytes,
+        )
+        .expect_err("four bytes past a width of three");
+        assert!(wide.is_past_open(), "{wide}");
+        assert_eq!(
+            wide.reason(),
+            "'last[1][1]' holds 4 bytes, past the 3 the machine was opened with"
+        );
+        let many = json_of("[[1,\"a\"],[2,\"b\"],[3,\"c\"]]");
+        let counted = striped_map_read_into(
+            &mut small,
+            &many,
+            "last",
+            8,
+            SavedValue::from_saved,
+            latin1_bytes,
+        )
+        .expect_err("three entries past a count of two");
+        assert!(counted.is_past_open(), "{counted}");
+        assert_eq!(
+            counted.reason(),
+            "'last' holds 3 entries, past the 2 the machine was opened with"
+        );
+        assert_eq!(
+            striped_map_judge::<u32, 4>(&many, "last", 8, SavedValue::from_saved, latin1_bytes),
+            Ok(()),
+            "no open reaches the judge, and the type holds three"
+        );
+
+        // What no open could hold is refused as any map's is, not as past it.
+        for (refused, said) in [
+            (
+                "[[1,\"a\"],[1,\"b\"]]",
+                "'last[1]' holds a key an entry before it holds",
+            ),
+            (
+                "[[1,\"aaaaaaaaa\"]]",
+                "'last[0][1]' holds 9 bytes, past the 8 it is bounded by",
+            ),
+            (
+                "[[1,\"a\"],[2,\"b\"],[3,\"c\"],[4,\"d\"],[5,\"e\"]]",
+                "'last' holds 5 entries, past the 4 it is bounded by",
+            ),
+        ] {
+            let refused = json_of(refused);
+            let read = striped_map_read_into(
+                &mut held,
+                &refused,
+                "last",
+                8,
+                SavedValue::from_saved,
+                latin1_bytes,
+            )
+            .expect_err("no map of the type holds it");
+            assert!(!read.is_past_open(), "{read}");
+            assert!(read.reason().contains(said), "{read}");
+            let judged = striped_map_judge::<u32, 4>(
+                &refused,
+                "last",
+                8,
+                SavedValue::from_saved,
+                latin1_bytes,
+            )
+            .expect_err("the judge refuses it too");
+            assert!(judged.reason().contains(said), "{judged}");
+        }
+        assert!(!StateRefusal::new("any").is_past_open());
+        assert!(StateRefusal::past_open("x", 2, 1, "entries")
+            .within("invokes[0].session")
+            .is_past_open());
     }
 
     /// docs/adr/0108, D8: a saved map with more entries than its bound, or with

@@ -351,6 +351,13 @@ pub use sce_portable_bytes::{
     RemoveOutcome, SlotIndex,
 };
 
+/// The storage of a value whose bound is a value its machine reads when it is
+/// opened (docs/adr/0206, D4): a run its opener lends cut into stripes of one
+/// length, and a map whose values lie in one, each value in the stripe of the
+/// slot its entry stands in. A generated machine names them, and the refusal
+/// of an open ([`OpenRefused`]), from this crate.
+pub use sce_portable_bytes::{StripedIter, StripedMap, Stripes, StripesRefused};
+
 /// A seed for the maps of one machine, drawn from the operating system's
 /// randomness by way of `std`'s `RandomState`, which draws its keys from it once
 /// per thread and moves them on for each value it builds (docs/adr/0108, D8):
@@ -571,6 +578,10 @@ pub mod json;
 // No allocator and no `std`: the pool of a bare-metal host is kept in storage it lends.
 pub mod keyed_pool;
 // Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
+// No allocator and no `std`: a machine opened over runs its opener lends takes
+// nothing from a heap.
+pub mod open;
+// Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
 // `std` only, like the host core that writes what it holds.
 #[cfg(feature = "std")]
 pub mod journal;
@@ -742,6 +753,7 @@ pub use inbox::{FramePostRefusal, InboxInput, InboxInputOf, InboxRefusal};
 /// compiling a machine with a datamodel.
 #[cfg(feature = "log")]
 pub use log;
+pub use open::OpenRefused;
 /// Ungated on purpose — see [`payload_reading`]. The `scripting` re-export
 /// below carries the same name for `std` builds, which is why this one is
 /// spelled from the module that defines it rather than added to that list.
