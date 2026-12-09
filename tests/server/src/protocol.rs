@@ -40,6 +40,12 @@ pub enum Stage {
     ExpireBefore,
     /// An expiry ran, durably, and the pool has not told a session of it yet.
     ExpireAfter,
+    /// A reader's mark of a queue between two machines bound over the store is about to be kept
+    /// (docs/adr/0182, D3): the sessions took its envelopes in, durably, and the store still
+    /// holds them.
+    MarkBefore,
+    /// The mark was kept, durably, and what it passed deleted.
+    MarkAfter,
 }
 
 impl Stage {
@@ -66,6 +72,19 @@ impl Stage {
         Stage::ExpireAfter,
     ];
 
+    /// Every stage of a server whose machines are bound to each other over its store
+    /// (docs/adr/0182): the load, the commit that appends to a queue with the checkpoint, the
+    /// send to the client, and the reader's mark.
+    pub const QUEUED: [Stage; 7] = [
+        Stage::Load,
+        Stage::CheckpointBefore,
+        Stage::CheckpointAfter,
+        Stage::SendBefore,
+        Stage::SendAfter,
+        Stage::MarkBefore,
+        Stage::MarkAfter,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Stage::Load => "load",
@@ -77,6 +96,8 @@ impl Stage {
             Stage::AckAfter => "ack-after",
             Stage::ExpireBefore => "expire-before",
             Stage::ExpireAfter => "expire-after",
+            Stage::MarkBefore => "mark-before",
+            Stage::MarkAfter => "mark-after",
         }
     }
 
@@ -84,6 +105,7 @@ impl Stage {
         Stage::ALL
             .into_iter()
             .chain(Stage::DURABLE)
+            .chain(Stage::QUEUED)
             .find(|stage| stage.name() == name)
     }
 }
@@ -336,6 +358,13 @@ pub enum Build {
     /// The view that follows the journaling ledger's journal in the same store (docs/adr/0114,
     /// D4; `crate::journal`).
     View,
+    /// The orders and the stock, bound to each other over the store (docs/adr/0182;
+    /// `crate::saga`), the orders' queue to the stock [`saga::WIDE`](crate::saga::WIDE) envelopes
+    /// wide.
+    Saga,
+    /// The same, the orders' queue to the stock [`saga::NARROW`](crate::saga::NARROW) envelope
+    /// wide.
+    NarrowSaga,
 }
 
 impl Build {
@@ -347,6 +376,8 @@ impl Build {
             Build::Upgrade2 => "upgrade-2",
             Build::Journaled => "journaled",
             Build::View => "view",
+            Build::Saga => "saga",
+            Build::NarrowSaga => "saga-narrow",
         }
     }
 
@@ -358,6 +389,8 @@ impl Build {
             Build::Upgrade2,
             Build::Journaled,
             Build::View,
+            Build::Saga,
+            Build::NarrowSaga,
         ]
         .into_iter()
         .find(|build| build.name() == name)
@@ -560,6 +593,14 @@ mod tests {
                 stage: Stage::AckAfter,
                 at: 2,
             }),
+            Report::Halted(Halt {
+                stage: Stage::MarkBefore,
+                at: 4,
+            }),
+            Report::Halted(Halt {
+                stage: Stage::MarkAfter,
+                at: 1,
+            }),
         ] {
             assert_eq!(
                 Report::parse(&report.line()),
@@ -600,7 +641,12 @@ mod tests {
             ServerOptions::from_args(&without.args()),
             Ok(without.clone())
         );
-        for build in [Build::Journaled, Build::View] {
+        for build in [
+            Build::Journaled,
+            Build::View,
+            Build::Saga,
+            Build::NarrowSaga,
+        ] {
             let built = ServerOptions {
                 build,
                 ..without.clone()

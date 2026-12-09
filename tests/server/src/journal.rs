@@ -16,20 +16,18 @@
 //! Written by hand in the shape a generated machine has to the pool, as the ledger is.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use sce_rust_mesh::checkpoint;
-use sce_rust_mesh::endpoint::{
-    EngineCall, Environment, Transport, MESH_ORIGIN_SCHEME, MESH_PROCESSOR_TYPE,
-};
+use sce_rust_mesh::endpoint::{EngineCall, Environment, Transport, MESH_ORIGIN_SCHEME};
 use sce_rust_mesh::peers::{FollowedEntry, Follows, Machine};
 use sce_rust_mesh::pool::{SessionEndpoint, SessionFactory, SessionMachine};
 use sce_rust_runtime::json::{self, Value};
-use sce_rust_runtime::saved_state::{SavedInvokes, SavedState};
-use sce_rust_runtime::HostSendRequest;
+use sce_rust_runtime::saved_state::SavedState;
 use sce_rust_session_store::{JournalStore, SessionStore, StreamName};
 
 use crate::ledger::{pooled, Binding, MACHINE_NAME, TAKEN_FACT, TAKEN_RECORD};
+use crate::shape;
 
 /// The view's name: the machine whose sessions follow the ledger's journal, and the name its
 /// reader's mark is kept under.
@@ -87,18 +85,8 @@ pub struct View<T, E> {
 impl<T: Transport, E: Environment> View<T, E> {
     /// Answer the [`COUNT`] request `invoke_id` of `peer` with how many tags the view holds.
     fn count(&self, peer: &str, invoke_id: &str) {
-        let request = HostSendRequest {
-            processor_type: MESH_PROCESSOR_TYPE.to_string(),
-            event_name: COUNTED.to_string(),
-            target: format!("#{peer}"),
-            event_data: format!(r#"{{"taken":{}}}"#, self.taken.len()),
-            invoke_id: invoke_id.to_string(),
-            ..HostSendRequest::default()
-        };
-        self.endpoint
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .send(&request);
+        let answer = format!(r#"{{"taken":{}}}"#, self.taken.len());
+        shape::send(&self.endpoint, peer, COUNTED, &answer, invoke_id);
     }
 }
 
@@ -137,28 +125,13 @@ where
     }
 
     fn save(&self, _wall_now_ms: u64) -> Result<SavedState, String> {
-        Ok(SavedState {
-            shape: VIEW.to_string(),
-            configuration: vec!["viewing".to_string()],
-            current: "viewing".to_string(),
-            variables: vec![(
-                "taken".to_string(),
-                Value::Array(self.taken.iter().cloned().map(Value::Text).collect()),
-            )],
-            history: Vec::new(),
-            pending: Vec::new(),
-            invokes: SavedInvokes::Resumed(Vec::new()),
-            session_id: VIEW.to_string(),
-            invoke_starts: Vec::new(),
-            host_invokes: Vec::new(),
-            host_invoke_starts: Vec::new(),
-            host_invoke_token: 0,
-            auto_send_seq: 0,
-            external: Vec::new(),
-            links: Vec::new(),
-            revisions: Vec::new(),
-            features: None,
-        })
+        Ok(shape::saved(
+            VIEW,
+            "viewing",
+            VIEW.to_string(),
+            vec![("taken".to_string(), shape::texts_value(&self.taken))],
+            Vec::new(),
+        ))
     }
 
     fn finished(&self) -> bool {
@@ -171,16 +144,7 @@ fn taken_of(state: &SavedState) -> Result<Vec<String>, String> {
     if state.shape != VIEW {
         return Err(format!("a state of shape {} is not a view's", state.shape));
     }
-    match state.variable("taken") {
-        Ok(Value::Array(items)) => items
-            .iter()
-            .map(|item| match item {
-                Value::Text(tag) => Ok(tag.clone()),
-                other => Err(format!("a tag that is {other:?}")),
-            })
-            .collect(),
-        other => Err(format!("taken is {other:?}")),
-    }
+    shape::texts(state, "taken")
 }
 
 /// How the pool builds the view of a key.

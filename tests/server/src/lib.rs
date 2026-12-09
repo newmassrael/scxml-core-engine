@@ -55,11 +55,26 @@
 //!   a view asked, for each key, how many tags it holds, each request carrying the position of the
 //!   key's last tag, before it has read the journal and across kills; each answer counts every tag
 //!   its request asked it to have read, and a position above the journal's horizon is refused.
+//! * `pools_on_one_store_killed_take_every_envelope_in_once` (docs/adr/0182, D2 and D3): the
+//!   orders and the stock they reserve, two pools bound to each other over one store, served by a
+//!   process killed at points of load, checkpoint, delivery and a reader's mark; each order is
+//!   answered at once and settled by a later send, a refusal is compensated, and every envelope
+//!   between the two is taken in once.
+//! * `a_send_past_its_queues_window_is_refused_at_admit` (docs/adr/0182, D6): a burst of orders
+//!   on a queue one envelope wide; each reserve past the window is refused at admit, and one sent
+//!   once the reader passed is admitted.
+//! * `two_processes_on_one_store_take_every_envelope_in_once` (docs/adr/0182, D1 and D3): two
+//!   processes serve both pools from one store, and one stalls past its lease while envelopes for
+//!   an item it holds wait in the queue; the other takes the item over and takes them in once.
 //!
 //! This library is what they share:
 //!
 //! * [`ledger`]: the machine most scenarios' sessions run, written by hand in the shape a
-//!   generated machine has to the pool, as the pool's own tests write theirs.
+//!   generated machine has to the pool, as the pool's own tests write theirs; [`shape`] is that
+//!   shape, which the suite's machines written by hand share.
+//! * [`saga`]: two machines bound to each other over the store (docs/adr/0182), the orders and
+//!   the stock they reserve, and what reads both back; [`desk`] is the client of the servers
+//!   that serve them, driven a step at a time.
 //! * [`journal`]: the view that follows the journaling ledger, and what reads both back.
 //! * [`upgrade`] and [`machines`]: the document a server is upgraded between, its two versions
 //!   generated (the tree `rust-server-suite`) and served by `sce_rust_mesh::served`.
@@ -77,13 +92,16 @@
 
 pub mod campaign;
 pub mod clock;
+pub mod desk;
 pub mod draw;
 pub mod journal;
 pub mod ledger;
 pub mod machines;
 pub mod process;
 pub mod protocol;
+pub mod saga;
 pub mod scratch;
+pub mod shape;
 pub mod upgrade;
 pub mod wire;
 
