@@ -1,0 +1,73 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# Tensor graph kind (docs/adr/0177, D9): one exact integer function, held
+   bit for bit to the oracle. A case gives each graph input's elements in
+   row-major order and either each graph output's, compared as 64-bit
+   integers, or the failure the function reports for an input outside its
+   domain. Every element is written as the integer TOSA reads it, a bool_t as
+   0 or 1. #}
+{% set g = f.signature %}
+{% macro tg_gotype(held) %}{{ {"bool": "bool", "i8": "int8", "i16": "int16", "i32": "int32", "i64": "int64"}[held] }}{% endmacro %}
+	cases := ref.tensorGraphCases(t, "{{ f.ref_section }}", "{{ f.name }}")
+	if len(cases) == 0 {
+		t.Fatalf("{{ f.name }}: the oracle states no case")
+	}
+	for at, c := range cases {
+		failure := "outputs"
+		if c.Fails != nil {
+			failure = *c.Fails
+		}
+{% for p in g.inputs %}
+		given{{ loop.index0 }}, ok := c.Inputs["{{ p.name }}"]
+		if !ok || len(given{{ loop.index0 }}) != {{ p.size }} {
+			t.Errorf("{{ f.name }} case %d: the input {{ p.name }} is not given as many elements as its shape holds", at)
+			continue
+		}
+		var input{{ loop.index0 }} [{{ p.size }}]{{ tg_gotype(p.element) }}
+		for e, v := range given{{ loop.index0 }} {
+{% if p.element == "bool" %}
+			input{{ loop.index0 }}[e] = v != 0
+{% else %}
+			input{{ loop.index0 }}[e] = {{ tg_gotype(p.element) }}(v)
+{% endif %}
+		}
+{% endfor %}
+{% if g.fails %}
+		outputs, err := {{ f.name }}.{{ g.function }}({% for p in g.inputs %}input{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %})
+		if err != nil {
+			if c.Fails == nil || err.Error() != *c.Fails {
+				t.Errorf("{{ f.name }} case %d: failed with %v where the oracle states %s", at, err, failure)
+			}
+			continue
+		}
+		if c.Fails != nil {
+			t.Errorf("{{ f.name }} case %d: computed outputs where the oracle states the failure %s", at, failure)
+			continue
+		}
+{% else %}
+		if c.Fails != nil {
+			t.Errorf("{{ f.name }} case %d: the function checks no input, so it does not fail with %s", at, failure)
+			continue
+		}
+		outputs := {{ f.name }}.{{ g.function }}({% for p in g.inputs %}input{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %})
+{% endif %}
+{% for p in g.outputs %}
+		expected{{ loop.index0 }}, ok := c.Outputs["{{ p.name }}"]
+		if !ok || len(expected{{ loop.index0 }}) != {{ p.size }} {
+			t.Errorf("{{ f.name }} case %d: the output {{ p.name }} is not given as many elements as its shape holds", at)
+		} else {
+			for e, want := range expected{{ loop.index0 }} {
+{% if p.element == "bool" %}
+				if got := outputs.{{ p.ident }}[e]; got != (want != 0) {
+					t.Errorf("{{ f.name }} case %d: the output {{ p.name }} is %v at %d where the oracle states %d", at, got, e, want)
+				}
+{% else %}
+				if got := int64(outputs.{{ p.ident }}[e]); got != want {
+					t.Errorf("{{ f.name }} case %d: the output {{ p.name }} is %d at %d where the oracle states %d", at, got, e, want)
+				}
+{% endif %}
+			}
+		}
+{% endfor %}
+	}

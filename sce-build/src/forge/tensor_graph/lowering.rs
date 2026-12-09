@@ -231,7 +231,9 @@ fn outputs_spelling(graph: &str, language: Language) -> String {
 /// A name of the unit's own scope, `upper` in upper snake case: C and C++
 /// prefix it with the graph's own, since C has one scope for every header a
 /// unit includes and the macros those headers define are spelled the same
-/// way.
+/// way; Go prefixes it with `sce_`, which keeps it in the package, where a
+/// caller cannot write to it, and apart from every local, whose spelling
+/// shifts a name of that prefix.
 fn module_spelling(graph: &str, upper: String, language: Language) -> String {
     match language {
         Language::C11 | Language::Cpp => {
@@ -240,9 +242,8 @@ fn module_spelling(graph: &str, upper: String, language: Language) -> String {
                 filters::to_upper_snake_case(graph.to_string())
             )
         }
-        Language::Rust | Language::Go | Language::Kotlin | Language::Python | Language::Swift => {
-            upper
-        }
+        Language::Go => format!("sce_{upper}"),
+        Language::Rust | Language::Kotlin | Language::Python | Language::Swift => upper,
     }
 }
 

@@ -39829,12 +39829,15 @@ pub fn generate_go_with_imports(
         // is read and checked, and refused by name on a backend not in
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
-        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on a backend not in
-        // `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
-        ForgeDocument::TensorGraph(m) => {
-            return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
-        }
+        // docs/adr/0177, D9: the function a tensor graph is, lowered once for
+        // every lane (`tensor_graph::lowering`) and spelled by the Go template.
+        ForgeDocument::TensorGraph(m) => crate::forge::tensor_graph::lowering::render(
+            &env,
+            m,
+            imports,
+            options,
+            crate::generator::Language::Go,
+        )?,
         // docs/adr/0092, section 7, the Go row: a union is a value struct of
         // its tag and one member per case that holds a record.
         ForgeDocument::Union(m) => render_union_go(&env, m, imports, options)?,
