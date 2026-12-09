@@ -31,6 +31,8 @@
 //! [`Derived::Waits`] names: it derives nothing and refuses nothing until
 //! then, so the manifest lists its kind as not wholly derived.
 
+use super::{models, toolchain};
+
 /// One row of the table.
 #[derive(Debug, Clone, Copy)]
 pub struct Row {
@@ -104,10 +106,30 @@ pub struct Connector {
     /// Its text.
     pub promise_text: &'static str,
     /// Every other module a run reads: those the two instantiate or extend,
-    /// and those below them, but the modules TLC holds itself.
+    /// and those below them, but the standard modules TLC holds itself or
+    /// is given from the pinned Apalache
+    /// ([`toolchain::APALACHE_LIBRARY`]).
     pub reads: &'static [Module],
     /// The configurations TLC checks the refinement at.
     pub runs: &'static [Run],
+}
+
+impl Connector {
+    /// The text of every module a run reads that the connector holds: its
+    /// module, its promise module and each of [`Self::reads`].
+    fn texts(&self) -> impl Iterator<Item = &'static str> {
+        [self.text, self.promise_text]
+            .into_iter()
+            .chain(self.reads.iter().map(|read| read.text))
+    }
+
+    /// Whether a run reads a standard module of the pinned Apalache's
+    /// ([`toolchain::APALACHE_LIBRARY`]), which TLC does not hold: every
+    /// judge gives TLC those modules from the pinned Apalache
+    /// (`tlc::Admitted`), so the discharge then runs on that pin too.
+    pub fn reads_apalache(&self) -> bool {
+        self.texts().any(models::extends_apalache)
+    }
 }
 
 /// A module a connector's run reads beside its two own.
@@ -479,10 +501,11 @@ fn names(text: &str, keyword: &str, name: &str) -> bool {
         .any(|pair| pair[0] == keyword && pair[1] == name)
 }
 
-/// The modules TLC holds itself, which a module may extend or instantiate
-/// with no file of its own beside it.
-const STANDARD_MODULES: [&str; 11] = [
-    "Apalache",
+/// The standard modules TLC holds itself, which a module may extend or
+/// instantiate with no file of its own beside it. Apalache's
+/// ([`toolchain::APALACHE_LIBRARY`]) are no module of TLC's: a run that reads
+/// one is given it from the pinned Apalache ([`Connector::reads_apalache`]).
+const TLC_MODULES: [&str; 10] = [
     "Bags",
     "FiniteSets",
     "Integers",
@@ -563,13 +586,11 @@ pub fn kept(connector: &Connector) -> Result<Vec<Stated>, String> {
     let held = |name: &str| {
         name == module
             || name == promise
-            || STANDARD_MODULES.contains(&name)
+            || TLC_MODULES.contains(&name)
+            || toolchain::APALACHE_LIBRARY.contains(&name)
             || connector.reads.iter().any(|read| read.name == name)
     };
-    for text in [connector.text, connector.promise_text]
-        .into_iter()
-        .chain(connector.reads.iter().map(|read| read.text))
-    {
+    for text in connector.texts() {
         if let Some(missing) = used(text).into_iter().find(|&name| !held(name)) {
             return Err(format!(
                 "the connector {module} reads the module {missing}, which the generator does \
