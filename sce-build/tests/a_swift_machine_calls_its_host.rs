@@ -148,14 +148,16 @@ fn a_recorder_keeps_each_call_as_a_value() {
 }
 
 /// The machine takes its host when it is built, since the initial state's `<onentry>`
-/// can already perform an act, and calls it directly: no script engine is asked.
+/// can already perform an act, and calls it directly: no script engine is asked. The
+/// host is held in a variable, since a machine whose trace port is on calls a host that
+/// tells each call in place of the one it was given (docs/adr/0156, D17).
 #[test]
 fn a_machine_takes_its_host_at_construction_and_calls_it_directly() {
     let code = machine_of("static_host_call.scxml", "static_host_call_sm.swift");
     holds_each(
         &code,
         &[
-            "private let actions: any StaticHostCallActions",
+            "private var actions: any StaticHostCallActions",
             "public init(actions: any StaticHostCallActions) {",
             "self.actions.showAttempts(self.vAttempts, self.vAttempts >= 3)",
             "self.actions.showDue(self.vDue, self.vUrgent)",
