@@ -7537,8 +7537,8 @@ regenerated with it, and the committed C11 trees name no algorithm a consumer ca
   union, and wherever the algorithm declares `may-fail`.** A list, a byte string, a text built in a buffer and a map
   are written into the caller's destination as before, and `sce_out_` is not declared then.
 - **A `may-fail` function answers `bool`** and takes `sce_forge_algorithm_failure_t *` last, where it records the
-  error (`.failed`, `.error`) when it answers `false`. What `*sce_out_` holds after a `false` is not the value
-  and is not read. An algorithm that cannot fail and writes through `sce_out_` answers `void`; any other answers
+  error (`.failed`, `.error`) when it answers `false`. A call that answers `false` leaves `*sce_out_` as
+  its caller handed it: a narrow value is computed and its failure read before the place takes it. An algorithm that cannot fail and writes through `sce_out_` answers `void`; any other answers
   its value as before.
 - **`<symbol>_result_t` is gone for algorithms.** Write
   `T value; sce_forge_algorithm_failure_t why = { false, SCE_FORGE_ALGORITHM_OVERFLOW };` and
