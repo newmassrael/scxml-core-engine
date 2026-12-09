@@ -111,6 +111,8 @@ use sce_rust_session_store::{MembershipStore, Terms};
 use self::subscriptions::{Live, Owes, Refused, Subscriptions};
 
 mod subscriptions;
+#[cfg(test)]
+mod value_suite;
 
 // The credentials an authenticator reads (ADR 0109, D3): the pin store of `install`, its memory
 // implementation, and the reference check of `bearer` over a credential store. The store contract
