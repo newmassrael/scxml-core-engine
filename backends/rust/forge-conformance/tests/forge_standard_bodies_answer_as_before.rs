@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! Standard algorithms whose bodies were rewritten to do less work, each held
+//! to the body before it on random inputs: the earlier body is written here as
+//! it was, and every answer, a failure among them, is the same. The generated
+//! units are the fixtures `build.rs` writes from `tests/forge/conformance/
+//! fixtures.json`, mounted as siblings, as the numerical harness mounts them.
+//!
+//! - `acl_granted_answers_as_its_climbing_body`: `sce:std/acl/acl_granted`
+//!   decides each privilege from its own grants and its parent's verdict, where
+//!   the earlier body walked up from each privilege and judged every entry of
+//!   `acl` again at each step.
+//!
+//! Gated on `alloc`, as the numerical harness is.
+#![cfg(feature = "alloc")]
+
+use sce_portable_bytes::{Inline, ListStorage};
+
+#[allow(clippy::all, unused_imports, unused_variables, dead_code)]
+mod generated {
+    pub mod acl_ace {
+        include!(concat!(env!("OUT_DIR"), "/acl_ace.rs"));
+    }
+    pub mod acl_granted {
+        include!(concat!(env!("OUT_DIR"), "/acl_granted.rs"));
+    }
+    pub mod acl_privilege {
+        include!(concat!(env!("OUT_DIR"), "/acl_privilege.rs"));
+    }
+}
+
+use generated::acl_ace::AclAcePayload;
+use generated::acl_privilege::AclPrivilegePayload;
+
+/// What a call answers: the list it returns, or the name of its failure in the
+/// contract (`precondition`, `capacity-exceeded`).
+type Answer<T> = Result<Vec<T>, &'static str>;
+
+const PRECONDITION: &str = "precondition";
+const CAPACITY_EXCEEDED: &str = "capacity-exceeded";
+
+/// A small deterministic generator, the one `causal::tests` draws with.
+struct Rng(u64);
+
+impl Rng {
+    fn step(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.step() % n as u64) as usize
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.step() % 100 < percent
+    }
+}
+
+// sce:std/acl/acl_granted
+
+/// The principals of RFC 3744 an entry may name in place of a user or a group.
+const DAV_ALL: u32 = 4_294_967_295;
+const DAV_AUTHENTICATED: u32 = 4_294_967_294;
+const DAV_UNAUTHENTICATED: u32 = 4_294_967_293;
+const DAV_OWNER: u32 = 4_294_967_292;
+
+/// The privileges `sce:std/acl/acl_granted` grants over `tree` (each an id and
+/// its parent) and `acl` (each a principal and a privilege).
+fn granted(
+    tree: &[(u32, u32)],
+    acl: &[(u32, u32)],
+    user: u32,
+    groups: &[u32],
+    owner: u32,
+) -> Answer<u32> {
+    let tree: Vec<AclPrivilegePayload> = tree
+        .iter()
+        .map(|&(id, parent)| AclPrivilegePayload { id, parent })
+        .collect();
+    let acl: Vec<AclAcePayload> = acl
+        .iter()
+        .map(|&(principal, privilege)| AclAcePayload {
+            principal,
+            privilege,
+        })
+        .collect();
+    let groups: Vec<u32> = groups.to_vec();
+    let mut out = <Inline as ListStorage>::empty_list();
+    generated::acl_granted::acl_granted(&tree, &acl, user, &groups, owner, &mut out)
+        .map_err(|failure| failure.contract_name())?;
+    Ok(out.as_slice().to_vec())
+}
+
+/// Whether an entry of `principal` applies to `user`, a member of `groups`,
+/// on a resource `owner` owns.
+fn applies(principal: u32, user: u32, groups: &[u32], owner: u32) -> bool {
+    let named = principal == DAV_ALL
+        || (principal == DAV_AUTHENTICATED && user != 0)
+        || (principal == DAV_UNAUTHENTICATED && user == 0);
+    let who = if principal == DAV_OWNER {
+        owner
+    } else {
+        principal
+    };
+    named || (who != 0 && user != 0 && who < DAV_OWNER && (who == user || groups.contains(&who)))
+}
+
+/// The privileges granted as the body before each privilege was decided from
+/// its parent's verdict computed them, written here as it was: the tree's shape
+/// held entry by entry, then from each privilege a walk up its parents, at
+/// most as many steps as privileges stand before it, every entry of `acl`
+/// judged again at each step, each parent found by the last entry that names
+/// it.
+fn granted_by_the_earlier_body(
+    tree: &[(u32, u32)],
+    acl: &[(u32, u32)],
+    user: u32,
+    groups: &[u32],
+    owner: u32,
+) -> Answer<u32> {
+    let mut out = Vec::new();
+    for (n, &(id, parent)) in tree.iter().enumerate() {
+        let shaped = if n == 0 {
+            id == 0 && parent == 0
+        } else {
+            id != 0
+        };
+        if !shaped {
+            return Err(PRECONDITION);
+        }
+        let mut parent_earlier = n == 0;
+        for &(earlier, _) in &tree[..n] {
+            if earlier == parent {
+                parent_earlier = true;
+            }
+            if earlier == id {
+                return Err(PRECONDITION);
+            }
+        }
+        if !parent_earlier {
+            return Err(PRECONDITION);
+        }
+        let (mut at, mut up) = (id, parent);
+        let mut is_granted = false;
+        let mut steps = 0;
+        loop {
+            is_granted |= acl.iter().any(|&(principal, privilege)| {
+                privilege == at && applies(principal, user, groups, owner)
+            });
+            if is_granted || at == 0 || steps >= n {
+                break;
+            }
+            at = up;
+            if let Some(&(_, above)) = tree.iter().rev().find(|&&(entry, _)| entry == at) {
+                up = above;
+            }
+            steps += 1;
+        }
+        if is_granted {
+            if out.len() == 256 {
+                return Err(CAPACITY_EXCEEDED);
+            }
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+/// A tree of `size` privileges, DAV:all first, each other one under a
+/// privilege before it; when `broken`, its ids may repeat, one entry may be
+/// replaced by any other, and the whole may be reversed.
+fn tree_of(rng: &mut Rng, size: usize, broken: bool) -> Vec<(u32, u32)> {
+    let mut tree = vec![(0, 0)];
+    for _ in 1..size {
+        let mut id = 1 + rng.below(size * 2) as u32;
+        while !broken && tree.iter().any(|&(held, _)| held == id) {
+            id += 1;
+        }
+        let parent = tree[rng.below(tree.len())].0;
+        tree.push((id, parent));
+    }
+    if broken && rng.chance(50) {
+        let at = rng.below(tree.len());
+        tree[at] = (rng.below(5) as u32, rng.below(size * 2) as u32);
+    }
+    if broken && rng.chance(20) {
+        tree.reverse();
+    }
+    tree
+}
+
+/// An ACL of up to `entries` entries over `tree`: each names DAV:all,
+/// DAV:authenticated, DAV:unauthenticated, DAV:owner, no one or one of
+/// `principals` principals, and grants a privilege of the tree, or now and
+/// then one it does not hold.
+fn acl_of(rng: &mut Rng, tree: &[(u32, u32)], entries: usize, principals: u32) -> Vec<(u32, u32)> {
+    let named = [
+        DAV_ALL,
+        DAV_AUTHENTICATED,
+        DAV_UNAUTHENTICATED,
+        DAV_OWNER,
+        0,
+    ];
+    (0..rng.below(entries + 1))
+        .map(|_| {
+            let pick = rng.below(named.len() + principals as usize);
+            let principal = if pick < named.len() {
+                named[pick]
+            } else {
+                1 + (pick - named.len()) as u32
+            };
+            let privilege = if rng.chance(80) {
+                tree[rng.below(tree.len())].0
+            } else {
+                rng.below(64) as u32
+            };
+            (principal, privilege)
+        })
+        .collect()
+}
+
+/// `sce:std/acl/acl_granted` against the body before it on small random
+/// trees: well formed or broken, an ACL that names the special principals, the
+/// user, its groups and others, a user and an owner that may be no one. Red if
+/// a privilege is no longer granted through a parent (`out` not read for the
+/// parent), if an entry that does not apply grants, if an aggregate grants its
+/// parent, or if the tree's shape is no longer held entry by entry.
+#[test]
+fn acl_granted_answers_as_its_climbing_body() {
+    let mut rng = Rng(0x5EED_0AC1_0001);
+    let (mut held, mut refused) = (0, 0);
+    for round in 0..20_000 {
+        let size = 1 + rng.below(12);
+        let broken = rng.chance(15);
+        let tree = tree_of(&mut rng, size, broken);
+        let principals = 6;
+        let user = if rng.chance(20) {
+            0
+        } else {
+            1 + rng.below(principals) as u32
+        };
+        let groups: Vec<u32> = (0..rng.below(4))
+            .map(|_| 1 + rng.below(principals + 3) as u32)
+            .collect();
+        let owner = if rng.chance(30) {
+            0
+        } else {
+            1 + rng.below(principals) as u32
+        };
+        let acl = acl_of(&mut rng, &tree, 8, principals as u32 + 3);
+        let earlier = granted_by_the_earlier_body(&tree, &acl, user, &groups, owner);
+        held += usize::from(earlier.as_ref().is_ok_and(|out| !out.is_empty()));
+        refused += usize::from(earlier.is_err());
+        assert_eq!(
+            granted(&tree, &acl, user, &groups, owner),
+            earlier,
+            "round {round}: tree {tree:?}, acl {acl:?}, user {user}, groups {groups:?}, owner {owner}"
+        );
+    }
+    assert!(
+        held > 4_000,
+        "a privilege is granted often enough to be judged: {held}"
+    );
+    assert!(
+        refused > 400,
+        "a tree is refused often enough to be judged: {refused}"
+    );
+}
+
+/// `sce:std/acl/acl_granted` against the body before it on trees of 256
+/// privileges, a path among them, and ACLs of up to 256 entries, the bounds its
+/// parameters state. Red as the small trees are, and if a privilege deep in a
+/// path stops being granted through its root.
+#[test]
+fn acl_granted_answers_as_its_climbing_body_at_its_bounds() {
+    let mut rng = Rng(0x5EED_0AC1_0002);
+    for round in 0..8 {
+        let tree: Vec<(u32, u32)> = if round % 2 == 0 {
+            tree_of(&mut rng, 256, false)
+        } else {
+            (0..256).map(|id| (id, id.saturating_sub(1))).collect()
+        };
+        let acl = acl_of(&mut rng, &tree, 256, 40);
+        let groups: Vec<u32> = (0..rng.below(64))
+            .map(|_| 1 + rng.below(40) as u32)
+            .collect();
+        let user = 1 + rng.below(40) as u32;
+        let owner = rng.below(40) as u32;
+        assert_eq!(
+            granted(&tree, &acl, user, &groups, owner),
+            granted_by_the_earlier_body(&tree, &acl, user, &groups, owner),
+            "round {round}"
+        );
+    }
+}
