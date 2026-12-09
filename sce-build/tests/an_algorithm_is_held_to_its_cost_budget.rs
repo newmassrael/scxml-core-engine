@@ -347,22 +347,31 @@ fn path_lowered(name: &str) {
         .unwrap_or_else(|e| panic!("the Interpreter refused {name}: {}", e.error));
 }
 
+/// What a call of the standard algorithm `name`, a path under `stdlib/`, costs,
+/// its imports read beside it.
+fn standard_cost(name: &str) -> AlgorithmCost {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../stdlib")
+        .join(name);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name} reads: {e}"));
+    let parsed = parse(&text);
+    match document_cost(
+        &parsed.document,
+        &parsed.imports,
+        path.parent()
+            .expect("a standard document is in a directory"),
+    ) {
+        Some(ImportCost::Algorithm(cost)) => cost,
+        other => panic!("{name}: an algorithm has a cost: {other:?}"),
+    }
+}
+
 /// The stable cut of a causal route indexes `known` once, so no walk of it
 /// stands inside another: a call of it is within the default budget of a call
 /// at the bounds its parameters state, and it declares no budget of its own.
 #[test]
 fn the_stable_cut_is_within_the_default_budget_of_a_call() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stdlib/mesh/causal_cut.scxml");
-    let text = std::fs::read_to_string(&path).expect("the stable cut reads");
-    let parsed = parse(&text);
-    let cost = match document_cost(
-        &parsed.document,
-        &parsed.imports,
-        path.parent().expect("the stable cut is in a directory"),
-    ) {
-        Some(ImportCost::Algorithm(cost)) => cost,
-        other => panic!("an algorithm has a cost: {other:?}"),
-    };
+    let cost = standard_cost("mesh/causal_cut.scxml");
     assert_eq!(cost.budget, None, "the stable cut declares no budget");
     let value = cost
         .term
@@ -373,6 +382,32 @@ fn the_stable_cut_is_within_the_default_budget_of_a_call() {
         "the term {} is {value} ticks, past the default budget of a call",
         cost.term
     );
+}
+
+/// The two walks of `sce:std/acl` at the bounds their parameters state.
+/// `acl_granted` reads every entry and every group for each privilege of its
+/// tree, a server's vocabulary of 32, which holds a call within the default
+/// budget of a call, so it declares none: at a tree of 256 it would pass it.
+/// `acl_membership`'s memberships and answer stay at the 256 groups
+/// `acl_granted` takes, and it declares the budget its cost is, exactly.
+#[test]
+fn the_acl_walks_are_held_to_the_bounds_their_parameters_state() {
+    let granted = standard_cost("acl/acl_granted.scxml");
+    assert_eq!(granted.budget, None, "acl_granted declares no budget");
+    assert_eq!(
+        granted.term.at_build(),
+        Some(15_216_935),
+        "acl_granted costs {}",
+        granted.term
+    );
+    let membership = standard_cost("acl/acl_membership.scxml");
+    assert_eq!(
+        membership.term.at_build(),
+        Some(288_436_767),
+        "acl_membership costs {}",
+        membership.term
+    );
+    assert_eq!(membership.budget, Some(288_436_767));
 }
 
 /// The walk of `a_walk_costs_its_length_times_one_round` over a byte string

@@ -136,6 +136,10 @@ const DAV_AUTHENTICATED: u32 = 4_294_967_294;
 const DAV_UNAUTHENTICATED: u32 = 4_294_967_293;
 const DAV_OWNER: u32 = 4_294_967_292;
 
+/// The most privileges the tree `sce:std/acl/acl_granted` takes holds, and so
+/// the most its answer holds: a server's vocabulary of privileges.
+const PRIVILEGES: usize = 32;
+
 /// The privileges `sce:std/acl/acl_granted` grants over `tree` (each an id and
 /// its parent) and `acl` (each a principal and a privilege).
 fn granted(
@@ -229,7 +233,7 @@ fn granted_by_the_earlier_body(
             steps += 1;
         }
         if is_granted {
-            if out.len() == 256 {
+            if out.len() == PRIVILEGES {
                 return Err(CAPACITY_EXCEEDED);
             }
             out.push(id);
@@ -339,20 +343,22 @@ fn acl_granted_answers_as_its_climbing_body() {
     );
 }
 
-/// `sce:std/acl/acl_granted` against the body before it on trees of 256
-/// privileges, the most its answer holds, a path among them, ACLs of up to 256
-/// entries, and ACLs of 300 entries that all apply. Red as the small trees are,
-/// if a privilege deep in a path stops being granted through its root, and if
-/// the body holds the entries that apply in a list of its own, which 300 of
-/// them overflow where the earlier body answered.
+/// `sce:std/acl/acl_granted` against the body before it on trees of
+/// [`PRIVILEGES`] privileges, the most its tree and its answer hold, a path
+/// among them, ACLs of up to 256 entries, and ACLs of 300 entries that all
+/// apply. Red as the small trees are, if a privilege deep in a path stops being
+/// granted through its root, and if the body holds the entries that apply in a
+/// list of its own, which 300 of them overflow where the earlier body answered.
 #[test]
 fn acl_granted_answers_as_its_climbing_body_at_its_bounds() {
     let mut rng = Rng(0x5EED_0AC1_0002);
     for round in 0..8 {
         let tree: Vec<(u32, u32)> = if round % 2 == 0 {
-            tree_of(&mut rng, 256, false)
+            tree_of(&mut rng, PRIVILEGES, false)
         } else {
-            (0..256).map(|id| (id, id.saturating_sub(1))).collect()
+            (0..PRIVILEGES as u32)
+                .map(|id| (id, id.saturating_sub(1)))
+                .collect()
         };
         let acl = acl_of(&mut rng, &tree, 256, 40);
         let groups: Vec<u32> = (0..rng.below(64))
