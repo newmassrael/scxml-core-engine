@@ -60,20 +60,24 @@
 {% endif %}
 {% endif %}
 {%- endmacro -%}
-{#- W3C SCXML 6.2.4 + C.1 — a send to the value a `targetexpr` resolved now,
-    through `engine.send_to_target`; a value that is not a target is
-    error.execution, one naming nothing there error.communication, and either
-    ends the block (W3C SCXML 4.9). -#}
-{%- macro routed_to_target(indent, has_delay, delay_py, machine_name, model, route_arg='') -%}
-{{ indent }}_routed = engine.send_to_target(self.resolve_event_by_name(_evt_name), _evt_name, _target_str, {% if has_delay %}{{ delay_py }}{% else %}0{% endif %}, _sid, _data{{ route_arg }})
+{#- W3C SCXML 6.2.4 + C.1 — a send to a target value, through
+    `engine.send_to_target`: the value a `targetexpr` resolved now, or a
+    written target that names a session by its id, which is read as the same
+    value computed is (docs/adr/0214, the amendment of 2026-12-09). A value
+    that is not a target is error.execution, one naming nothing there
+    error.communication, and either ends the block (W3C SCXML 4.9).
+    `target_py` is the Python expression of the value, and `computed` whether
+    a `targetexpr` gave it, which the error text names. -#}
+{%- macro routed_to_target(indent, has_delay, delay_py, machine_name, model, route_arg='', target_py='_target_str', computed=true) -%}
+{{ indent }}_routed = engine.send_to_target(self.resolve_event_by_name(_evt_name), _evt_name, {{ target_py }}, {% if has_delay %}{{ delay_py }}{% else %}0{% endif %}, _sid, _data{{ route_arg }})
 {{ indent }}if _routed == "unsupported":
 {% if 'error.execution' in model.events %}
-{{ indent }}    self._raise_platform_error(engine, "error.execution", _ErrorReason.SEND_TARGET_INVALID, "<send> targetexpr produced a value that is not a target", send_id=_sid{{ route_arg }})
+{{ indent }}    self._raise_platform_error(engine, "error.execution", _ErrorReason.SEND_TARGET_INVALID, "<send> {{ 'targetexpr produced a value that' if computed else 'target' }} is not a target", send_id=_sid{{ route_arg }})
 {% endif %}
 {{ indent }}    raise _ActionAbort  # W3C SCXML 4.9: the error ends the block
 {{ indent }}if _routed == "unreachable":
 {% if 'error.communication' in model.events %}
-{{ indent }}    self._raise_platform_error(engine, "error.communication", _ErrorReason.TARGET_UNREACHABLE, "<send> targetexpr names a session this processor cannot reach", send_id=_sid{{ route_arg }})
+{{ indent }}    self._raise_platform_error(engine, "error.communication", _ErrorReason.TARGET_UNREACHABLE, "<send> {{ 'targetexpr' if computed else 'target' }} names a session this processor cannot reach", send_id=_sid{{ route_arg }})
 {% endif %}
 {{ indent }}    raise _ActionAbort  # W3C SCXML 4.9: the error ends the block
 {%- endmacro -%}
@@ -115,6 +119,7 @@
 {% set has_dynamic = action.delay_invalid or action.eventexpr or action.targetexpr or action.typeexpr or action.delayexpr or action.idlocation
                      or has_payload or action.send_type_host_served or action.send_type_unsupported
                      or is_http or action.target_unsupported or action.target.startswith('#_')
+                     or action.target.startswith('sce://scxml/')
                      or action.target.startswith('http://') or action.target.startswith('https://') %}
 {% if not has_dynamic %}
 {# γ-3b fast path: no dynamic attrs, no payload, no idlocation. #}
@@ -472,24 +477,13 @@
 {% else %}
 {{ indent }}engine.raise_internal({{ machine_name }}Event.{{ action.event | to_python_const }})
 {% endif %}
-{% elif static_target.startswith('#_scxml_') %}
-{# W3C SCXML C.1 — `#_scxml_<sessionid>` names a session, and the only one
-   this processor reaches by that name is its own; the bare prefix names it
-   too (test 190). Any other is not reachable: error.communication, nothing
-   delivered, the block ended (W3C SCXML 4.9). #}
-{% if static_target != '#_scxml_' %}
-{{ indent }}if self._session_id != {{ static_target | slice_from(8) | py_string_literal }}:
-{{ indent }}    self._raise_platform_error(engine, "error.communication", _ErrorReason.TARGET_UNREACHABLE, {{ ("<send target='" ~ static_target ~ "'> names a session this processor cannot reach") | py_string_literal }}, send_id=_sid)
-{{ indent }}    raise _ActionAbort  # W3C SCXML 4.9: the error ends the block
-{% endif %}
-{% set self_call = ('engine.schedule_send', ', ' ~ delay_py ~ ', _sid, _data') if has_delay else ('engine.send_to_self', ', _sid, _data') %}
-{% if dyn_event %}
-{{ indent }}_evt = self.resolve_event_by_name(_evt_name)
-{{ indent }}if _evt is not None:
-{{ indent }}    {{ self_call[0] }}(_evt{{ self_call[1] }}, name=engine.arrival_name_of(_evt, _evt_name))
-{% else %}
-{{ indent }}{{ self_call[0] }}({{ machine_name }}Event.{{ action.event | to_python_const }}{{ self_call[1] }})
-{% endif %}
+{% elif static_target.startswith('#_scxml_') or static_target.startswith('sce://scxml/') %}
+{# W3C SCXML C.1 — a written target that names a session by its id
+   (`#_scxml_<sessionid>`, the bare prefix naming this session, test 190, or a
+   published location) is read as the same value computed is, so it reaches
+   this session, the parent or a running child as a targetexpr does; anything
+   else is error.communication, nothing delivered, the block ended (4.9). #}
+{{ routed_to_target(indent, has_delay, delay_py, machine_name, model, '', static_target | py_string_literal, false) }}
 {% elif static_target.startswith('#_') %}
 {# W3C SCXML 6.4 — parent-to-child send. The active `Invoke` looks up the
    wire-format event name on the child policy's enum and pushes into the

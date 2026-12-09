@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote_to_bytes
 
 from .event_origin import EventOrigin, origin_address_of
 
@@ -57,7 +57,10 @@ def scxml_location(session_id: str) -> str:
 
 
 def session_id_from_scxml_location(uri: str) -> str:
-    """Session id an SCXML Event I/O Processor location names, or ``""``.
+    """Session id an SCXML Event I/O Processor location names, or ``""`` when
+    ``uri`` is no such location or names no session: nothing after the
+    prefix, or escapes whose octets are not UTF-8 (RFC 3986 reads an escape as
+    one octet, and a session id is a text).
 
     The inverse of :func:`scxml_location`, kept beside it so the two spellings
     of one address cannot drift apart. A published location is only usable as
@@ -68,7 +71,13 @@ def session_id_from_scxml_location(uri: str) -> str:
     prefix = SCXML_LOCATION_PREFIX
     if not uri.startswith(prefix) or len(uri) <= len(prefix):
         return ""
-    return unquote(uri[len(prefix):])
+    # A malformed escape is kept as written, as every lane keeps it; the
+    # octets are the id only when they are UTF-8, and the strict decoder
+    # refuses an escape of half a character, a surrogate and an overlong form.
+    try:
+        return unquote_to_bytes(uri[len(prefix):]).decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
 
 
 def scxml_origin(sender_session_id: str) -> EventOrigin:

@@ -17,6 +17,7 @@ from typing import Optional
 from .io_processors import (
     BASIC_HTTP_EVENT_PROCESSOR_URI,
     SCXML_EVENT_PROCESSOR_URI,
+    SCXML_LOCATION_PREFIX,
     session_id_from_scxml_location,
 )
 
@@ -97,6 +98,37 @@ of any scheme but its own locations, an http(s) URL included, which only a
 BasicHTTP send reaches: error.execution (§scxml-6.2.4)."""
 
 
+def classify_session_target(target: str, own_session_id: str) -> Optional[tuple[str, str]]:
+    """Where a target that names a session by its id goes, for
+    classify_target, or ``None`` for a value that is neither spelling of one.
+
+    A session has two spellings of its address: ``#_scxml_<id>``, the id as
+    written, and the location it publishes, ``sce://scxml/<id>``, the id
+    percent-encoded (:func:`scxml_location`), whose escapes are read as the
+    octets RFC 3986 makes them; those octets are an id only when they are
+    UTF-8. The sender's own id, and the empty id of ``#_scxml_``, is
+    ``TARGET_SELF``; a location whose id is empty or is not UTF-8 names no
+    session and is ``TARGET_UNREACHABLE``; any other id is ``TARGET_SESSION``,
+    which the engine reaches only when it is the sender's parent or a running
+    child. The one reading of a session address on this runtime:
+    :func:`classify_target` takes it for every target value, written or
+    computed. ``tests/send_target/session_target_cases.json`` holds the cases
+    every lane's reader is held to."""
+    if target.startswith("#_scxml_"):
+        session_id = target[len("#_scxml_"):]
+        if not session_id or session_id == own_session_id:
+            return TARGET_SELF, ""
+        return TARGET_SESSION, session_id
+    if not target.startswith(SCXML_LOCATION_PREFIX):
+        return None
+    located = session_id_from_scxml_location(target)
+    if not located:
+        return TARGET_UNREACHABLE, ""
+    if located == own_session_id:
+        return TARGET_SELF, ""
+    return TARGET_SESSION, located
+
+
 def classify_target(target: str, own_session_id: str) -> tuple[str, str]:
     """Where a ``<send>`` to the SCXML Event I/O Processor goes, read from its
     target value: a ``TARGET_*`` kind, and the session id (``TARGET_SESSION``)
@@ -116,16 +148,9 @@ def classify_target(target: str, own_session_id: str) -> tuple[str, str]:
         return TARGET_INTERNAL, ""
     if target == "#_parent":
         return TARGET_PARENT, ""
-    if target.startswith("#_scxml_"):
-        session_id = target[len("#_scxml_"):]
-        if not session_id or session_id == own_session_id:
-            return TARGET_SELF, ""
-        return TARGET_SESSION, session_id
-    located = session_id_from_scxml_location(target)
-    if located:
-        if located == own_session_id:
-            return TARGET_SELF, ""
-        return TARGET_SESSION, located
+    session = classify_session_target(target, own_session_id)
+    if session is not None:
+        return session
     if target.startswith("#_"):
         return TARGET_INVOCATION, target[2:]
     if is_mesh_target(target):

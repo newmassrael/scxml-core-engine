@@ -199,14 +199,14 @@ PY
 
 mutation_case "a target nobody can reach loses the route's questions" <<'PY'
 edit("tools/codegen/templates/python/actions/send.py.jinja2",
-     "\"<send> targetexpr names a session this processor cannot reach\", send_id=_sid{{ route_arg }})",
-     "\"<send> targetexpr names a session this processor cannot reach\", send_id=_sid)")
+     "names a session this processor cannot reach\", send_id=_sid{{ route_arg }})",
+     "names a session this processor cannot reach\", send_id=_sid)")
 PY
 
 mutation_case "a target the processor refuses to deliver to loses the route's questions" <<'PY'
 edit("tools/codegen/templates/python/actions/send.py.jinja2",
-     "{{ indent }}if _routed == \"unsupported\":\n{% if 'error.execution' in model.events %}\n{{ indent }}    self._raise_platform_error(engine, \"error.execution\", _ErrorReason.SEND_TARGET_INVALID, \"<send> targetexpr produced a value that is not a target\", send_id=_sid{{ route_arg }})",
-     "{{ indent }}if _routed == \"unsupported\":\n{% if 'error.execution' in model.events %}\n{{ indent }}    self._raise_platform_error(engine, \"error.execution\", _ErrorReason.SEND_TARGET_INVALID, \"<send> targetexpr produced a value that is not a target\", send_id=_sid)")
+     "{{ indent }}if _routed == \"unsupported\":\n{% if 'error.execution' in model.events %}\n{{ indent }}    self._raise_platform_error(engine, \"error.execution\", _ErrorReason.SEND_TARGET_INVALID, \"<send> {{ 'targetexpr produced a value that' if computed else 'target' }} is not a target\", send_id=_sid{{ route_arg }})",
+     "{{ indent }}if _routed == \"unsupported\":\n{% if 'error.execution' in model.events %}\n{{ indent }}    self._raise_platform_error(engine, \"error.execution\", _ErrorReason.SEND_TARGET_INVALID, \"<send> {{ 'targetexpr produced a value that' if computed else 'target' }} is not a target\", send_id=_sid)")
 PY
 
 mutation_case "a peer nobody serves loses the route's questions" <<'PY'
