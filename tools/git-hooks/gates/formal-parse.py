@@ -70,9 +70,12 @@
     "cache": True,
     "inputs": None,
     "commits": [],
-    # Eight virtual machines at once, each given a share of the unit's memory
-    # (`parse_modules` in sce-build/src/formal/models.rs).
-    "peak_gb": 4,
+    # The figure of a gate that compiles (`peak_gb` in gate_registry.py): the
+    # test it runs by name builds sce-build's `formal_judge` suite with cargo.
+    # The readings before it, eight virtual machines of SANY at once, each
+    # given a share of the unit's memory (`readers` and `memory_share` in
+    # sce-build/src/formal/models.rs), were what the figure 4 before it was.
+    "peak_gb": 5,
     # One SANY process per module, as many at once as the unit's processors
     # (`--workers` from `sce_build_jobs` in scripts/gates/formal-parse.sh).
     "parallelism": PARALLELISM_COMPILE,
