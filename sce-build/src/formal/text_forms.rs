@@ -15,22 +15,23 @@
 //!
 //! The texts are found by reading, with no regard to order, where each
 //! operand's value can come from: a literal; a join, each text of every part
-//! after each text of the part before it; either side of a choice; a text
-//! held to a bound, those within it; a normal form of a text, its answer of
-//! each; a place of the document, every value each write of it computes (its
-//! `expr` or `<sce:set>` where it is declared and every `<assign>` to it or to
-//! a record around it) and each value the exploration names for a place the
-//! deployment supplies; a field of an event's data, each value the
-//! exploration names for an event from outside, each value a send of the
-//! document gives it, and the empty text the data of another event is read as;
-//! a parameter of an algorithm, the texts of the argument each call hands it;
-//! and a local of one, every value each statement of its body writes it.
-//! Anything else is refused by name: a place the host, a lift, the journal,
-//! whoever opens the machine or a statement other than an `<assign>` writes;
-//! the data of an event a member of the product sends, a call of a seam
-//! answers or the platform gives; a variable a walk binds; a value read from
-//! itself; the text of an integer that is no literal; and more texts than
-//! [`TEXTS_HELD`].
+//! after each text of the part before it; either side of a choice; a text held
+//! to a bound, those within it; a normal form of a text, its answer of each; a
+//! place of the document, every value each write of it computes (its `expr` or
+//! `<sce:set>` where it is declared and every `<assign>` to it or to a record
+//! around it), each value the exploration names for a place the deployment
+//! supplies or a `<sce:lift>` reads into, and each value a lift through a text
+//! codec reads a text the exploration names as; a field of an event's data,
+//! each value the exploration names for an event from outside, each value a
+//! send of the document gives it, and the empty text the data of another event
+//! is read as; a parameter of an algorithm, the texts of the argument each call
+//! hands it; and a local of one, every value each statement of its body writes
+//! it. Anything else is refused by name: a place the host, the journal, whoever
+//! opens the machine, a lift the model holds no choice for or a statement other
+//! than an `<assign>` and a lift writes; the refusal a lift writes; the data of
+//! an event a member of the product sends, a call of a seam answers or the
+//! platform gives; a variable a walk binds; a value read from itself; the text
+//! of an integer that is no literal; and more texts than [`TEXTS_HELD`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -100,8 +101,9 @@ pub type Summaries = BTreeMap<String, Summary>;
 /// algorithm, each write of a place, each field a send gives; each place no
 /// `<assign>` alone writes, by its path, with what else writes it; each value
 /// the exploration names, of a place the deployment supplies by the place and
-/// of the data of an event from outside by the event; why the data of each
-/// event another party gives is not traced; and the algorithms' summaries.
+/// of the data of an event from outside by the event; each value a lift may
+/// read into a place, by the place; why the data of each event another party
+/// gives is not traced; and the algorithms' summaries.
 #[derive(Debug, Default)]
 pub struct Gathered {
     pub sites: Vec<Site>,
@@ -110,6 +112,11 @@ pub struct Gathered {
     pub untraced: BTreeMap<Vec<String>, String>,
     pub given: BTreeMap<String, Vec<Json>>,
     pub outside: BTreeMap<String, Vec<Json>>,
+    /// Each value a `<sce:lift>` the model holds a choice for may read into
+    /// its variable, in the saved form: each value the exploration names for
+    /// the variable, and each a lift through a text codec reads a text the
+    /// exploration names as (docs/adr/0163, D15).
+    pub lifted: BTreeMap<String, Vec<Json>>,
     pub foreign: BTreeMap<String, &'static str>,
     pub summaries: Summaries,
 }
@@ -288,14 +295,30 @@ impl<'g> Reader<'g> {
                 self.event(scope, path)
             }
             Computation::PayloadRecord(_) => self.event(scope, fields),
-            Computation::Record(entries)
-            | Computation::Case {
-                fields: Some(entries),
-                ..
-            } => match fields.split_first() {
+            // An absent value holds no text at any field below it.
+            Computation::Absent => Ok(Texts::new()),
+            // A choice of two records, the field of either.
+            Computation::Choose(_, yes, no) => {
+                let mut texts = self.texts(&projected(yes, &fields), scope)?;
+                texts.extend(self.texts(&projected(no, &fields), scope)?);
+                held(&texts)?;
+                Ok(texts)
+            }
+            Computation::Record(entries) => match fields.split_first() {
                 Some((first, rest)) => match entries.iter().find(|(name, _)| name == first) {
                     Some((_, entry)) => self.texts(&projected(entry, rest), scope),
                     None => Err(format!("the field `{first}` of a record that holds none")),
+                },
+                None => Err(untraced(at)),
+            },
+            // A union in a case that declares no such field holds no text
+            // there: a run reads the field only where a test proves the union
+            // in a case that declares it.
+            Computation::Case { fields: cases, .. } => match fields.split_first() {
+                Some((first, rest)) => match cases.iter().flatten().find(|(name, _)| name == first)
+                {
+                    Some((_, entry)) => self.texts(&projected(entry, rest), scope),
+                    None => Ok(Texts::new()),
                 },
                 None => Err(untraced(at)),
             },
@@ -304,8 +327,8 @@ impl<'g> Reader<'g> {
     }
 
     /// Every text the place `path` of the document can hold: each value each
-    /// write of it, or of a record around it, computes, and each value the
-    /// exploration names for it.
+    /// write of it, or of a record around it, computes, each value the
+    /// exploration names for it, and each value a lift may read into it.
     fn place(&mut self, path: Vec<String>) -> Result<Texts, String> {
         if let Some(known) = self.known.get(&path) {
             return Ok(known.clone());
@@ -334,10 +357,10 @@ impl<'g> Reader<'g> {
                 texts.extend(reader.texts(&value, &scope)?);
                 held(&texts)?;
             }
-            for value in path
-                .split_first()
-                .and_then(|(root, _)| gathered.given.get(root))
+            let root = &path[0];
+            for value in [&gathered.given, &gathered.lifted]
                 .into_iter()
+                .filter_map(|named| named.get(root))
                 .flatten()
             {
                 named_texts(value, &path[1..], &mut texts)?;
@@ -711,6 +734,75 @@ mod tests {
             "{module}"
         );
         assert!(answers.is_empty(), "{answers:?}");
+    }
+
+    /// A place a lift reads into holds each value named for it, beside each
+    /// value its writes compute; a field read through an absent value holds
+    /// no text, a choice of two records the field of either, and a union the
+    /// field of each case that declares it. Turns red if the values a lift
+    /// reads are left out, or an absent value, a choice or a union in another
+    /// case is refused.
+    #[test]
+    fn a_place_holds_each_value_a_lift_reads_into_it() {
+        let record = |of: &str| Computation::Record(vec![("f".to_string(), text(of))]);
+        let gathered = Gathered {
+            writes: vec![
+                written_at(&["answer"], Computation::Absent, None),
+                written_at(
+                    &["r"],
+                    Computation::Choose(
+                        Box::new(Computation::Boolean(true)),
+                        Box::new(record("x")),
+                        Box::new(record("y")),
+                    ),
+                    None,
+                ),
+                written_at(
+                    &["u"],
+                    Computation::Case {
+                        variant: "none".to_string(),
+                        fields: None,
+                    },
+                    None,
+                ),
+                written_at(
+                    &["u"],
+                    Computation::Case {
+                        variant: "some".to_string(),
+                        fields: Some(vec![("g".to_string(), text("z"))]),
+                    },
+                    Some("go"),
+                ),
+            ],
+            lifted: BTreeMap::from([(
+                "answer".to_string(),
+                vec![
+                    serde_json::json!({"title": "\u{FB01}", "note": null}),
+                    serde_json::json!({"title": "b", "note": "n"}),
+                ],
+            )]),
+            ..Gathered::default()
+        };
+        let mut reader = Reader::new(&gathered);
+        let title = Computation::Field(
+            Box::new(Computation::Value(Box::new(data("answer")))),
+            "title".to_string(),
+        );
+        let field = Computation::Field(Box::new(data("r")), "f".to_string());
+        let case = Computation::CaseField {
+            union: Box::new(data("u")),
+            cases: vec!["some".to_string()],
+            field: "g".to_string(),
+        };
+        for value in [title, field, case] {
+            reader
+                .applied(&formed(NormalForm::Nfkc, value), &DOCUMENT)
+                .expect("the texts of a place");
+        }
+        assert_eq!(
+            reader.tables().get(&NormalForm::Nfkc),
+            Some(&texts(&["\u{FB01}", "b", "x", "y", "z"]))
+        );
     }
 
     /// A parameter of an algorithm is read as each argument each call hands
