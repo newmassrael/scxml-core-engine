@@ -452,7 +452,7 @@ mod tests {
         assert_eq!(parse_clang_format_version(""), None);
     }
 
-    /// The host shape that made this necessary: pc2's unsuffixed
+    /// The host shape that made this necessary: a build machine's unsuffixed
     /// `clang-format` is 18 and `clang-format-19` sits beside it. The
     /// locator ranks the unsuffixed name first, so taking its first hit
     /// formatted with 18.

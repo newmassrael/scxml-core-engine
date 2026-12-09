@@ -661,7 +661,7 @@ HEAD_SHA="$(git -C "${CWD:-.}" rev-parse --verify HEAD 2>/dev/null || echo none)
 
 # Discover plan memos that might name YAGNI-adjacent work for this
 # project. Memory dirs follow the slug `<leading-slash>path-with-
-# dashes`, e.g. /home/coin/scxml-core-engine → -home-coin-scxml-core-
+# dashes`, e.g. /home/user/scxml-core-engine → -home-user-scxml-core-
 # engine. Missing dir is fine — the questions still stand.
 #
 # The slug keys off the *main* worktree, not the invoking directory. A

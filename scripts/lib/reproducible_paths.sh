@@ -11,7 +11,7 @@
 # `$HOME/.cargo/registry/src/...`, and the C those crates compile through the
 # cc crate carries it in its assert messages and debug info. Measured on an
 # sce-codegen built on a build machine: 1033 strings naming
-# `/home/bxfleet/.cargo/registry/src/`. Two builds of one source by two
+# the build account's `$HOME/.cargo/registry/src/`. Two builds of one source by two
 # accounts then differ in their bytes, and no cache can hand one's output to
 # the other. Each path under Cargo's home is named by its path under it
 # instead (`registry/src/index.crates.io-.../serde-1.0.228/src/de.rs`), as

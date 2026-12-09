@@ -48,7 +48,7 @@
     # records the count, so one input gives one answer.
     "cache": True,
     # Keyed on its triggers: `bx --checks prepush --learn formal-models`
-    # (pc2, 2026-11-24) found 124 reads and 4 listings, every one inside
+    # (2026-11-24) found 124 reads and 4 listings, every one inside
     # the triggers and the runner's inputs. The schemas the judge validates
     # a document against are in its unit's key through `codegen-build`,
     # which the unit runs and whose trigger holds them.

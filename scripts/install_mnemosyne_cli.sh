@@ -42,8 +42,8 @@
 # would go stale the first time a host was added.
 #
 # ⚠ AND A HOST THAT IS DOWN AT BUMP TIME KEEPS THE OLD REVISION. Measured
-# 2026-09-14, bumping to `df1f17ce`: `pc2` and `pc3` took the install and
-# `pc4` did not answer at all, so it still carries whatever it had. Nothing
+# 2026-09-14, bumping to `df1f17ce`: two hosts took the install and a
+# third did not answer at all, so it still carries whatever it had. Nothing
 # notices until something is sent there, and then the symptom is this
 # script's install line arriving where a verdict was expected. Running this
 # script on a host is idempotent, so the remedy on any doubt is to run it

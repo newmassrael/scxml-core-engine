@@ -54,7 +54,7 @@ struct Process {
 }
 
 /// The host a process runs on, when the run puts processes on other machines:
-/// `SCE_SOCKET_PLACES=relay=pc3,alice=pc2,bob=hkl002,carol=pc2`. Each is reached with ssh,
+/// `SCE_SOCKET_PLACES=relay=host-a,alice=host-b,bob=host-c,carol=host-b`. Each is reached with ssh,
 /// whose standard input and output carry the lines the host drives it with, and runs the
 /// binary that is built there (`SCE_SOCKET_REMOTE_BINARY`, the checkout `bx` keeps by
 /// default). Without it every process is one of this machine, on loopback.

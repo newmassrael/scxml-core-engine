@@ -43,7 +43,7 @@
  * segment is full), two producers pushing one element each and a consumer popping
  * twice, did not finish in fifty minutes either (`timeout 3000`, exit status 124,
  * 93 MB, estimation disabled, so how far it had come is not known; measured
- * 2026-10-11 on the pc2 build machine). It is not a result about the algorithm: it
+ * 2026-10-11 on a build machine). It is not a result about the algorithm: it
  * is two bounds met.
  *
  * GenMC's reductions do not shorten it. Given the same value, the two producers
@@ -56,7 +56,7 @@
  * GenMC calls it an error only because symmetry reduction and in-place
  * revisiting assume such pairs away. With both off (`--disable-sr --disable-ipr`)
  * the same scenario ran 300 seconds without an error and without finishing
- * (measured 2026-10-20 on pc2). The handshake is checked on the domain by itself,
+ * (measured 2026-10-20 on a build machine). The handshake is checked on the domain by itself,
  * in hazard_keeps_a_named_node.c.
  *
  * Every element the consumer is given must be exactly one of the three written,

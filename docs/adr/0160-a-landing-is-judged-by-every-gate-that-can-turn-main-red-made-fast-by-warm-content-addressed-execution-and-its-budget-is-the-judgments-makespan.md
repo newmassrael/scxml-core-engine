@@ -12,7 +12,7 @@
 ## Context
 
 On 2026-11-27 and 28 the landing queue held items for eight and nine hours. Measured from the integrator's own
-records (`bxland-view`):
+records:
 
 - Each judgment ran 1,600 to 3,650 seconds and most ended "not measured". The gates read three to ninety times the
   `cost_s` the registry declared (nl-ir-closure 1.3s declared, 117s judged; forge-c11 17s, 453s), because the

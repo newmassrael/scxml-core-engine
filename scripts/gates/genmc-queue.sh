@@ -265,7 +265,7 @@ judge_mutant() {
 # explores on one thread. Run one after another, the 189 runs of nine C and six
 # C++ harnesses held a landing's last unit for over twenty minutes on a 32-core
 # machine while the unit used one core of the eight it was granted (measured
-# 2026-11-24, item 413, pc2). So the runs go side by side, as many at once as the
+# 2026-11-24, item 413). So the runs go side by side, as many at once as the
 # run was granted cores (`sce_build_jobs`). Memory does not bound it: a run
 # peaked at 58 MB over 90 s of sampling the same day, against the gate's 5 GB.
 #

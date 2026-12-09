@@ -217,7 +217,7 @@ PUSH_BUDGET_S = 120
 # what a batch costs beside its unit, is the judgment's length.
 #
 # LANDING_MACHINES: the machines whose landing runs the integrator recorded in
-# timings.tsv (hkl001, hkl002, pc2, pc4, pc5; 2026-11-28).
+# timings.tsv (five build machines; 2026-11-28).
 # BATCH_OVERHEAD_S: a batch's seconds beside its unit, on main ca4099e59bc
 # (2026-11-28): 24, 35, 35, 29, 24 and one 108 on a machine that took a whole
 # pack after a gc (bx's open item); median 32, declared 35.
@@ -465,15 +465,16 @@ COST_MEASURED: dict[str, str] = {
     "ecma262-lowered-swift": "2026-11-01",
     # 102s, the lane script under the gate through bx (see the gate's own entry).
     "forge-swift": "2026-11-01",
-    # 72s, `scripts/gate genmc-queue` on pc2 with two harnesses and ten mutants
-    # each, the first run that read GenMC's reports rather than its exit codes.
+    # 72s, `scripts/gate genmc-queue` on a build machine with two harnesses and
+    # ten mutants each, the first run that read GenMC's reports rather than its
+    # exit codes.
     "genmc-queue": "2026-10-10",
     # 367s, the gate through bx with four cores, the first run with the models of
-    # ADR 0116 and ADR 0117 (208s on hkl002 with three cores before them).
+    # ADR 0116 and ADR 0117 (208s on a build machine with three cores before them).
     "formal-models": "2026-11-23",
     # 22s, `scripts/formal/proofs.py` on the workstation, eleven mutants, Verus fetched.
     "formal-proofs": "2026-11-23",
-    # 451s, the gate's script through bx on hkl002, cold (its entry says why
+    # 451s, the gate's script through bx on a build machine, cold (its entry says why
     # that and not a warm reading).
     "rust-version": "2026-10-20",
     # 1363s against a declared 151 — the widest gap this table has recorded,
@@ -823,7 +824,7 @@ PEAK_MEASURED: dict[str, str] = {
                 "2026-11-04), before the gate script existed",
     "workspace-tests": "10.5 to 12.8 GiB committed at the peak of four passing "
                        "runs (bx peaks.tsv, 2026-11-10), and killed at its own "
-                       "16 GiB limit on hkl001 (2026-11-13); declared 5, it was "
+                       "16 GiB limit on a build machine (2026-11-13); declared 5, it was "
                        "killed at 5.2 and 7.8 GB in a landing (2026-11-20)",
 }
 

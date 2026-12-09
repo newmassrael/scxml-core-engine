@@ -6,8 +6,8 @@
 # workspaces. Point an MCP client's `command` at THIS FILE, never at a
 # revision-keyed path:
 #
-#   "command": "/home/coin/scxml-core-engine/scripts/mnemosyne_mcp.sh",
-#   "args":    ["--workspace", "/home/coin/scxml-core-engine/docs/spec/scxml"]
+#   "command": "/path/to/scxml-core-engine/scripts/mnemosyne_mcp.sh",
+#   "args":    ["--workspace", "/path/to/scxml-core-engine/docs/spec/scxml"]
 #
 # WHY — measured 2026-09-14.
 #

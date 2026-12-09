@@ -13,14 +13,14 @@
     "workflows": ["doc-check.yml"],
     "runner_workflow": True,
     # It documented sce-rust-runtime alone in 4s. Over every library and
-    # feature profile it read 755s on a build machine (hkl001, 2026-12-04,
+    # feature profile it read 755s on a build machine (2026-12-04,
     # the landing queue's own selection of this change), each profile
     # checking the dependencies under its own features. That is past the
     # push budget alone, so by the rule that derives the set it leaves the
     # push and doc-check.yml judges it after landing. sce-build joined on
     # 2026-12-04, documented with its private items in three profiles: 129s
     # with all its features, 23s and 24s with its defaults and with none
-    # (pc5), so the sum is 755s + 176s.
+    # (on another build machine), so the sum is 755s + 176s.
     "ci_only": "931s over every library and feature profile. doc-check.yml "
                "runs it on any Rust source or manifest.",
     "cost_s": 931,

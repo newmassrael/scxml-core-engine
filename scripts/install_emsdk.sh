@@ -74,7 +74,7 @@ echo "installing emsdk $EMSDK_REV in $EMSDK_ROOT"
 # and bx seals a store entry read-only once its install ends. Unfrozen, emcc
 # still writes beside them (`cache/symbol_lists` at every link), so on a build
 # machine every link failed with EACCES: CMake's own probes failed with it, and
-# `visualizer-wasm` stopped at "Could NOT find Threads" (2026-11-20, hkl001).
+# `visualizer-wasm` stopped at "Could NOT find Threads" (2026-11-20).
 # Frozen, emcc reads the cache and writes nothing there; a library the release
 # did not ship is then a loud error, not a silent build into a sealed tree.
 printf '\nFROZEN_CACHE = True\n' >>"$EMSDK_ROOT/.emscripten"

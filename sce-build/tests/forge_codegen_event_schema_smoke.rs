@@ -68,9 +68,9 @@ fn scratch_for(lang: &str) -> PathBuf {
 ///
 /// C++ is generated with `--no-format`, so the text the assertions read is
 /// the generator's own. A formatter is an input to a run only when the run
-/// asks for one, and clang-format's output is fixed by no contract: pc2's
+/// asks for one, and clang-format's output is fixed by no contract: one build machine's
 /// 18.1.3 wrote `template <typename M>::std::string` where the generator
-/// writes `template <typename M> ::std::string`, and pc3, which has no
+/// writes `template <typename M> ::std::string`, and another, which has no
 /// clang-format, handed the generator's text through — so the same tree was
 /// green on one host and red on the next (measured 2026-09-24).
 fn run_generate(lang: &str, out_dir: &Path, fixture: &str) {

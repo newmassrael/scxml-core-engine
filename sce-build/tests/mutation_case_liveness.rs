@@ -1295,7 +1295,7 @@ fn a_refused_c_build_is_quoted_though_its_error_is_mid_line() {
     let lines = build_refusal(
         "[42/91] Building CXX object tests/CMakeFiles/x.dir/Test.cpp.o\n\
          FAILED: tests/CMakeFiles/x.dir/Test.cpp.o\n\
-         /home/coin/scxml-core-engine/sce/src/Engine.cpp:88:5: error: \
+         /home/user/scxml-core-engine/sce/src/Engine.cpp:88:5: error: \
          'noteReading' was not declared in this scope\n\
              88 |     noteReading(event);\n\
          ninja: build stopped: subcommand failed.\n",

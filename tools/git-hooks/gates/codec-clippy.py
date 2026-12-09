@@ -23,8 +23,8 @@
     "summary": "clippy generated codecs, alloc on",
     "cache": True,
     # Keyed on its triggers and the two directories the script lists for
-    # `codec_*.rs`. `bx --checks prepush --learn codec-clippy` (pc2,
-    # 2026-11-24): 206 reads and 5 listings, every one inside these once
+    # `codec_*.rs`. `bx --checks prepush --learn codec-clippy`
+    # (2026-11-24): 206 reads and 5 listings, every one inside these once
     # the runtime's cargo build is among the triggers.
     "inputs": INPUTS_ARE_TRIGGERS,
     "lists": ["tests/forge/expected/", "tests/forge/expected/views/"],

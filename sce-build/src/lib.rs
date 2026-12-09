@@ -7128,8 +7128,7 @@ pub(crate) fn judge_algorithm_body(
 /// Before this entry point existed, the on-sample validator was
 /// reachable only from tests — `<sce:on-sample link="undeclared">`
 /// references silently passed every single-file build path (a
-/// [`feedback_silently_broken_hooks`](../../.claude/projects/-home-coin-scxml-core-engine/memory/feedback_silently_broken_hooks.md)
-/// instance closed by this orchestrator's wire-up).
+/// silently broken hook, closed by this orchestrator's wire-up).
 ///
 /// Output shape: `Vec<(filename_basename, GeneratedOutput)>`. The
 /// basename includes the source file extension so callers know which

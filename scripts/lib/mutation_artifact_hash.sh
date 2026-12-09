@@ -8,7 +8,7 @@
 # reach it, and did the restore put it back — and answers both by hashing it.
 # That is the right instrument only if the bytes are a function of the
 # sources. On this repository's C++ build they are not, and the measurement
-# is exact (pc2, gcc 13.3, 2026-08-14): compiling one translation unit twice
+# is exact (a build machine, gcc 13.3, 2026-08-14): compiling one translation unit twice
 # from identical source with identical flags produces objects differing in
 # EIGHT bytes, at the `DWO ID` field of the DWARF 5 skeleton unit that
 # `-gsplit-dwarf` emits. Everything else — `.text`, `.rodata`, the symbol

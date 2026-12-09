@@ -228,9 +228,15 @@
 
       The population lives in `.claude/sce_checkpoints.md` and a PERSON owns
       it. What that register deliberately does not answer is written in it.
+
+      The program is named from the tree, as `progress_marks` are: a run of
+      this kind stands in a checkout (`works_in`), and the check runs in its
+      pane's birth directory, so the checkout's own script answers. A path
+      from the root of one machine would name that machine's account in a
+      public document (ADR 0216).
     -->
     <data id="successor_check"
-          expr="'/home/coin/scxml-core-engine/.claude/sce_admits.sh'"/>
+          expr="'bash .claude/sce_admits.sh'"/>
 
     <!--
       WHAT A SERVICE OUTAGE LOOKS LIKE ON THE SCREEN, and how long to wait it
@@ -344,16 +350,16 @@ when the thing it guards is missing.'"/>
       turn better.
     -->
     <data id="reference"
-          expr="'/home/coin/scxml-core-engine/CLAUDE.md — the project contract, \
+          expr="'CLAUDE.md — the project contract, \
 and the file to distrust first when the tree disagrees.\n\
-/home/coin/scxml-core-engine/ARCHITECTURE.md — read before touching either \
+ARCHITECTURE.md — read before touching either \
 engine.\n\
-/home/coin/scxml-core-engine/COMMIT_FORMAT.md — read before the first commit.\n\
-/home/coin/scxml-core-engine/SCE_ERROR_CONTRACT.md and \
+COMMIT_FORMAT.md — read before the first commit.\n\
+SCE_ERROR_CONTRACT.md and \
 docs/SCE_ACCEPTED_SUBSET.md — read together before touching diagnostics.\n\
-/home/coin/scxml-core-engine/claudedocs/ — the working RFCs; gitignored, so \
+claudedocs/ — the working RFCs; gitignored, so \
 treat them as notes rather than as contract.\n\
-/home/coin/.claude/projects/-home-coin-scxml-core-engine/memory/MEMORY.md — \
+MEMORY.md in the memory directory of this project — \
 the index of what previous rounds measured. Its ▶ NEXT section is the entry \
 point; the files it links carry the evidence.'"/>
 

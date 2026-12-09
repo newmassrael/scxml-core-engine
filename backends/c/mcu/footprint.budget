@@ -29,7 +29,7 @@
 # Each machine's figures are `<MACHINE>_TEXT`, `<MACHINE>_RODATA`,
 # `<MACHINE>_DATA` and `<MACHINE>_BSS`, `<MACHINE>` its name in upper case.
 #
-# MEASURED 2026-11-21, by the gate's first run on a build machine (hkl001), with
+# MEASURED 2026-11-21, by the gate's first run on a build machine, with
 # the compiler MEASURED_WITH names and the flags of D3, at 95ca0544d03, the
 # parent of the commit that pins them. Every machine of the set linked with no C library and ran its scenario
 # under QEMU's `mps2-an386`; target/c11-mcu/report.md of that run holds the
