@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 31071edc0f3a3c41a1dbae9f64a21be692c4067d95608a5e78bc9b5e39351dd1
+// source-hash: d0b5bbe315f34cacba6d323b0c06fdd2f8a14972b2d2aba2b637eefcfad20fa2
 // source: ordering_gap_end.scxml
 // SCE-MAP: ordering_gap_end.scxml:21 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_OrderingGapEnd_31071edc0f3a3c41 {}
+public enum SceDocumentDigest_OrderingGapEnd_d0b5bbe315f34cac {}
 
 public enum OrderingGapEnd {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x31071edc0f3a3c41
+    public static let sceDocumentDigest: UInt64 = 0xd0b5bbe315f34cac
 
     public static func orderingGapEnd(_ pending: [OrderingSlotPayload], _ next: UInt64, _ now: Int64, _ timeoutMs: Int64) throws(AlgorithmError) -> UInt64 {
         var resume: UInt64 = next

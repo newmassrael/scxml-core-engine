@@ -43,7 +43,7 @@ public enum GrowShape1: Equatable, Sendable {
     /// The record of the case `single`, read where a test of the tag proved the value is in it.
     public var provenSingle: GrowInner1Payload {
         guard case .single(let value) = self else {
-            preconditionFailure("a grow_shape_1 read as single is in \(kind.declaredName)")
+            Swift.preconditionFailure("a grow_shape_1 read as single is in \(kind.declaredName)")
         }
         return value
     }

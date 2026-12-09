@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_VALIDATOR_PLAUSIBILITY_ONLY_H
-#define SCE_FORGE_VALIDATOR_PLAUSIBILITY_ONLY_H
+#ifndef SCE_C_GENERATED_VALIDATOR_PLAUSIBILITY_ONLY_H
+#define SCE_C_GENERATED_VALIDATOR_PLAUSIBILITY_ONLY_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -22,4 +22,4 @@ static inline validator_plausibility_only_result_t validator_plausibility_only_v
     return (validator_plausibility_only_result_t){true, ""};
 }
 
-#endif  /* SCE_FORGE_VALIDATOR_PLAUSIBILITY_ONLY_H */
+#endif  /* SCE_C_GENERATED_VALIDATOR_PLAUSIBILITY_ONLY_H */

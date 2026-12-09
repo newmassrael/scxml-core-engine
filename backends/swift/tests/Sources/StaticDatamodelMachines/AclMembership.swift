@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: aece439f98546df11bc9909c14618af029ba4b7e4914346b90380b06d4c3d9e9
+// source-hash: 3da7e16d258e4902032eb72b03dbdf9d4f288bbdada93d5fc20320b5d67d3ea6
 // source: sce:std/acl/acl_membership.scxml
 // SCE-MAP: acl_membership.scxml:23 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_AclMembership_aece439f98546df1 {}
+public enum SceDocumentDigest_AclMembership_3da7e16d258e4902 {}
 
 public enum AclMembership {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xaece439f98546df1
+    public static let sceDocumentDigest: UInt64 = 0x3da7e16d258e4902
 
     public static func aclMembership(_ edges: [AclEdgePayload], _ user: UInt32) throws(AlgorithmError) -> [UInt32] {
         var found: [UInt32] = []

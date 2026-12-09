@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 82b82910c187283c177dc6dc842504e00bc5b0ae5edc5a6d46c665765716f060
+// source-hash: 73f45c60c544ba27172233b74a8b0aef051df92d005f01c65e1250b66ecbc20d
 // source: record_list_parent.scxml
 
 // GENERATED CODE — DO NOT EDIT
@@ -468,6 +468,8 @@ class RecordListParentSceSynthInvokeListStateMachine(
     val adds: List<RecordListParentSceSynthInvokeListEntryRecord> get() = vAdds
     /** W3C SCXML 5.2: the `one` datamodel variable, the machine's own. */
     private var vOne: List<RecordListParentSceSynthInvokeListEntryRecord> = emptyList()
+    /** W3C SCXML 5.2: the `unwound` datamodel variable, the machine's own. */
+    private var vUnwound: List<RecordListParentSceSynthInvokeListEntryRecord> = emptyList()
     /** W3C SCXML 5.2: the `entry` datamodel variable, the machine's own. */
     private var vEntry: RecordListParentSceSynthInvokeListEntryRecord = RecordListParentSceSynthInvokeListEntryRecord(element = 0.toULong(), wallTime = 0, counter = 0.toUInt(), nodeId = 0.toULong())
     /** W3C SCXML 5.2: the `values` datamodel variable, published (`sce:direction="out"`). */
@@ -653,6 +655,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
         vDot = RecordListParentSceSynthInvokeListHlcRecord(wallTime = 0, counter = 0.toUInt(), nodeId = 0.toULong())
         vAdds = emptyList()
         vOne = emptyList()
+        vUnwound = emptyList()
         vEntry = RecordListParentSceSynthInvokeListEntryRecord(element = 0.toULong(), wallTime = 0, counter = 0.toUInt(), nodeId = 0.toULong())
         vValues = emptyList()
         vHeld = RecordListParentSceSynthInvokeListValueRecord(id = 0.toULong(), field = 0.toULong(), value = 0, text = "", wallTime = 0, counter = 0.toUInt(), nodeId = 0.toULong())
@@ -773,10 +776,10 @@ class RecordListParentSceSynthInvokeListStateMachine(
      * later revision added at its default.
      */
     val savedShape: SavedShape = SavedShape(
-        first = "54ae020ce3da36cbee2cb77e732b4a4d1632678b6aeefc2b1779783ccc1103af",
-        revised = "4bdb42f302b58cee24b7a9a585b8c61922676c367d9f9d9e2a85a4479016f03f",
-        format2First = "c6779279e566c8bceb786919ac42a1b6e825b9906726e5ea2e9970ab8dd06ac2",
-        format2Revised = "6de25742cdda2d2175b8af7453fd27733dbd4b9a54c816dcdeaa0a1c5375c98d",
+        first = "2d46162ef0e731e8285783924b89e91b5a23b9e9af9652f0f4ac695ae86c0869",
+        revised = "a60a9d95ecec66485a61ef0a4b996e41beffff0ba90589158bd475ae095e41eb",
+        format2First = "fa6a98f8cf62a96ff3b76a12876ad8e1bdaab52305ca0536e9d50e8f257a9409",
+        format2Revised = "860105c291b5f745b48c5c147734703a70c82353e3d080c9fd73634360a92197",
         records = listOf(
             RecordLineage(
                 event = "merge.hlc_timestamp",
@@ -820,6 +823,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
                 holders = listOf(
                     RecordHolder("adds", true),
                     RecordHolder("one", true),
+                    RecordHolder("unwound", true),
                     RecordHolder("entry", false),
                 ),
             ),
@@ -956,6 +960,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
         variables += "dot" to vDot.toSaved()
         variables += "adds" to SavedValues.list(vAdds) { it.toSaved() }
         variables += "one" to SavedValues.list(vOne) { it.toSaved() }
+        variables += "unwound" to SavedValues.list(vUnwound) { it.toSaved() }
         variables += "entry" to vEntry.toSaved()
         variables += "values" to SavedValues.list(vValues) { it.toSaved() }
         variables += "held" to vHeld.toSaved()
@@ -1057,7 +1062,8 @@ class RecordListParentSceSynthInvokeListStateMachine(
         vStamp = RecordListParentSceSynthInvokeListHlcRecord.fromSaved(savedGrown.variable("stamp"), "stamp")
         vDot = RecordListParentSceSynthInvokeListHlcRecord.fromSaved(savedGrown.variable("dot"), "dot")
         vAdds = SavedValues.list(savedGrown.variable("adds"), "adds", 1024) { e, w -> RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
-        vOne = SavedValues.list(savedGrown.variable("one"), "one", 1024) { e, w -> RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
+        vOne = SavedValues.list(savedGrown.variable("one"), "one", 1) { e, w -> RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
+        vUnwound = SavedValues.list(savedGrown.variable("unwound"), "unwound", 1024) { e, w -> RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
         vEntry = RecordListParentSceSynthInvokeListEntryRecord.fromSaved(savedGrown.variable("entry"), "entry")
         vValues = SavedValues.list(savedGrown.variable("values"), "values", 512) { e, w -> RecordListParentSceSynthInvokeListValueRecord.fromSaved(e, w) }
         vHeld = RecordListParentSceSynthInvokeListValueRecord.fromSaved(savedGrown.variable("held"), "held")
@@ -1135,7 +1141,8 @@ class RecordListParentSceSynthInvokeListStateMachine(
         RecordListParentSceSynthInvokeListHlcRecord.fromSaved(savedGrown.variable("stamp"), "stamp")
         RecordListParentSceSynthInvokeListHlcRecord.fromSaved(savedGrown.variable("dot"), "dot")
         SavedValues.list(savedGrown.variable("adds"), "adds", 1024) { e, w -> RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
-        SavedValues.list(savedGrown.variable("one"), "one", 1024) { e, w -> RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
+        SavedValues.list(savedGrown.variable("one"), "one", 1) { e, w -> RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
+        SavedValues.list(savedGrown.variable("unwound"), "unwound", 1024) { e, w -> RecordListParentSceSynthInvokeListEntryRecord.fromSaved(e, w) }
         RecordListParentSceSynthInvokeListEntryRecord.fromSaved(savedGrown.variable("entry"), "entry")
         SavedValues.list(savedGrown.variable("values"), "values", 512) { e, w -> RecordListParentSceSynthInvokeListValueRecord.fromSaved(e, w) }
         RecordListParentSceSynthInvokeListValueRecord.fromSaved(savedGrown.variable("held"), "held")
@@ -1958,7 +1965,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
 
 
     private fun onEntryOfOpen() {
-                // SCE-MAP: record_list.scxml:449 :: open :: _state_body
+                // SCE-MAP: record_list.scxml:454 :: open :: _state_body
     }
 
     // Exit Actions (W3C SCXML 3.9)
@@ -1971,7 +1978,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
 
 
     private fun onExitOfOpen() {
-                // SCE-MAP: record_list.scxml:449 :: open :: _state_body
+                // SCE-MAP: record_list.scxml:454 :: open :: _state_body
     }
 
 
@@ -2025,7 +2032,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
 
 
     private fun transitionContentOfOpenAt0() {
-                // SCE-MAP: record_list.scxml:450 :: open :: _transition_0
+                // SCE-MAP: record_list.scxml:455 :: open :: _transition_0
                 if (pendingRecordListJoinPayload == null) {
                     return
                 }
@@ -2036,7 +2043,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
     }
 
     private fun transitionContentOfOpenAt1() {
-                // SCE-MAP: record_list.scxml:458 :: open :: _transition_1
+                // SCE-MAP: record_list.scxml:463 :: open :: _transition_1
                 if (pendingRecordListRoomPayload == null) {
                     return
                 }
@@ -2045,7 +2052,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
     }
 
     private fun transitionContentOfOpenAt2() {
-                // SCE-MAP: record_list.scxml:467 :: open :: _transition_2
+                // SCE-MAP: record_list.scxml:472 :: open :: _transition_2
                 if (pendingRecordListRolePayload == null) {
                     return
                 }
@@ -2056,7 +2063,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
     }
 
     private fun transitionContentOfOpenAt3() {
-                // SCE-MAP: record_list.scxml:476 :: open :: _transition_3
+                // SCE-MAP: record_list.scxml:481 :: open :: _transition_3
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -2064,7 +2071,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
     }
 
     private fun transitionContentOfOpenAt4() {
-                // SCE-MAP: record_list.scxml:479 :: open :: _transition_4
+                // SCE-MAP: record_list.scxml:484 :: open :: _transition_4
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -2072,7 +2079,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
     }
 
     private fun transitionContentOfOpenAt5() {
-                // SCE-MAP: record_list.scxml:482 :: open :: _transition_5
+                // SCE-MAP: record_list.scxml:487 :: open :: _transition_5
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -2080,7 +2087,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
     }
 
     private fun transitionContentOfOpenAt6() {
-                // SCE-MAP: record_list.scxml:496 :: open :: _transition_6
+                // SCE-MAP: record_list.scxml:501 :: open :: _transition_6
                 if (pendingRecordListEditPayload == null) {
                     return
                 }
@@ -2140,7 +2147,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
     }
 
     private fun transitionContentOfOpenAt7() {
-                // SCE-MAP: record_list.scxml:522 :: open :: _transition_7
+                // SCE-MAP: record_list.scxml:527 :: open :: _transition_7
                 if (pendingRecordListClearPayload == null) {
                     return
                 }
@@ -2200,7 +2207,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
     }
 
     private fun transitionContentOfOpenAt8() {
-                // SCE-MAP: record_list.scxml:548 :: open :: _transition_8
+                // SCE-MAP: record_list.scxml:553 :: open :: _transition_8
                 if (pendingRecordListRetirePayload == null) {
                     return
                 }
@@ -2260,7 +2267,7 @@ class RecordListParentSceSynthInvokeListStateMachine(
     }
 
     private fun transitionContentOfOpenAt9() {
-                // SCE-MAP: record_list.scxml:598 :: open :: _transition_9
+                // SCE-MAP: record_list.scxml:603 :: open :: _transition_9
 
 
             if (!vSpoiled && vRoster.size.toUInt() > 0.toUInt()) {
@@ -2705,7 +2712,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfOpenAt10() {
-                // SCE-MAP: record_list.scxml:766 :: open :: _transition_10
+                // SCE-MAP: record_list.scxml:771 :: open :: _transition_10
 
 
             if (run send@{
@@ -2770,7 +2777,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfOpenAt11() {
-                // SCE-MAP: record_list.scxml:793 :: open :: _transition_11
+                // SCE-MAP: record_list.scxml:798 :: open :: _transition_11
                 if (pendingRecordListVerdictPayload == null) {
                     return
                 }
@@ -3028,7 +3035,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt12() {
-                // SCE-MAP: record_list.scxml:857 :: open :: _transition_12
+                // SCE-MAP: record_list.scxml:862 :: open :: _transition_12
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -3036,7 +3043,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt13() {
-                // SCE-MAP: record_list.scxml:864 :: open :: _transition_13
+                // SCE-MAP: record_list.scxml:869 :: open :: _transition_13
 
 
             if (run send@{
@@ -3093,7 +3100,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt14() {
-                // SCE-MAP: record_list.scxml:879 :: open :: _transition_14
+                // SCE-MAP: record_list.scxml:884 :: open :: _transition_14
                 if (pendingRecordListChangePayload == null) {
                     return
                 }
@@ -3157,7 +3164,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt15() {
-                // SCE-MAP: record_list.scxml:914 :: open :: _transition_15
+                // SCE-MAP: record_list.scxml:919 :: open :: _transition_15
                 if (pendingRecordListRecallPayload == null) {
                     return
                 }
@@ -3226,7 +3233,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt16() {
-                // SCE-MAP: record_list.scxml:946 :: open :: _transition_16
+                // SCE-MAP: record_list.scxml:951 :: open :: _transition_16
 
 
             for (t in vTaking) {
@@ -3263,7 +3270,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt17() {
-                // SCE-MAP: record_list.scxml:966 :: open :: _transition_17
+                // SCE-MAP: record_list.scxml:971 :: open :: _transition_17
                 if (pendingRecordListRestorePayload == null) {
                     return
                 }
@@ -3303,7 +3310,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt18() {
-                // SCE-MAP: record_list.scxml:984 :: open :: _transition_18
+                // SCE-MAP: record_list.scxml:989 :: open :: _transition_18
                 if (pendingRecordListRaisePayload == null) {
                     return
                 }
@@ -3318,7 +3325,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt19() {
-                // SCE-MAP: record_list.scxml:1001 :: open :: _transition_19
+                // SCE-MAP: record_list.scxml:1006 :: open :: _transition_19
 
             if (try { vOp = com.sce.forge.runtime.SceChecked.at(vTaking, (vTook).toLong()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='op'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -3374,7 +3381,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
 
             vOne = emptyList()
 
-            if (if (vOne.size < 1024) { vOne = vOne + (vEntry); false } else { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.ASSIGNMENT_FAILED, "<sce:append target='one'>: the list already holds its capacity of 1024"); true }) {
+            if (if (vOne.size < 1) { vOne = vOne + (vEntry); false } else { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.ASSIGNMENT_FAILED, "<sce:append target='one'>: the list already holds its capacity of 1"); true }) {
                 return
             }
 
@@ -3495,7 +3502,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
 
             vOne = emptyList()
 
-            if (if (vOne.size < 1024) { vOne = vOne + (vEntry); false } else { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.ASSIGNMENT_FAILED, "<sce:append target='one'>: the list already holds its capacity of 1024"); true }) {
+            if (if (vOne.size < 1) { vOne = vOne + (vEntry); false } else { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.ASSIGNMENT_FAILED, "<sce:append target='one'>: the list already holds its capacity of 1"); true }) {
                 return
             }
 
@@ -3532,7 +3539,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt20() {
-                // SCE-MAP: record_list.scxml:1103 :: open :: _transition_20
+                // SCE-MAP: record_list.scxml:1108 :: open :: _transition_20
 
 
             if (run send@{
@@ -3595,7 +3602,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Pending,
     }
 
     private fun transitionContentOfOpenAt21() {
-                // SCE-MAP: record_list.scxml:1117 :: open :: _transition_21
+                // SCE-MAP: record_list.scxml:1122 :: open :: _transition_21
                 if (pendingRecordListConfirmPayload == null) {
                     return
                 }
@@ -3735,7 +3742,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Confirmed,
     }
 
     private fun transitionContentOfOpenAt22() {
-                // SCE-MAP: record_list.scxml:1165 :: open :: _transition_22
+                // SCE-MAP: record_list.scxml:1170 :: open :: _transition_22
                 if (pendingRecordListWithdrawPayload == null) {
                     return
                 }
@@ -3791,13 +3798,13 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Confirmed,
     }
 
     private fun transitionContentOfOpenAt23() {
-                // SCE-MAP: record_list.scxml:1194 :: open :: _transition_23
+                // SCE-MAP: record_list.scxml:1199 :: open :: _transition_23
 
             if (try { vStanding = com.sce.forge.runtime.SceChecked.at(vProvisional, (com.sce.forge.runtime.SceChecked.sub(vProvisional.size.toUInt(), 1.toUInt())).toLong()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='standing'>: an integer operation overflowed or failed"); true }) {
                 return
             }
 
-            vOne = emptyList()
+            vUnwound = emptyList()
 
 
             for (a in vAdds) {
@@ -3805,18 +3812,18 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Confirmed,
 
             if (a.wallTime == vStanding.wallTime && a.counter == vStanding.counter && a.nodeId == vNode) {
 
-            if (if (vOne.size < 1024) { vOne = vOne + (a); false } else { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.ASSIGNMENT_FAILED, "<sce:append target='one'>: the list already holds its capacity of 1024"); true }) {
+            if (if (vUnwound.size < 1024) { vUnwound = vUnwound + (a); false } else { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.ASSIGNMENT_FAILED, "<sce:append target='unwound'>: the list already holds its capacity of 1024"); true }) {
                 return
             }
             }
             }
 
-            if (try { vAdds = com.sce.forge.runtime.SceChecked.within(com.sce.forge.runtime.SceChecked.take(call_OrsetLive__vv(vAdds, vOne)), 1024); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='adds'>: an integer operation overflowed or failed"); true }) {
+            if (try { vAdds = com.sce.forge.runtime.SceChecked.within(com.sce.forge.runtime.SceChecked.take(call_OrsetLive__vv(vAdds, vUnwound)), 1024); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='adds'>: an integer operation overflowed or failed"); true }) {
                 return
             }
 
 
-            for (a in vOne) {
+            for (a in vUnwound) {
 
             vHeld = vHeld.copy(id = a.element / 65536.toULong())
 
@@ -3883,7 +3890,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Confirmed,
 
             vOne = emptyList()
 
-            if (if (vOne.size < 1024) { vOne = vOne + (vEntry); false } else { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.ASSIGNMENT_FAILED, "<sce:append target='one'>: the list already holds its capacity of 1024"); true }) {
+            if (if (vOne.size < 1) { vOne = vOne + (vEntry); false } else { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.ASSIGNMENT_FAILED, "<sce:append target='one'>: the list already holds its capacity of 1"); true }) {
                 return
             }
 
@@ -4061,7 +4068,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfOpenAt24() {
-                // SCE-MAP: record_list.scxml:1284 :: open :: _transition_24
+                // SCE-MAP: record_list.scxml:1289 :: open :: _transition_24
                 if (pendingRecordListAnnouncePayload == null) {
                     return
                 }
@@ -4111,7 +4118,7 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Refused,
     }
 
     private fun transitionContentOfOpenAt25() {
-                // SCE-MAP: record_list.scxml:1307 :: open :: _transition_25
+                // SCE-MAP: record_list.scxml:1312 :: open :: _transition_25
 
 
             for (named in vMoved) {
@@ -4358,11 +4365,9 @@ RecordListParentSceSynthInvokeListEvent.RecordList.Value,
     }
 
     private fun transitionContentOfOpenAt26() {
-                // SCE-MAP: record_list.scxml:1365 :: open :: _transition_26
+                // SCE-MAP: record_list.scxml:1371 :: open :: _transition_26
 
-            if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(RecordListParentSceSynthInvokeListEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
-                return
-            }
+            vRefusals = com.sce.forge.runtime.SceSaturating.add(vRefusals, 1.toUInt())
 
 
             if (vProbing) {

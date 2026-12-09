@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ef9b63475e0023ca754050d42b7ae1c66c7b47a6ec1518363a0b5f9729341b3e
+// source-hash: d82a67bb1ef6eb2667f4279ef6a64e60c79ab70ac75c500840e8b365689f71f8
 // source: algorithm_task_phase_advance.scxml
 // SCE-MAP: algorithm_task_phase_advance.scxml:12 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_AlgorithmTaskPhaseAdvance_ef9b63475e0023ca {}
+public enum SceDocumentDigest_AlgorithmTaskPhaseAdvance_d82a67bb1ef6eb26 {}
 
 public enum AlgorithmTaskPhaseAdvance {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xef9b63475e0023ca
+    public static let sceDocumentDigest: UInt64 = 0xd82a67bb1ef6eb26
 
     public static func algorithmTaskPhaseAdvance(_ tasks: [EventSchemaTaskPayload]) throws(AlgorithmError) -> [EventSchemaTaskPayload] {
         var out: [EventSchemaTaskPayload] = []

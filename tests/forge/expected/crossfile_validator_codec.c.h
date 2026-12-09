@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CROSSFILE_VALIDATOR_CODEC_H
-#define SCE_FORGE_CROSSFILE_VALIDATOR_CODEC_H
+#ifndef SCE_C_GENERATED_CROSSFILE_VALIDATOR_CODEC_H
+#define SCE_C_GENERATED_CROSSFILE_VALIDATOR_CODEC_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -35,4 +35,4 @@ static inline crossfile_validator_codec_result_t crossfile_validator_codec_valid
     return (crossfile_validator_codec_result_t){true, ""};
 }
 
-#endif  /* SCE_FORGE_CROSSFILE_VALIDATOR_CODEC_H */
+#endif  /* SCE_C_GENERATED_CROSSFILE_VALIDATOR_CODEC_H */

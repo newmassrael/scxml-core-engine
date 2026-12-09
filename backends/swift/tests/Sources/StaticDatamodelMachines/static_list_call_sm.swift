@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8e0f275b1017bc96be626a8afa7178f93739835504f9e14eef03ba7bf4f6969e
+// source-hash: 28e3198d2a5e4f8c12254f4d23b6ba095797b099df7968ca772cddb53bf06387
 // source: static_list_call.scxml
 
 
@@ -356,11 +356,11 @@ public final class StaticListCallPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticListCallState {
-        preconditionFailure("StaticListCallPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticListCallPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticListCallTarget] {
-        preconditionFailure("StaticListCallPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticListCallPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticListCallState]? { nil }

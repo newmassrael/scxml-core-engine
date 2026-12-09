@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c3c7595e013f7e6d02c494235bec4922b58ea81dce59479c78f1d65eecbbf7b1
+// source-hash: 125c849a451f76b8f99e9f903a2f3007df815b4efb99aad3d2067a6a992f0baf
 // source: todo_peer.scxml
 
 
@@ -1224,11 +1224,11 @@ public final class TodoPeerPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> TodoPeerState {
-        preconditionFailure("TodoPeerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("TodoPeerPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [TodoPeerTarget] {
-        preconditionFailure("TodoPeerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("TodoPeerPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [TodoPeerState]? { nil }
@@ -2092,7 +2092,7 @@ public final class TodoPeerPolicy: InvocablePolicy {
 
                 // SCE Accepted Subset §2.15: <sce:append target="one">
 
-                if ({ () -> Bool in if self.vOne.count >= 1024 { engine.raise(EventWithMetadata.platformError(TodoPeerEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
+                if ({ () -> Bool in if self.vOne.count >= 1 { engine.raise(EventWithMetadata.platformError(TodoPeerEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
@@ -2158,7 +2158,7 @@ public final class TodoPeerPolicy: InvocablePolicy {
 
                 // SCE Accepted Subset §2.15: <sce:append target="one">
 
-                if ({ () -> Bool in if self.vOne.count >= 1024 { engine.raise(EventWithMetadata.platformError(TodoPeerEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
+                if ({ () -> Bool in if self.vOne.count >= 1 { engine.raise(EventWithMetadata.platformError(TodoPeerEvent.errorExecution, reason: .assignmentFailed, message: "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; let sceValue = Checked.element(of: self.vOne, self.vEntry); self.vOne.append(sceValue); return false }()) {
                     break sceBlock  // W3C SCXML 4.9: the error ends the block
                 }
 
@@ -2839,9 +2839,7 @@ public final class TodoPeerPolicy: InvocablePolicy {
                 sceBlock: do {
 
 
-                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vRefusals, 1)); self.vRefusals = sceValue } catch { engine.raise(EventWithMetadata.platformError(TodoPeerEvent.errorExecution, reason: .expressionFailed, message: "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; return false }()) {
-                    break sceBlock  // W3C SCXML 4.9: the error ends the block
-                }
+                self.vRefusals = Saturating.add(self.vRefusals, 1)
 
                 }
             default:
@@ -2998,10 +2996,10 @@ extension TodoPeerPolicy: SavedPolicy {
     /// re-typed or moved something a saved state names refuses it.
     public static var savedShape: SavedShape {
         SavedShape(
-            first: "379f1ea604eeed8d97ddd3e711e4ee2dc7d9dbe9fe8ad6209b525ef0cdffa8d8",
-            revised: "058fbac9afe11b05ed04e463167e6e9c6f314e0e9e008a3e88e4216a917ed9a1",
-            format2First: "379f1ea604eeed8d97ddd3e711e4ee2dc7d9dbe9fe8ad6209b525ef0cdffa8d8",
-            format2Revised: "058fbac9afe11b05ed04e463167e6e9c6f314e0e9e008a3e88e4216a917ed9a1",
+            first: "7242ab9a06a298e2d30b110d1352607858f41485710ab6e7d1b2cf8d354bac27",
+            revised: "8258d1a1777bf57a764fe29bd66c0191e6c6d4b582e32ac63766be2e86b6cb1a",
+            format2First: "7242ab9a06a298e2d30b110d1352607858f41485710ab6e7d1b2cf8d354bac27",
+            format2Revised: "8258d1a1777bf57a764fe29bd66c0191e6c6d4b582e32ac63766be2e86b6cb1a",
             records: [
                 SavedRecordLineage(
                     event: "calendar.member", revision: 1,
@@ -3148,7 +3146,7 @@ extension TodoPeerPolicy: SavedPolicy {
         let value2 = try TodoPeerHlcRecord.fromSaved(try saved.variable("stamp"), "stamp")
         let value3 = try TodoPeerHlcRecord.fromSaved(try saved.variable("dot"), "dot")
         let value4 = try SavedValues.list(try saved.variable("adds"), "adds", capacity: 1024) { e, w in try TodoPeerEntryRecord.fromSaved(e, w) }
-        let value5 = try SavedValues.list(try saved.variable("one"), "one", capacity: 1024) { e, w in try TodoPeerEntryRecord.fromSaved(e, w) }
+        let value5 = try SavedValues.list(try saved.variable("one"), "one", capacity: 1) { e, w in try TodoPeerEntryRecord.fromSaved(e, w) }
         let value6 = try TodoPeerEntryRecord.fromSaved(try saved.variable("entry"), "entry")
         let value7 = try SavedValues.list(try saved.variable("values"), "values", capacity: 512) { e, w in try TodoPeerValueRecord.fromSaved(e, w) }
         let value8 = try SavedValues.string(try saved.variable("typed"), "typed", capacity: 32)

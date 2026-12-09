@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_DMA_ALIGNED_BASIC_H
-#define SCE_FORGE_CODEC_DMA_ALIGNED_BASIC_H
+#ifndef SCE_C_GENERATED_CODEC_DMA_ALIGNED_BASIC_H
+#define SCE_C_GENERATED_CODEC_DMA_ALIGNED_BASIC_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -13,9 +13,9 @@
 #include "sce/text.h"
 
 #include <sce/portability.h>
-#include "sce/forge/codec.h"
-#include "sce/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_DMA_ALIGNED_BASIC_MIN_BYTES 32
 #define CODEC_DMA_ALIGNED_BASIC_MAX_BYTES 96
@@ -239,4 +239,4 @@ static inline sce_forge_codec_status_t codec_dma_aligned_basic_encode_to_buf(con
     return _st;
 }
 
-#endif  /* SCE_FORGE_CODEC_DMA_ALIGNED_BASIC_H */
+#endif  /* SCE_C_GENERATED_CODEC_DMA_ALIGNED_BASIC_H */

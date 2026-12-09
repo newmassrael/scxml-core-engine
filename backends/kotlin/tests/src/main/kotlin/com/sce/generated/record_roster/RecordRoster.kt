@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c708339acb338a1bc607c23d50861e8c6e791144004eb13013939d9a3efcd580
+// source-hash: 7876a4340b8b0b4833e170b0f8af45c29d73533398897063183dcc5fc7579991
 // source: sce:std/shared/record_roster.scxml
 // SCE-MAP: record_roster.scxml:14 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.record_roster
 import com.sce.generated.record_member.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0xc708339acb338a1buL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x7876a4340b8b0b48uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_c708339acb338a1b: ULong = 0xc708339acb338a1buL
+const val SCE_DOCUMENT_DIGEST_7876a4340b8b0b48: ULong = 0x7876a4340b8b0b48uL
 
 fun recordRoster(roster: List<RecordMemberPayload>, node: ULong, role: UByte): com.sce.forge.runtime.AlgorithmResult<List<RecordMemberPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

@@ -4,8 +4,8 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_LOOKUP_ALARM_CODE_H
-#define SCE_FORGE_LOOKUP_ALARM_CODE_H
+#ifndef SCE_C_GENERATED_LOOKUP_ALARM_CODE_H
+#define SCE_C_GENERATED_LOOKUP_ALARM_CODE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -24,4 +24,4 @@ static inline bool lookup_alarm_code_severity(int32_t code, int32_t *sce_out) {
     return false;
 }
 
-#endif  /* SCE_FORGE_LOOKUP_ALARM_CODE_H */
+#endif  /* SCE_C_GENERATED_LOOKUP_ALARM_CODE_H */

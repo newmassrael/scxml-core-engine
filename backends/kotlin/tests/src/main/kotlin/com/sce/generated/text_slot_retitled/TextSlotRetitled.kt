@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8efa6e5bdb979d7a72d99505a1b8e8df1cfdca1e9dcbc9650c45b201c9ec78ec
+// source-hash: 145dfa952170272a6b549ad15cf56a77b0f9a716562123361d0492c1b7bebd7c
 // source: sce:std/text/text_slot_retitled.scxml
 // SCE-MAP: text_slot_retitled.scxml:16 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.text_slot_retitled
 import com.sce.generated.text_slot.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x8efa6e5bdb979d7auL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x145dfa952170272auL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_8efa6e5bdb979d7a: ULong = 0x8efa6e5bdb979d7auL
+const val SCE_DOCUMENT_DIGEST_145dfa952170272a: ULong = 0x145dfa952170272auL
 
 fun textSlotRetitled(slots: List<TextSlotPayload>): com.sce.forge.runtime.AlgorithmResult<List<TextSlotPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

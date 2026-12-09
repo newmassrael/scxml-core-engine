@@ -6,8 +6,8 @@
 /* Runtime: sce_forge_runtime::hal */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_TIMER_DIAG_SCHEDULER_H
-#define SCE_FORGE_TIMER_DIAG_SCHEDULER_H
+#ifndef SCE_C_GENERATED_TIMER_DIAG_SCHEDULER_H
+#define SCE_C_GENERATED_TIMER_DIAG_SCHEDULER_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -83,4 +83,4 @@ static inline void timer_diag_scheduler_on_cancel_diag_idle_exit(timer_diag_sche
     timer_diag_scheduler_cancel(self);
 }
 
-#endif  /* SCE_FORGE_TIMER_DIAG_SCHEDULER_H */
+#endif  /* SCE_C_GENERATED_TIMER_DIAG_SCHEDULER_H */

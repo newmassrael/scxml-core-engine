@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 07efdaec87010b32b964601ab49123dbe1bd0cc360a9d526376067b508d0ea16
+// source-hash: 1cf3d573ab92fc9e08a050068ca6365172535ffdd5e49890cb5b8c8db56b4fdb
 // source: causal_cut.scxml
-// SCE-MAP: causal_cut.scxml:39 :: _forge_body
+// SCE-MAP: causal_cut.scxml:51 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -17,98 +17,118 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_CausalCut_07efdaec87010b32 {}
+public enum SceDocumentDigest_CausalCut_1cf3d573ab92fc9e {}
 
 public enum CausalCut {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x07efdaec87010b32
+    public static let sceDocumentDigest: UInt64 = 0x1cf3d573ab92fc9e
 
     public static func causalCut(_ members: UInt32, _ known: [CausalKnownPayload]) -> [CausalEntryPayload] {
         var holders: [EnvelopeIdPayload] = []
         holders.reserveCapacity(64)
+        var bitOf: [UInt64] = []
+        bitOf.reserveCapacity(4096)
         var named: [EnvelopeIdPayload] = []
         named.reserveCapacity(64)
+        var everyone: UInt64 = 0
         var firstHi: UInt64 = 0
         var firstLo: UInt64 = 0
-        var found: Bool = false
         for mark in known {
-            found = false
+            let whoHi: UInt64 = mark.holderHi
+            let whoLo: UInt64 = mark.holderLo
+            var bit: UInt64 = 0
+            var probe: UInt64 = 1
             for holder in holders {
-                if holder.hi == mark.holderHi && holder.lo == mark.holderLo {
-                    found = true
+                if holder.hi == whoHi && holder.lo == whoLo {
+                    bit = probe
                 }
+                probe = probe << 1
             }
-            if !found {
+            if bit == 0 {
                 if holders.count == 0 {
-                    firstHi = mark.holderHi
-                    firstLo = mark.holderLo
+                    firstHi = whoHi
+                    firstLo = whoLo
                 }
-                let member: EnvelopeIdPayload = EnvelopeIdPayload(hi: mark.holderHi, lo: mark.holderLo)
+                bit = probe
+                everyone = everyone | bit
+                let member: EnvelopeIdPayload = EnvelopeIdPayload(hi: whoHi, lo: whoLo)
                 holders.append(member)
             }
-            if mark.holderHi == firstHi && mark.holderLo == firstLo {
-                found = false
-                for told in named {
-                    if told.hi == mark.hi && told.lo == mark.lo {
-                        found = true
-                    }
-                }
-                if !found {
-                    let column: EnvelopeIdPayload = EnvelopeIdPayload(hi: mark.hi, lo: mark.lo)
-                    named.append(column)
-                }
+            bitOf.append(bit)
+            if whoHi == firstHi && whoLo == firstLo {
+                let column: EnvelopeIdPayload = EnvelopeIdPayload(hi: mark.hi, lo: mark.lo)
+                named.append(column)
             }
         }
         var out: [CausalEntryPayload] = []
         out.reserveCapacity(64)
         if UInt32(truncatingIfNeeded: holders.count) >= members {
-            var listed: [EnvelopeIdPayload] = []
-            listed.reserveCapacity(64)
-            var fresh: Bool = false
-            var low: UInt64 = 0
-            for author in known {
-                fresh = false
-                for candidate in named {
-                    if candidate.hi == author.hi && candidate.lo == author.lo {
-                        fresh = true
-                    }
-                }
-                if fresh {
-                    for seen in listed {
-                        if seen.hi == author.hi && seen.lo == author.lo {
-                            fresh = false
-                        }
-                    }
-                }
-                if fresh {
-                    let judged: EnvelopeIdPayload = EnvelopeIdPayload(hi: author.hi, lo: author.lo)
-                    listed.append(judged)
-                    low = author.seq
-                    var naming: [EnvelopeIdPayload] = []
-                    naming.reserveCapacity(64)
-                    for entry in known {
-                        if entry.hi == author.hi && entry.lo == author.lo {
-                            if entry.seq < low {
+            var stable: [CausalEntryPayload] = []
+            stable.reserveCapacity(64)
+            var firstAt: [UInt32] = []
+            firstAt.reserveCapacity(64)
+            for author in named {
+                let aHi: UInt64 = author.hi
+                let aLo: UInt64 = author.lo
+                var low: UInt64 = 0
+                var first: UInt32 = 0
+                var seen: Bool = false
+                var naming: UInt64 = 0
+                var t: UInt32 = 0
+                for entry in known {
+                    if t < UInt32(truncatingIfNeeded: bitOf.count) {
+                        if entry.hi == aHi && entry.lo == aLo {
+                            if !seen {
                                 low = entry.seq
-                            }
-                            found = false
-                            for namer in naming {
-                                if namer.hi == entry.holderHi && namer.lo == entry.holderLo {
-                                    found = true
+                                first = t
+                                seen = true
+                            } else {
+                                if entry.seq < low {
+                                    low = entry.seq
                                 }
                             }
-                            if !found {
-                                let signer: EnvelopeIdPayload = EnvelopeIdPayload(hi: entry.holderHi, lo: entry.holderLo)
-                                naming.append(signer)
-                            }
+                            naming = naming | bitOf[Int(t)]
                         }
-                    }
-                    if naming.count == holders.count && low > 0 {
-                        let stable: CausalEntryPayload = CausalEntryPayload(hi: author.hi, lo: author.lo, seq: low)
-                        out.append(stable)
+                        t = t + 1
                     }
                 }
+                if naming == everyone && low > 0 {
+                    let judged: CausalEntryPayload = CausalEntryPayload(hi: aHi, lo: aLo, seq: low)
+                    stable.append(judged)
+                    firstAt.append(first)
+                }
+            }
+            var after: UInt32 = 0
+            var started: Bool = false
+            var more: Bool = stable.count > 0
+            while more {
+                var best: UInt32 = 0
+                var chosen: Bool = false
+                var bestHi: UInt64 = 0
+                var bestLo: UInt64 = 0
+                var bestSeq: UInt64 = 0
+                var k: UInt32 = 0
+                for candidate in stable {
+                    if k < UInt32(truncatingIfNeeded: firstAt.count) {
+                        let place: UInt32 = firstAt[Int(k)]
+                        if (!started || place > after) && (!chosen || place < best) {
+                            best = place
+                            chosen = true
+                            bestHi = candidate.hi
+                            bestLo = candidate.lo
+                            bestSeq = candidate.seq
+                        }
+                        k = k + 1
+                    }
+                }
+                if chosen {
+                    let taken: CausalEntryPayload = CausalEntryPayload(hi: bestHi, lo: bestLo, seq: bestSeq)
+                    out.append(taken)
+                    after = best
+                    started = true
+                }
+                more = chosen && out.count < stable.count
             }
         }
         return out

@@ -417,7 +417,7 @@ func (p *AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamPolicy) Ini
 		p.declareHandedValue(eng, engine, sessionID, "effectful", value)
 	} else {
 		// W3C SCXML 5.2/5.3: Initialize effectful from expr="effects.push('own effectful ran')"
-		result, err := engine.EvaluateExpression(sessionID, `(function() local __t = effects table.insert(__t, "own effectful ran") return #__t end)()`)
+		result, err := engine.EvaluateExpression(sessionID, `(function() local __t = effects _sce_engine.table.insert(__t, "own effectful ran") return #__t end)()`)
 		if err == nil {
 			_ = engine.SetVariable(sessionID, "effectful", result)
 		} else {

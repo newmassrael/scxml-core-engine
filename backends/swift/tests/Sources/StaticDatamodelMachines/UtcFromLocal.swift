@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e0c69daf65eb90d07e7eaf1615c5f08d3d52cfe0996715b329e1b003ca5d6457
+// source-hash: 581134fd2ffef078241f039314004756317886354f614e98ca03fb826253a68d
 // source: sce:std/time/utc_from_local.scxml
 // SCE-MAP: utc_from_local.scxml:30 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_UtcFromLocal_e0c69daf65eb90d0 {}
+public enum SceDocumentDigest_UtcFromLocal_581134fd2ffef078 {}
 
 public enum UtcFromLocal {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xe0c69daf65eb90d0
+    public static let sceDocumentDigest: UInt64 = 0x581134fd2ffef078
 
     public static func utcFromLocal(_ starts: [Int64], _ offsets: [Int32], _ local: Int64) throws(AlgorithmError) -> Int64 {
         if !(starts.count == offsets.count && starts.count > 0) {
@@ -35,25 +35,29 @@ public enum UtcFromLocal {
         }
         let n: UInt32 = UInt32(truncatingIfNeeded: starts.count)
         var k: UInt32 = 0
-        while k < n {
+        var before: Int64 = 0
+        for start in starts {
             if k > 0 {
-                if !(starts[Int(k)] > starts[Int(k - 1)]) {
+                if !(start > before) {
                     throw AlgorithmError.precondition
                 }
             }
-            let u: Int64 = (try Checked.sub(local, Int64(offsets[Int(k)])))
-            if u >= starts[Int(k)] && (k + 1 == n || u < starts[Int(k + 1)]) {
+            let u: Int64 = (try Checked.sub(local, Int64(try Checked.at(offsets, k))))
+            if (try Checked.and(u >= start, { () throws(AlgorithmError) -> Bool in try Checked.or((try Checked.add(k, 1)) == n, { () throws(AlgorithmError) -> Bool in u < (try Checked.at(starts, try Checked.add(k, 1))) }) })) {
                 return u
             }
-            k = k + 1
+            before = start
+            k = (try Checked.add(k, 1))
         }
-        var g: UInt32 = 1
-        while g < n {
-            let before: Int64 = (try Checked.sub(local, Int64(offsets[Int(g - 1)])))
-            if (try Checked.and(before >= starts[Int(g)], { () throws(AlgorithmError) -> Bool in (try Checked.sub(local, Int64(offsets[Int(g)]))) < starts[Int(g)] })) {
-                return before
+        var g: UInt32 = 0
+        for gapStart in starts {
+            if g > 0 {
+                let early: Int64 = (try Checked.sub(local, Int64(try Checked.at(offsets, g - 1))))
+                if (try Checked.and(early >= gapStart, { () throws(AlgorithmError) -> Bool in (try Checked.sub(local, Int64(try Checked.at(offsets, g)))) < gapStart })) {
+                    return early
+                }
             }
-            g = g + 1
+            g = (try Checked.add(g, 1))
         }
         if !(false) {
             throw AlgorithmError.precondition

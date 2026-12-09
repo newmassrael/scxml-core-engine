@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b16744d0912b7100dc6711c5146cef046c18a63781489e59626a440916ec336d
+// source-hash: 1b03418a818ec7b7c984dee97402bc521e39b47a483cb5a0d51ecc26416bd339
 // source: algorithm_goal_day_sum.scxml
 // SCE-MAP: algorithm_goal_day_sum.scxml:8 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.goal_day_sum
 import com.sce.generated.schema_goal.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0xb16744d0912b7100uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x1b03418a818ec7b7uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_b16744d0912b7100: ULong = 0xb16744d0912b7100uL
+const val SCE_DOCUMENT_DIGEST_1b03418a818ec7b7: ULong = 0x1b03418a818ec7b7uL
 
 fun goalDaySum(goals: List<SchemaGoalPayload>, instead: Long): com.sce.forge.runtime.AlgorithmResult<Long> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

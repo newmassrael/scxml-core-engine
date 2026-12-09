@@ -4,17 +4,17 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_LENGTH_REF_DOTTED_BASIC_H
-#define SCE_FORGE_CODEC_LENGTH_REF_DOTTED_BASIC_H
+#ifndef SCE_C_GENERATED_CODEC_LENGTH_REF_DOTTED_BASIC_H
+#define SCE_C_GENERATED_CODEC_LENGTH_REF_DOTTED_BASIC_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/bytes.h"  /* the view the decode that borrows lends a byte string as, docs/adr/0111 */
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_LENGTH_REF_DOTTED_BASIC_MIN_BYTES 1
 #define CODEC_LENGTH_REF_DOTTED_BASIC_MAX_BYTES 16
@@ -242,4 +242,4 @@ static inline void codec_length_ref_dotted_basic_set_payload_len(codec_length_re
 }
 
 
-#endif  /* SCE_FORGE_CODEC_LENGTH_REF_DOTTED_BASIC_H */
+#endif  /* SCE_C_GENERATED_CODEC_LENGTH_REF_DOTTED_BASIC_H */

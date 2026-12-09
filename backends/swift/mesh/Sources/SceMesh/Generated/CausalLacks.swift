@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: d3495fb62176332a10644d56c21a8821d7d8d4139f8e29b449e0d708325991a4
+// source-hash: 2f8e76553166e2f9d168af377639615c11c33034e2d2f79ad6641ec870227504
 // source: causal_lacks.scxml
 // SCE-MAP: causal_lacks.scxml:16 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_CausalLacks_d3495fb62176332a {}
+public enum SceDocumentDigest_CausalLacks_2f8e76553166e2f9 {}
 
 public enum CausalLacks {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xd3495fb62176332a
+    public static let sceDocumentDigest: UInt64 = 0x2f8e76553166e2f9
 
     public static func causalLacks(_ vector: [CausalEntryPayload], _ dot: CausalEntryPayload) -> Bool {
         var seen: UInt64 = 0

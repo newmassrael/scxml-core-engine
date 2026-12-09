@@ -278,7 +278,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
         if (!declareHandedValue(engine, sid, "effectful", AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution)) {
             // W3C SCXML 5.3: Initialize variable 'effectful' with expr
             try {
-                engine.setVariable(sid, "effectful", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("(function() local __t = effects table.insert(__t, \"own effectful ran\") return #__t end)()", "effects.push('own effectful ran')")))
+                engine.setVariable(sid, "effectful", engine.evaluateExpr(sid, com.sce.runtime.ScriptSource.lua("(function() local __t = effects _sce_engine.table.insert(__t, \"own effectful ran\") return #__t end)()", "effects.push('own effectful ran')")))
             } catch (e: Exception) {
                 raisePlatformError(AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<data id='effectful'> expr failed to evaluate")
             }
@@ -403,8 +403,10 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
     // wrapper composed around one of them only would build a `ScriptSource`
     // whose two strings no longer say the same thing, and the diagnostic that
     // reads `source` would name an expression the engine never ran. `JSON` is
-    // a §scxml-B-2-9 name both engines carry, so the wrapper is the same eight
-    // characters on either arm — what differs is what it wraps.
+    // a §scxml-B-2-9 name both engines carry. The Lua arm reads it where the
+    // Lua runtime holds it, `_sce_engine.JSON`, since a document's variable is
+    // a Lua global of its id and may be named `JSON`; the ECMAScript arm names
+    // it as the author would, and the frontend lowers that to the same table.
     private fun evaluateSendContent(source: com.sce.runtime.ScriptSource): String {
         assertScriptSession()
         val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
@@ -414,7 +416,7 @@ class AChildTakesAHandedValueInPlaceOfItsDataSceSynthInvokeByParamStateMachine(
                 com.sce.runtime.ScriptSource.ecmascript("JSON.stringify((" + source.source + "))")
             com.sce.runtime.ScriptLanguage.Lua ->
                 com.sce.runtime.ScriptSource.lua(
-                    "JSON.stringify((" + source.text + "))",
+                    "_sce_engine.JSON.stringify((" + source.text + "))",
                     "JSON.stringify((" + source.source + "))",
                 )
         }

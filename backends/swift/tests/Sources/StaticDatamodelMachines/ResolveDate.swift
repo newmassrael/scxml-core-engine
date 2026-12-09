@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3b969841dc85b1fb7af0c6d7cb255ce6dd65d32bef2d3013b6bab7761be79f39
+// source-hash: 9153835f826241b272008ad2234af5d179de1bfc024b0898c1c1e36537ed8864
 // source: sce:std/time/resolve_date.scxml
 // SCE-MAP: resolve_date.scxml:56 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_ResolveDate_3b969841dc85b1fb {}
+public enum SceDocumentDigest_ResolveDate_9153835f826241b2 {}
 
 public enum ResolveDate {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x3b969841dc85b1fb
+    public static let sceDocumentDigest: UInt64 = 0x9153835f826241b2
 
     public static func resolveDate(_ today: Int64, _ expression: DateExpression) throws(AlgorithmError) -> Int64? {
         if expression.kind == DateKind.none {
@@ -108,6 +108,6 @@ public enum ResolveDate {
             let weeks: Int64 = Int64(expression.provenWeekdayOfWeek.count)
             return (try Checked.add(today, weeks * 7 + (isoWanted + 6) % 7 - (isoNow + 6) % 7))
         }
-        preconditionFailure("resolve_date: every case of its union returned before the end of its body")
+        Swift.preconditionFailure("resolve_date: every case of its union returned before the end of its body")
     }
 }

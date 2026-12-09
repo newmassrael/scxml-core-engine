@@ -663,11 +663,11 @@ public final class StaticOptionalUnwidenedPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticOptionalUnwidenedState {
-        preconditionFailure("StaticOptionalUnwidenedPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticOptionalUnwidenedPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticOptionalUnwidenedTarget] {
-        preconditionFailure("StaticOptionalUnwidenedPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticOptionalUnwidenedPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticOptionalUnwidenedState]? { nil }

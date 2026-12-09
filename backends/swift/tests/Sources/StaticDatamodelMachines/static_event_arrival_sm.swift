@@ -259,11 +259,11 @@ public final class StaticEventArrivalPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticEventArrivalState {
-        preconditionFailure("StaticEventArrivalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticEventArrivalPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticEventArrivalTarget] {
-        preconditionFailure("StaticEventArrivalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticEventArrivalPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticEventArrivalState]? { nil }

@@ -209,11 +209,11 @@ public final class AutoforwardDoneInvokeSceSynthInvokeInvShortPolicy: InvocableP
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AutoforwardDoneInvokeSceSynthInvokeInvShortState {
-        preconditionFailure("AutoforwardDoneInvokeSceSynthInvokeInvShortPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardDoneInvokeSceSynthInvokeInvShortPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AutoforwardDoneInvokeSceSynthInvokeInvShortTarget] {
-        preconditionFailure("AutoforwardDoneInvokeSceSynthInvokeInvShortPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardDoneInvokeSceSynthInvokeInvShortPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AutoforwardDoneInvokeSceSynthInvokeInvShortState]? { nil }

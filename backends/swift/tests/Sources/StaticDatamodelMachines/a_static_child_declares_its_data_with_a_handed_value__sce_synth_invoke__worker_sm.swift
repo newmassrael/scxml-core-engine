@@ -255,11 +255,11 @@ public final class AStaticChildDeclaresItsDataWithAHandedValueSceSynthInvokeWork
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AStaticChildDeclaresItsDataWithAHandedValueSceSynthInvokeWorkerState {
-        preconditionFailure("AStaticChildDeclaresItsDataWithAHandedValueSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AStaticChildDeclaresItsDataWithAHandedValueSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AStaticChildDeclaresItsDataWithAHandedValueSceSynthInvokeWorkerTarget] {
-        preconditionFailure("AStaticChildDeclaresItsDataWithAHandedValueSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AStaticChildDeclaresItsDataWithAHandedValueSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AStaticChildDeclaresItsDataWithAHandedValueSceSynthInvokeWorkerState]? { nil }

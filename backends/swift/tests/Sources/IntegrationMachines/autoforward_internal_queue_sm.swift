@@ -226,11 +226,11 @@ public final class AutoforwardInternalQueuePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AutoforwardInternalQueueState {
-        preconditionFailure("AutoforwardInternalQueuePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardInternalQueuePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AutoforwardInternalQueueTarget] {
-        preconditionFailure("AutoforwardInternalQueuePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardInternalQueuePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AutoforwardInternalQueueState]? { nil }
@@ -470,7 +470,7 @@ public final class AutoforwardInternalQueuePolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneInvWatch, let due = sceInvokeChildInvWatch?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

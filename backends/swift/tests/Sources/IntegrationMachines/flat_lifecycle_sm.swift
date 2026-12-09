@@ -221,11 +221,11 @@ public final class FlatLifecyclePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> FlatLifecycleState {
-        preconditionFailure("FlatLifecyclePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("FlatLifecyclePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [FlatLifecycleTarget] {
-        preconditionFailure("FlatLifecyclePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("FlatLifecyclePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [FlatLifecycleState]? { nil }

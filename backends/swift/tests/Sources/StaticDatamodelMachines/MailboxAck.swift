@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 5a1aa51ca5a8db7035ce9d7d91cc1a8dbefd495dd1a69b8489d65864a9902e3a
+// source-hash: aa4cbccc014ac64f6c0efaf93e6bb1a7b53485e687b1732f228738cbe9bb5a50
 // source: sce:std/sync/mailbox_ack.scxml
 // SCE-MAP: mailbox_ack.scxml:19 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_MailboxAck_5a1aa51ca5a8db70 {}
+public enum SceDocumentDigest_MailboxAck_aa4cbccc014ac64f {}
 
 public enum MailboxAck {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x5a1aa51ca5a8db70
+    public static let sceDocumentDigest: UInt64 = 0xaa4cbccc014ac64f
 
     public static func mailboxAck(_ queue: [MailboxSlotPayload], _ acked: [EnvelopeIdPayload]) -> [MailboxSlotPayload] {
         var out: [MailboxSlotPayload] = []

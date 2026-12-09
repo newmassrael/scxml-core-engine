@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 7a884975aff1e186afc56b15383a61c957ddf9d1181a778de4afbe1f5e18e5a3
+// source-hash: e23c7d04d65b9949d345f67d5caf2a736051ec23e30ac28859085ee3594b6926
 // source: algorithm_item_status_count.scxml
 // SCE-MAP: algorithm_item_status_count.scxml:8 :: _forge_body
 
@@ -21,7 +21,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x7a884975aff1e186
+const SceDocumentDigest uint64 = 0xe23c7d04d65b9949
 
 func ItemStatusCount(items []sce_schema_item.SchemaItemPayload, status sce_enum_item_status.EnumItemStatus) (sceValue uint32, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

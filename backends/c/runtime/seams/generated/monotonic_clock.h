@@ -7,8 +7,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_MONOTONIC_CLOCK_H
-#define SCE_FORGE_MONOTONIC_CLOCK_H
+#ifndef SCE_C_GENERATED_MONOTONIC_CLOCK_H
+#define SCE_C_GENERATED_MONOTONIC_CLOCK_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -153,4 +153,4 @@ int monotonic_clock_enter_now_ms(struct monotonic_clock_caller *sce_seam_caller,
 }
 #endif
 
-#endif  /* SCE_FORGE_MONOTONIC_CLOCK_H */
+#endif  /* SCE_C_GENERATED_MONOTONIC_CLOCK_H */

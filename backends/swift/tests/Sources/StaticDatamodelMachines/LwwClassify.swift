@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 533d8f78a8cbc427aa89f7466cf12ebbc93a9eea96cdf78a99a00f2d7db8a53a
+// source-hash: af15a045f24051360c6147ceba1894703b174b4c624431f85d6187446dcf242c
 // source: sce:std/merge/lww_classify.scxml
 // SCE-MAP: lww_classify.scxml:24 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_LwwClassify_533d8f78a8cbc427 {}
+public enum SceDocumentDigest_LwwClassify_af15a045f2405136 {}
 
 public enum LwwClassify {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x533d8f78a8cbc427
+    public static let sceDocumentDigest: UInt64 = 0xaf15a045f2405136
 
     public static func lwwClassify(_ logged: [HlcTimestampPayload], _ msg: HlcTimestampPayload) -> UInt8 {
         var duplicate: Bool = false

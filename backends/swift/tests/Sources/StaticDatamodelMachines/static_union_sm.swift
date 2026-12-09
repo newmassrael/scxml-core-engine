@@ -278,7 +278,7 @@ public enum StaticUnionUnionShapeUnion: Equatable, Sendable {
 
     public var provenCircle: StaticUnionRadiusRecord {
         guard case .circle(let sceRecord) = self else {
-            preconditionFailure("a value of union_shape read as circle is in another case")
+            Swift.preconditionFailure("a value of union_shape read as circle is in another case")
         }
         return sceRecord
     }
@@ -290,7 +290,7 @@ public enum StaticUnionUnionShapeUnion: Equatable, Sendable {
 
     public var provenDisc: StaticUnionRadiusRecord {
         guard case .disc(let sceRecord) = self else {
-            preconditionFailure("a value of union_shape read as disc is in another case")
+            Swift.preconditionFailure("a value of union_shape read as disc is in another case")
         }
         return sceRecord
     }
@@ -302,7 +302,7 @@ public enum StaticUnionUnionShapeUnion: Equatable, Sendable {
 
     public var provenRect: StaticUnionRectRecord {
         guard case .rect(let sceRecord) = self else {
-            preconditionFailure("a value of union_shape read as rect is in another case")
+            Swift.preconditionFailure("a value of union_shape read as rect is in another case")
         }
         return sceRecord
     }
@@ -314,7 +314,7 @@ public enum StaticUnionUnionShapeUnion: Equatable, Sendable {
 
     public var provenLabel: StaticUnionLabelRecord {
         guard case .label(let sceRecord) = self else {
-            preconditionFailure("a value of union_shape read as label is in another case")
+            Swift.preconditionFailure("a value of union_shape read as label is in another case")
         }
         return sceRecord
     }
@@ -326,7 +326,7 @@ public enum StaticUnionUnionShapeUnion: Equatable, Sendable {
 
     public var provenPath: StaticUnionPathRecord {
         guard case .path(let sceRecord) = self else {
-            preconditionFailure("a value of union_shape read as path is in another case")
+            Swift.preconditionFailure("a value of union_shape read as path is in another case")
         }
         return sceRecord
     }
@@ -343,7 +343,7 @@ public enum StaticUnionUnionShapeUnion: Equatable, Sendable {
         case .disc(let sceRecord):
             return sceRecord.radius
         default:
-            preconditionFailure("a value of union_shape read as radius is in another case")
+            Swift.preconditionFailure("a value of union_shape read as radius is in another case")
         }
     }
 
@@ -358,7 +358,7 @@ public enum StaticUnionUnionShapeUnion: Equatable, Sendable {
                 sceRecord.radius = newValue
                 self = .disc(sceRecord)
             default:
-                preconditionFailure("a value of union_shape read as radius is in another case")
+                Swift.preconditionFailure("a value of union_shape read as radius is in another case")
             }
         }
     }
@@ -1183,11 +1183,11 @@ public final class StaticUnionPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticUnionState {
-        preconditionFailure("StaticUnionPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticUnionPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticUnionTarget] {
-        preconditionFailure("StaticUnionPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticUnionPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticUnionState]? { nil }

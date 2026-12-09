@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0fbddaacb0929e8ad90869b26ffa965fb426df54d709f78595861c487419adf5
+// source-hash: 1236bd6e70ebe857f5732c2388a38cd3b054ce609c2a9d1eb582863cbc1993d8
 // source: sce:std/merge/lww_write.scxml
 // SCE-MAP: lww_write.scxml:24 :: _forge_body
 
@@ -22,7 +22,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x0fbddaacb0929e8a
+const SceDocumentDigest uint64 = 0x1236bd6e70ebe857
 
 func LwwWrite(cells []sce_lww_cell.LwwCellPayload, write sce_lww_cell.LwwCellPayload) (sceValue []sce_lww_cell.LwwCellPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

@@ -348,11 +348,11 @@ public final class StaticRecordStringPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticRecordStringState {
-        preconditionFailure("StaticRecordStringPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticRecordStringPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticRecordStringTarget] {
-        preconditionFailure("StaticRecordStringPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticRecordStringPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticRecordStringState]? { nil }

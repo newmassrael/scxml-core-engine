@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: da0da5024efacdbb19f79f42113228f86b0bf445779b53c02e5da450ca93482c
+// source-hash: 711f0770a03f932b610795446ebecf873aa60065ba94ab709cdb596a93434934
 // source: sce:std/hash/murmur3_32.scxml
-// SCE-MAP: murmur3_32.scxml:27 :: _forge_body
+// SCE-MAP: murmur3_32.scxml:29 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_Murmur332_da0da5024efacdbb {}
+public enum SceDocumentDigest_Murmur332_711f0770a03f932b {}
 
 public enum Murmur332 {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xda0da5024efacdbb
+    public static let sceDocumentDigest: UInt64 = 0x711f0770a03f932b
 
     public static func murmur332(_ data: [UInt8], _ seed: UInt32) -> UInt32 {
         let n: UInt32 = UInt32(truncatingIfNeeded: data.count)

@@ -313,11 +313,11 @@ public final class StaticStringCapacityPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticStringCapacityState {
-        preconditionFailure("StaticStringCapacityPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStringCapacityPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticStringCapacityTarget] {
-        preconditionFailure("StaticStringCapacityPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStringCapacityPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticStringCapacityState]? { nil }

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3877ca531470def51494583d7062ab6f0ee5afd1dcad19114040d4072a7c12f5
+// source-hash: fcfd9366df67a95ebff7d438ea382061c627f5468a40b5b6e6adcadb38ee64ed
 // source: sce:std/merge/mv_value_drop.scxml
 // SCE-MAP: mv_value_drop.scxml:16 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x3877ca531470def5
+const SceDocumentDigest uint64 = 0xfcfd9366df67a95e
 
 func MvValueDrop(values []sce_mv_value.MvValuePayload, gone sce_mv_value.MvValuePayload) (sceValue []sce_mv_value.MvValuePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1b09b26844bd7aeafbe438623f7f4fb69e40ce6fd255a80190f6156741fc7dc6
+// source-hash: 6f74251d767a074734cc909d5041e50673e7d97b5386d29f13fad7da1fa29650
 // source: dedup_holds.scxml
 // SCE-MAP: dedup_holds.scxml:15 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_DedupHolds_1b09b26844bd7aea {}
+public enum SceDocumentDigest_DedupHolds_6f74251d767a0747 {}
 
 public enum DedupHolds {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x1b09b26844bd7aea
+    public static let sceDocumentDigest: UInt64 = 0x6f74251d767a0747
 
     public static func dedupHolds(_ window: [EnvelopeIdPayload], _ id: EnvelopeIdPayload) -> Bool {
         var held: Bool = false

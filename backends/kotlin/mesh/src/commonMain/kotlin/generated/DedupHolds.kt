@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1b09b26844bd7aeafbe438623f7f4fb69e40ce6fd255a80190f6156741fc7dc6
+// source-hash: 6f74251d767a074734cc909d5041e50673e7d97b5386d29f13fad7da1fa29650
 // source: dedup_holds.scxml
 // SCE-MAP: dedup_holds.scxml:15 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.dedup_holds
 import com.sce.generated.envelope_id.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x1b09b26844bd7aeauL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x6f74251d767a0747uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_1b09b26844bd7aea: ULong = 0x1b09b26844bd7aeauL
+const val SCE_DOCUMENT_DIGEST_6f74251d767a0747: ULong = 0x6f74251d767a0747uL
 
 fun dedupHolds(window: List<EnvelopeIdPayload>, id: EnvelopeIdPayload): Boolean {
     var held: Boolean = false

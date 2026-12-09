@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: fbf6d74eed288a955e76ccdcaaf966f2b277b20786c37dd95086908e29bc362c
+// source-hash: bf1c371ead5890a8df34a929a01b31b28f71d4f975fb940b41501bcea66e7739
 // source: sce:std/sync/mailbox_resume.scxml
 // SCE-MAP: mailbox_resume.scxml:35 :: _forge_body
 
@@ -19,37 +19,33 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_MailboxResume_fbf6d74eed288a95 {}
+public enum SceDocumentDigest_MailboxResume_bf1c371ead5890a8 {}
 
 public enum MailboxResume {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xfbf6d74eed288a95
+    public static let sceDocumentDigest: UInt64 = 0xbf1c371ead5890a8
 
     public static func mailboxResume(_ restored: Int64, _ held: [Int64], _ cursors: [Int64]) throws(AlgorithmError) -> Int64 {
         if !(restored >= 0) {
             throw AlgorithmError.precondition
         }
         var next: Int64 = restored
-        var i: UInt32 = 0
-        while i < UInt32(truncatingIfNeeded: held.count) {
-            if !(held[Int(i)] >= 0) {
+        for heldId in held {
+            if !(heldId >= 0) {
                 throw AlgorithmError.precondition
             }
-            if held[Int(i)] > next {
-                next = held[Int(i)]
+            if heldId > next {
+                next = heldId
             }
-            i = i + 1
         }
-        i = 0
-        while i < UInt32(truncatingIfNeeded: cursors.count) {
-            if !(cursors[Int(i)] >= 0) {
+        for cursor in cursors {
+            if !(cursor >= 0) {
                 throw AlgorithmError.precondition
             }
-            if cursors[Int(i)] > next {
-                next = cursors[Int(i)]
+            if cursor > next {
+                next = cursor
             }
-            i = i + 1
         }
         if !(next < 9223372036854775807) {
             throw AlgorithmError.precondition

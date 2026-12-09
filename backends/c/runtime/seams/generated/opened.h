@@ -8,8 +8,8 @@
 /* Event name: link.opened */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_OPENED_H
-#define SCE_FORGE_OPENED_H
+#ifndef SCE_C_GENERATED_OPENED_H
+#define SCE_C_GENERATED_OPENED_H
 
 /* The digest of the document this unit is generated from (docs/adr/0174): a unit
  * that names this header by its path is held to it where the two are compiled. */
@@ -122,4 +122,4 @@ typedef struct {
     bool reliable;
 } OpenedPayload_t;
 
-#endif  /* SCE_FORGE_OPENED_H */
+#endif  /* SCE_C_GENERATED_OPENED_H */

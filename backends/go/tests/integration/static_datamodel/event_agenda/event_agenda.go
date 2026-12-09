@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ea50e41aa70e5755026c1deed740bc864632b6c7ef821e77531f2a3ee7dd5f06
+// source-hash: c78f2590bc23ad5cbf13e0a4af1496945046e61e1cb2ed601954d5f85109cef3
 // source: event_agenda.scxml
-// SCE-MAP: event_agenda.scxml:71 :: _forge_body
+// SCE-MAP: event_agenda.scxml:73 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -24,7 +24,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0xea50e41aa70e5755
+const SceDocumentDigest uint64 = 0xc78f2590bc23ad5c
 
 func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_value.MvValuePayload, id uint64, windowStart int64, windowEnd int64, skip uint32) (sceValue []sce_event_occurrence.EventOccurrencePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
@@ -140,6 +140,162 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
         var months0 int64 = y0 * 12 + m0 - 1
         if sceFailure.Failed() {
             return sceValue, sceFailure.Err()
+        }
+        leftDays := make([]int64, 0, 512)
+        if sceFailure.Failed() {
+            return sceValue, sceFailure.Err()
+        }
+        leftOut := make([]bool, 0, 512)
+        if sceFailure.Failed() {
+            return sceValue, sceFailure.Err()
+        }
+        leftTwice := make([]bool, 0, 512)
+        if sceFailure.Failed() {
+            return sceValue, sceFailure.Err()
+        }
+        var leftCount uint32 = 0
+        if sceFailure.Failed() {
+            return sceValue, sceFailure.Err()
+        }
+        for _, ev := range values {
+            if sceCond3 := ev.Id == id && ev.Field >= 64 && ev.Field < 65536; sceFailure.Failed() {
+                return sceValue, sceFailure.Err()
+            } else if sceCond3 {
+                leftCount = scealgorithm.AddUint32(&sceFailure, leftCount, 1);
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+            }
+        }
+        var leftStarted bool = false
+        if sceFailure.Failed() {
+            return sceValue, sceFailure.Err()
+        }
+        var leftLast uint64 = 0
+        if sceFailure.Failed() {
+            return sceValue, sceFailure.Err()
+        }
+        for {
+            sceCond2 := leftCount > 0
+            if sceFailure.Failed() {
+                return sceValue, sceFailure.Err()
+            }
+            if !sceCond2 {
+                break
+            }
+            leftCount = leftCount - 1;
+            if sceFailure.Failed() {
+                return sceValue, sceFailure.Err()
+            }
+            var leftChosen bool = false
+            if sceFailure.Failed() {
+                return sceValue, sceFailure.Err()
+            }
+            var leftBest uint64 = 0
+            if sceFailure.Failed() {
+                return sceValue, sceFailure.Err()
+            }
+            for _, ew := range values {
+                if sceCond4 := ew.Id == id && ew.Field >= 64 && ew.Field < 65536 && (!leftStarted || ew.Field > leftLast) && (!leftChosen || ew.Field < leftBest); sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                } else if sceCond4 {
+                    leftChosen = true;
+                    if sceFailure.Failed() {
+                        return sceValue, sceFailure.Err()
+                    }
+                    leftBest = ew.Field;
+                    if sceFailure.Failed() {
+                        return sceValue, sceFailure.Err()
+                    }
+                }
+            }
+            if sceCond3 := leftChosen; sceFailure.Failed() {
+                return sceValue, sceFailure.Err()
+            } else if sceCond3 {
+                var xfound bool = false
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                var xheld int64 = 0
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                var xw int64 = 0
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                var xc uint32 = 0
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                var xn uint64 = 0
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                var xv int64 = 0
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                for _, wx := range values {
+                    if sceCond5 := wx.Id == id && wx.Field == leftBest; sceFailure.Failed() {
+                        return sceValue, sceFailure.Err()
+                    } else if sceCond5 {
+                        xheld = scealgorithm.AddInt64(&sceFailure, xheld, 1);
+                        if sceFailure.Failed() {
+                            return sceValue, sceFailure.Err()
+                        }
+                        if sceCond6 := !xfound || sce_event_later.EventLater(wx.WallTime, wx.Counter, wx.NodeId, xw, xc, xn); sceFailure.Failed() {
+                            return sceValue, sceFailure.Err()
+                        } else if sceCond6 {
+                            xfound = true;
+                            if sceFailure.Failed() {
+                                return sceValue, sceFailure.Err()
+                            }
+                            xw = wx.WallTime;
+                            if sceFailure.Failed() {
+                                return sceValue, sceFailure.Err()
+                            }
+                            xc = wx.Counter;
+                            if sceFailure.Failed() {
+                                return sceValue, sceFailure.Err()
+                            }
+                            xn = wx.NodeId;
+                            if sceFailure.Failed() {
+                                return sceValue, sceFailure.Err()
+                            }
+                            xv = wx.Value;
+                            if sceFailure.Failed() {
+                                return sceValue, sceFailure.Err()
+                            }
+                        }
+                    }
+                }
+                leftDays = append(leftDays, int64(scealgorithm.NarrowInt64FromUint(&sceFailure, uint64(scealgorithm.SubUint64(&sceFailure, leftBest, 64)))))
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                leftOut = append(leftOut, bool(xfound && xv == 1))
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                leftTwice = append(leftTwice, bool(xheld > 1))
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                leftStarted = true;
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+                leftLast = leftBest;
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+            } else {
+                leftCount = 0;
+                if sceFailure.Failed() {
+                    return sceValue, sceFailure.Err()
+                }
+            }
         }
         var p_ int64 = 0
         if sceFailure.Failed() {
@@ -350,78 +506,58 @@ func EventAgenda(s sce_event_schedule.EventSchedulePayload, values []sce_mv_valu
                                         if sceCond10 := dd >= 0 && dd < 65472; sceFailure.Failed() {
                                             return sceValue, sceFailure.Err()
                                         } else if sceCond10 {
-                                            var xfield uint64 = uint64(dd + 64)
+                                            var lo int64 = 0
                                             if sceFailure.Failed() {
                                                 return sceValue, sceFailure.Err()
                                             }
-                                            var xfound bool = false
+                                            var hi int64 = int64(len(leftDays))
                                             if sceFailure.Failed() {
                                                 return sceValue, sceFailure.Err()
                                             }
-                                            var xheld int64 = 0
-                                            if sceFailure.Failed() {
-                                                return sceValue, sceFailure.Err()
-                                            }
-                                            var xw int64 = 0
-                                            if sceFailure.Failed() {
-                                                return sceValue, sceFailure.Err()
-                                            }
-                                            var xc uint32 = 0
-                                            if sceFailure.Failed() {
-                                                return sceValue, sceFailure.Err()
-                                            }
-                                            var xn uint64 = 0
-                                            if sceFailure.Failed() {
-                                                return sceValue, sceFailure.Err()
-                                            }
-                                            var xv int64 = 0
-                                            if sceFailure.Failed() {
-                                                return sceValue, sceFailure.Err()
-                                            }
-                                            for _, wx := range values {
-                                                if sceCond12 := wx.Id == id && wx.Field == xfield; sceFailure.Failed() {
+                                            for {
+                                                sceCond11 := lo < hi
+                                                if sceFailure.Failed() {
+                                                    return sceValue, sceFailure.Err()
+                                                }
+                                                if !sceCond11 {
+                                                    break
+                                                }
+                                                var mid int64 = scealgorithm.AddInt64(&sceFailure, lo, hi) / 2
+                                                if sceFailure.Failed() {
+                                                    return sceValue, sceFailure.Err()
+                                                }
+                                                if sceCond12 := scealgorithm.At(&sceFailure, leftDays[:], int64(mid)) < dd; sceFailure.Failed() {
                                                     return sceValue, sceFailure.Err()
                                                 } else if sceCond12 {
-                                                    xheld = scealgorithm.AddInt64(&sceFailure, xheld, 1);
+                                                    lo = mid + 1;
                                                     if sceFailure.Failed() {
                                                         return sceValue, sceFailure.Err()
                                                     }
-                                                    if sceCond13 := !xfound || sce_event_later.EventLater(wx.WallTime, wx.Counter, wx.NodeId, xw, xc, xn); sceFailure.Failed() {
+                                                } else {
+                                                    hi = mid;
+                                                    if sceFailure.Failed() {
+                                                        return sceValue, sceFailure.Err()
+                                                    }
+                                                }
+                                            }
+                                            if sceCond11 := lo < int64(len(leftDays)); sceFailure.Failed() {
+                                                return sceValue, sceFailure.Err()
+                                            } else if sceCond11 {
+                                                if sceCond12 := scealgorithm.At(&sceFailure, leftDays[:], int64(lo)) == dd; sceFailure.Failed() {
+                                                    return sceValue, sceFailure.Err()
+                                                } else if sceCond12 {
+                                                    excluded = scealgorithm.At(&sceFailure, leftOut[:], int64(lo));
+                                                    if sceFailure.Failed() {
+                                                        return sceValue, sceFailure.Err()
+                                                    }
+                                                    if sceCond13 := scealgorithm.At(&sceFailure, leftTwice[:], int64(lo)); sceFailure.Failed() {
                                                         return sceValue, sceFailure.Err()
                                                     } else if sceCond13 {
-                                                        xfound = true;
-                                                        if sceFailure.Failed() {
-                                                            return sceValue, sceFailure.Err()
-                                                        }
-                                                        xw = wx.WallTime;
-                                                        if sceFailure.Failed() {
-                                                            return sceValue, sceFailure.Err()
-                                                        }
-                                                        xc = wx.Counter;
-                                                        if sceFailure.Failed() {
-                                                            return sceValue, sceFailure.Err()
-                                                        }
-                                                        xn = wx.NodeId;
-                                                        if sceFailure.Failed() {
-                                                            return sceValue, sceFailure.Err()
-                                                        }
-                                                        xv = wx.Value;
+                                                        mark = 1;
                                                         if sceFailure.Failed() {
                                                             return sceValue, sceFailure.Err()
                                                         }
                                                     }
-                                                }
-                                            }
-                                            excluded = xfound && xv == 1;
-                                            if sceFailure.Failed() {
-                                                return sceValue, sceFailure.Err()
-                                            }
-                                            if sceCond11 := xheld > 1; sceFailure.Failed() {
-                                                return sceValue, sceFailure.Err()
-                                            } else if sceCond11 {
-                                                mark = 1;
-                                                if sceFailure.Failed() {
-                                                    return sceValue, sceFailure.Err()
                                                 }
                                             }
                                         }

@@ -135,7 +135,7 @@ public final class RecordingStaticLeaseActions: StaticLeaseActions {
 
     public func heardMs() -> UInt64 {
         guard let value = inputHeardMs else {
-            preconditionFailure("RecordingStaticLeaseActions was given no value of the input `heard_ms` (setHeardMs) before a turn that reads it")
+            Swift.preconditionFailure("RecordingStaticLeaseActions was given no value of the input `heard_ms` (setHeardMs) before a turn that reads it")
         }
         return value
     }
@@ -434,11 +434,11 @@ public final class StaticLeasePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticLeaseState {
-        preconditionFailure("StaticLeasePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticLeasePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticLeaseTarget] {
-        preconditionFailure("StaticLeasePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticLeasePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticLeaseState]? { nil }

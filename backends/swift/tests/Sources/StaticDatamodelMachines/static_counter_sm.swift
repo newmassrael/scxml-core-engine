@@ -286,11 +286,11 @@ public final class StaticCounterPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticCounterState {
-        preconditionFailure("StaticCounterPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticCounterPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticCounterTarget] {
-        preconditionFailure("StaticCounterPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticCounterPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticCounterState]? { nil }
@@ -408,7 +408,7 @@ public final class StaticCounterPolicy: InvocablePolicy {
             sceBlock: do {
 
 
-                print("count" + String(describing: self.vCount))
+                Swift.print("count" + String(describing: self.vCount))
 
             }
         default:

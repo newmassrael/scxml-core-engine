@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 0efed258a6aba904abbf05dfcd430318b8eb1cee6c032ef37b5fa06658b7298f
+// source-hash: 8051929639a7566702fc970e1bf3248b3c0f3b17bc4c8863142758cc10771af6
 // source: algorithm_item_status_of.scxml
 // SCE-MAP: algorithm_item_status_of.scxml:9 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x0efed258a6aba904
+const SceDocumentDigest uint64 = 0x8051929639a75667
 
 func ItemStatusOf(items []sce_schema_item.SchemaItemPayload, id uint32) sce_enum_item_status.EnumItemStatus {
     var found sce_enum_item_status.EnumItemStatus = sce_enum_item_status.EnumItemStatusOpen

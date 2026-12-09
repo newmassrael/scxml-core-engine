@@ -328,11 +328,11 @@ public final class StaticInvokeHybridPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeHybridState {
-        preconditionFailure("StaticInvokeHybridPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeHybridPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeHybridTarget] {
-        preconditionFailure("StaticInvokeHybridPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeHybridPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeHybridState]? { nil }
@@ -1053,16 +1053,16 @@ public final class StaticInvokeHybridPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneFirstRun, let due = sceInvokeChildFirstRun?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneLossyRun, let due = sceInvokeChildLossyRun?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneMissingRun, let due = sceInvokeChildMissingRun?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneSecondRun, let due = sceInvokeChildSecondRun?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

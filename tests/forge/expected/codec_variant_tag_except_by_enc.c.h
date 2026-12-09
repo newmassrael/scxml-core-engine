@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_VARIANT_TAG_EXCEPT_BY_ENC_H
-#define SCE_FORGE_CODEC_VARIANT_TAG_EXCEPT_BY_ENC_H
+#ifndef SCE_C_GENERATED_CODEC_VARIANT_TAG_EXCEPT_BY_ENC_H
+#define SCE_C_GENERATED_CODEC_VARIANT_TAG_EXCEPT_BY_ENC_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 #include "codec_variant_tag_except_unit.h"
 #include "codec_variant_tag_except_qos.h"
 #include "codec_variant_tag_except_timestamp.h"
@@ -275,4 +275,4 @@ static inline uint8_t codec_variant_tag_except_by_enc_tag(const codec_variant_ta
     return 0;
 }
 
-#endif  /* SCE_FORGE_CODEC_VARIANT_TAG_EXCEPT_BY_ENC_H */
+#endif  /* SCE_C_GENERATED_CODEC_VARIANT_TAG_EXCEPT_BY_ENC_H */

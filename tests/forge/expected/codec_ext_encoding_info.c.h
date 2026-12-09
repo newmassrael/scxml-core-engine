@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_EXT_ENCODING_INFO_H
-#define SCE_FORGE_CODEC_EXT_ENCODING_INFO_H
+#ifndef SCE_C_GENERATED_CODEC_EXT_ENCODING_INFO_H
+#define SCE_C_GENERATED_CODEC_EXT_ENCODING_INFO_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 
 #define CODEC_EXT_ENCODING_INFO_MIN_BYTES 2
 #define CODEC_EXT_ENCODING_INFO_MAX_BYTES 70
@@ -319,4 +319,4 @@ static inline void codec_ext_encoding_info_set_has_schema(codec_ext_encoding_inf
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_EXT_ENCODING_INFO_H */
+#endif  /* SCE_C_GENERATED_CODEC_EXT_ENCODING_INFO_H */

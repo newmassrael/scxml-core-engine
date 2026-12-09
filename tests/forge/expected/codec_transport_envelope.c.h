@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_TRANSPORT_ENVELOPE_H
-#define SCE_FORGE_CODEC_TRANSPORT_ENVELOPE_H
+#ifndef SCE_C_GENERATED_CODEC_TRANSPORT_ENVELOPE_H
+#define SCE_C_GENERATED_CODEC_TRANSPORT_ENVELOPE_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 #include "codec_zenoh_init_body.h"
 #include "codec_zenoh_open_body.h"
 #include "codec_zenoh_close.h"
@@ -495,4 +495,4 @@ static inline void codec_transport_envelope_set_z(codec_transport_envelope_t *se
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_TRANSPORT_ENVELOPE_H */
+#endif  /* SCE_C_GENERATED_CODEC_TRANSPORT_ENVELOPE_H */

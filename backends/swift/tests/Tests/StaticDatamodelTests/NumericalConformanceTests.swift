@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: ea60f4603695fbcea730564ebe3184bbf616df6653f92234b9eb563cbd10169c
+// source-hash: 04046e2fa63e7e18e909675bce8e611f90673fe2d2dc03d5f94fa38e7a2929d8
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -48,14 +48,14 @@ private let oracle: JSONValue = {
     do {
         return try parseJSON(String(contentsOfFile: path, encoding: .utf8))
     } catch {
-        fatalError("the numerical oracle is not readable at \(path): \(error)")
+        Swift.fatalError("the numerical oracle is not readable at \(path): \(error)")
     }
 }()
 
 /// The largest difference two reals may have and still be the same value.
 private let tolerance: Double = {
     guard case .number(let text)? = oracle.member("float_tolerance"), let value = Double(text) else {
-        fatalError("the oracle states no float_tolerance")
+        Swift.fatalError("the oracle states no float_tolerance")
     }
     return value
 }()
@@ -139,7 +139,7 @@ private func oracleOptional<T>(_ value: JSONValue?, _ read: (JSONValue?) throws 
 }
 
 private func expectClose(_ actual: Double, _ expected: Double, _ label: String) {
-    #expect(abs(actual - expected) <= tolerance, "\(label): actual=\(actual) expected=\(expected) tol=\(tolerance)")
+    #expect(Swift.abs(actual - expected) <= tolerance, "\(label): actual=\(actual) expected=\(expected) tol=\(tolerance)")
 }
 
 // MARK: - interpolation: interpolation_1d_linear
@@ -3219,6 +3219,62 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
         let expected = try oracleInteger(testCase.member("expected"), as: Int64.self)
         #expect(returned == expected, "algorithm_list_param_sum")
+    }}
+
+// MARK: - algorithm: algorithm_list_below
+
+@Test func algorithmListBelowMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_list_below") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleArray(args[0]).map { try oracleInteger($0, as: Int32.self) }
+        let arg1 = try oracleInteger(args[1], as: Int32.self)
+        let outcome = Result { try AlgorithmListBelow.algorithmListBelow(arg0, arg1) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "algorithm_list_below")
+            case .failure(let error):
+                Issue.record("algorithm_list_below: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("algorithm_list_below: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("algorithm_list_below: the case expects a value, got \(outcome)")
+            continue
+        }
+        let expected = try oracleArray(testCase.member("expected")).map { try oracleInteger($0, as: Int32.self) }
+        #expect(returned == expected, "algorithm_list_below")
+    }}
+
+// MARK: - algorithm: algorithm_list_call_whole
+
+@Test func algorithmListCallWholeMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_list_call_whole") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleArray(args[0]).map { try oracleInteger($0, as: Int32.self) }
+        let arg1 = try oracleInteger(args[1], as: Int32.self)
+        let outcome = Result { try AlgorithmListCallWhole.algorithmListCallWhole(arg0, arg1) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "algorithm_list_call_whole")
+            case .failure(let error):
+                Issue.record("algorithm_list_call_whole: the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("algorithm_list_call_whole: the case expects a failure, got \(value)")
+            }
+            continue
+        }
+        guard case .success(let returned) = outcome else {
+            Issue.record("algorithm_list_call_whole: the case expects a value, got \(outcome)")
+            continue
+        }
+        let expected = try oracleArray(testCase.member("expected")).map { try oracleInteger($0, as: Int32.self) }
+        #expect(returned == expected, "algorithm_list_call_whole")
     }}
 
 // MARK: - algorithm: algorithm_crc16
@@ -17694,4 +17750,50 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
     let expected2 = try oracleNumberText(fields[2].member("value"))
     #expect(String(payload.status) == expected2, "event_schema_sensor_sample.status")
 }
+
+// MARK: - tensor-graph: tensor_graph_mlp
+
+@Test func tensorGraphMlpMatchesReference() throws {
+
+    let cases = try oracleCases("tensor_graphs", "tensor_graph_mlp")
+    #expect(!cases.isEmpty, "tensor_graph_mlp: the oracle states no case")
+    for (at, testCase) in cases.enumerated() {
+        let given = testCase.member("inputs")
+        let input0: [Int8] = try oracleArray(given?.member("x")).map { try oracleInteger($0, as: Int8.self) }
+        guard input0.count == 4 else {
+            Issue.record("tensor_graph_mlp case \(at): the input x is given \(input0.count) elements, and its shape holds 4")
+            continue
+        }
+        let input1: [Int32] = try oracleArray(given?.member("offset")).map { try oracleInteger($0, as: Int32.self) }
+        guard input1.count == 3 else {
+            Issue.record("tensor_graph_mlp case \(at): the input offset is given \(input1.count) elements, and its shape holds 3")
+            continue
+        }
+        let outcome = Result { try TensorGraphMlp.tensorGraphMlp(input0, input1) }
+        if case .text(let fails)? = testCase.member("fails") {
+            switch outcome {
+            case .failure(let error as AlgorithmError):
+                #expect(error.contractName == fails, "tensor_graph_mlp case \(at): the failure")
+            case .failure(let error):
+                Issue.record("tensor_graph_mlp case \(at): the case expects the failure \(fails), got \(error)")
+            case .success(let value):
+                Issue.record("tensor_graph_mlp case \(at): the case expects the failure \(fails), got \(value)")
+            }
+            continue
+        }
+        guard case .success(let outputs) = outcome else {
+            Issue.record("tensor_graph_mlp case \(at): the case expects outputs, got \(outcome)")
+            continue
+        }
+        let expected = testCase.member("outputs")
+        let expected0 = try oracleArray(expected?.member("cls")).map { try oracleInteger($0, as: Int64.self) }
+        let actual0 = outputs.cls.map { Int64($0) }
+        #expect(actual0 == expected0, "tensor_graph_mlp case \(at): the output cls")
+        let expected1 = try oracleArray(expected?.member("scores")).map { try oracleInteger($0, as: Int64.self) }
+        let actual1 = outputs.scores.map { Int64($0) }
+        #expect(actual1 == expected1, "tensor_graph_mlp case \(at): the output scores")
+        let expected2 = try oracleArray(expected?.member("level")).map { try oracleInteger($0, as: Int64.self) }
+        let actual2 = outputs.level.map { Int64($0) }
+        #expect(actual2 == expected2, "tensor_graph_mlp case \(at): the output level")
+    }}
 

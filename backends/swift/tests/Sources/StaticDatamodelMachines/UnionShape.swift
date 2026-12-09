@@ -63,7 +63,7 @@ public enum UnionShape: Equatable, Sendable {
     /// The record of the case `circle`, read where a test of the tag proved the value is in it.
     public var provenCircle: ShapeRadiusPayload {
         guard case .circle(let value) = self else {
-            preconditionFailure("a union_shape read as circle is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_shape read as circle is in \(kind.declaredName)")
         }
         return value
     }
@@ -71,7 +71,7 @@ public enum UnionShape: Equatable, Sendable {
     /// The record of the case `disc`, read where a test of the tag proved the value is in it.
     public var provenDisc: ShapeRadiusPayload {
         guard case .disc(let value) = self else {
-            preconditionFailure("a union_shape read as disc is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_shape read as disc is in \(kind.declaredName)")
         }
         return value
     }
@@ -79,7 +79,7 @@ public enum UnionShape: Equatable, Sendable {
     /// The record of the case `rect`, read where a test of the tag proved the value is in it.
     public var provenRect: ShapeRectPayload {
         guard case .rect(let value) = self else {
-            preconditionFailure("a union_shape read as rect is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_shape read as rect is in \(kind.declaredName)")
         }
         return value
     }
@@ -87,7 +87,7 @@ public enum UnionShape: Equatable, Sendable {
     /// The record of the case `label`, read where a test of the tag proved the value is in it.
     public var provenLabel: ShapeLabelPayload {
         guard case .label(let value) = self else {
-            preconditionFailure("a union_shape read as label is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_shape read as label is in \(kind.declaredName)")
         }
         return value
     }
@@ -95,7 +95,7 @@ public enum UnionShape: Equatable, Sendable {
     /// The record of the case `path`, read where a test of the tag proved the value is in it.
     public var provenPath: ShapePathPayload {
         guard case .path(let value) = self else {
-            preconditionFailure("a union_shape read as path is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_shape read as path is in \(kind.declaredName)")
         }
         return value
     }

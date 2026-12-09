@@ -8,8 +8,8 @@
 /* Event name: collection.slot-index */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_SLOT_INDEX_H
-#define SCE_FORGE_SLOT_INDEX_H
+#ifndef SCE_C_GENERATED_SLOT_INDEX_H
+#define SCE_C_GENERATED_SLOT_INDEX_H
 
 /* The digest of the document this unit is generated from (docs/adr/0174): a unit
  * that names this header by its path is held to it where the two are compiled. */
@@ -94,4 +94,4 @@ typedef struct {
     uint64_t generation;
 } SlotIndexPayload_t;
 
-#endif  /* SCE_FORGE_SLOT_INDEX_H */
+#endif  /* SCE_C_GENERATED_SLOT_INDEX_H */

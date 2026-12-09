@@ -532,11 +532,11 @@ public final class StaticComposedContentPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticComposedContentState {
-        preconditionFailure("StaticComposedContentPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticComposedContentPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticComposedContentTarget] {
-        preconditionFailure("StaticComposedContentPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticComposedContentPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticComposedContentState]? { nil }

@@ -390,11 +390,11 @@ public final class StaticSendContentPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticSendContentState {
-        preconditionFailure("StaticSendContentPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSendContentPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticSendContentTarget] {
-        preconditionFailure("StaticSendContentPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSendContentPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticSendContentState]? { nil }

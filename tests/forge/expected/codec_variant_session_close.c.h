@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_VARIANT_SESSION_CLOSE_H
-#define SCE_FORGE_CODEC_VARIANT_SESSION_CLOSE_H
+#ifndef SCE_C_GENERATED_CODEC_VARIANT_SESSION_CLOSE_H
+#define SCE_C_GENERATED_CODEC_VARIANT_SESSION_CLOSE_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_VARIANT_SESSION_CLOSE_MIN_BYTES 1
 #define CODEC_VARIANT_SESSION_CLOSE_MAX_BYTES 1
@@ -116,4 +116,4 @@ static inline sce_forge_codec_status_t codec_variant_session_close_encode_to_buf
     return _st;
 }
 
-#endif  /* SCE_FORGE_CODEC_VARIANT_SESSION_CLOSE_H */
+#endif  /* SCE_C_GENERATED_CODEC_VARIANT_SESSION_CLOSE_H */

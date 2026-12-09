@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_CHAIN_FLAG_FORWARD_H
-#define SCE_FORGE_CODEC_CHAIN_FLAG_FORWARD_H
+#ifndef SCE_C_GENERATED_CODEC_CHAIN_FLAG_FORWARD_H
+#define SCE_C_GENERATED_CODEC_CHAIN_FLAG_FORWARD_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 #include "codec_chain_flag_entry.h"
 
 #define CODEC_CHAIN_FLAG_FORWARD_MIN_BYTES 1
@@ -295,4 +295,4 @@ static inline void codec_chain_flag_forward_set_e(codec_chain_flag_forward_t *se
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_CHAIN_FLAG_FORWARD_H */
+#endif  /* SCE_C_GENERATED_CODEC_CHAIN_FLAG_FORWARD_H */

@@ -51,10 +51,10 @@ func newPolicy(handler forge.ServiceHandler, vSensorValue uint16, vMode string) 
 	}
 }
 
-func (p *policy) NoneEvent() int             { return eventNone }
-func (p *policy) InitialState() int          { return stateClassify }
-func (p *policy) SetPendingEventData(d string) { p.pendingEventData = d }
-func (p *policy) DoneData() map[string]string  { return p.doneData }
+func (p *policy) NoneEvent() int                  { return eventNone }
+func (p *policy) InitialState() int               { return stateClassify }
+func (p *policy) SceSetPendingEventData(d string) { p.pendingEventData = d }
+func (p *policy) DoneData() map[string]string     { return p.doneData }
 
 func (p *policy) IsFinal(s int) bool {
 	switch s {

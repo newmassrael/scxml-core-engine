@@ -216,11 +216,11 @@ public final class SendParamPayloadSceSynthInvokeInvEmitterPolicy: InvocablePoli
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> SendParamPayloadSceSynthInvokeInvEmitterState {
-        preconditionFailure("SendParamPayloadSceSynthInvokeInvEmitterPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("SendParamPayloadSceSynthInvokeInvEmitterPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [SendParamPayloadSceSynthInvokeInvEmitterTarget] {
-        preconditionFailure("SendParamPayloadSceSynthInvokeInvEmitterPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("SendParamPayloadSceSynthInvokeInvEmitterPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [SendParamPayloadSceSynthInvokeInvEmitterState]? { nil }

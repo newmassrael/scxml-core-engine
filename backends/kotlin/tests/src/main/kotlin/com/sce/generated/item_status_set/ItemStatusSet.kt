@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3e282d33b6936c37d86e56a698ca6ef109801a8127015dbbe26964c760b1ccf8
+// source-hash: 8d17e4ec93667891a8556078136c99a6d04fd74a37a7eef34c53e661b71d4fa6
 // source: algorithm_item_status_set.scxml
 // SCE-MAP: algorithm_item_status_set.scxml:9 :: _forge_body
 
@@ -21,9 +21,9 @@ import com.sce.generated.schema_item.*
 import com.sce.generated.enum_item_status.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x3e282d33b6936c37uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x8d17e4ec93667891uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_3e282d33b6936c37: ULong = 0x3e282d33b6936c37uL
+const val SCE_DOCUMENT_DIGEST_8d17e4ec93667891: ULong = 0x8d17e4ec93667891uL
 
 fun itemStatusSet(items: List<SchemaItemPayload>, id: UInt, status: EnumItemStatus): com.sce.forge.runtime.AlgorithmResult<List<SchemaItemPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

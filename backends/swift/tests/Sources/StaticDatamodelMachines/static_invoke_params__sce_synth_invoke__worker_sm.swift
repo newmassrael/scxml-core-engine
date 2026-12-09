@@ -255,11 +255,11 @@ public final class StaticInvokeParamsSceSynthInvokeWorkerPolicy: InvocablePolicy
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeParamsSceSynthInvokeWorkerState {
-        preconditionFailure("StaticInvokeParamsSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeParamsSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeParamsSceSynthInvokeWorkerTarget] {
-        preconditionFailure("StaticInvokeParamsSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeParamsSceSynthInvokeWorkerPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeParamsSceSynthInvokeWorkerState]? { nil }

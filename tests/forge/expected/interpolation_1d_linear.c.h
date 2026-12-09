@@ -4,8 +4,8 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_INTERPOLATION_1D_LINEAR_H
-#define SCE_FORGE_INTERPOLATION_1D_LINEAR_H
+#ifndef SCE_C_GENERATED_INTERPOLATION_1D_LINEAR_H
+#define SCE_C_GENERATED_INTERPOLATION_1D_LINEAR_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -41,4 +41,4 @@ static inline double interpolation_1d_linear_lookup(uint16_t rpm) {
     return interpolation_1d_linear_values[6 - 1];
 }
 
-#endif  /* SCE_FORGE_INTERPOLATION_1D_LINEAR_H */
+#endif  /* SCE_C_GENERATED_INTERPOLATION_1D_LINEAR_H */

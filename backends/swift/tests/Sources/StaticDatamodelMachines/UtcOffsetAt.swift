@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e30390dfcd2f687a20294ef4a4ce5b83cb20cb383eeee76cfaf21fc512615e7a
+// source-hash: b16ce7f6e663abd35f86672569bd3d132ca7bdd392c4e8994b2fb320e71c0480
 // source: sce:std/time/utc_offset_at.scxml
 // SCE-MAP: utc_offset_at.scxml:25 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_UtcOffsetAt_e30390dfcd2f687a {}
+public enum SceDocumentDigest_UtcOffsetAt_b16ce7f6e663abd3 {}
 
 public enum UtcOffsetAt {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xe30390dfcd2f687a
+    public static let sceDocumentDigest: UInt64 = 0xb16ce7f6e663abd3
 
     public static func utcOffsetAt(_ starts: [Int64], _ offsets: [Int32], _ t: Int64) throws(AlgorithmError) -> Int32 {
         if !(starts.count == offsets.count && starts.count > 0) {
@@ -34,16 +34,20 @@ public enum UtcOffsetAt {
             throw AlgorithmError.precondition
         }
         var k: UInt32 = 0
-        var i: UInt32 = 1
-        while i < UInt32(truncatingIfNeeded: starts.count) {
-            if !(starts[Int(i)] > starts[Int(i - 1)]) {
-                throw AlgorithmError.precondition
+        var i: UInt32 = 0
+        var before: Int64 = 0
+        for start in starts {
+            if i > 0 {
+                if !(start > before) {
+                    throw AlgorithmError.precondition
+                }
+                if start <= t {
+                    k = i
+                }
             }
-            if starts[Int(i)] <= t {
-                k = i
-            }
-            i = i + 1
+            before = start
+            i = (try Checked.add(i, 1))
         }
-        return offsets[Int(k)]
+        return (try Checked.at(offsets, k))
     }
 }

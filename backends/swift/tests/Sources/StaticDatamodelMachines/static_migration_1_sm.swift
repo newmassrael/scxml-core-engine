@@ -270,11 +270,11 @@ public final class StaticMigration1Policy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticMigration1State {
-        preconditionFailure("StaticMigration1Policy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticMigration1Policy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticMigration1Target] {
-        preconditionFailure("StaticMigration1Policy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticMigration1Policy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticMigration1State]? { nil }

@@ -1,12 +1,12 @@
 /* SCE Forge: Auto-generated codec test-vector sidecar (RFC §synth-5-B) */
 /* Companion to codec_zenoh_locator.h — do not edit; regenerate from the source SCXML. */
 
-#ifndef SCE_FORGE_CODEC_ZENOH_LOCATOR_TEST_H
-#define SCE_FORGE_CODEC_ZENOH_LOCATOR_TEST_H
+#ifndef SCE_C_GENERATED_CODEC_ZENOH_LOCATOR_TEST_H
+#define SCE_C_GENERATED_CODEC_ZENOH_LOCATOR_TEST_H
 
 #include <stdint.h>
 #include "sce/text.h"
-#include "sce/forge/test_vector.h"
+#include "sce/c/forge/test_vector.h"
 #include "codec_zenoh_locator.h"
 
 static inline int test_vector_codec_zenoh_locator(void) {
@@ -284,4 +284,4 @@ static inline int test_vector_codec_zenoh_locator(void) {
     return failures;
 }
 
-#endif  /* SCE_FORGE_CODEC_ZENOH_LOCATOR_TEST_H */
+#endif  /* SCE_C_GENERATED_CODEC_ZENOH_LOCATOR_TEST_H */

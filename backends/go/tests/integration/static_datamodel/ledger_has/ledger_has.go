@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 03769a5d9a6225f114abfa8054295302256ea54732f9c1321e81c947d7e4efa2
+// source-hash: 498b4307d534f7e80dfda5e974dc76a91c7b1a940bcb2d7a0520640fee676a01
 // source: algorithm_ledger_has.scxml
 // SCE-MAP: algorithm_ledger_has.scxml:7 :: _forge_body
 
@@ -19,7 +19,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x03769a5d9a6225f1
+const SceDocumentDigest uint64 = 0x498b4307d534f7e8
 
 func LedgerHas(entries []sce_schema_entry.SchemaEntryPayload, id uint32) bool {
     var found bool = false

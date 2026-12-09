@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 8efa6e5bdb979d7a72d99505a1b8e8df1cfdca1e9dcbc9650c45b201c9ec78ec
+// source-hash: 145dfa952170272a6b549ad15cf56a77b0f9a716562123361d0492c1b7bebd7c
 // source: sce:std/text/text_slot_retitled.scxml
 // SCE-MAP: text_slot_retitled.scxml:16 :: _forge_body
 
@@ -20,7 +20,7 @@ import (
 
 // SceDocumentDigest is the digest of the document this unit is generated from
 // (docs/adr/0174): a unit that names this one by its path is held to it.
-const SceDocumentDigest uint64 = 0x8efa6e5bdb979d7a
+const SceDocumentDigest uint64 = 0x145dfa952170272a
 
 func TextSlotRetitled(slots []sce_text_slot.TextSlotPayload) (sceValue []sce_text_slot.TextSlotPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and

@@ -230,11 +230,11 @@ public final class InvokePrecedesExternalDequeueSceSynthInvokeInvWatchPolicy: In
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> InvokePrecedesExternalDequeueSceSynthInvokeInvWatchState {
-        preconditionFailure("InvokePrecedesExternalDequeueSceSynthInvokeInvWatchPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("InvokePrecedesExternalDequeueSceSynthInvokeInvWatchPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [InvokePrecedesExternalDequeueSceSynthInvokeInvWatchTarget] {
-        preconditionFailure("InvokePrecedesExternalDequeueSceSynthInvokeInvWatchPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("InvokePrecedesExternalDequeueSceSynthInvokeInvWatchPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [InvokePrecedesExternalDequeueSceSynthInvokeInvWatchState]? { nil }

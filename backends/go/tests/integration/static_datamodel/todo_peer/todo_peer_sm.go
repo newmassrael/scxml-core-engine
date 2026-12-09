@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: c3c7595e013f7e6d02c494235bec4922b58ea81dce59479c78f1d65eecbbf7b1
+// source-hash: 125c849a451f76b8f99e9f903a2f3007df815b4efb99aad3d2067a6a992f0baf
 // source: todo_peer.scxml
 
 
@@ -1753,12 +1753,12 @@ const TodoPeerLimitTodoRoster uint32 = 64
 // this machine names when every record schema it holds is in its first
 // revision (docs/adr/0045, section 2). The generator computes it once, so it is
 // the text every backend's constant is.
-const TodoPeerSavedShapeFormat2 = "379f1ea604eeed8d97ddd3e711e4ee2dc7d9dbe9fe8ad6209b525ef0cdffa8d8"
+const TodoPeerSavedShapeFormat2 = "7242ab9a06a298e2d30b110d1352607858f41485710ab6e7d1b2cf8d354bac27"
 
 // TodoPeerSavedShapeFormat2Revised is the shape a format-2 saved state
 // of this machine names when it names a later revision of a record schema or
 // an enum.
-const TodoPeerSavedShapeFormat2Revised = "058fbac9afe11b05ed04e463167e6e9c6f314e0e9e008a3e88e4216a917ed9a1"
+const TodoPeerSavedShapeFormat2Revised = "8258d1a1777bf57a764fe29bd66c0191e6c6d4b582e32ac63766be2e86b6cb1a"
 
 // TodoPeerSavedEnumKeys names each enum a value of a saved state of
 // this machine is of, by its document (docs/adr/0044): the key `revisions`
@@ -1773,10 +1773,10 @@ var TodoPeerSavedEnumKeys = [...]string{}
 // one saved at an earlier revision of a record schema is read with each field a
 // later revision added at its default.
 var TodoPeerSavedShape = sce.SavedShape{
-	First:          "379f1ea604eeed8d97ddd3e711e4ee2dc7d9dbe9fe8ad6209b525ef0cdffa8d8",
-	Revised:        "058fbac9afe11b05ed04e463167e6e9c6f314e0e9e008a3e88e4216a917ed9a1",
-	Format2First:   "379f1ea604eeed8d97ddd3e711e4ee2dc7d9dbe9fe8ad6209b525ef0cdffa8d8",
-	Format2Revised: "058fbac9afe11b05ed04e463167e6e9c6f314e0e9e008a3e88e4216a917ed9a1",
+	First:          "7242ab9a06a298e2d30b110d1352607858f41485710ab6e7d1b2cf8d354bac27",
+	Revised:        "8258d1a1777bf57a764fe29bd66c0191e6c6d4b582e32ac63766be2e86b6cb1a",
+	Format2First:   "7242ab9a06a298e2d30b110d1352607858f41485710ab6e7d1b2cf8d354bac27",
+	Format2Revised: "8258d1a1777bf57a764fe29bd66c0191e6c6d4b582e32ac63766be2e86b6cb1a",
 	Records: []sce.RecordLineage{
 		{
 			Event:     "calendar.member",
@@ -2006,7 +2006,7 @@ func TodoPeerJudge(saved *sce.SavedState) error {
 	}
 	if raw, err := grown.Variable("one"); err != nil {
 		return err
-	} else if _, err := sce.SavedReadList(raw, "one", 1024, TodoPeerEntryRecordFromSaved); err != nil {
+	} else if _, err := sce.SavedReadList(raw, "one", 1, TodoPeerEntryRecordFromSaved); err != nil {
 		return err
 	}
 	if raw, err := grown.Variable("entry"); err != nil {
@@ -2265,7 +2265,7 @@ func TodoPeerRestoreAt(policy *TodoPeerPolicy, saved *sce.SavedState, clock sce.
 	if err != nil {
 		return nil, err
 	}
-	read6, err := sce.SavedReadList(raw6, "one", 1024, TodoPeerEntryRecordFromSaved)
+	read6, err := sce.SavedReadList(raw6, "one", 1, TodoPeerEntryRecordFromSaved)
 	if err != nil {
 		return nil, err
 	}
@@ -3952,7 +3952,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 	case TodoPeerStateOpen:
 		switch transitionIndex {
 		case 0:
-//line todo_peer.scxml:260
+//line todo_peer.scxml:272
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != TodoPeerPayloadTagTodoJoin {
@@ -3964,7 +3964,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 			}()
 		case 1:
-//line todo_peer.scxml:265
+//line todo_peer.scxml:277
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != TodoPeerPayloadTagTodoRoom {
@@ -3976,7 +3976,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 			}()
 		case 2:
-//line todo_peer.scxml:272
+//line todo_peer.scxml:284
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != TodoPeerPayloadTagTodoRole {
@@ -3990,7 +3990,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 			}()
 		case 3:
-//line todo_peer.scxml:293
+//line todo_peer.scxml:305
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != TodoPeerPayloadTagTodoEdit {
@@ -4233,7 +4233,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 			}()
 		case 4:
-//line todo_peer.scxml:364
+//line todo_peer.scxml:376
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != TodoPeerPayloadTagRecordListChange {
@@ -4344,7 +4344,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 			}()
 		case 5:
-//line todo_peer.scxml:403
+//line todo_peer.scxml:415
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -4425,7 +4425,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 	// SCE Accepted Subset §2.15: <sce:append target="one">
 
-	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1024 { engine.Raise(sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
+	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1 { engine.Raise(sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
 		return  // W3C SCXML 4.9: the error ends the block
 	}
 
@@ -4491,7 +4491,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 	// SCE Accepted Subset §2.15: <sce:append target="one">
 
-	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1024 { engine.Raise(sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1024")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
+	if func() bool { var sceFailure scealgorithm.Failure; if len(p.vOne) >= 1 { engine.Raise(sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonAssignmentFailed, "<sce:append target='one'>: the list already holds its capacity of 1")); return true }; sceValue := scealgorithm.ElementOf(p.vOne, p.vEntry); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:append target='one'>: an integer operation overflowed or failed")); return true }; p.vOne = append(p.vOne, sceValue); return false }() {
 		return  // W3C SCXML 4.9: the error ends the block
 	}
 
@@ -4511,7 +4511,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 			}()
 		case 6:
-//line todo_peer.scxml:451
+//line todo_peer.scxml:463
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -4597,7 +4597,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 	}
 			}()
 		case 7:
-//line todo_peer.scxml:464
+//line todo_peer.scxml:476
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != TodoPeerPayloadTagTodoAgenda {
@@ -5075,7 +5075,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 			}()
 		case 8:
-//line todo_peer.scxml:584
+//line todo_peer.scxml:596
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != TodoPeerPayloadTagTodoZone {
@@ -5155,7 +5155,7 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 			}()
 		case 9:
-//line todo_peer.scxml:603
+//line todo_peer.scxml:615
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -5200,14 +5200,12 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 
 			}()
 		case 10:
-//line todo_peer.scxml:614
+//line todo_peer.scxml:629
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
 
-	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vRefusals, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='refusals'>: an integer operation overflowed or failed")); return true }; p.vRefusals = sceValue; return false }() {
-		return  // W3C SCXML 4.9: the error ends the block
-	}
+	p.vRefusals = scealgorithm.SaturatingAddUint32(p.vRefusals, 1)
 
 			}()
 		}

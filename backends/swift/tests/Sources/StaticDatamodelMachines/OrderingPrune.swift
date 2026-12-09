@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 828c981ef176c004f9b2a50e715e24fc02170ce678e1d651076f5581f418e25e
+// source-hash: f89f236b72f0f58a5e3690c144f86ea357fa3d3cd3eb3a1ad0410c7fe4387d77
 // source: sce:std/mesh/ordering_prune.scxml
 // SCE-MAP: ordering_prune.scxml:11 :: _forge_body
 
@@ -17,12 +17,12 @@
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_OrderingPrune_828c981ef176c004 {}
+public enum SceDocumentDigest_OrderingPrune_f89f236b72f0f58a {}
 
 public enum OrderingPrune {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x828c981ef176c004
+    public static let sceDocumentDigest: UInt64 = 0xf89f236b72f0f58a
 
     public static func orderingPrune(_ pending: [OrderingSlotPayload], _ next: UInt64) -> [OrderingSlotPayload] {
         var out: [OrderingSlotPayload] = []

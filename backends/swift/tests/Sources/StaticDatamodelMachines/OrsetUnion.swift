@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 24dcea9de13c4f3bbe7ea15cff8a22925693c0d82841f930c9da9dae1f7b5825
+// source-hash: 9f7500381a5ea9deac7a363ec6b618f5a06d3b6e4d6a2a95281f6d72d6f292cf
 // source: sce:std/merge/orset_union.scxml
 // SCE-MAP: orset_union.scxml:23 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_OrsetUnion_24dcea9de13c4f3b {}
+public enum SceDocumentDigest_OrsetUnion_9f7500381a5ea9de {}
 
 public enum OrsetUnion {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x24dcea9de13c4f3b
+    public static let sceDocumentDigest: UInt64 = 0x9f7500381a5ea9de
 
     public static func orsetUnion(_ a: [OrsetEntryPayload], _ b: [OrsetEntryPayload]) throws(AlgorithmError) -> [OrsetEntryPayload] {
         var out: [OrsetEntryPayload] = []

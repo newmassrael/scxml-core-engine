@@ -375,11 +375,11 @@ public final class StaticPayloadBytesPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticPayloadBytesState {
-        preconditionFailure("StaticPayloadBytesPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticPayloadBytesPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticPayloadBytesTarget] {
-        preconditionFailure("StaticPayloadBytesPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticPayloadBytesPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticPayloadBytesState]? { nil }

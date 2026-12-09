@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b1def00e3ac7bf977af90754a215f733bf46d6b4b3ae8ee00f9b3f1cb9fe9e11
+// source-hash: e2262f252bb9858a54714fe54e9109a32e3448b404394cbb0e0c4887cb3865f4
 // source: sce:std/merge/merkle_insert.scxml
 // SCE-MAP: merkle_insert.scxml:33 :: _forge_body
 
@@ -19,12 +19,12 @@ import SceForgeRuntime
 /// Swift compares no two constants as it compiles, so a unit of another module that names
 /// this one by its path imports this type, which a unit of another revision of the document
 /// does not declare.
-public enum SceDocumentDigest_MerkleInsert_b1def00e3ac7bf97 {}
+public enum SceDocumentDigest_MerkleInsert_e2262f252bb9858a {}
 
 public enum MerkleInsert {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0xb1def00e3ac7bf97
+    public static let sceDocumentDigest: UInt64 = 0xe2262f252bb9858a
 
     public static func merkleInsert(_ nodes: [MerkleNodePayload], _ minute: Int64, _ hash: UInt32) throws(AlgorithmError) -> [MerkleNodePayload] {
         if !(minute >= 0 && minute <= 153722867280912) {

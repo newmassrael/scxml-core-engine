@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 201c2cab5ec09a038ee2711905bb9880b83643fb3a8f60755c85d8c1bcc38efa
+// source-hash: 955e16b263fba8189583f43bbd492cc15d2e3a617cfe9c64d08a2da1b4f5de3f
 // source: algorithm_item_pick_first.scxml
 // SCE-MAP: algorithm_item_pick_first.scxml:9 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.item_pick_first
 import com.sce.generated.schema_item_pick.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x201c2cab5ec09a03uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x955e16b263fba818uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_201c2cab5ec09a03: ULong = 0x201c2cab5ec09a03uL
+const val SCE_DOCUMENT_DIGEST_955e16b263fba818: ULong = 0x955e16b263fba818uL
 
 fun itemPickFirst(items: List<SchemaItemPickPayload>, least: Int): SchemaItemPickPayload? {
     var found: SchemaItemPickPayload? = null

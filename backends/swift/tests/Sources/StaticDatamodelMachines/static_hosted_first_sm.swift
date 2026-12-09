@@ -291,11 +291,11 @@ public final class StaticHostedFirstPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticHostedFirstState {
-        preconditionFailure("StaticHostedFirstPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHostedFirstPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticHostedFirstTarget] {
-        preconditionFailure("StaticHostedFirstPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHostedFirstPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticHostedFirstState]? { nil }

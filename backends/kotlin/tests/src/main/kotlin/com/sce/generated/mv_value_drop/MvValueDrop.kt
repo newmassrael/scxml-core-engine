@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 3877ca531470def51494583d7062ab6f0ee5afd1dcad19114040d4072a7c12f5
+// source-hash: fcfd9366df67a95ebff7d438ea382061c627f5468a40b5b6e6adcadb38ee64ed
 // source: sce:std/merge/mv_value_drop.scxml
 // SCE-MAP: mv_value_drop.scxml:16 :: _forge_body
 
@@ -20,9 +20,9 @@ package com.sce.generated.mv_value_drop
 import com.sce.generated.mv_value.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x3877ca531470def5uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0xfcfd9366df67a95euL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_3877ca531470def5: ULong = 0x3877ca531470def5uL
+const val SCE_DOCUMENT_DIGEST_fcfd9366df67a95e: ULong = 0xfcfd9366df67a95euL
 
 fun mvValueDrop(values: List<MvValuePayload>, gone: MvValuePayload): com.sce.forge.runtime.AlgorithmResult<List<MvValuePayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

@@ -225,11 +225,11 @@ public final class AutoforwardDoneInvokePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AutoforwardDoneInvokeState {
-        preconditionFailure("AutoforwardDoneInvokePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardDoneInvokePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AutoforwardDoneInvokeTarget] {
-        preconditionFailure("AutoforwardDoneInvokePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardDoneInvokePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AutoforwardDoneInvokeState]? { nil }
@@ -555,10 +555,10 @@ public final class AutoforwardDoneInvokePolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneInvWatch, let due = sceInvokeChildInvWatch?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneInvShort, let due = sceInvokeChildInvShort?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

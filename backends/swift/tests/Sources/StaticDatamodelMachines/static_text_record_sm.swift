@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e6309856dfb19e76265eccd7b89c9e034bede12e4da20754f9c3f2284c9bf190
+// source-hash: c6cb3732def576fed71d119346a0c2890f5cd217eaa70a7427969e28f1dcf468
 // source: static_text_record.scxml
 
 
@@ -373,11 +373,11 @@ public final class StaticTextRecordPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticTextRecordState {
-        preconditionFailure("StaticTextRecordPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticTextRecordPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticTextRecordTarget] {
-        preconditionFailure("StaticTextRecordPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticTextRecordPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticTextRecordState]? { nil }

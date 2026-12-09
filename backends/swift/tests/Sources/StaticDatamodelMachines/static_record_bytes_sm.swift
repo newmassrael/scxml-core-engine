@@ -384,11 +384,11 @@ public final class StaticRecordBytesPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticRecordBytesState {
-        preconditionFailure("StaticRecordBytesPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticRecordBytesPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticRecordBytesTarget] {
-        preconditionFailure("StaticRecordBytesPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticRecordBytesPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticRecordBytesState]? { nil }

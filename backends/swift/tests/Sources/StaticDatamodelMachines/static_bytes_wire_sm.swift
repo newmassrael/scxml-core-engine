@@ -321,11 +321,11 @@ public final class StaticBytesWirePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticBytesWireState {
-        preconditionFailure("StaticBytesWirePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticBytesWirePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticBytesWireTarget] {
-        preconditionFailure("StaticBytesWirePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticBytesWirePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticBytesWireState]? { nil }
