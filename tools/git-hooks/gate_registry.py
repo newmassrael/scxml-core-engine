@@ -4748,6 +4748,11 @@ def distribution_link_failures(tables: dict[str, dict]) -> list[str]:
 # that needs what a machine may lack skips on that absence instead (a variable
 # a gate sets, a tool it installs), as the forge lanes' history tests do on
 # SCE_QUEUE_HISTORY_DIR.
+#
+# A GoogleTest test compiled only under a preprocessor condition is left out of
+# every build where the condition is false, with no marker at all; the rule
+# holds each such condition to the gates whose build meets it
+# (CONDITIONAL_TESTS, below).
 
 # The ignored tests no gate runs, by `<path>::<name>`, each with why none can.
 IGNORED_WITHOUT_A_GATE: dict[str, str] = {
@@ -4918,13 +4923,225 @@ def unconditional_skips_in(text: str, marker: "re.Pattern[str]") -> list[int]:
             if marker.match(line)]
 
 
+# A GoogleTest test inside a preprocessor conditional is compiled only where the
+# condition holds, and a build where it does not holds no trace of it: no runner
+# reports a test it was never given. On 2026-12-09 the four cases of
+# tests/concurrency/EventQueueManagerThreadSafetyTest.cpp were that. They were
+# compiled only where SCE_THREAD_SAFE is defined, every tree a gate built left
+# it undefined, and a case that skipped in their place was all any run saw.
+#
+# So every condition a test is compiled under is named in CONDITIONAL_TESTS,
+# with the gates whose build meets it and runs the test, each with a witness:
+# a file of the tree and a pattern it holds where that build makes the
+# condition true (the option's default, the definition the gate's configure
+# passes, the image the gate builds in). The rule refuses a test compiled under
+# a condition the table does not name, an entry whose gate is not a gate or
+# whose witness the tree no longer holds, and an entry no test is compiled
+# under.
+#
+# A test's condition is the conjunction of the branches it sits in, outermost
+# first (`conditional_tests_in`): `#ifdef X` is `X`, `#ifndef X` is `!X`,
+# `#if` is its expression with `defined(X)` read as `X`, and a branch after
+# the first is the negation of each branch before it and, for an `#elif`, its
+# own expression. An include guard (`#ifndef X` and then `#define X`) is no
+# condition.
+CONDITIONAL_TESTS: dict[str, tuple[tuple[str, str, str], ...]] = {
+    # The engines' own cases, in every tree that builds the engine: both script
+    # engines are options that default ON, and sce_scripting makes each
+    # definition PUBLIC (sce/CMakeLists.txt).
+    "SCE_ENABLE_LUA": (
+        ("cpp-suite", "sce/CMakeLists.txt", r'^option\(SCE_ENABLE_LUA "[^"]*" ON\)'),),
+    "SCE_ENABLE_QUICKJS": (
+        ("cpp-suite", "sce/CMakeLists.txt", r'^option\(SCE_ENABLE_QUICKJS "[^"]*" ON\)'),),
+    "SCE_ENABLE_LUA && SCE_ENABLE_QUICKJS": (
+        ("cpp-suite", "sce/CMakeLists.txt", r'^option\(SCE_ENABLE_LUA "[^"]*" ON\)'),
+        ("cpp-suite", "sce/CMakeLists.txt", r'^option\(SCE_ENABLE_QUICKJS "[^"]*" ON\)'),
+    ),
+    # The spdlog backend, an option that defaults ON and that sce_base makes
+    # PUBLIC.
+    "SCE_USE_SPDLOG": (
+        ("cpp-suite", "sce/CMakeLists.txt", r'^option\(SCE_USE_SPDLOG "[^"]*" ON\)'),),
+    # Native and Linux: the main tree, built in the host image.
+    "!__EMSCRIPTEN__": (
+        ("cpp-suite", "scripts/gates/cpp-suite.sh", r"^sce_main_build_dir$"),),
+    "!_WIN32": (
+        ("cpp-suite", "tools/ci-images/host/Containerfile", r"^FROM ubuntu:"),),
+    # The reference host's COSE operations: built where libsodium is found
+    # (AUTO, the default), which the host image holds, and required by the
+    # Windows lane's configure.
+    "SCE_HOST_COSE": (
+        ("cpp-suite", "cmake/SCEHostCose.cmake", r'^set\(SCE_HOST_COSE "AUTO" CACHE STRING'),
+        ("cpp-suite", "tools/ci-images/host/Containerfile", r"\blibsodium-dev\b"),
+        ("windows-msvc", "scripts/gates/windows-msvc.sh", r"-DSCE_HOST_COSE=ON\b"),
+    ),
+    # The system clock on Windows, in the program the Windows lane builds and
+    # runs, at C++20 (CMAKE_CXX_STANDARD).
+    "_WIN32 && __cpp_lib_chrono && __cpp_lib_chrono >= 201907L": (
+        ("windows-msvc", "scripts/gates/windows-msvc.sh",
+         r"--target standard_host_scenario_test\b"),),
+    # One source built three times against the router each deploy generates,
+    # with neither definition, with SCE_HTTPS_INSTANCE_CLOSED and with
+    # SCE_HTTPS_INSTANCE_RETRY (tests/cmake/mesh_https.cmake).
+    "SCE_HTTPS_INSTANCE_RETRY": (
+        ("cpp-suite", "tests/cmake/mesh_https.cmake",
+         r"mesh_https_instance_retry_test PRIVATE SCE_HTTPS_INSTANCE_RETRY\)"),),
+    "!SCE_HTTPS_INSTANCE_RETRY && !SCE_HTTPS_INSTANCE_CLOSED": (
+        ("cpp-suite", "tests/cmake/mesh_https.cmake",
+         r"foreach\(_SCE_HTTPS_PHONE open closed retry\)"),),
+    "!SCE_HTTPS_INSTANCE_RETRY && SCE_HTTPS_INSTANCE_CLOSED": (
+        ("cpp-suite", "tests/cmake/mesh_https.cmake",
+         r"mesh_https_instance_closed_test PRIVATE SCE_HTTPS_INSTANCE_CLOSED\)"),),
+}
+
+GTEST_CASE = re.compile(
+    r"^\s*(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\(\s*(\w+)?\s*(?:,\s*(\w+))?")
+PP_DIRECTIVE = re.compile(r"^\s*#\s*(ifdef|ifndef|if|elif|else|endif|define)\b(.*)$")
+
+
+def _encloses_whole(text: str) -> bool:
+    """Whether `text` is one parenthesised expression, `(...)` from its first
+    character to its last."""
+    if not (text.startswith("(") and text.endswith(")")):
+        return False
+    depth = 0
+    for at, char in enumerate(text):
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth == 0 and at < len(text) - 1:
+            return False
+    return True
+
+
+def pp_condition(expression: str) -> str:
+    """An `#if` or `#elif` expression as CONDITIONAL_TESTS spells it: comments
+    dropped, `defined(X)` and `defined X` read as `X`, spaces collapsed."""
+    text = re.sub(r"/\*.*?\*/", " ", expression).split("//", 1)[0]
+    text = re.sub(r"\bdefined\s*\(\s*(\w+)\s*\)", r"\1", text)
+    text = re.sub(r"\bdefined\s+(\w+)", r"\1", text)
+    text = re.sub(r"!\s+", "!", text)
+    return " ".join(text.split())
+
+
+def pp_negation(condition: str) -> str:
+    """The negation of a condition: `X` and `!X` flip, `!(c)` is `c`, and
+    anything else is `!(...)`."""
+    if re.fullmatch(r"!?\w+", condition):
+        return condition[1:] if condition.startswith("!") else f"!{condition}"
+    if condition.startswith("!") and _encloses_whole(condition[1:]):
+        return condition[2:-1]
+    return f"!({condition})"
+
+
+def _pp_conjunct(part: str, alone: bool) -> str:
+    """A branch's condition as one term of a conjunction: a disjunction is
+    parenthesised unless it is the only term or is already enclosed."""
+    if alone or "||" not in part or _encloses_whole(part) or (
+            part.startswith("!") and _encloses_whole(part[1:])):
+        return part
+    return f"({part})"
+
+
+def conditional_tests_in(text: str) -> list[tuple[str, str, int]]:
+    """The GoogleTest tests of a C++ source compiled only under a preprocessor
+    condition: for each its name (`Suite.Case`, `?` for a part on another
+    line), its condition as CONDITIONAL_TESTS spells it, and its line."""
+    found: list[tuple[str, str, int]] = []
+    lines = text.splitlines()
+    # One frame per open conditional: the conditions of its branches so far,
+    # whether its `#else` has been reached, and whether it is an include guard.
+    frames: list[tuple[list[str], list[bool], bool]] = []
+    for index, line in enumerate(lines):
+        directive = PP_DIRECTIVE.match(line)
+        if directive:
+            kind, rest = directive.group(1), pp_condition(directive.group(2))
+            if kind in ("ifdef", "ifndef"):
+                name = rest.split()[0] if rest.split() else ""
+                following = next((later.strip() for later in lines[index + 1:]
+                                  if later.strip()), "")
+                guard = kind == "ifndef" and bool(re.fullmatch(
+                    rf"#\s*define\s+{re.escape(name)}\b.*", following)) and bool(name)
+                frames.append(([name if kind == "ifdef" else f"!{name}"], [False], guard))
+            elif kind == "if":
+                frames.append(([rest], [False], False))
+            elif kind == "elif" and frames:
+                frames[-1][0].append(rest)
+            elif kind == "else" and frames:
+                frames[-1][1][0] = True
+            elif kind == "endif" and frames:
+                frames.pop()
+            continue
+        case = GTEST_CASE.match(line)
+        if not case or not frames:
+            continue
+        parts: list[str] = []
+        for branches, otherwise, guard in frames:
+            if guard:
+                continue
+            if otherwise[0]:
+                parts.extend(pp_negation(branch) for branch in branches)
+            else:
+                parts.extend(pp_negation(branch) for branch in branches[:-1])
+                parts.append(branches[-1])
+        if not parts:
+            continue
+        condition = " && ".join(_pp_conjunct(part, len(parts) == 1) for part in parts)
+        found.append((f"{case.group(1) or '?'}.{case.group(2) or '?'}", condition, index + 1))
+    return found
+
+
+def conditional_test_failures(repo_root: Path, table) -> list[str]:
+    """What `every-ignored-test-is-run-by-a-gate` refuses of the GoogleTest
+    tests compiled under a preprocessor condition (CONDITIONAL_TESTS above)."""
+    failures: list[str] = []
+    seen: set[str] = set()
+    for path in tracked_paths(repo_root, "*.cpp", "*.cc", "*.cxx", "*.h", "*.hpp"):
+        if path.startswith(("third_party/", "vendor/")):
+            continue
+        try:
+            data = (repo_root / path).read_bytes()
+        except OSError:
+            continue
+        if b"TEST" not in data or b"#" not in data:
+            continue
+        for name, condition, line in conditional_tests_in(data.decode("utf-8", "replace")):
+            seen.add(condition)
+            if condition not in CONDITIONAL_TESTS:
+                failures.append(
+                    f"{path}:{line}: {name} is compiled only where `{condition}`, and "
+                    f"CONDITIONAL_TESTS names no gate whose build makes that true; name "
+                    f"the gates that build and run it with a witness, or compile the "
+                    f"test where a gate's build does")
+    for condition, witnesses in sorted(CONDITIONAL_TESTS.items()):
+        if condition not in seen:
+            failures.append(f"CONDITIONAL_TESTS names `{condition}`, under which no "
+                            f"GoogleTest test of the tree is compiled; drop the entry")
+        if not witnesses:
+            failures.append(f"CONDITIONAL_TESTS names no gate for `{condition}`")
+        for slug, witness, pattern in witnesses:
+            if slug not in table:
+                failures.append(f"CONDITIONAL_TESTS names {slug} for `{condition}`, "
+                                f"and no gate has that name")
+            try:
+                held = re.search(pattern, (repo_root / witness).read_text(encoding="utf-8"),
+                                 re.M)
+            except OSError:
+                held = None
+            if not held:
+                failures.append(
+                    f"CONDITIONAL_TESTS says {slug}'s build makes `{condition}` true "
+                    f"where {witness} holds /{pattern}/, and it does not: the build "
+                    f"that compiled those tests may no longer exist")
+    return failures
+
+
 def ignored_test_failures(repo_root: Path, table=None) -> list[str]:
     """What `every-ignored-test-is-run-by-a-gate` refuses (see "Ignored tests"
     above): an ignored test no gate of `table` runs and IGNORED_WITHOUT_A_GATE
     does not name, or one it names that a gate runs; an `#[ignore]` with no
     reason or no test after it; a registration that names no ignored test of
     its target, or that cannot be read; an entry of IGNORED_WITHOUT_A_GATE
-    that names no ignored test; and a marker no gate can ask to run."""
+    that names no ignored test; a marker no gate can ask to run; and a
+    GoogleTest test compiled under a condition no gate's build is said to meet
+    (`conditional_test_failures`)."""
     table = GATES if table is None else table
     failures: list[str] = []
     registered: list[tuple[str, str, str, str]] = []
@@ -5005,6 +5222,7 @@ def ignored_test_failures(repo_root: Path, table=None) -> list[str]:
                     f"{path}:{line}: {said} leaves a test out of every run, and no gate "
                     f"can ask for it; skip on the absence of what the test needs, "
                     f"which a gate provides, or remove the test")
+    failures.extend(conditional_test_failures(repo_root, table))
     return failures
 
 
@@ -9232,6 +9450,72 @@ def self_test(repo_root: Path) -> int:
             failures.append(
                 f"every-ignored-test-is-run-by-a-gate: the fixture's lines 1-2 mark a "
                 f"test with {said} and the others do not; the reader marked {marked}")
+    # The reader of the conditions a GoogleTest test is compiled under, over each
+    # shape it reads: the shape of 2026-12-09 (`#ifdef` with a case in its
+    # `#else`), an include guard, a test outside every condition, nesting, an
+    # `#if` expression with `defined`, an `#elif` chain, a disjunction, `#if 0`
+    # and a directive in a comment.
+    fixture_conditions = "\n".join([
+        "#ifndef SUITE_H",
+        "#define SUITE_H",
+        "TEST(Plain, Case) {}",
+        "#ifdef SCE_THREAD_SAFE",
+        "TEST_F(Queue, Races) {}",
+        "#else",
+        "TEST_F(Queue, Skips) {}",
+        "#endif",
+        "#if defined(A) && !defined(B)  // a comment",
+        "#ifndef __EMSCRIPTEN__",
+        "    TEST(Nested, Case) {}",
+        "#endif",
+        "#endif",
+        "#if defined(R)",
+        "TEST(Chain, First) {}",
+        "#elif !defined(C)",
+        "TEST(Chain, Second) {}",
+        "#else",
+        "TEST(Chain, Third) {}",
+        "#endif",
+        "#if defined(X) || defined(Y)",
+        "#ifdef Z",
+        "TEST(Either, Case) {}",
+        "#endif",
+        "#else",
+        "TEST(Neither, Case) {}",
+        "#endif",
+        "#if 0",
+        "TEST(Never, Case) {}",
+        "#endif",
+        "// #ifdef COMMENTED",
+        "TEST(AfterComment, Case) {}",
+        "#endif",
+    ])
+    read = conditional_tests_in(fixture_conditions)
+    expected = [
+        ("Queue.Races", "SCE_THREAD_SAFE", 5),
+        ("Queue.Skips", "!SCE_THREAD_SAFE", 7),
+        ("Nested.Case", "A && !B && !__EMSCRIPTEN__", 11),
+        ("Chain.First", "R", 15),
+        ("Chain.Second", "!R && !C", 17),
+        ("Chain.Third", "!R && C", 19),
+        ("Either.Case", "(X || Y) && Z", 23),
+        ("Neither.Case", "!(X || Y)", 26),
+        ("Never.Case", "0", 29),
+    ]
+    if read != expected:
+        failures.append(
+            f"every-ignored-test-is-run-by-a-gate: the fixture's source compiles "
+            f"{expected} under conditions, and the reader read {read}")
+    # The rule over a table that lost the shape of 2026-12-09: a test compiled
+    # under a condition no entry names is refused, and so is an entry whose
+    # witness the tree does not hold.
+    unnamed = [f for f in conditional_test_failures(repo_root, {})
+               if "and no gate has that name" in f]
+    if len(unnamed) < len({slug for witnesses in CONDITIONAL_TESTS.values()
+                           for slug, _, _ in witnesses}):
+        failures.append(
+            f"every-ignored-test-is-run-by-a-gate: over a table of no gates, the "
+            f"rule refused {len(unnamed)} witness(es) and should refuse every one")
     failures.extend(f"every-ignored-test-is-run-by-a-gate: {f}"
                     for f in ignored_test_failures(repo_root))
 
