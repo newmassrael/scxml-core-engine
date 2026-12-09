@@ -38,6 +38,12 @@ name: sce-rust-runtime no_std MCU target build
 # reply's encode, on thumbv7em, and the calls two owned projections reach
 # (`backends/rust/probes/nostd-codec-frame`, `scripts/codec_frame_probe.sh`):
 # the committed goldens it reads, the runtime and the probe trigger it.
+#
+# It also runs the runtime's tests with `std` and without `http-send`, which read the
+# tables they share with the other engines (`tests/json_text/`, `tests/durations/`,
+# `tests/document_stem/`, `tests/mesh/`), the refusal code `stdlib/lift/` names and the
+# schemas they compile in: an edit of one changes what those tests assert, so each
+# triggers it. The gate's unit is keyed on these triggers (`inputs` in its entry).
 
 on:
   push:
@@ -91,6 +97,23 @@ on:
       - 'sce-build/tests/fixtures/no_std/**'
       - 'sce-build/tests/fixtures/event_schema/statechart_native_action.scxml'
       - 'sce-build/tests/fixtures/event_schema/schema_fragment.scxml'
+      - 'tests/json_text/float32_text.json'
+      - 'tests/json_text/object_key_order.json'
+      - 'tests/json_text/payload_refusal.json'
+      - 'tests/json_text/real_text.json'
+      - 'tests/json_text/string_escape.json'
+      - 'tests/durations/count_unit.json'
+      - 'tests/durations/css2_time.json'
+      - 'tests/document_stem/document_stem.json'
+      - 'tests/mesh/keyed_pool_bounded.json'
+      - 'tests/mesh/mesh_target_cases.json'
+      - 'stdlib/lift/refusal_code.scxml'
+      - 'schemas/sce-saved-state.v1.schema.json'
+      - 'schemas/sce-saved-state.v2.schema.json'
+      - 'schemas/sce-saved-state.v3.schema.json'
+      - 'schemas/sce-saved-state.v4.schema.json'
+      - 'schemas/sce-test-trace.v1.schema.json'
+      - 'schemas/sce-test-log.v1.schema.json'
       - 'Cargo.lock'
       - 'Cargo.toml'
       - '.cargo/config.toml'
@@ -148,6 +171,23 @@ on:
       - 'sce-build/tests/fixtures/no_std/**'
       - 'sce-build/tests/fixtures/event_schema/statechart_native_action.scxml'
       - 'sce-build/tests/fixtures/event_schema/schema_fragment.scxml'
+      - 'tests/json_text/float32_text.json'
+      - 'tests/json_text/object_key_order.json'
+      - 'tests/json_text/payload_refusal.json'
+      - 'tests/json_text/real_text.json'
+      - 'tests/json_text/string_escape.json'
+      - 'tests/durations/count_unit.json'
+      - 'tests/durations/css2_time.json'
+      - 'tests/document_stem/document_stem.json'
+      - 'tests/mesh/keyed_pool_bounded.json'
+      - 'tests/mesh/mesh_target_cases.json'
+      - 'stdlib/lift/refusal_code.scxml'
+      - 'schemas/sce-saved-state.v1.schema.json'
+      - 'schemas/sce-saved-state.v2.schema.json'
+      - 'schemas/sce-saved-state.v3.schema.json'
+      - 'schemas/sce-saved-state.v4.schema.json'
+      - 'schemas/sce-test-trace.v1.schema.json'
+      - 'schemas/sce-test-log.v1.schema.json'
       - 'Cargo.lock'
       - 'Cargo.toml'
       - '.cargo/config.toml'

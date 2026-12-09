@@ -20,7 +20,17 @@
     "cost_s": 32,
     "summary": "no_std MCU build + clippy + probes; std runtime without http-send",
     "cache": True,
-    "inputs": None,
+    # Keyed on its triggers, which are its workflow's filter, and on what its
+    # dependency `codegen-build` reads (the workspace's load among it). Read
+    # off the script and the crates it compiles (2026-12-09): the runtime,
+    # the JSON text writer and the forge runtime with their path
+    # dependencies, the probes and the fixtures it generates them from, the
+    # committed codecs `codec_frame_probe.sh` copies, `tools/mcu_stack/`,
+    # and the shared tables and schemas the runtime's tests read, which the
+    # filter names one by one. It runs on the machine, under bx's trace, so a
+    # read outside these is "could not measure" and runs again in the whole
+    # tree, never a pass kept for a file the key left out.
+    "inputs": INPUTS_ARE_TRIGGERS,
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,
