@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What `published_values.scxml` publishes of itself (docs/adr/0156, D17):
+     idle, or busy. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="enum"
+       name="published_values_mode"
+       sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="idle" value="0"/>
+      <sce:variant name="busy" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
