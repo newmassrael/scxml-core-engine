@@ -4941,7 +4941,7 @@ pub(crate) enum ExprKind {
         /// ([`crate::forge::types::FuncSig::storage`], docs/adr/0082), as the
         /// backend spells a pointer to it. Written by [`infer_types`] with
         /// `fails`.
-        storage: Option<String>,
+        storage: Option<crate::forge::types::CallStorage>,
     },
     /// A borrowed `bytes`-view projection of a `Str`-typed source. Not
     /// produced by the parser — [`infer_types`] wraps a call argument in
@@ -17043,16 +17043,24 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
             let symbol = emit_c(callee, InferredType::Unknown)?;
             // The storage the caller holds for the call follows the arguments it is
             // written with (docs/adr/0082): a machine's member of its `scratch`.
-            a.extend(storage.iter().cloned().map(CExpr::Atom));
+            a.extend(
+                storage
+                    .iter()
+                    .flat_map(|held| held.handed.iter().cloned())
+                    .map(CExpr::Atom),
+            );
             // A byte string an algorithm returns is written into the destination
-            // the caller holds for the call, which is that storage, and the call
+            // the caller holds for the call, the one that storage names, and the call
             // answers whether it was (docs/adr/0187, D3), or nothing where its
             // appends are proven within the bound: its value is the view of what
             // was written ([`c_written_bytes`]). The statement's failure record
             // is handed on only to an algorithm that declares `may-fail`, whose
             // signature takes it after the destination.
             if *into_destination && expr.ty == InferredType::Bytes {
-                let Some(destination) = storage else {
+                let Some(destination) = storage
+                    .as_ref()
+                    .and_then(|held| held.destination.as_deref())
+                else {
                     return Err(ExprError::UnsupportedConstruct {
                         construct: "a call that writes a byte string, where its caller holds \
                                     no storage for it"

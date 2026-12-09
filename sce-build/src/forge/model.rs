@@ -6848,6 +6848,26 @@ impl AlgorithmModel {
         output_buffer_of(&self.signature, &self.body)
     }
 
+    /// Every working buffer the body declares (SCE_FORGE.md §4.12, v2): each
+    /// buffer local but the output, by its name, once, in document order. C11
+    /// holds them in a struct of their own its caller hands the call
+    /// (docs/adr/0082, section 7), which a body that declares none takes no
+    /// parameter for; a conformance harness and a machine ask the same
+    /// question to hand it.
+    pub fn working_buffers(&self) -> Vec<&str> {
+        let output = self.output_buffer();
+        let mut buffers = Vec::new();
+        let mut returned = Vec::new();
+        collect_buffers_and_returns(&self.body, &mut buffers, &mut returned);
+        let mut working: Vec<&str> = Vec::new();
+        for (name, _) in buffers {
+            if Some(name) != output && !working.contains(&name) {
+                working.push(name);
+            }
+        }
+        working
+    }
+
     /// Every text buffer the body declares, at any depth, in document order
     /// ([`is_text_buffer`], docs/adr/0184, D3): what a lane that builds no
     /// text in a buffer refuses the algorithm by, and what the body's scope

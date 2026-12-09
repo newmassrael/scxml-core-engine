@@ -15,7 +15,9 @@
    Each row's arguments are literals of the parameters' types, a byte
    string a view of an array the row declares (`decls`). A byte string the
    algorithm returns, and a text it builds in a text buffer, are written into
-   the caller's `<fn>_bytes_t` / `<fn>_text_t` (`destination`), a text it
+   the caller's `<fn>_bytes_t` / `<fn>_text_t` (`destination`), with the
+   `<fn>_work_t` of the working lists it builds beside it after that, held
+   static, where it builds any (`work_type`, docs/adr/0082 section 7); a text it
    returns otherwise is a pointer, and either is compared by whether it was
    written, then length, then byte. A byte string returned with no
    `may-fail` has every append proven within its capacity (SCE_FORGE.md
@@ -97,13 +99,16 @@ static inline int test_vector_{{ name }}(void) {
 {% else %}
 {% if destination %}
         {{ destination_type }} actual;
+{% if work_type %}
+        static {{ work_type }} work;
+{% endif %}
 {% if may_fail %}
         sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
 {% endif %}
 {% if answers_nothing %}
-        {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual);
+        {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual{% if work_type %}, &work{% endif %});
 {% else %}
-        const bool ok = {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual{% if may_fail %}, &failure{% endif %});
+        const bool ok = {{ primary_symbol }}({{ tv.args }}{% if tv.args %}, {% endif %}&actual{% if work_type %}, &work{% endif %}{% if may_fail %}, &failure{% endif %});
 {% endif %}
 {% elif may_fail %}
         /* SCE_FORGE.md §3.4.1: a row expects a value, so a failure fails it. */

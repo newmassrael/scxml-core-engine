@@ -1393,6 +1393,14 @@ pub enum FixtureSpec {
         /// fixtures.json.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         builds_text: bool,
+        /// Derived at harness-rendering time: the algorithm builds working lists
+        /// beside the value it returns (SCE_FORGE.md §4.12, v2,
+        /// [`crate::forge::model::AlgorithmModel::working_buffers`]), read with
+        /// the parse the generator reads. C11 holds them in a `<fn>_work_t` its
+        /// caller hands after the destination (docs/adr/0082, section 7), so its
+        /// harness holds one and hands it. Never present in fixtures.json.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        holds_work: bool,
     },
     /// A union document (`sce:kind="union"`, docs/adr/0092). The kind emits a
     /// sum type and no behaviour, so the oracle states one value of each case
@@ -2364,6 +2372,7 @@ impl Manifest {
                     has_test_vectors,
                     may_fail,
                     builds_text,
+                    holds_work,
                 } => {
                     if *may_fail {
                         return Err(format!(
@@ -2377,6 +2386,14 @@ impl Manifest {
                             "fixture {}: algorithm `builds_text` is derived from the \
                              SCXML (a text buffer, docs/adr/0184 D3); remove it from \
                              fixtures.json",
+                            f.name
+                        ));
+                    }
+                    if *holds_work {
+                        return Err(format!(
+                            "fixture {}: algorithm `holds_work` is derived from the \
+                             SCXML (its working lists, docs/adr/0082 section 7); remove it \
+                             from fixtures.json",
                             f.name
                         ));
                     }
@@ -3317,6 +3334,19 @@ fn read_algorithm_builds_text(
 ) -> Result<bool, String> {
     Ok(!read_algorithm_model(document, fixture_name)?
         .text_buffers()
+        .is_empty())
+}
+
+/// Whether an algorithm fixture builds working lists beside the value it
+/// returns (SCE_FORGE.md §4.12, v2), which a C11 caller holds in the
+/// `<fn>_work_t` it hands the call (docs/adr/0082, section 7): the question the
+/// generator asks (`AlgorithmModel::working_buffers`), of the parse it reads.
+fn read_algorithm_holds_work(
+    document: &FixtureDocument,
+    fixture_name: &str,
+) -> Result<bool, String> {
+    Ok(!read_algorithm_model(document, fixture_name)?
+        .working_buffers()
         .is_empty())
 }
 
@@ -5720,10 +5750,12 @@ pub fn render_harness(
                 has_test_vectors,
                 may_fail,
                 builds_text,
+                holds_work,
             } => {
                 *has_test_vectors = has_test_vectors_in_file(&document)?;
                 *may_fail = read_algorithm_may_fail(&document, &fixture_name)?;
                 *builds_text = read_algorithm_builds_text(&document, &fixture_name)?;
+                *holds_work = read_algorithm_holds_work(&document, &fixture_name)?;
                 // A record's fields come from its event-schema document, as
                 // this language spells them.
                 // A list's record element too.
