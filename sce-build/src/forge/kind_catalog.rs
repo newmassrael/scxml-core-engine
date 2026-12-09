@@ -1102,12 +1102,14 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                  a JSON value (a byte string written {\"hex\": \"...\"}); a <data> the deployment \
                  supplies names its values in one <sce:deployed data>, chosen once as the session \
                  starts, and an input of the host's in one <sce:sampled data>, chosen as each turn \
-                 opens",
+                 opens; the records a payload a host verifies may read as (sce:payload) are named \
+                 in one <sce:decoded schema> per schema",
                 "of a deployment (<sce:deployment src> where <sce:machine> would stand): one \
                  <sce:member machine exploration> per machine of the product, its name in the \
                  deployment and the exploration it is judged alone with, and one <sce:wire \
                  most>, the most events a wire holds at once, where a member sends another; no \
-                 <sce:outside>, <sce:deployed> or <sce:sampled> (docs/adr/0214, D7)",
+                 <sce:outside>, <sce:deployed>, <sce:sampled> or <sce:decoded> (docs/adr/0214, \
+                 D7)",
                 "of a deployment, one <sce:journal most>, the most entries a journal holds, \
                  where a member follows the journal of another (follows: of the deployment): \
                  the follower takes each fact the other says in the order said, each once \

@@ -2128,6 +2128,37 @@ impl<'m> CallReader<'m> {
         self.value_type(result)
     }
 
+    /// The type and the domain of the field `field` of the record the
+    /// operation `operation` answers, as Apalache's type system writes the
+    /// one and as the reader defines the other: the bytes a host feature's
+    /// call reads as a record are explored as the seam explores them.
+    pub(crate) fn result_field(
+        &mut self,
+        operation: &str,
+        field: &str,
+    ) -> Result<(String, String), ForgeError> {
+        let seam = self.writer.seam;
+        let records = &self.writer.records;
+        let found = seam
+            .operations
+            .iter()
+            .find(|op| op.name == operation)
+            .and_then(|op| op.result.as_ref())
+            .and_then(SeamType::value)
+            .and_then(|ty| match ty {
+                TypeOf::Record { alias } => records.get(alias),
+                _ => None,
+            })
+            .and_then(|record| record.fields.iter().find(|(name, _)| name == field))
+            .map(|(_, ty)| ty.clone());
+        let Some(ty) = found else {
+            return Err(self.writer.refused(format!(
+                "answers no record of a field `{field}` from the operation `{operation}`"
+            )));
+        };
+        Ok((self.writer.snowcat_of(&ty)?, self.writer.domain(&ty)?))
+    }
+
     /// The parts of the abstract state and the world state, each with its
     /// type, where the seam has one.
     fn move_parts(&self) -> Result<Vec<String>, ForgeError> {

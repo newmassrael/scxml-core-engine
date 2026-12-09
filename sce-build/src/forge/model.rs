@@ -9731,9 +9731,10 @@ pub struct RefinementClause {
 /// each (a byte string written `{"hex": "..."}`): the data an event from
 /// outside may carry, one set per `<sce:event>`; the value a `<data
 /// sce:from="deployment">` holds, chosen once when the session starts, one
-/// `<sce:deployed data>` each; and the value an input of the host's
+/// `<sce:deployed data>` each; the value an input of the host's
 /// (`sce:direction="in"`) holds, chosen anew as each turn opens, one
-/// `<sce:sampled data>` each.
+/// `<sce:sampled data>` each; and the records a payload a host verifies may
+/// read as, one `<sce:decoded schema>` per schema a `sce:payload` names.
 ///
 /// An exploration may be of a deployment of machines in place of one machine
 /// (docs/adr/0214, D7): one `<sce:deployment src>` where the `<sce:machine
@@ -9814,6 +9815,12 @@ pub struct ExplorationModel {
     /// by its id, in document order: one is chosen as each turn opens.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sampled: Vec<ExploredValues>,
+    /// The records each payload a host-run `<invoke>` verifies may read as,
+    /// by the alias of the schema its `sce:payload` names, in document order:
+    /// what the bytes read as is a function of them, each reading no record
+    /// or one of these (docs/adr/0170, the amendment of 2026-12-09, item 9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decoded: Vec<ExploredValues>,
     /// The most events that come from outside in one run; none where the
     /// properties assume that the environment waits for the machine to
     /// settle (`<sce:arrival when="settled"/>`), which counts no arrival.

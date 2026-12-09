@@ -22,11 +22,12 @@
 //! (`error.seam.contract`).
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::filters::to_pascal_case;
 use crate::forge::error::ForgeError;
 use crate::forge::model::SceType;
+use crate::forge::payload_record::{self, Side, NOT_A_RECORD};
 use crate::forge::seam::Enumeration;
 use crate::forge::seam_call::{
     read_standard, ImportedSeam, SeamCallInvoke, CONTRACT_EVENT, RESULT_FIELD, TIMEOUT_EVENT,
@@ -69,6 +70,17 @@ const LATE: &str = "timeout";
 /// amendment of 2026-12-09).
 const HOST_ALIAS_PREFIX: &str = "host_";
 
+/// What the field of `services` that holds the graph of the reading of a
+/// payload as the record of a schema is named, before the alias the document
+/// imports the schema by (`host_payload_Note`): one graph for every
+/// invocation that reads a payload as that record, since the reading is a
+/// function of the bytes (docs/adr/0170, the amendment of 2026-12-09, item 9).
+const PAYLOAD_GRAPH_PREFIX: &str = "host_payload_";
+
+/// The field of an outcome of a host feature's call that holds what the
+/// bytes of its result read as, where the call reads them as a record.
+const DECODED_FIELD: &str = "decoded";
+
 /// A call of a seam the document makes: the state that makes it, its id, the
 /// `<param>`s it writes and what it calls, and the host feature it stands
 /// for where it is a host-run invocation of one a standard seam states.
@@ -81,12 +93,77 @@ struct Site<'m> {
 }
 
 /// A host-run invocation read as the call of the standard seam that states
-/// its feature (docs/adr/0170, the amendment of 2026-12-09): the feature, and
-/// the variants of the outcome the seam's record answers, in the order the
-/// enumeration declares them, once the seam is read.
+/// its feature (docs/adr/0170, the amendment of 2026-12-09): the feature, the
+/// variants of the outcome the seam's record answers, in the order the
+/// enumeration declares them, once the seam is read, and the record it reads
+/// the bytes of its result as, where it names one.
 struct HostCall {
     standard: &'static StandardSeam,
     variants: Vec<String>,
+    decode: Option<PayloadDecode>,
+}
+
+/// The record a host feature's call reads the bytes its result answers as
+/// (`sce:payload`, docs/SCE_HOST_FEATURES.md, section 10): the alias the
+/// document imports the record's schema by, the field of the result the
+/// bytes are, and the truth field of the result that says they are there.
+pub(super) struct PayloadDecode {
+    pub(super) schema: String,
+    field: &'static str,
+    answered: &'static str,
+}
+
+/// What a host feature's call reads the bytes of its result as, as its
+/// operators write it ([`Writer::payload_reading`]).
+struct PayloadReading {
+    /// The field of `services` that holds the graph of the reading
+    /// ([`PAYLOAD_GRAPH_PREFIX`]).
+    graph: String,
+    /// The field of the result the bytes are.
+    field: &'static str,
+    /// What holds of an outcome whose bytes are read: the outcome is the
+    /// feature's success and the truth field holds.
+    read: String,
+    /// What holds of an outcome whose bytes read as no record.
+    failed: String,
+    /// The type of a reading, an optional record, and the set of the
+    /// readings an outcome chooses from: no record, or one the exploration
+    /// names.
+    ty: String,
+    set: String,
+    /// The type of a pair of the graph, and the domain of the bytes.
+    pair: String,
+    key: String,
+    /// The zero of each other field of the host's result, by name, which the
+    /// failure `not_a_record` answers.
+    zeros: BTreeMap<String, String>,
+}
+
+/// The graph of the reading of payloads as the record of one schema, as
+/// `services` holds it: the type of a pair, the domain of the bytes of each
+/// call that reads one, and the readings.
+struct PayloadGraph {
+    pair: String,
+    keys: BTreeSet<String>,
+    readings: String,
+}
+
+/// What the host-run invocation `info` reads the bytes its result answers
+/// as ([`PayloadDecode`]): none where it names no record, or names one its
+/// host is handed the bytes of in its request.
+pub(super) fn payload_read(info: &UnsupportedInvokeInfo) -> Option<PayloadDecode> {
+    if info.payload_schema.is_empty() {
+        return None;
+    }
+    let op = payload_record::operation(&info.invoke_type)?;
+    match (op.side, op.answered) {
+        (Side::Result, Some(answered)) => Some(PayloadDecode {
+            schema: info.payload_schema.clone(),
+            field: op.field,
+            answered,
+        }),
+        _ => None,
+    }
 }
 
 /// The operation of a standard seam a host feature's invocation is the call
@@ -162,20 +239,21 @@ fn host_operation(seam: &ImportedSeam, standard: &StandardSeam) -> Result<HostOp
 /// The standard seam whose operation the host-run invocation `info` is the
 /// call of (docs/adr/0170, the amendment of 2026-12-09), or why the model reads
 /// it as the call of none: no standard seam states its feature, or it writes
-/// what the call does not carry. A host that verifies and decodes a payload
-/// into a record (`sce:payload`) answers a record the seam does not, since the
-/// seam answers the payload's bytes; a deadline (`_sce_deadline_ms`) is the
-/// engine's and ends a start with `error.invoke.<id>`, an end no call of a seam
-/// has; and the other attributes give the host what no parameter of the
-/// operation is.
+/// what the call does not carry. A record the host is handed the bytes of in
+/// its request (`sce:payload` on a signing or a seal) is no parameter of the
+/// seam, which is given bytes, while one the host reads its result's bytes as
+/// is read by the call (item 9, [`payload_read`]); a deadline
+/// (`_sce_deadline_ms`) is the engine's and ends a start with
+/// `error.invoke.<id>`, an end no call of a seam has; and the other attributes
+/// give the host what no parameter of the operation is.
 pub(super) fn host_seam(info: &UnsupportedInvokeInfo) -> Result<&'static StandardSeam, String> {
     let Some(standard) = standard_seam(&info.invoke_type) else {
         return Err("no standard seam states the feature".to_string());
     };
-    if !info.payload_schema.is_empty() {
+    if !info.payload_schema.is_empty() && payload_read(info).is_none() {
         return Err(format!(
-            "it names sce:payload, the record the host decodes the verified payload into, and \
-             the seam `{}` answers the payload's bytes",
+            "it names sce:payload, the record whose bytes the host is handed in its request, \
+             and the seam `{}` is given bytes",
             standard.seam
         ));
     }
@@ -255,6 +333,9 @@ struct CallText<'a> {
     /// The outcome of a host feature's call that is its refusal, where the
     /// call is one ([`HostRefusal`]).
     refusal: Option<HostRefusal>,
+    /// What a host feature's call reads the bytes of its result as, where it
+    /// reads them as a record ([`PayloadReading`]).
+    reading: Option<&'a PayloadReading>,
 }
 
 /// The outcome of a host feature's call that is its refusal
@@ -297,6 +378,7 @@ impl<'m> Writer<'m> {
                             Some(HostCall {
                                 standard,
                                 variants: Vec::new(),
+                                decode: payload_read(info),
                             }),
                         ),
                         Err(_) => continue,
@@ -372,10 +454,9 @@ impl<'m> Writer<'m> {
                     call.seam = seam.seam.name.clone();
                     call.params = operation.params;
                     call.result_fields = operation.fields;
-                    site.host = Some(HostCall {
-                        standard,
-                        variants: operation.variants,
-                    });
+                    if let Some(host) = site.host.as_mut() {
+                        host.variants = operation.variants;
+                    }
                     kept.push(site);
                 }
                 Err(why) => self.refuse(place, Construct::SeamCall(why)),
@@ -391,8 +472,17 @@ impl<'m> Writer<'m> {
     /// host's result, whose `error` is the empty text where the outcome is
     /// the feature's success and the outcome's name where it is any other
     /// (docs/SCE_HOST_FEATURES.md, section 1), and whose every other field is
-    /// the record's.
-    fn host_completion(&mut self, call: &SeamCallInvoke, host: &HostCall) -> String {
+    /// the record's. Where the call reads its result's bytes as a record
+    /// (`reading`), the field of the bytes holds the reading, and bytes read
+    /// as no record make the completion the failure `not_a_record`, its
+    /// `error` the code and every other field at its zero
+    /// (docs/SCE_HOST_FEATURES.md, section 10).
+    fn host_completion(
+        &mut self,
+        call: &SeamCallInvoke,
+        host: &HostCall,
+        reading: Option<&PayloadReading>,
+    ) -> String {
         let mut arms = Vec::with_capacity(host.variants.len());
         for variant in &host.variants {
             let code = if variant == host.standard.success {
@@ -409,15 +499,149 @@ impl<'m> Writer<'m> {
                 self.texts.insert(code.to_string());
             }
         }
-        let mut fields = vec![format!("{ERROR_FIELD} |-> (CASE {})", arms.join(" [] "))];
-        fields.extend(
-            call.result_fields
-                .iter()
-                .map(|(name, _)| name)
-                .filter(|name| *name != OUTCOME_FIELD)
-                .map(|name| format!("{name} |-> o.result.{name}")),
-        );
+        let outcome = format!("(CASE {})", arms.join(" [] "));
+        let error = match reading {
+            Some(reading) => {
+                self.texts.insert(NOT_A_RECORD.to_string());
+                format!(
+                    "IF {} THEN {} ELSE {outcome}",
+                    reading.failed,
+                    static_terms::code_points(NOT_A_RECORD)
+                )
+            }
+            None => outcome,
+        };
+        let mut fields = vec![format!("{ERROR_FIELD} |-> {error}")];
+        for (name, _) in call
+            .result_fields
+            .iter()
+            .filter(|(name, _)| name != OUTCOME_FIELD)
+        {
+            let answered = format!("o.result.{name}");
+            let value = match reading {
+                Some(reading) if name.as_str() == reading.field => format!("o.{DECODED_FIELD}"),
+                Some(reading) => match reading.zeros.get(name) {
+                    Some(zero) => format!("IF {} THEN {zero} ELSE {answered}", reading.failed),
+                    None => answered,
+                },
+                None => answered,
+            };
+            fields.push(format!("{name} |-> {value}"));
+        }
         format!("[{}]", fields.join(", "))
+    }
+
+    /// What the call `call` of the host feature `host` reads the bytes its
+    /// result answers as (docs/adr/0170, the amendment of 2026-12-09, item
+    /// 9): the record of the schema `sce:payload` names, by a function of the
+    /// bytes the model holds the graph of under [`PAYLOAD_GRAPH_PREFIX`] and
+    /// the schema's alias, as a seam holds a function of its world
+    /// ([`CallReader`]): fixed at its first reading of each bytes and shared
+    /// by every call that reads that record. A reading is no record, or one of
+    /// the records the exploration names for the schema (`<sce:decoded
+    /// schema>`), each of the kind the completion `done_event` carries; the
+    /// bytes are explored as the seam explores them (`reader`). None, the
+    /// call refused by name, where the exploration names no record of the
+    /// schema, the completion carries no optional record or no field of the
+    /// result, or the graph's name is no TLA+ identifier or a seam's the
+    /// document imports.
+    fn payload_reading(
+        &mut self,
+        place: &str,
+        done_event: &str,
+        call: &SeamCallInvoke,
+        host: &HostCall,
+        reader: &mut CallReader<'_>,
+    ) -> Option<PayloadReading> {
+        let decode = host.decode.as_ref()?;
+        let graph = format!("{PAYLOAD_GRAPH_PREFIX}{}", decode.schema);
+        if !is_tla_identifier(&graph) || self.model.imported_seams.contains_key(&graph) {
+            self.refuse(
+                place,
+                Construct::SeamCall(format!(
+                    "the model holds what a payload reads as `{}` under `{graph}`, which is \
+                     no TLA+ identifier or the name of a seam the document imports",
+                    decode.schema
+                )),
+            );
+            return None;
+        }
+        let completion: Vec<(String, Held)> = self
+            .statics
+            .as_ref()
+            .and_then(|statics| statics.payloads.get(done_event))
+            .and_then(Option::as_ref)
+            .cloned()
+            .unwrap_or_default();
+        let record = completion.iter().find_map(|(name, held)| match held {
+            Held::Optional(inner) if name.as_str() == decode.field => Some((**inner).clone()),
+            _ => None,
+        });
+        let Some(record) = record else {
+            self.refuse(
+                place,
+                Construct::SeamCall(format!(
+                    "its completion `{done_event}` carries no optional record `{}` in \
+                     `{}`",
+                    decode.schema, decode.field
+                )),
+            );
+            return None;
+        };
+        let decoded = self.given.decoded;
+        let Some(given) = decoded.iter().find(|given| given.name == decode.schema) else {
+            self.refuse(place, Construct::PayloadRecords(decode.schema.clone()));
+            return None;
+        };
+        let what = format!("the records a payload reads as `{}`", decode.schema);
+        let terms = self.explored_terms(&record, given, &what);
+        self.values
+            .bounds
+            .push(format!("{what} the exploration names ({})", terms.len()));
+        let mut zeros = BTreeMap::new();
+        for (name, _) in &call.result_fields {
+            if name == OUTCOME_FIELD || name.as_str() == decode.field {
+                continue;
+            }
+            let Some((_, held)) = completion.iter().find(|(field, _)| field == name) else {
+                self.refuse(
+                    place,
+                    Construct::SeamCall(format!(
+                        "its completion `{done_event}` carries no field `{name}` of the \
+                         host's result"
+                    )),
+                );
+                return None;
+            };
+            zeros.insert(name.clone(), held.start());
+        }
+        let (key_type, key) = match reader.result_field(&call.operation, decode.field) {
+            Ok(field) => field,
+            Err(why) => {
+                self.refuse(place, Construct::SeamCall(why.to_string()));
+                return None;
+            }
+        };
+        let readings: Vec<String> = std::iter::once("Absent".to_string())
+            .chain(terms.iter().map(|term| format!("Present({term})")))
+            .collect();
+        let read = format!(
+            "o.result.{OUTCOME_FIELD} = {} /\\ o.result.{}",
+            tla_string(host.standard.success),
+            decode.answered
+        );
+        let ty = Held::Optional(Box::new(record)).snowcat();
+        Some(PayloadReading {
+            graph,
+            field: decode.field,
+            failed: format!("({read}) /\\ o.{DECODED_FIELD} = Absent"),
+            read,
+            pair: format!("<<{key_type}, {ty}>>"),
+            ty,
+            set: format!("{{{}}}", readings.join(", ")),
+            key,
+            zeros,
+        })
     }
 
     /// The tables `Invokers`, `ServicesStart` and `Services` and the
@@ -547,9 +771,10 @@ impl<'m> Writer<'m> {
         let mut operators = String::new();
         let mut after_arms: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut invokers: Vec<String> = Vec::new();
+        let mut graphs: BTreeMap<String, PayloadGraph> = BTreeMap::new();
         for (k, site) in sites.iter().enumerate() {
             let base = format!("{prefix}Invoke{}", k + 1);
-            if let Some(text) = self.site_text(site, &base, &mut called) {
+            if let Some(text) = self.site_text(site, &base, &mut called, &mut graphs) {
                 operators.push_str(&text);
             }
             after_arms.entry(site.state).or_default().push(base);
@@ -612,6 +837,20 @@ impl<'m> Writer<'m> {
             services.push(format!("{alias}: {record}"));
             starts.push(format!("{alias}: {}Starts", seam.prefix));
             every.push(format!("{alias}: {}States", seam.prefix));
+        }
+        // The graph of each reading of payloads as a record: empty as the
+        // session starts, and any set of pairs of bytes and a reading that
+        // holds one reading of each bytes.
+        for (graph, held) in &graphs {
+            let keys: Vec<&str> = held.keys.iter().map(String::as_str).collect();
+            services.push(format!("{graph}: Set({})", held.pair));
+            starts.push(format!("{graph}: {{{{}}}}"));
+            every.push(format!(
+                "{graph}: {{g \\in SUBSET (({}) \\X {}) : \\A x, y \\in g : x[1] = y[1] => \
+                 x[2] = y[2]}}",
+                keys.join(" \\cup "),
+                held.readings
+            ));
         }
         // The constants the calls read, SeamsKeepContracts and the integers
         // they explore, are the assumptions module's (docs/adr/0156, D4).
@@ -709,6 +948,7 @@ impl<'m> Writer<'m> {
         site: &Site<'m>,
         base: &str,
         called: &mut BTreeMap<&str, Called<'_>>,
+        graphs: &mut BTreeMap<String, PayloadGraph>,
     ) -> Option<String> {
         let model = self.model;
         let place = format!("the <invoke> `{}` of state `{}`", site.id, site.state);
@@ -826,6 +1066,7 @@ impl<'m> Writer<'m> {
                 .collect(),
         };
         carries.sort_unstable();
+        let mut reading = None;
         let done = if model.events.contains(&done_event) {
             let carried = self
                 .statics
@@ -849,8 +1090,19 @@ impl<'m> Writer<'m> {
                 return None;
             }
             self.named_event(&place, &done_event);
+            // A completion that carries what the bytes of the host's result
+            // read as (item 9 of the amendment of 2026-12-09).
+            if let Some(host) = site.host.as_ref().filter(|host| host.decode.is_some()) {
+                reading = Some(self.payload_reading(
+                    &place,
+                    &done_event,
+                    call,
+                    host,
+                    &mut seam.reader,
+                )?);
+            }
             let data = match (&site.host, &call.result_type) {
-                (Some(host), _) => self.host_completion(call, host),
+                (Some(host), _) => self.host_completion(call, host, reading.as_ref()),
                 (None, Some(_)) => format!("[{RESULT_FIELD} |-> o.result]"),
                 (None, None) => "o.result".to_string(),
             };
@@ -958,6 +1210,17 @@ impl<'m> Writer<'m> {
             let set = if seam.memo { "Moves" } else { "States" };
             (ty.clone(), format!("{}{set}", seam.prefix))
         });
+        if let Some(reading) = &reading {
+            graphs
+                .entry(reading.graph.clone())
+                .or_insert_with(|| PayloadGraph {
+                    pair: reading.pair.clone(),
+                    keys: BTreeSet::new(),
+                    readings: reading.set.clone(),
+                })
+                .keys
+                .insert(reading.key.clone());
+        }
         Some(call_text(&CallText {
             base,
             head,
@@ -972,6 +1235,7 @@ impl<'m> Writer<'m> {
             breach: contract_event,
             errors,
             refusal,
+            reading: reading.as_ref(),
         }))
     }
 
@@ -1096,6 +1360,11 @@ fn call_text(call: &CallText<'_>) -> String {
         outcome_fields.push(format!("applied: {{{}}}", typed.join(", ")));
         outcome_sets.push(format!("applied: [{}]", sets.join(", ")));
     }
+    // What the bytes of a host's result read as, chosen with the outcome.
+    if let Some(reading) = call.reading {
+        outcome_fields.push(format!("{DECODED_FIELD}: {}", reading.ty));
+        outcome_sets.push(format!("{DECODED_FIELD}: {}", reading.set));
+    }
     let outcome = format!("{{{}}}", outcome_fields.join(", "));
     let mut text = call.head.clone();
     text.push_str(&definition(
@@ -1158,6 +1427,16 @@ fn call_text(call: &CallText<'_>) -> String {
             }
         }
     }
+    // The reading of bytes is a function of them: an outcome whose bytes
+    // are read agrees with each reading the graph holds of the same bytes,
+    // and one whose bytes are not reads none.
+    if let Some(reading) = call.reading {
+        ran.push(format!(
+            "({}) => \\A q \\in sv.{} : q[1] = o.result.{} => q[2] = o.{DECODED_FIELD}",
+            reading.read, reading.graph, reading.field
+        ));
+        ran.push(format!("~({}) => o.{DECODED_FIELD} = Absent", reading.read));
+    }
     if !guaranteed.is_empty() {
         ran.push(format!(
             "({SEAMS_KEEP_CONTRACTS} /\\ {base}Kept(sv{p})) => {}",
@@ -1208,8 +1487,8 @@ fn call_text(call: &CallText<'_>) -> String {
             format!("(CASE {})", arms.join("\n                  [] "))
         }
     };
-    let services = match call.stateful {
-        Some(alias) if !call.memo => format!("[sv EXCEPT !.{alias} = o.after]"),
+    let mut updates: Vec<String> = match call.stateful {
+        Some(alias) if !call.memo => vec![format!("!.{alias} = o.after")],
         // The parts the outcome leaves, and each graph extended by the
         // answers of the applications of its function.
         Some(alias) => {
@@ -1236,13 +1515,22 @@ fn call_text(call: &CallText<'_>) -> String {
                     pairs.join(", ")
                 ));
             }
-            if updates.is_empty() {
-                "sv".to_string()
-            } else {
-                format!("[sv EXCEPT {}]", updates.join(", "))
-            }
+            updates
         }
-        None => "sv".to_string(),
+        None => Vec::new(),
+    };
+    // The graph of the reading extended by the reading of the bytes, where
+    // the outcome reads them.
+    if let Some(reading) = call.reading {
+        updates.push(format!(
+            "!.{} = IF {} THEN @ \\cup {{<<o.result.{}, o.{DECODED_FIELD}>>}} ELSE @",
+            reading.graph, reading.read, reading.field
+        ));
+    }
+    let services = if updates.is_empty() {
+        "sv".to_string()
+    } else {
+        format!("[sv EXCEPT {}]", updates.join(", "))
     };
     text.push_str(
         "\\* The answer of an outcome: its event on the external queue, as the runtime\n\

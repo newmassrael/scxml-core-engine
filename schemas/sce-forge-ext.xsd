@@ -1361,6 +1361,21 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- The records a payload a host-run invoke verifies may read as
+       (docs/adr/0170, the amendment of 2026-12-09, item 9), naming the
+       schema by the alias the machine imports it under, the one its
+       sce:payload names, and holding one `value` per record, written as an
+       event's data is. That there is at least one, and that each is a
+       record of the schema, are the parser's and the judge's rules. -->
+  <xs:element name="decoded">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="value" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="schema" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
   <!-- docs/adr/0151, D1 and D5: a read model. A view document names its
        viewer, its tables and who may read their rows, then one query and its
        result, or the relations a viewer's relations are derived by. Every
