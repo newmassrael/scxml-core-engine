@@ -2,9 +2,8 @@
 <!--
   `count` copies of `value`, as a list, which static_list_assign.scxml imports
   beside algorithm_day_run.scxml (docs/SCE_ACCEPTED_SUBSET.md §2.15). The most it
-  holds is four, and asking for more appends past that: an algorithm's list fails
-  there on some backends and grows on others, and the machine that takes it holds
-  its own variable's bound on every one of them.
+  holds is four, and asking for more appends past that, which fails
+  `capacity-exceeded` on every backend (SCE_FORGE.md §4.12).
 
   It declares may-fail although no arithmetic in it can fail, because that is what
   a list a statechart takes is returned as everywhere: the one fallible shape every

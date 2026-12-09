@@ -13,9 +13,8 @@
   ends the block and raises error.execution, as every failing statement does.
 
   `Repeat` holds at most four, and a call for five goes past it: the algorithm's
-  own list fails there on some backends and grows on others. `few` holds the four,
-  and the machine's list is held to that bound on every backend, so a list of five
-  is the same failure wherever it runs.
+  own list fails there on every backend, so the call fails and `few` keeps what
+  it held, the same failure wherever it runs.
   `refusals` counts the error.execution events the document answers.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
