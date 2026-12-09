@@ -4448,15 +4448,16 @@ pub enum CodegenError {
 
     /// A machine that publishes values to subscribers (`subscribable:`), or
     /// one whose instances may subscribe to them (docs/adr/0152, D1), generated
-    /// for a backend whose Mesh core serves no subscription: every backend, until
-    /// the Rust host core's server keeps a value's changelog and its client core
-    /// holds the cursors (D9). Refused by name, after every check of the
-    /// deployment and of the document, rather than emitted as a machine whose
-    /// subscriptions nothing answers.
+    /// for a backend whose Mesh core serves no subscription: every backend but
+    /// Rust, whose host core alone keeps a value's changelog in its server and
+    /// the cursors in its client core (D9). Refused by name, after every check
+    /// of the deployment and of the document, rather than emitted as a machine
+    /// whose subscriptions nothing answers.
     #[error(
-        "machine '{machine}' {role}, which the {backend} Mesh core does not serve: no host core \
-         carries a subscription's server or its client (docs/adr/0152, D9). Remove from \
-         deploy.yaml the `subscribable:` entries that declare or admit it."
+        "machine '{machine}' {role}, which the {backend} Mesh core does not serve: only the Rust \
+         host core carries a subscription's server and its client (docs/adr/0152, D9). Generate \
+         the machine for Rust, or remove from deploy.yaml the `subscribable:` entries that \
+         declare or admit it."
     )]
     SubscriptionsUnsupported {
         machine: String,
@@ -7596,7 +7597,7 @@ fn codegen_fields(e: &CodegenError) -> DiagnosticPayload {
             code: DiagnosticCode::MeshCodegenSubscriptionsUnsupported,
             stage: Stage::MeshCodegen,
             actual: Some(machine.clone()),
-            // No backend serves one, so the one repair is the deployment's.
+            // Another backend, or another deployment: the author's to choose.
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), backend.clone(), role.tag().to_string()],

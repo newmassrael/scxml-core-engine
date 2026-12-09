@@ -4682,7 +4682,7 @@ pub enum DiagnosticCode {
     MeshCodegenPrincipalUnproved,
     /// A machine that publishes values to subscribers, or whose instances may
     /// subscribe to them (docs/adr/0152, D1), is generated for a backend whose
-    /// Mesh core serves no subscription (D9).
+    /// Mesh core serves no subscription: every backend but Rust (D9).
     #[serde(rename = "mesh/codegen-subscriptions-unsupported")]
     MeshCodegenSubscriptionsUnsupported,
     /// A value of a machine's `subscribable:` that its document does not hold
@@ -26224,11 +26224,11 @@ mod tests {
                 "mesh/codegen-subscriptions-unsupported",
                 CodegenError::SubscriptionsUnsupported {
                     machine: "rooms".into(),
-                    backend: "rust".into(),
+                    backend: "kotlin".into(),
                     role: crate::mesh::error::SubscriptionRole::Publishes,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:148c615074db06f6","code":"mesh/codegen-subscriptions-unsupported","stage":"mesh-codegen","spec":"ADR 0152 D9","message":"machine 'rooms' publishes values to subscribers (`subscribable:`), which the rust Mesh core does not serve: no host core carries a subscription's server or its client (docs/adr/0152, D9). Remove from deploy.yaml the `subscribable:` entries that declare or admit it.","actual":"rooms"}"#,
+                r#"{"v":1,"id":"fnv1a:74869c0cf7ece05d","code":"mesh/codegen-subscriptions-unsupported","stage":"mesh-codegen","spec":"ADR 0152 D9","message":"machine 'rooms' publishes values to subscribers (`subscribable:`), which the kotlin Mesh core does not serve: only the Rust host core carries a subscription's server and its client (docs/adr/0152, D9). Generate the machine for Rust, or remove from deploy.yaml the `subscribable:` entries that declare or admit it.","actual":"rooms"}"#,
             ),
             (
                 "mesh/codegen-subscriptions-unsupported",
