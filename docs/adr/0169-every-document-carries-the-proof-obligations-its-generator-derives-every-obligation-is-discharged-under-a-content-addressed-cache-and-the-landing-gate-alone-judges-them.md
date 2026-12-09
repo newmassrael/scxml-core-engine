@@ -1065,9 +1065,12 @@ reaction by. What each built, and what stays owed:
    D2.5 are `sce-build/src/forge/cost_term.rs`; a call reads the callee's term at the lengths of its arguments, the
    callee read through the documents it imports. A length no bound states is an atom with no value at the build, so
    its term is not judged: that the length is bounded is D2.4's obligation, refused on its own. The budget is
-   `<sce:budget ticks="N"/>` in a signature, a positive number that fits 64 bits; a term of named limits as a budget
-   is not read yet. A call past its budget is `obligation/cost-over-budget` at `validation` on every route that
-   writes or runs an algorithm, the interpreter among them, the term, its value and the budget in the message.
+   `<sce:budget ticks="N"/>` in a signature, a positive number that fits 64 bits, or a term of named limits: each
+   limit written as a type's bracket writes a named bound, `name=N`, joined by `+` and `*` with parentheses, one
+   number for a name wherever the term names it, and read at the build's limits as the bounds that name it are
+   (`sce-build/src/forge/budget.rs`). The model keeps the value and the term as written, and the page writes the
+   term. A call past its budget is `obligation/cost-over-budget` at `validation` on every route that writes or runs
+   an algorithm, the interpreter among them, the term, its value and the budget in the message.
    Thirteen algorithms of the standard library declare the budget their work needs, each with the bound expression
    of its term beside it, from 2^25 to `sheet_settle`'s 2^42. `causal_cut`, indexed once per author since its
    bound of 4096 (Open question 5), costs about 1.46e7 ticks and holds the default of a call, so it declares none.
@@ -1103,12 +1106,15 @@ reaction by. What each built, and what stays owed:
    (`verdict`, the command's output, `diagnostics`); its test holds the answer to the manifest the command writes,
    compared as values, so the editor and the judge read one derivation. Step 16's "the command's bytes" is read
    so: the contract of the manifest is its schema, never the bytes one serializer writes it in.
-6. **Owed.** Step 1a, the host's bounded view; a budget written as a term of named limits; the comparison of a
-   generic once, where its term is dominated by its budget coefficient by coefficient (each instance is judged as
-   the document it is generated as); the measurement of the tick table on every lane but Rust (R4).
+6. **Owed.** Step 1a, the host's bounded view; the comparison of a generic once, where its term is dominated by its
+   budget coefficient by coefficient (each instance is judged as the document it is generated as); the measurement of
+   the tick table on every lane but Rust (R4).
 7. **Tests.** `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs` (one case per rule, the fixture of
    2026-11-08 refused with its term, a declared budget that admits it, the interpreter, `causal_cut` within the
-   default); `sce-build/tests/a_call_costs_no_more_than_its_term.rs`;
+   default, a callee that calls an expensive import refusing its caller, a budget written as a term of a named
+   limit moving with the limit); the tests of `sce-build/src/forge/budget.rs`; the budget's term read back from the
+   page in `sce-build/tests/a_rendering_reads_back_as_the_same_document.rs`;
+   `sce-build/tests/a_call_costs_no_more_than_its_term.rs`;
    `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` (a transition whose call passes the default of a
    macrostep refused on every backend, a declared budget, a deployment's budget of a reaction);
    `sce-build/tests/a_document_lists_what_it_costs.rs` and the tests of `sce-build/src/formal/costs.rs`;

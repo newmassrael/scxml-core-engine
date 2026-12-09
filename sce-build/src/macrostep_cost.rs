@@ -169,7 +169,12 @@ impl MacrostepCost {
     pub fn refusal(&self, model: &SCXMLModel) -> Option<ValidationError> {
         let term = self.term()?;
         let subject = format!("machine '{}'", model.name);
-        over_budget(&subject, &term, Budget::Macrostep(model.budget)).or_else(|| {
+        over_budget(
+            &subject,
+            &term,
+            Budget::Macrostep(model.budget.as_ref().map(|budget| budget.ticks)),
+        )
+        .or_else(|| {
             model
                 .reaction_budget
                 .and_then(|ticks| over_budget(&subject, &term, Budget::Reaction(ticks)))
