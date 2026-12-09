@@ -58,6 +58,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-1.10",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/admission.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -3067,6 +3073,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-3",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/admission.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
