@@ -1206,7 +1206,7 @@
       ],
       "properties": {
         "element": {
-          "description": "The type its elements are held in.",
+          "description": "The integer type its elements are held in, as Rust names it (`bool`, `i8`, `i16`, `i32` or `i64`), which a lane's fragment spells.",
           "type": "string"
         },
         "ident": {
@@ -1220,13 +1220,14 @@
       }
     },
     "TensorGraphSignature": {
-      "description": "The function a lane prints for a tensor graph, as a fragment calls it (docs/adr/0177, D9), read from the graph's document by the lane's own naming (`forge::tensor_graph::rust::signature`).",
+      "description": "The function a lane prints for a tensor graph, as a fragment calls it (docs/adr/0177, D9), read from the graph's document by the lane's own naming (`forge::tensor_graph::lowering::signature`).",
       "type": "object",
       "required": [
         "fails",
         "function",
         "inputs",
-        "outputs"
+        "outputs",
+        "outputs_type"
       ],
       "properties": {
         "fails": {
@@ -1250,6 +1251,10 @@
           "items": {
             "$ref": "#/definitions/TensorGraphPortFixture"
           }
+        },
+        "outputs_type": {
+          "description": "The type of its outputs, in the graph's unit.",
+          "type": "string"
         }
       }
     },
