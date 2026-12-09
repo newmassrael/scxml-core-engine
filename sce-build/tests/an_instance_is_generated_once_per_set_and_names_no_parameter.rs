@@ -650,8 +650,7 @@ fn orchestrate_generates_one_unit_for_an_instance_its_set_imports() {
 /// under no spelling of the generic's, which the set's manifest names once.
 /// The importers are `tag_equal.scxml` and a copy of it under another name:
 /// each hands `entry_equal` records, which cross the call of one algorithm by
-/// another on every lane, where the list `tag_union.scxml` hands the union
-/// crosses it on Rust alone (SCE_FORGE.md §4.12).
+/// another on every lane (SCE_FORGE.md §4.12).
 #[test]
 fn every_lane_generates_one_unit_for_an_instance_two_documents_import() {
     for lane in LANES {
