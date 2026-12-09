@@ -261,7 +261,8 @@ TLAPS and ADR 0146 D3 say so.
 **Why.** The pinned release, TLAPS 1.5.0, cannot parse the standard module `Apalache` of Apalache 0.63.0 (`SetAsFun`,
 its line 65: "Operator __x not found"), which every model here extends through `Values.tla`, so no theorem of such a
 model could be proved with it, the follower of D6 first among them. The release after it, `1.6.0-pre`, is a rolling
-pre-release whose asset is replaced in place, so no digest pins it, as TLC's `v1.8.0` is not pinned; its binary also
+pre-release whose asset is replaced in place, so no digest pins it, as none pins TLC's `v1.8.0` (TLC is pinned by its
+source as well since 2026-12-10, ADR 0146 D3); its binary also
 asks for a newer C library than a build machine of the first consumer had. That consumer proved the theorems of its
 transport with tlapm built from this commit.
 
@@ -282,7 +283,7 @@ Nix, Dolstra 2006, as ADR 0146 D3 says of the others):
 | Z3 | 5.4.1, x64 for glibc 2.39 | the SMT back end |
 | LS4 | 1.0, its tagged source | the back end of temporal logic |
 | the TLA+ Community Modules | the jar of release `202611191749` of tlaplus/CommunityModules | tlapm installs them into its standard library; the commit's `library/dune` fetches the latest release, which moves with every release, so the dated release whose jar the first consumer's build was given is pinned and given for it |
-| SANY | the pinned TLC's jar, 1.7.4 | the commit's makefile fetches the rolling `v1.8.0` jar of TLA+, whose digest moved between 2026-11-28 and 2026-12-02; the toolchain's one SANY is given instead, and the judge never runs tlapm with `--parser sany` |
+| SANY | the jar built from the pinned TLC's source, its commit `932d35ec2b9f`, with the pinned Ant and JDK (the pinned TLC's 1.7.4 jar until 2026-12-10) | the commit's makefile fetches the rolling `v1.8.0` jar of TLA+, whose digest moved between 2026-11-28 and 2026-12-02 and again on 2026-12-06; the toolchain's one SANY is given instead, built in the install of TLAPS from the same pins as TLC's, and the judge never runs tlapm with `--parser sany` |
 
 **How it is built** (`install_tool.sh tlaps`, run by `formal install --tool tlaps` and by `bx.toml`'s table): as tlapm's
 own build documents it (its `DEVELOPING.md` and its workflow `ci.yml`): opam installs the exported switch from the

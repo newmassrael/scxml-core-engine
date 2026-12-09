@@ -395,8 +395,9 @@ on (ADR 0146, the formal judge, D3), in the change that builds its step, as ADR 
 
 | Tool | Approval | Pinned | For |
 |---|---|---|---|
-| TLC | ADR 0115 D5 | 1.7.4 | every bounded level, D3 to D6, D8 |
-| Java runtime (Eclipse Temurin JRE 21) | ADR 0146, the formal judge, amendment of 2026-11-27 | yes | TLC and Apalache |
+| TLC | ADR 0115 D5; its 1.8 line on 2026-12-10, by the owner's instruction | the commit `932d35ec2b9f` of its source (1.7.4 until 2026-12-10) | every bounded level, D3 to D6, D8 |
+| Java runtime (Eclipse Temurin JDK 21; its JRE until 2026-12-10) | ADR 0146, the formal judge, amendment of 2026-11-27 | yes | TLC and Apalache, and the build of TLC |
+| Apache Ant | 2026-12-10, by the owner's instruction that took TLC to its 1.8 line | 1.10.15 | the build of TLC, and of the SANY TLAPS is given, from their source |
 | Apalache | 2026-11-27 (ADR 0115) | 0.63.0 | D9's step checks; ADR 0115 D3 |
 | Verus | 2026-11-23 (ADR 0115 D13) | yes, with its Rust release | ADR 0115 D10 and D13; D7's specification of a pure seam; D11's proof of the Rust walker |
 | Storm | 2026-11-28 (ADR 0119) | 2.0.0 | ADR 0119 |
