@@ -36,7 +36,9 @@
 //!   of the link's model and the member's `Arrive` of the event, with a value
 //!   its exploration names. A frame of an instance that is closed arrives
 //!   nowhere. The engine's promises of a link's frames are constants of the
-//!   product's module ([`LINK_PARTS`]), which every run gives TRUE.
+//!   product's module ([`LINK_PARTS`]), which every run gives TRUE; whether
+//!   a refusal of the link can close its instance is the link's own
+//!   ([`Link::refusal_closes`]), given to its instance alone.
 //! - **The cutoff.** The most events that arrive at each member, from its
 //!   environment, off its wires, off the journals it follows and off the
 //!   links it imports alike, is its own exploration's; the most a wire holds and the most entries a
@@ -469,11 +471,18 @@ pub const LINK_CHANNEL: (&str, &str) =
 
 /// What the engine promises of the frames of a link, each a part of
 /// [`LINK_CHANNEL`]: a frame of an instance no longer held is discarded, and
-/// a refusal is posted and leaves its instance open. A product that holds a
-/// link declares each as a constant of its own module, which every run of the
-/// judge gives TRUE ([`Product::config`]); a run that gives one FALSE is the
-/// product without that promise.
-pub const LINK_PARTS: [&str; 2] = ["DiscardStale", "RefusalKeepsOpen"];
+/// a stream that lost where its frames start hands on nothing more. A product
+/// that holds a link declares each as a constant of its own module, which
+/// every run of the judge gives TRUE ([`Product::config`]); a run that gives
+/// one FALSE is the product without that promise. Whether a refusal can close
+/// its instance is no promise but the link's own, which its instance is given
+/// ([`Link::refusal_closes`]).
+pub const LINK_PARTS: [&str; 2] = ["DiscardStale", "LostStops"];
+
+/// The constant of [`LINK_CHANNEL`] that says every refusal of the link leaves
+/// its instance open, which the product gives each link's instance as the link
+/// declares it ([`Link::refusal_closes`]).
+const REFUSAL_KEEPS_OPEN: &str = "RefusalKeepsOpen";
 
 /// A link of the product (docs/adr/0214, the amendment of 2026-12-09): an
 /// `<sce:import kind="link">` of a member whose link names an
@@ -498,6 +507,15 @@ pub struct Link {
     pub rows: Vec<String>,
     /// The event a refusal is posted as, where the link declares one.
     pub refused: Option<String>,
+    /// A refusal of the link can close its instance
+    /// ([`crate::model::LinkKind::refusal_closes`]): the link frames a stream
+    /// by its framer's header and a header can be refused, so its generated
+    /// link hands on the refusal of a header with `closes` true and reads
+    /// nothing more of the stream, for its host to close the instance. False
+    /// for a link of datagrams and for a stream whose header refuses none,
+    /// whose every refusal leaves the instance open. Its instance is given
+    /// `RefusalKeepsOpen` as the negation of it.
+    pub refusal_closes: bool,
     /// The event an instance's close posts, where the link declares one.
     pub closed: Option<String>,
     /// The values the member's exploration names for each event of the link a
@@ -851,15 +869,16 @@ impl Product {
                     }
                 }
                 ("Refuse", "") => {
-                    if moved("inst") {
-                        format!("the link `{alias}` closes an instance for a frame it refused")
-                    } else if posted {
+                    let refused = link.refused.as_deref().unwrap_or_default();
+                    if !posted {
+                        format!("the link `{alias}` discards a refusal of an instance it closed")
+                    } else if moved("lost") {
                         format!(
-                            "the link `{alias}` posts a refusal as `{}`",
-                            link.refused.as_deref().unwrap_or_default()
+                            "the link `{alias}` posts the refusal of a header as `{refused}`, \
+                             which closes the instance: its stream lost where its frames start"
                         )
                     } else {
-                        format!("the link `{alias}` discards a refusal of an instance it closed")
+                        format!("the link `{alias}` posts a refusal as `{refused}`")
                     }
                 }
                 ("End", "") => match &link.closed {
@@ -1193,6 +1212,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 opened: opened.clone(),
                 rows: kind.rows.clone(),
                 refused: kind.refused.clone(),
+                refusal_closes: kind.refusal_closes,
                 closed: kind.closed.clone(),
                 values: BTreeMap::new(),
             };
@@ -1759,8 +1779,9 @@ impl LinkInstance {
     /// bounds both: as many instances as the fewer of the link's capacity and
     /// that `most`, and that `most` of frames each. The transmit side, the
     /// dials and the restores are no part of the product, so each is given
-    /// what holds none of it, and the engine's promises of a link's frames are
-    /// the product's own constants (`LINK_PARTS`).
+    /// what holds none of it, the engine's promises of a link's frames are
+    /// the product's own constants (`LINK_PARTS`), and whether a refusal
+    /// leaves its instance open is the link's own (`Link::refusal_closes`).
     fn of(
         number: usize,
         link: &Link,
@@ -1781,6 +1802,9 @@ impl LinkInstance {
                 "S" | "C" | "L" => "1".to_string(),
                 "B" | "D" | "R" => "0".to_string(),
                 part if LINK_PARTS.contains(&part) => part.to_string(),
+                REFUSAL_KEEPS_OPEN => {
+                    String::from(if link.refusal_closes { "FALSE" } else { "TRUE" })
+                }
                 "StrictTake" | "OnlyLower" | "ReturnOnClose" | "QuietAfterEnd" | "TokenCheck"
                 | "UnclaimedCloses" | "RestoreCloses" | "HostEndsExplicitly" | "DialNamesNone" => {
                     "TRUE".to_string()
@@ -1892,7 +1916,9 @@ fn module_text(parts: &Parts<'_>) -> String {
         text.push_str(&format!(
             "\\* What the engine promises of the frames of a link, each a part of\n\
              \\* {channel} a run gives TRUE: a frame of an instance no longer held is\n\
-             \\* discarded, and a refusal leaves its instance open.\n\
+             \\* discarded, and a stream that lost where its frames start hands on\n\
+             \\* nothing more. Whether a refusal can close its instance is the link's\n\
+             \\* own, given to its instance alone.\n\
              CONSTANTS {}\n\n",
             LINK_PARTS.join(", ")
         ));
@@ -2329,22 +2355,28 @@ fn module_text(parts: &Parts<'_>) -> String {
             |closed| arrival("Closed", closed),
         );
         if let Some(refused) = &link.refused {
+            let posted = if link.values.contains_key(refused) {
+                format!(
+                    "IF Len(k{number}_posted'[p_i]) > Len(k{number}_posted[p_i])\n              \
+                     THEN {}\n              \
+                     ELSE UNCHANGED mvars{at}",
+                    arrival("Refused", refused)
+                )
+            } else {
+                format!("UNCHANGED mvars{at}")
+            };
             text.push_str(&format!(
                 "\\* The host hands on a refusal of a frame of an instance of `{alias}`\n\
                  \\* ({channel}!Deliver): `{member}`'s Arrive of `{refused}` while the instance\n\
-                 \\* is open, which stays open (RefusalKeepsOpen); without that promise the\n\
-                 \\* refusal closes the instance, and its close arrives in its place.\n\
+                 \\* is open, which stays open. Of a link whose header can be refused\n\
+                 \\* (its RefusalKeepsOpen FALSE) the refusal of a header says the instance\n\
+                 \\* closes and nothing more of it is handed on; the host closes it (End{number}).\n\
                  Refuse{number} ==\n    \
                  {running}\
-                 /\\ \\E p_i \\in K{number}!Instances :\n           \
-                 /\\ K{number}!Deliver(p_i, \"refused\")\n           \
-                 /\\ IF Len(k{number}_posted'[p_i]) = Len(k{number}_posted[p_i])\n              \
-                 THEN UNCHANGED mvars{at}\n              \
-                 ELSE IF k{number}_inst'[p_i] # k{number}_inst[p_i]\n                   \
-                 THEN {closing}\n                   \
-                 ELSE {}\n\
-                 {kept}\n",
-                arrival("Refused", refused)
+                 /\\ \\E p_i \\in K{number}!Instances : \\E p_w \\in K{number}!Refusals :\n           \
+                 /\\ K{number}!Deliver(p_i, p_w)\n           \
+                 /\\ {posted}\n\
+                 {kept}\n"
             ));
             actions.push(format!("Refuse{number}"));
         }
@@ -4066,6 +4098,7 @@ mod tests {
         assert_eq!(link.opened, "peer.opened");
         assert_eq!(link.rows, ["peer.note", "peer.ping"]);
         assert_eq!(link.refused, None);
+        assert!(!link.refusal_closes);
         assert_eq!(link.closed.as_deref(), Some("peer.closed"));
         // The ping, which no transition takes, is posted to no one; each other
         // event arrives with the one value the exploration names.
@@ -4098,13 +4131,13 @@ mod tests {
         assert!(product.members[0].document.ends_with("listen_server.scxml"));
         let text = &product.text;
         for expected in [
-            "CONSTANTS DiscardStale, RefusalKeepsOpen\n",
+            "CONSTANTS DiscardStale, LostStops\n",
             "Env1 == {}\n",
             "K1 == INSTANCE LinkChannel WITH\n    N <- 1,\n    S <- 1,\n",
             "    P <- 0,\n",
             "    F <- 3,\n",
-            "    DiscardStale <- DiscardStale,\n    RefusalKeepsOpen <- RefusalKeepsOpen,\n    \
-             inst <- k1_inst,\n",
+            "    DiscardStale <- DiscardStale,\n    RefusalKeepsOpen <- TRUE,\n    \
+             LostStops <- LostStops,\n    inst <- k1_inst,\n",
             "    heard <- k1_heard\n",
             "Step1 ==\n    /\\ ~cut\n    /\\ (M1!PStep \\/ M1!PDueAny)\n    /\\ UNCHANGED <<wires, \
              cut>>\n    /\\ UNCHANGED <<kvars1>>\n",
@@ -4142,7 +4175,7 @@ mod tests {
         }
         let config = product.config(Check::Invariant("Guarantee1"));
         assert!(
-            config.contains("    DiscardStale = TRUE\n    RefusalKeepsOpen = TRUE\n"),
+            config.contains("    DiscardStale = TRUE\n    LostStops = TRUE\n"),
             "{config}"
         );
         let names = ["server"];
@@ -4199,14 +4232,15 @@ mod tests {
     }
 
     /// docs/adr/0214, the amendment of 2026-12-09: a link that posts its
-    /// refusals hands each on as its event while the instance is open, or,
-    /// without the promise that a refusal keeps it open, as its close, and
-    /// discards one of an instance that is closed. A refusal no transition
-    /// takes arrives nowhere. Turns red if a refusal is no step of the link's
-    /// model, a close for a refusal arrives as the refusal, or a refusal of a
-    /// closed instance arrives.
+    /// refusals hands each on as its event while the instance is open, of
+    /// whichever kind its model gives the link, and discards one of an
+    /// instance that is closed; the instance stays open, and the host closes
+    /// it by its own step. A refusal no transition takes arrives nowhere.
+    /// Turns red if a refusal is no step of the link's model, is of one kind
+    /// alone whatever the link declares, closes the instance itself, or
+    /// arrives where no transition takes it.
     #[test]
-    fn a_refusal_of_a_link_arrives_as_posted_or_as_the_close_it_made() {
+    fn a_refusal_of_a_link_arrives_as_posted_of_whichever_kind_its_link_holds() {
         let mut documents = listen("listen_exploration.scxml");
         documents.members[0].documents.machine.model.link_kinds[0].refused =
             Some("peer.refused".to_string());
@@ -4216,13 +4250,9 @@ mod tests {
             concat!(
                 "Refuse1 ==\n",
                 "    /\\ ~cut\n",
-                "    /\\ \\E p_i \\in K1!Instances :\n",
-                "           /\\ K1!Deliver(p_i, \"refused\")\n",
-                "           /\\ IF Len(k1_posted'[p_i]) = Len(k1_posted[p_i])\n",
-                "              THEN UNCHANGED mvars1\n",
-                "              ELSE IF k1_inst'[p_i] # k1_inst[p_i]\n",
-                "                   THEN \\E p_e \\in Link1Closed : M1!PArrive(p_e)\n",
-                "                   ELSE UNCHANGED mvars1\n",
+                "    /\\ \\E p_i \\in K1!Instances : \\E p_w \\in K1!Refusals :\n",
+                "           /\\ K1!Deliver(p_i, p_w)\n",
+                "           /\\ UNCHANGED mvars1\n",
                 "    /\\ UNCHANGED <<wires, cut>>\n",
             ),
             "    \\/ Hear1Row2\n    \\/ Refuse1\n    \\/ End1\n",
@@ -4232,6 +4262,133 @@ mod tests {
         assert_eq!(product.links[0].refused.as_deref(), Some("peer.refused"));
         assert!(!product.links[0].values.contains_key("peer.refused"));
         assert!(!text.contains("Link1Refused"), "{text}");
+        assert!(!text.contains("k1_inst'"), "{text}");
+    }
+
+    /// The fixture's server of a link its host opens, as `listen` reads it,
+    /// over the link `link` (the text of listen_link.scxml) in place of its
+    /// own: every document copied into `dir`, the link written there, and
+    /// the documents read from there.
+    fn listen_over(dir: &Path, link: &str) -> Documents {
+        for name in [
+            "listen_properties.scxml",
+            "listen_deploy.yaml",
+            "listen_server.scxml",
+            "listen_server_exploration.scxml",
+            "listen_exploration.scxml",
+            "listen_frame.scxml",
+        ] {
+            std::fs::copy(fixture(name), dir.join(name)).expect("copy a document");
+        }
+        std::fs::write(dir.join("listen_link.scxml"), link).expect("write the link");
+        match read_subject(
+            &dir.join("listen_properties.scxml"),
+            &dir.join("listen_exploration.scxml"),
+            crate::formal::document_model::Reading::default(),
+        ) {
+            Ok(Subject::Deployment(documents)) => *documents,
+            Ok(Subject::Machine(_)) => panic!("the documents of a deployment"),
+            Err(refused) => panic!("the documents are read: {refused:?}"),
+        }
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: whether a refusal of a
+    /// link can close its instance is the link's own, read from its framer as
+    /// the link's generated pump is written from it
+    /// (`crate::forge::link_rows::refusal_closes`), and each link's instance
+    /// is given it alone: `RefusalKeepsOpen` FALSE where the link frames a
+    /// stream by its framer's header and a header can be refused, here a
+    /// length that counts the whole frame and may state less than the
+    /// header; TRUE for a stream whose header refuses none, the fixture's own
+    /// link, and for a link of datagrams. The engine's promises stay the
+    /// product's constants, which every run gives TRUE, and no run gives the
+    /// link's fact. Turns red if a link's instance is given another value
+    /// than its framer says, the value is one constant of the product, or the
+    /// product's import of the link reads another fact than the link's.
+    #[test]
+    fn a_link_s_instance_is_given_whether_its_refusal_closes_as_its_framer_says() {
+        let committed = std::fs::read_to_string(fixture("listen_link.scxml")).expect("the link");
+        let datagram = committed
+            .replace(
+                "<sce:link-class>tcp</sce:link-class>",
+                "<sce:link-class>udp</sce:link-class>",
+            )
+            .replace(
+                r#"<sce:framer ref="listen_frame" length-field="length"/>"#,
+                r#"<sce:framer ref="listen_frame"/>"#,
+            );
+        assert!(
+            datagram.contains("<sce:link-class>udp</sce:link-class>")
+                && datagram.contains(r#"<sce:framer ref="listen_frame"/>"#),
+            "the copy reads datagrams"
+        );
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let datagrams = listen_over(dir.path(), &datagram);
+        let lost = deployed(
+            "listen_lost_properties.scxml",
+            "listen_lost_exploration.scxml",
+        );
+        let lost_link = std::fs::read_to_string(fixture("listen_lost_link.scxml")).expect("a link");
+        assert!(
+            lost_link.contains("<sce:link-class>tcp</sce:link-class>")
+                && lost_link.contains(r#"length-counts="frame""#),
+            "the lost link reads a stream by a length that counts the frame"
+        );
+        for (name, documents, closes) in [
+            (
+                "a stream whose header refuses none",
+                listen("listen_exploration.scxml"),
+                false,
+            ),
+            ("a link of datagrams", datagrams, false),
+            ("a stream whose header can be refused", lost, true),
+        ] {
+            assert_eq!(
+                documents.members[0].documents.machine.model.link_kinds[0].refusal_closes, closes,
+                "{name}: the import"
+            );
+            let product = write(&documents).expect("a product");
+            assert_eq!(product.links[0].refusal_closes, closes, "{name}: the link");
+            let given = if closes { "FALSE" } else { "TRUE" };
+            let text = &product.text;
+            for expected in [
+                "CONSTANTS DiscardStale, LostStops\n".to_string(),
+                format!(
+                    "    DiscardStale <- DiscardStale,\n    RefusalKeepsOpen <- {given},\n    \
+                     LostStops <- LostStops,\n"
+                ),
+            ] {
+                assert!(
+                    text.contains(&expected),
+                    "{name}: missing {expected:?} in\n{text}"
+                );
+            }
+            let config = product.config(Check::Invariant("Guarantee1"));
+            assert!(
+                config.contains("    DiscardStale = TRUE\n    LostStops = TRUE\n"),
+                "{name}: {config}"
+            );
+            assert!(!config.contains("RefusalKeepsOpen"), "{name}: {config}");
+        }
+
+        // The link that loses its boundary declares its refusal, which is a
+        // step of its model of either kind and arrives nowhere: the server
+        // takes none.
+        let product = write(&deployed(
+            "listen_lost_properties.scxml",
+            "listen_lost_exploration.scxml",
+        ))
+        .expect("a product");
+        assert_eq!(product.links[0].refused.as_deref(), Some("peer.refused"));
+        assert!(
+            product.text.contains(concat!(
+                "    /\\ \\E p_i \\in K1!Instances : \\E p_w \\in K1!Refusals :\n",
+                "           /\\ K1!Deliver(p_i, p_w)\n",
+                "           /\\ UNCHANGED mvars1\n",
+            )),
+            "{}",
+            product.text
+        );
     }
 
     /// docs/adr/0214, the amendment of 2026-12-09: an event of a link that a
@@ -4434,24 +4591,25 @@ mod tests {
     }
 
     /// docs/adr/0214, the amendment of 2026-12-09: a refusal is placed at the
-    /// import of its link, as posted, as the close it made, or as discarded.
-    /// Turns red if the three are told apart otherwise than by what the link
-    /// posted and whether its instance closed.
+    /// import of its link, as posted, as the refusal of a header that lost
+    /// the stream's boundary and closes the instance, or as discarded. Turns
+    /// red if the three are told apart otherwise than by what the link posted
+    /// and whether its stream lost its boundary in the step.
     #[test]
     fn a_refusal_is_placed_as_what_its_link_did_with_it() {
         let mut product = write(&listen("listen_exploration.scxml")).expect("a product");
         product.links[0].refused = Some("peer.refused".to_string());
-        let step = |posted: &str, inst: &str| {
+        let step = |posted: &str, lost: &str| {
             vec![
                 ("k1_posted", posted.to_string()),
-                ("k1_inst", inst.to_string()),
+                ("k1_lost", lost.to_string()),
             ]
         };
         let output = reported(&[
-            ("", step("<<a>>", r#"<<"open">>"#)),
-            ("Refuse1", step("<<b>>", r#"<<"open">>"#)),
-            ("Refuse1", step("<<c>>", r#"<<"closed">>"#)),
-            ("Refuse1", step("<<c>>", r#"<<"closed">>"#)),
+            ("", step("<<a>>", "<<FALSE>>")),
+            ("Refuse1", step("<<b>>", "<<FALSE>>")),
+            ("Refuse1", step("<<c>>", "<<TRUE>>")),
+            ("Refuse1", step("<<c>>", "<<TRUE>>")),
         ]);
         let what: Vec<String> = product
             .placed(&output)
@@ -4466,7 +4624,8 @@ mod tests {
             what,
             [
                 "the link `peer` posts a refusal as `peer.refused`",
-                "the link `peer` closes an instance for a frame it refused",
+                "the link `peer` posts the refusal of a header as `peer.refused`, which \
+                 closes the instance: its stream lost where its frames start",
                 "the link `peer` discards a refusal of an instance it closed",
             ]
         );

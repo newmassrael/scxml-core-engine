@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: listen_server.scxml over the
+     link of listen_lost_link.scxml, whose refused header closes its instance.
+     It takes the open, each note while the instance is open, and the close;
+     a ping and a refusal it takes nowhere. A note after the close breaks it
+     (`stale`), which no host that discards a frame of a closed instance and
+     reads nothing of a stream that lost where its frames start brings about. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="listen_lost_server" initial="idle">
+  <sce:import kind="link" src="listen_lost_link.scxml" as="peer"/>
+  <state id="idle">
+    <transition event="peer.opened" target="open"/>
+  </state>
+  <state id="open">
+    <transition event="peer.note"/>
+    <transition event="peer.closed" target="ended"/>
+  </state>
+  <state id="ended">
+    <transition event="peer.note" target="stale"/>
+  </state>
+  <state id="stale"/>
+</scxml>
