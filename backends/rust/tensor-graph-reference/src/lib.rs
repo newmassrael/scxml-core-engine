@@ -12,6 +12,10 @@
 //! - [`admission`] reads a name of the specification, a data type, an
 //!   operator, a profile, an extension or a rounding mode, as a tensor graph
 //!   admits it, and states each operator's arguments.
+//! - [`bounds`] holds every value a graph computes to an interval over its
+//!   inputs' domain, operator by operator, and names each `REQUIRE` it does
+//!   not show to hold for every input: what a graph is refused for as
+//!   possibly unpredictable when it is read.
 //! - Each operator's check (`check_matmul`, ...) reads its arguments' types,
 //!   its attributes and its compile time constants, never an element of a
 //!   variable input: what a graph is refused for when it is read.
@@ -43,6 +47,7 @@ extern crate alloc;
 
 pub mod admission;
 mod arith;
+pub mod bounds;
 mod ops;
 mod tensor;
 
