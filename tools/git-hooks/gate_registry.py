@@ -1436,6 +1436,72 @@ def image_lane_failures(repo_root: Path, table=None) -> list[str]:
                         "the case read nothing")
     return failures
 
+# What a Containerfile that reads the dated Ubuntu snapshot holds to fetch it
+# through the service's failing answers (tools/ci-images/host/Containerfile,
+# "A package archive that fails to answer"): apt's retries, written before
+# its first fetch, and the package caches mounted on every instruction that
+# runs apt-get and never emptied into nothing, so a build tried again goes on
+# with what it fetched.
+SNAPSHOT_ARCHIVE = "snapshot.ubuntu.com"
+APT_CACHE_MOUNTS = ("--mount=type=cache,target=/var/cache/apt,sharing=locked",
+                    "--mount=type=cache,target=/var/lib/apt/lists,sharing=locked")
+APT_RETRIES = 'Acquire::Retries "10";'
+APT_DOCKER_CLEAN = "/etc/apt/apt.conf.d/docker-clean"
+
+
+def containerfile_instructions(text: str) -> list[str]:
+    """The instructions of a Containerfile, each with its continuation lines
+    joined and its comment lines left out."""
+    instructions: list[str] = []
+    current: list[str] = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        if line.rstrip().endswith("\\"):
+            current.append(line.rstrip()[:-1].strip())
+            continue
+        current.append(line.strip())
+        joined = " ".join(part for part in current if part)
+        if joined:
+            instructions.append(joined)
+        current = []
+    if current:
+        instructions.append(" ".join(part for part in current if part))
+    return instructions
+
+
+def apt_fetch_failures(text: str) -> list[str]:
+    """What `a-gate-image-fetches-the-snapshot-through-its-failures` refuses
+    in a Containerfile that reads the snapshot: an instruction that runs
+    apt-get without both cache mounts, one that empties the package lists,
+    no retries written before the first fetch, and the base image's
+    docker-clean left in place."""
+    if SNAPSHOT_ARCHIVE not in text:
+        return []
+    failures = []
+    runs = [i for i in containerfile_instructions(text) if i.startswith("RUN ")]
+    apt_runs = [i for i in runs if re.search(r"\bapt-get\b", i)]
+    if not apt_runs:
+        return [f"it names {SNAPSHOT_ARCHIVE} and no instruction runs apt-get"]
+    for instruction in apt_runs:
+        options = instruction.split()[1:]
+        mounts = [o for o in options[:len(APT_CACHE_MOUNTS)] if o.startswith("--mount=")]
+        if tuple(mounts) != APT_CACHE_MOUNTS:
+            failures.append(f"{instruction[:70]!r} runs apt-get without the package "
+                            f"caches mounted ({' '.join(APT_CACHE_MOUNTS)})")
+        if re.search(r"rm\s+-[a-z]*\s+/var/lib/apt/lists", instruction):
+            failures.append(f"{instruction[:70]!r} empties the package lists, which are "
+                            f"a cache the next try reads")
+    first = apt_runs[0]
+    if APT_RETRIES not in first or first.find(APT_RETRIES) > first.find("apt-get"):
+        failures.append(f"the first instruction that runs apt-get does not write "
+                        f"{APT_RETRIES} before it fetches")
+    if APT_DOCKER_CLEAN not in first or first.find(APT_DOCKER_CLEAN) > first.find("apt-get"):
+        failures.append(f"the first instruction that runs apt-get does not remove "
+                        f"{APT_DOCKER_CLEAN}, which deletes the fetched packages")
+    return failures
+
+
 # The build job's steps of .github/workflows/gate-images.yml in the order a
 # build writes (docs of the job): the image by its digest, its signature,
 # GitHub's attestation, the provenance a reader checks, and last the address.
@@ -5651,6 +5717,41 @@ def self_test(repo_root: Path) -> int:
                 "run: sign", 'run: sign; create --tag "$ADDRESS" x'))):
         if not builder_order_failures(broken):
             failures.append(f"image-builder: {label} was taken")
+
+    # a-gate-image-fetches-the-snapshot-through-its-failures. An image that
+    # reads the dated Ubuntu snapshot retries a fetch the service fails, and
+    # mounts the package caches on every instruction that runs apt-get, so a
+    # build tried again goes on with what it fetched; the mounts write nothing
+    # into a layer, so the image's bytes are the same with them. The fixture
+    # holds the reader to each part a Containerfile could lose.
+    cases += 1
+    for containerfile in image_files:
+        path = repo_root / containerfile
+        if path.is_file():
+            failures.extend(f"image-apt: {containerfile}: {f}"
+                            for f in apt_fetch_failures(path.read_text(encoding="utf-8")))
+    gi_mounts = " \\\n    ".join(APT_CACHE_MOUNTS)
+    gi_apt = (f"FROM ubuntu@sha256:{'0' * 64}\n"
+              f"RUN {gi_mounts} \\\n    rm -f {APT_DOCKER_CLEAN} \\\n"
+              f"    && printf '%s\\n' '{APT_RETRIES}' >/etc/apt/apt.conf.d/80-retries \\\n"
+              f"    && echo https://{SNAPSHOT_ARCHIVE}/ubuntu \\\n"
+              f"    && apt-get update\n"
+              f"# RUN apt-get is a comment\n"
+              f"RUN {gi_mounts} \\\n    apt-get install -y git\n")
+    if apt_fetch_failures(gi_apt):
+        failures.append(f"image-apt: a Containerfile that fetches through retries and "
+                        f"caches was refused: {apt_fetch_failures(gi_apt)}")
+    for label, broken in (
+            ("an install with no caches mounted",
+             gi_apt.replace(f"RUN {gi_mounts} \\\n    apt-get install", "RUN apt-get install")),
+            ("one cache mounted", gi_apt.replace(APT_CACHE_MOUNTS[1], "")),
+            ("the lists emptied", gi_apt.replace("apt-get install -y git",
+                                                 "apt-get install -y git "
+                                                 "&& rm -rf /var/lib/apt/lists/*")),
+            ("no retries", gi_apt.replace(APT_RETRIES, "")),
+            ("docker-clean kept", gi_apt.replace(f"rm -f {APT_DOCKER_CLEAN}", "true"))):
+        if not apt_fetch_failures(broken):
+            failures.append(f"image-apt: a Containerfile with {label} was taken")
 
     if gi_cosign_program != str(Path.home() / ".local/share/cosign/9.9.9/bin/cosign"):
         failures.append(f"image-verify: the cosign a check runs was {gi_cosign_program}, "
