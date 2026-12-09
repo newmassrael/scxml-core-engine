@@ -589,16 +589,10 @@ impl Computation {
                 identity: payload.identity.to_string(),
                 fields: payload.fields.to_vec(),
             }),
-            Computation::Variant { alias, .. } => {
-                reading.enums.get(alias).map(|model| Held::Enum {
-                    alias: alias.clone(),
-                    variants: model
-                        .variants
-                        .iter()
-                        .map(|variant| (variant.name.clone(), variant.value))
-                        .collect(),
-                })
-            }
+            Computation::Variant { alias, .. } => reading
+                .enums
+                .get(alias)
+                .map(|model| Held::of_enum(alias, model)),
             Computation::Field(record, field) => match record.held(reading)? {
                 Held::Record { fields, .. } => fields
                     .into_iter()
