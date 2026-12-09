@@ -99,6 +99,8 @@
 //!   report names it.
 //! - `ending`: what a judge a signal ends leaves behind, which is no
 //!   directory of a run and no process of a tool.
+//! - [`progress`]: what a long judgement shows as it goes, each run of TLC
+//!   as it starts and how far its search has gone.
 //! - [`discharge`]: the discharge cache of ADR 0169, D6: what a discharger
 //!   concluded, kept under the digest of its inputs (ADR 0179, D5).
 //! - [`obligations`]: the obligations the generator derives of a set of
@@ -140,6 +142,7 @@ pub mod obligations;
 pub mod observed;
 pub mod outside;
 pub mod paths;
+pub mod progress;
 pub mod proofs;
 pub mod properties;
 pub mod quantities;
