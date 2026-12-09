@@ -23,8 +23,7 @@ from jsonschema import Draft202012Validator
 from sce_author.pack import load_pack
 from sce_author.verify import verify
 
-from tests.support import (GAUGE_FIXTURE, Working, codegen_is_built, compiler,
-                           runtime_is_present)
+from tests.support import GAUGE_FIXTURE, Working, codegen_is_built, compiler
 
 
 class Gauge(Working):
@@ -81,7 +80,6 @@ class TheValuesAreSplit(Gauge):
 
 @unittest.skipUnless(codegen_is_built(), "the product's code generator is not built in this tree")
 @unittest.skipUnless(compiler(), "no C++ compiler")
-@unittest.skipUnless(runtime_is_present(), "the runtime sources and headers are not in this tree")
 class TheLibraryTellsTheMachineTheValues(Gauge):
     def test_it_passes_where_verify_passes(self):
         self.assertEqual(set(), self.failed_in_verify())

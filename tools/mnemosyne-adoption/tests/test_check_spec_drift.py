@@ -103,7 +103,6 @@ class IntegrityTests(unittest.TestCase):
             self.assertEqual(code, drift.EXIT_DRIFT)
             self.assertIn("DRIFT", msg)
 
-    @unittest.skipUnless(REAL_PROVENANCE.exists(), "vendored provenance missing")
     def test_committed_snapshot_matches_provenance(self):
         code, msg = drift.verify_integrity(str(REAL_PROVENANCE))
         self.assertEqual(code, drift.EXIT_OK, msg)

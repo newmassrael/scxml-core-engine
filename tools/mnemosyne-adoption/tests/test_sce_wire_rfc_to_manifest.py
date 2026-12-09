@@ -88,7 +88,6 @@ class UnitTests(unittest.TestCase):
         for e in self.manifest:
             self.assertNotIn("§", e["section_id"])
 
-    @unittest.skipUnless(WIRE_RFC.exists(), "Wire RFC missing")
     def test_real_doc_waves_unique_and_citation_safe(self):
         manifest = conv.convert(WIRE_RFC.read_text(encoding="utf-8"), "GENERATED.md")
         ids = [e["section_id"] for e in manifest]
@@ -104,7 +103,6 @@ class UnitTests(unittest.TestCase):
 
 
 @unittest.skipUnless(MNEMOSYNE_CLI, skip_reason())
-@unittest.skipUnless(WIRE_RFC.exists(), "Wire RFC missing")
 class ClosedLoopTest(unittest.TestCase):
     def test_wire_cites_resolve_and_foreign_skipped(self):
         manifest = conv.convert(WIRE_RFC.read_text(encoding="utf-8"), "GENERATED.md")

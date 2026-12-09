@@ -106,7 +106,6 @@ class UnitTests(unittest.TestCase):
         )
         self.assertEqual(self.anchors["scxml-5.10"]["source_revision"], "REC-scxml-20150901")
 
-    @unittest.skipUnless(SNAPSHOT.exists(), "vendored snapshot missing")
     def test_snapshot_naming_policy_is_self_consistent(self):
         # SCE naming-policy postcondition (NOT a copy of Mnemosyne's grammar):
         # a dotted leaf must be purely numeric; every other leaf is dot-free.
@@ -116,7 +115,6 @@ class UnitTests(unittest.TestCase):
             if "." in leaf:
                 self.assertRegex(leaf, r"^[0-9]+(\.[0-9]+)*$", e["section_id"])
 
-    @unittest.skipUnless(SNAPSHOT.exists(), "vendored snapshot missing")
     def test_snapshot_parent_refs_resolve_and_no_duplicates(self):
         manifest, _ = conv.convert(SNAPSHOT.read_text(encoding="utf-8"), "GENERATED.md", "rev")
         ids = [e["section_id"] for e in manifest]
@@ -128,7 +126,6 @@ class UnitTests(unittest.TestCase):
 
 
 @unittest.skipUnless(MNEMOSYNE_CLI, skip_reason())
-@unittest.skipUnless(SNAPSHOT.exists(), "vendored snapshot missing")
 class ClosedLoopTest(unittest.TestCase):
     """A1 manifest -> real import-sections -> §-cited in code -> validate-code-refs.
     The id grammar SSOT is Mnemosyne; this proves a representative slice survives

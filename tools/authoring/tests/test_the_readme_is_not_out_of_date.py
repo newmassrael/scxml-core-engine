@@ -201,10 +201,10 @@ class TheReadmeIsNotOutOfDate(unittest.TestCase):
         from sce_author.pack import load_pack
         from sce_author.prose import load_prose
 
+        # The suite runs in the repository, which tracks the parser: a parser
+        # moved or renamed fails this case, rather than leaving the drift unread.
         parser = (ROOT.parent.parent / "sce-build" / "src" / "forge"
                   / "parser.rs")
-        if not parser.exists():
-            self.skipTest("the product's parser is not in this tree")
         known = set(re.findall(r'^\s*"([a-z][a-z0-9-]*)",\s*$',
                                parser.read_text(encoding="utf-8"), re.M))
         crossing = HERE / "fixtures" / "crossing"
