@@ -891,7 +891,8 @@ fn the_rust_lane_lowers_a_tensor_graph_and_every_other_backend_refuses_it_by_nam
             Language::Cpp,
             Language::Go,
             Language::Kotlin,
-            Language::Python
+            Language::Python,
+            Language::Swift
         ]
     );
     for language in Language::ALL.iter().copied() {
@@ -1319,6 +1320,83 @@ fn the_python_lane_prints_a_graph_as_one_function_of_sequences() {
     );
     assert!(
         unit.contains("level[sce_o] = ((sce_kept + 128) & 255) - 128"),
+        "{unit}"
+    );
+}
+
+/// The Swift lane prints the same lowering as one caseless enum of the module:
+/// a nested struct of the outputs' arrays, a private static array of each
+/// CONST, and a static function of arrays that traps on an array of another
+/// length, which its type does not state, throws the forge runtime's
+/// precondition failure for an input outside its domain, and keeps the low
+/// bits of a result TOSA truncates.
+#[test]
+fn the_swift_lane_prints_a_graph_as_one_function_of_arrays() {
+    let unit = unit_in(&fixture_dir().join("clamp_graph.scxml"), Language::Swift);
+    assert!(unit.contains("public enum ClampGraph {"), "{unit}");
+    assert!(
+        unit.contains("    public struct Outputs: Equatable, Sendable {"),
+        "{unit}"
+    );
+    assert!(unit.contains("        public let y: [Int8]\n"), "{unit}");
+    assert!(
+        unit.contains("    public static func clampGraph(_ x: [Int8]) -> Outputs {"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("precondition(x.count == 4, \"the input x holds 4 elements\")"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "let sce_clipped: Int64 = sce_value < -10 ? -10 : (sce_value > 10 ? 10 : sce_value)"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("y[sce_o] = Int8(truncatingIfNeeded: sce_clipped)"),
+        "{unit}"
+    );
+    assert!(!unit.contains("SceForgeRuntime"), "{unit}");
+    assert!(!unit.contains("throws"), "{unit}");
+
+    let unit = unit_in(
+        &resource_dir().join(format!("{MLP}.scxml")),
+        Language::Swift,
+    );
+    assert!(unit.contains("import SceForgeRuntime"), "{unit}");
+    assert!(
+        unit.contains(
+            "    public static func tensorGraphMlp(_ x: [Int8], _ offset: [Int32]) \
+             throws(AlgorithmError) -> Outputs {"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("    private static let SCE_LEAST_OFFSET: [Int32] = [-1000, -2000, 0]"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("            if x[sce_e] < -100 || x[sce_e] > 100 {"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("                throw AlgorithmError.precondition"),
+        "{unit}"
+    );
+    // The arithmetic shift of a 64-bit value, by a channel's own shift.
+    assert!(
+        unit.contains("(sce_scaled >> ([31, 36, 33] as [Int64])[sce_channel])"),
+        "{unit}"
+    );
+    // The unsigned level, 255 where its low 32 bits read unsigned are not
+    // below it, then the low 8 bits read as an i8_t.
+    assert!(
+        unit.contains("let sce_kept: Int64 = (sce_result & 4294967295) < 255 ? sce_result : 255"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("level[sce_o] = Int8(truncatingIfNeeded: sce_kept)"),
         "{unit}"
     );
 }
