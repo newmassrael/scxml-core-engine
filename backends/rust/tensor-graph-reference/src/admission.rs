@@ -280,8 +280,23 @@ pub enum Role {
     /// An input tensor PRO-INT makes a compile time constant: the output of a
     /// CONST.
     ConstantInput,
-    /// An attribute, a value written with the operator.
-    Attribute,
+    /// An attribute, a value of its type written with the operator.
+    Attribute(AttributeType),
+}
+
+/// The type of an attribute, as the operator's argument table states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AttributeType {
+    /// `bool_t`.
+    Bool,
+    /// `i32_t`.
+    I32,
+    /// A value of the operator's `in_out_t`.
+    InOut,
+    /// `rounding_mode_t`, a name [`rounding_mode`] reads.
+    RoundingMode,
+    /// CONST's `values`, a tensor of its output's type and shape.
+    Values,
 }
 
 /// One argument of an operator: its name in the specification and its role.
@@ -305,17 +320,21 @@ const fn constant_input(name: &'static str) -> Argument {
     }
 }
 
-const fn attribute(name: &'static str) -> Argument {
+const fn attribute(name: &'static str, of: AttributeType) -> Argument {
     Argument {
         name,
-        role: Role::Attribute,
+        role: Role::Attribute(of),
     }
 }
 
-const CONST_ARGUMENTS: [Argument; 1] = [attribute("values")];
+const CONST_ARGUMENTS: [Argument; 1] = [attribute("values", AttributeType::Values)];
 const UNARY_ARGUMENTS: [Argument; 1] = [input("input1")];
 const ADD_ARGUMENTS: [Argument; 2] = [input("input1"), input("input2")];
-const CLAMP_ARGUMENTS: [Argument; 3] = [input("input"), attribute("min_val"), attribute("max_val")];
+const CLAMP_ARGUMENTS: [Argument; 3] = [
+    input("input"),
+    attribute("min_val", AttributeType::InOut),
+    attribute("max_val", AttributeType::InOut),
+];
 const MATMUL_ARGUMENTS: [Argument; 4] = [
     input("A"),
     input("B"),
@@ -328,13 +347,13 @@ const RESCALE_ARGUMENTS: [Argument; 10] = [
     constant_input("shift"),
     constant_input("input_zp"),
     constant_input("output_zp"),
-    attribute("scale32"),
-    attribute("rounding_mode"),
-    attribute("per_channel"),
-    attribute("input_unsigned"),
-    attribute("output_unsigned"),
+    attribute("scale32", AttributeType::Bool),
+    attribute("rounding_mode", AttributeType::RoundingMode),
+    attribute("per_channel", AttributeType::Bool),
+    attribute("input_unsigned", AttributeType::Bool),
+    attribute("output_unsigned", AttributeType::Bool),
 ];
-const ARGMAX_ARGUMENTS: [Argument; 2] = [input("input"), attribute("axis")];
+const ARGMAX_ARGUMENTS: [Argument; 2] = [input("input"), attribute("axis", AttributeType::I32)];
 
 impl Operator {
     /// The operator's arguments other than its output, in the order its
