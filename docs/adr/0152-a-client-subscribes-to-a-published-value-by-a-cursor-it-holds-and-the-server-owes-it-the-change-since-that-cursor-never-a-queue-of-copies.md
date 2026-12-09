@@ -623,6 +623,12 @@ Steps 5 and 6, the server and the client (2026-12-09).
     its floor, given one reset; the client core takes the answers of its two lanes in either order and tells each
     version once; and a recorded run of the server's subscriptions is judged against `Subscriptions.tla`
     (`docs/formal/runs/traces.json`).
+21. **The C++ client core carries no subscription** (2026-12-09). D9 names Rust alone, as the server and as the
+    dialing side, native and in the browser through the client core, and the C++ backend refuses a machine that
+    publishes or subscribes (`mesh/codegen-subscriptions-unsupported`, item 19), so no C++ client is ever given a
+    subscription to carry, and `sce/src/mesh/HttpsClientCore.cpp` takes neither the holding nor a value's record. A
+    C++ client that subscribes is a change of D9 first, with its own model run, and then the holding's rules there
+    held to the proofs of `values/taking.rs`.
 
 ## Sources
 
