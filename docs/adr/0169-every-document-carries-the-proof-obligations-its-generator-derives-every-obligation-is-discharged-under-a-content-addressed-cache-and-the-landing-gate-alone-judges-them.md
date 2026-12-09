@@ -679,7 +679,8 @@ tree; step 9 onwards waits where it says.
 9. **D3's table**: the rows as data, `obligation/property-undeclared`,
    `sce-build/tests/a_construct_requires_its_property.rs` with a case per row. Red without it: a view with an audience
    and no `<sce:noninterference>` generates. A row whose property has no checker yet is a grandfather entry of its
-   kind (step 6).
+   kind (step 6). *(In part: the table and the rows whose construct names its property, the amendment of
+   2026-12-09.)*
 10. **A seam is the environment** (D10), after ADR 0156 D17's step 2b and with ADR 0156 D7's contract form: a seam's
     result a choice over its contract, `obligation/seam-contract-missing`; `sce-build/src/formal/document_model.rs`'s
     test in which a property that holds only for results in `0..10` of a seam whose contract admits `0..100` must be
@@ -808,7 +809,9 @@ The obligation manifest (D5, order step 4 in part):
    obligation the one-step check refutes on a state no run reaches. The kinds of D2.1 to D2.5, D3 and D10 are listed
    apart (`underived`), each with the step that derives it, so that a manifest never reads as complete when it is
    not. A document of another kind is listed with its source hash and derives none yet. (ADR 0214, D15, adds the
-   kind `composition`: the properties of a deployment with an exploration that composes it.)
+   kind `composition`: the properties of a deployment with an exploration that composes it. The amendment of
+   2026-12-09 adds the kind `property` of D3, in part: of a deployment, the promise of each connector a binding
+   names.)
 2. **The name** is `<kind>:<document>:<node>:<candidate>:<case>`, the node `/scxml` for an obligation of the whole
    machine: stable while the document keeps the node and the candidate. No `sce:req` token is part of it yet, since no
    property is derived.
@@ -863,6 +866,53 @@ The allowlist (D13 and D14, order step 13 in part):
    `sce-build/tests/a_downstream_checkout_is_held_to_its_allowlist.rs` writes a checkout from its constants,
    materializes its tree with the suite's generator and commits it, then holds one case to each refusal the step
    lists, the untouched checkout to its acceptance, and an exemption added since the base to D9's rule.
+
+## Amended 2026-12-09: D3's table as data, and the rows whose construct names its property
+
+Order step 9 lands in part: the table is data of the generator, and the two rows whose construct names its property
+derive their obligations. What the step still owes stays owed, each row with what it waits for.
+
+1. **The table is data.** `sce-build/src/formal/requires.rs` holds D3's twelve rows in this record's order, each with
+   the construct, the property, the record and what discharges it, and whether the generator derives it.
+   `docs/SCE_ACCEPTED_SUBSET.md` prints it in its appendix "the property a construct requires", held to the data row
+   for row.
+2. **A construct that names its property.** The row of a causal route and the row of a binding need no declaration
+   beyond the construct: a binding that declares `delivery: causal` names the causal layer, and one that declares
+   `ordering: required` or `receipt: durable` names the ordering buffer or the durable receipt. Each is a connector
+   of the runtime whose mechanism refines a promise module (`CausalLayer.tla` refining `CausalGroup.tla`,
+   `OrderingBuffer.tla` refining `OrderService.tla`, `DurableReceipt.tla` refining `ReceiptService.tla`), and the
+   product and the composition of ADR 0214 assume that promise of the binding. The obligation each row derives is the
+   connector's, as ADR 0156 D8 places it: that its module refines its promise, as TLC checks it at each configuration
+   the table names. An order whose binding declares a durable receipt as well is checked at the configurations of a
+   durable stream, whose gaps never time out.
+3. **The kind `property`.** `sce-codegen formal obligations` takes a deployment (a `.yaml` file) beside documents.
+   Of each binding, in the order of its device, its machine and its target, it derives one obligation per
+   configuration: named `property:<deployment>:/topology/<device>/machines/<machine>/bindings/<target>:<module>:<configuration>`,
+   stated as the configuration's specification implying each invariant it checks always and each property it checks,
+   discharged by TLC, and keyed by the statement, the module, the promise module, the configuration and the pinned
+   TLC and Java archives. The modules and the configurations are compiled into the generator, so a downstream
+   repository's manifest keys them as this one does. Two bindings that name one connector share its keys under two
+   names: the name says which construct relies on the promise, the key what its discharge reads.
+4. **The rows that wait.** Every other row derives nothing and refuses nothing until what its row names exists:
+   `<sce:noninterference>` read in a properties document, with the self-composed model that discharges it, for the
+   rows of a view and of a filtered table (ADR 0151 order step 4); `subscribable:` in a deployment (ADR 0152 D1); a
+   form in which a deployment says that a machine serves another under a promise, for a protocol; a model of a
+   document's replicated state; a model of a queue's rows under its full policy (ADR 0157 D5); the blob and its
+   grants (ADR 0153); the outbound exchange (ADR 0150); a reading of which machine of a deployment writes under a
+   lease; and order step 10, for a seam. The manifest lists the kind `property` among the kinds not derived, as
+   derived in part.
+5. **`obligation/property-undeclared` is not added yet.** No row derived here can be used without its declaration,
+   since its construct is the declaration, and D16 adds a code in the step that first emits it: the first row whose
+   property a document declares in a form of its own, the rows of a view and of a filtered table with ADR 0151 order
+   step 4. Step 9's test of red without it, a view with an audience and no `<sce:noninterference>`, lands there.
+6. **Nothing is grandfathered.** A row that waits derives no obligation, so none of its kind fails; D9's list (order
+   step 6) takes a row's failing obligations where its construct is read before its checker exists.
+7. **Tests.** R3's case of a derived row is the deployment that derives it: `sce-build/tests/a_construct_requires_its_property.rs`
+   holds a causal route and a binding of each promise to the obligations they derive through the command, a binding
+   of no promise to none, and every other row to what it waits for. In `sce-build/src/formal/obligations.rs`: a
+   durable receipt, an order under each receipt, two bindings of one connector sharing its keys, a deployment its
+   parser refuses, and the schema refusing a property it does not write. In `sce-build/src/formal/requires.rs`: the
+   statement of a configuration, every run of a connector checking the refinement of its promise, and the appendix.
 
 ## Sources
 
