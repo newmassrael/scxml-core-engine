@@ -25,6 +25,7 @@ pub mod principal;
 pub mod queryable;
 pub mod review;
 pub mod someip_format;
+pub mod subscribable;
 pub mod target;
 pub mod topology;
 pub mod transport;

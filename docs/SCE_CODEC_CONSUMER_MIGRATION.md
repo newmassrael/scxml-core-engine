@@ -7548,3 +7548,18 @@ regenerated with it, and the committed C11 trees name no algorithm a consumer ca
   may fail and answers a number, a `bool`, a value of an enum or a text: it calls the algorithm and answers the
   value, or a zero once it recorded the failure. A record, an optional record or a union has no `_take`; its type is
   named `<symbol>_value_t` for a caller that declares a place it keeps none of.
+## A deployment says what clients may subscribe to: `subscribable:` (ADR 0152, D1 and D9)
+
+Landing: the commit that adds this section. A deployment that writes no `subscribable:` reads, generates and runs as
+before; no generated tree moves.
+
+- **A machine entry takes `subscribable:`**, a list of `{ value, audience }` (`MachineConfig::subscribable`,
+  `sce_build::mesh::subscribable::SubscribableConfig` and `Audience`). A consumer that builds a `MachineConfig` by
+  its fields writes `subscribable: None`.
+- **`DeployError` gains three variants**: `InvalidSubscribable { machine, at: SubscribableAt, reason }`,
+  `SubscribableAudienceNotOpen { machine, value, audience }` and `SubscribableNotDurable { machine }`, their
+  codes `mesh/deploy-invalid-subscribable`, `mesh/deploy-subscribable-audience-not-open` and
+  `mesh/deploy-subscribable-not-durable`. **`CodegenError` gains `SubscriptionsUnsupported { machine, backend,
+  role: SubscriptionRole }`**, `mesh/codegen-subscriptions-unsupported`, which every backend answers for a
+  machine that publishes a value or one an audience admits. A consumer that matches either enum exhaustively adds
+  the arms.
