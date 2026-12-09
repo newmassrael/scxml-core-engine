@@ -800,8 +800,34 @@ fn declarations(tokens: &[Token], pending: &mut Vec<Pending>) {
             i += 1;
             continue;
         }
+        // A macro invoked as a declaration of its own, which the generator
+        // writes with no `;` after it, ends at its `)`: what it defines is
+        // in the text it expands to, which is not read, and the declaration
+        // after it begins after it.
+        if let Some(next) = invocation(tokens, i) {
+            i = next;
+            continue;
+        }
         i = declaration(tokens, i, pending);
     }
+}
+
+/// The index past the `)` of the macro invocation that stands at
+/// `tokens[at]` as a declaration of its own
+/// (`SCE_OPTIONAL_DECLARE_NAMED(a_optional, a_t)`): a name and its
+/// parenthesized arguments, then a token no declarator goes on with. A
+/// declarator that begins the same way goes on with `;`, `,`, `=`, `[`,
+/// `(` or an attribute (`T (x);`, `T (*f)(int);`), and the head of a
+/// function definition with `{`.
+fn invocation(tokens: &[Token], at: usize) -> Option<usize> {
+    if !is_name(&tokens[at].text) || tokens.get(at + 1)?.text != "(" {
+        return None;
+    }
+    let close = closing(tokens, at + 1);
+    let next = tokens.get(close + 1)?.text.as_str();
+    let goes_on =
+        matches!(next, ";" | "," | "=" | "[" | "(" | "{") || ATTRIBUTE_WORDS.contains(&next);
+    (!goes_on).then_some(close + 1)
 }
 
 /// Add to `pending` what the declaration that begins at `tokens[start]`
@@ -1276,6 +1302,52 @@ mod tests {
         .expect("the link holds one definition of a name");
         assert_eq!(collision.identifier, "run");
         assert_eq!(collision.first.what, "a function");
+    }
+
+    #[test]
+    fn a_macro_invoked_as_a_declaration_ends_at_its_parenthesis() {
+        let text = "#ifndef A_H\n#define A_H\n\
+            SCE_OPTIONAL_DECLARE_NAMED(a_list_optional, a_list_t)\n\
+            typedef struct { a_list_optional_t (*entries)(const void *ctx); } a_source_t;\n\
+            #ifndef SCE_OPTIONAL_BYTES_64\n#define SCE_OPTIONAL_BYTES_64\n\
+            SCE_OPTIONAL_DECLARE_BYTES(64)\n#endif\n\
+            static inline int a_head(void) { return 0; }\n\
+            SCE_STATIC_ASSERT(sizeof(a_source_t) > 0, \"held\");\n\
+            #endif\n";
+        let found = names(text, true);
+        let spelled: Vec<(&str, &str)> = found
+            .iter()
+            .map(|(name, what, _, _)| (name.as_str(), *what))
+            .collect();
+        assert_eq!(
+            spelled,
+            vec![
+                ("A_H", "the include guard"),
+                ("SCE_OPTIONAL_BYTES_64", "a macro"),
+                ("a_source_t", "a type"),
+                ("a_head", "a function"),
+            ],
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn two_documents_that_invoke_one_declaring_macro_do_not_collide() {
+        let header = |stem: &str| {
+            format!(
+                "#ifndef {stem}_H\n#define {stem}_H\n\
+                 SCE_OPTIONAL_DECLARE_NAMED({stem}_list_optional, {stem}_list_t)\n\
+                 typedef struct {{ int n; }} {stem}_source_t;\n#endif\n"
+            )
+        };
+        let (one, two) = (header("one"), header("two"));
+        assert_eq!(
+            first_collision(&[
+                file("one.scxml", "one.h", &one),
+                file("two.scxml", "two.h", &two),
+            ]),
+            None
+        );
     }
 
     #[test]
