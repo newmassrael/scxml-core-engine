@@ -270,11 +270,22 @@ or is written where its place stands, and no struct of a bound is handed or retu
   bounds. An event handed in now carries the tag and a pointer to the payload struct, a view; the queue's entry
   holds the struct, and every lift reads into the payload the machine holds.
 
+Fixed (2026-12-09), three of the sites that were left, by the same rule:
+
+- A choice between two whole values (`c ? a : b`), an optional value mapped by its flag: the place takes the one
+  the flag chooses where it stands, the flag read once before either value is written.
+- A case of a machine's union: its constructor (`<stem>_case_<case>(T *value)`) starts the value where its place
+  stands, its bytes zeroed and its tag written, and the record of a case that holds one is written into the
+  case's member after it. A reader of the union reads the record into that member of the value it fills, and a
+  saved union is read the same way; no record of the case is a local.
+- A function of the machine that makes a value of a unit's (a list, an optional value or a union a test component
+  receives) and a crossing of a union across an adapter: each is handed the place and a pointer to the value it
+  maps (`void f(T *made, const U *value)`) and writes the value where the place stands, each element or case
+  record written by the same rule. An adapter that answers a union writes it into the value it answers.
+
 What is left builds a value of a bound in a frame by the contract of what it calls, not by the machine's own
-spelling, each to be removed by its own record: a union case's constructor and a function of the machine that
-makes a value of a unit's (`made_by`), which return the value; an adapter's and an algorithm's result returned by
-value; a seam's argument and a map's value held in a local while the call is made; and a value that is a choice
-between two whole values (`c ? a : b`), which no part of the place can take before the choice is made.
+spelling, each to be removed by its own record: an adapter's and an algorithm's result returned by value, and a
+seam's argument and a map's value held in a local while the call is made.
 
 Held by tests: `c11_renders_into_a_buffer_of_the_templates_longest_text` (no compound literal of the bound, the
 buffer a member of the scratch), `a_text_is_lifted_into_the_union_by_its_reader` (the lifted value a member of the
@@ -292,7 +303,14 @@ bytes into a variable of that bound on a thread of a 128 KiB stack with a guard 
 `the_values_a_machine_s_walk_makes_whole_are_kept_by_its_target` (a record made whole and a start);
 `an_event_handed_on_carries_a_view_of_its_payload_and_its_holder_the_struct` (the payload); and
 `c11_integration_a_wide_value_is_written_where_it_stands`, whose machine starts a text of 262141 bytes and an
-optional value of one at their literals and clears the optional value on a thread of a 128 KiB stack.
+optional value of one at their literals and clears the optional value on a thread of a 128 KiB stack. The
+three sites fixed after it: `c11_writes_a_whole_value_where_its_place_stands` (the choice),
+`a_c11_union_case_is_started_where_its_place_stands` (the case),
+`a_c11_composite_the_machine_holds_apart_is_made_by_a_function_of_the_machine`,
+`a_c11_union_is_made_from_its_units_value_by_a_function_of_the_machine` and
+`c11_maps_the_machines_union_into_the_units_and_back` (a value made and a crossing), and
+`c11_integration_a_wide_case_and_a_choice_are_written_where_they_stand`, whose machine starts a union at a case
+of a text of 262141 bytes and takes an optional text of that bound by a choice, on a thread of a 128 KiB stack.
 
 ## Alternatives considered
 
