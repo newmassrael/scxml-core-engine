@@ -158,10 +158,12 @@ mod slot;
 /// The locks and the flags that decide who holds a session's slot, and when
 /// (the model `SessionPool`): the table, the `Arc` it shares each slot by,
 /// each slot's inbox, `live` and lease locks, the lock of the journals'
-/// reader, which holds the table while it hands an entry, and the stop's
-/// flags. A slot is told apart from another by its serial, never by its
-/// `Arc`, so what the loom models explore of a slot's sharing is the text that
-/// ships: who clones it out of the table, and when its last holder lets it go.
+/// reader, which holds the table while it hands an entry, the reader's mark
+/// and the envelopes noted as waiting for it (docs/adr/0116, D5), which a
+/// session's run reads with its inbox held, and the stop's flags. A slot is
+/// told apart from another by its serial, never by its `Arc`, so what the
+/// loom models explore of a slot's sharing is the text that ships: who clones
+/// it out of the table, and when its last holder lets it go.
 ///
 /// A build gets `std`'s and `core`'s. The loom models (`loom_models` in the
 /// tests below) build the crate's tests under `--cfg loom` and get loom's,
@@ -172,12 +174,12 @@ mod slot;
 /// none of these, so no schedule loom explores leaves a thread waiting on one.
 mod sync {
     #[cfg(all(loom, test))]
-    pub(super) use loom::sync::atomic::AtomicBool;
+    pub(super) use loom::sync::atomic::{AtomicBool, AtomicU64};
     #[cfg(all(loom, test))]
     pub(super) use loom::sync::{Arc, Mutex, MutexGuard};
 
     #[cfg(not(all(loom, test)))]
-    pub(super) use core::sync::atomic::AtomicBool;
+    pub(super) use core::sync::atomic::{AtomicBool, AtomicU64};
     #[cfg(not(all(loom, test)))]
     pub(super) use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -970,10 +972,10 @@ where
     /// The reader's mark as the store last kept it (docs/adr/0116, D5): every entry at or below it
     /// was taken in by a durable checkpoint of its session. An envelope that carries a position
     /// at or below it is taken at once; one above it waits. Only rises.
-    read_mark: AtomicU64,
+    read_mark: sync::AtomicU64,
     /// The envelopes that wait for the reader, each by the position it carries and the key of
     /// its session, which [`Pool::follow`] answers once the mark passed the position.
-    awaiting: Mutex<BTreeSet<(u64, String)>>,
+    awaiting: sync::Mutex<BTreeSet<(u64, String)>>,
     /// The queues of the machine's store bindings (docs/adr/0182; [`Pool::over_store`]); `None`
     /// for a machine bound over no store.
     queue_side: Option<queue::QueueSide>,
@@ -1251,8 +1253,8 @@ where
             slots_made: AtomicU64::new(0),
             journal: None,
             reader: sync::Mutex::new(reader::Reader::new()),
-            read_mark: AtomicU64::new(0),
-            awaiting: Mutex::new(BTreeSet::new()),
+            read_mark: sync::AtomicU64::new(0),
+            awaiting: sync::Mutex::new(BTreeSet::new()),
             queue_side: None,
             values: published.map(|store| Arc::new(PublishedValues::new(store))),
         })
@@ -1463,7 +1465,7 @@ where
                         // mark that rose since it was read is read again by the run, and one that
                         // rises later answers the key (`Pool::follow`).
                         if let Some(after) = after {
-                            lock(&self.awaiting).insert((after, key.clone()));
+                            hold(&self.awaiting).insert((after, key.clone()));
                         }
                         (Some(key), receipt)
                     }
@@ -2134,7 +2136,7 @@ where
     /// whose envelopes waited for a position at or below it, which the host runs.
     fn passed(&self, mark: u64) -> Vec<String> {
         self.read_mark.fetch_max(mark, Ordering::SeqCst);
-        let mut awaiting = lock(&self.awaiting);
+        let mut awaiting = hold(&self.awaiting);
         let above = awaiting.split_off(&(mark.saturating_add(1), String::new()));
         core::mem::replace(&mut *awaiting, above)
             .into_iter()
@@ -7278,6 +7280,9 @@ mod tests {
     /// `sync`, which this build takes from loom. What each asserts
     /// holds under every schedule: once `Pool::stop` returned nothing more is admitted, every
     /// input admitted before it was applied or answered once, and no session is left in memory.
+    /// And a request that waits for the journals' reader racing the reader's mark passing it
+    /// (docs/adr/0116, D5), over the mark and the requests noted as waiting, which are of `sync`
+    /// too: it is taken once, and nothing waits once both sides ran.
     ///
     /// Bounded at three preemptions, as the bounded inbox ring's models are
     /// (`backends/rust/runtime/src/inbox/ring.rs`). Built only as the crate's tests under
@@ -7552,6 +7557,59 @@ mod tests {
                         "the reader passed an entry no view took in"
                     );
                 }
+            });
+        }
+
+        /// A request for r1 that carries the position 1 of the tellers' journal, which the
+        /// deciders follow, races the reader's mark rising past it (`Pool::passed`, with which
+        /// `Pool::follow` ends, docs/adr/0116, D5). Admitted after the mark rose, it is taken at
+        /// once; admitted before, it waits in r1's inbox, noted for the reader, and is taken by its
+        /// poster's run, which reads the mark with the inbox held, or by the run of the key the
+        /// rise answers. Either way it is decided once, and nothing waits in the inbox once both
+        /// sides ran. Fails if the rise reads the noted requests before it raises the mark: a
+        /// request noted between the two is answered by neither side, its poster's run having
+        /// read the mark below its position, and it waits for ever. Fails too if an admitted
+        /// request that waits is not noted for the reader.
+        #[test]
+        fn a_request_racing_the_readers_mark_is_taken_once() {
+            model(|| {
+                let (store, clock) = (MemoryStore::new(), Clock::new());
+                reading::say(&store, &clock, 1, &[("r1", "a")]);
+                let (pool, _wire) =
+                    reading::deciders(reading::deciders_machine(Some("after"), 64), &store, &clock);
+                let pool = loom::sync::Arc::new(pool);
+                let poster = {
+                    let pool = loom::sync::Arc::clone(&pool);
+                    thread::spawn(move || {
+                        let (key, receipt) = pool.receive_with_receipt(
+                            "client",
+                            reading::ask(r#"{"room":"r1","after":1}"#, 1),
+                        );
+                        if let Some(key) = key {
+                            pool.run(&key);
+                        }
+                        receipt
+                    })
+                };
+                for key in pool.passed(1) {
+                    pool.run(&key);
+                }
+                let receipt = poster.join().expect("the poster");
+                assert_eq!(
+                    receipt.fate(),
+                    Fate::Settled,
+                    "the request that waited for the reader was not taken"
+                );
+                assert!(
+                    pool.slots().iter().all(|slot| hold(&slot.inbox).is_empty()),
+                    "an input waits after both sides ran"
+                );
+                assert_eq!(
+                    reading::decisions(&store, "r1").len(),
+                    1,
+                    "the request was not decided once"
+                );
+                assert!(pool.take_errors().is_empty());
             });
         }
     }

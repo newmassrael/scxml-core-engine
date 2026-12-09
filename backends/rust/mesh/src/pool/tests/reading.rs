@@ -17,7 +17,7 @@ const DECIDED: &str = "decider.decided";
 /// A decider of a room: it takes in the tellers' facts of its room, and to each `ask` it is told
 /// it says a fact, of how many it had taken in, and keeps that count. Written by hand in the shape
 /// a generated machine has to the pool, as the rooms are.
-struct Decider {
+pub(super) struct Decider {
     taken: u32,
     decided: Vec<u32>,
     fresh: Vec<JournalEntry>,
@@ -113,7 +113,7 @@ fn decider_of(state: &SavedState) -> Result<(u32, Vec<u32>), String> {
 }
 
 /// The factory of deciders.
-struct Deciders;
+pub(super) struct Deciders;
 
 impl SessionFactory<Wire, Clock> for Deciders {
     type Machine = Decider;
@@ -159,7 +159,7 @@ const FOLLOWS: Follows = Follows {
 /// The deciders, keyed by the `room` field of what they are told and of the entries they follow,
 /// a request's position of the tellers' journal read from `position_from`, holding at most
 /// `max_inbox` envelopes in one session's inbox.
-fn deciders_machine(position_from: Option<&'static str>, max_inbox: u32) -> Machine {
+pub(super) fn deciders_machine(position_from: Option<&'static str>, max_inbox: u32) -> Machine {
     Machine {
         name: "deciders",
         sessions: Some(Sessions {
@@ -174,7 +174,7 @@ fn deciders_machine(position_from: Option<&'static str>, max_inbox: u32) -> Mach
 
 /// A pool of `machine`, a deployment of the deciders, its sessions kept through the deciders'
 /// handle on `store`, reading the journal of `store`, and the transport it sends through.
-fn deciders(
+pub(super) fn deciders(
     machine: Machine,
     store: &MemoryStore,
     clock: &Clock,
@@ -200,7 +200,7 @@ fn deciders(
 
 /// Make the tellers of `store` say `said`, each a room and a fact, in order, the client's
 /// envelopes numbered from `first`.
-fn say(store: &MemoryStore, clock: &Clock, first: u32, said: &[(&str, &str)]) {
+pub(super) fn say(store: &MemoryStore, clock: &Clock, first: u32, said: &[(&str, &str)]) {
     let pool = tellers(Arc::new(store.of_machine("tellers")), clock);
     for (n, (room, fact)) in (first..).zip(said) {
         let key = pool
@@ -226,13 +226,13 @@ fn follow_all(pool: &Pool<Deciders, Wire, Clock>) {
 }
 
 /// The client's `n`th `ask` of the decider of `room`, its data `data`.
-fn ask(data: &str, n: u32) -> Vec<u8> {
+pub(super) fn ask(data: &str, n: u32) -> Vec<u8> {
     from_client("ask", data, n, false)
 }
 
 /// What the deciders' journal holds of `room`: each decision's count and what it was decided
 /// having read.
-fn decisions(store: &MemoryStore, room: &str) -> Vec<(String, Vec<Read>)> {
+pub(super) fn decisions(store: &MemoryStore, room: &str) -> Vec<(String, Vec<Read>)> {
     store
         .stream(
             Stream::Session {

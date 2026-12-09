@@ -91,9 +91,10 @@ sce_gate_tested -- cargo test --release -p sce-rust-runtime --target-dir target/
     --test loom_inbox_ring \
     || sce_gate_fail "Rust bounded inbox queue loom models"
 
-# The session pool's locks and stop flags under loom (docs/adr/0115, D13): the
-# models `loom_models` of `backends/rust/mesh/src/pool.rs`, which are among the
-# crate's unit tests, since the pool is no file of its own, and are run by name
+# The session pool's locks, stop flags and reader's mark under loom (docs/adr/0115,
+# D13; docs/adr/0116, D5): the models `loom_models` of
+# `backends/rust/mesh/src/pool.rs`, which are among the crate's unit tests,
+# since the pool is no file of its own, and are run by name
 # under the same cfg and in the same target directory as the ring's above: the
 # command the casefile `a_session_pool_decides_its_stop_with_its_table_held_rust.cases`
 # spells. A name no test answers to would pass with nothing run, so the count of
@@ -104,8 +105,8 @@ sce_gate_tested --log "$pool_loom_log" -- cargo test --release -p sce-rust-mesh 
     --config 'build.rustflags=["--cfg","loom"]' \
     --lib pool::tests::loom_models \
     || sce_gate_fail "Rust session pool loom models"
-grep -q "test result: ok. 4 passed" "$pool_loom_log" \
-    || sce_gate_fail "Rust session pool loom models: the four models did not all run"
+grep -q "test result: ok. 5 passed" "$pool_loom_log" \
+    || sce_gate_fail "Rust session pool loom models: the five models did not all run"
 
 # The queue runtime under Miri and ThreadSanitizer (RFC §synth-5-P,
 # verification layer 5). Both need a nightly, and a floating `nightly` would
