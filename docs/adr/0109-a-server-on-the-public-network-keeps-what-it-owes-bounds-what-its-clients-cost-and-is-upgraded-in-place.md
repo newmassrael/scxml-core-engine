@@ -48,6 +48,10 @@
   (`sce-host-key-import`, ids `imported:`, served by Rust), each bound to its algorithm, and a derivation's `secret`
   is a marked field; a secret field of a host request takes a value only from a place that marks it, or the empty
   literal (`validation/secret-request-field-unmarked`).
+- Amended by: ADR 0182, in D10: The write that keeps a checkpoint carries the session's queue appends (`Write::queue`,
+  ADR 0182 D2) beside its outbox appends and its facts, one transaction for all. The window of a queue is shared by a
+  pool's sessions as `mailbox` is (ADR 0182 D6). (The refusal of a pool's durable binding other than an `https` binding
+  it accepts, amended 2026-12-03, stays: a store binding has no durable receipt of the router's.)
 - Date: 2026-11-19
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0109" line in the landing that moves it):
   - `SCE_MESH.md` §10.5 (the windows an endpoint keeps are bounded by its links, D1), §10.11 (`persistence:` and
