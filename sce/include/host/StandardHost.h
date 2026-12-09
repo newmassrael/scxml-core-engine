@@ -39,6 +39,7 @@
 #include "core/LogMacros.h"
 #include "core/TypedHostInvokeRequest.h"
 #include "host/Metrics.h"
+#include "sce/forge/utf8.h"
 
 // The ICU Windows ships (Windows 10 1903 and later; <icu.h> of its SDK), through which the system clock
 // names the IANA zone Windows is set to. Its C interface only: no <windows.h>, so none of that header's
@@ -804,49 +805,6 @@ inline Outcome failure(const std::string &operation, const std::string &code) {
     return failed(code, std::move(zero));
 }
 
-/// Whether `bytes` is well-formed UTF-8: no overlong form, no surrogate, nothing past U+10FFFF.
-inline bool validUtf8(const std::string &bytes) {
-    size_t i = 0;
-    const size_t n = bytes.size();
-    auto at = [&](size_t k) { return static_cast<unsigned char>(bytes[k]); };
-    while (i < n) {
-        const unsigned char b = at(i);
-        size_t extra = 0;
-        uint32_t code = 0;
-        if (b < 0x80) {
-            ++i;
-            continue;
-        }
-        if (b >= 0xC2 && b <= 0xDF) {
-            extra = 1;
-            code = b & 0x1F;
-        } else if (b >= 0xE0 && b <= 0xEF) {
-            extra = 2;
-            code = b & 0x0F;
-        } else if (b >= 0xF0 && b <= 0xF4) {
-            extra = 3;
-            code = b & 0x07;
-        } else {
-            return false;
-        }
-        if (i + extra >= n) {
-            return false;
-        }
-        for (size_t k = 1; k <= extra; ++k) {
-            if ((at(i + k) & 0xC0) != 0x80) {
-                return false;
-            }
-            code = (code << 6) | (at(i + k) & 0x3F);
-        }
-        if ((extra == 2 && code < 0x800) || (extra == 3 && code < 0x10000) || code > 0x10FFFF ||
-            (code >= 0xD800 && code <= 0xDFFF)) {
-            return false;
-        }
-        i += extra + 1;
-    }
-    return true;
-}
-
 inline bool isToken(const std::string &name) {
     if (name.empty()) {
         return false;
@@ -1422,7 +1380,7 @@ private:
         if (joined.size() > 4096 || payload.size() > 16384) {
             return detail::failure("sce-host-http-fetch", "response_too_large");
         }
-        if (!detail::validUtf8(payload)) {
+        if (!::SCE::Forge::is_well_formed_utf8(payload.data(), payload.size())) {
             return detail::failure("sce-host-http-fetch", "invalid_body");
         }
         return detail::record({detail::number("status", exchange.response.status), detail::text("headers", joined),
