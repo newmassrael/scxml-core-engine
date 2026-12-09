@@ -217,7 +217,7 @@ impl MacrostepCost {
         }
         let exempt = exemption::of(&model.exemptions, exemption::COST);
         if let Err(refused) = held(&subject, term.as_ref(), own, exempt) {
-            return Some(refused);
+            return Some(*refused);
         }
         let term = term?;
         model
