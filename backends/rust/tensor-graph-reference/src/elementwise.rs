@@ -145,7 +145,9 @@ impl<'a> Elementwise<'a> {
             | Operator::Slice
             | Operator::Tile
             | Operator::Gather
-            | Operator::Scatter => return None,
+            | Operator::Scatter
+            | Operator::AvgPool2d
+            | Operator::MaxPool2d => return None,
         })
     }
 

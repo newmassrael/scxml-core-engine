@@ -35,12 +35,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sce_tensor_graph_reference::admission::Role;
 use sce_tensor_graph_reference::bounds::Interval;
-use sce_tensor_graph_reference::{tensor_size, DType, Operator, Reduction, RoundingMode, Tensor};
+use sce_tensor_graph_reference::{
+    reciprocal_scale, tensor_size, DType, Operator, Reduction, RoundingMode, Tensor,
+};
 use serde::Serialize;
 
 use super::{
     axis, boolean, checked_elements, checks_its_domain, dtype_of, held_in, integer, operator_of,
-    perms, rounding_of, value_named, values_named, Constants,
+    perms, rounding_of, value_named, values_named, Constants, PoolWindow,
 };
 use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
@@ -479,7 +481,8 @@ pub(crate) struct Part {
 /// An element of an argument: the value it is of, the type its elements are
 /// held in, and the terms of its offset, whose sum with `base` it is at (0
 /// where there is none). A `base` below 0 is read only where the sum is not
-/// (PAD's and CONCAT's, the offset of the element before the input's first).
+/// (PAD's and CONCAT's, the offset of the element before the input's first,
+/// and a pool's, the padding before its input).
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct Read {
     pub from: Source,
@@ -720,6 +723,60 @@ pub(crate) enum Compute {
         at: Part,
         reads_offset: bool,
     },
+    /// AVG_POOL2D or MAX_POOL2D ([`Pool`]).
+    Pool { pool: Box<Pool>, reads_offset: bool },
+}
+
+/// A spatial dimension of the window of a pooling step: the window's first
+/// coordinate along it in the padded input, `start`, the output's
+/// coordinate times the stride (0 where the output has one coordinate along
+/// it), and its `kernel` coordinates from there, `y` along the rows and
+/// `x` along the columns. A coordinate is of the input where it is at least
+/// `least`, the padding before the input, and below `below`, that and the
+/// input's extent, each given where a window reaches past it.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Span {
+    pub start: Option<Part>,
+    pub kernel: usize,
+    pub least: Option<usize>,
+    pub below: Option<usize>,
+}
+
+/// How a pooling step folds the elements of its window the input holds.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum PoolFold {
+    /// The greatest, from `least`, the least value of the type (MAX_POOL2D).
+    Max { least: i64 },
+    /// The sum of the elements less `input_zp`, times the multiplier, plus
+    /// the rounding term, shifted right by the shift that divide by the
+    /// number of the window's elements (`reciprocal_scale`, then
+    /// `apply_scale_32`), each picked by the window's place among the
+    /// output's spatial coordinates, `position`, where they differ; then
+    /// plus `output_zp`, clipped to `least` and `most` (AVG_POOL2D). The
+    /// check proved the sum a value of `i32_t`, so its product by a
+    /// multiplier below `1 << 31` with the rounding term is within 64 bits.
+    Average {
+        input_zp: i64,
+        output_zp: i64,
+        least: i64,
+        most: i64,
+        multiplier: PerChannel,
+        round: PerChannel,
+        shift: PerChannel,
+        position: Option<Part>,
+    },
+}
+
+/// A pooling step: each element the fold of the elements of `input` its
+/// window holds, `input` read at the coordinates `y` and `x` of the
+/// padded input, its `base` moving them back by the padding before it.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Pool {
+    pub input: Read,
+    pub rows: Span,
+    pub columns: Span,
+    pub fold: PoolFold,
 }
 
 /// How a reduction folds an element into its accumulator: AND, OR, the
@@ -1203,6 +1260,9 @@ fn lower<'m>(
         Operator::Pad => pad(op, named("input1"), size, constants),
         Operator::Concat => concat(op, values, size),
         Operator::Gather => gather(op, named("values"), named("indices"), size, constants),
+        Operator::AvgPool2d | Operator::MaxPool2d => {
+            pool(op, operator, named("input"), size, constants)
+        }
         Operator::Scatter => scatter(
             op,
             [named("values_in"), named("indices"), named("input")],
@@ -1675,6 +1735,148 @@ fn scatter<'m>(
             reads_offset: true,
         },
         BTreeSet::from([base, index, written]),
+    ))
+}
+
+/// AVG_POOL2D or MAX_POOL2D of `input`, `[N,IH,IW,C]`, into the output,
+/// `[N,OH,OW,C]` ([`Pool`]): each element's window along the rows begins
+/// at its row times `stride_y` in the input padded by `pad_top` above, and
+/// along the columns at its column times `stride_x` past `pad_left`; the
+/// input is read at its batch and its channel. AVG_POOL2D divides each sum by
+/// the number of elements its window holds, which is the same for every
+/// window where no window reaches into the padding.
+fn pool<'m>(
+    op: &'m TensorOp,
+    operator: Operator,
+    (read, input): (&'m str, &Value<'_>),
+    size: usize,
+    constants: &Constants,
+) -> Result<Lowered<'m>, String> {
+    let shape = op.shape.as_slice();
+    let window = PoolWindow::of(op);
+    let extents = |values: &[i32], name: &str| -> Result<Vec<usize>, String> {
+        values
+            .iter()
+            .map(|&value| {
+                usize::try_from(value)
+                    .map_err(|_| format!("{name} of <sce:op output=\"{}\"> is below 0", op.output))
+            })
+            .collect()
+    };
+    let (kernel, stride, pad) = (
+        extents(&window.kernel, "kernel")?,
+        extents(&window.stride, "stride")?,
+        extents(&window.pad, "pad")?,
+    );
+    let (n, c) = (input.shape[0], input.shape[3]);
+    let (input_extent, output_extent) = ([input.shape[1], input.shape[2]], [shape[1], shape[2]]);
+    let iw = input_extent[1];
+    let at = offset(
+        size,
+        vec![
+            Dimension {
+                stride: output_extent[0] * output_extent[1] * c,
+                extent: n,
+                step: input_extent[0] * iw * c,
+            },
+            Dimension {
+                stride: 1,
+                extent: c,
+                step: 1,
+            },
+        ],
+        &[("y", iw * c), ("x", c)],
+    );
+    let lead = |axis: usize| -> Result<i64, String> {
+        i64::try_from(pad[2 * axis]).map_err(|_| "a padding outside i64".to_string())
+    };
+    let base = signed_offset([(-lead(0)?, iw * c), (-lead(1)?, c)].into_iter())?;
+    let span = |axis: usize| {
+        let start = (output_extent[axis] > 1).then(|| Part {
+            step: stride[axis],
+            ..coordinate(shape, size, axis + 1)
+        });
+        let before = pad[2 * axis];
+        Span {
+            start,
+            kernel: kernel[axis],
+            least: (before > 0).then_some(before),
+            below: (pad[2 * axis + 1] > 0).then_some(before + input_extent[axis]),
+        }
+    };
+    let in_out_t = input.dtype;
+    let fold = if operator == Operator::MaxPool2d {
+        PoolFold::Max {
+            least: in_out_t.minimum_s(),
+        }
+    } else {
+        // The number of the input's coordinates along `axis` the window of
+        // the output's coordinate `at` holds; the check proved it at least 1.
+        let held = |axis: usize, at: usize| {
+            let start = at * stride[axis];
+            let before = pad[2 * axis];
+            (start + kernel[axis]).min(before + input_extent[axis]) - start.max(before)
+        };
+        let mut multipliers = Vec::new();
+        let mut shifts = Vec::new();
+        for oy in 0..output_extent[0] {
+            for ox in 0..output_extent[1] {
+                let (multiplier, shift) = reciprocal_scale(operator, held(0, oy) * held(1, ox))
+                    .map_err(|invalid| invalid.to_string())?;
+                multipliers.push(multiplier);
+                shifts.push(shift);
+            }
+        }
+        let rounds: Vec<i64> = shifts.iter().map(|&shift| 1i64 << (shift - 1)).collect();
+        let (multiplier, round, shift) = (
+            PerChannel::of(&multipliers),
+            PerChannel::of(&rounds),
+            PerChannel::of(&shifts),
+        );
+        let positions = output_extent[0] * output_extent[1];
+        let position = [&multiplier, &round, &shift]
+            .into_iter()
+            .any(|values| values.one.is_none())
+            .then_some(Part {
+                variable: "o",
+                divisor: c,
+                modulus: (c * positions < size).then_some(positions),
+                step: 1,
+                reversed: false,
+            });
+        PoolFold::Average {
+            input_zp: scalar(constants, op, "input_zp")?,
+            output_zp: scalar(constants, op, "output_zp")?,
+            least: in_out_t.minimum_s(),
+            most: in_out_t.maximum_s(),
+            multiplier,
+            round,
+            shift,
+            position,
+        }
+    };
+    let (rows, columns) = (span(0), span(1));
+    let reads_offset = at.reads_offset
+        || rows.start.is_some()
+        || columns.start.is_some()
+        || matches!(
+            &fold,
+            PoolFold::Average {
+                position: Some(_),
+                ..
+            }
+        );
+    Ok((
+        Compute::Pool {
+            pool: Box::new(Pool {
+                input: input.read_from(&at, base),
+                rows,
+                columns,
+                fold,
+            }),
+            reads_offset,
+        },
+        BTreeSet::from([read]),
     ))
 }
 
@@ -2260,6 +2462,7 @@ mod tests {
             graph("tensor_graph_layout"),
             graph("tensor_graph_shape"),
             graph("tensor_graph_gather"),
+            graph("tensor_graph_pool"),
         ] {
             let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
             for &language in Language::ALL {
@@ -2665,6 +2868,100 @@ mod tests {
             .map(|table| table.doc.as_str())
             .collect();
         assert_eq!(printed, ["The CONST `rows_at`."]);
+    }
+
+    /// A pooling step reads its input at the window's coordinates `y` and
+    /// `x` of the padded input, moved back by the padding before it, and
+    /// keeps a coordinate where it is of the input: the average's windows
+    /// that hold 4, 6 and 9 of the input's elements each divide by their own
+    /// number, picked by the window's place, and whole windows of 4 by one
+    /// scale.
+    #[test]
+    fn a_pooling_step_reads_its_window_and_divides_by_what_it_holds() {
+        let (model, constants) = graph("tensor_graph_pool");
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let compute = |name: &str| {
+            let step = unit
+                .steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("a step {name}"));
+            serde_json::to_value(&step.compute).expect("serializes")
+        };
+        let part = |variable: &str, divisor: usize, modulus: Option<usize>, step: usize| {
+            serde_json::json!({
+                "variable": variable, "divisor": divisor, "modulus": modulus, "step": step
+            })
+        };
+        let span = |start: serde_json::Value,
+                    kernel: usize,
+                    least: Option<usize>,
+                    below: Option<usize>| {
+            serde_json::json!({
+                "start": start, "kernel": kernel, "least": least, "below": below
+            })
+        };
+
+        let averaged = compute("averaged");
+        assert_eq!(averaged["kind"], "pool");
+        let pool = &averaged["pool"];
+        assert_eq!(
+            pool["input"]["offset"],
+            serde_json::json!([
+                part("o", 1, Some(2), 1),
+                part("y", 1, None, 10),
+                part("x", 1, None, 2)
+            ])
+        );
+        assert_eq!(pool["input"]["base"], -12);
+        assert_eq!(
+            pool["rows"],
+            span(part("o", 6, None, 2), 3, Some(1), Some(6))
+        );
+        assert_eq!(
+            pool["columns"],
+            span(part("o", 2, Some(3), 2), 3, Some(1), Some(6))
+        );
+        let fold = &pool["fold"];
+        assert_eq!(fold["kind"], "average");
+        assert_eq!(fold["input_zp"], 3);
+        assert_eq!(fold["output_zp"], -2);
+        assert_eq!(
+            fold["shift"]["each"],
+            serde_json::json!([32, 33, 32, 33, 34, 33, 32, 33, 32])
+        );
+        assert_eq!(fold["multiplier"]["each"][4], 1_908_874_355_i64);
+        assert_eq!(fold["round"]["each"][4], 1_i64 << 33);
+        assert_eq!(fold["position"], part("o", 2, None, 1));
+
+        let greatest = compute("greatest")["pool"].clone();
+        assert_eq!(greatest["input"]["base"], serde_json::Value::Null);
+        assert_eq!(
+            greatest["rows"],
+            span(part("o", 10, None, 1), 2, None, Some(5))
+        );
+        assert_eq!(
+            greatest["columns"],
+            span(part("o", 2, Some(5), 1), 2, None, Some(5))
+        );
+        assert_eq!(
+            greatest["fold"],
+            serde_json::json!({ "kind": "max", "least": -128 })
+        );
+
+        let whole = compute("averaged_b")["pool"].clone();
+        assert_eq!(
+            whole["input"]["offset"],
+            serde_json::json!([
+                part("o", 4, None, 16),
+                part("y", 1, None, 4),
+                part("x", 1, None, 1)
+            ])
+        );
+        assert_eq!(whole["rows"], span(part("o", 2, Some(2), 2), 2, None, None));
+        assert_eq!(whole["fold"]["multiplier"]["one"], 1_073_741_825_i64);
+        assert_eq!(whole["fold"]["shift"]["one"], 32);
+        assert_eq!(whole["fold"]["position"], serde_json::Value::Null);
     }
 
     /// The lowering of the harness's graph decides each rule of the integer

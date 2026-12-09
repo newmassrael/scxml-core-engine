@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0177, step 7: AVG_POOL2D and MAX_POOL2D of PRO-INT and
+     EXT-INT16, held bit for bit to the oracle of the numerical harness in
+     every lane. The i8_t AVG_POOL2D slides a kernel of 3 by a stride of 2
+     over a padding of 1 around the input, so its windows hold 4, 6 or 9 of
+     the input's elements and each divides by its own number, with zero
+     points 3 and -2; the i8_t MAX_POOL2D is padded after the input alone;
+     the i16_t AVG_POOL2D slides whole windows over two batches, each of 4
+     elements; and the i16_t MAX_POOL2D is padded on every side. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="tensor_graph_pool"
+       sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="a" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 5, 5, 2]"/>
+    <data id="b" sce:direction="in" sce:type="tensor" sce:dtype="i16_t" sce:shape="[2, 4, 4, 1]"/>
+    <data id="averaged" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3, 3, 2]"/>
+    <data id="greatest" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 5, 5, 2]"/>
+    <data id="averaged_b" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[2, 2, 2, 1]"/>
+    <data id="greatest_b" sce:direction="out" sce:type="tensor" sce:dtype="i16_t" sce:shape="[2, 4, 4, 1]"/>
+  </datamodel>
+  <sce:op operator="CONST" output="zp_in" dtype="i8_t" shape="[1]">3</sce:op>
+  <sce:op operator="CONST" output="zp_out" dtype="i8_t" shape="[1]">-2</sce:op>
+  <sce:op operator="CONST" output="zero" dtype="i16_t" shape="[1]">0</sce:op>
+  <sce:op operator="AVG_POOL2D" output="averaged" dtype="i8_t" shape="[1, 3, 3, 2]" input="a" input_zp="zp_in" output_zp="zp_out" kernel="[3, 3]" stride="[2, 2]" pad="[1, 1, 1, 1]"/>
+  <sce:op operator="MAX_POOL2D" output="greatest" dtype="i8_t" shape="[1, 5, 5, 2]" input="a" kernel="[2, 2]" stride="[1, 1]" pad="[0, 1, 0, 1]"/>
+  <sce:op operator="AVG_POOL2D" output="averaged_b" dtype="i16_t" shape="[2, 2, 2, 1]" input="b" input_zp="zero" output_zp="zero" kernel="[2, 2]" stride="[2, 2]" pad="[0, 0, 0, 0]"/>
+  <sce:op operator="MAX_POOL2D" output="greatest_b" dtype="i16_t" shape="[2, 4, 4, 1]" input="b" kernel="[3, 3]" stride="[1, 1]" pad="[1, 1, 1, 1]"/>
+</scxml>

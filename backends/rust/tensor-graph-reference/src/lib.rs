@@ -36,7 +36,9 @@
 //!   by [`reduce`] as [`Reduction`] names it; [`cast`]; [`table`]; and
 //!   the data layout operators [`concat`], [`pad`], [`reverse`], [`slice`],
 //!   [`tile`] and [`transpose`], whose `shape_t` arguments are the outputs of a
-//!   CONST_SHAPE ([`check_const_shape`]); and [`gather`] and [`scatter`].
+//!   CONST_SHAPE ([`check_const_shape`]); [`gather`] and [`scatter`]; and
+//!   the pooling operators [`avg_pool2d`] and [`max_pool2d`], over the
+//!   [`Window`] their attributes give.
 //!   Every other operator of the profile is added one at a time, toward D4's
 //!   end state.
 //!
@@ -59,6 +61,7 @@ mod cast;
 mod elementwise;
 mod layout;
 mod ops;
+mod pool;
 mod reduce;
 mod scatter_gather;
 mod table;
@@ -74,6 +77,9 @@ pub use ops::{
     add, argmax, check_add, check_argmax, check_clamp, check_const_shape, check_constant,
     check_identity, check_matmul, check_rescale, check_reshape, clamp, constant, identity, matmul,
     rescale, reshape, Rescale, RoundingMode,
+};
+pub use pool::{
+    avg_pool2d, check_avg_pool2d, check_max_pool2d, max_pool2d, reciprocal_scale, Window,
 };
 pub use reduce::{check_reduce, reduce, Reduction};
 pub use scatter_gather::{check_gather, check_scatter, gather, scatter};

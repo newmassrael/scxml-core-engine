@@ -32,10 +32,15 @@
    CONCAT reads the input whose coordinates along the axis hold the
    element's. #}
 {% macro wide(r) %}{{ at(r) }}.toLong(){% endmacro %}
-{% macro pick(c) %}{% if c.one is not none %}{{ long(c.one) }}{% else %}kotlin.longArrayOf({% for v in c.each %}{{ long(v) }}{% if not loop.last %}, {% endif %}{% endfor %})[sce_channel]{% endif %}{% endmacro %}
+{% macro pick_at(c, i) %}{% if c.one is not none %}{{ long(c.one) }}{% else %}kotlin.longArrayOf({% for v in c.each %}{{ long(v) }}{% if not loop.last %}, {% endif %}{% endfor %})[{{ i }}]{% endif %}{% endmacro %}
+{% macro pick(c) %}{{ pick_at(c, "sce_channel") }}{% endmacro %}
 {% macro minus(v, suffix) %}{% if v > 0 %} - {{ v }}{{ suffix }}{% elif v < 0 %} + {{ -v }}{{ suffix }}{% endif %}{% endmacro %}
 {% macro plus(v, suffix) %}{% if v > 0 %} + {{ v }}{{ suffix }}{% elif v < 0 %} - {{ -v }}{{ suffix }}{% endif %}{% endmacro %}
-{% macro pick_shift(c) %}{% if c.one is not none %}{{ c.one }}{% else %}kotlin.intArrayOf({{ c.each | join(", ") }})[sce_channel]{% endif %}{% endmacro %}
+{% macro pick_shift_at(c, i) %}{% if c.one is not none %}{{ c.one }}{% else %}kotlin.intArrayOf({{ c.each | join(", ") }})[{{ i }}]{% endif %}{% endmacro %}
+{% macro pick_shift(c) %}{{ pick_shift_at(c, "sce_channel") }}{% endmacro %}
+{% macro inside(sp, v) %}{% if sp.least is not none %}{{ v }} >= {{ sp.least }}{% if sp.below is not none %} && {% endif %}{% endif %}{% if sp.below is not none %}{{ v }} < {{ sp.below }}{% endif %}{% endmacro %}
+{% macro in_input(p) %}{{ inside(p.rows, "sce_y") }}{% if (p.rows.least is not none or p.rows.below is not none) and (p.columns.least is not none or p.columns.below is not none) %} && {% endif %}{{ inside(p.columns, "sce_x") }}{% endmacro %}
+{% macro start(sp) %}{% if sp.start %}{{ part(sp.start) }}{% else %}0{% endif %}{% endmacro %}
 {% macro clip(v, least, most) %}if ({{ v }} < {{ least }}) {{ least }} else if ({{ v }} > {{ most }}) {{ most }} else {{ v }}{% endmacro %}
 {# An elementwise step (docs/adr/0177, step 7): its arguments read as
    `sce_a`, `sce_b` and `sce_c`, an integer one widened to a `Long`, in
@@ -226,6 +231,51 @@ fun {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: {{ kttype(p.hel
                 break
             }
         }
+{% elif c.kind == "pool" %}
+{# A pool (docs/adr/0177, step 7): the elements of the window at `sce_y`
+   and `sce_x` of the padded input that are of the input, folded into the
+   greatest, or summed less the input's zero point and scaled by the
+   multiplier, rounding term and shift that divide by their number, picked
+   by the window's place where windows hold different numbers. #}
+{% set p = c.pool %}
+{% set f = p.fold %}
+        val sce_top = {{ start(p.rows) }}
+        val sce_left = {{ start(p.columns) }}
+        var sce_acc = {{ long(f.least) if f.kind == "max" else "0L" }}
+        for (sce_y in sce_top until sce_top + {{ p.rows.kernel }}) {
+            for (sce_x in sce_left until sce_left + {{ p.columns.kernel }}) {
+{% if p.rows.least is not none or p.rows.below is not none or p.columns.least is not none or p.columns.below is not none %}
+                if ({{ in_input(p) }}) {
+                    val sce_value = {{ wide(p.input) }}
+{% if f.kind == "max" %}
+                    if (sce_value > sce_acc) {
+                        sce_acc = sce_value
+                    }
+{% else %}
+                    sce_acc += sce_value{{ minus(f.input_zp, "L") }}
+{% endif %}
+                }
+{% else %}
+                val sce_value = {{ wide(p.input) }}
+{% if f.kind == "max" %}
+                if (sce_value > sce_acc) {
+                    sce_acc = sce_value
+                }
+{% else %}
+                sce_acc += sce_value{{ minus(f.input_zp, "L") }}
+{% endif %}
+{% endif %}
+            }
+        }
+{% if f.kind == "max" %}
+        {{ s.ident }}[sce_o] = sce_acc{{ to(s.held) }}
+{% else %}
+{% if f.position %}
+        val sce_position = {{ part(f.position) }}
+{% endif %}
+        val sce_result = ((sce_acc * {{ pick_at(f.multiplier, "sce_position") }} + {{ pick_at(f.round, "sce_position") }}) shr {{ pick_shift_at(f.shift, "sce_position") }}){{ plus(f.output_zp, "L") }}
+        {{ s.ident }}[sce_o] = ({{ clip("sce_result", long(f.least), long(f.most)) }}){{ to(s.held) }}
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         val sce_value = {% if r.mask is not none %}({{ wide(r.input) }} and {{ long(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp, "L") }}

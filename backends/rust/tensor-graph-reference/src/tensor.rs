@@ -180,6 +180,8 @@ pub enum Operator {
     Tile,
     Gather,
     Scatter,
+    AvgPool2d,
+    MaxPool2d,
 }
 
 impl Operator {
@@ -233,6 +235,8 @@ impl Operator {
             Operator::Tile => "TILE",
             Operator::Gather => "GATHER",
             Operator::Scatter => "SCATTER",
+            Operator::AvgPool2d => "AVG_POOL2D",
+            Operator::MaxPool2d => "MAX_POOL2D",
         }
     }
 }

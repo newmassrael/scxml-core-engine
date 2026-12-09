@@ -33,11 +33,11 @@ use sce_tensor_graph_reference as reference;
 use sce_tensor_graph_reference::admission::{self, Admission, Role};
 use sce_tensor_graph_reference::bounds::{self, Bounds, Interval};
 use sce_tensor_graph_reference::{
-    check_argmax, check_cast, check_clamp, check_concat, check_const_shape, check_constant,
-    check_elementwise, check_gather, check_identity, check_matmul, check_pad, check_reduce,
-    check_rescale, check_reshape, check_reverse, check_scatter, check_slice, check_table,
-    check_tile, check_transpose, tensor_size, DType, Elementwise, Invalid, Operator, Reduction,
-    Rescale, RoundingMode, Tensor, TensorType,
+    check_argmax, check_avg_pool2d, check_cast, check_clamp, check_concat, check_const_shape,
+    check_constant, check_elementwise, check_gather, check_identity, check_matmul,
+    check_max_pool2d, check_pad, check_reduce, check_rescale, check_reshape, check_reverse,
+    check_scatter, check_slice, check_table, check_tile, check_transpose, tensor_size, DType,
+    Elementwise, Invalid, Operator, Reduction, Rescale, RoundingMode, Tensor, TensorType, Window,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -350,7 +350,8 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::Concat
         | Operator::Pad
         | Operator::Slice
-        | Operator::Tile => false,
+        | Operator::Tile
+        | Operator::MaxPool2d => false,
         Operator::Add
         | Operator::Clamp
         | Operator::Matmul
@@ -367,7 +368,8 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::ReduceSum
         | Operator::Table
         | Operator::Gather
-        | Operator::Scatter => true,
+        | Operator::Scatter
+        | Operator::AvgPool2d => true,
     }
 }
 
@@ -456,6 +458,16 @@ fn check_graph<'a>(
                 optional_constant(op, &constants, "row_count"),
                 output,
             ),
+            Operator::AvgPool2d => check_avg_pool2d(
+                input("input"),
+                constant(op, &constants, "input_zp"),
+                constant(op, &constants, "output_zp"),
+                PoolWindow::of(op).window(),
+                output,
+            ),
+            Operator::MaxPool2d => {
+                check_max_pool2d(input("input"), PoolWindow::of(op).window(), output)
+            }
             Operator::Identity => check_identity(input("input1"), output),
             Operator::Reshape => check_reshape(input("input1"), output),
             Operator::Clamp => check_clamp(
@@ -566,6 +578,16 @@ fn bounds_of(
             input("input"),
             optional_constant(op, constants, "row_count"),
         ),
+        Operator::AvgPool2d => bounds::avg_pool2d(
+            input("input"),
+            constant(op, constants, "input_zp"),
+            constant(op, constants, "output_zp"),
+            PoolWindow::of(op).window(),
+            &op.shape,
+        ),
+        Operator::MaxPool2d => {
+            bounds::max_pool2d(input("input"), PoolWindow::of(op).window(), &op.shape)
+        }
         Operator::Identity => Ok(bounds::identity(input("input1"))),
         Operator::Reshape => bounds::reshape(input("input1"), &op.shape),
         Operator::Clamp => bounds::clamp(
@@ -780,6 +802,16 @@ fn evaluate<'a>(
                 value("input"),
                 op.argument("row_count").map(|_| value("row_count")),
             )?,
+            Operator::AvgPool2d => reference::avg_pool2d(
+                value("input"),
+                value("input_zp"),
+                value("output_zp"),
+                PoolWindow::of(op).window(),
+                &op.shape,
+            )?,
+            Operator::MaxPool2d => {
+                reference::max_pool2d(value("input"), PoolWindow::of(op).window(), &op.shape)?
+            }
             Operator::Identity => reference::identity(value("input1")),
             Operator::Reshape => reference::reshape(value("input1"), &op.shape)?,
             Operator::Clamp => reference::clamp(
@@ -1022,14 +1054,47 @@ fn integer(op: &TensorOp, name: &str) -> i64 {
     }
 }
 
-/// TRANSPOSE's `perms`, which the parser held to a list of `i32_t`.
-fn perms(op: &TensorOp) -> Vec<i32> {
-    match op.argument("perms") {
+/// The attribute `name` of `op`, which the parser held to a list of
+/// `i32_t`.
+fn i32_list(op: &TensorOp, name: &str) -> Vec<i32> {
+    match op.argument(name) {
         Some(TensorArgumentValue::Integers(values)) => values
             .iter()
-            .map(|&value| i32::try_from(value).expect("the parser held perms to i32_t"))
+            .map(|&value| i32::try_from(value).expect("the parser held the list to i32_t"))
             .collect(),
-        _ => unreachable!("the parser held perms of {} to a list", op.operator),
+        _ => unreachable!("the parser held {name} of {} to a list", op.operator),
+    }
+}
+
+/// TRANSPOSE's `perms`.
+fn perms(op: &TensorOp) -> Vec<i32> {
+    i32_list(op, "perms")
+}
+
+/// The window of AVG_POOL2D or MAX_POOL2D: its attributes `kernel`,
+/// `stride` and `pad`.
+struct PoolWindow {
+    kernel: Vec<i32>,
+    stride: Vec<i32>,
+    pad: Vec<i32>,
+}
+
+impl PoolWindow {
+    fn of(op: &TensorOp) -> PoolWindow {
+        PoolWindow {
+            kernel: i32_list(op, "kernel"),
+            stride: i32_list(op, "stride"),
+            pad: i32_list(op, "pad"),
+        }
+    }
+
+    /// The window as the reference evaluator reads it.
+    fn window(&self) -> Window<'_> {
+        Window {
+            kernel: &self.kernel,
+            stride: &self.stride,
+            pad: &self.pad,
+        }
     }
 }
 
