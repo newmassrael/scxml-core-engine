@@ -14,7 +14,8 @@
 - Built 2026-12-09: step 6, the Rust lowering with D7's check at the function's entry, its fixture in the numerical
   harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6); since, the six other lanes and the rows of
   ADR 0169's manifest ("Order of work", step 6, "Built since").
-- Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions, CAST and TABLE ("Order of work", step 7).
+- Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions, CAST, TABLE, REVERSE and TRANSPOSE
+  ("Order of work", step 7).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -490,6 +491,15 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        `i16_t` the next at `u`; each lane writes the entry's shift by 7 as a product by 128, an entry being
        possibly negative.
      - The numerical harness holds every lane to `tensor_graph_table` (`tests/forge/resources/tensor_graph_table.scxml`).
+   - Built 2026-12-09: REVERSE and TRANSPOSE, the data layout operators that move one tensor's elements without a
+     `shape_t` argument.
+     - TRANSPOSE's `perms`, an attribute tensor of `i32_t`, is written as a list, `perms="[1, 0]"`, and read as
+       `TensorArgumentValue::Integers`, an additive change of the forge AST (pre-release, D5).
+     - The interval analysis moves the intervals with the elements.
+     - The lowering's step is `Compute::Rearrange`, the input's element at the offset the element's index reads. A
+       transposition is the input's strides permuted; a reversal is a `Part` marked `reversed`, the index's
+       distance from the axis's last index, kept apart from the dimensions that merge.
+     - The numerical harness holds every lane to `tensor_graph_layout` (`tests/forge/resources/tensor_graph_layout.scxml`).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
 
