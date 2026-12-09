@@ -2509,6 +2509,13 @@ name = "a_construct_requires_its_property"
 path = "tests/a_construct_requires_its_property.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen formal costs` on algorithms and statecharts and holds the
+# listing to its schema, so it carries the `cli` gate.
+[[test]]
+name = "a_document_lists_what_it_costs"
+path = "tests/a_document_lists_what_it_costs.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen materialize` and `formal allowlist` in a downstream
 # checkout it builds and commits, so it carries the `cli` gate.
 [[test]]

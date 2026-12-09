@@ -75,6 +75,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-formal-paths.v1.schema.json",
     "schemas/sce-discharge-record.v1.schema.json",
     "schemas/sce-obligations.v1.schema.json",
+    "schemas/sce-costs.v1.schema.json",
     "schemas/sce-formal-allowlist.v1.schema.json",
     "schemas/sce-limits.v1.schema.json",
     // The authoring tools' forms (docs/adr/0026, 0036, 0039 and 0040), each
@@ -449,6 +450,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "sce-build/src/formal/obligations.rs",
     ),
     (
+        "schemas/sce-costs.v1.schema.json",
+        "a_listing_validates_against_the_wire_schema",
+        "sce-build/src/formal/costs.rs",
+    ),
+    (
         "schemas/sce-formal-allowlist.v1.schema.json",
         "an_allowlist_validates_against_the_wire_schema",
         "sce-build/src/formal/allowlist.rs",
@@ -684,6 +690,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-obligations.v1.schema.json",
         "the_obligations_schema_rejects_what_the_generator_does_not_write",
         "sce-build/src/formal/obligations.rs",
+    ),
+    (
+        "schemas/sce-costs.v1.schema.json",
+        "the_costs_schema_rejects_what_the_generator_does_not_write",
+        "sce-build/src/formal/costs.rs",
     ),
     (
         "schemas/sce-formal-allowlist.v1.schema.json",

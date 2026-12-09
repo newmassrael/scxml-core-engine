@@ -162,7 +162,7 @@ pub const UNDERIVED: [(&str, &str, &str); 7] = [
     (
         "within-budget",
         "ADR 0169 D2.5",
-        "derived by order steps 1 and 15: the cost term of a call and of a macrostep",
+        "judged by the generator where it writes a call or a machine (order steps 1 and 15) and listed by `formal costs`, not a record here until order step 4 counts it",
     ),
     (
         "property",

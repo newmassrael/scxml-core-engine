@@ -961,6 +961,7 @@ const MODEL_FLAGS: &[(&str, ModelReach, &str)] = &[
 const MODEL_READERS: &[(&[&str], &[&str])] = &[
     (&["model"], &[]),
     (&["formal", "obligations"], &[]),
+    (&["formal", "costs"], &[]),
     (&["formal", "properties"], &["--features"]),
     (&["formal", "paths"], &["--features"]),
     (&["formal", "quantities"], &["--features"]),
