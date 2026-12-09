@@ -69,6 +69,7 @@
     # in the tree admit, so one tree gives one answer.
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     # The figure of a gate that compiles (`peak_gb` in gate_registry.py): the
     # test it runs by name builds sce-build's `formal_judge` suite with cargo.

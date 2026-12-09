@@ -80,6 +80,7 @@
     # files are anywhere in the tree, as doc-content's are, which runs that
     # suite and is keyed so as well.
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 8,
     # TLC runs as many workers as the unit is granted (`--workers` from
