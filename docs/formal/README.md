@@ -727,6 +727,14 @@ while the gate `formal-models` is audited after landing by `formal-models.yml` o
 schedule. Until the gate `formal-parse`, a module TLC could not parse reached `main` twice, on 2026-12-04 and on
 2026-12-08, and was found only by that audit.
 
+`sce-codegen formal properties --parse` does the same for the modules the properties judge writes of two documents
+(D15 below): it writes them as a judgement would, stages them as each of its runs does, and reads with SANY alone each
+root a run names (the properties module, the module that carries the condition of each `<sce:possible>` and of each
+of its parts made stronger, a deployment's product module, the module of a composition's discharges), each judged from
+SANY's report. It takes no `--record`, `--recorded`, `--scenarios` or `--coverage`. The gate `formal-parse` reads
+so every pair of documents of `sce-build/tests/fixtures/formal_properties` that `formal-models` judges, and fails
+where that gate judges a pair it does not read.
+
 A model's `symbolic` names runs that hold whose every reachable state Apalache checks again, at the run's parameters,
 for the invariants a configuration names (docs/adr/0156, D17): a run's configuration, whose module Apalache checks
 under it, or `{"run", "module", "config"}`, the run and the module and the configuration Apalache reads in its place,
