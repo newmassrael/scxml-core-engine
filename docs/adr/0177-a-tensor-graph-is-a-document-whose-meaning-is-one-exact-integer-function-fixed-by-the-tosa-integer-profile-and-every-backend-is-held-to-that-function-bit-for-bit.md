@@ -14,7 +14,7 @@
 - Built 2026-12-09: step 6, the Rust lowering with D7's check at the function's entry, its fixture in the numerical
   harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6); since, the six other lanes and the rows of
   ADR 0169's manifest ("Order of work", step 6, "Built since").
-- Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions and CAST ("Order of work", step 7).
+- Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions, CAST and TABLE ("Order of work", step 7).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -481,6 +481,15 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
      - The numerical harness holds every lane to `tensor_graph_reduce_cast`
        (`tests/forge/resources/tensor_graph_reduce_cast.scxml`), every reduction and every kind of conversion at
        least once.
+   - Built 2026-12-09: TABLE, in PRO-INT's `i8_t` mode and EXT-INT16's `i16_t` one (`apply_lookup_s`).
+     - The table is a compile-time constant, and its length is `TABLE_SIZE`, a `REQUIRE` over it alone that the
+       check judges. `apply_lookup_s` requires the slope between the two entries an element reads to be a value
+       of `i16_t`; the interval analysis holds it on each segment of the table the input's interval reaches, and
+       bounds the result by the values at the ends of each reached run of a segment, on which it is linear.
+     - The lowering's step is `Compute::Table`: the entry at `t` of the table, a constant of the unit, and for
+       `i16_t` the next at `u`; each lane writes the entry's shift by 7 as a product by 128, an entry being
+       possibly negative.
+     - The numerical harness holds every lane to `tensor_graph_table` (`tests/forge/resources/tensor_graph_table.scxml`).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
 
