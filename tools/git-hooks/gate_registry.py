@@ -1886,8 +1886,18 @@ def workflow_starts_for(repo_root: Path, name: str, changed: list[str]) -> bool:
     form of the question `ci_owed` can honestly delegate on. A gate whose
     workflow does not start is not "owned by CI" — for that push it is not
     run anywhere, which `drop_ci_only` calls a gate that was deleted.
+
+    A change lands on main, so a workflow starts for it on a push to main
+    whose filter it passes, or on its clock, which reads main whatever
+    changed (`workflow_runs_after_landing`). One that starts on neither, on
+    a release tag or a dispatch alone, runs for no change that lands.
     """
     if not changed:
+        return False
+    started = workflow_runs_after_landing(repo_root, name)
+    if "schedule" in started:
+        return True
+    if "push" not in started:
         return False
     ignore = [glob_to_regex(g) for g in workflow_ignored_paths(repo_root, name)]
     allow = workflow_paths(repo_root, name)
@@ -1898,6 +1908,105 @@ def workflow_starts_for(repo_root: Path, name: str, changed: list[str]) -> bool:
         if allow_pats is None or any(p.match(path) for p in allow_pats):
             return True
     return False
+
+
+# ── What runs a `ci_only` gate after landing ──────────────────────
+#
+# A `ci_only` gate is judged by no push, an update to main included ("What
+# `ci_only` means"), so the only verdict it gives is a run of a workflow it
+# names after the change has landed. Main moves only by a push the landing
+# queue's integrator makes (bx RFC 0024), never by a pull request, so that run
+# is one a push to main starts, or a clock. A workflow that starts on a pull
+# request, a tag, another branch or a dispatch alone runs the gate for no
+# change that lands, and `every_ci_only_gate_has_a_workflow` reads it as
+# covered all the same: the gate was deleted with a workflow standing in for
+# it. `a-ci-only-gate-runs-after-landing-or-on-a-clock` in the self-test
+# refuses that shape, and `CI_ONLY_RUN_ELSEWHERE` names each gate a workflow
+# runs on another event on purpose, with what judges after landing what a
+# change owes it.
+#
+# Found 2026-12-09, by the question it answers rather than by a gate of this
+# shape: `formal-models` ran on every push to main that changed a model, and
+# went red on each from 2026-12-02 on; a Values.tla TLC could not parse reached
+# main on 2026-12-04 and again on 2026-12-08 among those reds. That gate is
+# started on main and now on a clock as well, and the modules it reads are
+# judged before landing by `formal-parse`.
+CI_ONLY_RUN_ELSEWHERE: dict[str, str] = {
+    "release": "release.yml makes the release of a commit a release tag names, "
+               "and starts on that tag alone. What a change owes the gate, that "
+               "tools/codegen/release.toml declares its packages by their "
+               "trees, is the test a_release_declares_its_packages_by_their_trees "
+               "of the workspace suite, which rust-workspace-tests.yml runs on a "
+               "push to main that changes the declaration or its reader.",
+}
+
+
+def workflow_runs_after_landing(repo_root: Path, name: str) -> list[str]:
+    """The events by which the workflow `name` starts on main with nobody
+    asking (`events_after_landing`); none for a workflow that is not there."""
+    wf = repo_root / ".github" / "workflows" / name
+    if not wf.is_file():
+        return []
+    return events_after_landing(wf.read_text(encoding="utf-8"))
+
+
+def event_values(body: list[str], key: str) -> "list[str] | None":
+    """The values of `key:` among the lines of one event of an `on:` block,
+    inline (`[ main, develop ]`) or as a list under it; None where the event
+    names no such key."""
+    for at, line in enumerate(body):
+        match = re.match(r"^\s+" + re.escape(key) + r":\s*(.*)$", line)
+        if not match:
+            continue
+        inline = match.group(1).split("#")[0].strip()
+        if inline:
+            return [value.strip().strip("'\"")
+                    for value in inline.strip("[]").split(",") if value.strip()]
+        values: list[str] = []
+        for item in body[at + 1:]:
+            entry = re.match(r"^\s+-\s*(.+)$", item)
+            if entry:
+                values.append(entry.group(1).split("#")[0].strip().strip("'\""))
+            elif item.strip() and not item.strip().startswith("#"):
+                break
+        return values
+    return None
+
+
+def events_after_landing(text: str) -> list[str]:
+    """The events by which a workflow of the text `text` starts on main with
+    nobody asking: `push`, where its `push:` names main among its branches,
+    or names no branch and no tag and ignores no branch main is; and
+    `schedule`, where it names a clock. A push filtered to tags alone starts
+    on no branch, and a pull request and a dispatch are asked for."""
+    on_block = re.search(r"^on:\n(.*?)(?=^\S)", text, re.S | re.M)
+    if not on_block:
+        return []
+    events: dict[str, list[str]] = {}
+    current = None
+    for line in on_block.group(1).splitlines():
+        key = re.match(r"^  ([a-z_]+):", line)
+        if key:
+            current = key.group(1)
+            events[current] = []
+        elif current is not None and line.startswith("    "):
+            events[current].append(line)
+    started: list[str] = []
+    push = events.get("push")
+    if push is not None:
+        branches = event_values(push, "branches")
+        ignored = event_values(push, "branches-ignore")
+        if branches is not None:
+            on_main = any(glob_to_regex(branch).match("main") for branch in branches)
+        elif ignored is not None:
+            on_main = not any(glob_to_regex(branch).match("main") for branch in ignored)
+        else:
+            on_main = event_values(push, "tags") is None
+        if on_main:
+            started.append("push")
+    if any("cron:" in line for line in events.get("schedule", [])):
+        started.append("schedule")
+    return started
 
 
 # Assembled rather than spelled so this file does not match itself when a
@@ -7378,6 +7487,76 @@ def self_test(repo_root: Path) -> int:
     if ci_only_seen < 1:
         failures.append(
             "ci-only-coverage: no gate is ci_only, so this case read nothing")
+
+    # a-ci-only-gate-runs-after-landing-or-on-a-clock ("What runs a `ci_only`
+    # gate after landing"). The reader first, on workflows of each shape, so
+    # a reader that saw every workflow as started, or none, fails here rather
+    # than passing every gate below.
+    cases += 1
+    shapes = [
+        ("a dispatch alone", "on:\n  workflow_dispatch:\n\njobs:\n", []),
+        ("a pull request alone",
+         "on:\n  pull_request:\n    branches: [ main ]\n\njobs:\n", []),
+        ("a release tag alone",
+         "on:\n  push:\n    tags: [ 'v*.*.*' ]\n\njobs:\n", []),
+        ("another branch alone",
+         "on:\n  push:\n    branches: [ develop ]\n\njobs:\n", []),
+        ("every branch but main",
+         "on:\n  push:\n    branches-ignore: [ main ]\n\njobs:\n", []),
+        ("main, narrowed by paths",
+         "on:\n  push:\n    branches: [ main, develop ]\n    paths:\n"
+         "      - 'docs/**'\n  workflow_dispatch:\n\njobs:\n", ["push"]),
+        ("main in a list under the key",
+         "on:\n  push:\n    branches:\n      # the trunk\n      - 'main'\n"
+         "\njobs:\n", ["push"]),
+        ("every push",
+         "on:\n  push:\n  pull_request:\n\njobs:\n", ["push"]),
+        ("a clock alone",
+         "on:\n  # why a clock\n  schedule:\n    - cron: '29 16 * * *'\n"
+         "  workflow_dispatch:\n\njobs:\n", ["schedule"]),
+        ("main and a clock",
+         "on:\n  push:\n    branches: [ main ]\n  schedule:\n"
+         "    - cron: '17 17 * * *'\n\njobs:\n", ["push", "schedule"]),
+    ]
+    for label, text, want in shapes:
+        got = events_after_landing(text)
+        if got != want:
+            failures.append(f"after-landing: a workflow started by {label} is read as "
+                            f"started after landing by {got}, not {want}")
+    after_landing_seen = 0
+    for slug in sorted(GATES):
+        spec = GATES[slug]
+        if not spec.get("ci_only"):
+            continue
+        after_landing_seen += 1
+        workflows = spec.get("workflows") or []
+        started = sorted({event for name in workflows
+                          for event in workflow_runs_after_landing(repo_root, name)})
+        excuse = CI_ONLY_RUN_ELSEWHERE.get(slug)
+        if not started and excuse is None:
+            failures.append(
+                f"after-landing: {slug} is ci_only, so no push judges it, and none "
+                f"of {workflows} starts on a push to main or on a schedule, so "
+                f"nothing judges it after landing either. Start one on a push to "
+                f"main (paths: may narrow it) or on a schedule, or name in "
+                f"CI_ONLY_RUN_ELSEWHERE what judges after landing what a change "
+                f"owes it")
+        elif started and excuse is not None:
+            failures.append(
+                f"after-landing: {slug} is excused in CI_ONLY_RUN_ELSEWHERE, and "
+                f"{workflows} start on {started}; drop the excuse")
+        elif excuse is not None and len(excuse.strip()) < 40:
+            failures.append(
+                f"after-landing: {slug} is excused in CI_ONLY_RUN_ELSEWHERE with no "
+                f"reason saying what judges after landing what a change owes it")
+    for slug in sorted(CI_ONLY_RUN_ELSEWHERE):
+        if not GATES.get(slug, {}).get("ci_only"):
+            failures.append(
+                f"after-landing: CI_ONLY_RUN_ELSEWHERE names {slug}, which is no "
+                f"ci_only gate; drop the entry")
+    if after_landing_seen < 1:
+        failures.append(
+            "after-landing: no gate is ci_only, so this case read nothing")
 
     # The second half, and the one that actually bites. A gate that runs
     # locally may be triggered by paths its own workflow's `paths:` filter
