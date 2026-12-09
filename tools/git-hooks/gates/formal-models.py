@@ -52,12 +52,15 @@
     # TLC explores every reachable state of a configuration, and the manifest
     # records the count, so one input gives one answer.
     "cache": True,
-    # Keyed on its triggers: `bx --checks prepush --learn formal-models`
-    # (2026-11-24) found 124 reads and 4 listings, every one inside
-    # the triggers and the runner's inputs. The schemas the judge validates
-    # a document against are in its unit's key through `codegen-build`,
-    # which the unit runs and whose trigger holds them.
-    "inputs": INPUTS_ARE_TRIGGERS,
+    # Keyed on the whole tree. Its judges alone read inside the triggers and
+    # the runner's inputs (`bx --checks prepush --learn formal-models`, pc2,
+    # 2026-11-24: 124 reads and 4 listings), but the first part also runs
+    # sce-build's ignored tests (`run_ignored` in the gate's script), and
+    # `cargo test` compiles what no build of the generator does: the
+    # dev-dependencies, and the library's test modules, whose compiled-in
+    # files are anywhere in the tree, as doc-content's are, which runs that
+    # suite and is keyed so as well.
+    "inputs": None,
     "commits": [],
     "peak_gb": 8,
     # TLC runs as many workers as the unit is granted (`--workers` from
