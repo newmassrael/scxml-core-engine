@@ -85,10 +85,11 @@ public:
 #endif
     }
 
-    /// None: the text composed for this engine reads the Lua runtime's `JSON`
-    /// and `_isArray` by their own names, and a Lua name holds no `$` to keep
-    /// them apart from a variable. A variable named `JSON` is read in its
-    /// place here; docs/adr/0213, "The Interpreter", leaves that open.
+    /// None for ECMAScript: the frontend lowers `JSON` to the table the Lua
+    /// runtime holds it in, `_sce_engine.JSON`, which `ecma_semantics.lua`
+    /// makes when a session is created and no variable's id can name, since
+    /// none begins with `_`. Lua text composed for this engine names
+    /// `_sce_engine` itself (`ScriptDialect`). docs/adr/0213, step 5c.
     std::string heldLanguageObjects() const override {
         return {};
     }
