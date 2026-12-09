@@ -37,8 +37,19 @@
 //! and why. TLC decides each, under the module's specification. Whether a
 //! guarantee holds of its machine alone, and whether that machine's every
 //! macrostep ends, are that machine's own judgement and no obligation of
-//! this kind. Any other document of another kind than a statechart derives
-//! nothing yet, and is listed with its source hash.
+//! this kind.
+//!
+//! The third kind is a property a construct requires (docs/adr/0169, D3;
+//! [`super::requires`]): where the set holds a deployment (a `.yaml` file),
+//! each binding of it that declares `delivery: causal`, `ordering: required`
+//! or `receipt: durable` names a connector of the runtime, and the
+//! connector's obligation is that the module of its mechanism refines its
+//! promise module, one obligation per configuration TLC checks it at, each
+//! of the binding's node. Two bindings that name one connector have one key
+//! and two names: the name says which construct relies on the promise, the
+//! key what its discharge reads. Any other document of another kind than a
+//! statechart or a deployment derives nothing yet, and is listed with its
+//! source hash.
 //!
 //! The manifest is a build output, never committed (docs/adr/0097): the judge
 //! and the editor compute it. Its wire form is
@@ -54,11 +65,15 @@ use super::document_model::{self, Options, Slots, SEMANTICS_MODULES};
 use super::properties::composition::{self, By, Kept, SPEC};
 use super::properties::deployment::{self, Member};
 use super::properties::{read_composition, Unread};
+use super::requires::{self, Connector, Derived, Run};
 use super::theorems::Action;
 use super::toolchain;
 use super::FormalError;
 use crate::forge::drift::{ClosureOptions, DriftHeader, InputClosure};
 use crate::manifest::DocumentKind;
+use crate::mesh::deploy::{
+    parse_deploy, BindingConfig, DeliveryMode, OrderingRequirement, ReceiptMode,
+};
 
 /// The surface's stability (`SCE_WIRE_CONTRACTS.md`), which the header of
 /// `schemas/sce-obligations.v1.schema.json` repeats.
@@ -79,6 +94,21 @@ pub const COMPOSITION: &str = "composition";
 /// The dischargers of an obligation of a composition: TLC, which runs the
 /// module of the discharges with the statement as its invariant.
 pub const COMPOSITION_DISCHARGERS: &[&str] = &["tlc"];
+
+/// The kind of the obligations of a property a construct requires
+/// (docs/adr/0169, D3).
+pub const PROPERTY: &str = "property";
+
+/// The dischargers of a property's obligation: TLC, which runs the
+/// connector's module under the configuration the obligation is stated at.
+pub const PROPERTY_DISCHARGERS: &[&str] = &["tlc"];
+
+/// The pinned archives a property's discharge runs on, by their names.
+const PROPERTY_TOOLS: [&str; 2] = ["tlc", "java"];
+
+/// What a document of the set is listed as where it is a deployment, which
+/// has no `sce:kind`.
+pub const DEPLOYMENT: &str = "deployment";
 
 /// The statement of a discharge that can stand by nothing: no discharger
 /// shows it.
@@ -128,7 +158,9 @@ pub const UNDERIVED: [(&str, &str, &str); 7] = [
     (
         "property",
         "ADR 0169 D3",
-        "derived by order step 9: the property a construct requires",
+        "derived in part by order step 9: of a deployment's bindings, the promise of each \
+         connector a causal route, an order or a durable receipt names; every other row of \
+         the table waits for what its row names (docs/SCE_ACCEPTED_SUBSET.md)",
     ),
     (
         "seam-contract",
@@ -176,7 +208,7 @@ pub struct LimitsRecord {
 #[derive(Debug, Clone, Serialize)]
 pub struct Document {
     pub document: String,
-    /// The `sce:kind` it was read as.
+    /// The `sce:kind` it was read as, or [`DEPLOYMENT`].
     pub kind: &'static str,
     /// The digest of its input closure (docs/adr/0094).
     pub source_hash: String,
@@ -231,7 +263,9 @@ pub struct Obligation {
     pub name: String,
     pub kind: &'static str,
     pub document: String,
-    pub node: &'static str,
+    /// The path of the node it is of: [`ROOT_NODE`] for one of the whole
+    /// machine, or a binding of a deployment.
+    pub node: String,
     pub statement: String,
     pub dischargers: &'static [&'static str],
     pub inputs: ObligationInputs,
@@ -249,6 +283,21 @@ pub struct Obligation {
 pub enum ObligationInputs {
     Inductive(Inputs),
     Composition(CompositionInputs),
+    Property(PropertyInputs),
+}
+
+/// What an obligation of a property reads, each by its digest: the
+/// deployment whose binding names it, and what TLC runs.
+#[derive(Debug, Clone, Serialize)]
+pub struct PropertyInputs {
+    /// The source hash of the deployment.
+    pub document: String,
+    /// The sha256 of the module of the connector's mechanism.
+    pub module: String,
+    /// The sha256 of the promise module it refines.
+    pub promise: String,
+    /// The sha256 of the configuration TLC runs it under.
+    pub config: String,
 }
 
 /// What an obligation of a composition reads, each by its digest: the two
@@ -335,6 +384,23 @@ pub fn derive(
     };
     for path in documents {
         let shown = path.to_string_lossy().into_owned();
+        if is_deployment(path) {
+            let source_hash = source_hash(path, &shown, reading)?;
+            manifest.obligations.extend(deployment_obligations(
+                path,
+                &shown,
+                &source_hash,
+                &tools,
+            )?);
+            manifest.documents.push(Document {
+                document: shown,
+                kind: DEPLOYMENT,
+                source_hash,
+                model: None,
+                composition: None,
+            });
+            continue;
+        }
         let text = std::fs::read_to_string(path).map_err(|e| {
             Unread::Formal(FormalError::Declaration {
                 manifest: shown.clone(),
@@ -461,6 +527,143 @@ pub fn derive(
         manifest.obligations.extend(obligations);
     }
     Ok(manifest)
+}
+
+/// Whether the document at `path` is a deployment: a `.yaml` or `.yml`
+/// file, the form `generate --deploy` reads.
+fn is_deployment(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|extension| extension.to_str()),
+        Some("yaml" | "yml")
+    )
+}
+
+/// The obligations of the properties the bindings of the deployment at
+/// `path`, given as `shown`, name (docs/adr/0169, D3): of each binding, in
+/// the order of its device, its machine and its target, each configuration
+/// TLC checks each connector its declarations name at, where the binding
+/// takes it. A deployment its parser refuses has none.
+fn deployment_obligations(
+    path: &Path,
+    shown: &str,
+    source_hash: &str,
+    tools: &[(&'static str, &str); 3],
+) -> Result<Vec<Obligation>, Unread> {
+    let config = parse_deploy(path).map_err(|refused| {
+        Unread::Formal(FormalError::Declaration {
+            manifest: shown.to_string(),
+            problems: vec![refused.to_string()],
+        })
+    })?;
+    let mut devices: Vec<_> = config.topology.iter().collect();
+    devices.sort_by(|a, b| a.0.cmp(b.0));
+    let mut obligations = Vec::new();
+    for (device, placed) in devices {
+        let mut machines: Vec<_> = placed.machines.iter().collect();
+        machines.sort_by(|a, b| a.0.cmp(b.0));
+        for (machine, deployed) in machines {
+            let mut bindings: Vec<_> = deployed.bindings.iter().collect();
+            bindings.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+            for (target, binding) in bindings {
+                let said = declared(binding);
+                let durable = matches!(binding.receipt, ReceiptMode::Durable);
+                let node = format!(
+                    "/topology/{device}/machines/{machine}/bindings/{}",
+                    target.as_str()
+                );
+                for row in &requires::ROWS {
+                    let Derived::Binding(named) = row.derived else {
+                        continue;
+                    };
+                    for declared in named
+                        .iter()
+                        .filter(|declared| said.contains(&(declared.key, declared.value)))
+                    {
+                        for run in declared
+                            .connector
+                            .runs
+                            .iter()
+                            .filter(|run| run.when.admits(durable))
+                        {
+                            obligations.push(property_obligation(
+                                shown,
+                                &node,
+                                source_hash,
+                                declared.connector,
+                                run,
+                                tools,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(obligations)
+}
+
+/// What `binding` declares that a row of the table reads: each `key: value`
+/// that names a connector.
+fn declared(binding: &BindingConfig) -> Vec<(&'static str, &'static str)> {
+    let mut said = Vec::new();
+    if matches!(binding.delivery, Some(DeliveryMode::Causal)) {
+        said.push(("delivery", "causal"));
+    }
+    if matches!(binding.ordering, OrderingRequirement::Required) {
+        said.push(("ordering", "required"));
+    }
+    if matches!(binding.receipt, ReceiptMode::Durable) {
+        said.push(("receipt", "durable"));
+    }
+    said
+}
+
+/// The obligation of the binding at `node` of the deployment `document`
+/// that `connector` keeps its promise, as TLC checks it under `run`: the
+/// configuration's specification implies what it checks, the refinement of
+/// the promise among it.
+fn property_obligation(
+    document: &str,
+    node: &str,
+    source_hash: &str,
+    connector: &Connector,
+    run: &Run,
+    tools: &[(&'static str, &str); 3],
+) -> Obligation {
+    let statement = requires::statement(run.text).unwrap_or_else(|| {
+        panic!(
+            "{} names a specification and what it checks (requires::tests)",
+            run.config
+        )
+    });
+    let mut key = KeyInputs::obligation(PROPERTY)
+        .field("statement", statement.as_bytes())
+        .field("module", connector.text.as_bytes())
+        .field("promise", connector.promise_text.as_bytes())
+        .field("config", run.text.as_bytes());
+    for (tool, sha256) in tools
+        .iter()
+        .filter(|(tool, _)| PROPERTY_TOOLS.contains(tool))
+    {
+        key = key.field(tool, sha256.as_bytes());
+    }
+    let case = run.config.strip_suffix(".cfg").unwrap_or(run.config);
+    Obligation {
+        name: format!("{PROPERTY}:{document}:{node}:{}:{case}", connector.module),
+        kind: PROPERTY,
+        document: document.to_string(),
+        node: node.to_string(),
+        statement,
+        dischargers: PROPERTY_DISCHARGERS,
+        inputs: ObligationInputs::Property(PropertyInputs {
+            document: source_hash.to_string(),
+            module: sha256_hex(connector.text.as_bytes()),
+            promise: sha256_hex(connector.promise_text.as_bytes()),
+            config: sha256_hex(run.text.as_bytes()),
+        }),
+        key: key.key().as_str().to_string(),
+        why: None,
+    }
 }
 
 /// The obligations of the composition `documents` read, the properties
@@ -624,7 +827,7 @@ impl StatedComposition<'_> {
             ),
             kind: COMPOSITION,
             document: self.document.to_string(),
-            node: ROOT_NODE,
+            node: ROOT_NODE.to_string(),
             statement,
             dischargers: COMPOSITION_DISCHARGERS,
             inputs: ObligationInputs::Composition(CompositionInputs {
@@ -668,7 +871,7 @@ impl Stated<'_> {
             ),
             kind: INDUCTIVE,
             document: self.document.to_string(),
-            node: ROOT_NODE,
+            node: ROOT_NODE.to_string(),
             statement,
             dischargers: INDUCTIVE_DISCHARGERS,
             inputs: ObligationInputs::Inductive(self.inputs.clone()),
@@ -763,6 +966,11 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
                 of.len(),
                 composition.exploration,
                 composition.module
+            )),
+            (None, None) if document.kind == DEPLOYMENT => lines.push(format!(
+                "{}: {} obligation(s) of the promises its bindings name",
+                document.document,
+                of.len()
             )),
             (None, None) => lines.push(format!(
                 "{}: a document of sce:kind=\"{}\", of which no obligation is derived yet",
@@ -1007,7 +1215,9 @@ mod tests {
     fn composition_inputs(obligation: &Obligation) -> &CompositionInputs {
         match &obligation.inputs {
             ObligationInputs::Composition(inputs) => inputs,
-            ObligationInputs::Inductive(_) => panic!("{} reads a flat module", obligation.name),
+            ObligationInputs::Inductive(_) | ObligationInputs::Property(_) => {
+                panic!("{} is of no composition", obligation.name)
+            }
         }
     }
 
@@ -1261,6 +1471,217 @@ mod tests {
                     .as_object_mut()
                     .expect("a composition is an object")
                     .remove("module");
+            }),
+        ];
+        for (case, change) in cases {
+            let mut changed = valid.clone();
+            change(&mut changed);
+            assert!(held.validate(&changed).is_err(), "{case} must be refused");
+        }
+    }
+
+    /// The names of the obligations of `manifest`, in its order.
+    fn names_of(manifest: &Manifest) -> Vec<String> {
+        manifest
+            .obligations
+            .iter()
+            .map(|obligation| obligation.name.clone())
+            .collect()
+    }
+
+    /// docs/adr/0169, D3: the gate's binding for the post declares a durable
+    /// receipt, so the deployment derives the durable receipt's promise at
+    /// each of its configurations, of that binding's node, and the bindings
+    /// that declare nothing derive nothing. Turns red if a binding's
+    /// declaration is not read (`declared`), if a run is dropped or another
+    /// connector's taken, if the statement is not the configuration's, or if
+    /// the manifest leaves its schema.
+    #[test]
+    fn a_durable_receipt_derives_the_promise_of_its_connector() {
+        let deployment = guard("guard_durable_deploy.yaml");
+        let manifest = derived(std::slice::from_ref(&deployment));
+        let shown = deployment.to_string_lossy().into_owned();
+        assert_eq!(manifest.documents[0].kind, DEPLOYMENT);
+        let node = "/topology/yard/machines/gate/bindings/#post";
+        let expected: Vec<String> = [
+            "DurableReceipt",
+            "DurableReceipt_window",
+            "DurableReceipt_live",
+        ]
+        .iter()
+        .map(|case| format!("{PROPERTY}:{shown}:{node}:DurableReceipt:{case}"))
+        .collect();
+        assert_eq!(names_of(&manifest), expected);
+        let first = named(&manifest, &expected[0]);
+        assert_eq!(
+            first.statement,
+            "Spec => []NoPhantom /\\ []Once /\\ []ReceiptKept /\\ []NoLoss /\\ []Bounded /\\ Refines"
+        );
+        assert_eq!(first.node, node);
+        assert_eq!(first.dischargers, PROPERTY_DISCHARGERS);
+        assert!(first.why.is_none());
+        let live = named(&manifest, &expected[2]);
+        assert_eq!(
+            live.statement,
+            "LiveSpec => Refines /\\ Delivered /\\ Settled"
+        );
+        let instance = serde_json::to_value(&manifest).expect("the manifest is JSON");
+        assert_eq!(schema_errors(&instance), Vec::<String>::new());
+        assert!(
+            listing(&manifest)[0].ends_with(": 3 obligation(s) of the promises its bindings name"),
+            "{:?}",
+            listing(&manifest)
+        );
+    }
+
+    /// An order on a binding is kept by the ordering buffer, at the
+    /// configurations of a durable stream where the binding declares a
+    /// durable receipt as well, and of a stream that times its gaps out where
+    /// it does not; the receipt then names its own connector after it.
+    /// Turns red if a run is taken for a binding of the other receipt
+    /// (`When::admits`), or the bindings are not in the order of their
+    /// machines.
+    #[test]
+    fn an_order_is_kept_by_the_buffer_of_the_receipt_its_binding_declares() {
+        let deployment = guard("guard_ordered_deploy.yaml");
+        let manifest = derived(std::slice::from_ref(&deployment));
+        let shown = deployment.to_string_lossy().into_owned();
+        let of = |machine: &str, target: &str, module: &str, case: &str| {
+            format!(
+                "{PROPERTY}:{shown}:/topology/yard/machines/{machine}/bindings/{target}:{module}:{case}"
+            )
+        };
+        assert_eq!(
+            names_of(&manifest),
+            vec![
+                of("gate", "#post", "OrderingBuffer", "OrderingBuffer_durable"),
+                of(
+                    "gate",
+                    "#post",
+                    "OrderingBuffer",
+                    "OrderingBuffer_live_durable"
+                ),
+                of("gate", "#post", "DurableReceipt", "DurableReceipt"),
+                of("gate", "#post", "DurableReceipt", "DurableReceipt_window"),
+                of("gate", "#post", "DurableReceipt", "DurableReceipt_live"),
+                of("post", "#gate", "OrderingBuffer", "OrderingBuffer"),
+                of("post", "#gate", "OrderingBuffer", "OrderingBuffer_live"),
+            ]
+        );
+        assert_eq!(
+            named(
+                &manifest,
+                &of("post", "#gate", "OrderingBuffer", "OrderingBuffer")
+            )
+            .statement,
+            "Spec => []InOrder /\\ []LostUnseen /\\ []Accounted /\\ Refines"
+        );
+    }
+
+    /// The asker and the answerer each bind the causal group `talk`: each
+    /// binding derives the causal layer's promise, the two obligations of one
+    /// configuration under one key and two names, and the reader, which
+    /// binds nothing, derives none. Turns red if the key reads which binding
+    /// names the connector, or a causal binding is not read.
+    #[test]
+    fn two_bindings_of_one_connector_share_its_keys_under_their_names() {
+        let deployment = guard("talk_deploy.yaml");
+        let manifest = derived(std::slice::from_ref(&deployment));
+        let shown = deployment.to_string_lossy().into_owned();
+        let of = |machine: &str, case: &str| {
+            format!(
+                "{PROPERTY}:{shown}:/topology/hall/machines/{machine}/bindings/#talk:CausalLayer:{case}"
+            )
+        };
+        assert_eq!(
+            names_of(&manifest),
+            vec![
+                of("answerer", "CausalLayer"),
+                of("answerer", "CausalLayer_live"),
+                of("asker", "CausalLayer"),
+                of("asker", "CausalLayer_live"),
+            ]
+        );
+        let key = |machine: &str, case: &str| named(&manifest, &of(machine, case)).key.clone();
+        assert_eq!(key("asker", "CausalLayer"), key("answerer", "CausalLayer"));
+        assert_eq!(
+            key("asker", "CausalLayer_live"),
+            key("answerer", "CausalLayer_live")
+        );
+        assert_ne!(
+            key("asker", "CausalLayer"),
+            key("asker", "CausalLayer_live")
+        );
+        assert_eq!(
+            named(&manifest, &of("asker", "CausalLayer")).statement,
+            "Spec => Refines"
+        );
+    }
+
+    /// A deployment whose bindings declare no promise derives nothing, and
+    /// is listed as a deployment. Turns red if a binding of no promise names
+    /// a connector.
+    #[test]
+    fn a_binding_that_declares_no_promise_derives_nothing() {
+        let deployment = guard("guard_deploy.yaml");
+        let manifest = derived(std::slice::from_ref(&deployment));
+        assert!(manifest.obligations.is_empty(), "{:?}", listing(&manifest));
+        assert_eq!(manifest.documents[0].kind, DEPLOYMENT);
+        assert_eq!(manifest.documents[0].source_hash.len(), 64);
+        assert!(manifest.documents[0].model.is_none());
+    }
+
+    /// A deployment its parser refuses has no obligations: the refusal is
+    /// the parser's, named by the deployment. Turns red if a refused
+    /// deployment is listed with none.
+    #[test]
+    fn a_deployment_its_parser_refuses_is_refused() {
+        let dir = WorkDir::new("obligations-deployment-refused").expect("a scratch directory");
+        let path = dir.path().join("deploy.yaml");
+        std::fs::write(&path, "version: \"9.9\"\ntopology: {}\n")
+            .expect("the deployment is written");
+        match derive(
+            std::slice::from_ref(&path),
+            no_limits(),
+            document_model::Reading::default(),
+        ) {
+            Err(Unread::Formal(FormalError::Declaration { manifest, .. })) => {
+                assert_eq!(manifest, path.to_string_lossy());
+            }
+            Err(Unread::Formal(other)) => panic!("refused otherwise: {other}"),
+            Err(Unread::Document(refused)) => panic!("refused as a document: {refused:?}"),
+            Ok(manifest) => panic!("derived {:?}", listing(&manifest)),
+        }
+    }
+
+    /// Turns red if the schema accepts an obligation of a property the
+    /// generator never writes: each case changes one field of a manifest
+    /// first shown valid.
+    #[test]
+    fn the_obligations_schema_rejects_a_property_the_generator_does_not_write() {
+        let schema = schema();
+        let held = validator(&schema);
+        let valid = serde_json::to_value(derived(&[guard("guard_durable_deploy.yaml")]))
+            .expect("the manifest is JSON");
+        assert!(
+            held.validate(&valid).is_ok(),
+            "the control manifest must be valid, or a refusal below shows nothing"
+        );
+        let cases: [Mutation; 4] = [
+            ("a property with a why", |m| {
+                m["obligations"][0]["why"] = serde_json::json!("hoped");
+            }),
+            ("a property Apalache takes", |m| {
+                m["obligations"][0]["dischargers"] = serde_json::json!(["apalache"]);
+            }),
+            ("a property's inputs without the configuration", |m| {
+                m["obligations"][0]["inputs"]
+                    .as_object_mut()
+                    .expect("the inputs are an object")
+                    .remove("config");
+            }),
+            ("a property's inputs under the inductive kind", |m| {
+                m["obligations"][0]["kind"] = serde_json::json!("inductive");
             }),
         ];
         for (case, change) in cases {

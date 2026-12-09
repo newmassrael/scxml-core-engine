@@ -136,6 +136,7 @@ pub mod proofs;
 pub mod properties;
 pub mod quantities;
 pub mod replay;
+pub mod requires;
 pub mod schedules;
 pub mod seam_model;
 pub mod seam_rule;

@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-obligations.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE obligation manifest (wire schema v1)",
-  "description": "What a set of documents must be shown to hold at a build's limits, one record per obligation, derived by the generator with no input from the author (docs/adr/0169, D5, and its amendment of 2026-12-07): written by `sce-codegen --error-format=json formal obligations` on stdout as one line, from sce-build/src/formal/obligations.rs. Two kinds are derived: a statechart's inductive obligations, and the statements of a composition of a deployment's machines (docs/adr/0214, D15). Each obligation has a name a person reads, stable while the document keeps the node, a statement in one canonical form, the dischargers that take it in the order tried, the inputs it reads by their digests, and a key, the sha256 of everything its discharge is a function of (docs/adr/0169, D6). The kinds of obligation the generator does not derive yet are listed in `underived`. The manifest is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a set of documents must be shown to hold at a build's limits, one record per obligation, derived by the generator with no input from the author (docs/adr/0169, D5, and its amendment of 2026-12-07): written by `sce-codegen --error-format=json formal obligations` on stdout as one line, from sce-build/src/formal/obligations.rs. Three kinds are derived: a statechart's inductive obligations, the statements of a composition of a deployment's machines (docs/adr/0214, D15), and of a deployment, the promise of each connector a binding names (docs/adr/0169, D3). Each obligation has a name a person reads, stable while the document keeps the node, a statement in one canonical form, the dischargers that take it in the order tried, the inputs it reads by their digests, and a key, the sha256 of everything its discharge is a function of (docs/adr/0169, D6). The kinds of obligation the generator does not derive yet are listed in `underived`. The manifest is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "manifest",
@@ -91,7 +91,7 @@
             "minLength": 1
           },
           "kind": {
-            "description": "The `sce:kind` it was read as.",
+            "description": "The `sce:kind` it was read as, or `deployment` for a deployment (a `.yaml` file).",
             "type": "string",
             "minLength": 1
           },
@@ -240,15 +240,16 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "description": "`<kind>:<document>:<node>:<invariant>:<case>`: of an inductive obligation the candidate and the case `initial` or an action of `Next`; of a composition's, the assumption as `<machine>.<req>` and the machine whose sends discharge it, or a guarantee of several machines and those machines joined by `+`. Stable while the document keeps the node.",
+            "description": "`<kind>:<document>:<node>:<invariant>:<case>`: of an inductive obligation the candidate and the case `initial` or an action of `Next`; of a composition's, the assumption as `<machine>.<req>` and the machine whose sends discharge it, or a guarantee of several machines and those machines joined by `+`; of a property's, the module of the connector and the configuration TLC checks it at, named without `.cfg`. Stable while the document keeps the node.",
             "type": "string",
             "minLength": 1
           },
           "kind": {
-            "description": "The kind of obligation: a statechart's inductive obligations (docs/adr/0169, D2), or a statement of a composition of a deployment's machines (docs/adr/0214, D15).",
+            "description": "The kind of obligation: a statechart's inductive obligations (docs/adr/0169, D2), a statement of a composition of a deployment's machines (docs/adr/0214, D15), or the promise of a connector a construct requires (docs/adr/0169, D3).",
             "enum": [
               "inductive",
-              "composition"
+              "composition",
+              "property"
             ]
           },
           "document": {
@@ -256,12 +257,12 @@
             "minLength": 1
           },
           "node": {
-            "description": "The path of the node the obligation is of; `/scxml` for one of the whole machine.",
+            "description": "The path of the node the obligation is of; `/scxml` for one of the whole machine, and `/topology/<device>/machines/<machine>/bindings/<target>` for one of a binding of a deployment.",
             "type": "string",
             "pattern": "^/"
           },
           "statement": {
-            "description": "The obligation in the canonical form of its kind: of an inductive one `Init => C`, or `AnyState /\\ Inv /\\ A => C'` with each parameter of the action quantified over its set; of a composition's `DischargeSpec => []D`, D the invariant of the module of the discharges that states it, or `FALSE` where it can stand by nothing.",
+            "description": "The obligation in the canonical form of its kind: of an inductive one `Init => C`, or `AnyState /\\ Inv /\\ A => C'` with each parameter of the action quantified over its set; of a composition's `DischargeSpec => []D`, D the invariant of the module of the discharges that states it, or `FALSE` where it can stand by nothing; of a property's `S => []I /\\ P`, the specification of the configuration TLC runs implying each invariant it checks always and each property it checks, in the order the configuration writes them.",
             "type": "string",
             "minLength": 1
           },
@@ -282,7 +283,7 @@
             "type": "object"
           },
           "key": {
-            "description": "The sha256 of everything the obligation's discharge is a function of, each input named and length-prefixed after the discharge store's domain and the obligation's kind. Of an inductive obligation: the statement, the invariant, the types, the flat module, its assumptions, the constants of its configuration, the semantics, the limits and the pinned archives of Apalache, TLC and Java. Of a composition's: the statement, why it is false where it is, the module of the discharges, the configuration of its run, the semantics, what carries the events between its machines and the same pinned archives.",
+            "description": "The sha256 of everything the obligation's discharge is a function of, each input named and length-prefixed after the discharge store's domain and the obligation's kind. Of an inductive obligation: the statement, the invariant, the types, the flat module, its assumptions, the constants of its configuration, the semantics, the limits and the pinned archives of Apalache, TLC and Java. Of a composition's: the statement, why it is false where it is, the module of the discharges, the configuration of its run, the semantics, what carries the events between its machines and the same pinned archives. Of a property's: the statement, the module of the connector, the promise module it refines, the configuration and the pinned archives of TLC and Java.",
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
           },
@@ -342,6 +343,32 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "property"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "inputs": {
+                  "$ref": "#/definitions/property_inputs"
+                },
+                "dischargers": {
+                  "items": {
+                    "const": "tlc"
+                  }
+                }
+              },
+              "not": {
+                "required": [
+                  "why"
+                ]
+              }
+            }
           }
         ]
       }
@@ -399,6 +426,35 @@
           "pattern": "^[0-9a-f]{64}$"
         },
         "semantics": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "property_inputs": {
+      "description": "What an obligation of a property reads, each by its sha256: the source hash of the deployment whose binding names the connector, the module of the connector's mechanism, the promise module it refines, and the configuration TLC runs it under.",
+      "type": "object",
+      "required": [
+        "document",
+        "module",
+        "promise",
+        "config"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "document": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "module": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "promise": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "config": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         }
