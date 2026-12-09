@@ -592,7 +592,10 @@ COST_MEASURED: dict[str, str] = {
 # modules the formal models read were judged before landing, read by SANY
 # alone, with a reading of SANY over docs/formal on a developer's machine for
 # its cost and no timing of its script. Its first run reads it.
-UNMEASURED_COST_CEILING = 45
+# 45 -> 46 on 2026-12-09, the same direction: `formal-theorems` arrived when
+# the formal judge's tests that need TLAPS were bound to a gate that builds it,
+# with a guess for its cost. Its first run reads it.
+UNMEASURED_COST_CEILING = 46
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #

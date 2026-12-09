@@ -708,7 +708,7 @@ the Java runtime pinned with it (Eclipse Temurin's JRE 21, run by its path and n
 `sce-codegen formal install` fetches
 the pinned tools and admits each by its digest, the runtime with TLC or Apalache; a judge never fetches. `--tool` names
 one; TLAPS, Kani and CBMC are pinned for the judges ADR 0156 plans (D13): the formal-seams gate runs Kani and CBMC,
-and no gate runs TLAPS yet. Exit 1 (`formal/declaration`,
+and the formal-theorems gate builds TLAPS in the host image and proves the fixture of theorems with it. Exit 1 (`formal/declaration`,
 `formal/verdict`) is a verdict about the models; exit 15 (`formal/tool-unavailable`, or `formal/tool-out-of-memory` when a
 tool ran out of the memory the judge gave it, which `--memory` raises) is "could not run". Every virtual machine the
 judge runs, TLC's and Apalache's, is sized from that one memory (`auto` by default: the cgroup's limit, else the
@@ -809,7 +809,9 @@ the tree is before any tool, runs one tlapm per module under a bound of memory, 
 declared part taken out of the invariant that proves everything (`formal/verdict`). A module whose every obligation was
 proved is kept in the discharge cache (`$SCE_DISCHARGE_CACHE`, else `~/.cache/sce-formal/discharge`) under the digest of
 everything it reads and is not run again. `sce-build/tests/fixtures/formal_theorems` is a manifest with one theorem,
-whose runs the formal-models gate judges; no gate proves a theorem yet, since the host image carries no TLAPS.
+whose runs the formal-models gate judges; the formal-theorems gate (`scripts/gates/formal-theorems.sh`) proves its theorem
+with the pinned TLAPS and reads every printed skeleton with SANY, the two tests of `sce-build/tests/formal_judge.rs` that
+need TLAPS, run by name. No theorem of docs/formal is declared yet.
 
 The proofs are `proofs.json`'s, judged by `sce-codegen formal proofs --manifest docs/formal/proofs.json` (the gate is
 `formal-proofs`): each file verified whole, nothing taken on trust, and each change that breaks what it promises refused.
