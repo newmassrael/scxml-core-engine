@@ -37,22 +37,32 @@ function memoryStore(held) {
       if (held.pair === undefined) held.pair = pair;
       return held.pair;
     },
-    async accept(envelope) {
+    async accept(envelope, numbered = null) {
+      const { membership } = held;
+      let row = { bytes: Uint8Array.from(envelope), incarnation: null, sequence: null };
+      if (numbered !== null) {
+        if (membership.incarnation === null) return null;
+        const next = membership.next ?? 1;
+        const stamped = numbered(Uint8Array.from(envelope), next);
+        row = { bytes: Uint8Array.from(envelope), incarnation: membership.incarnation, sequence: null };
+        if (stamped !== undefined) {
+          row = { bytes: Uint8Array.from(stamped), incarnation: membership.incarnation, sequence: next };
+          held.membership = { ...membership, next: next + 1 };
+        }
+      }
       const number = held.next;
       held.next += 1;
-      held.outbox.set(number, {
-        bytes: Uint8Array.from(envelope),
-        incarnation: held.membership.incarnation,
-      });
+      held.outbox.set(number, row);
       return number;
     },
     async outbox() {
       return [...held.outbox]
         .sort(([a], [b]) => a - b)
-        .map(([number, { bytes, incarnation }]) => ({
+        .map(([number, { bytes, incarnation, sequence }]) => ({
           number,
           bytes: Uint8Array.from(bytes),
           incarnation,
+          sequence,
         }));
     },
     async membership() {
@@ -62,6 +72,7 @@ function memoryStore(held) {
       return { membership: { ...held.membership }, values: structuredClone(held.values) };
     },
     async keepValues(heldText, changes) {
+      if (held.membership.incarnation === null) return;
       held.values = heldWith(held.values, held.membership.incarnation, heldText, structuredClone(changes));
     },
     async keepNonce(nonce) {
@@ -75,11 +86,7 @@ function memoryStore(held) {
       if (membership.incarnation !== null || membership.nonce !== nonce) {
         return { kept: { ...membership }, recorded: false };
       }
-      held.membership = { incarnation, nonce: null };
-      if (held.values?.incarnation === null) held.values = { ...held.values, incarnation };
-      for (const entry of held.outbox.values()) {
-        if (entry.incarnation === null) entry.incarnation = incarnation;
-      }
+      held.membership = { incarnation, nonce: null, next: 1 };
       return { kept: { ...held.membership }, recorded: true };
     },
     async keepFenced(incarnation) {

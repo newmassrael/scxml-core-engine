@@ -61,6 +61,33 @@ function envelopeOf(tag) {
   return Uint8Array.from([0x43, 0x6b, 0x69, tag & 0xff]);
 }
 
+/**
+ * An envelope of `phone` of the event `note`, the smallest map the Mesh codec reads (its six
+ * required entries, in the order of their keys), whose id ends in `tag`: a request of an
+ * instance, which its store numbers when it accepts it.
+ */
+function noteOf(tag) {
+  const id = new Uint8Array(16);
+  id[15] = tag & 0xff;
+  const text = (words) => [0x60 + words.length, ...[...words].map((letter) => letter.charCodeAt(0))];
+  // pattern 1, fireForget; datacontenttype 0, none; data empty.
+  const tail = [0x03, 0x01, 0x04, 0x00, 0x05, 0x40];
+  return Uint8Array.from([0xa6, 0x00, 0x50, ...id, 0x01, ...text("phone"), 0x02, ...text("note"), ...tail]);
+}
+
+/** The id of an envelope of `noteOf`: the first entry of its map, numbered or not. */
+function idOf(bytes) {
+  return bytes.subarray(3, 19);
+}
+
+/**
+ * The number the store gave an envelope of `noteOf` (a number below 24): its `sequence_no`, key
+ * 14, the last entry of its map of seven; null where it carries none.
+ */
+function sequenceOf(bytes) {
+  return bytes[0] === 0xa7 && bytes[bytes.length - 2] === 0x0e ? bytes[bytes.length - 1] : null;
+}
+
 function same(a, b) {
   return a.length === b.length && a.every((byte, at) => byte === b[at]);
 }
@@ -111,6 +138,7 @@ function recorder() {
 
 const is = (tell) => (event) => event.tell === tell;
 const arrivedAs = (envelope) => (event) => event.tell === "arrived" && same(event.envelope, envelope);
+const arrivedWithId = (envelope) => (event) => event.tell === "arrived" && same(idOf(event.envelope), idOf(envelope));
 
 /**
  * A node of `own`, whose page keeps what arrives and reports it held, as a page that keeps what
@@ -313,9 +341,10 @@ const CASES = [
   {
     // D5 and D6, of the store alone, as the shell's store and the kit's in memory both keep them,
     // each change one transaction: the nonce of a join is the first one kept; an offer is kept
-    // only for the join the store waits on and only where it holds no incarnation, and what was
-    // accepted while it held none is accepted under it; a fence lets go of the incarnation only
-    // where the store holds it, and deletes what was accepted under it.
+    // only for the join the store waits on and only where it holds no incarnation; an instance's
+    // request is accepted only while the store holds an incarnation, numbered within it from one
+    // (BrowserNode.tla's `PAccept` and `PTake`); a fence lets go of the incarnation only where
+    // the store holds it, and deletes what was accepted under it.
     name: "the nonce of a join and the incarnation are the store's",
     async run(env) {
       const store = await env.platform().openStore(storeName(OPEN, unique(env)));
@@ -324,7 +353,13 @@ const CASES = [
         check(none.incarnation === null && none.nonce === null, "a new store holds a membership");
         check((await store.keepNonce("n1")).nonce === "n1", "the first nonce was not kept");
         check((await store.keepNonce("n2")).nonce === "n1", "a second nonce took the first's place");
-        await store.accept(envelopeOf(8));
+        // A stand-in for the module's numbering: the number, after the bytes.
+        const numbering = (bytes, n) => Uint8Array.from([...bytes, n]);
+        check(
+          (await store.accept(envelopeOf(8), numbering)) === null,
+          "a request was accepted under no incarnation",
+        );
+        check((await store.outbox()).length === 0, "the store kept a request it did not accept");
         const other = await store.keepOffer("5", "n2");
         check(
           !other.recorded && other.kept.incarnation === null && other.kept.nonce === "n1",
@@ -338,11 +373,14 @@ const CASES = [
         check((await store.keepNonce("n3")).incarnation === "5", "a nonce was kept beside an incarnation");
         const again = await store.keepOffer("6", null);
         check(!again.recorded && again.kept.incarnation === "5", "an offer took an incarnation's place");
-        await store.accept(envelopeOf(9));
+        await store.accept(envelopeOf(9), numbering);
+        await store.accept(envelopeOf(10), numbering);
         const accepted = await store.outbox();
         check(
-          accepted.length === 2 && accepted.every((entry) => entry.incarnation === "5"),
-          "what was accepted is not kept under the incarnation",
+          accepted.length === 2 &&
+            accepted.every((entry, at) => entry.incarnation === "5" && entry.sequence === at + 1) &&
+            accepted.every((entry, at) => entry.bytes[entry.bytes.length - 1] === at + 1),
+          `what was accepted is not numbered within the incarnation: ${JSON.stringify(accepted)}`,
         );
         const stale = await store.keepFenced("4");
         check(
@@ -358,6 +396,20 @@ const CASES = [
           fenced.dropped.length === 2 && (await store.outbox()).length === 0,
           "what was accepted under the incarnation a fence ended is still kept",
         );
+        await store.keepNonce("n4");
+        await store.keepOffer("6", "n4");
+        await store.accept(envelopeOf(11), numbering);
+        const [first] = await store.outbox();
+        check(
+          first?.incarnation === "6" && first.sequence === 1,
+          "the next incarnation's requests are not numbered from one",
+        );
+        const plain = await store.accept(envelopeOf(12));
+        const kept = (await store.outbox()).find((entry) => entry.number === plain);
+        check(
+          kept?.sequence === null && kept.bytes.length === 4,
+          "the request of a node that is no instance was numbered",
+        );
       } finally {
         store.close();
       }
@@ -366,20 +418,22 @@ const CASES = [
   {
     // ADR 0152 D7 and D6, of the store alone: what the core holds of its subscriptions is kept
     // with what was presented of the values, in one transaction, under the incarnation the store
-    // holds; what was kept while it held none is kept under the incarnation it then takes; and a
-    // fence of that incarnation deletes it, answering the values it presented.
+    // holds; nothing of it is kept while it holds none, as nothing is accepted; and a fence of
+    // that incarnation deletes it, answering the values it presented.
     name: "what is held of the values is kept under the incarnation",
     async run(env) {
       const store = await env.platform().openStore(storeName(OPEN, unique(env)));
       try {
         check((await store.restored()).values === null, "a new store holds values");
         await store.keepNonce("n1");
-        await store.keepValues("h1", [["board", { id: 1 }]]);
+        await store.keepValues("h0", [["board", { id: 0 }]]);
+        check((await store.restored()).values === null, "values were kept under no incarnation");
         await store.keepOffer("5", "n1");
+        await store.keepValues("h1", [["board", { id: 1 }]]);
         const taken = await store.restored();
         check(
           taken.membership.incarnation === "5" && taken.values?.incarnation === "5" && taken.values.held === "h1",
-          `what was held before the join is not kept under its incarnation: ${JSON.stringify(taken)}`,
+          `what is held is not kept under the incarnation: ${JSON.stringify(taken)}`,
         );
         await store.keepValues("h2", [
           ["board", { id: 2 }],
@@ -411,7 +465,7 @@ const CASES = [
     // D5, BrowserNode.tla's `PNonce` and `PJoin`: two pages that both believe they hold the lock
     // both speak and both join, with the one nonce the store kept first, so the server offers
     // them one incarnation, which the store takes once, and neither fences the other: they lose
-    // nothing but time.
+    // nothing but time. The store numbers the request the first of that incarnation.
     name: "two pages that both speak join as one instance",
     async run(env) {
       const instance = unique(env);
@@ -436,9 +490,10 @@ const CASES = [
           `the store took other incarnations than one: ${JSON.stringify(joined)}`,
         );
         // Both pages poll the one mailbox, and either may be the one the echo reaches.
-        const envelope = envelopeOf(10);
+        const envelope = noteOf(10);
         await pages[1].node.accept(envelope);
-        await Promise.any(pages.map(({ seen }) => seen.until(arrivedAs(envelope), "echo")));
+        const echo = await Promise.any(pages.map(({ seen }) => seen.until(arrivedWithId(envelope), "echo")));
+        check(sequenceOf(echo.envelope) === 1, "the request was not numbered first of the incarnation");
         check(
           !pages.some(({ seen }) => seen.events.some(is("fenced"))),
           "a page was fenced: the two joins were offered two incarnations",
@@ -449,14 +504,51 @@ const CASES = [
     },
   },
   {
+    // D5, BrowserNode.tla's `PAccept`: an instance's store accepts nothing while it holds no
+    // incarnation, so a request handed before the node is joined is refused and nothing of it is
+    // kept; the page hands it again once the node publishes `joined`, and the store numbers it
+    // the first of the incarnation.
+    name: "an instance accepts nothing before it is joined",
+    async run(env) {
+      const instance = unique(env);
+      await env.control.proxy(false);
+      let started = null;
+      try {
+        started = await start(env, OPEN, { instance });
+        await started.seen.until(is("leading"), "lock");
+        const envelope = noteOf(13);
+        let refused = null;
+        try {
+          await started.node.accept(envelope);
+        } catch (error) {
+          refused = error;
+        }
+        check(
+          refused instanceof NodeRefused && refused.code === "unjoined",
+          `a request was accepted before the node was joined: ${refused}`,
+        );
+        check((await outboxOf(env, OPEN, instance)).length === 0, "the store kept a request it refused");
+        await env.control.proxy(true);
+        await started.seen.until(is("joined"), "incarnation the store took");
+        await started.node.accept(envelope);
+        const echo = await started.seen.until(arrivedWithId(envelope), "echo of the request handed again");
+        check(sequenceOf(echo.envelope) === 1, "the request handed again was not numbered first");
+      } finally {
+        await env.control.proxy(true);
+        await started?.node.close();
+      }
+    },
+  },
+  {
     // D5 and D6, BrowserNode.tla's `PFenced`: a fence of the incarnation the store holds lets go
     // of it and of what was accepted under it in one transaction; the node publishes those as of
-    // unknown outcome, joins anew, and is taken under another incarnation, which the store holds.
+    // unknown outcome, joins anew, and is taken under another incarnation, which the store holds
+    // and whose requests it numbers from one again (`PTake`).
     name: "a fence lets go of the incarnation and what was accepted under it",
     async run(env) {
       const instance = unique(env);
       const { node, seen } = await speaking(env, OPEN, { instance });
-      const envelope = envelopeOf(11);
+      const envelope = noteOf(11);
       try {
         await seen.until(is("joined"), "incarnation the store took");
         const before = await membershipOf(env, instance);
@@ -470,7 +562,9 @@ const CASES = [
         await env.control.proxy(true);
         const fenced = await seen.until(is("fenced"), "fence", mark);
         check(
-          fenced.envelopes.length === 1 && same(fenced.envelopes[0], envelope),
+          fenced.envelopes.length === 1 &&
+            same(idOf(fenced.envelopes[0]), idOf(envelope)) &&
+            sequenceOf(fenced.envelopes[0]) === 1,
           "the fence did not tell what was accepted under the incarnation",
         );
         await seen.until(is("joined"), "incarnation the store took after the fence", mark);
@@ -480,7 +574,11 @@ const CASES = [
           `the store holds ${after.incarnation} after a fence of ${before.incarnation}`,
         );
         check((await outboxOf(env, OPEN, instance)).length === 0, "the store kept what the fence ended");
-        check(!seen.events.some(arrivedAs(envelope)), "what the fence ended was carried");
+        check(!seen.events.some(arrivedWithId(envelope)), "what the fence ended was carried");
+        const next = noteOf(12);
+        await node.accept(next);
+        const echo = await seen.until(arrivedWithId(next), "echo under the next incarnation", mark);
+        check(sequenceOf(echo.envelope) === 1, "the next incarnation's request was not numbered from one");
       } finally {
         await env.control.proxy(true);
         await node.close();

@@ -53,8 +53,10 @@
 // what any page accepted; and, for an instance, the nonce of its join, drawn by whichever page
 // keeps it first, so that two pages that join are offered one incarnation, and the incarnation,
 // written only where the store holds none and waits on the join its offer answers, so that a page
-// that did not notice does not bring back one that ended. What was accepted is kept under the
-// incarnation the store held, and a fence deletes it with the incarnation (D6). Two pages that
+// that did not notice does not bring back one that ended; and the number of each request, given
+// within the incarnation from one in the transaction that accepts it, which accepts nothing while
+// the store holds no incarnation (BrowserNode.tla's `PAccept` and `PTake`). What was accepted is
+// kept under the incarnation, and a fence deletes it with the incarnation (D6). Two pages that
 // both speak carry an accepted envelope twice, which the receiver's window drops (SCE_MESH.md
 // section 10.5), and lose nothing but time.
 
@@ -168,9 +170,9 @@ function finished(transaction) {
 /**
  * The node's store in the IndexedDB database `name`: its key pair, kept as the platform's
  * `CryptoKey`s; the outbox of what the node accepted, numbered by the store, each with the
- * incarnation the store held when it was accepted; and an instance's membership, the incarnation
- * it took and the nonce of the join it waits on (D5), each `null` for none, an incarnation the
- * text of its digits; and what it holds of its subscriptions (ADR 0152, D7), under the incarnation
+ * incarnation the store held when it was accepted and its number within it; an instance's
+ * membership, the incarnation it took, the next number of a request within it and the nonce of
+ * the join it waits on (D5), each `null` for none, an incarnation the text of its digits; and what it holds of its subscriptions (ADR 0152, D7), under the incarnation
  * the store held when it was kept: the text of the core's holding and the data it presented of
  * each value. Every write is one transaction, completed with durability `strict` before it
  * resolves.
@@ -226,18 +228,46 @@ export async function openIndexedDbStore(factory, name) {
       await done;
       return kept;
     },
-    // Accepted under the incarnation the store holds, read in the transaction that keeps it.
-    async accept(envelope) {
+    // The outbox's number of what it keeps, or null where it keeps nothing. An instance's request
+    // (`numbered` given) is PAccept: kept only while the store holds an incarnation, under it, and
+    // numbered within it by the store, `numbered(bytes, n)` writing the number into the envelope,
+    // in the transaction that reads the incarnation and its next number. Another node's is kept
+    // as it is.
+    async accept(envelope, numbered = null) {
       const transaction = db.transaction(["membership", "outbox"], "readwrite", STRICT);
       const done = finished(transaction);
-      let number;
-      readMembership(transaction.objectStore("membership"), ({ incarnation }) => {
-        const adding = transaction.objectStore("outbox").add({ bytes: envelope, incarnation });
+      const membership = transaction.objectStore("membership");
+      let number = null;
+      let failure = null;
+      readMembership(membership, (held) => {
+        let row = { bytes: envelope, incarnation: null, sequence: null };
+        if (numbered !== null) {
+          if (held.incarnation === null) return;
+          const next = held.next ?? 1;
+          let stamped;
+          try {
+            stamped = numbered(envelope, next);
+          } catch (error) {
+            failure = error;
+            transaction.abort();
+            return;
+          }
+          row = { bytes: envelope, incarnation: held.incarnation, sequence: null };
+          if (stamped !== undefined) {
+            row = { bytes: stamped, incarnation: held.incarnation, sequence: next };
+            membership.put({ ...held, next: next + 1 }, JOIN);
+          }
+        }
+        const adding = transaction.objectStore("outbox").add(row);
         adding.onsuccess = () => {
           number = adding.result;
         };
       });
-      await done;
+      try {
+        await done;
+      } catch (error) {
+        throw failure ?? error;
+      }
       return number;
     },
     async outbox() {
@@ -252,6 +282,7 @@ export async function openIndexedDbStore(factory, name) {
           number: at.key,
           bytes: new Uint8Array(at.value.bytes),
           incarnation: at.value.incarnation,
+          sequence: at.value.sequence ?? null,
         });
         at.continue();
       };
@@ -286,12 +317,14 @@ export async function openIndexedDbStore(factory, name) {
     },
     // D7: what the core holds of its subscriptions, with `changes` to what was presented of the
     // values (each `[value, data]`, `data` null for a subscription that ended), kept under the
-    // incarnation the store holds, in the transaction that reads it.
+    // incarnation the store holds, in the transaction that reads it; nothing is kept while it
+    // holds none, as nothing is accepted (PAccept).
     async keepValues(held, changes) {
       const transaction = db.transaction(["membership", "values"], "readwrite", STRICT);
       const done = finished(transaction);
       const values = transaction.objectStore("values");
       readMembership(transaction.objectStore("membership"), ({ incarnation }) => {
+        if (incarnation === null) return;
         const reading = values.get(HELD);
         reading.onsuccess = () => {
           values.put(heldWith(reading.result, incarnation, held, changes), HELD);
@@ -316,9 +349,9 @@ export async function openIndexedDbStore(factory, name) {
       return { ...kept };
     },
     // PTake: an offer is kept where the store holds no incarnation and waits on the join of
-    // `nonce`; what was accepted while it held none is accepted under it.
+    // `nonce`, and the requests of the incarnation are numbered from one.
     async keepOffer(incarnation, nonce) {
-      const transaction = db.transaction(["membership", "outbox"], "readwrite", STRICT);
+      const transaction = db.transaction("membership", "readwrite", STRICT);
       const done = finished(transaction);
       const membership = transaction.objectStore("membership");
       let kept;
@@ -326,21 +359,9 @@ export async function openIndexedDbStore(factory, name) {
       readMembership(membership, (held) => {
         kept = held;
         if (held.incarnation !== null || held.nonce !== nonce) return;
-        kept = { incarnation, nonce: null };
+        kept = { incarnation, nonce: null, next: 1 };
         recorded = true;
         membership.put(kept, JOIN);
-        const values = transaction.objectStore("values");
-        const reading = values.get(HELD);
-        reading.onsuccess = () => {
-          if (reading.result?.incarnation === null) values.put({ ...reading.result, incarnation }, HELD);
-        };
-        const cursor = transaction.objectStore("outbox").openCursor();
-        cursor.onsuccess = () => {
-          const at = cursor.result;
-          if (!at) return;
-          if (at.value.incarnation === null) at.update({ ...at.value, incarnation });
-          at.continue();
-        };
       });
       await done;
       return { kept: { ...kept }, recorded };
@@ -551,11 +572,22 @@ class BrowserNode {
 
   /**
    * Keep `envelope` in the store, and resolve with the number the store gave it once the write is
-   * complete: only then is it accepted (D6). The page that speaks carries it.
+   * complete: only then is it accepted (D6). The page that speaks carries it. An instance's store
+   * accepts only while it holds an incarnation, and numbers the request within it (D5,
+   * BrowserNode.tla's `PAccept`): before the node publishes `joined`, or after a `fenced`, the
+   * request is refused, nothing of it is kept, and the page hands it again once it is joined.
    */
   async accept(envelope) {
     if (this.#closed) throw new NodeRefused("closed", "the node was closed");
-    const number = await this.#store.accept(Uint8Array.from(envelope));
+    const numbered =
+      this.#settings.instance === undefined ? null : (bytes, n) => this.#Client.numbered(bytes, n);
+    const number = await this.#store.accept(Uint8Array.from(envelope), numbered);
+    if (number === null) {
+      throw new NodeRefused(
+        "unjoined",
+        "an instance's store holds no incarnation, and accepts nothing until the node is joined",
+      );
+    }
     if (this.leading) this.#pull();
     else this.#channel.postMessage({ kind: "accepted" });
     return number;
