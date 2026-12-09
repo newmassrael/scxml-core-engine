@@ -349,6 +349,7 @@ impl<'s, S: Subject + ?Sized> Run<'s, S> {
             state,
             endpoints: alloc::vec![section],
             followed: alloc::collections::BTreeMap::new(),
+            queues: alloc::collections::BTreeMap::new(),
         }
         .to_json();
         let now = self.clock.at();

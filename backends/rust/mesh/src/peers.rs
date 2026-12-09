@@ -14,7 +14,7 @@
 use alloc::string::String;
 
 use crate::inbound::ConfigError;
-use crate::router::{DurableSend, PeerConfig, Router};
+use crate::router::{DurableSend, PeerConfig, Router, StoreKeying};
 
 /// How the link to a peer is opened. The core never reads it; the host's
 /// transport adapter does, to know which connections to open. (Not
@@ -48,6 +48,12 @@ pub enum PeerLink {
         /// deploy.yaml's `window`: the most envelopes the queue the machine appends to holds not
         /// yet taken in, a send past it refused at admit (D6).
         window: u32,
+        /// The peer's `sessions.key_from`: what the machine reads the key of the session an
+        /// envelope it sends reaches with (D2), as the peer's pool reads an envelope its server
+        /// received; under [`KeyFrom::Client`] the key is this machine's name.
+        key_from: KeyFrom,
+        /// The most bytes a key of the peer's pool holds ([`Sessions::max_key_bytes`]).
+        max_key_bytes: u32,
     },
     /// The HTTPS binding (SCE_MESH.md section 22): this machine posts its exchanges to the peer
     /// at `url` (`https://<host>[:<port>][<base>]`, before the binding's path).
@@ -342,6 +348,24 @@ pub fn instance_of(name: &str) -> Option<(&str, &str)> {
     sce_rust_runtime::helpers::send::instance_pair(name)
 }
 
+/// A key as the origin of its session spells it, and the key a spelling names (docs/adr/0182,
+/// D4): the runtime's reading, which its send site routes a session's origin by.
+pub use sce_rust_runtime::helpers::send::{key_segment, segment_key};
+
+/// The name the session `key` of the keyed pool `machine`, bound to this machine over the store,
+/// is routed by (docs/adr/0182, D4): `<machine>/<key>`, the key in its one spelling
+/// ([`key_segment`]), which the session's origin `mesh://<machine>/<key>` names too. The empty
+/// key of a pool that keeps one session is the empty segment, `<machine>/`.
+pub fn store_session(machine: &str, key: &str) -> String {
+    alloc::format!("{machine}/{}", key_segment(key))
+}
+
+/// The machine and the key `name` holds, when it is the name of a session ([`store_session`]).
+pub fn store_session_of(name: &str) -> Option<(&str, String)> {
+    let (machine, segment) = name.split_once('/')?;
+    Some((machine, segment_key(segment)?))
+}
+
 /// The terms a server holds the members of an open machine to (deploy.yaml's `members:`;
 /// docs/adr/0113, D4 and D6), each the deployment's, none defaulted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -409,7 +433,10 @@ impl Machine {
     /// A dialing `https` binding under `receipt: durable` (docs/adr/0109, D10) makes the router
     /// checkpoint and hold what it sends the peer until a `200` carried it, the binding's
     /// acknowledgement (SCE_MESH.md section 10.11): the host checkpoints the machine, as the
-    /// deployment's `persistence: checkpoint` says it does. An open machine whose instances post
+    /// deployment's `persistence: checkpoint` says it does. A store binding (docs/adr/0182, D1)
+    /// makes the router checkpoint, since what it sends the peer is appended by the write that
+    /// keeps the checkpoint (D2), and read the key of each send with the peer's pool's
+    /// [`StoreKeying`] ([`Router::store_machine`]). An open machine whose instances post
     /// to this one under `receipt: durable` makes the router checkpoint and judge each instance's
     /// requests by their completion records (docs/adr/0113, D5; [`Router::receive_durably`]).
     pub fn router(&self) -> Result<Router, ConfigError> {
@@ -433,6 +460,25 @@ impl Machine {
                         },
                     )
                     .map_err(|_| ConfigError::BadReceipt { peer: peer.name })?;
+            }
+        }
+        for peer in self.peers {
+            if let PeerLink::Store {
+                key_from,
+                max_key_bytes,
+                ..
+            } = peer.link
+            {
+                router.enable_checkpoints();
+                router
+                    .store_machine(
+                        peer.name,
+                        StoreKeying {
+                            key_from,
+                            max_key_bytes,
+                        },
+                    )
+                    .map_err(|_| ConfigError::BadStorePeer { peer: peer.name })?;
             }
         }
         for open in self.open_peers {
@@ -583,17 +629,22 @@ mod tests {
                 reply_events: &[],
                 causal: None,
             },
-            link: PeerLink::Store { window: 8 },
+            link: PeerLink::Store {
+                window: 8,
+                key_from: KeyFrom::Field("room"),
+                max_key_bytes: 16,
+            },
         }],
         open_peers: &[],
         instances: Instances::One,
         sessions: None,
     };
 
-    /// docs/adr/0182, D1 and D6: a store peer is held like any other, and its link carries the
-    /// window of the queue the machine appends to and nothing to dial. Red if the link drops its
-    /// window, or if the router is made to keep a durable stream of its own for the peer, which
-    /// the store's positions replace.
+    /// docs/adr/0182, D1, D2 and D6: a store peer is held like any other, its link carries the
+    /// window of the queue the machine appends to and the peer's keying, and nothing to dial; the
+    /// router checkpoints, since a send to the peer is appended by the write that keeps the
+    /// checkpoint. Red if the link drops its window or its keying, or if the router is not made
+    /// to checkpoint.
     #[test]
     fn a_store_peer_is_held_like_any_other_and_its_link_carries_its_window() {
         let mut router = STORE_MACHINE.router().expect("a valid configuration");
@@ -601,9 +652,32 @@ mod tests {
         assert!(router.peer_ready("elsewhere", 0).is_err());
         assert_eq!(
             STORE_MACHINE.peer("guest").map(|p| p.link),
-            Some(PeerLink::Store { window: 8 })
+            Some(PeerLink::Store {
+                window: 8,
+                key_from: KeyFrom::Field("room"),
+                max_key_bytes: 16,
+            })
         );
-        assert!(!router.is_checkpointed());
+        assert!(router.is_checkpointed());
+    }
+
+    /// docs/adr/0182, D4: a session of a pool bound over the store is routed by its machine and
+    /// its key in its one spelling, and read back from that name; a name that spells no key is no
+    /// session's. Red if `store_session` and `store_session_of` do not invert each other.
+    #[test]
+    fn a_store_session_is_named_by_its_machine_and_its_key() {
+        for key in ["", "r1", "room 1", "a/b"] {
+            let name = store_session("rooms", key);
+            assert_eq!(
+                store_session_of(&name),
+                Some(("rooms", key.to_string())),
+                "{name}"
+            );
+        }
+        assert_eq!(store_session("rooms", ""), "rooms/");
+        assert_eq!(store_session("rooms", "a/b"), "rooms/a%2Fb");
+        assert_eq!(store_session_of("rooms"), None);
+        assert_eq!(store_session_of("rooms/a%2fb"), None);
     }
 
     const HTTPS_SERVER: Machine = Machine {

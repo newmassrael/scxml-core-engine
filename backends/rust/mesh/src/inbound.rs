@@ -285,6 +285,9 @@ pub enum ConfigError {
     /// causal binding, or a name no path carries as it stands, which the build
     /// refuses, in a table written by hand.
     BadOpenMachine { machine: &'static str },
+    /// The store binding to `peer` (docs/adr/0182, D1) cannot be kept: the router holds no peer
+    /// of that name to bind it to, in a table written by hand.
+    BadStorePeer { peer: &'static str },
 }
 
 /// One sender's receive state.
