@@ -702,7 +702,7 @@ document's flat module, whose run without it shows what they rest on. The fixtur
 ## Running them
 
 `sce-codegen formal models --manifest docs/formal/models.json` (`--only <module>` for one, `--shard k/N` for a part,
-`--units runs` or `--units symbolic` for one kind of unit) checks every model as `models.json` declares it, with the
+`--units runs` or `--units symbolic` for one kind of unit, `--units parse` for no run) checks every model as `models.json` declares it, with the
 TLC the judge pins by digest (`sce-build/src/formal/toolchain.json`, printed by `sce-codegen formal toolchain`), run on
 the Java runtime pinned with it (Eclipse Temurin's JRE 21, run by its path and never a `java` a search path finds).
 `sce-codegen formal install` fetches

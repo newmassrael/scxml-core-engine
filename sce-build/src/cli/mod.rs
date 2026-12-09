@@ -17945,8 +17945,9 @@ enum FormalCommand {
         #[arg(long, value_parser = crate::formal::shards::spec)]
         shard: Option<(usize, usize)>,
         /// Which units to check: `all`; `runs`, the runs TLC searches, the
-        /// inductive runs and the Houdini entries; or `symbolic`, the symbolic runs alone, each
-        /// bounded by the depth its run records (docs/adr/0156, D17). A
+        /// inductive runs and the Houdini entries; `symbolic`, the symbolic runs alone, each
+        /// bounded by the depth its run records (docs/adr/0156, D17); or
+        /// `parse`, no run, every module the runs read read by SANY alone. A
         /// symbolic run costs what the solver takes at its bound, not what
         /// its run's count of states says, so a lane checks it apart.
         #[arg(long, value_enum, default_value_t = FormalUnits::All)]
@@ -18383,6 +18384,9 @@ enum FormalUnits {
     Runs,
     /// The symbolic runs alone (docs/adr/0156, D17).
     Symbolic,
+    /// No run: every module the runs read, read by SANY alone, which a push
+    /// judges in seconds.
+    Parse,
 }
 
 impl From<FormalUnits> for crate::formal::models::Units {
@@ -18391,6 +18395,7 @@ impl From<FormalUnits> for crate::formal::models::Units {
             FormalUnits::All => Self::All,
             FormalUnits::Runs => Self::Runs,
             FormalUnits::Symbolic => Self::Symbolic,
+            FormalUnits::Parse => Self::Parse,
         }
     }
 }
@@ -18618,6 +18623,14 @@ fn cmd_formal(judge: FormalCommand) {
                         "formal models: --shard checks a part of every module's runs; it takes no \
                              --only or --record"
                             .to_string(),
+                });
+            }
+            if matches!(units, FormalUnits::Parse) && (shard.is_some() || only.is_some() || record)
+            {
+                cli_exit(CliError::Usage {
+                    detail: "formal models: --units parse reads every module and makes no run; it \
+                             takes no --shard, --only or --record"
+                        .to_string(),
                 });
             }
             if record && matches!(units, FormalUnits::Symbolic) {

@@ -743,9 +743,328 @@ pub(crate) fn java_command(run: &Run<'_>, work: &Path) -> Command {
     command
 }
 
+/// The class of SANY, the parser TLC reads a model's modules with, in the
+/// pinned TLC's jar. Run alone it reads one module and every module that one
+/// extends or instantiates, and checks nothing of a model.
+const SANY_CLASS: &str = "tla2sany.SANY";
+
+/// The status SANY run alone ends with where it read its module. The pinned
+/// 1.7.4 ends so after a semantic error as well, and with 255 after a parse
+/// error or a module it cannot find (measured 2026-12-09), so only its report
+/// ([`sany_report`]) says whether it refused a module it ended 0 on.
+pub const SANY_READ: i32 = 0;
+
+/// The last lines of what SANY printed that a refusal it printed no report of
+/// shows ([`parse_judged`]): the place of its abort and the abort's message.
+const REFUSAL_LINES: usize = 4;
+
+/// Read the module `module` of the directory `work` with SANY alone, by
+/// `tools`, its virtual machine given `memory`: no configuration and no
+/// run, so seconds where a run of a model is minutes
+/// (`super::models::Units::Parse`). Its virtual machine's temporary
+/// directory is one of its own in `work` (`sany_temporary`), so modules
+/// read at once never share the copies of the standard modules SANY makes
+/// there.
+pub fn parse(
+    tools: Tools<'_>,
+    work: &Path,
+    module: &str,
+    memory: Memory,
+) -> Result<Answer, FormalError> {
+    let temporary = sany_temporary(work, module);
+    std::fs::create_dir(&temporary).map_err(|e| FormalError::ToolUnavailable {
+        tool: "a working directory".to_string(),
+        detail: format!("cannot create {}: {e}", temporary.display()),
+    })?;
+    let ran = sany_command(tools, work, module, memory, &temporary)
+        .output()
+        .map_err(|e| FormalError::ToolUnavailable {
+            tool: "Java".to_string(),
+            detail: format!(
+                "cannot run the pinned runtime's {}: {e}",
+                tools.java.display()
+            ),
+        })?;
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    answer(
+        ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
+        output,
+        None,
+        memory,
+    )
+}
+
+/// The temporary directory of the virtual machine that reads `module` of
+/// `work` with SANY ([`parse`]): a directory of `work` named for the
+/// module, so no two modules of one directory are given one.
+pub(crate) fn sany_temporary(work: &Path, module: &str) -> PathBuf {
+    work.join(format!("{TEMPORARY_DIR}-{module}"))
+}
+
+/// The command that reads `module` of `work` with SANY ([`parse`]), its
+/// virtual machine's temporary directory `temporary`. The program is the
+/// pinned runtime's `java`, the virtual machine sees one processor and is
+/// given `memory`'s heap and TLC's stack ([`THREAD_STACK_MB`]), since SANY
+/// reads a module by recursion on the Java stack as TLC evaluates one, and
+/// writes no file of its performance data; the standard modules of `tools`'
+/// library are read beside TLC's where it names one.
+pub(crate) fn sany_command(
+    tools: Tools<'_>,
+    work: &Path,
+    module: &str,
+    memory: Memory,
+    temporary: &Path,
+) -> Command {
+    let mut property = std::ffi::OsString::from("-Djava.io.tmpdir=");
+    property.push(temporary);
+    let mut command = Command::new(tools.java);
+    command
+        .current_dir(work)
+        .arg("-XX:+UseSerialGC")
+        .arg("-XX:-UsePerfData")
+        .arg("-XX:ActiveProcessorCount=1")
+        .arg(format!("-Xmx{}m", memory.heap_mb()))
+        .arg(format!("-Xss{THREAD_STACK_MB}m"))
+        .arg(property);
+    if let Some(library) = tools.library {
+        let mut property = std::ffi::OsString::from("-DTLA-Library=");
+        property.push(library);
+        command.arg(property);
+    }
+    command
+        .arg("-cp")
+        .arg(tools.jar)
+        .arg(SANY_CLASS)
+        .arg(format!("{module}.tla"));
+    command
+}
+
+/// What is wrong with a module SANY read alone ([`parse`]), from the status
+/// it ended with and what it printed: SANY's report where it refused the
+/// module ([`sany_report`]), a parse error or a semantic error, whatever the
+/// status; or, where it ended with another status than [`SANY_READ`] and
+/// printed no report the judge reads (a module it could not find), its last
+/// lines. Each line of either that says anything, after the other, or that it
+/// printed nothing. None where SANY read the module, warnings and all.
+pub fn parse_judged(status: i32, output: &str) -> Option<String> {
+    let report = sany_report(output);
+    if status == SANY_READ && report.is_none() {
+        return None;
+    }
+    let said = report.unwrap_or_else(|| reported(output, REFUSAL_LINES));
+    let said: Vec<&str> = said
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if said.is_empty() {
+        return Some(format!(
+            "SANY refused it, ending {status}, and printed nothing"
+        ));
+    }
+    Some(format!(
+        "SANY refused it, ending {status}: {}",
+        said.join("; ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What SANY run alone printed of a module it could not parse, the
+    /// regression of Values.tla that reached main on 2026-12-08: the module,
+    /// its error and the residual stack trace, then its abort. It ended 255.
+    const SANY_PARSE_ERROR_ALONE: &str = "****** SANY2 Version 2.1 created 24 February 2014
+
+Parsing file /work/Values.tla
+***Parse Error***
+
+  Precedence conflict between ops \\lor in block line 201, col 52 to line 201, col 53 of module Values and \\land.
+
+Residual stack trace follows:
+Junction Item starting at line 201, column 9.
+Definition starting at line 199, column 1.
+Module body starting at line 3, column 1.
+
+
+Fatal errors while parsing TLA+ spec in file Values.tla
+
+tla2sany.semantic.AbortException
+*** Abort messages: 1
+
+In module Values
+
+Could not parse module Values from file Values.tla
+";
+
+    /// What SANY run alone printed of a module whose semantics it refused, as
+    /// a model that defines an operator twice: the module, its error, then a
+    /// warning. It ended 0.
+    const SANY_SEMANTIC_ERROR_ALONE: &str = "****** SANY2 Version 2.1 created 24 February 2014
+
+Parsing file /work/Turnstile.tla
+Parsing file /work/tmp-Turnstile/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Turnstile
+Semantic errors:
+
+*** Errors: 1
+
+line 40, col 1 to line 40, col 7 of module Turnstile
+
+Operator Refines already defined or declared.
+
+
+*** Warnings: 1
+
+line 40, col 1 to line 40, col 7 of module Turnstile
+
+Multiple declarations or definitions for symbol Refines.
+";
+
+    /// What SANY run alone printed of a module that extends one it cannot
+    /// find: no report of a parse or a semantic error, and its abort last.
+    /// It ended 255.
+    const SANY_NOT_FOUND_ALONE: &str = "****** SANY2 Version 2.1 created 24 February 2014
+
+Parsing file /work/Lost.tla
+File does not exist: /work/NoSuchModule.tla while looking in these directories: jar:file:/tla2tools.jar!/tla2sany/StandardModules/
+
+Fatal errors while parsing TLA+ spec in file Lost.tla
+
+tla2sany.semantic.AbortException
+*** Abort messages: 1
+
+Unknown location
+
+Cannot find source file for module NoSuchModule imported in module Lost.
+";
+
+    /// What SANY run alone printed of a module it read.
+    const SANY_READ_ALONE: &str = "****** SANY2 Version 2.1 created 24 February 2014
+
+Parsing file /work/Good.tla
+Parsing file /work/tmp-Good/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Good
+";
+
+    /// Turns red if a module SANY refuses is read as one it read: a parse
+    /// error, after which it ends 255, or a semantic error, after which it
+    /// ends 0 and only its report says so; or if a module it read, warnings
+    /// and all, is refused.
+    #[test]
+    fn a_module_sany_read_alone_is_refused_by_its_report_whatever_its_status() {
+        assert_eq!(
+            parse_judged(255, SANY_PARSE_ERROR_ALONE).as_deref(),
+            Some(
+                "SANY refused it, ending 255: Parsing file /work/Values.tla; ***Parse Error***; \
+                 Precedence conflict between ops \\lor in block line 201, col 52 to line 201, \
+                 col 53 of module Values and \\land."
+            )
+        );
+        assert_eq!(
+            parse_judged(SANY_READ, SANY_SEMANTIC_ERROR_ALONE).as_deref(),
+            Some(
+                "SANY refused it, ending 0: Semantic processing of module Turnstile; \
+                 Semantic errors:; *** Errors: 1; line 40, col 1 to line 40, col 7 of module \
+                 Turnstile; Operator Refines already defined or declared."
+            )
+        );
+        assert_eq!(parse_judged(SANY_READ, SANY_READ_ALONE), None);
+        let warned = "Semantic processing of module X\n\
+                      Semantic errors:\n\
+                      \n\
+                      *** Warnings: 1\n\
+                      \n\
+                      line 3, col 1 to line 3, col 9 of module X\n";
+        assert_eq!(parse_judged(SANY_READ, warned), None);
+    }
+
+    /// Turns red if a module SANY ended on without a report of an error is
+    /// read as one it read, or the refusal loses the message of its abort or
+    /// says nothing where SANY printed nothing.
+    #[test]
+    fn a_module_sany_aborted_on_without_a_report_is_refused_by_its_last_lines() {
+        assert_eq!(
+            parse_judged(255, SANY_NOT_FOUND_ALONE).as_deref(),
+            Some(
+                "SANY refused it, ending 255: Unknown location; Cannot find source file for \
+                 module NoSuchModule imported in module Lost."
+            )
+        );
+        assert_eq!(
+            parse_judged(ENDED_BY_SIGNAL, "").as_deref(),
+            Some("SANY refused it, ending -1, and printed nothing")
+        );
+    }
+
+    /// Turns red if SANY is run on another runtime than the pinned one, given
+    /// the machine's temporary directory or one another module is given, left
+    /// without the library a model that extends Apalache's modules reads, or
+    /// handed another class or file than SANY's and the module's.
+    #[test]
+    fn sany_reads_one_module_on_the_pinned_runtime_in_a_directory_of_its_own() {
+        let tools = Tools {
+            java: Path::new("/opt/jre/bin/java"),
+            jar: Path::new("tla2tools.jar"),
+            library: Some(Path::new("/opt/apalache/modules")),
+        };
+        let work = Path::new("/work");
+        let memory = Memory::of_total(MEMORY_FLOOR_MB);
+        let arguments = |module: &str| -> Vec<String> {
+            let temporary = sany_temporary(work, module);
+            let built = sany_command(tools, work, module, memory, &temporary);
+            assert_eq!(
+                Path::new(built.get_program()),
+                Path::new("/opt/jre/bin/java")
+            );
+            assert_eq!(built.get_current_dir(), Some(work));
+            built
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let values = arguments("Values");
+        let effects = arguments("Effects");
+        for (args, module) in [(&values, "Values"), (&effects, "Effects")] {
+            let class = args.iter().position(|arg| arg == SANY_CLASS);
+            let temporary = format!("-Djava.io.tmpdir=/work/tmp-{module}");
+            let property = args.iter().position(|arg| *arg == temporary);
+            assert!(property.is_some() && property < class, "{args:?}");
+            assert!(
+                args.iter()
+                    .any(|arg| arg == "-DTLA-Library=/opt/apalache/modules"),
+                "{args:?}"
+            );
+            assert!(
+                args.iter()
+                    .any(|arg| arg == &format!("-Xss{THREAD_STACK_MB}m")),
+                "{args:?}"
+            );
+            assert!(args.iter().any(|arg| arg == "-XX:-UsePerfData"), "{args:?}");
+            let jar = args.iter().position(|arg| arg == "-cp").map(|at| at + 1);
+            assert_eq!(
+                jar.and_then(|at| args.get(at)).map(String::as_str),
+                Some("tla2tools.jar"),
+                "{args:?}"
+            );
+            assert_eq!(
+                args.last().map(String::as_str),
+                Some(format!("{module}.tla").as_str()),
+                "{args:?}"
+            );
+        }
+        assert_ne!(
+            sany_temporary(work, "Values"),
+            sany_temporary(work, "Effects")
+        );
+    }
 
     /// A run that ended in an evaluation error: the message, the expressions
     /// TLC was evaluating, then the behaviour that reached it, longer than
