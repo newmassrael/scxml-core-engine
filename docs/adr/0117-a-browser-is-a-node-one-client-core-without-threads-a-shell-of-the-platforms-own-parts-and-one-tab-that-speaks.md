@@ -204,9 +204,16 @@ Each step lands with a test that fails without it.
    binding is `receipt: durable` and its credential the `key` authenticator's, refused otherwise when the client is
    made, since what the page accepted is released only by the server's `200` that carries it (D6, ADR 0109 D10);
    and what of D5 must be one in the store is, in this step, the outbox and its numbers, the store's. The nonce of a
-   join, the incarnation and the number of a request are rows of the store the client's join adds (ADR 0113 step 5),
-   which the core of this step does not make. The engines' versions the kit runs in are the pins of
-   `scripts/install_chrome.sh` and `scripts/install_firefox.sh`, which is where Ed25519 in WebCrypto is measured.
+   join and the incarnation were made rows of the store on 2026-12-09, with the browser's join: the module takes the
+   instance id the page gives (ADR 0113 D7, the host's) and what the page's store held of the membership when it took
+   the lock; the core asks the store for each change of it (`Task::Keep`) and goes on under what the store answers
+   (`Input::Kept`); and `node.mjs` makes each change in one transaction of the store, the nonce written only where it
+   holds neither an incarnation nor a nonce, the offer only where it holds no incarnation and waits on the join of that
+   nonce, a fence letting go of the incarnation, where the store still holds it, and deleting what was accepted under
+   it (D6). The kit holds two pages that both speak to one incarnation, and a fence to that deletion
+   (`docs/formal/BrowserNode.tla`: `PNonce`, `PJoin`, `PTake`, `PFenced`). The engines' versions the kit runs in
+   are the pins of `scripts/install_chrome.sh` and `scripts/install_firefox.sh`, which is where Ed25519 in WebCrypto
+   is measured.
 5. The generated surface, with the test that must not compile. Landed 2026-11-28: `sce-codegen surface`
    (`sce-build/src/page_surface.rs`, the templates `tools/codegen/templates/surface`) writes, from a
    `datamodel="sce-static"` document, `<name>.mjs` and its declaration `<name>.d.mts`. Decided in the landing:

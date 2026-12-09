@@ -10,7 +10,9 @@
 // carries out (`sce_rust_mesh::https::browser`).
 //
 //   const node = await startNode({
-//     settings: { base, own, server, verify, ... },   // as BrowserClient::start reads them
+//     settings: { base, own, server, verify, ... },   // as BrowserClient::start reads them;
+//                                                      // `instance` for an instance of the open
+//                                                      // machine `own`, whose id the page keeps
 //     platform: pagePlatform(),                        // or the platform a host builds
 //     Client,                                          // the module's class
 //     onEvent: (event) => { ... },
@@ -29,12 +31,23 @@
 //                                             the server refused an accepted envelope for good, by
 //                                             a status asking again does not change; the store
 //                                             let it go, and no page carries it again
+//   { tell: "joined", incarnation }           an instance: the store took this incarnation, under
+//                                             which what the node keeps is kept from now on
+//   { tell: "fenced", peer, envelopes }       an instance: its server ended the incarnation the
+//                                             store held; the store let go of it and of what was
+//                                             accepted under it, these envelopes, whose outcome is
+//                                             unknown (D6), and the node joins anew
 //
 // The lock is a convenience of one storage bucket and no fence (D5): a page may go on as the node
-// after another took the lock, and what must be one is therefore the store's. In this module that
-// is the outbox, numbered by the store, from which the page that speaks takes what any page
-// accepted. Two pages that both speak carry an accepted envelope twice, which the receiver's
-// window drops (SCE_MESH.md section 10.5).
+// after another took the lock, and what must be one is therefore the store's, each changed in one
+// transaction of it: the outbox, numbered by the store, from which the page that speaks takes
+// what any page accepted; and, for an instance, the nonce of its join, drawn by whichever page
+// keeps it first, so that two pages that join are offered one incarnation, and the incarnation,
+// written only where the store holds none and waits on the join its offer answers, so that a page
+// that did not notice does not bring back one that ended. What was accepted is kept under the
+// incarnation the store held, and a fence deletes it with the incarnation (D6). Two pages that
+// both speak carry an accepted envelope twice, which the receiver's window drops (SCE_MESH.md
+// section 10.5), and lose nothing but time.
 
 /** Why a node was not started or an input was not taken: `code` names the refusal. */
 export class NodeRefused extends Error {
@@ -93,8 +106,12 @@ export async function startNode({ settings, platform, Client, onEvent }) {
 
 // ── The store (D6): IndexedDB, each write one transaction of durability `strict` ──────────────
 
-const STORE_VERSION = 1;
+const STORE_VERSION = 2;
 const STRICT = { durability: "strict" };
+
+/** The key of the membership's one row, and what a store that holds none holds. */
+const JOIN = "join";
+const NO_MEMBERSHIP = Object.freeze({ incarnation: null, nonce: null });
 
 function requested(request) {
   return new Promise((resolve, reject) => {
@@ -114,17 +131,37 @@ function finished(transaction) {
 
 /**
  * The node's store in the IndexedDB database `name`: its key pair, kept as the platform's
- * `CryptoKey`s, and the outbox of what the node accepted, numbered by the store. Every write is
- * one transaction, completed with durability `strict` before it resolves.
+ * `CryptoKey`s; the outbox of what the node accepted, numbered by the store, each with the
+ * incarnation the store held when it was accepted; and an instance's membership, the incarnation
+ * it took and the nonce of the join it waits on (D5), each `null` for none, an incarnation the
+ * text of its digits. Every write is one transaction, completed with durability `strict` before
+ * it resolves.
  */
 export async function openIndexedDbStore(factory, name) {
   const opening = factory.open(name, STORE_VERSION);
-  opening.onupgradeneeded = () => {
+  opening.onupgradeneeded = (event) => {
     const db = opening.result;
     if (!db.objectStoreNames.contains("key")) db.createObjectStore("key");
     if (!db.objectStoreNames.contains("outbox")) db.createObjectStore("outbox", { autoIncrement: true });
+    if (!db.objectStoreNames.contains("membership")) db.createObjectStore("membership");
+    // The first version kept an accepted envelope as its bytes alone, of a node that was no
+    // instance: each is kept under no incarnation.
+    if (event.oldVersion === 1) {
+      const cursor = opening.transaction.objectStore("outbox").openCursor();
+      cursor.onsuccess = () => {
+        const at = cursor.result;
+        if (!at) return;
+        at.update({ bytes: new Uint8Array(at.value), incarnation: null });
+        at.continue();
+      };
+    }
   };
   const db = await requested(opening);
+  /** The membership `membership` holds, read in the transaction it belongs to, then `then`. */
+  const readMembership = (membership, then) => {
+    const reading = membership.get(JOIN);
+    reading.onsuccess = () => then(reading.result ?? NO_MEMBERSHIP);
+  };
   return {
     async key() {
       const transaction = db.transaction("key", "readonly");
@@ -150,12 +187,19 @@ export async function openIndexedDbStore(factory, name) {
       await done;
       return kept;
     },
+    // Accepted under the incarnation the store holds, read in the transaction that keeps it.
     async accept(envelope) {
-      const transaction = db.transaction("outbox", "readwrite", STRICT);
+      const transaction = db.transaction(["membership", "outbox"], "readwrite", STRICT);
       const done = finished(transaction);
-      const adding = requested(transaction.objectStore("outbox").add(envelope));
+      let number;
+      readMembership(transaction.objectStore("membership"), ({ incarnation }) => {
+        const adding = transaction.objectStore("outbox").add({ bytes: envelope, incarnation });
+        adding.onsuccess = () => {
+          number = adding.result;
+        };
+      });
       await done;
-      return await adding;
+      return number;
     },
     async outbox() {
       const transaction = db.transaction("outbox", "readonly");
@@ -165,11 +209,95 @@ export async function openIndexedDbStore(factory, name) {
       cursor.onsuccess = () => {
         const at = cursor.result;
         if (!at) return;
-        entries.push({ number: at.key, bytes: new Uint8Array(at.value) });
+        entries.push({
+          number: at.key,
+          bytes: new Uint8Array(at.value.bytes),
+          incarnation: at.value.incarnation,
+        });
         at.continue();
       };
       await done;
       return entries;
+    },
+    async membership() {
+      const transaction = db.transaction("membership", "readonly");
+      const done = finished(transaction);
+      let kept;
+      readMembership(transaction.objectStore("membership"), (held) => {
+        kept = held;
+      });
+      await done;
+      return { ...kept };
+    },
+    // PNonce: the nonce of a join is kept where the store holds neither an incarnation nor one.
+    async keepNonce(nonce) {
+      const transaction = db.transaction("membership", "readwrite", STRICT);
+      const done = finished(transaction);
+      const membership = transaction.objectStore("membership");
+      let kept;
+      readMembership(membership, (held) => {
+        kept = held;
+        if (held.incarnation === null && held.nonce === null) {
+          kept = { incarnation: null, nonce };
+          membership.put(kept, JOIN);
+        }
+      });
+      await done;
+      return { ...kept };
+    },
+    // PTake: an offer is kept where the store holds no incarnation and waits on the join of
+    // `nonce`; what was accepted while it held none is accepted under it.
+    async keepOffer(incarnation, nonce) {
+      const transaction = db.transaction(["membership", "outbox"], "readwrite", STRICT);
+      const done = finished(transaction);
+      const membership = transaction.objectStore("membership");
+      let kept;
+      let recorded = false;
+      readMembership(membership, (held) => {
+        kept = held;
+        if (held.incarnation !== null || held.nonce !== nonce) return;
+        kept = { incarnation, nonce: null };
+        recorded = true;
+        membership.put(kept, JOIN);
+        const cursor = transaction.objectStore("outbox").openCursor();
+        cursor.onsuccess = () => {
+          const at = cursor.result;
+          if (!at) return;
+          if (at.value.incarnation === null) at.update({ ...at.value, incarnation });
+          at.continue();
+        };
+      });
+      await done;
+      return { kept: { ...kept }, recorded };
+    },
+    // PFenced and D6: a fence lets go of the incarnation where the store holds it, and deletes
+    // what was accepted under it, which it answers.
+    async keepFenced(incarnation) {
+      const transaction = db.transaction(["membership", "outbox"], "readwrite", STRICT);
+      const done = finished(transaction);
+      const membership = transaction.objectStore("membership");
+      let kept;
+      let ended = false;
+      const dropped = [];
+      readMembership(membership, (held) => {
+        kept = held;
+        if (held.incarnation !== incarnation) return;
+        kept = NO_MEMBERSHIP;
+        ended = true;
+        membership.put(kept, JOIN);
+        const cursor = transaction.objectStore("outbox").openCursor();
+        cursor.onsuccess = () => {
+          const at = cursor.result;
+          if (!at) return;
+          if (at.value.incarnation === incarnation) {
+            dropped.push({ number: at.key, bytes: new Uint8Array(at.value.bytes) });
+            at.delete();
+          }
+          at.continue();
+        };
+      });
+      await done;
+      return { kept: { ...kept }, ended, dropped };
     },
     async release(numbers) {
       if (numbers.length === 0) return;
@@ -277,8 +405,11 @@ class BrowserNode {
     this.#Client = Client;
     if (onEvent) this.#listeners.add(onEvent);
     // The node's name: what its lock, its store and its channel are named by, one per pair of a
-    // server and a machine.
-    const node = `sce-node/${settings.server}/${settings.own}`;
+    // server and a machine, and per instance of an open machine.
+    const node =
+      settings.instance === undefined
+        ? `sce-node/${settings.server}/${settings.own}`
+        : `sce-node/${settings.server}/${settings.own}/${settings.instance}`;
     this.#names = { lock: node, store: node, channel: node };
   }
 
@@ -307,7 +438,7 @@ class BrowserNode {
     // The settings are the module's to judge, here as they will be when this page speaks: a page
     // whose settings the core refuses is refused at once, whichever page speaks.
     try {
-      this.#makeClient().free();
+      this.#makeClient(NO_MEMBERSHIP).free();
     } catch (error) {
       this.#store.close();
       throw new NodeRefused("settings", String(error?.message ?? error));
@@ -380,19 +511,26 @@ class BrowserNode {
 
   // ── Speaking (D5) ──────────────────────────────────────────────────────────────────────────
 
-  #makeClient() {
+  /** A client of the node's settings; an instance's starts from `kept`, its store's membership. */
+  #makeClient(kept) {
     const seed = this.#platform.crypto.getRandomValues(new Uint8Array(32));
-    return new this.#Client(JSON.stringify(this.#settings), seed);
+    const settings = this.#settings.instance === undefined ? this.#settings : { ...this.#settings, kept };
+    return new this.#Client(JSON.stringify(settings), seed);
   }
 
-  /** This page holds the lock: it restores what was accepted from the store and speaks. */
+  /**
+   * This page holds the lock: it reads the membership the store holds (D5), restores what was
+   * accepted from the store and speaks.
+   */
   async #lead() {
     if (this.#closed) return;
     const released = new Promise((resolve) => {
       this.#release = resolve;
     });
+    const kept = this.#settings.instance === undefined ? null : await this.#store.membership();
+    if (this.#closed) return;
     this.leading = true;
-    this.#client = this.#makeClient();
+    this.#client = this.#makeClient(kept);
     for (const lane of LANES) this.#lanes.set(lane, { timer: null, abort: null, over: false });
     this.#emit({ tell: "leading" });
     this.#step(() => this.#client.started());
@@ -499,6 +637,64 @@ class BrowserNode {
         return this.#wake(lane, effect);
       case "stop":
         return this.#stopLane(lane);
+      case "keep":
+        return this.#keep(effect);
+    }
+  }
+
+  /**
+   * Make the change of the membership the core asked in one transaction of the store (D5), and
+   * give the core what the store holds after it. What the store did is published once it is
+   * written: an incarnation it took, or one it let go of with what was accepted under it (D6).
+   * A store that failed is read again, and the core goes on under what it holds.
+   */
+  #keep({ lane, keep, nonce, incarnation }) {
+    this.#storeTask(async () => {
+      let kept;
+      let published = null;
+      try {
+        if (keep === "nonce") {
+          kept = await this.#store.keepNonce(nonce);
+        } else if (keep === "offer") {
+          const offered = await this.#store.keepOffer(incarnation, nonce);
+          kept = offered.kept;
+          if (offered.recorded) published = { tell: "joined", incarnation };
+        } else {
+          const fenced = await this.#store.keepFenced(incarnation);
+          kept = fenced.kept;
+          for (const { number } of fenced.dropped) this.#given.delete(number);
+          if (fenced.ended) {
+            published = {
+              tell: "fenced",
+              peer: this.#settings.server,
+              envelopes: fenced.dropped.map(({ bytes }) => bytes),
+            };
+          }
+        }
+      } catch (error) {
+        console.error("the node's store did not keep a change of the membership", error);
+        kept = await this.#store.membership();
+      }
+      this.#step(() => this.#client.kept(lane, JSON.stringify(kept)));
+      if (published) this.#publish(published);
+    });
+    // What the store holds that its core does not, after a fence of an incarnation another page
+    // took the place of, goes to the core under the store's.
+    if (keep === "fenced") this.#pull();
+  }
+
+  /**
+   * The core will not carry `envelopes` again: a fence ended the incarnation they were carried
+   * under. Those the store still holds go to it again under the store's incarnation (`#pull`).
+   */
+  #forget(envelopes) {
+    for (const envelope of envelopes) {
+      for (const [number, bytes] of this.#given) {
+        if (sameBytes(bytes, envelope)) {
+          this.#given.delete(number);
+          break;
+        }
+      }
     }
   }
 
@@ -513,6 +709,10 @@ class BrowserNode {
         });
       case "carried":
         return this.#carried(effect.envelopes.map(fromBase64));
+      // Published once the store let go of the incarnation (`#keep`), whose answer says what
+      // was accepted under it.
+      case "fenced":
+        return this.#forget(effect.envelopes.map(fromBase64));
       case "refused":
         return this.#refused(effect);
       case "unsent": {

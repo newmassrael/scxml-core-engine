@@ -6,7 +6,12 @@
 // the shell reads of them (`js/node.mjs`), in one process: a store whose every write is whole
 // when it resolves, shared by the nodes that open one name, and an exclusive lock granted in the
 // order asked, released when its holder's callback settles, and given up by a request whose
-// signal aborts before it is granted. In a browser the kit runs on the platform's own.
+// signal aborts before it is granted. Each method of the store is one transaction of it, as the
+// shell's IndexedDB store's is: what it reads and what it writes in one turn of the event loop.
+// In a browser the kit runs on the platform's own.
+
+/** What a store that holds no membership holds. */
+const NO_MEMBERSHIP = Object.freeze({ incarnation: null, nonce: null });
 
 /** A function that opens the store of a name, one store per name, in this process's memory. */
 export function memoryStores() {
@@ -14,7 +19,7 @@ export function memoryStores() {
   return async (name) => {
     let held = stores.get(name);
     if (!held) {
-      held = { pair: undefined, outbox: new Map(), next: 1 };
+      held = { pair: undefined, outbox: new Map(), next: 1, membership: NO_MEMBERSHIP };
       stores.set(name, held);
     }
     return memoryStore(held);
@@ -33,13 +38,54 @@ function memoryStore(held) {
     async accept(envelope) {
       const number = held.next;
       held.next += 1;
-      held.outbox.set(number, Uint8Array.from(envelope));
+      held.outbox.set(number, {
+        bytes: Uint8Array.from(envelope),
+        incarnation: held.membership.incarnation,
+      });
       return number;
     },
     async outbox() {
       return [...held.outbox]
         .sort(([a], [b]) => a - b)
-        .map(([number, bytes]) => ({ number, bytes: Uint8Array.from(bytes) }));
+        .map(([number, { bytes, incarnation }]) => ({
+          number,
+          bytes: Uint8Array.from(bytes),
+          incarnation,
+        }));
+    },
+    async membership() {
+      return { ...held.membership };
+    },
+    async keepNonce(nonce) {
+      if (held.membership.incarnation === null && held.membership.nonce === null) {
+        held.membership = { incarnation: null, nonce };
+      }
+      return { ...held.membership };
+    },
+    async keepOffer(incarnation, nonce) {
+      const { membership } = held;
+      if (membership.incarnation !== null || membership.nonce !== nonce) {
+        return { kept: { ...membership }, recorded: false };
+      }
+      held.membership = { incarnation, nonce: null };
+      for (const entry of held.outbox.values()) {
+        if (entry.incarnation === null) entry.incarnation = incarnation;
+      }
+      return { kept: { ...held.membership }, recorded: true };
+    },
+    async keepFenced(incarnation) {
+      if (held.membership.incarnation !== incarnation) {
+        return { kept: { ...held.membership }, ended: false, dropped: [] };
+      }
+      held.membership = NO_MEMBERSHIP;
+      const dropped = [];
+      for (const [number, entry] of [...held.outbox]) {
+        if (entry.incarnation === incarnation) {
+          dropped.push({ number, bytes: Uint8Array.from(entry.bytes) });
+          held.outbox.delete(number);
+        }
+      }
+      return { kept: { ...held.membership }, ended: true, dropped };
     },
     async release(numbers) {
       for (const number of numbers) held.outbox.delete(number);

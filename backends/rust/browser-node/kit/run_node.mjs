@@ -50,6 +50,7 @@ try {
     control: {
       proxy: async (open) => served.setOpen(open),
       answer: async (status) => served.setAnswer(status),
+      end: async (member) => JSON.parse(await served.end(member)),
     },
   });
   status = printReport(report);

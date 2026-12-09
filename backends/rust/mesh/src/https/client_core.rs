@@ -41,6 +41,17 @@
 //! what waits to be carried. A fence of that incarnation (`412`) tells the host every envelope
 //! the server had not acknowledged (`LinkEvent::Fenced`), carries none of it again, and joins
 //! anew. The incarnation and the mark are in the trace, in the requests that carry them.
+//!
+//! **A membership the shell's store keeps** (docs/adr/0117, D5; docs/formal/BrowserNode.tla).
+//! Several pages of one browser share one store, and a page may go on as the instance after
+//! another took its lock, so the nonce of a join and the incarnation are the store's
+//! ([`CoreSettings::kept`]), each changed in one transaction of it ([`Task::Keep`]), which answers
+//! what the store holds after it ([`Input::Kept`]): a join carries the nonce the store holds,
+//! drawn by whichever page wrote it first, so that two pages that join are offered the same
+//! incarnation; an offer is written only where the store holds no incarnation and waits on the
+//! join it answers, so that a page that did not notice does not bring back an incarnation that
+//! ended; a fence lets go of the incarnation only where the store still holds it. The core goes on
+//! under what the store answered, which may be another page's.
 
 use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
@@ -118,6 +129,35 @@ pub(super) struct CoreSettings {
     /// from its first request, so that it is owed the change since them and the machine, which
     /// holds the values it was told, is told nothing twice. Empty for a client that holds none.
     pub(super) values: Holding,
+    /// Where an instance keeps its membership (docs/adr/0117, D5): `None` in the core, as a
+    /// native instance does; `Some` in the shell's store, which the pages of one browser share,
+    /// with what the store held when the shell started. Read only of an instance.
+    pub(super) kept: Option<Kept>,
+}
+
+/// What the shell's store holds of an instance's membership (docs/adr/0117, D5;
+/// docs/formal/BrowserNode.tla, the variables `sinc` and `sjn`): the incarnation it took, and the
+/// nonce of the join it waits on while it holds none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Kept {
+    pub(super) incarnation: Option<u64>,
+    pub(super) nonce: Option<String>,
+}
+
+/// A change of an instance's membership that the shell makes in one transaction of its store
+/// (docs/adr/0117, D5), which answers what the store holds after it: [`Input::Kept`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Keep {
+    /// Keep `nonce`, drawn for a join, where the store holds neither an incarnation nor the nonce
+    /// of a join (`PNonce`).
+    Nonce(String),
+    /// Keep `incarnation`, which the join that carried `nonce` was offered, where the store holds
+    /// no incarnation and waits on that join (`PTake`); what was accepted while it held none is
+    /// accepted under it.
+    Offer { incarnation: u64, nonce: String },
+    /// Let go of `incarnation`, which its server fenced, where the store holds it, and delete in
+    /// the same transaction what was kept under it (`PFenced`; docs/adr/0117, D6).
+    Fenced(u64),
 }
 
 /// One of the client's two lines of exchanges, each with at most one in flight.
@@ -145,6 +185,8 @@ pub(super) enum Input {
     Answered(Lane, Result<HttpsResponse, HttpsFailure>),
     /// [`Task::Wake`] is done: the moment the lane waited for has come.
     Woken(Lane),
+    /// [`Task::Keep`] is done: what the store holds of the membership after it.
+    Kept(Lane, Kept),
     /// The host reported what a durable checkpoint of its own holds (docs/adr/0109, D10).
     Held(Received),
     /// The machine asked to subscribe to, or to end its subscription to, the value `value` of
@@ -271,6 +313,8 @@ pub(super) enum Task {
     /// Wait: [`Input::Woken`]. A wait of no time lets what the host is doing go on first, so that
     /// what it transmits together is carried together.
     Wake(Wait),
+    /// Make this change of the membership in one transaction of the store: [`Input::Kept`].
+    Keep(Keep),
     /// The lane is over: it makes no exchange any more, and no input of it is awaited.
     Stop,
 }
@@ -311,6 +355,8 @@ struct Sent {
     /// The cursor the request named of each subscription, by number (docs/adr/0152, D7): what
     /// a page of its response is read against.
     named: Vec<(u64, Cursor)>,
+    /// The nonce a join carried: what an offer that answers it is kept for (docs/adr/0117, D5).
+    nonce: Option<String>,
 }
 
 /// What an instance's request asked of its membership (docs/adr/0113, D4).
@@ -334,6 +380,9 @@ struct Membership {
     /// The nonce of the join it waits on: drawn by its first join and carried again by a join
     /// repeated, so that the server offers it the same incarnation (D4, `SameOffer`).
     nonce: Option<String>,
+    /// Whether the incarnation and the nonce are the shell's store's (docs/adr/0117, D5), which
+    /// the core changes only through [`Task::Keep`] and takes as the store answers.
+    kept: bool,
     /// What exchanges carried under the incarnation that no `200` it took covered yet, each
     /// once, oldest first: what a fence reports as of unknown outcome.
     uncovered: Vec<Vec<u8>>,
@@ -427,8 +476,19 @@ enum Phase {
     Signing(Exchange, HttpsRequest),
     /// It waits for [`Input::Answered`].
     InFlight(Exchange),
+    /// It waits for [`Input::Kept`], and then goes on as this says.
+    Keeping(Keeping),
     /// It makes no exchange any more.
     Stopped,
+}
+
+/// What a lane does once the store answered a change of the membership (docs/adr/0117, D5).
+enum Keeping {
+    /// Make the join `request` of `exchange`, its moment drawn as this, with the nonce the
+    /// store holds; or none, where the store holds an incarnation.
+    Join(Exchange, HttpsRequest, Duration),
+    /// Go on under what the store holds, after an offer or a fence.
+    Resume,
 }
 
 struct LaneState {
@@ -452,6 +512,9 @@ enum Then {
     Continue,
     /// Wait at least this long first: the server asked (`Retry-After`) or the exchange failed.
     Wait(Wait),
+    /// Wait for the store's answer to a change of the membership the step asked
+    /// ([`Task::Keep`]), and then go on under what it holds.
+    Keep,
     /// Make no exchange any more: the client stopped.
     Stop,
 }
@@ -489,9 +552,17 @@ pub(super) struct ClientCore {
 impl ClientCore {
     pub(super) fn new(mut settings: CoreSettings) -> Self {
         let mailbox = Mailbox::new(settings.durable);
-        let membership = settings.instance.then(|| Membership {
-            next: 1,
-            ..Membership::default()
+        // docs/adr/0117, D5: an instance whose membership the shell's store keeps starts from
+        // what the store holds.
+        let membership = settings.instance.then(|| {
+            let kept = settings.kept.clone();
+            Membership {
+                incarnation: kept.as_ref().and_then(|kept| kept.incarnation),
+                nonce: kept.as_ref().and_then(|kept| kept.nonce.clone()),
+                kept: kept.is_some(),
+                next: 1,
+                ..Membership::default()
+            }
         });
         #[cfg(test)]
         let run = super::client_core_trace::begin(&settings);
@@ -540,6 +611,7 @@ impl ClientCore {
             Input::Signed(lane, fields) => self.take_signed(lane, fields, &mut effects),
             Input::Answered(lane, outcome) => self.take_answer(lane, outcome, &mut effects),
             Input::Woken(lane) => self.wake(lane, &mut effects),
+            Input::Kept(lane, kept) => self.take_kept(lane, kept, &mut effects),
             Input::Held(received) => self.hold(&received),
             Input::Subscribe {
                 value,
@@ -759,6 +831,7 @@ impl ClientCore {
                 answered: None,
                 asked,
                 named,
+                nonce: None,
             },
         };
         // §mesh-22.9: a client that verifies or signs draws a nonce for each
@@ -817,7 +890,7 @@ impl ClientCore {
     /// The nonce and the moment the lane's request needs. A request they could not be drawn for
     /// ends as a failure at the transport.
     fn take_drawn(&mut self, lane: Lane, drawn: Option<Drawn>, effects: &mut Vec<Effect>) {
-        let (mut exchange, mut request) = match self.leave(lane) {
+        let (exchange, request) = match self.leave(lane) {
             Phase::Drawing(exchange, request) => (exchange, request),
             other => {
                 self.lane(lane).phase = other;
@@ -832,9 +905,33 @@ impl ClientCore {
         // docs/adr/0113, D4: a join repeated carries the nonce of the first, so that an answer lost
         // and asked for again is the same offer.
         let nonce = match (exchange.sent.asked, self.membership.as_mut()) {
+            // docs/adr/0117, D5: the nonce of a join is the store's, drawn by whichever page wrote
+            // it first; the store is asked to keep this one, and the join waits for its answer.
+            (Asked::Join, Some(membership)) if membership.kept => {
+                effects.push(Effect::Ask(lane, Task::Keep(Keep::Nonce(nonce))));
+                self.lane(lane).phase = Phase::Keeping(Keeping::Join(exchange, request, moment));
+                return;
+            }
             (Asked::Join, Some(membership)) => membership.nonce.get_or_insert(nonce).clone(),
             _ => nonce,
         };
+        self.prepare(lane, exchange, request, nonce, moment, effects);
+    }
+
+    /// Make the lane's request with `nonce`, as made at `moment`: carry it, or ask for the
+    /// fields that sign it first.
+    fn prepare(
+        &mut self,
+        lane: Lane,
+        mut exchange: Exchange,
+        mut request: HttpsRequest,
+        nonce: String,
+        moment: Duration,
+        effects: &mut Vec<Effect>,
+    ) {
+        if exchange.sent.asked == Asked::Join {
+            exchange.sent.nonce = Some(nonce.clone());
+        }
         request
             .headers
             .push((NONCE_HEADER.to_string(), nonce.clone()));
@@ -911,6 +1008,7 @@ impl ClientCore {
         match self.take_outcome(lane, exchange, outcome, effects) {
             Then::Continue => self.begin(lane, effects),
             Then::Wait(wait) => self.wait(lane, wait, effects),
+            Then::Keep => self.lane(lane).phase = Phase::Keeping(Keeping::Resume),
             Then::Stop => self.end(lane, effects),
         }
     }
@@ -1391,15 +1489,87 @@ impl ClientCore {
         self.lane(lane).failures = 0;
         self.unauthenticated = false;
         if let Some(membership) = self.membership.as_mut() {
-            if membership.incarnation.is_none() {
-                membership.incarnation = Some(offered);
-                membership.nonce = None;
+            match (membership.incarnation, membership.kept) {
+                // docs/adr/0117, D5: the store writes the offer only where it holds no incarnation
+                // and waits on the join that carried this nonce, and the lane goes on under what
+                // it holds then.
+                (None, true) => {
+                    let nonce = sent.nonce.clone().unwrap_or_default();
+                    effects.push(Effect::Ask(
+                        lane,
+                        Task::Keep(Keep::Offer {
+                            incarnation: offered,
+                            nonce,
+                        }),
+                    ));
+                    return Then::Keep;
+                }
+                (None, false) => {
+                    membership.incarnation = Some(offered);
+                    membership.nonce = None;
+                }
+                (Some(_), _) => {}
             }
         }
+        self.wake_send(effects);
+        Then::Continue
+    }
+
+    /// The send lane, idle, goes on at once when the outbox holds something.
+    fn wake_send(&mut self, effects: &mut Vec<Effect>) {
         if !self.outbox.is_empty() && matches!(self.send.phase, Phase::Idle) {
             self.wait(Lane::Send, Wait::For(Duration::ZERO), effects);
         }
-        Then::Continue
+    }
+
+    /// docs/adr/0117, D5: the store answered the change of the membership the lane asked, and
+    /// the core holds what it holds now, which may be what another page wrote. A join goes on with
+    /// the store's nonce, or is not made where the store holds an incarnation, under which the
+    /// lane goes on; after an offer or a fence the lane goes on under what the store holds, the
+    /// send lane with what waits to be carried. A client that stopped ends the lane.
+    fn take_kept(&mut self, lane: Lane, kept: Kept, effects: &mut Vec<Effect>) {
+        let keeping = match self.leave(lane) {
+            Phase::Keeping(keeping) => keeping,
+            other => {
+                self.lane(lane).phase = other;
+                return;
+            }
+        };
+        if let Some(membership) = self.membership.as_mut() {
+            membership.incarnation = kept.incarnation;
+            membership.nonce = kept.nonce.clone();
+        }
+        if self.stopped {
+            self.end(lane, effects);
+            return;
+        }
+        match (keeping, kept) {
+            (
+                Keeping::Join(exchange, request, moment),
+                Kept {
+                    incarnation: None,
+                    nonce: Some(nonce),
+                },
+            ) => self.prepare(lane, exchange, request, nonce, moment, effects),
+            (
+                Keeping::Join(exchange, ..),
+                Kept {
+                    incarnation: None,
+                    nonce: None,
+                },
+            ) => {
+                let failure =
+                    HttpsFailure::Other("the store kept no nonce for the join".to_string());
+                self.settle(lane, exchange, Err(failure), effects);
+            }
+            (Keeping::Join(..), Kept { .. }) => self.begin(lane, effects),
+            (Keeping::Resume, _) => {
+                if lane == Lane::Poll {
+                    self.wake_send(effects);
+                }
+                self.begin(lane, effects);
+            }
+        }
     }
 
     /// docs/adr/0113, D4, and docs/formal/OpenInstances.tla, `CFenced`: the server answered an
@@ -1410,6 +1580,8 @@ impl ClientCore {
     /// host as of unknown outcome ([`LinkEvent::Fenced`]), none of it is carried again, and the
     /// lane goes on at once, the poll lane with a join under a nonce of its own. One of an
     /// incarnation the instance left was told with the fence that ended it, and changes nothing.
+    /// docs/adr/0117, D5: where the shell's store keeps the membership, the store lets go of the
+    /// incarnation, if it still holds it, before the lane goes on under what it holds.
     fn take_fence(
         &mut self,
         lane: Lane,
@@ -1431,6 +1603,7 @@ impl ClientCore {
         let Some(membership) = self.membership.as_mut() else {
             return Then::Continue;
         };
+        let kept = membership.kept;
         membership.incarnation = None;
         membership.nonce = None;
         let mut unknown = mem::take(&mut membership.uncovered);
@@ -1444,7 +1617,13 @@ impl ClientCore {
             self.settings.server.clone(),
             told_back(unknown),
         )));
-        Then::Continue
+        match (kept, holds) {
+            (true, Some(fenced)) => {
+                effects.push(Effect::Ask(lane, Task::Keep(Keep::Fenced(fenced))));
+                Then::Keep
+            }
+            _ => Then::Continue,
+        }
     }
 
     /// The envelopes were not sent: hand them back, oldest first, each with the attempts it was
@@ -1570,6 +1749,7 @@ mod tests {
             own_instance: None,
             subscribed: Vec::new(),
             values: Holding::new(),
+            kept: None,
         }
     }
 
@@ -3177,6 +3357,168 @@ mod tests {
             core.step(Input::Woken(Lane::Send)),
             [carry(Lane::Send, under(8, 7, None, 0, &seven))],
             "only what the next incarnation's instance transmitted"
+        );
+    }
+
+    // ── docs/adr/0117, D5: a membership the shell's store keeps ──
+
+    /// An instance whose membership the shell's store keeps, which held `kept` when it started.
+    fn kept_instance(kept: Kept) -> CoreSettings {
+        CoreSettings {
+            instance: true,
+            kept: Some(kept),
+            ..settings()
+        }
+    }
+
+    fn kept(incarnation: Option<u64>, nonce: Option<&str>) -> Input {
+        Input::Kept(
+            Lane::Poll,
+            Kept {
+                incarnation,
+                nonce: nonce.map(str::to_string),
+            },
+        )
+    }
+
+    /// docs/formal/BrowserNode.tla, `PNonce`, `PJoin` and `PTake`: a join asks the store to
+    /// keep the nonce it drew and carries the one the store holds, which another page may have
+    /// written first; its offer is kept by the store, and the lane goes on under the incarnation
+    /// the store then holds. Red if `take_drawn` gives the join the nonce it drew, or
+    /// `take_offer` takes the offer without the store.
+    #[test]
+    fn a_join_carries_the_nonce_the_store_keeps_and_goes_on_under_what_it_writes() {
+        let mut core = begun(kept_instance(Kept::default()));
+        assert_eq!(
+            core.step(drawn(Lane::Poll, "j1")),
+            [Effect::Ask(
+                Lane::Poll,
+                Task::Keep(Keep::Nonce("j1".to_string()))
+            )]
+        );
+        assert_eq!(
+            core.step(kept(None, Some("s1"))),
+            [carry(Lane::Poll, join("s1", 0, None))],
+            "the nonce another page kept first"
+        );
+        assert_eq!(
+            core.step(answered(Lane::Poll, offer(7))),
+            [
+                counted(ExchangeOutcome::Ok),
+                Effect::Ask(
+                    Lane::Poll,
+                    Task::Keep(Keep::Offer {
+                        incarnation: 7,
+                        nonce: "s1".to_string(),
+                    })
+                ),
+            ]
+        );
+        assert_eq!(
+            core.step(kept(Some(7), None)),
+            [carry(Lane::Poll, under(7, 1, None, 500, &[]))]
+        );
+    }
+
+    /// docs/adr/0117, D5: an offer the store did not write, since it waits on another join, is
+    /// not taken, and the join is made again with the store's nonce; a join whose store holds an
+    /// incarnation another page took is not made, and the lane goes on under that incarnation.
+    /// Red if `take_kept` keeps an incarnation the store did not answer, or makes a join where
+    /// the store holds one.
+    #[test]
+    fn an_instance_goes_on_under_what_the_store_holds_and_not_what_it_was_offered() {
+        let mut core = begun(kept_instance(Kept::default()));
+        core.step(drawn(Lane::Poll, "j1"));
+        core.step(kept(None, Some("j1")));
+        core.step(answered(Lane::Poll, offer(7)));
+        assert_eq!(
+            core.step(kept(None, Some("s2"))),
+            [Effect::Ask(Lane::Poll, Task::Draw)],
+            "the store waits on another join: the offer is not taken"
+        );
+        assert_eq!(
+            core.step(drawn(Lane::Poll, "j2")),
+            [Effect::Ask(
+                Lane::Poll,
+                Task::Keep(Keep::Nonce("j2".to_string()))
+            )]
+        );
+        assert_eq!(
+            core.step(kept(Some(9), None)),
+            [carry(Lane::Poll, under(9, 1, None, 500, &[]))],
+            "another page took 9: no join is made"
+        );
+    }
+
+    /// docs/formal/BrowserNode.tla, `PLead` and `PFenced`: an instance starts under the
+    /// incarnation its store holds; a fence of it tells what was not acknowledged and asks the
+    /// store to let go of it, and the lane goes on under what the store holds then, an
+    /// incarnation another page took among them, so that the fence of the other lane's exchange
+    /// under the one that ended changes nothing more. Red if `ClientCore::new` reads no
+    /// incarnation of the store, or `take_fence` goes on without the store.
+    #[test]
+    fn a_fence_lets_go_of_the_stores_incarnation_and_the_lanes_go_on_under_what_it_holds() {
+        let mut core = ClientCore::new(kept_instance(Kept {
+            incarnation: Some(7),
+            nonce: None,
+        }));
+        core.step(Input::Started);
+        assert_eq!(
+            core.step(Input::Woken(Lane::Poll)),
+            [carry(Lane::Poll, under(7, 1, None, 500, &[]))],
+            "the incarnation the store held"
+        );
+        let five = numbered(5);
+        core.step(transmitted(five.clone()));
+        assert_eq!(
+            core.step(Input::Woken(Lane::Send)),
+            [carry(Lane::Send, under(7, 5, None, 0, &five))]
+        );
+        assert_eq!(
+            core.step(answered(Lane::Send, status(412, &[]))),
+            [
+                fenced(),
+                told(LinkEvent::Fenced("cloud".to_string(), alloc::vec![five])),
+                Effect::Ask(Lane::Send, Task::Keep(Keep::Fenced(7))),
+            ]
+        );
+        assert_eq!(
+            core.step(Input::Kept(
+                Lane::Send,
+                Kept {
+                    incarnation: Some(8),
+                    nonce: None,
+                }
+            )),
+            NOTHING,
+            "nothing waits to be carried"
+        );
+        assert_eq!(
+            core.step(answered(Lane::Poll, status(412, &[]))),
+            [fenced(), carry(Lane::Poll, under(8, 6, None, 500, &[]))],
+            "the poll goes on under the incarnation another page took"
+        );
+    }
+
+    /// A client that stopped while the store answers a change of its membership ends the lane
+    /// once it answers. Red if `take_kept` goes on after a stop.
+    #[test]
+    fn a_lane_waiting_on_the_store_ends_once_it_answers_after_a_stop() {
+        let mut core = begun(kept_instance(Kept::default()));
+        core.step(drawn(Lane::Poll, "j1"));
+        assert_eq!(
+            core.step(Input::Stop),
+            [
+                told(LinkEvent::Lost(
+                    "cloud".to_string(),
+                    "the HTTPS client stopped".to_string()
+                )),
+                Effect::Ask(Lane::Send, Task::Stop),
+            ]
+        );
+        assert_eq!(
+            core.step(kept(None, Some("j1"))),
+            [Effect::Ask(Lane::Poll, Task::Stop)]
         );
     }
 

@@ -9,6 +9,9 @@
 //   POST /kit/proxy?open=0|1   fail every exchange at the transport from now on, or stop
 //   POST /kit/answer?status=N  answer every exchange with the status N, and pass none on to the
 //                              server, from now on; with no N, stop
+//   POST /kit/end?member=M     end the incarnation the member M (`<machine>/<id>`) stands under,
+//                              as a lease that runs out ends it, and answer with what the server
+//                              printed of it
 //   GET  /kit/server           what the server printed when it started
 //   POST /kit/result           the page's report, which `result` resolves with
 
@@ -29,17 +32,24 @@ const TYPES = {
 
 /** Start `echo` (the server's binary) and the origin in front of it; `glue` is the web glue. */
 export async function serveKit({ echo, glue = null }) {
-  const server = spawn(echo, [], { stdio: ["ignore", "pipe", "inherit"] });
+  const server = spawn(echo, [], { stdio: ["pipe", "pipe", "inherit"] });
   const exited = new Promise((resolve) => server.on("exit", (code) => resolve(code)));
+  // The server's lines after the first, each the answer to the oldest `end` not yet answered.
+  const lines = readline.createInterface({ input: server.stdout });
+  const ends = [];
   const printed = await Promise.race([
-    new Promise((resolve) => {
-      readline.createInterface({ input: server.stdout }).once("line", resolve);
-    }),
+    new Promise((resolve) => lines.once("line", resolve)),
     exited.then((code) => {
       throw new Error(`the server exited (${code}) before it printed where it listens`);
     }),
   ]);
   const started = JSON.parse(printed);
+  lines.on("line", (line) => ends.shift()?.(line));
+  const end = (member) =>
+    new Promise((resolve) => {
+      ends.push(resolve);
+      server.stdin.write(`end ${member}\n`);
+    });
 
   let open = true;
   let answer = null;
@@ -95,6 +105,13 @@ export async function serveKit({ echo, glue = null }) {
       response.writeHead(204).end();
       return;
     }
+    if (request.method === "POST" && pathname === "/kit/end") {
+      end(searchParams.get("member") ?? "").then((line) => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(line);
+      });
+      return;
+    }
     if (request.method === "GET" && pathname === "/kit/server") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify(started));
@@ -141,9 +158,11 @@ export async function serveKit({ echo, glue = null }) {
     setAnswer(status) {
       answer = status;
     },
+    end,
     async close() {
       origin.closeAllConnections?.();
       await new Promise((resolve) => origin.close(resolve));
+      server.stdin.end();
       server.kill();
       await exited;
     },

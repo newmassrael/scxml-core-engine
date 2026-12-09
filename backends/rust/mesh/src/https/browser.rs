@@ -31,6 +31,15 @@
 //! * `{"ask": "wake", "lane", "ms"}` or `{"ask": "wake", "lane", "until_ms"}`: wait that long, or
 //!   until that moment since the Unix epoch, then [`BrowserClient::woken`].
 //! * `{"ask": "stop", "lane"}`: the lane is over; a wait it has is not waited out.
+//! * `{"ask": "keep", "lane", "keep": "nonce", "nonce"}`, `{"ask": "keep", "lane", "keep":
+//!   "offer", "incarnation", "nonce"}` and `{"ask": "keep", "lane", "keep": "fenced",
+//!   "incarnation"}`: change the instance's membership in one transaction of the store
+//!   (docs/adr/0117, D5), each incarnation the text of its digits: keep the nonce of a join where
+//!   the store holds neither an incarnation nor a nonce; keep the incarnation the join of the
+//!   nonce was offered where the store holds none and waits on that nonce, what was accepted
+//!   while it held none then accepted under it; let go of the incarnation its server fenced where
+//!   the store holds it, deleting in the same transaction what was kept under it (D6). Then
+//!   [`BrowserClient::kept`] with what the store holds after it.
 //!
 //! What the script owes the core is what the native shell owes it (`client_core`): one input at a
 //! time, each lane's tasks one at a time in the order asked, and the input each names.
@@ -56,16 +65,18 @@ use sce_rust_crypto::cose::TrustedKey;
 use sce_rust_crypto::ed25519::{PUBLIC_KEY_BYTES, SIGNATURE_BYTES};
 use sce_rust_crypto::random::RandomSource;
 
-use super::client::{base_is_allowed, ClientSettings};
+use super::client::{base_is_allowed, exchange_url, ClientSettings};
 use super::client_core::{
-    ClientCore, CoreSettings, Drawn, Effect, Input, Lane, Received, Task, Transmission, Wait,
+    ClientCore, CoreSettings, Drawn, Effect, Input, Keep, Kept, Lane, Received, Task, Transmission,
+    Wait,
 };
 use super::signature::{
     draw_nonce, normalize_target_uri, RequestKey, UnsignedRequest, NONCE_BYTES,
 };
-use super::{is_path_segment, Credential, HttpsFailure, HttpsResponse, LinkEvent, PATH_PREFIX};
+use super::{is_path_segment, Credential, HttpsFailure, HttpsResponse, LinkEvent};
 use crate::frame;
 use crate::outbound::Attempts;
+use crate::peers::is_instance_id;
 use crate::reconnect::Backoff;
 
 /// Why a browser client was not made, or an input was not taken.
@@ -75,6 +86,8 @@ pub enum BrowserError {
     Settings(String),
     /// The machine name is not a path segment as it stands (SCE_MESH.md section 22.1).
     NotAPathSegment(String),
+    /// The instance id is not 1 to 64 characters of `A-Z a-z 0-9 . _ -` (docs/adr/0113, D1).
+    NotAnInstanceId(String),
     /// The base is not an `https://` URL, or an `http://` one for a loopback host, or carries a
     /// query or a fragment.
     BadBase(String),
@@ -96,6 +109,10 @@ impl fmt::Display for BrowserError {
             BrowserError::NotAPathSegment(own) => {
                 write!(f, "the machine name {own:?} is not a path segment")
             }
+            BrowserError::NotAnInstanceId(instance) => write!(
+                f,
+                "the instance id {instance:?} is not 1 to 64 characters of A-Z a-z 0-9 . _ -"
+            ),
             BrowserError::BadBase(base) => write!(
                 f,
                 "the base {base:?} is not https://, or http:// of a loopback host, without query or fragment"
@@ -154,7 +171,12 @@ impl BrowserClient {
     /// * optionally `hold_ms`, `exchange_timeout_ms`, `max_body_bytes`, `backoff` (an object of
     ///   `initial_ms`, `max_ms`, `factor` and `jitter`) and `verify` (an array of objects of
     ///   `id` and `public_key`, the keys of the trust set `verify:` names), each as
-    ///   [`ClientSettings::new`] defaults it when absent.
+    ///   [`ClientSettings::new`] defaults it when absent;
+    /// * optionally `instance`, the instance id the page gives when the node is an instance of
+    ///   the open machine `own` (docs/adr/0113, D1), which posts under the pair and joins, and
+    ///   then `kept`, an object of `incarnation` (the text of its digits) and `nonce`, each
+    ///   `null` for none: what the page's store held of the membership when the page took the
+    ///   node's lock (docs/adr/0117, D5).
     ///
     /// `seed` is 32 random bytes the page drew, which the spread of each backoff is drawn from.
     /// The client asks nothing until [`Self::started`].
@@ -262,6 +284,17 @@ impl BrowserClient {
             _ => HttpsFailure::Other(words.to_string()),
         };
         Ok(self.run(Input::Answered(lane, Err(failure))))
+    }
+
+    /// The store made the change of the membership `lane` asked (`{"ask": "keep"}`), and holds
+    /// `kept` after it: an object of `incarnation` (the text of its digits) and `nonce`, each
+    /// `null` for none (docs/adr/0117, D5).
+    pub fn kept(&mut self, lane: &str, kept: &str) -> Result<String, BrowserError> {
+        let lane = lane_of(lane)?;
+        let value: Value =
+            serde_json::from_str(kept).map_err(|error| BrowserError::Input(error.to_string()))?;
+        let kept = read_kept(&value).map_err(BrowserError::Input)?;
+        Ok(self.run(Input::Kept(lane, kept)))
     }
 
     /// The moment `lane` waited for has come.
@@ -378,6 +411,25 @@ impl BrowserClient {
                 }
                 effects.push(asked);
             }
+            Effect::Ask(lane, Task::Keep(keep)) => {
+                let mut asked = json!({ "ask": "keep", "lane": lane_name(lane) });
+                match keep {
+                    Keep::Nonce(nonce) => {
+                        asked["keep"] = json!("nonce");
+                        asked["nonce"] = json!(nonce);
+                    }
+                    Keep::Offer { incarnation, nonce } => {
+                        asked["keep"] = json!("offer");
+                        asked["incarnation"] = json!(incarnation.to_string());
+                        asked["nonce"] = json!(nonce);
+                    }
+                    Keep::Fenced(incarnation) => {
+                        asked["keep"] = json!("fenced");
+                        asked["incarnation"] = json!(incarnation.to_string());
+                    }
+                }
+                effects.push(asked);
+            }
             Effect::Ask(lane, Task::Stop) => {
                 self.signing[lane_index(lane)] = None;
                 effects.push(json!({ "ask": "stop", "lane": lane_name(lane) }));
@@ -451,7 +503,35 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), Brows
     if !of_origin {
         return Err(BrowserError::OtherOrigin { base, origin });
     }
-    let url = alloc::format!("{trimmed}{PATH_PREFIX}{own}");
+    // docs/adr/0113, D1 and D2: the node of a page may be an instance of the open machine `own`,
+    // whose id the page gives; it posts under the pair, and joins before it carries anything.
+    // docs/adr/0117, D5: its membership is the page's store's, which held `kept` when the page
+    // took the node's lock.
+    let instance = match value.get("instance") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(instance)) if is_instance_id(instance) => Some(instance.clone()),
+        Some(Value::String(instance)) => {
+            return Err(BrowserError::NotAnInstanceId(instance.clone()))
+        }
+        Some(_) => {
+            return Err(BrowserError::Settings(
+                "`instance` is not a text".to_string(),
+            ))
+        }
+    };
+    let kept = match &instance {
+        None => None,
+        Some(_) => {
+            let kept = value.get("kept").ok_or_else(|| {
+                BrowserError::Settings(
+                    "an instance's settings carry `kept`, what its store holds of its membership"
+                        .to_string(),
+                )
+            })?;
+            Some(read_kept(kept).map_err(BrowserError::Settings)?)
+        }
+    };
+    let url = exchange_url(trimmed, &own, instance.as_deref());
     let target_uri =
         normalize_target_uri(&url).ok_or_else(|| BrowserError::BadBase(base.clone()))?;
     let defaults = ClientSettings::new(trimmed, own.clone(), server, Credential::Mtls);
@@ -479,15 +559,41 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), Brows
         },
         backoff,
         durable: true,
-        instance: false,
+        instance: instance.is_some(),
         own: own.clone(),
-        own_instance: None,
+        own_instance: instance,
         // docs/adr/0152, D9: an audience lists the instances of open machines, and a page's node
         // is none (`instance: false`), so its binding carries no subscription.
         subscribed: Vec::new(),
         values: crate::values::holding::Holding::new(),
+        kept,
     };
     Ok((settings, RequestKey::new(&public_key), own))
+}
+
+/// What a store holds of an instance's membership (docs/adr/0117, D5): an object of
+/// `incarnation`, the text of its digits, and `nonce`, each `null` for none; or why `value` is
+/// none.
+fn read_kept(value: &Value) -> Result<Kept, String> {
+    let incarnation = match value.get("incarnation") {
+        Some(Value::Null) => None,
+        Some(Value::String(digits))
+            if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            Some(
+                digits
+                    .parse::<u64>()
+                    .map_err(|_| "`kept.incarnation` is past 64 bits".to_string())?,
+            )
+        }
+        _ => return Err("`kept.incarnation` is neither null nor the text of digits".to_string()),
+    };
+    let nonce = match value.get("nonce") {
+        Some(Value::Null) => None,
+        Some(Value::String(nonce)) => Some(nonce.clone()),
+        _ => return Err("`kept.nonce` is neither null nor a text".to_string()),
+    };
+    Ok(Kept { incarnation, nonce })
 }
 
 /// A backoff object, each field absent taken from `defaults`.
@@ -916,5 +1022,96 @@ mod tests {
             Err(BrowserError::Input(_))
         ));
         assert!(matches!(client.held("{}"), Err(BrowserError::Input(_))));
+        assert!(matches!(
+            client.kept("poll", "{}"),
+            Err(BrowserError::Input(_))
+        ));
+        assert!(matches!(
+            client.kept("poll", r#"{"incarnation": 7, "nonce": null}"#),
+            Err(BrowserError::Input(_))
+        ));
+    }
+
+    /// The settings of the instance `a1` of `phone` whose store held `kept`.
+    fn instance_settings(kept: Value) -> String {
+        settings_with(json!({ "instance": "a1", "kept": kept }))
+    }
+
+    /// docs/adr/0117, D5: a page's node that is an instance posts under its pair, asks its store
+    /// to keep the nonce it drew for its join and carries the one the store holds, asks the store
+    /// to keep the incarnation the join is offered, and goes on under what the store holds. Red
+    /// if `read_settings` reads no instance, or the module does not ask the store or carries a
+    /// join with a nonce the store did not answer.
+    #[test]
+    fn an_instance_joins_with_the_nonce_its_store_keeps_and_goes_on_under_what_it_writes() {
+        let mut client = BrowserClient::start(
+            &instance_settings(json!({ "incarnation": null, "nonce": null })),
+            &[1u8; 32],
+        )
+        .expect("the settings are taken");
+        client.started();
+        client.woken("poll").expect("a lane");
+        let asked = effects(client.drawn("poll", &[3u8; 16], NOW_MS).expect("a lane"));
+        assert_eq!(asked.as_array().map(Vec::len), Some(1), "{asked}");
+        assert_eq!(asked[0]["ask"], "keep", "{asked}");
+        assert_eq!(asked[0]["keep"], "nonce", "{asked}");
+        assert!(asked[0]["nonce"].is_string(), "{asked}");
+        let signing = effects(
+            client
+                .kept("poll", r#"{"incarnation": null, "nonce": "s1"}"#)
+                .expect("a lane"),
+        );
+        assert_eq!(signing[0]["ask"], "sign", "{signing}");
+        let base = STANDARD
+            .decode(signing[0]["base"].as_str().expect("a base"))
+            .expect("base64");
+        let carried = effects(client.signed("poll", &key().sign(&base)).expect("a lane"));
+        assert_eq!(carried[0]["ask"], "carry", "{carried}");
+        assert_eq!(carried[0]["url"], alloc::format!("{TARGET}/a1"));
+        let headers = headers_of(&carried[0]);
+        assert_eq!(
+            field_value(&headers, super::super::signature::NONCE_HEADER),
+            Some("s1".to_string()),
+            "the join carries the nonce the store holds"
+        );
+        assert_eq!(field_value(&headers, super::super::IF_MATCH_HEADER), None);
+        let offer = json!([[super::super::ETAG_HEADER, super::super::entity_tag(7)]]).to_string();
+        assert_eq!(
+            effects(client.answered("poll", 200, &offer, &[]).expect("a lane")),
+            json!([
+                { "count": "200" },
+                { "ask": "keep", "lane": "poll", "keep": "offer", "incarnation": "7", "nonce": "s1" },
+            ])
+        );
+        assert_eq!(
+            effects(
+                client
+                    .kept("poll", r#"{"incarnation": "7", "nonce": null}"#)
+                    .expect("a lane")
+            ),
+            json!([{ "ask": "draw", "lane": "poll", "bytes": NONCE_BYTES }]),
+            "the poll that confirms the incarnation the store wrote"
+        );
+    }
+
+    /// An instance's settings are refused without what its store holds, or with an instance id
+    /// the binding does not take. Red if `read_settings` makes an instance whose membership no
+    /// store holds.
+    #[test]
+    fn an_instance_without_what_its_store_holds_is_refused() {
+        let refused =
+            |changes: Value| BrowserClient::start(&settings_with(changes), &[1u8; 32]).err();
+        assert!(matches!(
+            refused(json!({ "instance": "a1" })),
+            Some(BrowserError::Settings(_))
+        ));
+        assert!(matches!(
+            refused(json!({ "instance": "a1", "kept": { "incarnation": "x", "nonce": null } })),
+            Some(BrowserError::Settings(_))
+        ));
+        assert_eq!(
+            refused(json!({ "instance": "a b", "kept": { "incarnation": null, "nonce": null } })),
+            Some(BrowserError::NotAnInstanceId("a b".to_string()))
+        );
     }
 }
