@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: the server of the link of
+     listen_link.scxml, whose host opens the link's one instance on its own.
+     It takes the open, each note while the instance is open, and the close;
+     a ping it takes nowhere. A note after the close breaks it (`stale`),
+     which no host that discards a frame of a closed instance brings about. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="listen_server" initial="idle">
+  <sce:import kind="link" src="listen_link.scxml" as="peer"/>
+  <state id="idle">
+    <transition event="peer.opened" target="open"/>
+  </state>
+  <state id="open">
+    <transition event="peer.note"/>
+    <transition event="peer.closed" target="ended"/>
+  </state>
+  <state id="ended">
+    <transition event="peer.note" target="stale"/>
+  </state>
+  <state id="stale"/>
+</scxml>

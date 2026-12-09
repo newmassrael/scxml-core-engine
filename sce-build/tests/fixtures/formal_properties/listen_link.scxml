@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: the link listen_server.scxml
+     imports, a stream framed by its header's length that holds one peer. Its
+     host opens the instance on its own and posts peer.opened; each frame is a
+     note or a ping, by its kind; and the close posts peer.closed. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="link" name="listen_link" version="1.0">
+  <sce:import as="listen_frame" src="listen_frame.scxml" kind="codec"/>
+  <sce:link-class>tcp</sce:link-class>
+  <sce:framer ref="listen_frame" length-field="length"/>
+  <sce:backpressure>drop</sce:backpressure>
+  <sce:instances capacity="1"/>
+  <sce:opened event="peer.opened"/>
+  <sce:closed event="peer.closed"/>
+  <sce:events>
+    <sce:inbound event="peer.note" when="decoded.kind === 1"/>
+    <sce:inbound event="peer.ping" when="decoded.kind === 2"/>
+  </sce:events>
+</scxml>

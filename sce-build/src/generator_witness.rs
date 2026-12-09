@@ -71,6 +71,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "docs/formal/DocumentTables.tla",
     "docs/formal/Effects.tla",
     "docs/formal/JournalService.tla",
+    "docs/formal/LinkChannel.tla",
     "docs/formal/Map.tla",
     "docs/formal/Values.tla",
     "sce/include/scripting/ecma_semantics.lua",

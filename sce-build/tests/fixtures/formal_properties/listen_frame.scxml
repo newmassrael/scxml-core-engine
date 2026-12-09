@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: the two-byte header of a
+     frame of listen_link.scxml, its kind and the length of what follows it.
+     Decoding refuses no value. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="listen_frame">
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="length" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+  </datamodel>
+  <sce:test-vector hex="0100">
+    <sce:decoded field="kind" value="1"/>
+    <sce:decoded field="length" value="0"/>
+  </sce:test-vector>
+</scxml>
