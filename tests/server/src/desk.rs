@@ -61,19 +61,23 @@ pub struct Desk {
 impl Desk {
     /// Start a server with each of `options` (`program` is the suite's `sce-suite-server`), one
     /// after the other, so that the first makes the store's file and the next open it, each
-    /// waited for until it says it serves; the client's envelope ids are drawn from `seed`.
+    /// waited for until it says it serves; the client's envelope ids are drawn from `seed`. What
+    /// a server reported before it said it serves is kept as what it reports later is.
     pub fn start(program: &Path, options: &[ServerOptions], seed: u64) -> Result<Desk, String> {
         let mut servers = Vec::new();
+        let mut early = Vec::new();
         for one in options {
             let server = ServerProcess::start(program, one).map_err(|error| {
                 format!("the server {} could not be started: {error}", one.owner)
             })?;
-            server
-                .await_ready(READY_PATIENCE)
-                .map_err(|why| format!("the server {}: {why}", one.owner))?;
+            early.push(
+                server
+                    .await_ready(READY_PATIENCE)
+                    .map_err(|why| format!("the server {}: {why}", one.owner))?,
+            );
             servers.push(Some(server));
         }
-        Ok(Desk {
+        let mut desk = Desk {
             servers,
             ids: Ids::new(seed),
             seed,
@@ -83,7 +87,13 @@ impl Desk {
             writes: Vec::new(),
             refused: Vec::new(),
             errors: Vec::new(),
-        })
+        };
+        for (from, reports) in early.into_iter().enumerate() {
+            for reported in reports {
+                desk.record(from, reported);
+            }
+        }
+        Ok(desk)
     }
 
     /// Place the order `key` of `items` with the server `server`.
