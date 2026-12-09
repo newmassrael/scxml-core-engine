@@ -1012,6 +1012,47 @@ how a generic states it and what the standard library states, ahead of the refus
    `a_loops_bound_names_only_the_documents_bound_parameters` in
    `sce-build/tests/a_bound_is_an_expression_of_a_generics_bound_parameters.rs`.
 
+## Amended 2026-12-09: every parameter and every loop of an algorithm states its bound
+
+Order step 1 lands in part: the two refusals of D2.3 and D2.4, the bounds of the standard library they need, and the
+reading of a generic's parameter of a type parameter they imply. The tick table, the cost term of D2.5 and
+`obligation/state-unbounded` stay owed by the step.
+
+1. **The refusals.** A `<sce:while>` that states no `max-iter` is `algorithm/while-unbounded`, placed on its
+   `cond`, the row the loop is read from, with the fix `add_attribute` of `max-iter`: the number is the author's, the
+   attribute is not. A parameter of a text, a byte string, a list, a map or a set, an optional one among them, whose
+   type states no outermost bound is `algorithm/param-unbounded`, placed on its `type`, with no fix: the bound is the
+   most any caller hands the parameter, which the author chooses (D9). Both are `validation` diagnostics raised by the
+   document's reader, so `check`, every backend and the formal model refuse alike, and so does the reader of the
+   rendered page, which takes a `while` only with its `max` and a parameter only with its bracket. The model's
+   `max_iter` is a bound, no longer optional, and the forge AST carries it on every `while` (a `pre-release`
+   surface). The XSD keeps `max-iter` optional so that the refusal is this record's, with its fix, and not the
+   grammar's.
+2. **The standard library.** Every parameter of the library states the most it takes, and the seven loops the
+   amendment above left open state the bound those parameters give them: no loop of the library is open. Two loops
+   were rewritten rather than bounded: `merkle_diff` walks a node's children by digit, and `register_values` counts
+   its values before it walks them. Every test fixture, resource and inline test document states its bounds too.
+3. **A parameter of a type parameter.** ADR 0166 D3 wrote an instance's parameter of `$T` as the argument without its
+   outermost bound, a view of any bound, and its item 27 extended that through `optional<$T>`. With every parameter
+   bounded, that instance would be refused by the reader that reads it. The instance writes the argument whole on the
+   parameter instead, `string[32]` for `$T` at `string[32]`: the reader reads it as the view it always was, beside the
+   bound it states, which is the most a call of the instance hands it. The check once reads a declared signature at
+   the arguments the same way (`check_once::signature_at`), so an algorithm argument whose parameter states a bound
+   fits a declared parameter of `$T` exactly where `$T`'s argument fits that bound. In the generic, a value of a
+   parameter declared `$T` is still a view of `$T`, and ADR 0166 D3's rule that it stands in a place of `$T` only
+   where `$T` holds `fixed` is unchanged.
+4. **Owed by step 1.** The host side of D2.4: a call from a host is held to a parameter's bound by the type each lane
+   gives the host, a view that carries the bound and is built only by a conversion that refuses a longer value. Until
+   it lands, a host's call is held to the bound by nothing but the host.
+5. **Tests.** `a_parameter_that_states_no_bound_is_refused_at_its_type` and
+   `a_parameter_of_a_type_parameter_states_its_arguments_bound` in
+   `sce-build/tests/a_parameter_states_the_bound_of_the_value_it_takes.rs`; the cases `probe_while_unbounded` and
+   `probe_param_unbounded` of `each_rule_names_the_row_and_column_of_its_attribute` in
+   `sce-build/tests/an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it.rs`;
+   `a_page_that_leaves_a_loops_or_a_parameters_bound_out_is_refused` in `sce-build/tests/forge_pseudo_render.rs`; and
+   C5 of `sce-build/tests/every_instance_of_an_accepted_generic_is_accepted.rs`, whose oracle writes an algorithm's
+   parameter of `$T` as its argument whole.
+
 ## Sources
 
 Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The
