@@ -61,6 +61,9 @@
         "sce-build/src/formal/verdicts/deployment.rs": [
             "the_run_without_discarding_stale_frames_comes_back_as_document_lines",
         ],
+        "sce-build/src/formal/tlc.rs": [
+            "a_graph_read_out_of_the_pipe_decides_as_the_file_tlc_wrote_did",
+        ],
     },
     "ci_only": "Every model is explored whole (the largest, BroadcastLog, 15.4 million "
                "states), which takes minutes of a push that has five for everything. "
