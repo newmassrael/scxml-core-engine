@@ -32,7 +32,7 @@
 
 #include "pool_conformance_owner.h"
 /* The header of a pool that is not shared includes nothing of its lending form. */
-#ifdef SCE_FORGE_POOL_CONFORMANCE_OWNER_OVER_H
+#ifdef SCE_C_GENERATED_POOL_CONFORMANCE_OWNER_OVER_H
 #error "pool_conformance_owner.h includes its lending form's header"
 #endif
 #include "pool_conformance_owner_over.h"
@@ -40,7 +40,7 @@
 #include "pool_conformance_shared.h"
 /* A shared pool's header includes its lending form's: its own storage is kept
  * in the lending type, whose words are atomic. */
-#ifndef SCE_FORGE_POOL_CONFORMANCE_SHARED_OVER_H
+#ifndef SCE_C_GENERATED_POOL_CONFORMANCE_SHARED_OVER_H
 #error "pool_conformance_shared.h does not include its lending form's header"
 #endif
 #include "pool_conformance_shared_over.h"

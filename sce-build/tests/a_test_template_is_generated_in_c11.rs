@@ -117,7 +117,7 @@ fn templates() -> Vec<(PathBuf, &'static str, bool)> {
 fn each_template_declares_matches_and_a_value_exactly_when_specific() {
     for (path, name, specific) in templates() {
         let text = unit(&path, name);
-        let guard = format!("#ifndef SCE_FORGE_{}_H\n", name.to_uppercase());
+        let guard = format!("#ifndef SCE_C_GENERATED_{}_H\n", name.to_uppercase());
         let value_type = format!(" {name}_value_t;\n");
         let type_name =
             format!("\nstatic inline const char *{name}_value_type(void) {{\n    return \"");
