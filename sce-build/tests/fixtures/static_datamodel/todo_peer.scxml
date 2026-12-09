@@ -128,7 +128,10 @@
          return them, which carry the same names, so a build that gives a name a number
          moves the machine and the algorithms together. -->
     <data id="adds" sce:type="list&lt;record:Entry&gt;[merge_entries=1024]" sce:direction="out"/>
-    <data id="one" sce:type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
+    <!-- The entry one operation adds or writes over, handed to OrsetUnion and OrsetLive
+         as the list they take: it holds that one entry and no more, so its type says one,
+         and a call is read at the one entry it compares (docs/adr/0169, D2 item 5). -->
+    <data id="one" sce:type="list&lt;record:Entry&gt;[1]"/>
     <data id="entry" sce:type="record:Entry">
       <sce:set name="element" expr="0"/>
       <sce:set name="wallTime" expr="0"/>

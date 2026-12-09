@@ -280,7 +280,12 @@
          return them, which carry the same names, so a build that gives a name a number
          moves the machine and the algorithms together. -->
     <data id="adds" sce:type="list&lt;record:Entry&gt;[merge_entries=1024]" sce:direction="out"/>
-    <data id="one" sce:type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
+    <!-- The entry one operation adds or writes over, handed to OrsetUnion and OrsetLive
+         as the list they take: it holds that one entry and no more, so its type says one,
+         and a call is read at the one entry it compares (docs/adr/0169, D2 item 5). -->
+    <data id="one" sce:type="list&lt;record:Entry&gt;[1]"/>
+    <!-- The adds of the provisional change an unwind withdraws, every one its writes made. -->
+    <data id="unwound" sce:type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <data id="entry" sce:type="record:Entry">
       <sce:set name="element" expr="0"/>
       <sce:set name="wallTime" expr="0"/>
@@ -1193,14 +1198,14 @@
          stamp is never given twice, even to a change no copy holds. -->
     <transition event="record_list.unwind" type="internal">
       <assign location="standing" expr="provisional[len(provisional) - 1]"/>
-      <sce:clear target="one"/>
+      <sce:clear target="unwound"/>
       <foreach array="adds" item="a">
         <if cond="a.wallTime === standing.wallTime &amp;&amp; a.counter === standing.counter &amp;&amp; a.nodeId === node">
-          <sce:append target="one" expr="a"/>
+          <sce:append target="unwound" expr="a"/>
         </if>
       </foreach>
-      <assign location="adds" expr="OrsetLive(adds, one)"/>
-      <foreach array="one" item="a">
+      <assign location="adds" expr="OrsetLive(adds, unwound)"/>
+      <foreach array="unwound" item="a">
         <assign location="held.id" expr="a.element / 65536"/>
         <assign location="held.field" expr="a.element % 65536"/>
         <assign location="held.wallTime" expr="a.wallTime"/>
