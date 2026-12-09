@@ -2,15 +2,19 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // `datamodel="sce-static"`: an expression reads the payload of an event, `_event.data.<field>`,
-// and no other member of `_event` (docs/SCE_ACCEPTED_SUBSET.md §2.15).
+// and its origin, `_event.origin`, and no other member of `_event`
+// (docs/SCE_ACCEPTED_SUBSET.md §2.15).
 //
-// The generated machine is native code with no `_event` of its own to read the metadata of an
-// event from (its origin, its name, its type), so an expression that names one was written
-// into the code as it stood: `check` accepted it, `generate` wrote `if _event.origin == …` in
+// The generated machine is native code with no `_event` of its own to read the rest of the
+// metadata of an event from (its name, its type), so an expression that names one was written
+// into the code as it stood: `check` accepted it, `generate` wrote `if _event.name == …` in
 // every language, and the compiler of the generated language was what refused it, as an
 // unknown name nobody had declared. It is refused where it is written, under the data model
-// that has no such read, and says what it reads instead. Under `ecmascript` the same
-// expression is the script engine's to evaluate and is not refused here.
+// that has no such read, and says what it reads instead. The origin is the one the Rust
+// machine holds while it processes the event (docs/adr/0113, D2, amended), a text compared and
+// stored as any text is (docs/adr/0214, the amendment of 2026-12-09, S15); a lane whose machine
+// holds none refuses it by name where it lowers the document. Under `ecmascript` every member
+// is the script engine's to evaluate and is not refused here.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,16 +71,27 @@ fn check(doc: &str) -> (bool, String) {
     )
 }
 
+/// The origin is the one member of the metadata the machine holds: a guard compares it as
+/// any text. Turns red if the parser refuses `origin` beside the rest of the metadata again.
 #[test]
-fn a_guard_that_reads_the_origin_of_an_event_is_refused() {
+fn a_guard_that_reads_the_origin_of_an_event_is_taken() {
     let (ok, out) = check(&machine(
         "sce-static",
         "_event.origin === 'mesh://alice'",
         "n + 1",
     ));
+    assert!(ok, "a guard that compares the origin as a text:\n{out}");
+}
+
+/// A guard that reads a member of the metadata the machine does not hold is refused where it
+/// is written, naming what it read and what is read instead. Turns red if the parser takes
+/// the rest of the metadata with the origin.
+#[test]
+fn a_guard_that_reads_the_name_of_an_event_is_refused() {
+    let (ok, out) = check(&machine("sce-static", "_event.name === 'go'", "n + 1"));
     assert!(!ok, "expected a refusal, got:\n{out}");
     assert!(
-        out.contains("_event.origin") && out.contains("payload of an event"),
+        out.contains("_event.name") && out.contains("payload of an event"),
         "the refusal must name what was read and what is read instead:\n{out}"
     );
 }
