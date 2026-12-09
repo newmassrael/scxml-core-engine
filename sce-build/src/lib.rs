@@ -16248,8 +16248,7 @@ mod tests {
             diagnostic_label: "udp_scout.scxml",
         };
         let err = compile_forge_from_string(scxml, label, generator::Language::Rust)
-            .err()
-            .expect("link without <sce:framer ref> must reject");
+            .expect_err("link without <sce:framer ref> must reject");
         let diags = err.to_diagnostics();
         assert_eq!(diags.len(), 1, "single diagnostic for missing framer");
         let d = &diags[0];
@@ -16297,8 +16296,7 @@ mod tests {
             diagnostic_label: "udp_scout.scxml",
         };
         let err = compile_forge_from_string(scxml, label, generator::Language::Rust)
-            .err()
-            .expect("link with unknown <sce:link-class> body must reject");
+            .expect_err("link with unknown <sce:link-class> body must reject");
         let diags = err.to_diagnostics();
         assert!(
             !diags.is_empty(),
@@ -16342,8 +16340,7 @@ mod tests {
             diagnostic_label: "udp_scout.scxml",
         };
         let err = compile_forge_from_string(scxml, label, generator::Language::Rust)
-            .err()
-            .expect("link without <sce:backpressure> must reject");
+            .expect_err("link without <sce:backpressure> must reject");
         let diags = err.to_diagnostics();
         assert_eq!(diags.len(), 1, "single diagnostic for missing backpressure");
         let d = &diags[0];
@@ -16411,8 +16408,7 @@ topology:
             Some(&deploy),
             Some("linux_node"),
         )
-        .err()
-        .expect("serial link on linux target must reject");
+        .expect_err("serial link on linux target must reject");
         let diags = err.to_diagnostics();
         assert_eq!(
             diags.len(),
@@ -19278,8 +19274,7 @@ topology:
             Some(&deploy),
             Some("mcu_node"),
         )
-        .err()
-        .expect("section not in deploy memory must reject");
+        .expect_err("section not in deploy memory must reject");
         let diags = err.to_diagnostics();
         assert_eq!(
             diags.len(),
@@ -19407,8 +19402,7 @@ topology:
             diagnostic_label: "bad_pool.scxml",
         };
         let err = compile_forge_from_string(no_section, label, generator::Language::Rust)
-            .err()
-            .expect("buffer-pool without <sce:section> must reject");
+            .expect_err("buffer-pool without <sce:section> must reject");
         let diags = err.to_diagnostics();
         assert!(
             matches!(diags[0].code, DiagnosticCode::ValidationMissingElement),
@@ -19431,8 +19425,7 @@ topology:
   <sce:cache-policy>maybe</sce:cache-policy>
 </scxml>"##;
         let err = compile_forge_from_string(bad_policy, label, generator::Language::Rust)
-            .err()
-            .expect("buffer-pool with invalid cache-policy must reject");
+            .expect_err("buffer-pool with invalid cache-policy must reject");
         let diags = err.to_diagnostics();
         assert!(
             matches!(diags[0].code, DiagnosticCode::XmlSchemaValidation),
@@ -19455,8 +19448,7 @@ topology:
   <sce:sharing>everyone</sce:sharing>
 </scxml>"##;
         let err = compile_forge_from_string(bad_sharing, label, generator::Language::Rust)
-            .err()
-            .expect("buffer-pool with an unknown sharing must reject");
+            .expect_err("buffer-pool with an unknown sharing must reject");
         let diags = err.to_diagnostics();
         assert!(
             matches!(diags[0].code, DiagnosticCode::ValidationInvalidAttribute),
@@ -19487,8 +19479,7 @@ topology:
   <sce:cache-policy>none</sce:cache-policy>
 </scxml>"##;
         let err = compile_forge_from_string(zero_slot_size, label, generator::Language::Rust)
-            .err()
-            .expect("buffer-pool with zero slot-size must reject");
+            .expect_err("buffer-pool with zero slot-size must reject");
         let diags = err.to_diagnostics();
         assert!(
             matches!(diags[0].code, DiagnosticCode::XmlSchemaValidation),
@@ -19514,8 +19505,7 @@ topology:
   <sce:cache-policy>none</sce:cache-policy>
 </scxml>"##;
         let err = compile_forge_from_string(odd_alignment, label, generator::Language::Rust)
-            .err()
-            .expect("buffer-pool with a non-power-of-2 alignment must reject");
+            .expect_err("buffer-pool with a non-power-of-2 alignment must reject");
         let diags = err.to_diagnostics();
         assert!(
             matches!(diags[0].code, DiagnosticCode::MemAlignmentNotPowerOfTwo),
@@ -20888,8 +20878,7 @@ topology:
             Some(&deploy),
             Some("mcu_node"),
         )
-        .err()
-        .expect("storage footprint exceeding region size must reject");
+        .expect_err("storage footprint exceeding region size must reject");
         let diags = err.to_diagnostics();
         assert_eq!(diags.len(), 1, "single diagnostic for mem-pool-too-large");
         let d = &diags[0];

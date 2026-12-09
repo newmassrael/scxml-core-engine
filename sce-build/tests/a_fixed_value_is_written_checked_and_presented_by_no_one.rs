@@ -837,8 +837,7 @@ fn a_length_a_count_and_an_encoded_length_take_no_fixed_value() {
         &resources(),
         &options(Language::Python),
     )
-    .err()
-    .expect("a fixed length field is refused");
+    .expect_err("a fixed length field is refused");
     assert_eq!(located.location.line, Some(4), "on the field 'len'");
     match located.error {
         ForgeError::Validation(boxed) => assert_eq!(

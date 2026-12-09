@@ -217,8 +217,7 @@ fn a_kotlin_package_the_document_is_not_generated_in_is_refused() {
         &[],
         &options(&[("what_am_i", "com.example.kinds.what_am_i")]),
     )
-    .err()
-    .expect("a package the enum is not generated in is refused");
+    .expect_err("a package the enum is not generated in is refused");
     let (language, why) = match refused.error {
         ForgeError::Generate(boxed) => match *boxed {
             GenerateError::ExternPathMalformed { language, why, .. } => (language, why),

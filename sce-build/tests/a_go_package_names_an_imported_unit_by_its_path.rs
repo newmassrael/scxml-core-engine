@@ -213,8 +213,7 @@ fn a_go_import_path_with_an_empty_element_is_refused() {
         &[],
         &options(&[("what_am_i", "example.com//what_am_i")]),
     )
-    .err()
-    .expect("an import path with an empty element is refused");
+    .expect_err("an import path with an empty element is refused");
     let language = match refused.error {
         ForgeError::Generate(boxed) => match *boxed {
             GenerateError::ExternPathMalformed { language, .. } => language,

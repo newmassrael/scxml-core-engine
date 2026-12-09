@@ -167,8 +167,7 @@ fn negative_unknown_field_rejects_with_did_you_mean() {
     let schema_path = &staged[0];
     let scxml_path = &staged[1];
     let err = run(&[scxml_path.as_path()], &[schema_path.as_path()])
-        .err()
-        .expect("orchestrator should reject statechart with unknown _event.data field");
+        .expect_err("orchestrator should reject statechart with unknown _event.data field");
     match err.error {
         ForgeError::Validation(boxed) => match *boxed {
             ValidationError::CrossKindFieldNotFound {
@@ -208,8 +207,7 @@ fn negative_type_mismatch_rejects_with_typed_diagnostic() {
     let schema_path = &staged[0];
     let scxml_path = &staged[1];
     let err = run(&[scxml_path.as_path()], &[schema_path.as_path()])
-        .err()
-        .expect("orchestrator should reject statechart with uint32-vs-string comparison");
+        .expect_err("orchestrator should reject statechart with uint32-vs-string comparison");
     match err.error {
         ForgeError::Validation(boxed) => match *boxed {
             ValidationError::CrossKindTypeMismatch {
@@ -265,8 +263,7 @@ fn negative_bytes_ordering_rejects_with_typed_diagnostic() {
     let schema_path = &staged[0];
     let scxml_path = &staged[1];
     let err = run(&[scxml_path.as_path()], &[schema_path.as_path()])
-        .err()
-        .expect("orchestrator should reject an ordering operator on a bytes field");
+        .expect_err("orchestrator should reject an ordering operator on a bytes field");
     // On the operator itself — row 18 holds `&lt;` at column 63 and a `<`
     // only as the `<transition` bracket, which is what a record naming the
     // decoded `<` on that row used to send a consumer to.
@@ -310,8 +307,7 @@ fn negative_guard_continued_over_rows_is_refused_on_the_offending_row() {
         ],
     );
     let err = run(&[staged[1].as_path()], &[staged[0].as_path()])
-        .err()
-        .expect("orchestrator should reject the undeclared field");
+        .expect_err("orchestrator should reject the undeclared field");
     let source = fs::read_to_string(&staged[1]).expect("the staged fixture");
     let line = err.location.line.expect("a row") as usize;
     let col = err.location.col.expect("a column") as usize;
@@ -346,8 +342,7 @@ fn negative_bytes_non_ascii_literal_rejects() {
     let schema_path = &staged[0];
     let scxml_path = &staged[1];
     let err = run(&[scxml_path.as_path()], &[schema_path.as_path()])
-        .err()
-        .expect("orchestrator should reject a non-printable-ASCII bytes literal");
+        .expect_err("orchestrator should reject a non-printable-ASCII bytes literal");
     match err.error {
         ForgeError::Validation(boxed) => match *boxed {
             ValidationError::CrossKindTypeMismatch {
@@ -370,8 +365,7 @@ fn negative_event_schema_on_builtin_event_rejects() {
     let staged = stage_fixtures(dir.path(), &["schema_on_builtin_error.scxml"]);
     let schema_path = &staged[0];
     let err = run(&[], &[schema_path.as_path()])
-        .err()
-        .expect("orchestrator should reject schema declared against `error.execution`");
+        .expect_err("orchestrator should reject schema declared against `error.execution`");
     match err.error {
         ForgeError::Validation(boxed) => match *boxed {
             ValidationError::EventSchemaOnBuiltinEvent { event_name } => {
@@ -447,8 +441,7 @@ fn negative_send_extra_param_rejects_with_did_you_mean() {
         ],
     );
     let err = run(&[staged[1].as_path()], &[staged[0].as_path()])
-        .err()
-        .expect("orchestrator should reject statechart with unknown <param name>");
+        .expect_err("orchestrator should reject statechart with unknown <param name>");
     // SCE_ERROR_CONTRACT.md §2.2: the record stands where the name it refuses
     // begins, `        <param name="` being 21 columns.
     assert_eq!(
@@ -492,8 +485,7 @@ fn negative_send_type_mismatch_rejects_with_typed_diagnostic() {
         ],
     );
     let err = run(&[staged[1].as_path()], &[staged[0].as_path()])
-        .err()
-        .expect("orchestrator should reject statechart with string-vs-uint32 param");
+        .expect_err("orchestrator should reject statechart with string-vs-uint32 param");
     match err.error {
         ForgeError::Validation(boxed) => match *boxed {
             ValidationError::CrossKindTypeMismatch {
@@ -591,8 +583,7 @@ fn negative_mesh_sender_only_rejects() {
         &[staged[0].as_path()],
         &deploy,
     )
-    .err()
-    .expect("mesh validator should reject partial-coverage schema across machines");
+    .expect_err("mesh validator should reject partial-coverage schema across machines");
     match err.error {
         ForgeError::Mesh(boxed_mesh) => match boxed_mesh.as_ref() {
             MeshError::Deploy(boxed_deploy) => match boxed_deploy.as_ref() {
@@ -761,9 +752,7 @@ fn mismatch_reason_on(
     machines: (&str, &str),
 ) -> sce_build::mesh::error::EventSchemaMismatchReason {
     use sce_build::mesh::error::{DeployError, MeshError};
-    let err = built
-        .err()
-        .expect("the two schemas are not revisions of one");
+    let err = built.expect_err("the two schemas are not revisions of one");
     match err.error {
         ForgeError::Mesh(boxed_mesh) => match *boxed_mesh {
             MeshError::Deploy(boxed_deploy) => match *boxed_deploy {
@@ -1273,8 +1262,7 @@ fn negative_enum_literal_overflow_receive_side_rejects() {
         &[scxml_path.as_path()],
         &[enum_path.as_path(), schema_path.as_path()],
     )
-    .err()
-    .expect("orchestrator should reject 256 against uint8-underlying enum");
+    .expect_err("orchestrator should reject 256 against uint8-underlying enum");
     match err.error {
         ForgeError::Validation(boxed) => match *boxed {
             ValidationError::CrossKindTypeMismatch {
@@ -1319,8 +1307,7 @@ fn negative_enum_literal_overflow_send_side_rejects() {
         &[scxml_path.as_path()],
         &[enum_path.as_path(), schema_path.as_path()],
     )
-    .err()
-    .expect("orchestrator should reject 0x1FFFF send param against uint8-underlying enum");
+    .expect_err("orchestrator should reject 0x1FFFF send param against uint8-underlying enum");
     match err.error {
         ForgeError::Validation(boxed) => match *boxed {
             ValidationError::CrossKindTypeMismatch {
@@ -1373,8 +1360,7 @@ fn negative_enum_literal_overflow_send_side_decimal_rejects() {
         &[scxml_path.as_path()],
         &[enum_path.as_path(), schema_path.as_path()],
     )
-    .err()
-    .expect("orchestrator should reject decimal 256 send param against uint8-underlying enum");
+    .expect_err("orchestrator should reject decimal 256 send param against uint8-underlying enum");
     match err.error {
         ForgeError::Validation(boxed) => match *boxed {
             ValidationError::CrossKindTypeMismatch {
@@ -1471,8 +1457,7 @@ fn negative_enum_variant_not_declared_receive_side_rejects() {
         &[scxml_path.as_path()],
         &[enum_path.as_path(), schema_path.as_path()],
     )
-    .err()
-    .expect("orchestrator should reject undeclared variant 7 against strict enum");
+    .expect_err("orchestrator should reject undeclared variant 7 against strict enum");
     let record = &err.error.to_diagnostics()[0];
     assert_eq!(
         serde_json::to_value(&record.fix).expect("a fix serialises"),
@@ -1530,8 +1515,9 @@ fn negative_enum_variant_not_declared_send_side_rejects() {
         &[scxml_path.as_path()],
         &[enum_path.as_path(), schema_path.as_path()],
     )
-    .err()
-    .expect("orchestrator should reject undeclared variant 7 on send param against strict enum");
+    .expect_err(
+        "orchestrator should reject undeclared variant 7 on send param against strict enum",
+    );
     match err.error {
         ForgeError::Validation(boxed) => match *boxed {
             ValidationError::EnumValueNotDeclared {

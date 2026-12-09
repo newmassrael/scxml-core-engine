@@ -117,9 +117,7 @@ fn a_caller_is_refused_for_what_its_callee_holds() {
     );
     let refusal = format!(
         "{:?}",
-        output
-            .err()
-            .expect("a caller of an algorithm Swift does not write is refused")
+        output.expect_err("a caller of an algorithm Swift does not write is refused")
     );
     assert!(
         refusal.contains("an algorithm that"),
