@@ -29,11 +29,13 @@ use std::path::Path;
 
 use super::{
     beyond_tlc, classify, not_answered, overflowed, possible_verdict, stage_module, stage_modules,
-    unheld, vacuous, within_integer_range, within_named, PropertyVerdict, Verdict,
+    unheld, vacuous, within_bound, within_integer_range, within_named, PropertyVerdict, Verdict,
 };
 use crate::formal::models::{possible_over, semantics_extend_apalache, Report};
 use crate::formal::properties::deployment::{self as product, Documents, Product};
-use crate::formal::properties::{Check, Judged, WITHIN_INTEGER_RANGE};
+use crate::formal::properties::{
+    Check, Judged, HAND_OFF_BOUND, WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE,
+};
 use crate::formal::{tlc, toolchain, FormalError, WorkDir};
 
 /// A judgement of a deployment's properties: each guarantee's verdict, in
@@ -185,8 +187,9 @@ impl Runner<'_> {
 
     /// What a run that holds is said to show: the whole space, or within the
     /// counts the search reached, each found by a run of its own, the bounds
-    /// every run is within, and TLC's integers where a step was withheld at
-    /// them; or nothing where a run did not answer.
+    /// every run is within, TLC's integers where a step was withheld at them,
+    /// and a hand-off to a child withheld; or nothing where a run did not
+    /// answer.
     fn holding(&self) -> Result<Verdict, FormalError> {
         let mut reached = Vec::new();
         let mut unanswered = None;
@@ -214,10 +217,31 @@ impl Runner<'_> {
             None => Verdict::HoldsWithin { bounds: reached },
         };
         let range = self.integer_range()?;
-        Ok(within_integer_range(
-            within_named(holding, &self.product.named),
-            range,
+        let handed = self.hand_offs()?;
+        Ok(within_bound(
+            within_integer_range(within_named(holding, &self.product.named), range),
+            handed,
+            HAND_OFF_BOUND,
         ))
+    }
+
+    /// Whether the search withheld a member's hand-off to a child
+    /// (docs/adr/0214, the amendment of 2026-12-09, S25), as [`within_bound`]
+    /// reads it.
+    fn hand_offs(&self) -> Result<Result<bool, String>, FormalError> {
+        if !self.product.children {
+            return Ok(Ok(false));
+        }
+        let answer = self.run(Check::Invariant(WITHIN_HAND_OFFS))?;
+        Ok(match answer.status {
+            tlc::HOLDS => Ok(false),
+            tlc::SAFETY => Ok(true),
+            status => Err(not_answered(
+                "whether a hand-off to a child was withheld",
+                status,
+                &answer.output,
+            )),
+        })
     }
 
     /// Whether the search withheld a step of a member because what it would

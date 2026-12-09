@@ -38,9 +38,10 @@ use serde_json::{Map, Value as Json};
 use super::document_flat::ACTIVE;
 use super::document_model::{
     call_of_tag, case_of_tag, event_of_tag, state_of_field, Chosen, Held, LiftReadings,
-    ModelTables, LIFT_DATA_PREFIX, LIFT_READ_FIELD, LIFT_REFUSAL_FIELD, LIFT_TAKEN_FIELD,
-    SEND_INSTANCE_TAG, SEND_TAG, SESSION_DATA,
+    ModelTables, INVOKED_DATA_PREFIX, LIFT_DATA_PREFIX, LIFT_READ_FIELD, LIFT_REFUSAL_FIELD,
+    LIFT_TAKEN_FIELD, SEND_INSTANCE_TAG, SEND_TAG, SESSION_DATA,
 };
+use super::properties::{CALL_ACTION, CHILD_ACTION, CHILD_DUE_ACTION, HAND_ACTION};
 use super::tla_value::UNIT;
 use crate::run_trace::{
     Called, Fired, Given, Input, InputKind, Microstep, RunTrace, Said, Sampled, Step,
@@ -61,6 +62,13 @@ pub(super) enum Taken {
     Arrive,
     /// A delayed send came due.
     Due,
+    /// A step inside the machine, of a child it composes or between it and
+    /// one (docs/adr/0214, the amendment of 2026-12-09, S27): the lane
+    /// drives its children as the model does, so a scenario says none.
+    Inside,
+    /// A delayed send of a child came due: a scenario gives no child a
+    /// moment, so a behaviour that takes one is no run a lane replays (S27).
+    ChildDue,
 }
 
 /// Each action of a properties module a step of a behaviour is reached by,
@@ -76,6 +84,20 @@ pub(super) const ACTIONS: [(&str, Taken); 7] = [
     ("PArrive", Taken::Arrive),
     ("PDue", Taken::Due),
 ];
+
+/// What the step a behaviour reached by the action TLC names `name` did:
+/// an action of [`ACTIONS`], or one of the composition of the machine's
+/// children, each of which TLC names by its own operator.
+fn taken_by(name: &str) -> Option<Taken> {
+    if let Some((_, taken)) = ACTIONS.iter().find(|(action, _)| *action == name) {
+        return Some(*taken);
+    }
+    if name.starts_with(CHILD_DUE_ACTION) {
+        return Some(Taken::ChildDue);
+    }
+    (name == CALL_ACTION || name.starts_with(HAND_ACTION) || name.starts_with(CHILD_ACTION))
+        .then_some(Taken::Inside)
+}
 
 /// The variables of the two queues, as the machine's flat module names them.
 const EXTERNAL_QUEUE: &str = "externalQueue";
@@ -291,14 +313,18 @@ pub fn scenario(
             .action
             .as_deref()
             .ok_or_else(|| format!("state {place} is reached by no action TLC names"))?;
-        let taken = ACTIONS
-            .iter()
-            .find(|(action, _)| *action == name)
-            .map(|(_, taken)| *taken)
-            .ok_or_else(|| {
-                format!("state {place} is reached by `{name}`, no action of a properties module")
-            })?;
+        let taken = taken_by(name).ok_or_else(|| {
+            format!("state {place} is reached by `{name}`, no action of a properties module")
+        })?;
         match taken {
+            Taken::Inside => {}
+            Taken::ChildDue => {
+                return Err(format!(
+                    "state {place}: a delayed send of a child the machine invokes came due, and \
+                     a scenario gives no child a moment (docs/adr/0214, the amendment of \
+                     2026-12-09, S27)"
+                ));
+            }
             Taken::Start => {
                 steps.push(Step::Start {
                     entered: read.told("entered")?,
@@ -666,18 +692,22 @@ impl Reading<'_> {
                 let value = self.value("datamodel")?;
                 // A `<data>` the environment gives is no variable a step
                 // writes, and no saved state holds it.
+                // Whether a child runs is the model's own, and no saved state
+                // holds it either (docs/adr/0214, the amendment of 2026-12-09,
+                // S22).
+                let unsaved = |id: &str| {
+                    tables.chosen.iter().any(|(chosen, _)| chosen == id)
+                        || id.starts_with(INVOKED_DATA_PREFIX)
+                };
                 let written: Vec<(String, Held)> = typed
                     .iter()
-                    .filter(|(id, _)| !tables.chosen.iter().any(|(chosen, _)| chosen == id))
+                    .filter(|(id, _)| !unsaved(id))
                     .cloned()
                     .collect();
                 let value = match value {
-                    Value::Record(fields) => Value::Record(
-                        fields
-                            .into_iter()
-                            .filter(|(id, _)| !tables.chosen.iter().any(|(chosen, _)| chosen == id))
-                            .collect(),
-                    ),
+                    Value::Record(fields) => {
+                        Value::Record(fields.into_iter().filter(|(id, _)| !unsaved(id)).collect())
+                    }
                     other => other,
                 };
                 let saved = saved_fields(&written, &value).ok_or_else(|| {
@@ -2342,5 +2372,32 @@ mod tests {
             saved(&maybe, &printed("[Present |-> 9]")),
             Some(serde_json::json!("9"))
         );
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S27: a step inside the
+    /// machine, of its calls, a hand-off or a child's interpreter, is the
+    /// lane's own and no step of a scenario, and a child's delayed send
+    /// coming due is no run a lane replays; every other action is read by its
+    /// exact name. Turns red if a step inside is read as the machine's, a
+    /// child's delayed send as a step inside, or a name no action has is
+    /// read as one.
+    #[test]
+    fn a_step_inside_the_machine_is_the_lanes_own_and_a_childs_due_send_no_scenario() {
+        for (name, taken) in [
+            ("PStart", Some(Taken::Start)),
+            ("PDue", Some(Taken::Due)),
+            ("PCall", Some(Taken::Inside)),
+            ("PHand1Start", Some(Taken::Inside)),
+            ("PHand2Late", Some(Taken::Inside)),
+            ("PChild1Macrostep", Some(Taken::Inside)),
+            ("PChild3Call", Some(Taken::Inside)),
+            ("PChildDue1", Some(Taken::ChildDue)),
+            ("PChildDueAny2", Some(Taken::ChildDue)),
+            ("PDueAny", None),
+            ("PCalls", None),
+            ("Step1", None),
+        ] {
+            assert_eq!(taken_by(name), taken, "{name}");
+        }
     }
 }
