@@ -572,6 +572,40 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "$GUARD_UNREAD" \
         "GUARD-1 (<sce:always>): not judged: \`post\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD" \
         "GUARD-2 (<sce:always>): not judged: \`gate\` keeps it under what it assumes of its peers, and what it rests on does not stand: $GUARD_UNREAD"
+    # docs/adr/0214, D14: the yard argued with the progress the gate assumes, that
+    # a check keeps coming, which the bell guarantees it keeps sending. That
+    # discharge has a third part, the wire from the bell to the gate. Where its
+    # binding declares a durable receipt the wire delivers each check, and the
+    # gate's assumption is discharged beside the circle of safety between the
+    # post and the gate, which is no circle of progress; each guarantee of the
+    # deployment then rests on the bell too, within the bound it was judged
+    # alone within, and on its own assumption that a ring keeps coming, which
+    # nothing discharges. Where the binding declares none the wire may drop
+    # every check: the discharge does not stand, the key the binding lacks
+    # named, and neither guarantee of the deployment is judged.
+    RUNG_DISCHARGED="discharged: \`GATE-ENV-2\` of \`gate\` by \`BELL-1\` of \`bell\`"
+    RUNG_RESTS="$GUARD_RESTS; $RUNG_DISCHARGED; \`bell\` assumes and nothing discharges BELL-ENV-1"
+    RUNG_COMPOSED="holds within: \`post\`: the most events from outside (2); \`post\`: the data of the event \`post.revoke\` the exploration names (1); \`gate\`: the most events from outside (2); \`bell\`: the most events from outside (1) reached"
+    judge_properties guard_rung_durable_properties.scxml guard_rung_composed_exploration.scxml 0 \
+        "\`bell\`: BELL-1 (<sce:recurs>): holds within: the most events from outside (1) reached" \
+        "\`gate\`: GATE-2 (<sce:recurs>): holds within: $GUARD_GATE reached" \
+        "$GUARD_POST_DISCHARGED" \
+        "$GUARD_GATE_DISCHARGED" \
+        "$GUARD_BELL_DISCHARGED" \
+        "$RUNG_DISCHARGED" \
+        "\`bell\`: assumed and not discharged: BELL-ENV-1" \
+        "GUARD-1 (<sce:always>): $RUNG_COMPOSED" \
+        "GUARD-1: holds of the deployment at every size of it, by composition: \`post\` keeps it judged alone; $RUNG_RESTS" \
+        "GUARD-2 (<sce:always>): $RUNG_COMPOSED" \
+        "GUARD-2: holds of the deployment at every size of it, by composition: \`gate\` keeps it judged alone; $RUNG_RESTS" \
+        "every property holds as judged"
+    RUNG_LOSSY="not discharged: \`GATE-ENV-2\` of \`gate\` by \`BELL-1\` of \`bell\`: the binding of \`bell\` for \`#gate\` declares no \`receipt: durable\`: a wire that may drop what it holds is owed no delivery, so that \`bell\` keeps sending an event is not that it keeps coming (docs/adr/0214, D6 and D14)"
+    judge_properties guard_rung_properties.scxml guard_composed_exploration.scxml 1 \
+        "$GUARD_POST_DISCHARGED" \
+        "$GUARD_GATE_DISCHARGED" \
+        "$RUNG_LOSSY" \
+        "GUARD-1 (<sce:always>): not judged: \`post\` keeps it under what it assumes of its peers, and what it rests on does not stand: $RUNG_LOSSY" \
+        "GUARD-2 (<sce:always>): not judged: \`gate\` keeps it under what it assumes of its peers, and what it rests on does not stand: $RUNG_LOSSY"
     # docs/adr/0214, D13: a keeper that lends one thing and the holder it lends
     # it to, and a guarantee of the deployment that reads both: the keeper is
     # never free while the holder holds the thing. Over the product it holds,

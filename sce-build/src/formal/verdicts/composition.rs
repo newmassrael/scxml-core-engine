@@ -25,12 +25,18 @@
 //!
 //! A discharge stands where the guarantee implies the assumption of every
 //! event its machine sends, the guarantee holds as its machine was judged
-//! alone, and every macrostep of that machine ends. Where one a guarantee
-//! rests on does not stand, the guarantee is not judged, the discharge
-//! named. A guarantee its machine breaks alone is not judged either: alone,
-//! a machine is given every event its exploration names, and its peers may
-//! give it fewer, so the run is none the deployment is known to have; the
-//! product at a cutoff judges it.
+//! alone, and every macrostep of that machine ends. A discharge of an event
+//! that keeps coming stands where every observation the guarantee admits
+//! sends the receiver an event the assumption says keeps coming, the
+//! guarantee holds alone, every macrostep of its machine ends, and the
+//! channel between them is owed the delivery of what it holds
+//! (docs/adr/0214, D14); over one that is not it does not stand, the key
+//! its binding lacks named. Where one a guarantee rests on does not stand,
+//! the guarantee is not judged, the discharge named. A guarantee its
+//! machine breaks alone is not judged either: alone, a machine is given
+//! every event its exploration names, and its peers may give it fewer, so
+//! the run is none the deployment is known to have; the product at a cutoff
+//! judges it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -284,19 +290,11 @@ pub fn judge(
             for sender in &assumption.senders {
                 let (by, fails) = match &sender.by {
                     By::Guarantee { by, obligation } => {
-                        let implied = runner.holds(
-                            obligation,
-                            &format!(
-                                "whether `{by}` of `{}` implies `{}` of `{of}`",
-                                sender.name, assumption.req
-                            ),
-                        )?;
+                        let (asked, unmet) = implication(assumption, by, &sender.name, of);
+                        let implied = runner.holds(obligation, &asked)?;
                         let fails = match implied {
                             Err(why) => Some(why),
-                            Ok(false) => Some(format!(
-                                "`{by}` admits a send of an event `{}` excludes",
-                                assumption.req
-                            )),
+                            Ok(false) => Some(unmet),
                             Ok(true) => sender
                                 .member
                                 .and_then(|member| unkept(&members[member], by)),
@@ -323,6 +321,7 @@ pub fn judge(
                         (None, fails)
                     }
                     By::Nothing { why } => (None, Some(why.clone())),
+                    By::Unpromised { by, why } => (Some(by.clone()), Some(why.clone())),
                 };
                 let discharge = Discharge {
                     assume: assumption.req.clone(),
@@ -336,8 +335,12 @@ pub fn judge(
                 (report_to.out)(&discharge.to_string());
                 discharges.push(discharge);
             }
+            // An event that keeps coming is assumed of no event from outside.
+            let Some(outside) = &assumption.outside else {
+                continue;
+            };
             let excluded = runner.holds(
-                &assumption.outside,
+                outside,
                 &format!(
                     "whether `{}` of `{of}` excludes an event no member sends",
                     assumption.req
@@ -521,6 +524,33 @@ fn said(
             None,
         ),
         Some(other) => (other.clone(), None),
+    }
+}
+
+/// What the run of the obligation of a discharge of `assumption`, of the
+/// machine `of`, by the guarantee `by` of `sender` asks, and why the
+/// discharge does not stand where the obligation does not hold: of a
+/// condition each event that comes meets, that the guarantee admits no send
+/// of an event it excludes; of an event that keeps coming, that every
+/// macrostep the guarantee admits sends one (docs/adr/0214, D9 and D14).
+fn implication(assumption: &Discharged, by: &str, sender: &str, of: &str) -> (String, String) {
+    let req = &assumption.req;
+    if assumption.progress {
+        (
+            format!(
+                "whether `{by}` of `{sender}` keeps sending `{of}` an event `{req}` says keeps \
+                 coming"
+            ),
+            format!(
+                "`{by}` admits a macrostep whose sends bring `{of}` no event `{req}` says keeps \
+                 coming"
+            ),
+        )
+    } else {
+        (
+            format!("whether `{by}` of `{sender}` implies `{req}` of `{of}`"),
+            format!("`{by}` admits a send of an event `{req}` excludes"),
+        )
     }
 }
 
@@ -972,13 +1002,15 @@ mod tests {
                 req: "POST-ENV-1".to_string(),
                 of: 0,
                 senders: vec![sender("gate", 1, Some("GATE-1"))],
-                outside: "Outside1".to_string(),
+                outside: Some("Outside1".to_string()),
+                progress: false,
             },
             Discharged {
                 req: "GATE-ENV-1".to_string(),
                 of: 1,
                 senders: vec![sender("post", 0, Some("POST-1")), sender("bell", 2, None)],
-                outside: "Outside2".to_string(),
+                outside: Some("Outside2".to_string()),
+                progress: false,
             },
         ]
     }
@@ -1061,6 +1093,47 @@ mod tests {
         assert_eq!(reach(&assumptions, 1), BTreeSet::from([0, 1]));
         assert_eq!(reach(&assumptions, 2), BTreeSet::from([2]));
         assert_eq!(reach(&assumptions[..1], 1), BTreeSet::from([1]));
+    }
+
+    /// docs/adr/0214, D14: the run of a discharge of an event that keeps
+    /// coming asks whether its guarantee keeps sending one, and where it does
+    /// not hold says that a macrostep the guarantee admits brings none; a
+    /// guarantee rests on the machine whose guarantee discharges progress as
+    /// on any other. Turns red if a discharge of progress is asked or said as
+    /// one of a condition each event meets, or one of safety as one of
+    /// progress, or the machine that discharges progress is left out of what
+    /// a guarantee rests on.
+    #[test]
+    fn a_discharge_of_progress_is_asked_of_the_event_that_keeps_coming() {
+        let mut assumptions = assumed();
+        assumptions.push(Discharged {
+            req: "GATE-ENV-2".to_string(),
+            of: 1,
+            senders: vec![sender("bell", 2, Some("BELL-1"))],
+            outside: None,
+            progress: true,
+        });
+        assert_eq!(
+            implication(&assumptions[2], "BELL-1", "bell", "gate"),
+            (
+                "whether `BELL-1` of `bell` keeps sending `gate` an event `GATE-ENV-2` says \
+                 keeps coming"
+                    .to_string(),
+                "`BELL-1` admits a macrostep whose sends bring `gate` no event `GATE-ENV-2` \
+                 says keeps coming"
+                    .to_string(),
+            )
+        );
+        assert_eq!(
+            implication(&assumptions[1], "POST-1", "post", "gate"),
+            (
+                "whether `POST-1` of `post` implies `GATE-ENV-1` of `gate`".to_string(),
+                "`POST-1` admits a send of an event `GATE-ENV-1` excludes".to_string(),
+            )
+        );
+        assert_eq!(reach(&assumptions, 1), BTreeSet::from([0, 1, 2]));
+        assert_eq!(reach(&assumptions[2..], 1), BTreeSet::from([1, 2]));
+        assert_eq!(reach(&assumptions[..2], 1), BTreeSet::from([0, 1]));
     }
 
     /// docs/adr/0214, D9: a guarantee its machine keeps alone, every
