@@ -1100,8 +1100,9 @@ reaction by. What each built, and what stays owed:
    when step 4 counts it.
 5. **The editor** (step 16). The authoring server's `scxml_obligations` runs `sce-codegen formal obligations` on a
    document and answers with its manifest under `manifest`, in the shape every pack-free tool answers with
-   (`verdict`, the command's output, `diagnostics`); its test holds the answer, written compact, to the command's
-   bytes, so the editor and the judge read one derivation.
+   (`verdict`, the command's output, `diagnostics`); its test holds the answer to the manifest the command writes,
+   compared as values, so the editor and the judge read one derivation. Step 16's "the command's bytes" is read
+   so: the contract of the manifest is its schema, never the bytes one serializer writes it in.
 6. **Owed.** Step 1a, the host's bounded view; a budget written as a term of named limits; the comparison of a
    generic once, where its term is dominated by its budget coefficient by coefficient (each instance is judged as
    the document it is generated as); the measurement of the tick table on every lane but Rust (R4).
@@ -1111,7 +1112,7 @@ reaction by. What each built, and what stays owed:
    `sce-build/tests/a_macrostep_is_held_to_its_budget.rs` (a transition whose call passes the default of a
    macrostep refused on every backend, a declared budget, a deployment's budget of a reaction);
    `sce-build/tests/a_document_lists_what_it_costs.rs` and the tests of `sce-build/src/formal/costs.rs`;
-   `test_real_product_obligations_are_the_commands_bytes` in `tools/authoring/tests/test_pack_free_scxml_mcp.py`.
+   `test_real_product_obligations_are_the_commands_manifest` in `tools/authoring/tests/test_pack_free_scxml_mcp.py`.
 
 ## Sources
 
