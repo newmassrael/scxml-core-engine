@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D13: the holder of what the keeper of lend_keeper.scxml
+     lends. `holder.grant` makes it hold the thing (`holds`, which it
+     publishes); `holder.done`, from outside, makes it hand the thing back,
+     `keeper.back` to `#keeper`, and hold it no more.
+
+     Built with `hasty` it hands the thing back and goes on holding it, the
+     defect HOLDER-1 of lend_holder_properties.scxml finds in the holder
+     alone and LEND-1 of lend_properties.scxml finds in the product. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="lend_holder" initial="idle">
+  <sce:import kind="feature-model" src="lend_features.scxml" as="features"/>
+  <datamodel>
+    <data id="holds" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="holder.grant" target="holding">
+      <assign location="holds" expr="true"/>
+    </transition>
+  </state>
+  <state id="holding">
+    <transition event="holder.done" sce:requires="hasty">
+      <send target="#keeper" event="keeper.back"/>
+    </transition>
+    <transition event="holder.done" target="idle">
+      <assign location="holds" expr="false"/>
+      <send target="#keeper" event="keeper.back"/>
+    </transition>
+  </state>
+</scxml>

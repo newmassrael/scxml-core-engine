@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D13: the keeper of one thing it lends. Asked from outside
+     while it is free, it lends the thing to the holder of lend_holder.scxml,
+     `holder.grant` to `#holder`, and waits in lent until the holder hands
+     it back, `keeper.back`, which makes it free again. It keeps whether it
+     is lending (`lending`, which it publishes). Nothing here says what the
+     holder does: judged alone, the holder is the keeper's environment. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="lend_keeper" initial="free">
+  <datamodel>
+    <data id="lending" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="free">
+    <transition event="keeper.ask" target="lent">
+      <assign location="lending" expr="true"/>
+      <send target="#holder" event="holder.grant"/>
+    </transition>
+  </state>
+  <state id="lent">
+    <transition event="keeper.back" target="free">
+      <assign location="lending" expr="false"/>
+    </transition>
+  </state>
+</scxml>

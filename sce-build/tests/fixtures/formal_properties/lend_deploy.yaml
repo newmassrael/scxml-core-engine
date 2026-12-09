@@ -1,0 +1,20 @@
+# docs/adr/0214, D13: a keeper and the holder it lends one thing to, each a
+# machine of its own, each sending the other one event. What
+# lend_properties.scxml promises of them together is judged twice: over their
+# product at a cutoff, and by composition, where each is judged alone and the
+# property of the two follows from what each guarantees of the counts of what
+# crossed its interface. No binding promises an order or a durable receipt.
+version: "1.0"
+topology:
+  lending:
+    machines:
+      keeper:
+        source: lend_keeper.scxml
+        bindings:
+          "#holder":
+            transport: local
+      holder:
+        source: lend_holder.scxml
+        bindings:
+          "#keeper":
+            transport: local

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D13: the two machines of lend_deploy.yaml judged by
+     composition, the holder built with `hasty`. The holder then breaks its
+     own guarantee alone, so LEND-1 rests on what does not hold and is not
+     judged. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="lend_composed_hasty_exploration">
+  <sce:deployment src="lend_deploy.yaml"/>
+  <sce:member machine="keeper" exploration="lend_keeper_exploration.scxml"/>
+  <sce:member machine="holder" exploration="lend_holder_hasty_exploration.scxml"/>
+  <sce:composed/>
+</scxml>

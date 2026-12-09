@@ -14,10 +14,22 @@
 //! name. [`write`] writes:
 //!
 //! - **Each machine alone.** Its contract's properties, with each guarantee
-//!   of the deployment's properties that reads it after its own, over the
-//!   exploration it is judged alone with. A guarantee of the deployment
-//!   reads one machine, by its name; one that reads two is refused by name,
-//!   and is the product's to judge at a cutoff.
+//!   of the deployment's properties that reads it alone after its own, over
+//!   the exploration it is judged alone with, reading it by its name.
+//! - **Each guarantee of several machines.** An `<sce:always>` of the
+//!   deployment that reads several members holds where what their
+//!   guarantees admit, at every count the wires allow, meets it
+//!   (docs/adr/0214, D13). The module states, over each member's last
+//!   observation as far as a condition reads it (the states, the sends and
+//!   the boolean `<data>` it reads) and over each count the members'
+//!   guarantees read, that wherever every `<sce:always>` guarantee of each
+//!   member that reads nothing else holds, and what came of each event to a
+//!   member is at most what its one sender sent, the guarantee holds. Each
+//!   such guarantee holds at every state of its member once it has made an
+//!   observation, since its counts take every step, and no wire forges or
+//!   repeats, so every moment of the deployment is one the statement ranges
+//!   over. A guarantee of several machines in another form is refused by
+//!   name, and is the product's to judge at a cutoff.
 //! - **Each discharge.** An assumption that is discharged is a condition
 //!   each event that comes meets (`<sce:always>`); a guarantee that
 //!   discharges it is a condition every observation of the sender meets
@@ -67,16 +79,17 @@ use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, UnaryOp};
 use crate::forge::model::{Property, PropertyForm};
 use crate::formal::document_model::{
-    event_tag, event_value, is_tla_identifier, tla_string, Sent, TAKEN_MODULE_NAMES,
+    event_tag, event_value, is_tla_identifier, tla_string, Sent, Ty, TAKEN_MODULE_NAMES,
 };
 use crate::formal::FormalError;
 
 use super::deployment::{
-    call_of_no_machine, data_of_no_machine, is_fact, unjudged, value_constants, Channel, Documents,
-    EVENT_OF_ONE_MACHINE,
+    call_of_no_machine, condition, data_of_no_machine, is_fact, unjudged, value_constants, Channel,
+    Documents, Reader, EVENT_OF_ONE_MACHINE,
 };
 use super::{
-    conditions, count_call, write as write_alone, Counted, PropertiesModule, CAME_COUNT, SENT_COUNT,
+    atoms, conditions, count_call, strengthen, write as write_alone, Counted, PropertiesModule,
+    Strengthened, World, CAME_COUNT, SENT_COUNT,
 };
 
 /// One machine of a deployment judged by composition.
@@ -149,6 +162,56 @@ pub struct Placed {
     pub member: usize,
 }
 
+/// One `<sce:always>` guarantee of the deployment's properties that reads
+/// several members, and the statement of the module of the discharges that
+/// their guarantees imply it (docs/adr/0214, D13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Joined {
+    /// The `sce:req` token it states.
+    pub req: String,
+    /// The places of the members it reads, in their order.
+    pub members: Vec<usize>,
+    /// Each guarantee of those members the statement rests on, by the
+    /// member's place and its `sce:req`: every `<sce:always>` of the member
+    /// that reads only its states, its sends, its boolean `<data>` and the
+    /// counts of what crossed its interface.
+    pub premises: Vec<(usize, String)>,
+    /// The invariant of the module that states that wherever those
+    /// guarantees hold, at every count the wires allow, the guarantee holds.
+    pub obligation: String,
+    /// The same statement with each part of the guarantee made stronger in
+    /// turn: one that still holds shows the part passes for nothing.
+    pub strengthened: Vec<Strengthened>,
+}
+
+/// What keeps a guarantee of the deployment's properties.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// The one member it reads, judged alone.
+    Alone(Placed),
+    /// The guarantees of the several members it reads, composed.
+    Joined(Joined),
+}
+
+impl Kept {
+    /// The `sce:req` token the guarantee states.
+    pub fn req(&self) -> &str {
+        match self {
+            Kept::Alone(placed) => &placed.req,
+            Kept::Joined(joined) => &joined.req,
+        }
+    }
+
+    /// The form the guarantee is written in: a guarantee of several machines
+    /// is an `<sce:always>`.
+    pub fn form(&self) -> &'static str {
+        match self {
+            Kept::Alone(placed) => placed.form,
+            Kept::Joined(_) => "always",
+        }
+    }
+}
+
 /// The properties of a deployment as its machines' own, and the module of
 /// the discharges between them.
 #[derive(Debug, Clone)]
@@ -158,7 +221,7 @@ pub struct Composition {
     /// Each assumption a discharge names, in the order first named.
     pub assumptions: Vec<Discharged>,
     /// Each guarantee of the deployment's properties, in document order.
-    pub guarantees: Vec<Placed>,
+    pub guarantees: Vec<Kept>,
     /// The name of the module of the discharges, and its text.
     pub module: String,
     pub text: String,
@@ -368,9 +431,10 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
     let mut problems = Vec::new();
 
     // The member each guarantee of the deployment reads: the one that keeps
-    // it alone.
+    // it alone; or the members a guarantee of several reads, whose
+    // guarantees keep it together (docs/adr/0214, D13).
     let mut kept_by: Vec<Vec<&Property>> = vec![Vec::new(); members.len()];
-    let mut guarantees = Vec::with_capacity(properties.guarantees.len());
+    let mut placing: Vec<(&Property, Vec<usize>)> = Vec::with_capacity(properties.guarantees.len());
     for property in &properties.guarantees {
         let place = format!("`{}` (<sce:{}>)", property.req, property.form.element());
         if matches!(property.form, PropertyForm::Possible { .. }) {
@@ -406,11 +470,10 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             )),
             [member] => {
                 kept_by[*member].push(property);
-                guarantees.push(Placed {
-                    req: property.req.clone(),
-                    form: property.form.element(),
-                    member: *member,
-                });
+                placing.push((property, vec![*member]));
+            }
+            several if matches!(property.form, PropertyForm::Always { .. }) => {
+                placing.push((property, several.to_vec()));
             }
             several => {
                 let named: Vec<String> = several
@@ -418,9 +481,7 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                     .map(|at| format!("`{}`", names[*at]))
                     .collect();
                 refusals.push(format!(
-                    "{place}: it reads the machines {}, and a property of what two machines \
-                     hold together has no translation by composition, which composes what each \
-                     machine keeps alone: the product judges it at a cutoff (docs/adr/0214, D9)",
+                    "{place}: it reads the machines {}, and {JOINED_ALWAYS}",
                     named.join(" and ")
                 ));
             }
@@ -886,6 +947,46 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             outside: format!("Outside{number}"),
         });
     }
+
+    // docs/adr/0214, D13: each guarantee of the deployment, kept by the one
+    // member it reads or by the guarantees of the several it reads.
+    let mut guarantees = Vec::with_capacity(placing.len());
+    let mut joined_statements = String::new();
+    for (property, read) in placing {
+        let kept = match (read.as_slice(), &property.form) {
+            ([member], _) => Kept::Alone(Placed {
+                req: property.req.clone(),
+                form: property.form.element(),
+                member: *member,
+            }),
+            (_, PropertyForm::Always { cond }) => {
+                let number = guarantees
+                    .iter()
+                    .filter(|kept| matches!(kept, Kept::Joined(_)))
+                    .count()
+                    + 1;
+                let together = Together {
+                    names: &names,
+                    composed: &composed,
+                    sources: &sources,
+                };
+                match together.statement(property, cond, &read, number) {
+                    Ok((joined, text)) => {
+                        joined_statements.push_str(&text);
+                        Kept::Joined(joined)
+                    }
+                    Err(why) => {
+                        refusals.extend(why);
+                        continue;
+                    }
+                }
+            }
+            // Refused above: a guarantee of several machines is an
+            // <sce:always>.
+            _ => continue,
+        };
+        guarantees.push(kept);
+    }
     if !problems.is_empty() {
         return Err(FormalError::Declaration {
             manifest: properties_label,
@@ -913,6 +1014,9 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
         "\\* read by its name, so a send stands for its event with whatever data it".to_string(),
         "\\* carries. The module has one state, of which each discharge is an invariant."
             .to_string(),
+        "\\* Each guarantee of several members states that wherever what their guarantees"
+            .to_string(),
+        "\\* admit, at every count the wires allow, it holds (docs/adr/0214, D13).".to_string(),
     ] {
         text.push_str(&comment);
         text.push('\n');
@@ -925,6 +1029,7 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
          {SPEC} == DischargeInit /\\ [][DischargeNext]_sce_checked\n\n"
     ));
     text.push_str(&statements);
+    text.push_str(&joined_statements);
     text.push_str("====\n");
     Ok(Composition {
         members: composed,
@@ -1178,6 +1283,14 @@ impl Quantities {
         (sent, came)
     }
 
+    /// The variable that holds `quantity`, where one does.
+    fn known(&self, quantity: &Quantity) -> Option<String> {
+        self.0
+            .iter()
+            .position(|known| known == quantity)
+            .map(|at| format!("p_n{}", at + 1))
+    }
+
     /// What each variable holds, one comment line each, as a statement over
     /// them says it.
     fn legend(&self, names: &[&str]) -> String {
@@ -1356,6 +1469,475 @@ fn counted_by(
         None => By::Document { obligation },
     };
     Ok((by, text))
+}
+
+/// Why a guarantee of several machines in another form than
+/// `<sce:always>` has no translation by composition (docs/adr/0214, D13).
+const JOINED_ALWAYS: &str = "a property of what several machines hold together has a translation \
+     by composition as an <sce:always> alone: what their guarantees, each an invariant of its \
+     machine, imply of every moment; a step reads the observation before of each, which no \
+     moment of another machine is held to, and progress is discharged by no guarantee of \
+     safety: the product judges it at a cutoff (docs/adr/0214, D13)";
+
+/// Why a guarantee of several machines that holds a send to the data its
+/// event carries has no translation by composition.
+const JOINED_SENT_WITH_DATA: &str = "it holds a send to the data its event carries, and a \
+     property of what several machines hold together reads what each sent by its destination \
+     and its event alone: what a guarantee of a machine says of the data a send carries is read \
+     of that machine alone (docs/adr/0214, D13)";
+
+/// What a statement of what several members hold together reads of one
+/// member's last observation (docs/adr/0214, D13): the states, the sends,
+/// by where they go and their event, and the boolean `<data>` any condition
+/// it states reads. The statement ranges over every observation that
+/// differs in nothing else, which holds every observation the member makes.
+#[derive(Debug, Clone, Default)]
+struct Parts {
+    states: BTreeSet<String>,
+    sends: BTreeSet<(String, String)>,
+    data: BTreeSet<String>,
+}
+
+impl Parts {
+    fn take(&mut self, other: Parts) {
+        self.states.extend(other.states);
+        self.sends.extend(other.sends);
+        self.data.extend(other.data);
+    }
+}
+
+/// Whether the `<data>` `name` of `member` is a boolean.
+fn boolean_data(member: &Composed, name: &str) -> bool {
+    member
+        .written
+        .facts
+        .data
+        .iter()
+        .any(|(id, ty)| id == name && *ty == Ty::Bool)
+}
+
+/// The parts of the members' observations `expr`, the condition of a
+/// guarantee of several machines that the members' own translation has
+/// read, reads, each into the member's place of `parts`; or why it reads
+/// one no statement ranges over a finite set of. A state, where a send goes
+/// and its event are written as text.
+fn joined_parts(
+    expr: &Expr,
+    names: &[&str],
+    composed: &[Composed],
+    parts: &mut [Parts],
+) -> Result<(), String> {
+    let member = |object: &Expr| match &object.kind {
+        ExprKind::Ident(name) => names.iter().position(|known| *known == name.as_str()),
+        _ => None,
+    };
+    match &expr.kind {
+        ExprKind::Call { callee, args } => {
+            if let ExprKind::Member { object, property } = &callee.kind {
+                if let Some(at) = member(object) {
+                    match (property.text.as_str(), args.as_slice()) {
+                        (
+                            "In",
+                            [Expr {
+                                kind: ExprKind::Str(state),
+                                ..
+                            }],
+                        ) => {
+                            parts[at].states.insert(state.clone());
+                        }
+                        (
+                            "sent",
+                            [Expr {
+                                kind: ExprKind::Str(destination),
+                                ..
+                            }, Expr {
+                                kind: ExprKind::Str(event),
+                                ..
+                            }],
+                        ) => {
+                            parts[at].sends.insert((destination.clone(), event.clone()));
+                        }
+                        ("sent", _) => return Err(JOINED_SENT_WITH_DATA.to_string()),
+                        _ => {}
+                    }
+                    return Ok(());
+                }
+            }
+            for argument in args {
+                joined_parts(argument, names, composed, parts)?;
+            }
+            Ok(())
+        }
+        ExprKind::Member { object, property } => {
+            let Some(at) = member(object) else {
+                return Ok(());
+            };
+            let field = property.text.as_str();
+            if boolean_data(&composed[at], field) {
+                parts[at].data.insert(field.to_string());
+                return Ok(());
+            }
+            Err(format!(
+                "`{}.{field}` is a <data> that is no boolean, and a property of what several \
+                 machines hold together reads a machine's states, its sends and its boolean \
+                 <data>, over which a statement of every observation is finite: the product \
+                 judges it at a cutoff (docs/adr/0214, D13)",
+                names[at]
+            ))
+        }
+        ExprKind::Unary { operand, .. } => joined_parts(operand, names, composed, parts),
+        ExprKind::Logical { left, right, .. } | ExprKind::Binary { left, right, .. } => {
+            joined_parts(left, names, composed, parts)?;
+            joined_parts(right, names, composed, parts)
+        }
+        ExprKind::Conditional {
+            condition,
+            consequent,
+            alternate,
+        } => {
+            joined_parts(condition, names, composed, parts)?;
+            joined_parts(consequent, names, composed, parts)?;
+            joined_parts(alternate, names, composed, parts)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether `expr`, the condition of an `<sce:always>` guarantee of
+/// `member`, reads only what a statement of what several members hold
+/// together ranges over: the member's states, its sends by where they go
+/// and their event, its boolean `<data>` and the counts of what crossed its
+/// interface (docs/adr/0214, D13), each count compared with another count
+/// and with nothing else; each part it reads is put into `parts`. A
+/// guarantee that reads anything else (the event taken, the data a send
+/// carries, an integer `<data>`, an observer, a count compared with a
+/// number or summed) is no premise of one: a statement over counts ranges
+/// over values up to their number, which holds every order of them, and a
+/// comparison of two counts reads their order alone.
+fn premise_parts(expr: &Expr, member: &Composed, parts: &mut Parts) -> bool {
+    let itself =
+        |object: &Expr| matches!(&object.kind, ExprKind::Ident(name) if *name == member.name);
+    match &expr.kind {
+        ExprKind::Bool(_) => true,
+        ExprKind::Ident(name) => {
+            let read = boolean_data(member, name);
+            if read {
+                parts.data.insert(name.clone());
+            }
+            read
+        }
+        ExprKind::Member { object, property } => {
+            let read = itself(object) && boolean_data(member, &property.text);
+            if read {
+                parts.data.insert(property.text.clone());
+            }
+            read
+        }
+        ExprKind::Call { callee, args } => {
+            let called = match &callee.kind {
+                ExprKind::Ident(name) => name.as_str(),
+                ExprKind::Member { object, property } if itself(object) => property.text.as_str(),
+                _ => return false,
+            };
+            match (called, args.as_slice()) {
+                (
+                    "In",
+                    [Expr {
+                        kind: ExprKind::Str(state),
+                        ..
+                    }],
+                ) => {
+                    parts.states.insert(state.clone());
+                    true
+                }
+                (
+                    "sent",
+                    [Expr {
+                        kind: ExprKind::Str(destination),
+                        ..
+                    }, Expr {
+                        kind: ExprKind::Str(event),
+                        ..
+                    }],
+                ) => {
+                    parts.sends.insert((destination.clone(), event.clone()));
+                    true
+                }
+                _ => false,
+            }
+        }
+        ExprKind::Binary { op, left, right } => match (count_call(left), count_call(right)) {
+            (Some(_), Some(_)) => matches!(
+                op,
+                BinOp::Lt
+                    | BinOp::LtEq
+                    | BinOp::Gt
+                    | BinOp::GtEq
+                    | BinOp::StrictEq
+                    | BinOp::StrictNeq
+                    | BinOp::LooseEq
+                    | BinOp::LooseNeq
+            ),
+            (None, None) => {
+                premise_parts(left, member, parts) && premise_parts(right, member, parts)
+            }
+            _ => false,
+        },
+        ExprKind::Unary { operand, .. } => premise_parts(operand, member, parts),
+        ExprKind::Logical { left, right, .. } => {
+            premise_parts(left, member, parts) && premise_parts(right, member, parts)
+        }
+        ExprKind::Conditional {
+            condition,
+            consequent,
+            alternate,
+        } => {
+            premise_parts(condition, member, parts)
+                && premise_parts(consequent, member, parts)
+                && premise_parts(alternate, member, parts)
+        }
+        _ => false,
+    }
+}
+
+/// What a statement of what several members hold together is written over
+/// (docs/adr/0214, D13): the members' names and modules, and by whose sends
+/// an event of a name comes to a member.
+struct Together<'a> {
+    names: &'a [&'a str],
+    composed: &'a [Composed],
+    sources: &'a Sources<'a>,
+}
+
+impl Together<'_> {
+    /// The statement, numbered `number`, that the guarantees of the members
+    /// at `read` imply `property`, an `<sce:always>` of the deployment whose
+    /// condition is `cond`, at every count the wires allow; or why it has no
+    /// translation.
+    ///
+    /// It ranges over each member's last observation as far as a condition
+    /// reads it, and over every count the members' guarantees read. Each
+    /// guarantee of a member holds at every state of the member once it has
+    /// made an observation; what came of an event to a member is at most
+    /// what its one sender sent, the more so what had come when its
+    /// macrostep began, since no wire forges or repeats (docs/adr/0214, D6);
+    /// and a comparison of two counts reads their order alone, every order of
+    /// that many counts being found among the values up to their number. So
+    /// every moment of the deployment at which each member it reads has made
+    /// an observation is one the statement ranges over, and where it holds
+    /// the guarantee holds at each.
+    fn statement(
+        &self,
+        property: &Property,
+        cond: &str,
+        read: &[usize],
+        number: usize,
+    ) -> Result<(Joined, String), Vec<String>> {
+        let Together {
+            names,
+            composed,
+            sources,
+        } = *self;
+        let place = format!("`{}` (<sce:{}>)", property.req, property.form.element());
+        let trimmed = cond.trim();
+        let expr = parse_expression(trimmed)
+            .map_err(|refusal| vec![format!("{place}: `{trimmed}`: {refusal}")])?;
+        let readers: Vec<Reader<'_>> = composed
+            .iter()
+            .enumerate()
+            .map(|(at, member)| Reader {
+                name: &member.name,
+                records: vec![format!("m{}_obs", at + 1)],
+                befores: vec![format!("m{}_before.observation", at + 1)],
+                whose: format!("the machine `{}`", member.name),
+                world: World {
+                    facts: &member.written.facts,
+                    readable: &member.written.readable,
+                    observers: &[],
+                    sends: &member.written.machine.tables.sends,
+                    payloads: &member.written.machine.tables.payloads,
+                    carriage: member.written.machine.tables.carriage,
+                    named: None,
+                    counted: None,
+                },
+            })
+            .collect();
+        let mut refusals = Vec::new();
+        let mut seen = BTreeSet::new();
+        let Some(stated) = condition(
+            &readers,
+            &[],
+            &place,
+            &expr,
+            false,
+            &mut seen,
+            &mut refusals,
+        ) else {
+            return Err(refusals);
+        };
+        let mut parts = vec![Parts::default(); composed.len()];
+        joined_parts(&expr, names, composed, &mut parts)
+            .map_err(|why| vec![format!("{place}: {why}")])?;
+
+        // The guarantees of each member the statement rests on.
+        let mut premises = Vec::new();
+        let mut kept = Vec::with_capacity(read.len());
+        for &at in read {
+            let member = &composed[at];
+            let mut texts = Vec::new();
+            for (req, text) in &member.written.contract.kept {
+                let Ok(written) = parse_expression(written_condition(member, req).trim()) else {
+                    continue;
+                };
+                let mut own = Parts::default();
+                if premise_parts(&written, member, &mut own) {
+                    parts[at].take(own);
+                    premises.push((at, req.clone()));
+                    texts.push(format!("({text})"));
+                }
+            }
+            kept.push(texts);
+        }
+
+        // The counts each member's guarantees read, numbered as its module
+        // numbers them, and what the wires allow of them: what had come of an
+        // event to a member is at most what its one sender sent, where the
+        // statement reads that sender's count too.
+        let mut quantities = Quantities::default();
+        let counts: Vec<(Vec<String>, Vec<String>)> = read
+            .iter()
+            .map(|&at| quantities.of_receiver(&composed[at].written.contract.counted, at))
+            .collect();
+        let mut holds = Vec::new();
+        for (&at, (_, came)) in read.iter().zip(&counts) {
+            let counted = &composed[at].written.contract.counted;
+            for (event, variable) in counted.came.iter().zip(came) {
+                if let [(from, destination)] = sources(at, event.as_str()).as_slice() {
+                    let wire = Quantity::Sent {
+                        member: *from,
+                        destination: destination.clone(),
+                        event: event.clone(),
+                    };
+                    if let Some(sent) = quantities.known(&wire) {
+                        holds.push(format!("{variable} <= {sent}"));
+                    }
+                }
+            }
+        }
+
+        let records: Vec<String> = read.iter().map(|at| format!("m{}_obs", at + 1)).collect();
+        let parameters: Vec<String> = records
+            .iter()
+            .cloned()
+            .chain((1..=quantities.0.len()).map(|n| format!("p_n{n}")))
+            .collect();
+        let parameters = parameters.join(", ");
+        let mut text = format!(
+            "\\* `{}`, which reads {}: wherever the guarantees of those members hold,\n\
+             \\* at every count the wires allow, it holds (docs/adr/0214, D13).\n{}",
+            property.req,
+            read.iter()
+                .map(|at| format!("`{}`", names[*at]))
+                .collect::<Vec<_>>()
+                .join(" and "),
+            quantities.legend(names)
+        );
+        for (((&at, texts), (sent, came)), record) in
+            read.iter().zip(&kept).zip(&counts).zip(&records)
+        {
+            let operator = format!("Joined{number}Kept{}", at + 1);
+            let conjunction = if texts.is_empty() {
+                "TRUE".to_string()
+            } else {
+                texts.join(" /\\ ")
+            };
+            text.push_str(&format!(
+                "{operator}(obs, sentSoFar, cameBefore) == {conjunction}\n\n"
+            ));
+            holds.push(format!(
+                "{operator}({record}, <<{}>>, <<{}>>)",
+                sent.join(", "),
+                came.join(", ")
+            ));
+        }
+        let domains: Vec<String> = read
+            .iter()
+            .zip(&records)
+            .map(|(&at, record)| {
+                let member = &composed[at];
+                let own = &parts[at];
+                let states: Vec<String> =
+                    own.states.iter().map(|state| tla_string(state)).collect();
+                let sends = member.written.machine.tables.sends.iter().filter(|sent| {
+                    own.sends.iter().any(|(destination, event)| {
+                        sent.destination() == destination && sent.event == *event
+                    })
+                });
+                let mut fields = vec![
+                    format!("conf : SUBSET {{{}}}", states.join(", ")),
+                    format!("sent : SUBSET {}", alphabet(sends)),
+                ];
+                if !own.data.is_empty() {
+                    let data: Vec<String> = own
+                        .data
+                        .iter()
+                        .map(|id| format!("{id} : BOOLEAN"))
+                        .collect();
+                    fields.push(format!("data : [{}]", data.join(", ")));
+                }
+                format!("{record} \\in [{}]", fields.join(", "))
+            })
+            .collect();
+        let admitted = format!("Joined{number}Admitted");
+        text.push_str(&format!(
+            "{admitted}({parameters}) ==\n    {}\n\n",
+            if holds.is_empty() {
+                "TRUE".to_string()
+            } else {
+                holds.join(" /\\ ")
+            }
+        ));
+        let implied = |condition: &str| {
+            format!(
+                "\\A {} :\n        {}{admitted}({parameters}) => ({condition})",
+                domains.join(", "),
+                quantities.bound()
+            )
+        };
+        let obligation = format!("Joined{number}");
+        text.push_str(&format!("{obligation} ==\n    {}\n\n", implied(&stated)));
+
+        // docs/adr/0115, D15: each part made stronger in turn.
+        let mut found = Vec::new();
+        atoms(&expr, trimmed, true, &mut found);
+        let mut strengthened = Vec::new();
+        for (at, atom) in found.iter().enumerate() {
+            let stronger = strengthen(&expr, at, true);
+            let mut unread = Vec::new();
+            let Some(stronger) =
+                condition(&readers, &place, &stronger, false, &mut seen, &mut unread)
+            else {
+                continue;
+            };
+            let operator = format!("{obligation}Stronger{}", at + 1);
+            text.push_str(&format!("{operator} ==\n    {}\n\n", implied(&stronger)));
+            strengthened.push(Strengthened {
+                part: atom.part.clone(),
+                by: !atom.positive,
+                operator,
+            });
+        }
+        Ok((
+            Joined {
+                req: property.req.clone(),
+                members: read.to_vec(),
+                premises,
+                obligation,
+                strengthened,
+            },
+            text,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -1551,16 +2133,16 @@ mod tests {
         assert_eq!(
             written.guarantees,
             [
-                Placed {
+                Kept::Alone(Placed {
                     req: "GUARD-1".to_string(),
                     form: "always",
                     member: 0
-                },
-                Placed {
+                }),
+                Kept::Alone(Placed {
                     req: "GUARD-2".to_string(),
                     form: "always",
                     member: 1
-                },
+                }),
             ]
         );
         // The post's module states the deployment's guarantee of the post's
@@ -1716,26 +2298,33 @@ mod tests {
         assert_eq!(written.assumptions[0].senders.len(), 1);
     }
 
-    /// docs/adr/0214, D9: what a guarantee of a deployment cannot say by
-    /// composition is refused by name. Turns red if a guarantee that reads
-    /// two machines is placed on one of them, a state that stays reachable
-    /// is judged of a machine alone, a name is read of no machine or of a
-    /// machine that is no member, an assumption is taken on the
-    /// deployment's own properties, a condition that reads no machine
-    /// passes for nothing, or a guarantee takes the name of one its machine
-    /// states.
+    /// docs/adr/0214, D9 and D13: what a guarantee of a deployment cannot
+    /// say by composition is refused by name. Turns red if a guarantee that
+    /// reads two machines in a form other than <sce:always> is judged, a
+    /// state that stays reachable is judged of a machine alone, a name is
+    /// read of no machine or of a machine that is no member, an assumption
+    /// is taken on the deployment's own properties, a condition that reads
+    /// no machine passes for nothing, or a guarantee takes the name of one
+    /// its machine states.
     #[test]
     fn what_composition_cannot_say_of_a_deployment_is_refused_by_name() {
         let always = |cond: &str| format!(r#"<sce:always req="GUARD-1" cond="{cond}"/>"#);
         let place = "`GUARD-1` (<sce:always>)";
         for (guarantees, refusal) in [
             (
-                always("!(post.In('shut') &amp;&amp; gate.In('closed'))"),
+                r#"<sce:step req="GUARD-1" cond="!previous(post.In('shut')) || !gate.In('closed')"/>"#
+                    .to_string(),
                 format!(
-                    "{place}: it reads the machines `post` and `gate`, and a property of what \
-                     two machines hold together has no translation by composition, which \
-                     composes what each machine keeps alone: the product judges it at a cutoff \
-                     (docs/adr/0214, D9)"
+                    "`GUARD-1` (<sce:step>): it reads the machines `post` and `gate`, and \
+                     {JOINED_ALWAYS}"
+                ),
+            ),
+            (
+                r#"<sce:leads-to req="GUARD-1" from="gate.In('closed')" to="post.In('shut')"/>"#
+                    .to_string(),
+                format!(
+                    "`GUARD-1` (<sce:leads-to>): it reads the machines `post` and `gate`, and \
+                     {JOINED_ALWAYS}"
                 ),
             ),
             (
@@ -2367,5 +2956,154 @@ mod tests {
             ),
             _ => panic!("an event of two senders refused"),
         }
+    }
+
+    /// docs/adr/0214, D13: a guarantee of several machines is kept by the
+    /// guarantees of each it reads: the module of the discharges states
+    /// that what those guarantees admit, at every count the wires allow,
+    /// meets it, over each member's states, sends and boolean `<data>` it
+    /// reads, and with each part made stronger. Turns red if a premise of
+    /// a member is left out, a wire's bound is not stated, a count is not
+    /// bounded, or a part made stronger is not stated.
+    #[test]
+    fn a_guarantee_of_several_machines_is_stated_over_their_guarantees() {
+        let written = write(&read(
+            "lend_properties.scxml",
+            "lend_composed_exploration.scxml",
+        ))
+        .expect("the composition is written");
+        assert_eq!(
+            written.guarantees,
+            [Kept::Joined(Joined {
+                req: "LEND-1".to_string(),
+                members: vec![0, 1],
+                premises: vec![(0, "KEEPER-1".to_string()), (1, "HOLDER-1".to_string())],
+                obligation: "Joined1".to_string(),
+                strengthened: vec![
+                    Strengthened {
+                        part: "keeper.In('free')".to_string(),
+                        by: true,
+                        operator: "Joined1Stronger1".to_string(),
+                    },
+                    Strengthened {
+                        part: "holder.holds".to_string(),
+                        by: true,
+                        operator: "Joined1Stronger2".to_string(),
+                    },
+                ],
+            })]
+        );
+        // Neither member keeps a guarantee of the deployment alone.
+        assert!(written
+            .members
+            .iter()
+            .all(|member| member.placed.is_empty()));
+        let text = &written.text;
+        let line = |head: &str| {
+            text.lines()
+                .find(|line| line.starts_with(head))
+                .unwrap_or_else(|| panic!("no line {head:?} in {text}"))
+                .to_string()
+        };
+        let keeper = line("Joined1Kept1(obs, sentSoFar, cameBefore) == ");
+        assert!(keeper.contains("obs.conf"), "{keeper}");
+        assert!(keeper.contains("sentSoFar[1] <= cameBefore[1]"), "{keeper}");
+        let holder = line("Joined1Kept2(obs, sentSoFar, cameBefore) == ");
+        assert!(holder.contains("obs.data.holds"), "{holder}");
+        assert!(holder.contains("sentSoFar[1] < cameBefore[1]"), "{holder}");
+        assert!(
+            text.contains(
+                "Joined1Admitted(m1_obs, m2_obs, p_n1, p_n2, p_n3, p_n4) ==\n    \
+                 p_n2 <= p_n3 /\\ p_n4 <= p_n1 /\\ \
+                 Joined1Kept1(m1_obs, <<p_n1>>, <<p_n2>>) /\\ \
+                 Joined1Kept2(m2_obs, <<p_n3>>, <<p_n4>>)\n"
+            ),
+            "{text}"
+        );
+        let domains = "\\A m1_obs \\in [conf : SUBSET {\"free\"}, sent : SUBSET {}], \
+                       m2_obs \\in [conf : SUBSET {}, sent : SUBSET {}, data : [holds : BOOLEAN]] :\n        \
+                       \\A p_n1, p_n2, p_n3, p_n4 \\in 0..4 : \
+                       Joined1Admitted(m1_obs, m2_obs, p_n1, p_n2, p_n3, p_n4) => (";
+        for operator in ["Joined1", "Joined1Stronger1", "Joined1Stronger2"] {
+            assert!(
+                text.contains(&format!("{operator} ==\n    {domains}")),
+                "{operator} in {text}"
+            );
+        }
+        for quantity in [
+            "\\* p_n1: the sends `keeper` made of `holder.grant` to `#holder`.",
+            "\\* p_n2: the events `keeper.back` that came to `keeper`.",
+            "\\* p_n3: the sends `holder` made of `keeper.back` to `#keeper`.",
+            "\\* p_n4: the events `holder.grant` that came to `holder`.",
+        ] {
+            assert!(text.contains(quantity), "{quantity} in {text}");
+        }
+    }
+
+    /// docs/adr/0214, D13: a guarantee of a member is a premise of one of
+    /// several machines only where it reads what the statement ranges over;
+    /// one that reads an integer `<data>` is left out, and the statement
+    /// still rests on the others. Turns red if a guarantee over an integer
+    /// is taken as a premise, or one over the member's sends is not.
+    #[test]
+    fn a_premise_reads_only_what_a_statement_of_several_machines_ranges_over() {
+        let documents = recontracted(
+            guaranteeing(
+                r#"<sce:always req="GUARD-4" cond="!(post.In('shut') &amp;&amp; gate.In('closed'))"/>"#,
+            ),
+            1,
+            "guard_gate.scxml",
+            r#"<sce:assume><sce:always req="GATE-ENV-1"
+                cond="_event.name != 'gate.complaint'"/></sce:assume>
+            <sce:guarantee>
+                <sce:always req="GATE-1" cond="!sent('#post', 'post.revoke')"/>
+                <sce:always req="GATE-2" cond="complaints &lt; 2"/>
+            </sce:guarantee>"#,
+        );
+        let written = write(&documents).expect("the composition is written");
+        let [Kept::Joined(joined)] = written.guarantees.as_slice() else {
+            panic!(
+                "one guarantee of several machines: {:?}",
+                written.guarantees
+            );
+        };
+        assert_eq!(
+            joined.premises,
+            [(0, "POST-1".to_string()), (1, "GATE-1".to_string())]
+        );
+        assert!(
+            written
+                .text
+                .contains("Joined1Kept2(obs, sentSoFar, cameBefore) == ("),
+            "{}",
+            written.text
+        );
+        assert!(!written.text.contains("complaints"), "{}", written.text);
+    }
+
+    /// docs/adr/0214, D13: what a guarantee of several machines reads that
+    /// no statement of every observation ranges over a finite set of is
+    /// refused by name. Turns red if an integer `<data>` or the data a send
+    /// carries is read by a statement of several machines.
+    #[test]
+    fn what_a_guarantee_of_several_machines_cannot_read_is_refused_by_name() {
+        let place = "`GUARD-4` (<sce:always>)";
+        let integer = untranslated(&guaranteeing(
+            r#"<sce:always req="GUARD-4" cond="!(post.reason &gt; 0 &amp;&amp; gate.In('closed'))"/>"#,
+        ));
+        assert!(
+            integer.iter().any(|refusal| refusal.starts_with(&format!(
+                "{place}: `post.reason` is a <data> that is no boolean"
+            ))),
+            "{integer:?}"
+        );
+        let carried = untranslated(&guaranteeing(
+            r#"<sce:always req="GUARD-4"
+                cond="!(gate.sent('#post', 'post.revoke', {reason: 1}) &amp;&amp; post.In('standing'))"/>"#,
+        ));
+        assert!(
+            carried.contains(&format!("{place}: {JOINED_SENT_WITH_DATA}")),
+            "{carried:?}"
+        );
     }
 }
