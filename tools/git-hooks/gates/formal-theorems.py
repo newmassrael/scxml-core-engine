@@ -58,6 +58,7 @@
     # tools the pins in the tree admit, so one tree gives one answer.
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     # TLAPS's back ends (Isabelle, Z3, Zenon) run beside one another on the
     # obligations of one module; the build of TLAPS is OCaml's and Isabelle's.
