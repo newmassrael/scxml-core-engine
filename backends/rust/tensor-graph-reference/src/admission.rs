@@ -10,9 +10,13 @@
 //! Complete extensions EXT-INT16, EXT-INT4 and EXT-DOUBLEROUND are admitted;
 //! PRO-FP, and every extension that requires it alone, is a tolerance and is
 //! not; an experimental extension is not.
+//! §tosa-1.10.1: the extension a data type an extension introduces deduces,
+//! which a mode of an operator that names no extension of its own requires.
 //! §tosa-2.1: an operator's arguments, inputs and attributes, and the inputs
 //! a profile makes compile time constants, which a conformant graph connects
 //! to the output of a CONST.
+//! §tosa-3.5: the rounding modes, and the extension each but SINGLE_ROUND
+//! requires.
 
 use crate::ops::RoundingMode;
 use crate::tensor::{DType, Operator};
@@ -259,6 +263,36 @@ pub fn extension(name: &str) -> Admission<&'static str> {
         return Admission::FloatingPoint;
     }
     Admission::Unknown
+}
+
+/// The extension of PRO-INT a mode of `operator` requires, `None` where
+/// PRO-INT holds it. `mode` is the type the operator's Supported Data Types
+/// table names the mode by: CONST's `out_t`, MATMUL's `A_t`, RESCALE's and
+/// ARGMAX's `in_t`, and every other operator's `in_out_t`. CONST, IDENTITY,
+/// RESHAPE and RESCALE hold their 16-bit modes in PRO-INT; every other mode of
+/// a type an extension introduces requires the extension the type deduces.
+/// Whether the operator's table holds the mode at all is its check's to say.
+pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'static str> {
+    match mode {
+        DType::I4 => Some("EXT-INT4"),
+        DType::I48 => Some("EXT-INT16"),
+        DType::I16 => match operator {
+            Operator::Const | Operator::Identity | Operator::Reshape | Operator::Rescale => None,
+            Operator::Add | Operator::Clamp | Operator::Matmul | Operator::Argmax => {
+                Some("EXT-INT16")
+            }
+        },
+        DType::Bool | DType::I8 | DType::I32 => None,
+    }
+}
+
+/// The extension a rounding mode requires, `None` for SINGLE_ROUND, which
+/// PRO-INT holds.
+pub const fn extension_of_rounding(mode: RoundingMode) -> Option<&'static str> {
+    match mode {
+        RoundingMode::SingleRound => None,
+        RoundingMode::DoubleRound => Some("EXT-DOUBLEROUND"),
+    }
 }
 
 /// RESCALE's rounding mode `name` names: `INEXACT_ROUND` is of
