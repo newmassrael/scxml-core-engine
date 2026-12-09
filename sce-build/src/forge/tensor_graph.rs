@@ -21,9 +21,10 @@
 //! computes are derived operator by operator by the reference evaluator's
 //! interval analysis (`sce_tensor_graph_reference::bounds`), and an operator
 //! whose `REQUIRE` they do not show to hold is refused, with an input that
-//! fails it where a search of the extreme inputs finds one ([`witness`]). No
-//! backend lowers a tensor graph yet, so every backend refuses to generate one
-//! by name ([`document_ungenerated`]).
+//! fails it where a search of the extreme inputs finds one ([`witness`]). The
+//! Rust lane lowers a graph it admits ([`rust`]), from the constants
+//! [`checked`] built; every other backend refuses to generate one by name
+//! ([`document_ungenerated`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -44,13 +45,16 @@ use crate::forge::model::{
     TensorGraphModel, TensorOp, TensorPort,
 };
 
-/// Why every backend refuses to generate a tensor graph.
-pub const NOT_GENERATED: &str = "a tensor graph is read and checked on every backend, and no \
-                                 backend lowers one yet: the Rust lane is the first to \
-                                 (docs/adr/0177, D9 and the order of work, step 6)";
+pub mod rust;
 
-/// The refusal of a tensor graph by a backend: the document is read and
-/// checked, and generating it is refused by name
+/// Why a backend other than the Rust lane refuses to generate a tensor graph.
+pub const NOT_GENERATED: &str = "a tensor graph is read and checked on every backend and \
+                                 lowered by the Rust lane alone: another backend lowers one \
+                                 when it is held to the numerical harness's oracle too \
+                                 (docs/adr/0177, D9)";
+
+/// The refusal of a tensor graph by a backend that does not lower one: the
+/// document is read and checked, and generating it is refused by name
 /// (`generate/unsupported-feature`), as an inductive document is
 /// (docs/adr/0164, D13).
 pub fn document_ungenerated(m: &TensorGraphModel) -> GenerateError {
@@ -68,10 +72,174 @@ pub fn check(
     base_dir: &Path,
     document: &str,
 ) -> Result<(), Located<ForgeError>> {
+    checked(parsed, base_dir, document).map(|_| ())
+}
+
+/// [`check`], and the constants of the graph it admits: what a lane that
+/// lowers the graph prints its CONSTs and compile time constants from, the
+/// bytes of a constant's file read once, where the document's directory is
+/// known. `None` for a document of any other kind.
+pub fn checked(
+    parsed: &ParsedForge,
+    base_dir: &Path,
+    document: &str,
+) -> Result<Option<Constants>, Located<ForgeError>> {
     match &parsed.document {
-        ForgeDocument::TensorGraph(model) => check_graph(model, base_dir, document),
-        _ => Ok(()),
+        ForgeDocument::TensorGraph(model) => {
+            let tensors = check_graph(model, base_dir, document)?;
+            Ok(Some(Constants {
+                graph: model.name.clone(),
+                tensors: tensors
+                    .into_iter()
+                    .map(|(name, tensor)| (name.to_string(), tensor))
+                    .collect(),
+            }))
+        }
+        _ => Ok(None),
     }
+}
+
+/// The constants of a tensor graph [`checked`] admitted: the tensor each
+/// CONST holds, by the value it defines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Constants {
+    graph: String,
+    tensors: BTreeMap<String, Tensor>,
+}
+
+impl Constants {
+    /// The name of the graph the constants are of.
+    pub fn graph(&self) -> &str {
+        &self.graph
+    }
+
+    /// The tensor the CONST that defines `value` holds.
+    pub fn of(&self, value: &str) -> Option<&Tensor> {
+        self.tensors.get(value)
+    }
+
+    /// The constants borrowed by name, as the operators read them.
+    fn by_name(&self) -> BTreeMap<&str, Tensor> {
+        self.tensors
+            .iter()
+            .map(|(name, tensor)| (name.as_str(), tensor.clone()))
+            .collect()
+    }
+}
+
+/// What the function a tensor graph is gives for one input of each graph
+/// input (docs/adr/0177, D7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Evaluation {
+    /// Each graph output's elements in row-major order, by its name.
+    Outputs(BTreeMap<String, Vec<i64>>),
+    /// The graph input of that name has an element outside its domain, which
+    /// a generated function refuses at its entry.
+    OutsideDomain(String),
+}
+
+/// The function `model` is, evaluated by the reference evaluator on
+/// `inputs`, each graph input's elements in row-major order by its name
+/// (docs/adr/0177, D9): the oracle a lane that lowers the graph is held to.
+/// Refused where an input is missing, of another number of elements, or has
+/// an element that is no value of its type, or where an operator refuses
+/// what it is given, which [`check`] proves cannot happen on the domain.
+pub fn evaluate_graph(
+    model: &TensorGraphModel,
+    constants: &Constants,
+    inputs: &BTreeMap<String, Vec<i64>>,
+) -> Result<Evaluation, String> {
+    let mut values: BTreeMap<&str, Tensor> = BTreeMap::new();
+    for port in &model.inputs {
+        let given = inputs
+            .get(&port.name)
+            .ok_or_else(|| format!("no elements are given for the input {}", port.name))?;
+        if Some(given.len()) != tensor_size(&port.shape) {
+            return Err(format!(
+                "the input {} is given {} elements, and its shape holds {:?}",
+                port.name,
+                given.len(),
+                tensor_size(&port.shape)
+            ));
+        }
+        let domain = domain_of(port);
+        if !given
+            .iter()
+            .enumerate()
+            .all(|(offset, &value)| domain.of_element(offset).contains(value))
+        {
+            return Ok(Evaluation::OutsideDomain(port.name.clone()));
+        }
+        let tensor = Tensor::new(dtype_of(&port.dtype), &port.shape, given.clone())
+            .map_err(|invalid| format!("the input {}: {invalid}", port.name))?;
+        values.insert(port.name.as_str(), tensor);
+    }
+    if let Some(unknown) = inputs
+        .keys()
+        .find(|name| !model.inputs.iter().any(|port| port.name == **name))
+    {
+        return Err(format!("{unknown} is no input of the graph"));
+    }
+    let Some(through) = model.ops.len().checked_sub(1) else {
+        return Err("the graph has no operator".to_string());
+    };
+    let computed = evaluate(model, &constants.by_name(), values, through)
+        .map_err(|invalid| invalid.to_string())?;
+    model
+        .outputs
+        .iter()
+        .map(|port| {
+            computed
+                .get(port.name.as_str())
+                .map(|tensor| (port.name.clone(), tensor.values().to_vec()))
+                .ok_or_else(|| format!("the output {} names no value", port.name))
+        })
+        .collect::<Result<BTreeMap<_, _>, String>>()
+        .map(Evaluation::Outputs)
+}
+
+/// The values of the integer type a lane holds an element of `dtype` in:
+/// `i4_t` in eight bits and `i48_t` in sixty-four, since no language has an
+/// integer type of their width, and every other type in one of its own.
+fn held_in(dtype: DType) -> Interval {
+    match dtype {
+        DType::I4 => Interval {
+            least: i64::from(i8::MIN),
+            most: i64::from(i8::MAX),
+        },
+        DType::I48 => Interval {
+            least: i64::MIN,
+            most: i64::MAX,
+        },
+        DType::Bool | DType::I8 | DType::I16 | DType::I32 => Interval::of_type(dtype),
+    }
+}
+
+/// The interval of each element of the graph input `port` that a generated
+/// function holds to its domain at its entry, by its offset, `None` for one
+/// whose domain is every value of the type it is held in ([`held_in`]).
+fn checked_elements(port: &TensorPort) -> Vec<Option<Interval>> {
+    let domain = domain_of(port);
+    let held = held_in(dtype_of(&port.dtype));
+    (0..tensor_size(&port.shape).unwrap_or(0))
+        .map(|offset| {
+            let interval = domain.of_element(offset);
+            (interval != held).then_some(interval)
+        })
+        .collect()
+}
+
+/// Whether a generated function of `model` checks its inputs at its entry
+/// (docs/adr/0177, D7): where an element of an input has a domain narrower
+/// than the values of the type it is held in, which its `<sce:requires>`
+/// narrows or which an `i4_t` or `i48_t` is of. Such a function reports a
+/// refusal for an input outside its domain, and one that checks nothing
+/// returns its outputs.
+pub fn checks_its_domain(model: &TensorGraphModel) -> bool {
+    model
+        .inputs
+        .iter()
+        .any(|port| checked_elements(port).iter().any(Option::is_some))
 }
 
 /// The kind of an obligation an operator of a graph carries, as
@@ -177,11 +345,11 @@ const fn states_require(operator: Operator) -> bool {
 /// bounds of the value it defines, over the graph's domain, from the bounds
 /// of the values it reads, each `REQUIRE` of it held to them (docs/adr/0177,
 /// D2).
-fn check_graph(
-    model: &TensorGraphModel,
+fn check_graph<'a>(
+    model: &'a TensorGraphModel,
     base_dir: &Path,
     document: &str,
-) -> Result<(), Located<ForgeError>> {
+) -> Result<BTreeMap<&'a str, Tensor>, Located<ForgeError>> {
     let mut types: BTreeMap<&str, TensorType<'_>> = model
         .inputs
         .iter()
@@ -254,7 +422,7 @@ fn check_graph(
             Err(invalid) => return Err(refused(invalid)),
         }
     }
-    Ok(())
+    Ok(constants)
 }
 
 /// The bounds of the value `op` defines, over every input of the graph's
@@ -420,14 +588,15 @@ fn witness(
 }
 
 /// Evaluate the operators of `model` up to the one at `through` on the
-/// graph inputs `values`, by the reference evaluator: the condition of the
-/// first operator that refuses them, where one does.
+/// graph inputs `values`, by the reference evaluator: every value they
+/// define beside the inputs, or the condition of the first operator that
+/// refuses them, where one does.
 fn evaluate<'a>(
     model: &'a TensorGraphModel,
     constants: &BTreeMap<&str, Tensor>,
     mut values: BTreeMap<&'a str, Tensor>,
     through: usize,
-) -> Result<(), Invalid> {
+) -> Result<BTreeMap<&'a str, Tensor>, Invalid> {
     for op in &model.ops[..=through] {
         let value = |name: &str| &values[value_named(op, name)];
         let computed = match operator_of(&op.operator) {
@@ -456,7 +625,7 @@ fn evaluate<'a>(
         };
         values.insert(op.output.as_str(), computed);
     }
-    Ok(())
+    Ok(values)
 }
 
 /// The type of a graph input or output: its data type and its shape.

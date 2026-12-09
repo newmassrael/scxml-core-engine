@@ -6,13 +6,15 @@
 //! read from its types and rounding modes, every refusal of what one document
 //! decides by its code, each operator held to its check in the reference
 //! evaluator, each operator's REQUIREs held over the graph's domain, a
-//! constant's file held to its digest, and every backend's refusal to generate
-//! one by name.
+//! constant's file held to its digest, the Rust lane's function, the numerical
+//! harness's oracle held to the reference evaluator, and every other backend's
+//! refusal to generate one by name.
 //!
 //! What a document states alone is judged on inline documents; a constant
 //! read from a file is judged on the files under
 //! `sce-build/tests/fixtures/tensor_graph/`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use sce_build::forge::codegen_matrix::{self, EmitOutcome};
@@ -23,7 +25,7 @@ use sce_build::forge::model::{
     TensorDomain, TensorGraphModel,
 };
 use sce_build::forge::parser::parse_forge_with_imports;
-use sce_build::forge::tensor_graph;
+use sce_build::forge::tensor_graph::{self, rust as rust_lane, Evaluation};
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -42,6 +44,14 @@ fn fixture_dir() -> PathBuf {
 fn kind_example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("kind-examples/tensor-graph.scxml")
 }
+
+/// The directory of the numerical harness's documents.
+fn resource_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
+}
+
+/// The graph of every operator the numerical harness holds to its oracle.
+const MLP: &str = "tensor_graph_mlp";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -145,7 +155,12 @@ fn the_kind_tensor_graph_is_known() {
     assert!(ForgeKind::ALL_ATTR_NAMES.contains(&"tensor-graph"));
     assert!(ForgeKind::TensorGraph.is_supported());
     assert!(!ForgeKind::TensorGraph.needs_instance());
-    assert_eq!(ForgeKind::TensorGraph.max_runtime_dep(), RuntimeDep::None);
+    // A graph whose domain is narrower than the types that hold its inputs
+    // reports an input outside it through the runtime's error.
+    assert_eq!(
+        ForgeKind::TensorGraph.max_runtime_dep(),
+        RuntimeDep::ForgeRuntime
+    );
 }
 
 #[test]
@@ -841,26 +856,53 @@ fn a_constant_is_written_or_named_never_both() {
     }
 }
 
-// ── Every backend refuses it by name (D9) ──────────────────────────────────
+// ── The Rust lane lowers it, every other backend refuses it by name (D9) ──
+
+/// The unit the Rust lane writes for the graph at `path`.
+fn rust_unit(path: &Path) -> String {
+    let output =
+        sce_build::compile_forge_file(path, Language::Rust, &[], &ForgeCompileOptions::default())
+            .unwrap_or_else(|e| panic!("the Rust lane lowers {}: {e}", path.display()));
+    assert_eq!(output.files.len(), 1, "{:?}", output.files);
+    output
+        .files
+        .into_iter()
+        .map(|(_, code)| code)
+        .next()
+        .expect("one unit")
+}
 
 #[test]
-fn every_backend_refuses_a_tensor_graph_by_name() {
+fn the_rust_lane_lowers_a_tensor_graph_and_every_other_backend_refuses_it_by_name() {
     let options = ForgeCompileOptions {
         go_module_prefix: Some("example.com/generated".to_string()),
         ..Default::default()
     };
+    assert_eq!(codegen_matrix::TENSOR_GRAPH_BACKENDS, [Language::Rust]);
     for language in Language::ALL.iter().copied() {
+        let generated = sce_build::compile_forge_file(
+            &fixture_dir().join("clamp_graph.scxml"),
+            language,
+            &[],
+            &options,
+        );
+        if codegen_matrix::TENSOR_GRAPH_BACKENDS.contains(&language) {
+            assert_eq!(
+                codegen_matrix::lookup(ForgeKind::TensorGraph, language),
+                EmitOutcome::Emit,
+                "{language:?}"
+            );
+            if let Err(refusal) = generated {
+                panic!("{language:?} refused a tensor graph: {refusal}");
+            }
+            continue;
+        }
         assert_eq!(
             codegen_matrix::lookup(ForgeKind::TensorGraph, language),
             EmitOutcome::RuntimeMissing,
             "{language:?}"
         );
-        let refusal = match sce_build::compile_forge_file(
-            &fixture_dir().join("clamp_graph.scxml"),
-            language,
-            &[],
-            &options,
-        ) {
+        let refusal = match generated {
             Ok(_) => panic!("{language:?} generated a tensor graph"),
             Err(refusal) => refusal,
         };
@@ -880,4 +922,221 @@ fn every_backend_refuses_a_tensor_graph_by_name() {
             other => panic!("{other:?}"),
         }
     }
+}
+
+/// A graph whose inputs take every value of their types is one function of
+/// arrays that cannot fail, and needs no runtime.
+#[test]
+fn the_rust_lane_prints_a_graph_as_one_function_of_arrays() {
+    let unit = rust_unit(&fixture_dir().join("clamp_graph.scxml"));
+    assert!(unit.contains("pub struct ClampGraphOutputs {"), "{unit}");
+    assert!(unit.contains("pub y: [i8; 4],"), "{unit}");
+    assert!(
+        unit.contains("pub fn clamp_graph(x: &[i8; 4]) -> ClampGraphOutputs {"),
+        "{unit}"
+    );
+    assert!(unit.contains(".clamp(-10, 10)"), "{unit}");
+    assert!(!unit.contains("Precondition"), "{unit}");
+    assert!(!unit.contains("sce_forge_runtime"), "{unit}");
+
+    let text = std::fs::read_to_string(fixture_dir().join("clamp_graph.scxml")).expect("reads");
+    let parsed = parsed(&text);
+    assert_eq!(parsed.document.runtime_dep(), RuntimeDep::None);
+    assert!(!tensor_graph::checks_its_domain(model(&parsed)));
+
+    // The kind example, of a MATMUL, a RESCALE and an ARGMAX, is lowered too:
+    // its CONSTs are statics and its value is the ARGMAX's.
+    let unit = rust_unit(&kind_example());
+    assert!(unit.contains("pub fn "), "{unit}");
+    assert!(unit.contains("static "), "{unit}");
+    assert!(unit.contains("// ARGMAX `gesture`"), "{unit}");
+}
+
+/// A domain narrower than the type an input is held in is checked at the
+/// function's entry, one bound for every element where one is written and a
+/// static of the bounds where each element has its own, and an input outside
+/// it is reported as the runtime's precondition failure.
+#[test]
+fn a_domain_narrower_than_its_type_is_checked_at_the_entry() {
+    let path = resource_dir().join(format!("{MLP}.scxml"));
+    let unit = rust_unit(&path);
+    assert!(
+        unit.contains(
+            "pub fn tensor_graph_mlp(x: &[i8; 4], offset: &[i32; 3]) -> \
+             Result<TensorGraphMlpOutputs, ::sce_forge_runtime::algorithm::AlgorithmError> {"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("x.iter().all(|sce_e| (-100..=100).contains(sce_e))"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("static SCE_LEAST_OFFSET: [i32; 3] = [-1000, -2000, 0];"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("static SCE_MOST_OFFSET: [i32; 3] = [1000, 2000, 500];"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("return Err(::sce_forge_runtime::algorithm::AlgorithmError::Precondition);"),
+        "{unit}"
+    );
+
+    let text = std::fs::read_to_string(&path).expect("reads");
+    let parsed = parsed(&text);
+    assert_eq!(parsed.document.runtime_dep(), RuntimeDep::ForgeRuntime);
+    let graph = model(&parsed);
+    assert!(tensor_graph::checks_its_domain(graph));
+
+    let signature = rust_lane::signature(graph).expect("every name is apart");
+    assert_eq!(signature.function, MLP);
+    assert!(signature.fails);
+    let ports = |ports: &[rust_lane::Port]| -> Vec<(String, String, &'static str)> {
+        ports
+            .iter()
+            .map(|p| (p.name.clone(), p.ident.clone(), p.element))
+            .collect()
+    };
+    assert_eq!(
+        ports(&signature.inputs),
+        [
+            ("x".to_string(), "x".to_string(), "i8"),
+            ("offset".to_string(), "offset".to_string(), "i32"),
+        ]
+    );
+    assert_eq!(
+        ports(&signature.outputs),
+        [
+            ("cls".to_string(), "cls".to_string(), "i32"),
+            ("scores".to_string(), "scores".to_string(), "i8"),
+            ("level".to_string(), "level".to_string(), "i8"),
+        ]
+    );
+}
+
+/// A bound `<sce:requires>` writes that is its type's own narrows nothing, so
+/// the function checks nothing.
+#[test]
+fn a_domain_that_is_the_whole_type_is_not_checked() {
+    let whole = graph_of(
+        "PRO-INT",
+        &[
+            input_requiring("x", "i8_t", "[1, 4]", r#"least="-128" most="127""#),
+            port("y", "out", "i8_t", "[1, 4]"),
+        ]
+        .join("\n"),
+        CLAMP_Y,
+    );
+    assert!(!tensor_graph::checks_its_domain(model(&parsed(&whole))));
+    let narrowed = graph_of(
+        "PRO-INT",
+        &[
+            input_requiring("x", "i8_t", "[1, 4]", r#"least="-127" most="127""#),
+            port("y", "out", "i8_t", "[1, 4]"),
+        ]
+        .join("\n"),
+        CLAMP_Y,
+    );
+    assert!(tensor_graph::checks_its_domain(model(&parsed(&narrowed))));
+}
+
+/// Two names of a document that are one name in Rust are refused by name
+/// rather than printed into a unit that does not compile.
+#[test]
+fn two_names_one_in_rust_are_refused_by_name() {
+    let text = graph(&format!(
+        r#"  <sce:op operator="CONST" output="a_b" dtype="i8_t" shape="[1]">1</sce:op>
+  <sce:op operator="CONST" output="aB" dtype="i8_t" shape="[1]">2</sce:op>
+{CLAMP_Y}"#
+    ));
+    let why = rust_lane::signature(model(&parsed(&text))).expect_err("the statics collide");
+    assert_eq!(why, "the CONST a_b and the CONST aB are both `A_B` in Rust");
+
+    // A CONST whose name is a static the unit names itself is held apart.
+    let text = graph(&format!(
+        r#"  <sce:op operator="CONST" output="sce_least_x" dtype="i8_t" shape="[1]">1</sce:op>
+{CLAMP_Y}"#
+    ));
+    rust_lane::signature(model(&parsed(&text))).expect("SCE_LEAST_X_ is apart");
+}
+
+/// The oracle of the numerical harness (`tensor_graphs` of
+/// tests/forge/conformance/numerical_reference.json), which every lane that
+/// lowers a tensor graph is held to bit for bit, is the reference evaluator's
+/// on every case: each case's outputs are what it computes, and each case
+/// that fails gives an input outside the domain.
+#[test]
+fn every_case_of_the_oracle_is_the_reference_evaluators() {
+    let oracle_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/forge/conformance/numerical_reference.json");
+    let oracle: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&oracle_path).expect("the oracle reads"))
+            .expect("the oracle is JSON");
+    let cases = oracle["tensor_graphs"][MLP]["cases"]
+        .as_array()
+        .expect("the oracle states the graph's cases");
+
+    let text = std::fs::read_to_string(resource_dir().join(format!("{MLP}.scxml")))
+        .expect("the graph reads");
+    let parsed = parse_forge_with_imports(
+        &text,
+        DocumentLabel {
+            identifier: MLP,
+            diagnostic_label: "tensor_graph_mlp.scxml",
+        },
+    )
+    .unwrap_or_else(|e| panic!("the graph is read: {e:?}"))
+    .expect("a forge document");
+    let constants = tensor_graph::checked(&parsed, &resource_dir(), "tensor_graph_mlp.scxml")
+        .unwrap_or_else(|e| panic!("the graph is admitted: {e:?}"))
+        .expect("a tensor graph");
+    let graph = model(&parsed);
+
+    let elements = |value: &serde_json::Value, at: usize| -> Vec<i64> {
+        value
+            .as_array()
+            .unwrap_or_else(|| panic!("case {at}: {value} is an array"))
+            .iter()
+            .map(|element| {
+                element
+                    .as_i64()
+                    .unwrap_or_else(|| panic!("case {at}: {element} is an integer"))
+            })
+            .collect()
+    };
+    let (mut computed, mut refused) = (0, 0);
+    for (at, case) in cases.iter().enumerate() {
+        let inputs: BTreeMap<String, Vec<i64>> = case["inputs"]
+            .as_object()
+            .unwrap_or_else(|| panic!("case {at}: the inputs are an object"))
+            .iter()
+            .map(|(name, value)| (name.clone(), elements(value, at)))
+            .collect();
+        let evaluated = tensor_graph::evaluate_graph(graph, &constants, &inputs)
+            .unwrap_or_else(|why| panic!("case {at}: {why}"));
+        match (case.get("fails"), evaluated) {
+            (Some(failure), Evaluation::OutsideDomain(_)) => {
+                assert_eq!(failure, "precondition", "case {at}");
+                refused += 1;
+            }
+            (None, Evaluation::Outputs(outputs)) => {
+                let stated: BTreeMap<String, Vec<i64>> = case["outputs"]
+                    .as_object()
+                    .unwrap_or_else(|| panic!("case {at}: the outputs are an object"))
+                    .iter()
+                    .map(|(name, value)| (name.clone(), elements(value, at)))
+                    .collect();
+                assert_eq!(outputs, stated, "case {at}: {}", case["note"]);
+                computed += 1;
+            }
+            (fails, evaluated) => {
+                panic!("case {at}: the oracle states {fails:?}, the evaluator {evaluated:?}")
+            }
+        }
+    }
+    // A floor, so an oracle that lost its cases does not pass on none.
+    assert!(computed >= 20, "only {computed} cases compute outputs");
+    assert!(refused >= 3, "only {refused} cases fail");
 }

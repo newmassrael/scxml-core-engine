@@ -202,6 +202,11 @@ pub enum RustDeriveCategory {
     /// their state apart (a cut's rows past the bound, a group's values in
     /// another order of change), and a value is what is compared.
     ViewCircuit,
+    /// `tensor_graph.rs.jinja2` — `pub struct <Graph>Outputs`, the outputs of
+    /// the function a tensor graph is (docs/adr/0177, D9): one array of exact
+    /// integers per graph output, so compared and hashed exactly, and copied as
+    /// its arrays are.
+    TensorGraphOutputs,
 }
 
 impl RustDeriveCategory {
@@ -252,6 +257,7 @@ impl RustDeriveCategory {
             Self::SeamAbstractState => &["Debug", "Clone", "PartialEq", "Eq"],
             Self::ViewValue => &["Debug", "Clone", "PartialEq"],
             Self::ViewCircuit => &["Debug", "Clone"],
+            Self::TensorGraphOutputs => &["Debug", "Clone", "Copy", "PartialEq", "Eq", "Hash"],
         }
     }
 
@@ -441,6 +447,7 @@ mod tests {
             RustDeriveCategory::SeamAbstractState,
             RustDeriveCategory::ViewValue,
             RustDeriveCategory::ViewCircuit,
+            RustDeriveCategory::TensorGraphOutputs,
         ] {
             assert!(
                 cat.derives().contains(&"Debug"),

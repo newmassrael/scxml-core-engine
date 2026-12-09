@@ -52461,5 +52461,47 @@
         { "kind": "no_room" }
       ]
     }
+  },
+  "tensor_graphs": {
+    "tensor_graph_mlp": {
+      "fixture": "tensor_graph_mlp",
+      "signature": "tensor_graph_mlp(x: i8_t[1, 4] in [-100, 100], offset: i32_t[1, 3] in [-1000, 1000] x [-2000, 2000] x [0, 500]) -> (cls: i32_t[1], scores: i8_t[1, 3], level: i8_t[1, 3])",
+      "description": "A quantized layer of every operator of the first set (docs/adr/0177, D9; tests/forge/resources/tensor_graph_mlp.scxml): each case gives each graph input's elements in row-major order and each graph output's as TOSA 1.1.0's integer profile defines them, or the failure precondition for an input outside the domain, which the function checks at its entry (D7). Each value is the reference evaluator's (sce-tensor-graph-reference), which sce-build/tests/a_tensor_graph_is_held_to_tosa_integer_profile.rs holds every case to.",
+      "cases": [
+        { "note": "every input zero: each column scores its weight sum times -3, plus the bias", "inputs": { "x": [0, 0, 0, 0], "offset": [0, 0, 0] }, "outputs": { "cls": [0], "scores": [-6, -6, -7], "level": [124, 124, 123] } },
+        { "note": "every element at the most of its domain", "inputs": { "x": [100, 100, 100, 100], "offset": [1000, 2000, 500] }, "outputs": { "cls": [0], "scores": [60, 60, 60], "level": [-83, -83, -83] } },
+        { "note": "every element at the least of its domain", "inputs": { "x": [-100, -100, -100, -100], "offset": [-1000, -2000, 0] }, "outputs": { "cls": [0], "scores": [-50, -50, -50], "level": [91, 91, 91] } },
+        { "note": "mixed signs", "inputs": { "x": [100, -100, 50, -50], "offset": [0, -2000, 500] }, "outputs": { "cls": [0], "scores": [59, -50, -35], "level": [-84, 91, 102] } },
+        { "note": "mixed signs, the other way", "inputs": { "x": [-100, 100, -100, 100], "offset": [1000, 2000, 0] }, "outputs": { "cls": [1], "scores": [-50, 60, 60], "level": [91, -83, -83] } },
+        { "note": "an interior input", "inputs": { "x": [7, -3, 64, -90], "offset": [-321, 1234, 77] }, "outputs": { "cls": [1], "scores": [3, 41, -50], "level": [-126, -97, 91] } },
+        { "note": "x at its zero point and the bias cancelled where the domain allows", "inputs": { "x": [3, 3, 3, 3], "offset": [-7, -7, 0] }, "outputs": { "cls": [2], "scores": [-5, -5, -4], "level": [124, 124, 125] } },
+        { "note": "DOUBLE_ROUND rounds the third channel, of shift 33, to a score a single rounding would not give", "inputs": { "x": [-73, -68, 67, 87], "offset": [-645, 1069, 464] }, "outputs": { "cls": [1], "scores": [-26, -21, -25], "level": [109, 112, 109] } },
+        { "note": "DOUBLE_ROUND, the third channel rounded from a positive value", "inputs": { "x": [66, 85, 89, 68], "offset": [-44, 1858, 217] }, "outputs": { "cls": [1], "scores": [26, 59, 44], "level": [-108, -84, -95] } },
+        { "note": "DOUBLE_ROUND rounds the second channel, of shift 36, to a score a single rounding would not give", "inputs": { "x": [-33, -14, -86, 91], "offset": [-652, 177, 404] }, "outputs": { "cls": [2], "scores": [-50, -28, 60], "level": [91, 107, -83] } },
+        { "note": "two scores equal and greatest: ARGMAX names the first", "inputs": { "x": [44, 51, 56, 34], "offset": [-85, 1851, 355] }, "outputs": { "cls": [1], "scores": [14, 51, 51], "level": [-117, -90, -90] } },
+        { "note": "an input of the domain drawn from a seeded generator, 1 of 16", "inputs": { "x": [40, 35, 10, 63], "offset": [-147, -1185, 161] }, "outputs": { "cls": [2], "scores": [1, -31, 60], "level": [-127, 105, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 2 of 16", "inputs": { "x": [67, -53, -51, -1], "offset": [406, -961, 251] }, "outputs": { "cls": [2], "scores": [27, -50, 60], "level": [-108, 91, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 3 of 16", "inputs": { "x": [93, 70, -55, -73], "offset": [818, 234, 323] }, "outputs": { "cls": [2], "scores": [30, 37, 60], "level": [-105, -100, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 4 of 16", "inputs": { "x": [99, 2, 25, -80], "offset": [882, 194, 138] }, "outputs": { "cls": [0], "scores": [60, 10, -50], "level": [-83, -120, 91] } },
+        { "note": "an input of the domain drawn from a seeded generator, 5 of 16", "inputs": { "x": [22, 95, -48, -21], "offset": [832, -732, 420] }, "outputs": { "cls": [2], "scores": [1, 21, 60], "level": [-127, -112, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 6 of 16", "inputs": { "x": [85, -15, 62, 65], "offset": [-913, -311, 117] }, "outputs": { "cls": [2], "scores": [15, -35, 60], "level": [-117, 102, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 7 of 16", "inputs": { "x": [88, 24, -44, -88], "offset": [939, -278, 454] }, "outputs": { "cls": [2], "scores": [41, 9, 60], "level": [-97, -121, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 8 of 16", "inputs": { "x": [-8, 42, 87, 61], "offset": [-374, 208, 184] }, "outputs": { "cls": [1], "scores": [-6, 10, -50], "level": [124, -120, 91] } },
+        { "note": "an input of the domain drawn from a seeded generator, 9 of 16", "inputs": { "x": [-59, 6, 78, 3], "offset": [273, -145, 78] }, "outputs": { "cls": [1], "scores": [-1, 1, -50], "level": [127, -127, 91] } },
+        { "note": "an input of the domain drawn from a seeded generator, 10 of 16", "inputs": { "x": [-70, 78, 25, -25], "offset": [-436, 1357, 468] }, "outputs": { "cls": [1], "scores": [-50, 60, -50], "level": [91, -83, 91] } },
+        { "note": "an input of the domain drawn from a seeded generator, 11 of 16", "inputs": { "x": [98, -57, -36, -7], "offset": [660, 765, 221] }, "outputs": { "cls": [2], "scores": [51, -21, 60], "level": [-90, 112, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 12 of 16", "inputs": { "x": [-70, 57, 86, 8], "offset": [-767, -1897, 386] }, "outputs": { "cls": [1], "scores": [-44, -15, -50], "level": [95, 117, 91] } },
+        { "note": "an input of the domain drawn from a seeded generator, 13 of 16", "inputs": { "x": [80, -70, 13, 83], "offset": [844, -1522, 253] }, "outputs": { "cls": [0], "scores": [60, -50, 60], "level": [-83, 91, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 14 of 16", "inputs": { "x": [-3, -87, -52, 69], "offset": [386, 709, 475] }, "outputs": { "cls": [2], "scores": [5, -44, 60], "level": [-124, 95, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 15 of 16", "inputs": { "x": [49, 42, 17, 28], "offset": [115, -1478, 458] }, "outputs": { "cls": [2], "scores": [13, -28, 60], "level": [-118, 107, -83] } },
+        { "note": "an input of the domain drawn from a seeded generator, 16 of 16", "inputs": { "x": [-11, -11, -11, -22], "offset": [994, 1185, 218] }, "outputs": { "cls": [0], "scores": [20, 20, 2], "level": [-113, -113, -126] } },
+        { "note": "x[0] one past the most of its domain", "inputs": { "x": [101, 0, 0, 0], "offset": [0, 0, 0] }, "fails": "precondition" },
+        { "note": "offset[2] one below the least of its domain", "inputs": { "x": [0, 0, 0, 0], "offset": [0, 0, -1] }, "fails": "precondition" },
+        { "note": "x[0] the least i8_t, outside its domain", "inputs": { "x": [-128, 0, 0, 0], "offset": [0, 0, 0] }, "fails": "precondition" },
+        { "note": "offset[1] one past the most of its domain", "inputs": { "x": [0, 0, 0, 0], "offset": [0, 2001, 0] }, "fails": "precondition" },
+        { "note": "x[3] one below the least of its domain", "inputs": { "x": [0, 0, 0, -101], "offset": [0, 0, 0] }, "fails": "precondition" },
+        { "note": "every element of offset outside its domain", "inputs": { "x": [0, 0, 0, 0], "offset": [1001, -2001, 501] }, "fails": "precondition" }
+      ]
+    }
   }
 }
