@@ -1141,8 +1141,8 @@ fn a_c11_post_of_a_row_that_views_its_frame_holds_the_slot_of_the_receive_pool()
         "the message alone holds a slot:\n{writer}"
     );
     assert!(
-        !c11.contains("link_events_holder_row_keep_")
-            && !c11.contains("link_events_holder_aim_kept(")
+        !c11.contains("link_events_holder_link_row_keep_")
+            && !c11.contains("link_events_holder_link_aim_kept(")
             && !writer.contains("_wire_gathered_message"),
         "no byte of the body is copied into the entry's slot, and none is aimed at there:\n{c11}"
     );
@@ -1205,7 +1205,7 @@ fn a_c11_post_of_a_row_that_views_its_frame_holds_the_slot_of_the_receive_pool()
             "sce_link_post_t link_events_reader_post_stream(link_events_reader_t *sm, \
              sce_slot_index_t instance,\n        \
              const link_events_stream_received_t *received, const stream_header_frame_t *header);\n"
-        ) && plain.contains("link_events_reader_row_keep_stream_message("),
+        ) && plain.contains("link_events_reader_link_row_keep_stream_message("),
         "and keeps the bytes of a lent body in the entry's slot:\n{plain}"
     );
 }
@@ -2385,18 +2385,23 @@ fn slot_of_the_build_that_writes_no_row(c11: &str, chosen: &str) -> u64 {
 /// the record's JSON took six. So the bound of the byte string is an input of
 /// a build with an inbox and of no other: the header declares the slot of
 /// each, and a machine that is only driven holds none of it, with its trace
-/// port or without. The run trace says no data of an event that carries a
-/// byte string (docs/adr/0156, D17), so the trace port holds no buffer for it.
-/// The copies give the note's tag a bound of 32768 and of 65536 bytes.
+/// port or without. The run trace says the data of the note, whose byte string
+/// the model holds as the sequence of its bytes (docs/adr/0156, D17, as
+/// amended 2026-12-07), so a build with the trace port writes the record's
+/// text into the port's own buffer, sized for the tag's bound and held in that
+/// build alone (section 8, item 8), and no slot. The copies give the note's
+/// tag a bound of 32768 and of 65536 bytes.
 ///
 /// Red if the row is an input of every build (one `#define`), if the trace
 /// port is asked or the inbox is not, if the slot of a build with an inbox
-/// holds the row's text and not its bytes, or if the slot of the build that is
-/// only driven grows with the bound of the byte string.
+/// holds the row's text and not its bytes, if the slot of the build that is
+/// only driven grows with the bound of the byte string, or if the trace port
+/// says no data of the note or holds its text where a build without it holds
+/// it too.
 #[test]
 fn a_c11_machine_that_is_only_driven_holds_no_bytes_of_a_row_it_is_lent() {
     let driven = |bound: u32| -> u64 {
-        let c11 = c11_of(notes_of(
+        let copy = notes_of(
             |codec| {
                 codec.replace(
                     "sce:bit-size=\"tail\" sce:max-size=\"4\"/>",
@@ -2409,7 +2414,13 @@ fn a_c11_machine_that_is_only_driven_holds_no_bytes_of_a_row_it_is_lent() {
                     "",
                 )
             },
-        ));
+        );
+        let said = sce_build::formal::document_model::events_with_data(&copy);
+        assert!(
+            said.iter().any(|held| held == "noted.note"),
+            "the run trace says the data of a note whose byte string is bounded: {said:?}"
+        );
+        let c11 = c11_of(copy);
         let line = slot_input(&c11, "noted.note");
         assert!(
             line.contains("), which a row of a link raises: ")
@@ -2444,9 +2455,27 @@ fn a_c11_machine_that_is_only_driven_holds_no_bytes_of_a_row_it_is_lent() {
             )),
             "the build holds the slot of a build with an inbox to the tag's bound:\n{c11}"
         );
+        let traced = c11
+            .split_once("#define LINK_EVENTS_NOTES_TRACE_DATA_LEN ")
+            .and_then(|(_, rest)| rest.split_once("u\n"))
+            .and_then(|(number, _)| number.parse::<u64>().ok())
+            .unwrap_or_else(|| panic!("the trace port's buffer has a size:\n{c11}"));
         assert!(
-            !c11.contains("_TRACE_DATA_LEN") && !c11.contains("trace_port_coupled_data"),
-            "the trace port writes no text of a row the run trace says no data of:\n{c11}"
+            traced > 6 * u64::from(bound),
+            "the trace port's buffer holds the record's text, each byte of the tag as up \
+             to six of text, and its NUL: {traced}"
+        );
+        let member = "    char trace_data[LINK_EVENTS_NOTES_TRACE_DATA_LEN];\n";
+        let (ahead, _) = c11
+            .split_once(member)
+            .unwrap_or_else(|| panic!("the machine holds the buffer:\n{c11}"));
+        assert!(
+            ahead.rfind("#if LINK_EVENTS_NOTES_TRACE_PORT\n") > ahead.rfind("#endif"),
+            "a build with the trace port alone holds the buffer:\n{c11}"
+        );
+        assert!(
+            c11.contains("SCE_SM_FN static const char *trace_port_coupled_data("),
+            "the trace port writes the note's text from its record:\n{c11}"
         );
         driven
     };
