@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0169, D3, the row of docs/adr/0151, D10: what projects_desk
+     states of its view and not of itself. PROJECTS-1 is the statement of the
+     view TaskProjects, whose projects are a filtered table; no statement of
+     the machine says that what leaves it is the same whatever is in that
+     table, so a set of documents that holds the machine and this document is
+     refused (obligation/property-undeclared). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="projects_desk_properties">
+  <sce:machine src="projects_desk.scxml"/>
+  <sce:guarantee>
+    <sce:noninterference req="PROJECTS-1" view="TaskProjects"/>
+  </sce:guarantee>
+</scxml>

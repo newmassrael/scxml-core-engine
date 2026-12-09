@@ -54,13 +54,15 @@
 //! statechart or a deployment derives nothing yet, and is listed with its
 //! source hash. A statechart of the set that holds a view whose rows have an
 //! audience, a view with a viewer, is refused where no properties document of
-//! it in the set declares `<sce:noninterference>` of that view
-//! (`obligation/property-undeclared`): the construct is used without the
-//! declaration of the property its row names. Where one does, each such
+//! it in the set declares `<sce:noninterference>` of that view, and one that
+//! binds a filtered table where none declares `<sce:noninterference/>` of the
+//! machine (`obligation/property-undeclared`): the construct is used without
+//! the declaration of the property its row names. Where one does, each such
 //! statement is an obligation of this kind of the machine, at the `<data>`
-//! that holds the view: that the machine's self-composed model keeps the
-//! statement's invariant under its specification, as TLC checks it
-//! (docs/adr/0151, D7 and step 4 of its order).
+//! that holds the view or at the machine's root: that the machine's
+//! self-composed model keeps the statement's invariant under its
+//! specification, as TLC checks it (docs/adr/0151, D7 and D10, and steps 4
+//! and 7 of its order).
 //!
 //! The exemption ledger (docs/adr/0169, D4) is a part of it: every
 //! `<sce:exempt>` of the set, the obligation it waives, the element it stands
@@ -85,19 +87,20 @@ use super::document_model::{self, DocumentModel, Options, Slots, SEMANTICS_MODUL
 use super::properties::composition::{self, By, Kept, SPEC};
 use super::properties::deployment::{self, Member};
 use super::properties::{self, declared_noninterference, read_composition, same_file, Unread};
-use super::requires::{self, Connector, Row};
+use super::requires::{self, Connector, Derived, Row};
 use super::theorems::Action;
 use super::toolchain;
 use super::FormalError;
 use crate::forge::drift::{ClosureOptions, DriftHeader, InputClosure};
 use crate::forge::error::{Located, ValidationError};
 use crate::forge::model::{ForgeDocument, ForgeKind, PropertyNoninterference};
+use crate::forge::view::held::{BoundTable, Shown};
 use crate::internal_queue_bound::{InternalQueueBound, Unproven};
 use crate::manifest::DocumentKind;
 use crate::mesh::deploy::{
     parse_deploy, BindingConfig, DeliveryMode, OrderingRequirement, ReceiptMode,
 };
-use crate::model::SCXMLModel;
+use crate::model::{HeldView, SCXMLModel};
 use crate::DocumentLabel;
 
 /// The surface's stability (`SCE_WIRE_CONTRACTS.md`), which the header of
@@ -202,8 +205,10 @@ pub const UNDERIVED: [(&str, &str, &str); 7] = [
         "derived in part by order step 9: of a deployment's bindings and keyed pools, the \
          promise of each connector a causal route, an order, a durable receipt or a lease \
          names; by docs/adr/0151's order step 4, of each view with a viewer a statechart \
-         holds, each statement of it a properties document of the set makes; every other \
-         row of the table waits for what its row names (docs/SCE_ACCEPTED_SUBSET.md)",
+         holds, each statement of it a properties document of the set makes; by its order \
+         step 7, of each statechart that binds a filtered table, each statement of the \
+         machine; every other row of the table waits for what its row names \
+         (docs/SCE_ACCEPTED_SUBSET.md)",
     ),
     (
         "seam-contract",
@@ -689,7 +694,7 @@ pub fn derive_written(
             continue;
         }
         let model = document_model::read_document(&shown, reading.with_features(limits.features))?;
-        views_declared(&model, path, &shown, &stated)?;
+        statements_declared(&model, path, &shown, &stated)?;
         manifest.exemptions.extend(
             model
                 .exemptions
@@ -712,9 +717,10 @@ pub fn derive_written(
         )
         .map_err(Unread::Formal)?;
         let document_hash = source_hash(path, &shown, reading)?;
-        // docs/adr/0151, D7: each statement of a view with a viewer the
-        // machine holds, listed after the machine's inductive obligations.
-        let views = view_obligations(&ViewsOf {
+        // docs/adr/0151, D7 and D10: each statement of two runs of a view with
+        // a viewer the machine holds and of the machine, listed after the
+        // machine's inductive obligations.
+        let views = statement_obligations(&StatementsOf {
             model: &model,
             path,
             shown: &shown,
@@ -837,10 +843,6 @@ pub fn inductive_name(document: &str, candidate: &str, case: &str) -> String {
     format!("{INDUCTIVE}:{document}:{ROOT_NODE}:{candidate}:{case}")
 }
 
-/// The record of the row of docs/adr/0169, D3 whose construct is a view
-/// whose rows have an audience.
-const VIEW_WITH_AN_AUDIENCE: &str = "ADR 0151 D7";
-
 /// The statements of two runs one properties document declares
 /// (docs/adr/0151, D7 and D10), with the machine they are of.
 struct StatedOf {
@@ -853,10 +855,10 @@ struct StatedOf {
 
 /// The statements of two runs the properties documents of `documents`
 /// declare (docs/adr/0151, D7 and D10), each with the machine it is of: what
-/// a machine of the set that holds a view with an audience is held to
-/// ([`views_declared`]), and what its obligations are of
-/// ([`view_obligations`]). A properties document of a deployment declares
-/// none.
+/// a machine of the set that holds a view with an audience or binds a
+/// filtered table is held to ([`statements_declared`]), and what its
+/// obligations are of ([`statement_obligations`]). A properties document of
+/// a deployment declares none.
 fn stated_noninterference(documents: &[PathBuf]) -> Result<Vec<StatedOf>, Unread> {
     let mut stated = Vec::new();
     for path in documents {
@@ -881,64 +883,111 @@ fn stated_noninterference(documents: &[PathBuf]) -> Result<Vec<StatedOf>, Unread
     Ok(stated)
 }
 
+/// The row of D3's table whose obligations `is` names.
+fn row_deriving(is: fn(&Derived) -> bool) -> &'static Row {
+    requires::ROWS
+        .iter()
+        .find(|row| is(&row.derived))
+        .expect("D3's table holds a row of each kind of statement the deriver reads")
+}
+
+/// The first table `held` binds that is a filtered table (docs/adr/0151,
+/// D10): a variable bound to a table a view reads through `<sce:visible>`,
+/// whose rows reach a viewer only as that view's value for the viewer.
+fn filtered_table(held: &HeldView) -> Option<&BoundTable> {
+    held.resolved
+        .as_ref()
+        .expect("a statechart read from its file resolves every view it holds")
+        .tables
+        .iter()
+        .find(|table| table.shown == Shown::Filtered)
+}
+
 /// Refuse the statechart `model`, read from `path` and given as `shown`, where
-/// it holds a view whose rows have an audience, a view with a viewer
-/// (docs/adr/0151, D6), and no properties document of it among `stated`
-/// declares `<sce:noninterference>` of that view, by the alias the statechart
-/// imports it under (docs/adr/0169, D3): the construct is used without the
-/// declaration of its property, refused at the `<data>` that holds the view
-/// with the row of the table it is.
-fn views_declared(
+/// it uses a construct of D3's table whose statement of two runs no
+/// properties document of it among `stated` declares (docs/adr/0169, D3),
+/// refused at the `<data>` that holds the view with the row of the table it
+/// is: a view whose rows have an audience, a view with a viewer
+/// (docs/adr/0151, D6), with no `<sce:noninterference>` of that view, by the
+/// alias the statechart imports it under; and a machine that binds a
+/// filtered table, whose rows leave it as a view's value for a viewer
+/// (docs/adr/0151, D9 and D10), with no `<sce:noninterference/>` of the
+/// machine, at the first `<data>` that binds one.
+fn statements_declared(
     model: &SCXMLModel,
     path: &Path,
     shown: &str,
     stated: &[StatedOf],
 ) -> Result<(), Unread> {
-    let row = requires::ROWS
+    let declared: Vec<&PropertyNoninterference> = stated
         .iter()
-        .find(|row| row.record == VIEW_WITH_AN_AUDIENCE)
-        .expect("D3's table holds the row of a view whose rows have an audience");
-    for held in &model.views {
-        let viewer = held
-            .resolved
-            .as_ref()
-            .expect("a statechart read from its file resolves every view it holds")
-            .viewer;
-        if !viewer {
-            continue;
-        }
-        let declared = stated
-            .iter()
-            .filter(|of| same_file(&of.machine, path))
-            .flat_map(|of| &of.statements)
-            .any(|statement| statement.view.as_deref() == Some(held.view.as_str()));
-        if declared {
-            continue;
-        }
+        .filter(|of| same_file(&of.machine, path))
+        .flat_map(|of| &of.statements)
+        .collect();
+    let refused = |held: &HeldView, row: &Row, subject: String, declaration: String| {
         let at = held.source_location.as_ref();
-        return Err(Unread::Document(Box::new(Located::new(
+        Unread::Document(Box::new(Located::new(
             ValidationError::ObligationPropertyUndeclared {
-                subject: format!("<data id=\"{}\" sce:view=\"{}\">", held.id, held.view),
+                subject,
                 construct: row.construct.to_string(),
                 property: row.property.to_string(),
                 declaration: format!(
-                    "<sce:noninterference req=\"...\" view=\"{}\"/> in the <sce:guarantee> of a \
-                     properties document of the machine",
-                    held.view
+                    "{declaration} in the <sce:guarantee> of a properties document of the machine"
                 ),
             }
             .into(),
             shown,
             at.and_then(|at| at.line),
             at.and_then(|at| at.col),
-        ))));
+        )))
+    };
+    let of_view = row_deriving(|derived| matches!(derived, Derived::ViewStatement));
+    for held in &model.views {
+        let viewer = held
+            .resolved
+            .as_ref()
+            .expect("a statechart read from its file resolves every view it holds")
+            .viewer;
+        if !viewer
+            || declared
+                .iter()
+                .any(|statement| statement.view.as_deref() == Some(held.view.as_str()))
+        {
+            continue;
+        }
+        return Err(refused(
+            held,
+            of_view,
+            format!("<data id=\"{}\" sce:view=\"{}\">", held.id, held.view),
+            format!("<sce:noninterference req=\"...\" view=\"{}\"/>", held.view),
+        ));
     }
-    Ok(())
+    if declared.iter().any(|statement| statement.view.is_none()) {
+        return Ok(());
+    }
+    let of_machine = row_deriving(|derived| matches!(derived, Derived::MachineStatement));
+    match model
+        .views
+        .iter()
+        .find_map(|held| filtered_table(held).map(|table| (held, table)))
+    {
+        Some((held, table)) => Err(refused(
+            held,
+            of_machine,
+            format!(
+                "<data id=\"{}\" sce:view=\"{}\"> binds '{}' to the table '{}', which its view \
+                 filters",
+                held.id, held.view, table.variable, table.table
+            ),
+            "<sce:noninterference req=\"...\"/>".to_string(),
+        )),
+        None => Ok(()),
+    }
 }
 
-/// What the obligations of the views a statechart holds are read from
-/// ([`view_obligations`]).
-struct ViewsOf<'a> {
+/// What the obligations of the statements of two runs of a statechart are
+/// read from ([`statement_obligations`]).
+struct StatementsOf<'a> {
     model: &'a SCXMLModel,
     path: &'a Path,
     shown: &'a str,
@@ -954,15 +1003,17 @@ struct ViewsOf<'a> {
     tools: &'a [(&'static str, &'a str); 3],
 }
 
-/// The obligations of the views with a viewer the statechart `of.model`
-/// holds (docs/adr/0151, D7; docs/adr/0169, D3): of each `<data>` that holds
-/// one, each `<sce:noninterference view>` a properties document of the set
-/// states of its view, that the machine's self-composed model keeps the
+/// The obligations of the statements of two runs the properties documents of
+/// the set make of the statechart `of.model` (docs/adr/0151, D7 and D10;
+/// docs/adr/0169, D3), each that the machine's self-composed model keeps the
 /// statement's invariant under its specification, neither copy passing a
 /// queue's capacity, as TLC checks it, under the viewers the properties
-/// document gives. None where the machine holds no such view; where it holds
-/// one, the self-composition's refusal of a machine it has no model of.
-fn view_obligations(of: &ViewsOf<'_>) -> Result<Vec<Obligation>, Unread> {
+/// document gives: of each `<data>` that holds a view with a viewer, each
+/// `<sce:noninterference view>` of its view; then, where the machine binds a
+/// filtered table, each `<sce:noninterference/>` of the machine, of its root.
+/// None where the machine holds no view with a viewer; where it holds one,
+/// the self-composition's refusal of a machine it has no model of.
+fn statement_obligations(of: &StatementsOf<'_>) -> Result<Vec<Obligation>, Unread> {
     let viewed: Vec<_> = of
         .model
         .views
@@ -972,20 +1023,47 @@ fn view_obligations(of: &ViewsOf<'_>) -> Result<Vec<Obligation>, Unread> {
     if viewed.is_empty() {
         return Ok(Vec::new());
     }
+    // Each node a statement is of, the statement, and the alias of the view a
+    // properties document names it by (none for the machine's).
+    let mut subjects: Vec<(String, String, Option<&str>)> = viewed
+        .iter()
+        .map(|held| {
+            (
+                format!("{ROOT_NODE}/datamodel/{}", held.id),
+                format!(
+                    "{} => []{} /\\ []{}",
+                    super::self_composed::view_spec(&held.id),
+                    super::self_composed::view_invariant(&held.id),
+                    super::self_composed::NO_OVERFLOW
+                ),
+                Some(held.view.as_str()),
+            )
+        })
+        .collect();
+    if of
+        .model
+        .views
+        .iter()
+        .any(|held| filtered_table(held).is_some())
+    {
+        subjects.push((
+            ROOT_NODE.to_string(),
+            format!(
+                "{} => []{} /\\ []{}",
+                super::self_composed::MACHINE_SPEC,
+                super::self_composed::MACHINE_INVARIANT,
+                super::self_composed::NO_OVERFLOW
+            ),
+            None,
+        ));
+    }
     let composed = super::self_composed::write(of.written, of.shown).map_err(Unread::Formal)?;
     let (_, view_text) = super::view_model::MODULE;
     let model = sha256_hex(composed.text.as_bytes());
     let view = sha256_hex(view_text.as_bytes());
     let constants = capacity_constants(of.written.tables.capacities);
     let mut obligations = Vec::new();
-    for held in viewed {
-        let invariant = super::self_composed::view_invariant(&held.id);
-        let statement = format!(
-            "{} => []{invariant} /\\ []{}",
-            super::self_composed::view_spec(&held.id),
-            super::self_composed::NO_OVERFLOW
-        );
-        let node = format!("{ROOT_NODE}/datamodel/{}", held.id);
+    for (node, statement, alias) in &subjects {
         for stated in of
             .stated
             .iter()
@@ -999,7 +1077,7 @@ fn view_obligations(of: &ViewsOf<'_>) -> Result<Vec<Obligation>, Unread> {
             for statement_of in stated
                 .statements
                 .iter()
-                .filter(|declared| declared.view.as_deref() == Some(held.view.as_str()))
+                .filter(|declared| declared.view.as_deref() == *alias)
             {
                 // The properties document gives the run its viewers, so its
                 // digest is read beside the model's.
@@ -1603,12 +1681,13 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
                     model.invariant.len(),
                     model.actions.len()
                 ));
-                // docs/adr/0151, D7: the statements of the views it holds.
-                let views = of.len() - inductive;
-                if views > 0 {
+                // docs/adr/0151, D7 and D10: the statements of two runs of the
+                // views it holds and of the machine.
+                let statements = of.len() - inductive;
+                if statements > 0 {
                     lines.push(format!(
-                        "{}: {views} obligation(s) of the statements of two runs of the views it \
-                         holds, on its self-composed model",
+                        "{}: {statements} obligation(s) of the statements of two runs of the views \
+                         it holds and of the machine, on its self-composed model",
                         document.document
                     ));
                 }
@@ -2809,15 +2888,17 @@ mod tests {
         assert!(listing(&manifest).contains(&bound.line()));
     }
 
-    /// docs/adr/0151, D7; docs/adr/0169, D3: the desk holds a view with a
-    /// viewer in `desk`, and its properties document states DESK-1 of that
-    /// view and DESK-2 of the machine. The statement of the view is one
-    /// obligation of the `<data>` that holds it, stated on the desk's
-    /// self-composed model and read by the properties document's digest; the
-    /// statement of the machine derives none, since its row waits. Turns red
-    /// if `view_obligations` drops a statement, takes one of the machine as
-    /// one of the view, states it under another specification, or leaves out
-    /// the properties document's digest, or if the manifest leaves its schema.
+    /// docs/adr/0151, D7 and D10; docs/adr/0169, D3: the desk holds a view
+    /// with a viewer in `desk`, which filters the projects it binds, and its
+    /// properties document states DESK-1 of that view and DESK-2 of the
+    /// machine. The statement of the view is one obligation of the `<data>`
+    /// that holds it, and the statement of the machine one of the machine's
+    /// root, each stated on the desk's self-composed model under its own
+    /// specification and read by the properties document's digest. Turns red
+    /// if `statement_obligations` drops a statement, takes one of the machine
+    /// as one of the view, states it under another specification, or leaves
+    /// out the properties document's digest, or if the manifest leaves its
+    /// schema.
     #[test]
     fn a_view_statement_is_an_obligation_of_the_data_that_holds_the_view() {
         let desk = guard("view_desk.scxml");
@@ -2832,11 +2913,18 @@ mod tests {
         let names: Vec<&str> = views.iter().map(|o| o.name.as_str()).collect();
         assert_eq!(
             names,
-            vec![format!(
-                "property:{shown}:/scxml/datamodel/desk:ViewDeskSelfComposed:DESK-1"
-            )],
+            vec![
+                format!("property:{shown}:/scxml/datamodel/desk:ViewDeskSelfComposed:DESK-1"),
+                format!("property:{shown}:/scxml:ViewDeskSelfComposed:DESK-2"),
+            ],
             "{:?}",
             listing(&manifest)
+        );
+        let machine = views[1];
+        assert_eq!(machine.node, ROOT_NODE);
+        assert_eq!(
+            machine.statement,
+            "MachineSpec => []MachineNoninterference /\\ []SelfComposedNoOverflow"
         );
         let view = views[0];
         assert_eq!(view.document, shown);
@@ -2853,11 +2941,17 @@ mod tests {
         assert_eq!(inputs.properties, manifest.documents[1].source_hash);
         assert_eq!(manifest.documents[1].kind, "properties");
         assert_ne!(inputs.model, inputs.view);
+        let ObligationInputs::View(of_machine) = &machine.inputs else {
+            panic!("{} reads no view's inputs", machine.name)
+        };
+        assert_eq!(of_machine.model, inputs.model, "one self-composed model");
+        assert_eq!(of_machine.properties, inputs.properties);
+        assert_ne!(machine.key, view.key);
         assert!(
             listing(&manifest).iter().any(|line| line
                 == &format!(
-                    "{shown}: 1 obligation(s) of the statements of two runs of the views it \
-                     holds, on its self-composed model"
+                    "{shown}: 2 obligation(s) of the statements of two runs of the views it \
+                     holds and of the machine, on its self-composed model"
                 )),
             "{:?}",
             listing(&manifest)

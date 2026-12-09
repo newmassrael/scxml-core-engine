@@ -31,9 +31,17 @@
 //! statechart that holds a view with a viewer, each `<sce:noninterference
 //! view>` of that view is an invariant of the machine's self-composed model
 //! under the statement's specification, as TLC checks it (docs/adr/0151, D7
-//! and step 4 of its order). A row whose property a document must declare in
-//! a form of its own, or whose construct the generator does not read yet,
-//! waits for what
+//! and step 4 of its order). The row of a machine that
+//! publishes a value computed from a filtered table is derived of the
+//! statement of the machine: of each statechart that binds a filtered table
+//! (a table a view reads through `<sce:visible>`, whose rows reach a viewer
+//! only as that view's value for the viewer, docs/adr/0151, D9 and D10), each
+//! `<sce:noninterference/>` a properties document of it states is an
+//! invariant of its self-composed model, as TLC checks it: the certification
+//! of D10 proves it for every size, and the model checks it per document
+//! (docs/adr/0151, open question 6). A row whose property a document must
+//! declare in a form of its own, or whose construct the generator does not
+//! read yet, waits for what
 //! [`Derived::Waits`] names: it derives nothing and refuses nothing until
 //! then, so the manifest lists its kind as not wholly derived.
 
@@ -60,7 +68,10 @@ impl Row {
     pub fn declared(&self) -> &'static [Declared] {
         match self.derived {
             Derived::Binding(declared) => declared,
-            Derived::Pool(_) | Derived::ViewStatement | Derived::Waits(_) => &[],
+            Derived::Pool(_)
+            | Derived::ViewStatement
+            | Derived::MachineStatement
+            | Derived::Waits(_) => &[],
         }
     }
 
@@ -68,7 +79,10 @@ impl Row {
     pub fn pooled(&self) -> Option<&'static Connector> {
         match self.derived {
             Derived::Pool(connector) => Some(connector),
-            Derived::Binding(_) | Derived::ViewStatement | Derived::Waits(_) => None,
+            Derived::Binding(_)
+            | Derived::ViewStatement
+            | Derived::MachineStatement
+            | Derived::Waits(_) => None,
         }
     }
 }
@@ -89,6 +103,11 @@ pub enum Derived {
     /// states of that view: its invariant on the machine's self-composed
     /// model (docs/adr/0151, D7 and step 4 of its order).
     ViewStatement,
+    /// Of each statechart that binds a filtered table, each
+    /// `<sce:noninterference/>` a properties document of the machine states:
+    /// its invariant on the machine's self-composed model (docs/adr/0151, D7
+    /// and D10, and step 7 of its order).
+    MachineStatement,
     /// Not derived: what the row waits for.
     Waits(&'static str),
 }
@@ -333,12 +352,7 @@ pub const ROWS: [Row; 12] = [
         property: "`<sce:noninterference/>` of the machine",
         record: "ADR 0151 D10",
         discharged_by: "TLC on the self-composed model",
-        derived: Derived::Waits(
-            "for a rule that names the machines whose statement it requires: the certification \
-             of ADR 0151 D10 (its order step 7) refuses at generation every machine that \
-             publishes a value computed from a filtered table, so none is generated; the \
-             statement and the self-composed model that discharges it are read",
-        ),
+        derived: Derived::MachineStatement,
     },
     Row {
         construct: "a published value a client may subscribe to",
@@ -687,6 +701,12 @@ pub const VIEW_STATEMENT: &str = "derived of each view with a viewer a statechar
      `<sce:noninterference view>` a properties document of the machine states of it, the \
      invariant `ViewNoninterference_<id>` of the machine's self-composed model";
 
+/// What the table says of the row [`Derived::MachineStatement`] derives.
+pub const MACHINE_STATEMENT: &str =
+    "derived of each statechart that binds a filtered table, whose rows reach a viewer only as a \
+     view's value for that viewer: each `<sce:noninterference/>` a properties document of the \
+     machine states, the invariant `MachineNoninterference` of the machine's self-composed model";
+
 /// The head of the table `docs/SCE_ACCEPTED_SUBSET.md` prints.
 pub const APPENDIX_HEAD: [&str; 2] = [
     "| Construct | Property the document must declare | Record | Discharged by | Derived |",
@@ -723,6 +743,7 @@ pub fn appendix() -> Vec<String> {
                 connector.module, connector.promise
             ),
             Derived::ViewStatement => VIEW_STATEMENT.to_string(),
+            Derived::MachineStatement => MACHINE_STATEMENT.to_string(),
             Derived::Waits(why) => format!("waits {why}"),
         };
         lines.push(format!(

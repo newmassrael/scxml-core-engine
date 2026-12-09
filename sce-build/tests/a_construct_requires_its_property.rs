@@ -226,23 +226,7 @@ fn a_binding_that_declares_no_promise_derives_nothing() {
 #[test]
 fn a_view_with_an_audience_is_refused_without_its_declaration() {
     let machine = fixture("projects_desk.scxml");
-    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
-        .arg("--error-format=json")
-        .args(["formal", "obligations", shown(&machine)])
-        .output()
-        .expect("sce-codegen runs");
-    let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert_eq!(ran.status.code(), Some(3), "{stderr}");
-    assert!(
-        ran.stdout.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&ran.stdout)
-    );
-    let record: Value = stderr
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|value| value.get("code").is_some())
-        .expect("a diagnostic record");
+    let record = refused(&[shown(&machine)]);
     assert_eq!(record["code"], "obligation/property-undeclared", "{record}");
     assert_eq!(record["stage"], "validation");
     assert_eq!(record["spec"], "ADR 0169 D3");
@@ -257,13 +241,70 @@ fn a_view_with_an_audience_is_refused_without_its_declaration() {
     );
 }
 
+/// The refusal of a construct used without its declaration, as
+/// `--error-format=json` writes it: exit 3, nothing on stdout, and the one
+/// diagnostic record on stderr.
+fn refused(documents: &[&str]) -> Value {
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--error-format=json")
+        .args(["formal", "obligations"])
+        .args(documents)
+        .output()
+        .expect("sce-codegen runs");
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(3), "{stderr}");
+    assert!(
+        ran.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&ran.stdout)
+    );
+    stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|value| value.get("code").is_some())
+        .expect("a diagnostic record")
+}
+
+/// The row of a machine that publishes a value computed from a filtered
+/// table (docs/adr/0151, D10): the machine binds the projects, which its view
+/// filters, so the rows of that table leave it as the view's value for a
+/// viewer; a properties document that states noninterference of the view and
+/// not of the machine leaves the construct without its declaration, refused
+/// under `obligation/property-undeclared` at the variable that holds the
+/// view, naming the filtered table and the declaration to write. Turns red if
+/// `obligations::statements_declared` passes over a machine that binds a
+/// filtered table, or reads a statement of the view as one of the machine.
+#[test]
+fn a_filtered_table_is_refused_without_the_statement_of_the_machine() {
+    let machine = fixture("projects_desk.scxml");
+    let properties = fixture("projects_desk_properties.scxml");
+    let record = refused(&[shown(&machine), shown(&properties)]);
+    assert_eq!(record["code"], "obligation/property-undeclared", "{record}");
+    assert_eq!(record["stage"], "validation");
+    assert_eq!(record["spec"], "ADR 0169 D3");
+    let message = record["message"].as_str().expect("a message");
+    assert!(
+        message.contains(
+            r#"<data id="desk" sce:view="TaskProjects"> binds 'projects' to the table 'projects', which its view filters"#
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains("a machine that publishes a value computed from a filtered table"),
+        "{message}"
+    );
+    assert!(
+        message.contains(r#"write <sce:noninterference req="..."/> in the <sce:guarantee>"#),
+        "{message}"
+    );
+}
+
 /// The row of a view whose rows have an audience, derived (docs/adr/0151,
 /// D7): the desk and the properties document that states DESK-1 of its view
 /// derive one obligation, of the `<data>` that holds the view, stated on the
-/// desk's self-composed model; DESK-2, a statement of the machine, derives
-/// none while its row waits. Turns red if a statement of a view a properties
-/// document makes is not read as an obligation of the machine, or the
-/// manifest leaves its schema.
+/// desk's self-composed model. Turns red if a statement of a view a
+/// properties document makes is not read as an obligation of the machine, or
+/// the manifest leaves its schema.
 #[test]
 fn a_view_with_an_audience_derives_the_statement_its_properties_make() {
     let desk = fixture("view_desk.scxml");
@@ -273,7 +314,12 @@ fn a_view_with_an_audience_derives_the_statement_its_properties_make() {
         .as_array()
         .expect("the obligations")
         .iter()
-        .filter(|obligation| obligation["kind"] == "property")
+        .filter(|obligation| {
+            obligation["kind"] == "property"
+                && obligation["node"]
+                    .as_str()
+                    .is_some_and(|node| node.starts_with("/scxml/datamodel/"))
+        })
         .collect();
     assert_eq!(views.len(), 1, "{manifest}");
     assert_eq!(
@@ -294,10 +340,74 @@ fn a_view_with_an_audience_derives_the_statement_its_properties_make() {
     );
 }
 
+/// The row of a machine that publishes a value computed from a filtered
+/// table, derived (docs/adr/0151, D10): the desk binds the projects, which
+/// its view filters, and the properties document that states DESK-2 of the
+/// machine derives one obligation of the machine's root, stated on the same
+/// self-composed model as DESK-1 under the machine's specification. Turns red
+/// if a statement of the machine is not read as an obligation, is taken as
+/// one of a view, or the manifest leaves its schema.
+#[test]
+fn a_machine_that_binds_a_filtered_table_derives_the_statement_of_the_machine() {
+    let desk = fixture("view_desk.scxml");
+    let properties = fixture("view_desk_properties.scxml");
+    let manifest = manifest(&[shown(&desk), shown(&properties)]);
+    let of_machine: Vec<&Value> = manifest["obligations"]
+        .as_array()
+        .expect("the obligations")
+        .iter()
+        .filter(|obligation| obligation["kind"] == "property" && obligation["node"] == "/scxml")
+        .collect();
+    assert_eq!(of_machine.len(), 1, "{manifest}");
+    assert_eq!(
+        of_machine[0]["name"],
+        format!(
+            "property:{}:/scxml:ViewDeskSelfComposed:DESK-2",
+            shown(&desk)
+        )
+    );
+    assert_eq!(
+        of_machine[0]["statement"],
+        "MachineSpec => []MachineNoninterference /\\ []SelfComposedNoOverflow"
+    );
+    assert_eq!(of_machine[0]["dischargers"], serde_json::json!(["tlc"]));
+    assert_eq!(
+        of_machine[0]["inputs"]["properties"],
+        manifest["documents"][1]["source_hash"]
+    );
+}
+
+/// The statement of the machine of the leak, which publishes how many
+/// projects it holds, is derived as the desk's is: generation refuses the
+/// leak (`view/filtered-table-flows-out`), and its model is still written,
+/// so the obligation LEAK-2 is listed and its discharge is TLC's, which finds
+/// the pair of runs that breaks it (`ViewLeakSelfComposed_publishes.cfg` in
+/// `docs/formal/models.json`). Turns red if the deriver reads a machine's
+/// statement only where generation would accept the machine.
+#[test]
+fn the_statement_of_a_machine_that_leaks_is_an_obligation_of_it() {
+    let leak = fixture("view_leak.scxml");
+    let properties = fixture("view_leak_properties.scxml");
+    let manifest = manifest(&[shown(&leak), shown(&properties)]);
+    let of = |tail: &str| format!("property:{}:{tail}", shown(&leak));
+    let names: Vec<String> = each(&manifest, "name")
+        .into_iter()
+        .filter(|name| name.starts_with("property:"))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            of("/scxml/datamodel/desk:ViewLeakSelfComposed:LEAK-1"),
+            of("/scxml:ViewLeakSelfComposed:LEAK-2"),
+        ]
+    );
+}
+
 /// Every row the generator does not derive says what it waits for, and the
 /// rows it derives are the three whose construct names its property and the
-/// row of a view whose rows have an audience. Turns red if a row is derived
-/// with no case above, or waits for nothing.
+/// rows of a view whose rows have an audience and of a machine that binds a
+/// filtered table. Turns red if a row is derived with no case above, or
+/// waits for nothing.
 #[test]
 fn every_row_that_derives_nothing_says_what_it_waits_for() {
     let mut derived = Vec::new();
@@ -311,7 +421,7 @@ fn every_row_that_derives_nothing_says_what_it_waits_for() {
                 assert!(!connector.runs.is_empty(), "{}", row.construct);
                 derived.push(row.construct);
             }
-            Derived::ViewStatement => derived.push(row.construct),
+            Derived::ViewStatement | Derived::MachineStatement => derived.push(row.construct),
             Derived::Waits(why) => {
                 assert!(why.starts_with("for "), "{}: {why}", row.construct);
             }
@@ -321,6 +431,7 @@ fn every_row_that_derives_nothing_says_what_it_waits_for() {
         derived,
         vec![
             "a view whose rows have an audience (who may read, ADR 0151 D5)",
+            "a machine that publishes a value computed from a filtered table",
             "a causal route",
             "a lease or a fence",
             "a binding that declares `ordering:`, `delivery:` or `receipt:`",
