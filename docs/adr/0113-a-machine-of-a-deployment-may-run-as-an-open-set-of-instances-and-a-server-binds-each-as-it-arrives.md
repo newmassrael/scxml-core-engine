@@ -8,6 +8,8 @@
   An instance's restore from a checkpoint of its own, left open by step 5, was decided on 2026-11-28 and is told there.
   Amended 2026-12-05, in D7: a machine a deployment serves as a keyed pool (`sessions:`) is kept, by a C11 host and a
   Rust one generated `--no-std`, in storage the host lends; each decision is dated in "D7, amended 2026-12-05".
+  Amended 2026-12-09, in D4 and D6: a session's bindings of instances are checked against the store when the session
+  is loaded, and an instance the store no longer holds is unbound there; told in "D4 and D6, amended 2026-12-09".
 - Amended by: ADR 0116 (D1, D6 and D7): who an incarnation acts for, the "for whom" D1 left to a record of its own, is
   a delegation the membership holds from the confirmation that bound it to the incarnation's end, ended by D5's
   condition of the write and the fence as every incarnation is; a fact a session says and an audit entry a run appends
@@ -310,6 +312,31 @@ from templates under `tools/codegen/templates/mesh_router/`, read from `topology
 the host core's peer table is written from, so the two forms cannot read one deployment two ways. `--no-std` reaches
 the deployment's stage of the build (`MeshTarget`), since it alone tells a Rust host that has the core from one that
 has not.
+
+### D4 and D6, amended 2026-12-09: a binding is checked against the store when its session is loaded
+
+- **Why.** The store writes the end of a membership (`MembershipStore::end_expired`, `end_revoked`), and a session
+  learned of it only by an input the pool put in its inbox (`Input::EndMember`), told to the sessions in memory whose
+  routers bind the instance. Two windows let a session keep a binding the store had ended. A stop that comes between
+  the store's end and the tell saves the session still bound. A session out of memory is told nothing, since the pool
+  knows the instances only of the sessions it holds. The store's end and a session's checkpoint are two writes, and no
+  transaction joins them.
+- **Decision.** The store is the one record of who is a member, and a binding is held to it by state, not by the
+  arrival of an event. When the pool loads a session from its checkpoint, before the session takes any input, it reads
+  the store's membership of every instance of an open machine the checkpoint binds. An instance the store holds no
+  member of, or holds one whose end (`Member::ends_ms`) is at or before the moment of the load, is unbound exactly as
+  `Input::EndMember` unbinds it (`Endpoint::remove_peer`: its link let go as a lost one, what the session kept of it
+  and its place among `max_instances` dropped), and the session's next write keeps that. A store that cannot be read
+  refuses the load, as every other read of the store a load makes does.
+- **The tell stays**, for the sessions in memory, so that an end reaches a running session without waiting for its
+  next load. It is put in an inbox with the pool's table held and the stop read there, as every admit is: an end told
+  before a stop is applied before the stop saves the session, and one the stop came before is told to no session, the
+  session's next load unbinding the instance.
+- **Unchanged.** A member that stands is judged by its completion records and the store's mark as D5 says, by the run
+  that takes its envelope. An instance's outbox ends with its membership as D4 says, whether or not a session binds it.
+- **What a store keeps for it** is a function of the membership conformance kit,
+  `an_ended_member_is_ended_to_every_handle`: a member that ended is ended to every handle of the store, removed by a
+  sweep or by a revocation, and one that ran out and was not yet removed is answered with the end it ran out at.
 
 ### Not in scope
 
