@@ -14,8 +14,8 @@
 # with `set-section-coverage-expectation`. The atomic store is the sole SSOT;
 # humans read the committed EPUB (.atomic/epub/, pinned below).
 #
-# The citation gate below has no scan path yet: no source implements a TOSA
-# operator before the reference evaluator of ADR 0177's order of work, step 3.
+# The citation gate below scans the reference evaluator of ADR 0177's order of
+# work, step 3, the first source that implements a TOSA operator.
 
 # Rooted at the SCE repo root so cited and implemented code paths are canonical,
 # as the sibling workspaces are (R386 anchor resolve).
@@ -56,20 +56,25 @@ medium_name = "spec_mirror"
 [commit_ledger]
 severity = "warn"
 
-# Code-citation defense (validate-code-refs), for the code still to come.
+# Code-citation defense (validate-code-refs).
 #
-# `paths` is empty because no source of this repository implements a TOSA
-# operator yet; the reference evaluator (ADR 0177, order of work step 3) is the
-# first tree to enrol here, with its §tosa- cites bound to the sections it
-# implements. Mnemosyne R783 still asks that every Rust source be either
-# scanned or declared out, so the trees below are declared out. Measured
-# 2026-12-02 over every tracked file: not one carries a §tosa- token (the one
-# file naming the namespace, ADR 0177, writes it as a code span), so declaring
-# them swallows no citation from this gate; the R840 exclusion-integrity axis
-# names any cite that later lands in one of them, and the ledger-existence
-# sweep holds it to an existing section wherever it lands.
+# `paths` enrols the reference evaluator's sources (ADR 0177, order of work
+# step 3, `sce-tensor-graph-reference`), the first tree that implements a TOSA
+# operator, with its §tosa- cites bound to the sections it implements; a later
+# lowering enrols here as it lands. Mnemosyne R783 still asks that every Rust
+# source be either scanned or declared out, so the trees below are declared out;
+# the enrolled sources sit under `backends/` and are read all the same, since a
+# declaration subtracts nothing from what the gate reads (Mnemosyne R860), as
+# the Mesh ledger reads its files under the same prefix. Measured 2026-12-02
+# over every tracked file outside the enrolled sources: not one carries a
+# §tosa- token (the one file naming the namespace, ADR 0177, writes it as a code
+# span), so declaring them swallows no citation from this gate; the R840
+# exclusion-integrity axis names any cite that later lands in one of them, and
+# the ledger-existence sweep holds it to an existing section wherever it lands.
 [plugins.set_equality_validator]
-paths = []
+paths = [
+    "backends/rust/tensor-graph-reference/src",
+]
 scan_exclusions = [
     "backends/",
     "sce-build/",

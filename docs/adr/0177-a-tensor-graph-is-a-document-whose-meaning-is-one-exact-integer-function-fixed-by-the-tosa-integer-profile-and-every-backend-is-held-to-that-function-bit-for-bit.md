@@ -3,6 +3,8 @@
 - Status: Proposed (2026-12-02) under the owner's standing rule (the most long-term correct structure, textbook in its
   foundations, cost ignored; decided, not asked). Q1, a licence question, was the owner's and is answered in
   "Answers (2026-12-02)".
+- Built 2026-12-09: step 3's reference evaluator for the first operator set, without its Verus specification and the
+  run of the TOSA reference model ("Order of work", step 3).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -269,6 +271,22 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
    gates.
 3. The reference evaluator crate and its Verus specification, for the first operator set (D4, D9.3), with the TOSA
    reference model run over its fixtures (D9.2).
+   - Built 2026-12-09: the crate, `backends/rust/tensor-graph-reference` (`sce-tensor-graph-reference`, `no_std` with
+     `alloc`, no dependency). It computes CONST, IDENTITY, RESHAPE, ADD, CLAMP, MATMUL, RESCALE and ARGMAX as their
+     operation functions define them, over `bool_t`, `i4_t` (EXT-INT4), `i8_t`, `i16_t` and `i48_t` (EXT-INT16) and
+     `i32_t`, with `DOUBLE_ROUND` (EXT-DOUBLEROUND); each element is held as the signed reading of its bits. An
+     operator returns its output or the condition that does not hold, named as the specification writes it: an
+     argument its table does not admit, an `ERROR_IF` that holds or a `LEVEL_CHECK` that fails at "No level", each
+     of which makes the graph invalid, or a `REQUIRE` that fails, which makes the result unpredictable (D2). A
+     condition the operation function states inside its loop and that reads no element is judged once before the
+     first element, so a tensor of no element is held to it too. The sources are the first tree the `tosa` ledger
+     enrols, each `§tosa-` cite bound to the section it implements. Its test,
+     `backends/rust/tensor-graph-reference/tests/the_first_operators_compute_what_tosa_defines.rs`, holds each operator
+     to values worked by hand from the pseudocode and each refusal to its condition.
+   - Not built: the Verus specification (D9.3), and the run of the TOSA reference model over the fixtures (D9.2),
+     which is where RESCALE with `output_unsigned` is to be held first: `apply_clip_u<i32_t>` reads the 32-bit
+     result unsigned, so a negative result clips to the most value of the output, and the crate computes what the
+     pseudocode writes.
 4. The grammar: `sce-forge-ext.xsd`, the parser, the AST export, the codes and their acceptance rows, the kind
    catalog's entry with an example document (D5, D10).
 5. The obligations of D2 derived per operator instance and discharged over D7's domain (ADR 0169).

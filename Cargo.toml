@@ -32,6 +32,9 @@ members = [
     "backends/rust/forge-conformance",
     # The reference evaluator of a view (docs/adr/0151, D11), and the viewer's rules it proves T1 of.
     "backends/rust/view-reference",
+    # The reference evaluator of a tensor graph (docs/adr/0177, D9): TOSA's integer operators as
+    # its pseudocode defines them.
+    "backends/rust/tensor-graph-reference",
     "backends/rust/deploy-conformance",
     "backends/rust/feature-conformance",
     "backends/rust/link-runtime",

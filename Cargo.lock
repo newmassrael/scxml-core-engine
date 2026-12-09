@@ -4421,6 +4421,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-tensor-graph-reference"
+version = "0.1.0"
+
+[[package]]
 name = "sce-ttcn3-validator"
 version = "0.1.0"
 dependencies = [
