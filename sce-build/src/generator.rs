@@ -791,7 +791,7 @@ impl std::str::FromStr for Language {
 /// `parsed.imports` and so named the *direct* imports only, leaving an
 /// `algorithm → codec → codec` chain's leaf undeclared while editing it
 /// still changed the compiled document's `source-hash`.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct GeneratedOutput {
     pub files: Vec<(String, String)>, // (filename, content)
     /// Canonical paths of the external inputs this compile read.
