@@ -6,6 +6,9 @@
   (`cpp-interface-standard`) to every gate that runs on Linux.
 - Related: ADR 0120 (a landing is judged by the gates its change reaches; CI audits after landing, a red is repaid by
   a follow-up commit).
+- Amended by: ADR 0215 (2026-12-09), D2: an image's address is the digest of its build context, one signed workflow
+  builds it once off every judgment, and a judgment runs it only by the digest whose signature and provenance it
+  verified; the runner builds and pushes no image.
 
 ## Context
 
