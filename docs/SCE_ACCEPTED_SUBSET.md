@@ -14342,6 +14342,7 @@ and its decode refuses a frame whose gate selects the other.
 
 ## Appendix — `DiagnosticCode` index (743 codes)
 ## Appendix — `DiagnosticCode` index (738 codes)
+## Appendix — `DiagnosticCode` index (739 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in

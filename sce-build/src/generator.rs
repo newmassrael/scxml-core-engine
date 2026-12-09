@@ -5221,7 +5221,7 @@ fn render_rust(
     // takes only a depth proven from its document. The external queue's declared
     // capacity states what the host delivers, and the runtime's default is a
     // guess; neither sizes this queue there.
-    if let (true, crate::internal_queue_bound::InternalQueueBound::NotProven { reason }) =
+    if let (true, crate::internal_queue_bound::InternalQueueBound::NotProven { reason, .. }) =
         (options.no_std, &internal_queue)
     {
         return Err(GenerateError::CodegenNoStdInternalQueueUnbounded {

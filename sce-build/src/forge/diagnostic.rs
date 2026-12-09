@@ -29401,9 +29401,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            744,
+            745,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 744 distinct variants to match the DiagnosticCode \
+             expected 745 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
