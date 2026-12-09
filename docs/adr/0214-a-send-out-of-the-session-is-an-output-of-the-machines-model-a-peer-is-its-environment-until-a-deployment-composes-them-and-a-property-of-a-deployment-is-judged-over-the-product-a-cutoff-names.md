@@ -120,7 +120,7 @@ the session, and every other refused by name.
 | no `target` | the session's own external queue, as before |
 | `target="#_internal"` | the internal queue, as before |
 | `target` `#_parent`, `#_<invokeid>`, `#<peer>`, the origin of an instance | an output, `to` the target as written (D1) |
-| `target` `#_scxml_<sessionid>`, `sce://scxml/<id>` | refused: `a target that names a session by its id`; whether it is the session itself is not known where the document is read |
+| `target` `#_scxml_<sessionid>`, `sce://scxml/<id>` | the session itself or nothing (the amendment of 2026-12-09, S9 to S12): the empty id, and the id the model chose for the session as it started, is the session's own external queue, as no `target` is; any other id raises `error.communication`, sends nothing and ends the block. A location is read by its percent-decoding to UTF-8; one whose encoding is not well formed, or whose bytes are no UTF-8 text, is refused, `a session's location that decodes to no text` |
 | `targetexpr` | a choice among the values its `sce:targets` declare (ADR 0005, decision 3), by the text the expression computes: each declared value is the destination it would be as a written `target`, tried in the order declared. A text that is none of them, or is `undefined`, raises `error.communication` on the internal queue where the document declares the event, sends nothing and ends the block, judged before the event's data is read; an expression that fails raises `error.execution`. A declared value with no translation as a `target` is refused under that target's name, and one that is a peer of a deployment or the route to the instances of an open machine as `a targetexpr that may name a peer of a deployment or an instance of an open machine` (order step 9) |
 | `event` | the event's variant, as before |
 | `eventexpr` | where the expression is a text the document writes, or a choice among such texts (`c ? 'a' : 'b'`, nested as deep as it is written): the send of each name under the condition that chooses it, the condition a computation like any other. An empty name is the argument error (`error.execution`, nothing sent). Out of the session every name goes. To the session itself a name is delivered as the lanes resolve a computed name: where the document's events hold it or a token prefix of it, or a transition takes any event; else no transition could take it, every lane drops it, and the model puts it on no queue. An expression that reads its name from a text `<data>` is the send of each name the place can hold, chosen by the name it holds, where the document writes every one: its `expr` and each `<assign>` to it compute a text the document writes or a choice among such texts, and nothing else writes it (no input, value of the deployment, of the journal or of whoever opens the machine, no lift, generated id, `<foreach>` or other statement). The place holds one of them, so the last is chosen where it holds none of the others. An expression that reads any other place is refused, `an eventexpr that is no choice among names the document writes`: a model's events are the ones its document writes, the data model declares no set of names as it does of targets, and a text such a place holds may be any. An enum place is no name: an `eventexpr` is a text, which no enum is. A fact said into the journal names its event as written |
@@ -633,9 +633,11 @@ of it, refused at that observation with why (ADR 0190, D4).
      instance opened under an id, the ids the values the exploration names for the family, and a send to the text
      the sender computes taken by the instance that stands under it, or failing as the runtime fails it where none
      does (`error.communication`).
-   - (c) A target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`): each session of the product
-     has the id the runtime gives it, and the same function reads the target to a session, the sender itself among
-     them; a target that names no session fails as (b)'s.
+   - (c) A target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`), written or among the
+     `sce:targets` (S9 to S12): the session's id chosen once as it starts, among the ids its targets name and one
+     no target names, a send to it the session's own and a send to any other id failing as the runtime fails it
+     (`error.communication`). There is no route by a session's id between the members of a deployment, and the
+     product makes none.
    - (d) A child session an `<invoke>` of a SCXML document starts, inside its parent's model (D6): the child's
      document a copy for each `<invoke>` element, which holds at most one child at once, started when its state is
      entered and cancelled when it is left; `#_<invokeid>` taken to the copy, the child's `#_parent` to the parent,
@@ -697,6 +699,43 @@ and Dill 1996, symmetry).
   session of the entry's key, as S4 gives it an event; a family keyed otherwise reads no key from an entry and is
   refused by name. A journal kept by a family of more than one session is refused by name until the product
   instantiates `JournalService.tla` with a stream for each session.
+
+- **S9. There is no route by a session's id between the members of a deployment, and the product makes none.**
+  Every lane's SCXML Event I/O Processor reads `#_scxml_<id>` and `sce://scxml/<id>` by one table: the empty id
+  and the session's own id are its own external queue, the id of the session that invoked it is its parent, the id
+  of a child it invoked that still runs is that child, and any other id is `error.communication`. A member of a
+  deployment is a root session: it has no parent, and until order step 11 (d) it invokes no child; the members
+  reach each other by name (`#<peer>`) over the wires D6 composes, never by a session's id. So the product adds no
+  path the runtime does not have: a member's send to a session's id is judged inside the member's own model,
+  alone or as a copy in a product, and a member that names another member's session by its id fails as the
+  runtime fails it.
+- **S10. A session's id is chosen once, as it starts.** The runtime gives a session the id its host gives, or one it
+  draws, the text of a version 4 UUID. Which, the document does not say, so the model chooses it as the session
+  starts, as it chooses a value the deployment supplies (ADR 0109, D12): one of the non-empty ids the document's
+  session targets name (each written `#_scxml_<id>`, and each such value among the `sce:targets`, a location
+  decoded), or one more, an id none of them names. That one is written in the shape of a drawn id
+  (`00000000-0000-4000-8000-000000000000`) and moved, its last group counted up, until it is none of the named ids,
+  so no target the document writes is it. The choice is held under a field of the model's own,
+  `_x_sessionid`, which no `<data>` may take, as a text: the sequence of its code points, the one representation
+  in which the model compares every text a `targetexpr` computes with the values it may take. A document that
+  names no non-empty id holds no such field, and its model is the one it was.
+- **S11. A send to a session's id is a send to the session itself, or fails.** The empty id (`#_scxml_`) is the
+  session's own external queue, at once or when the delay is over, as a send of no target. A non-empty id is that,
+  where the id chosen is it, and otherwise raises `error.communication` on the internal queue where the document
+  declares the event, sends nothing and ends the block, judged before the event's data is read, as a computed
+  target that is none of its values is (D2). A location is the id its percent-decoding to UTF-8 spells: an
+  `sce://scxml/` with nothing after it addresses no session and is refused as a target the processor cannot
+  address; one whose escapes are not each `%` and two hex digits, or whose bytes are no UTF-8 text, is refused by
+  name, `a session's location that decodes to no text`.
+- **S12. A run says no session's id.** No lane's run trace and no observed run names the id a session ran under. A
+  recorded run's datamodel is the document's variables in the saved form (ADR 0156, D17), so the judge holds the
+  model's datamodel to it over the fields the saved form has, and leaves the fields of the model's own to the model:
+  the session's id, the turn's instant (ADR 0172, D3) and what a lift reads (ADR 0163, D15). The judge wrote the datamodel
+  a run said against the model's whole record before, of which a run of a document whose model holds the instant
+  or a lift's choice says no value. A scenario written from a behaviour (D11) gives
+  no session's id, and a lane's session then runs under one it draws, the id no target names: a behaviour in which
+  the session has an id a target names is no run a lane replays, and is refused as one in which a lift took the
+  model's choice is (ADR 0163, D15).
 
 ## Sources
 
