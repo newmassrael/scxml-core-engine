@@ -148,7 +148,11 @@ can converse) which reads the bundle through read tools only.
   shown on a whole run of a design). Nothing reached it before, because a labels file came from outside.
   Editing labels in the application makes it reachable. Until SCE escapes `<` in what it embeds, the frame
   above is the only protection, and the application does not offer the simulator, or accept a label that
-  holds `<`, without it. The fix belongs in SCE and is not made here.
+  holds `<`, without it. The fix belongs in SCE and is not made here. Fixed in SCE on 2026-12-09: the page writes
+  its data through `views.script_json`, which writes `<`, `>`, `&`, U+2028 and U+2029 as the JSON escapes of
+  the same characters, so a label reads back as written and cannot end the script
+  (`tools/authoring/tests/test_a_statechart_is_shown_as_a_table_a_timeline_and_a_simulator.py`,
+  `ThePagesKeepTheOwnersWordsAsData`). The frame above is still how the application shows every page SCE wrote.
 - A reading that SCE makes in minutes (the simulator took 100 to 180 seconds for 625 situations, and
   seconds for a small design) is a job with a progress and a refusal, which a screen that appeared at once
   would hide.

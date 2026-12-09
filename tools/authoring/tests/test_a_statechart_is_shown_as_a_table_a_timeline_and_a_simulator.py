@@ -18,7 +18,8 @@ import tempfile
 import unittest
 
 from sce_author.views import (FINISHED, Labels, ViewError, build, describe_cond, explore, name_html, output_names,
-                              play, read_machine, table_model, timeline_model, timelines_html)
+                              play, read_machine, script_json, simulator_html, simulator_model, table_model,
+                              timeline_model, timelines_html)
 from sce_author.verify import _default_codegen
 
 GATE = """<?xml version="1.0" encoding="UTF-8"?>
@@ -216,6 +217,47 @@ class TheTableIsTheDocumentsOwnStructure(Work):
         self.assertEqual("second", names["x-b:on"])
         self.assertEqual("x-a:on", names["x-a:on"])
         self.assertEqual("off", names["x-a:off"])
+
+
+class ThePagesKeepTheOwnersWordsAsData(Work):
+    """A label and a note are free text, and the simulator's page carries them in its script as data. Nothing
+    such a text holds may end that script or start markup of its own (docs/adr/0033, the defect it records)."""
+
+    HOSTILE = ("</script><script>window.taken = 1</script>", "</SCRIPT >", "<!-- <script>", "a & b > c",
+               "line\u2028and\u2029paragraph", "back\\</script>")
+
+    def test_a_value_written_for_a_script_reads_back_as_itself_and_holds_no_markup(self) -> None:
+        value = {"names": list(self.HOSTILE), "</script>": "key", "plain": "words, 1 and 2"}
+        written = script_json(value)
+        self.assertEqual(value, json.loads(written))
+        for unsafe in ("<", ">", "&", "\u2028", "\u2029"):
+            self.assertNotIn(unsafe, written)
+
+    def test_a_label_that_ends_a_script_stays_a_label_on_the_simulators_page(self) -> None:
+        machine = read_machine(self.write("gate.scxml", GATE))
+        labels = Labels(states={"closed": self.HOSTILE[0], "opening": {"label": self.HOSTILE[1],
+                                                                        "note": self.HOSTILE[2]}},
+                        events={"open": self.HOSTILE[3]}, data={"tries": self.HOSTILE[4]})
+        # The graph the engine's walk would write for the gate's first press, written here so that the page is
+        # made without the generator.
+        graph = {"nodes": [{"cfg": ["closed"], "data": {"tries": 0}, "finished": False},
+                           {"cfg": ["opening"], "data": {"tries": 1}, "finished": False}],
+                 "alphabet": [{"kind": "event", "name": "open"}],
+                 "edges": [[[1, ["x-host:motor"], 0]], [None]],
+                 "checked": {"steps": 1, "differences": 0}}
+        page = simulator_html(machine, graph, labels, "en")
+        # The page's one script ends where the page ends it, and nothing in it opens a comment.
+        self.assertEqual(1, page.lower().count("</script"))
+        self.assertTrue(page.endswith("</script></div>"))
+        self.assertNotIn("<!--", page)
+        self.assertNotIn("\u2028", page)
+        # What the script reads is the model with every word as it was written.
+        data = page[page.index("var D=") + len("var D="):]
+        data = data[:data.index(";\n")]
+        model = json.loads(data)
+        self.assertEqual(simulator_model(machine, graph, labels, "en"), model)
+        self.assertEqual(self.HOSTILE[0], model["stateNames"]["closed"])
+        self.assertEqual(self.HOSTILE[2], model["stateNotes"]["opening"])
 
 
 @needs_the_generator
