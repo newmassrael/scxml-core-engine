@@ -1436,15 +1436,16 @@ def image_lane_failures(repo_root: Path, table=None) -> list[str]:
                         "the case read nothing")
     return failures
 
-# What a Containerfile that runs apt-get holds (tools/ci-images/host/Containerfile,
+# What a Containerfile that runs apt holds (tools/ci-images/host/Containerfile,
 # "A package archive that fails to answer" and "A cache of the package
-# archives"): apt's retries, written before its first fetch, and the base
-# image's docker-clean removed; on every instruction that runs apt-get, the
-# package caches mounted, so a build tried again goes on with what it fetched,
-# the logs and /run/sce-apt on a tmpfs, `APT_CACHE_HELPER` and the build's
-# secret `apt-cache` mounted, and `sce_apt_through_cache` called before
-# apt-get; the package lists never emptied; and no build argument named for a
-# proxy or a cache, which the image's history would keep.
+# archives"): apt's retries with no delay between them (LP#2003851), written
+# before its first fetch, and the base image's docker-clean removed; on every
+# instruction that runs apt, the package caches mounted, so a build tried again
+# goes on with what it fetched, the logs and /run/sce-apt on a tmpfs,
+# `APT_CACHE_HELPER` and the build's secret `apt-cache` mounted,
+# `sce_apt_through_cache` called first, and apt-get run only through the
+# watch `sce_apt`; the package lists never emptied; and no build argument
+# named for a proxy or a cache, which the image's history would keep.
 APT_CACHE_HELPER = "apt_through_cache.sh"
 APT_RUN_MOUNTS = (
     "--mount=type=cache,target=/var/cache/apt,sharing=locked",
@@ -1456,6 +1457,8 @@ APT_RUN_MOUNTS = (
 APT_CACHE_SOURCE = f"source /run/sce-apt/{APT_CACHE_HELPER}"
 APT_CACHE_CALL = "sce_apt_through_cache"
 APT_RETRIES = 'Acquire::Retries "10";'
+APT_NO_DELAY = 'Acquire::Retries::Delay "false";'
+APT_WATCH = re.compile(r"\bsce_apt\s")
 APT_DOCKER_CLEAN = "/etc/apt/apt.conf.d/docker-clean"
 # How `scripts/gate` hands a build the cache bx names: a secret, read from the
 # environment, never a build argument.
@@ -1486,16 +1489,17 @@ def containerfile_instructions(text: str) -> list[str]:
 
 def apt_fetch_failures(text: str) -> list[str]:
     """What `a-gate-image-fetches-its-packages-through-failures-and-a-cache`
-    refuses in a Containerfile: in one that runs apt-get, an instruction that
-    runs it without `APT_RUN_MOUNTS` or without fetching through the cache it
-    may be given first, one that empties the package lists, no retries written
+    refuses in a Containerfile: in one that runs apt, an instruction that runs
+    apt-get other than through the watch `sce_apt`, or without
+    `APT_RUN_MOUNTS`, or before it fetches through the cache it may be given,
+    one that empties the package lists, no retries with no delay written
     before the first fetch, the base image's docker-clean left in place, and a
     build argument named for a proxy or a cache."""
     failures = [f"{line.strip()[:70]!r} is a build argument named for a proxy or a "
                 f"cache, which the image's history keeps; a cache is the secret "
                 f"apt-cache" for line in text.splitlines() if PROXY_ARGUMENT.match(line.strip())]
     runs = [i for i in containerfile_instructions(text) if i.startswith("RUN ")]
-    apt_runs = [i for i in runs if re.search(r"\bapt-get\b", i)]
+    apt_runs = [i for i in runs if re.search(r"\bapt-get\b", i) or APT_WATCH.search(i)]
     if not apt_runs:
         return failures
     for instruction in apt_runs:
@@ -1506,25 +1510,34 @@ def apt_fetch_failures(text: str) -> list[str]:
                 break
             mounts.append(word)
         if sorted(mounts) != sorted(APT_RUN_MOUNTS):
-            failures.append(f"{instruction[:70]!r} runs apt-get with the mounts {mounts}, "
+            failures.append(f"{instruction[:70]!r} runs apt with the mounts {mounts}, "
                             f"not {list(APT_RUN_MOUNTS)}")
-        fetch = instruction.find("apt-get")
+        if re.search(r"\bapt-get\b", instruction):
+            failures.append(f"{instruction[:70]!r} runs apt-get outside the watch "
+                            f"sce_apt, so a fetch that stops (LP#2003851) stops the "
+                            f"build")
+        watched = APT_WATCH.search(instruction)
+        fetch = watched.start() if watched else -1
         source = instruction.find(APT_CACHE_SOURCE)
         call = instruction.find(APT_CACHE_CALL)
         if not 0 <= source < call < fetch:
-            failures.append(f"{instruction[:70]!r} runs apt-get before {APT_CACHE_SOURCE} "
+            failures.append(f"{instruction[:70]!r} runs apt before {APT_CACHE_SOURCE} "
                             f"and {APT_CACHE_CALL}, so it fetches past the cache it may "
                             f"be given")
         if re.search(r"rm\s+-[a-z]*\s+/var/lib/apt/lists", instruction):
             failures.append(f"{instruction[:70]!r} empties the package lists, which are "
                             f"a cache the next try reads")
     first = apt_runs[0]
-    if APT_RETRIES not in first or first.find(APT_RETRIES) > first.find("apt-get"):
-        failures.append(f"the first instruction that runs apt-get does not write "
-                        f"{APT_RETRIES} before it fetches")
-    if APT_DOCKER_CLEAN not in first or first.find(APT_DOCKER_CLEAN) > first.find("apt-get"):
-        failures.append(f"the first instruction that runs apt-get does not remove "
-                        f"{APT_DOCKER_CLEAN}, which deletes the fetched packages")
+    watched = APT_WATCH.search(first)
+    fetch = watched.start() if watched else len(first)
+    for line, why in ((APT_RETRIES, "the tries of a fetch"),
+                      (APT_NO_DELAY, "no delay between them, which LP#2003851 waits "
+                                     "forever on"),
+                      (APT_DOCKER_CLEAN, "the removal of what deletes the fetched "
+                                         "packages")):
+        if line not in first or first.find(line) > fetch:
+            failures.append(f"the first instruction that runs apt does not write "
+                            f"{line} before it fetches: {why}")
     return failures
 
 
@@ -5745,15 +5758,16 @@ def self_test(repo_root: Path) -> int:
             failures.append(f"image-builder: {label} was taken")
 
     # a-gate-image-fetches-its-packages-through-failures-and-a-cache. An
-    # image that runs apt-get retries a fetch the archive fails, mounts the
-    # package caches on every instruction that runs it, so a build tried again
-    # goes on with what it fetched, and fetches through the cache of the
-    # archives the build may be given (the secret `apt-cache`); the mounts and
-    # the cache write nothing into a layer, so the image's bytes are the same
-    # with them and without them. Each image's copy of `APT_CACHE_HELPER` is
-    # one file, and `scripts/gate`, when it builds, hands the cache bx names
-    # as that secret. The fixture holds the reader to each part a
-    # Containerfile could lose.
+    # image that runs apt retries a fetch the archive fails with no delay
+    # between the tries (LP#2003851), runs apt-get only through the watch
+    # `sce_apt`, mounts the package caches on every instruction that runs it,
+    # so a build tried again goes on with what it fetched, and fetches through
+    # the cache of the archives the build may be given (the secret
+    # `apt-cache`); the mounts and the cache write nothing into a layer, so
+    # the image's bytes are the same with them and without them. Each image's
+    # copy of `APT_CACHE_HELPER` is one file, and `scripts/gate`, when it
+    # builds, hands the cache bx names as that secret. The fixture holds the
+    # reader to each part a Containerfile could lose.
     cases += 1
     gi_helpers = {}
     for containerfile in image_files:
@@ -5762,12 +5776,13 @@ def self_test(repo_root: Path) -> int:
             continue
         text = path.read_text(encoding="utf-8")
         failures.extend(f"image-apt: {containerfile}: {f}" for f in apt_fetch_failures(text))
-        if re.search(r"\bapt-get\b", "\n".join(containerfile_instructions(text))):
+        gi_code = "\n".join(containerfile_instructions(text))
+        if re.search(r"\bapt-get\b", gi_code) or APT_WATCH.search(gi_code):
             helper = path.parent / APT_CACHE_HELPER
             gi_helpers[containerfile] = (helper.read_bytes() if helper.is_file() else None)
-    if None in gi_helpers.values() or len(set(gi_helpers.values())) > 1:
+    if not gi_helpers or None in gi_helpers.values() or len(set(gi_helpers.values())) > 1:
         failures.append(f"image-apt: the copies of {APT_CACHE_HELPER} beside the "
-                        f"Containerfiles that run apt-get are not one file: "
+                        f"Containerfiles that run apt are not one file: "
                         f"{sorted(c for c, h in gi_helpers.items() if h is None)} have none, "
                         f"and {len(set(gi_helpers.values()) - {None})} differ")
     gi_runner = script_code(repo_root / "scripts" / "gate")
@@ -5785,30 +5800,38 @@ def self_test(repo_root: Path) -> int:
               f"ARG BUILD_JOBS=\n"
               f"RUN {gi_mounts} \\\n    {APT_CACHE_SOURCE} \\\n"
               f"    && rm -f {APT_DOCKER_CLEAN} \\\n"
-              f"    && printf '%s\\n' '{APT_RETRIES}' >/etc/apt/apt.conf.d/80-retries \\\n"
+              f"    && printf '%s\\n' '{APT_RETRIES}' '{APT_NO_DELAY}' \\\n"
+              f"        >/etc/apt/apt.conf.d/80-retries \\\n"
               f"    && {APT_CACHE_CALL} \\\n"
-              f"    && apt-get update\n"
+              f"    && sce_apt update\n"
               f"# RUN apt-get is a comment\n"
               f"RUN {gi_mounts} \\\n    {APT_CACHE_SOURCE} \\\n"
-              f"    && {APT_CACHE_CALL} \\\n    && apt-get install -y git\n")
+              f"    && {APT_CACHE_CALL} \\\n    && sce_apt install -y git\n")
     if apt_fetch_failures(gi_apt):
         failures.append(f"image-apt: a Containerfile that fetches through retries, "
-                        f"caches and a cache was refused: {apt_fetch_failures(gi_apt)}")
+                        f"caches, a cache and the watch was refused: "
+                        f"{apt_fetch_failures(gi_apt)}")
     for label, broken in (
             ("an install with no mounts", gi_apt.replace(
                 f"RUN {gi_mounts} \\\n    {APT_CACHE_SOURCE} \\\n"
-                f"    && {APT_CACHE_CALL} \\\n    && apt-get install",
-                f"RUN {APT_CACHE_SOURCE} && {APT_CACHE_CALL} && apt-get install")),
+                f"    && {APT_CACHE_CALL} \\\n    && sce_apt install",
+                f"RUN {APT_CACHE_SOURCE} && {APT_CACHE_CALL} && sce_apt install")),
             ("one cache mounted", gi_apt.replace(APT_RUN_MOUNTS[1], "")),
             ("the logs left in the layer", gi_apt.replace(APT_RUN_MOUNTS[2], "")),
             ("no secret mounted", gi_apt.replace(APT_RUN_MOUNTS[5], "")),
-            ("apt-get before the cache is read", gi_apt.replace(
-                f"    && {APT_CACHE_CALL} \\\n    && apt-get install -y git",
-                f"    && apt-get install -y git && {APT_CACHE_CALL}")),
-            ("the lists emptied", gi_apt.replace("apt-get install -y git",
-                                                 "apt-get install -y git "
+            ("apt before the cache is read", gi_apt.replace(
+                f"    && {APT_CACHE_CALL} \\\n    && sce_apt install -y git",
+                f"    && sce_apt install -y git && {APT_CACHE_CALL}")),
+            ("an install outside the watch", gi_apt.replace("sce_apt install -y git",
+                                                            "apt-get install -y git")),
+            ("an update outside the watch", gi_apt.replace(
+                "sce_apt update", "sce_apt update && apt-get update")),
+            ("the lists emptied", gi_apt.replace("sce_apt install -y git",
+                                                 "sce_apt install -y git "
                                                  "&& rm -rf /var/lib/apt/lists/*")),
             ("no retries", gi_apt.replace(APT_RETRIES, "")),
+            ("a delay between retries", gi_apt.replace(
+                APT_NO_DELAY, 'Acquire::Retries::Delay "true";')),
             ("docker-clean kept", gi_apt.replace(f"rm -f {APT_DOCKER_CLEAN}", "true")),
             ("a proxy as a build argument",
              gi_apt.replace("ARG BUILD_JOBS=", "ARG http_proxy")),
@@ -5816,6 +5839,67 @@ def self_test(repo_root: Path) -> int:
              gi_apt.replace("ARG BUILD_JOBS=", "ARG BX_APT_CACHE"))):
         if not apt_fetch_failures(broken):
             failures.append(f"image-apt: a Containerfile with {label} was taken")
+
+    # the-watch-ends-a-fetch-that-stops-and-never-an-install. `sce_apt`
+    # (`APT_CACHE_HELPER`) runs every fetch apt-get makes under `timeout` and
+    # runs it again, and installs what was fetched with no fetch and no watch,
+    # so a fetch that stops (LP#2003851) costs a try, and dpkg is never ended
+    # half way. Run here over the helper as an image holds it, with an
+    # apt-get that answers as each scenario says and says what ran it.
+    cases += 1
+    gi_helper_path = next((repo_root / c).parent / APT_CACHE_HELPER
+                          for c in sorted(gi_helpers))
+    with tempfile.TemporaryDirectory() as scratch:
+        gi_scratch = Path(scratch)
+        gi_stub = gi_scratch / "apt-get"
+        gi_stub.write_text(
+            "#!/bin/bash\n"
+            "comm=\"$(cat \"/proc/$PPID/comm\" 2>/dev/null || echo unknown)\"\n"
+            "printf '%s|%s\\n' \"$comm\" \"$*\" >>\"$STUB_LOG\"\n"
+            "n=$(( $(cat \"$STUB_COUNT\" 2>/dev/null || echo 0) + 1 ))\n"
+            "echo \"$n\" >\"$STUB_COUNT\"\n"
+            "case \"$STUB_MODE\" in\n"
+            "    fail-twice) (( n > 2 )) || exit 100 ;;\n"
+            "    stop-once) (( n > 1 )) || exec sleep 30 ;;\n"
+            "    fail) exit 100 ;;\n"
+            "esac\n"
+            "exit 0\n", encoding="utf-8")
+        gi_stub.chmod(0o755)
+
+        def gi_watch(mode, command):
+            log, count = gi_scratch / "log", gi_scratch / "count"
+            for stale in (log, count):
+                stale.unlink(missing_ok=True)
+            env = {**os.environ, "PATH": f"{gi_scratch}:{os.environ.get('PATH', '')}",
+                   "STUB_LOG": str(log), "STUB_COUNT": str(count), "STUB_MODE": mode,
+                   "SCE_APT_TRIES": "3", "SCE_APT_BACKOFF_SECONDS": "0",
+                   "SCE_APT_UPDATE_SECONDS": "2", "SCE_APT_DOWNLOAD_SECONDS": "2"}
+            done = subprocess.run(
+                ["bash", "-c", f'set -euo pipefail; source "$1"; {command}', "bash",
+                 str(gi_helper_path)], env=env, capture_output=True, text=True,
+                timeout=120, check=False)
+            calls = ([line.split("|", 1) for line in log.read_text().splitlines()]
+                     if log.exists() else [])
+            return done.returncode, calls
+
+        gi_get = "--download-only"
+        gi_put = "--no-download"
+        for label, mode, command, status, calls in (
+                ("an update that fails twice", "fail-twice", "sce_apt -o A=b update", 0,
+                 [["timeout", "-o A=b update"]] * 3),
+                ("an install", "ok", "sce_apt -o A=b install -y git", 0,
+                 [["timeout", f"-o A=b install -y git {gi_get}"],
+                  ["bash", f"-o A=b install -y git {gi_put}"]]),
+                ("an install whose fetch stops once", "stop-once", "sce_apt install -y git", 0,
+                 [["timeout", f"install -y git {gi_get}"]] * 2
+                 + [["bash", f"install -y git {gi_put}"]]),
+                ("an install whose fetch always fails", "fail", "sce_apt install -y git",
+                 100, [["timeout", f"install -y git {gi_get}"]] * 3),
+                ("a command the watch does not know", "ok", "sce_apt upgrade", 2, [])):
+            got_status, got_calls = gi_watch(mode, command)
+            if (got_status, got_calls) != (status, calls):
+                failures.append(f"image-watch: {label} ({command}) ended {got_status} "
+                                f"having run {got_calls}, not {status} having run {calls}")
 
     if gi_cosign_program != str(Path.home() / ".local/share/cosign/9.9.9/bin/cosign"):
         failures.append(f"image-verify: the cosign a check runs was {gi_cosign_program}, "
