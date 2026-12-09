@@ -33,6 +33,8 @@
               "backends/rust/runtime/src/inbox/**", "backends/rust/session-store/src/rules.rs",
               "backends/rust/session-store/src/rules/**", "backends/rust/mesh/src/pool.rs",
               "backends/rust/mesh/src/pool/**",
+              "backends/rust/mesh/src/values.rs",
+              "backends/rust/mesh/src/values/**",
               "backends/rust/portable-bytes/src/compare.rs",
               "backends/rust/portable-bytes/src/compare/**",
               "backends/rust/decimal/src/**",

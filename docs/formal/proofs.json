@@ -103,6 +103,39 @@
       ]
     },
     {
+      "file": "backends/rust/mesh/src/values/taking.rs",
+      "compiled_by": "backends/rust/mesh/src/values.rs",
+      "decision": "docs/adr/0152",
+      "verified": 6,
+      "mutants": [
+        {
+          "breaks": "a unit is put on a value held at another version",
+          "from": "        Some(at) => at == from && from <= to,",
+          "to": "        Some(_) => from <= to,"
+        },
+        {
+          "breaks": "a unit that moves a value back is taken",
+          "from": "        Some(at) => at == from && from <= to,",
+          "to": "        Some(at) => at == from,"
+        },
+        {
+          "breaks": "a unit is put on a value being read in pages",
+          "from": "        None => false,",
+          "to": "        None => true,"
+        },
+        {
+          "breaks": "a page of another read is taken into the one held",
+          "from": "    } else {\n        continues_read\n    }",
+          "to": "    } else {\n        true\n    }"
+        },
+        {
+          "breaks": "a first page answering a request whose cursor the client left is taken",
+          "from": "    if first {\n        named_is_held\n",
+          "to": "    if first {\n        true\n"
+        }
+      ]
+    },
+    {
       "file": "backends/rust/runtime/src/inbox/drain.rs",
       "compiled_by": "backends/rust/runtime/src/inbox.rs",
       "decision": "docs/adr/0147",
