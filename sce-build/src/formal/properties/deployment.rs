@@ -5379,7 +5379,7 @@ mod tests {
                  holders_propertiesProduct\nVARIABLE sce_holds_1\nPossibleInit == ProductInit /\\ \
                  sce_holds_1 = (Guarantee5)\nPossibleNext == ProductNext /\\ sce_holds_1' = \
                  (Guarantee5)'\nPossibleSpec == PossibleInit /\\ [][PossibleNext]_<<productVars, \
-                 sce_holds_1>>\n====\n"
+                 sce_holds_1>>\nPossibleAlias == [sce_holds_1 |-> sce_holds_1]\n====\n"
                     .to_string()
             )
         );
