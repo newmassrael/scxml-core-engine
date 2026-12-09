@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-obligations.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE obligation manifest (wire schema v1)",
-  "description": "What a set of documents must be shown to hold at a build's limits, one record per obligation, derived by the generator with no input from the author (docs/adr/0169, D5, and its amendment of 2026-12-07): written by `sce-codegen --error-format=json formal obligations` on stdout as one line, from sce-build/src/formal/obligations.rs. Each obligation has a name a person reads, stable while the document keeps the node, a statement in one canonical form, the dischargers that take it in the order tried, the inputs it reads by their digests, and a key, the sha256 of everything its discharge is a function of (docs/adr/0169, D6). The kinds of obligation the generator does not derive yet are listed in `underived`. The manifest is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a set of documents must be shown to hold at a build's limits, one record per obligation, derived by the generator with no input from the author (docs/adr/0169, D5, and its amendment of 2026-12-07): written by `sce-codegen --error-format=json formal obligations` on stdout as one line, from sce-build/src/formal/obligations.rs. Two kinds are derived: a statechart's inductive obligations, and the statements of a composition of a deployment's machines (docs/adr/0214, D15). Each obligation has a name a person reads, stable while the document keeps the node, a statement in one canonical form, the dischargers that take it in the order tried, the inputs it reads by their digests, and a key, the sha256 of everything its discharge is a function of (docs/adr/0169, D6). The kinds of obligation the generator does not derive yet are listed in `underived`. The manifest is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "manifest",
@@ -189,6 +189,36 @@
                 }
               }
             }
+          },
+          "composition": {
+            "description": "Of the properties of a deployment, the module of the discharges its composition's obligations are stated of, where the set holds an exploration that composes the deployment (docs/adr/0214, D15); absent otherwise.",
+            "type": "object",
+            "required": [
+              "exploration",
+              "module",
+              "module_sha256",
+              "semantics_sha256"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "exploration": {
+                "description": "The exploration, by the path it was given as.",
+                "type": "string",
+                "minLength": 1
+              },
+              "module": {
+                "type": "string",
+                "minLength": 1
+              },
+              "module_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "semantics_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
           }
         }
       }
@@ -210,14 +240,15 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "description": "`<kind>:<document>:<node>:<invariant>:<case>`, the case `initial` or an action of `Next`: stable while the document keeps the node.",
+            "description": "`<kind>:<document>:<node>:<invariant>:<case>`: of an inductive obligation the candidate and the case `initial` or an action of `Next`; of a composition's, the assumption as `<machine>.<req>` and the machine whose sends discharge it, or a guarantee of several machines and those machines joined by `+`. Stable while the document keeps the node.",
             "type": "string",
             "minLength": 1
           },
           "kind": {
-            "description": "The kind of obligation. The only kind derived is a statechart's inductive obligations (docs/adr/0169, D2).",
+            "description": "The kind of obligation: a statechart's inductive obligations (docs/adr/0169, D2), or a statement of a composition of a deployment's machines (docs/adr/0214, D15).",
             "enum": [
-              "inductive"
+              "inductive",
+              "composition"
             ]
           },
           "document": {
@@ -230,7 +261,7 @@
             "pattern": "^/"
           },
           "statement": {
-            "description": "The obligation in the canonical form of its kind: `Init => C`, or `AnyState /\\ Inv /\\ A => C'` with each parameter of the action quantified over its set.",
+            "description": "The obligation in the canonical form of its kind: of an inductive one `Init => C`, or `AnyState /\\ Inv /\\ A => C'` with each parameter of the action quantified over its set; of a composition's `DischargeSpec => []D`, D the invariant of the module of the discharges that states it, or `FALSE` where it can stand by nothing.",
             "type": "string",
             "minLength": 1
           },
@@ -247,40 +278,72 @@
             }
           },
           "inputs": {
-            "description": "What the obligation reads, each by its sha256: the document's source hash, the flat module's text, the text of the module of its assumptions, and the semantics it extends.",
-            "type": "object",
-            "required": [
-              "document",
-              "model",
-              "assumptions",
-              "semantics"
-            ],
-            "additionalProperties": false,
-            "properties": {
-              "document": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
+            "description": "What the obligation reads, each by its sha256, in the shape of its kind.",
+            "type": "object"
+          },
+          "key": {
+            "description": "The sha256 of everything the obligation's discharge is a function of, each input named and length-prefixed after the discharge store's domain and the obligation's kind. Of an inductive obligation: the statement, the invariant, the types, the flat module, its assumptions, the constants of its configuration, the semantics, the limits and the pinned archives of Apalache, TLC and Java. Of a composition's: the statement, why it is false where it is, the module of the discharges, the configuration of its run, the semantics, what carries the events between its machines and the same pinned archives.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "why": {
+            "description": "Of a composition's obligation whose statement is `FALSE`, a discharge that can stand by nothing: why.",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "inductive"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "inputs": {
+                  "$ref": "#/definitions/inductive_inputs"
+                },
+                "dischargers": {
+                  "items": {
+                    "enum": [
+                      "apalache",
+                      "tlc"
+                    ]
+                  }
+                }
               },
-              "model": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              },
-              "assumptions": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              },
-              "semantics": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
+              "not": {
+                "required": [
+                  "why"
+                ]
               }
             }
           },
-          "key": {
-            "description": "The sha256 of everything the obligation's discharge is a function of, each input named and length-prefixed after the discharge store's domain and the obligation's kind: the statement, the invariant, the types, the flat module, its assumptions, the constants of its configuration, the semantics, the limits and the pinned archives of Apalache, TLC and Java.",
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "composition"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "inputs": {
+                  "$ref": "#/definitions/composition_inputs"
+                },
+                "dischargers": {
+                  "items": {
+                    "const": "tlc"
+                  }
+                }
+              }
+            }
           }
-        }
+        ]
       }
     },
     "underived": {
@@ -307,6 +370,80 @@
             "type": "string",
             "minLength": 1
           }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "inductive_inputs": {
+      "description": "What an inductive obligation reads, each by its sha256: the document's source hash, the flat module's text, the text of the module of its assumptions, and the semantics it extends.",
+      "type": "object",
+      "required": [
+        "document",
+        "model",
+        "assumptions",
+        "semantics"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "document": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "assumptions": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "semantics": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "composition_inputs": {
+      "description": "What an obligation of a composition reads, each by its sha256: the source hashes of the properties of the deployment and of the exploration that composes it, the source hash of the document each machine it is of is read by (its contract, or its own document where its sends are read), the receiver first, what carries the events between those machines, the module of the discharges, and the semantics it extends.",
+      "type": "object",
+      "required": [
+        "document",
+        "exploration",
+        "documents",
+        "binding",
+        "model",
+        "semantics"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "document": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "exploration": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "documents": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "binding": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "semantics": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     }

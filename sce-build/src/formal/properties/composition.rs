@@ -287,8 +287,9 @@ pub struct Composition {
 }
 
 /// The name of the specification the module of the discharges is run with:
-/// one state, of which each discharge is an invariant.
-const SPEC: &str = "DischargeSpec";
+/// one state, of which each discharge is an invariant. An obligation of the
+/// manifest states a discharge under it (`super::super::obligations`).
+pub const SPEC: &str = "DischargeSpec";
 
 impl Composition {
     /// The configuration of a run of the module of the discharges checking

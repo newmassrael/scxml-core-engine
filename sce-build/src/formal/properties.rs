@@ -281,6 +281,44 @@ pub fn read_subject(
     }
 }
 
+/// Of the properties document at `properties` and the exploration at
+/// `exploration`, the documents a judgement by composition reads
+/// (docs/adr/0214, D9): where both are of one deployment and the exploration
+/// writes `<sce:composed/>`. None where the two are of no one deployment or
+/// the exploration searches the product; a document that is no properties or
+/// no exploration, or that cannot be read, is refused as [`read_subject`]
+/// refuses it.
+pub fn read_composition(
+    properties: &Path,
+    exploration: &Path,
+    reading: document_model::Reading<'_>,
+) -> Result<Option<deployment::Documents>, Unread> {
+    let (_, properties_model) = read_forge(properties, |document| match document {
+        ForgeDocument::Properties(model) => Ok(model),
+        other => Err(other.kind().as_attr()),
+    })?;
+    let (_, exploration_model) = read_forge(exploration, |document| match document {
+        ForgeDocument::Exploration(model) => Ok(model),
+        other => Err(other.kind().as_attr()),
+    })?;
+    let one_deployment = match (
+        Named::by(properties, properties_model.subject()),
+        Named::by(exploration, exploration_model.subject()),
+    ) {
+        (Some(Named::Deployment(deployed)), Some(Named::Deployment(explored))) => {
+            same_file(&deployed, &explored)
+        }
+        _ => false,
+    };
+    if !one_deployment || !exploration_model.composed {
+        return Ok(None);
+    }
+    match read_subject(properties, exploration, reading)? {
+        Subject::Deployment(documents) => Ok(Some(*documents)),
+        Subject::Machine(_) => Ok(None),
+    }
+}
+
 /// Read the properties document at `properties`, the machine, the observers
 /// and the promise it names, and the exploration at `exploration`, which
 /// must name the same machine. Properties of a deployment are no documents of
