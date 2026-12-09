@@ -3,6 +3,7 @@
 - Status: Accepted (2026-12-08, by the main session under the owner's standing rule: the most long-term correct
   structure, by the textbook, cost ignored, decided without asking, the reasons and the alternatives recorded here).
 - Date: 2026-12-08
+- Amended 2026-12-09: D2, a target that names a session by its id is read by one function in every lane.
 - Amends ADR 0156 (it gains the line "Amended by: ADR 0214"): D8 (what a machine is checked alone against, and what
   the product a deployment is judged over is made of) and D17 (the parts of a `<send>` a `sce-static` document's
   model translates). Amends ADR 0190 (the same line): D4, whose "a send out of the session joins a step's calls" is
@@ -139,6 +140,34 @@ the session, and every other refused by name.
 
 A target the SCXML Event I/O Processor cannot address is refused as before: every lane raises `error.execution`
 for it, which is another statement.
+
+**A target that names a session by its id, in the lanes (the amendment of 2026-12-09).** The model's refusal of
+`#_scxml_<sessionid>` and `sce://scxml/<id>` stands: whether the id names the session itself is known when the
+machine runs, not where the document is read. What the lanes do when it runs is one reading, the same in each, of
+W3C SCXML C.1: such a target reaches the sending session (the bare `#_scxml_` and the session's own id or
+location), the session that invoked it, or a child session it invoked that is still running, and nothing else; any
+other id, a location whose percent-decoded id is empty or is no UTF-8 text (RFC 3986, section 2.5), and the bare
+`sce://scxml/` raise `error.communication`, send nothing and end the block (4.9). An invoke id is no session id:
+`#_scxml_kidA` names no session even where `#_kidA` names a running child.
+
+- **One function in each lane reads the text**, and the lane's classifier of every target calls it: the Rust
+  runtime's `session_address`, Go's `ClassifySessionTarget`, Kotlin's `SendHelper.classifySessionTarget`,
+  Python's `classify_session_target`, Swift's `classifySessionTarget`, the C runtime's
+  `sce_classify_send_target` and C++'s `SendHelper::classifySessionTarget`, which the Interpreter's target
+  factory and its action executor call as well. `tests/send_target/session_target_cases.json` holds the readings
+  and every lane's unit test reads it, so a lane that reads one text otherwise is red against the same row.
+- **A written target is routed as a computed one is.** Before, every generated lane compared a written
+  `#_scxml_<id>` with its own id in the template and refused any other, so a parent or a child was never reached
+  by it; the C++ machine with no script engine refused even its own id; C read `#_scxml_<invokeid>` as the
+  invocation; a written location had no branch of its own and fell to the self send in Python; and the
+  Interpreter reached any session the process ran. Now a written session target is handed to the runtime's send
+  to a target, the call a `targetexpr` makes, with the session's own id, and the reach is the runtime's: the
+  parent through the route `#_parent` takes, a child through the invocation whose session it is.
+- **The reader of the document says what the lanes will do**: a written session target other than the bare
+  `#_scxml_` may address the parent and may raise `error.communication` (`may_address_parent`,
+  `static_target_may_be_unreachable`), so the lanes generate the parent route and the error's handlers for it.
+  `integration_resources/a_session_is_reached_by_its_id_written_or_computed/` asks every channel each reach and
+  each refusal, written and computed.
 
 **A processor the host serves.** Which Event I/O Processors a machine has beside SCE's own is said by neither the
 document nor the deployment: the build says it (`generate --host-processor T`, `host_processor_types` of the
