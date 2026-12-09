@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0115, D15; docs/adr/0156, D17: a locker that publishes the
-     name of whoever holds it, whether it is busy, and its slot: how many
-     times it was taken and whether it is open. `take` stores the name,
-     marks it busy, counts the take and opens the slot; `give` clears the
-     name, marks it idle and shuts the slot. So the name is empty, the
-     locker idle and the slot shut exactly where it is free. -->
+     name of whoever holds it, whether it is busy, its slot (how many times
+     it was taken and whether it is open) and the take it is held since.
+     `take` stores the name, marks it busy, counts the take, opens the slot
+     and keeps the count as `since`; `give` clears the name, marks it idle,
+     shuts the slot and clears `since`. So the name is empty, the locker
+     idle, the slot shut and `since` absent exactly where it is free, and
+     where it is held `since` is the count. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static" name="published_values" initial="free">
   <sce:import kind="enum" src="published_values_mode.scxml" as="Mode"/>
@@ -16,6 +18,7 @@
       <sce:set name="number" expr="0"/>
       <sce:set name="open" expr="false"/>
     </data>
+    <data id="since" sce:type="optional&lt;uint8&gt;" expr="null" sce:direction="out"/>
   </datamodel>
   <state id="free">
     <transition event="take" target="held">
@@ -23,6 +26,7 @@
       <assign location="mode" expr="Mode.busy"/>
       <assign location="slot.number" expr="slot.number + 1"/>
       <assign location="slot.open" expr="true"/>
+      <assign location="since" expr="slot.number"/>
     </transition>
   </state>
   <state id="held">
@@ -30,6 +34,7 @@
       <assign location="holder" expr="''"/>
       <assign location="mode" expr="Mode.idle"/>
       <assign location="slot.open" expr="false"/>
+      <assign location="since" expr="null"/>
     </transition>
   </state>
 </scxml>

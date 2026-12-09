@@ -1402,7 +1402,7 @@ fn jani_type(ty: &Ty) -> Option<&'static str> {
     match ty {
         Ty::Int => Some("int"),
         Ty::Bool => Some("bool"),
-        Ty::Name | Ty::Value(_) => None,
+        Ty::Name | Ty::Value(_) | Ty::Absent => None,
     }
 }
 
