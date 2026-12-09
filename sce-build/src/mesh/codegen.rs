@@ -1776,6 +1776,10 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
         journal: _,
         // A Rust flag: the C++ router is generated with `std` always.
         no_std: _,
+        // `refuse_subscriptions` refused a machine that takes part in a
+        // subscription for this backend (docs/adr/0152, D9): only the Rust
+        // host core's peer table carries the values.
+        values: _,
     } = inputs;
     // Validate: every target's transport must be in the registry AND
     // carried by the C++ template. Three failure modes, one refusal:
