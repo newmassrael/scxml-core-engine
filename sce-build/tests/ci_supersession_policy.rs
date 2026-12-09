@@ -294,6 +294,12 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // (`83fc43272a`, 2026-08-29T00:53) sits BEFORE this window, so the count is
     // post-fix history.
     ("cpp-suite.yml", 79.1, 12, 11, 2),
+    // ⚠ STAND-IN, borrowed 2026-12-09 for a lane of no history: it builds the C++ W3C label whole and
+    // integration_tests with ThreadSanitizer and runs them, where `w3c-tests.yml` (70.0) builds and runs
+    // the same label without it over six shards, so the true median may sit on either side; the lane
+    // states the figure in its own workflow, as a long lane must. Replace it after 25 runs of its own
+    // and delete this paragraph.
+    ("cpp-thread-safe-suites.yml", 70.0, 0, 0, 0),
     // ⚠⚠⚠ CROSSED THE LINE, 15.9 -> 17.9 against a 17.6 gap. The row it
     // replaces named itself "the one to re-measure first"; re-measured on
     // instruction 2026-09-02T10:2xZ, it had moved past the threshold, and the

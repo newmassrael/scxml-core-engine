@@ -1,0 +1,274 @@
+name: C++ suites, thread-safe, under ThreadSanitizer
+
+# The C++ W3C programs, the interactive suite and the BasicHTTP processor's
+# integration cases, built with SCE_THREAD_SAFE=ON and run under
+# ThreadSanitizer (scripts/gates/cpp-thread-safe-suites.sh says why each, and
+# why in a tree of their own). The event queue's own thread-safety cases run on
+# every push, in the `cpp-thread-safe` job of cpp-suite.yml; these build the
+# whole C++ W3C label with ThreadSanitizer, which is far past what a push may
+# cost, so this lane runs when what the gate builds or runs changes, and once a
+# day: ThreadSanitizer reports only the races a run reached, and a run of an
+# unchanged tree is one more draw of the interleavings.
+#
+# ## Duration
+#
+# STAND-IN: the lane has no run of its own yet. `LANES` in
+# `sce-build/tests/ci_supersession_policy.rs` borrows `w3c-tests.yml`'s
+# 70.0 min median, the nearest lane: the same label built and run, without
+# ThreadSanitizer, over six shards. This lane builds it in one job, each unit
+# slower under ThreadSanitizer, and adds integration_tests, so the real figure
+# may sit on either side. That is above a 17.6 min median gap between pushes to
+# `main`, so `cancel-in-progress: false` keeps the run in flight, as on every
+# lane. Replace the borrowed figure after 25 runs of its own.
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      # What the gate builds and runs beyond the main tree
+      # (`extra` of tools/git-hooks/gates/cpp-thread-safe-suites.py).
+      - 'tests/CMakeLists.txt'
+      - 'tests/cmake/**'
+      - 'tests/w3c/**'
+      - 'tests/integration/**'
+      - 'tests/mocks/**'
+      - 'resources/**'
+      - 'integration_resources/**'
+      - 'tools/codegen/templates/**'
+      - 'docs/formal/traces/**'
+      - 'scripts/lib/ctest_shards.py'
+      - 'scripts/lib/ctest_registered_commands.cmake'
+      # The rest of what its tree is built from: the main CMake tree, and what
+      # cargo reads to build the generator (`builds` of the gate in
+      # tools/git-hooks/gate_registry.py, "What a build reads"; its self-test
+      # holds this list to that one).
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'sce/**'
+      - 'third_party/**'
+      - 'backends/cpp/forge-runtime/**'
+      - 'backends/c/**'
+      - 'tools/txml_converter/**'
+      - 'tools/codegen/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - 'sce-build/src/**'
+      - 'sce-build/build.rs'
+      - 'sce-build/kind-examples/**'
+      - 'sce-build/tests/fixtures/**'
+      - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/AppendixDTimed.tla'
+      - 'docs/formal/sim_schedule_inbox_service.json'
+      - 'docs/formal/Checked.tla'
+      - 'docs/formal/Clock.tla'
+      - 'docs/formal/DocumentTables.tla'
+      - 'docs/formal/Effects.tla'
+      - 'docs/formal/JournalService.tla'
+      - 'docs/formal/LinkChannel.tla'
+      - 'docs/formal/Map.tla'
+      - 'docs/formal/Values.tla'
+      - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
+      - 'backends/rust/view-reference/**'
+      - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
+      - 'backends/rust/contract-observer/**'
+      - 'sce-codegen-build/**'
+      - 'backends/rust/runtime/**'
+      - 'backends/rust/tests/src/harness.rs'
+      - 'backends/go/tests/go.sum'
+      - 'backends/go/tests/harness/harness.go'
+      - 'backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/*.kt'
+      - 'backends/rust/forge-runtime/**'
+      - 'backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Codec.kt'
+      - 'backends/go/forge-runtime/codec/codec.go'
+      - 'backends/go/forge-runtime/codec/cbor.go'
+      - 'backends/go/forge-runtime/codec/content_line.go'
+      - 'backends/python/forge-runtime/sce_forge_runtime/codec.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/cbor.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/content_line.py'
+      - 'backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift'
+      - 'backends/python/runtime/sce_runtime/policy.py'
+      - 'backends/python/tests/conftest.py'
+      - 'stdlib/**'
+      - 'schemas/**'
+      - 'apis/**'
+      - 'SCE_ERROR_CONTRACT.md'
+      - 'SCE_MESH.md'
+      - 'docs/SCE_ACCEPTED_SUBSET.md'
+      - 'tests/forge/resources/codec_zenoh_ext_entry.scxml'
+      - 'tests/mesh/mesh_target_cases.json'
+      - 'scripts/gates/cpp-thread-safe-suites.sh'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gate'
+      - '.github/workflows/cpp-thread-safe-suites.yml'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+      - '.github/actions/compile-cache/**'
+      # The image the gate runs in, and the step that signs in to the registry
+      # it is pulled from (ADR 0145).
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+  pull_request:
+    branches: [ main ]
+    paths:
+      # What the gate builds and runs beyond the main tree
+      # (`extra` of tools/git-hooks/gates/cpp-thread-safe-suites.py).
+      - 'tests/CMakeLists.txt'
+      - 'tests/cmake/**'
+      - 'tests/w3c/**'
+      - 'tests/integration/**'
+      - 'tests/mocks/**'
+      - 'resources/**'
+      - 'integration_resources/**'
+      - 'tools/codegen/templates/**'
+      - 'docs/formal/traces/**'
+      - 'scripts/lib/ctest_shards.py'
+      - 'scripts/lib/ctest_registered_commands.cmake'
+      # The rest of what its tree is built from: the main CMake tree, and what
+      # cargo reads to build the generator (`builds` of the gate in
+      # tools/git-hooks/gate_registry.py, "What a build reads"; its self-test
+      # holds this list to that one).
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'sce/**'
+      - 'third_party/**'
+      - 'backends/cpp/forge-runtime/**'
+      - 'backends/c/**'
+      - 'tools/txml_converter/**'
+      - 'tools/codegen/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - '.cargo/**'
+      - 'sce-build/src/**'
+      - 'sce-build/build.rs'
+      - 'sce-build/kind-examples/**'
+      - 'sce-build/tests/fixtures/**'
+      - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/AppendixDTimed.tla'
+      - 'docs/formal/sim_schedule_inbox_service.json'
+      - 'docs/formal/Checked.tla'
+      - 'docs/formal/Clock.tla'
+      - 'docs/formal/DocumentTables.tla'
+      - 'docs/formal/Effects.tla'
+      - 'docs/formal/JournalService.tla'
+      - 'docs/formal/LinkChannel.tla'
+      - 'docs/formal/Map.tla'
+      - 'docs/formal/Values.tla'
+      - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
+      - 'backends/rust/view-reference/**'
+      - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
+      - 'backends/rust/contract-observer/**'
+      - 'sce-codegen-build/**'
+      - 'backends/rust/runtime/**'
+      - 'backends/rust/tests/src/harness.rs'
+      - 'backends/go/tests/go.sum'
+      - 'backends/go/tests/harness/harness.go'
+      - 'backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt'
+      - 'backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/*.kt'
+      - 'backends/rust/forge-runtime/**'
+      - 'backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Codec.kt'
+      - 'backends/go/forge-runtime/codec/codec.go'
+      - 'backends/go/forge-runtime/codec/cbor.go'
+      - 'backends/go/forge-runtime/codec/content_line.go'
+      - 'backends/python/forge-runtime/sce_forge_runtime/codec.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/cbor.py'
+      - 'backends/python/forge-runtime/sce_forge_runtime/content_line.py'
+      - 'backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift'
+      - 'backends/python/runtime/sce_runtime/policy.py'
+      - 'backends/python/tests/conftest.py'
+      - 'stdlib/**'
+      - 'schemas/**'
+      - 'apis/**'
+      - 'SCE_ERROR_CONTRACT.md'
+      - 'SCE_MESH.md'
+      - 'docs/SCE_ACCEPTED_SUBSET.md'
+      - 'tests/forge/resources/codec_zenoh_ext_entry.scxml'
+      - 'tests/mesh/mesh_target_cases.json'
+      - 'scripts/gates/cpp-thread-safe-suites.sh'
+      - 'scripts/gates/lib.sh'
+      - 'scripts/gate'
+      - '.github/workflows/cpp-thread-safe-suites.yml'
+      - 'rust-toolchain.toml'
+      - '.github/actions/install-rust/**'
+      - '.github/actions/compile-cache/**'
+      # The image the gate runs in, and the step that signs in to the registry
+      # it is pulled from (ADR 0145).
+      - 'tools/ci-images/host/**'
+      - '.github/actions/gate-image/**'
+  # 19:23 UTC daily (04:23 in Korea), off the hour GitHub schedules cluster on.
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cpp-thread-safe-suites:
+    name: C++ suites (SCE_THREAD_SAFE, under ThreadSanitizer)
+    runs-on: ubuntu-24.04
+    # packages: write pulls the gate's image, and pushes it when this run built
+    # it (.github/actions/gate-image).
+    permissions:
+      contents: read
+      packages: write
+    # A cold configure of the main project, the C++ W3C label and
+    # integration_tests compiled with ThreadSanitizer, and every test run under
+    # it; the allowance stands until runs of this job are measured.
+    timeout-minutes: 240
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+    - name: Setup Problem Matchers
+      run: |
+        echo "::add-matcher::.github/problem-matchers/gcc.json"
+        echo "::add-matcher::.github/problem-matchers/cmake.json"
+
+    # The pinned release, which the runner hands the image read-only: the
+    # image carries no Rust of its own (`gate_in_container` in scripts/gate).
+    - name: Install Rust Toolchain
+      uses: ./.github/actions/install-rust
+
+    # Rust, and the C and C++ of the CMake tree the job configures, compile
+    # through the shared compile cache (.github/actions/compile-cache).
+    - name: Compile through the shared compile cache
+      id: compile-cache
+      uses: ./.github/actions/compile-cache
+      with:
+        cmake: true
+
+    # The gate runs in the host image (`container` of its registry entry),
+    # which holds the compilers with their ThreadSanitizer runtimes, CMake and
+    # Ninja. The runner inside builds `sce-codegen` first, through its
+    # `codegen-build` gate.
+    - name: Sign in to the gate images' registry
+      uses: ./.github/actions/gate-image
+
+    # Configure, build and run are one gate. It reads the option and the
+    # sanitizer back out of CMakeCache.txt, checks that the programs are
+    # ThreadSanitizer's, and holds the runs to every case they list and every
+    # fixture of the registry, so a tree that quietly configured the queue
+    # without its lock, or a case that quietly skipped, fails with the cause
+    # named. Where ThreadSanitizer's runtime cannot map around the kernel's
+    # address randomisation, the gate turns the randomisation off (setarch -R),
+    # or says it cannot and claims nothing (exit 3).
+    - name: Run the C++ suites under ThreadSanitizer
+      run: scripts/gate cpp-thread-safe-suites
+
+    # What the compile cache answered of this job, and what it could not
+    # (.github/actions/compile-cache).
+    - name: Report what the compile cache answered
+      if: always() && steps.compile-cache.outcome == 'success'
+      run: sccache --show-stats
