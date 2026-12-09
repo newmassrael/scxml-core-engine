@@ -51,6 +51,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -800,6 +801,80 @@ PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]+$")
 # nothing"), and a selection that is empty is an answer, so it is said as a
 # unit whose result is already known.
 NOTHING_TO_VERIFY = "no-gate-applies"
+
+# ── A landing's dry plan: the plan parameters ────────────────────────
+#
+# Before it judges anything, the landing queue asks which items a landing can
+# make another verdict of (bx RFC 0083, 4.2): it plans the set (`bx --checks
+# prepush --keys`, nothing run) on the target's value and on that value with
+# each item put on it, and compares the units by name and key. A unit whose
+# key moves is one the item reaches, and two items that reach one unit wait
+# for each other. bx runs the set's own plan command for it (`[checks.prepush]
+# plan` in bx.toml, `--plan --all`), since the hook's arguments belong to a
+# push that has not happened, and hands it the range it is about as the two
+# plan parameters `BX_LAND_BASE` and `BX_LAND_TIP` (bx RFC 0066, 4.4), the
+# one value that crosses into a confined plan.
+#
+# A planner that reads neither answers for a run by hand, and that is the
+# wrong question. `--all` is every gate, the `ci_only` ones among them, and
+# no landing runs one of those (`drop_ci_only`): `bx-fleet land status
+# --explain` named about 99 units "declares no inputs" or "keeps no
+# verdict" (2026-12-09), the shards of `authoring-core`, `clippy`,
+# `cpp-interface-standard` and the rest of the `ci_only` gates, none of
+# which a landing's judgment runs. And no unit of it said `--landing`, which
+# every unit of a landing's judgment says, so a unit the judgment ran never
+# had the key its dry plan gave it, and every unit two items' judgments
+# shared read as one both reached.
+#
+# So the planner reads the parameters (`land_plan_params`) when they are
+# given to the set's own command, `--plan --all` without `--landing` or a
+# range, and plans what a landing can run: every gate a push can select
+# (`drop_ci_only`), each unit as a landing's (`--landing`), and a unit whose
+# gate reads the change set handed `BX_LAND_BASE..BX_LAND_TIP` as the hook
+# hands it the push's range. Any other plan command names its selection
+# itself and is planned as it says: the hook's (`--changed-in`), and a full
+# run's (`--all --landing`, `PREPUSH_FULL=1`), which bx confirms a failure
+# with by the same command.
+# `a-landing's-dry-plan-plans-what-a-landing-runs` in the self-test holds it.
+LAND_PLAN_PARAMS = ("BX_LAND_BASE", "BX_LAND_TIP")
+
+
+def land_plan_params(environ) -> tuple[str, str] | None:
+    """The range a landing's dry plan is about, read from bx's plan
+    parameters (`LAND_PLAN_PARAMS`) in `environ`: `(base, tip)`, or
+    `None` when neither is given.
+
+    bx gives both or neither, each a full object id (bx RFC 0066, 4.4), so a
+    pair that is half given or names anything else did not come from bx, and
+    `ValueError` says which; the plan then plans nothing.
+    """
+    given = [environ.get(name) or "" for name in LAND_PLAN_PARAMS]
+    if not any(given):
+        return None
+    for name, value in zip(LAND_PLAN_PARAMS, given):
+        if not COMMIT_ID.match(value):
+            raise ValueError(f"{name}={value!r} is not a full commit id; bx "
+                             f"gives {' and '.join(LAND_PLAN_PARAMS)} together, "
+                             f"each a whole object id")
+    return given[0], given[1]
+
+
+@contextlib.contextmanager
+def plan_params(values: dict[str, str]):
+    """This process's environment with bx's plan parameters set to `values`
+    alone (none when it is empty) while the block runs, and as it was after."""
+    saved = {name: os.environ.get(name) for name in LAND_PLAN_PARAMS}
+    try:
+        for name in LAND_PLAN_PARAMS:
+            os.environ.pop(name, None)
+        os.environ.update(values)
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 # ── What `ci_only` means: audited after landing, never judged before ──
 #
@@ -4726,6 +4801,68 @@ def self_test(repo_root: Path) -> int:
             failures.append(
                 f"full-landing: --plan --all --landing leaves out {slug} "
                 f"without naming it: {full_err}")
+    # a-landing's-dry-plan-plans-what-a-landing-runs ("A landing's dry
+    # plan"). The set's own command, given bx's plan parameters, plans every
+    # gate a push can select and none other, each unit as a landing's, and a
+    # unit whose gate reads the change set carries the range the parameters
+    # name. A pair half given plans nothing. A command that names its
+    # selection is planned as it says: the full run's gives the units it
+    # gives without them.
+    cases += 1
+    land_base, land_tip = "1" * 40, "2" * 40
+    with plan_params({"BX_LAND_BASE": land_base, "BX_LAND_TIP": land_tip}):
+        status, dry_text, dry_err = cli("--plan", "--rust", "1.0.0", "--all")
+        _, full_given_text, _ = cli("--plan", "--rust", "1.0.0", "--all",
+                                    "--landing")
+    landable = drop_ci_only(set(GATES))
+    for slug in list(landable):
+        landable |= transitive_deps(slug)
+    dry_covered: set[str] = set()
+    carried_range = 0
+    for unit in (json.loads(ln) for ln in dry_text.splitlines() if ln.strip()):
+        gate = unit_gate(unit["name"])
+        closure = {gate} | transitive_deps(gate)
+        dry_covered |= closure
+        if "--landing" not in unit.get("argv", []):
+            failures.append(
+                f"dry-plan: {unit['name']} is planned as {unit.get('argv')}, "
+                f"without --landing, which every unit of a landing's "
+                f"judgment carries")
+        if any("CHANGES" in GATES[s].get("commits", []) for s in closure):
+            if f"{land_base}..{land_tip}" in unit.get("argv", []):
+                carried_range += 1
+            else:
+                failures.append(
+                    f"dry-plan: {unit['name']} reads the change set and is "
+                    f"planned as {unit.get('argv')}, without the range the "
+                    f"plan parameters name")
+    if status != 0 or dry_covered != landable:
+        failures.append(
+            f"dry-plan: the set's own plan given bx's plan parameters ended "
+            f"{status} covering {len(dry_covered)} gate(s), not every gate a "
+            f"push can select; missing={sorted(landable - dry_covered)} "
+            f"extra={sorted(dry_covered - landable)} ({dry_err.strip()})")
+    if carried_range == 0 and any("CHANGES" in GATES[s].get("commits", [])
+                                  for s in landable):
+        failures.append("dry-plan: no unit of the dry plan carried the range, "
+                        "though a gate a push can select reads the change set")
+    with plan_params({"BX_LAND_BASE": land_base}):
+        half_status, half_text, _ = cli("--plan", "--rust", "1.0.0", "--all")
+    if half_status != 2 or half_text.strip():
+        failures.append(
+            f"dry-plan: BX_LAND_BASE without BX_LAND_TIP ended {half_status} "
+            f"and planned {len(half_text.splitlines())} unit(s); bx gives both "
+            f"or neither, so a half pair plans nothing")
+    given_names = sorted(json.loads(ln)["name"]
+                         for ln in full_given_text.splitlines() if ln.strip())
+    full_names = sorted(json.loads(ln)["name"]
+                        for ln in full_text.splitlines() if ln.strip())
+    if given_names != full_names:
+        failures.append(
+            f"dry-plan: --plan --all --landing plans {len(given_names)} unit(s) "
+            f"given bx's plan parameters and {len(full_names)} without them; a "
+            f"command that names its selection is planned as it says")
+
     # The filter itself, on a fixture, so it keeps measuring when the live
     # table has no gate off the fleet.
     cases += 1
@@ -8349,13 +8486,16 @@ def self_test(repo_root: Path) -> int:
     return 0
 
 
-def print_plan(args, repo_root: Path) -> int:
+def print_plan(args, repo_root: Path, environ=None) -> int:
     """`--plan`: the units of the selection, one JSON object a line.
 
     What a plan is FOR is said in `plan_units`. Here is only how the three
     selections reach it, each through the function that already answers it
     for the runner: `select` for a change, the whole table for `--all`, and
-    the named gates with their dependencies. The reason goes to stderr, where
+    the named gates with their dependencies. The set's own command (`--all`
+    alone) given bx's plan parameters in `environ` (`os.environ` unless
+    given) is a landing's dry plan, and plans what a landing can run ("A
+    landing's dry plan"). The reason goes to stderr, where
     bx shows a plan command's own words; stdout carries nothing but units.
 
     A refusal exits 2 and prints no unit: bx runs no part of a plan whose
@@ -8378,10 +8518,24 @@ def print_plan(args, repo_root: Path) -> int:
               "named gates are not a selection; pass --all or a change",
               file=sys.stderr)
         return 2
+    try:
+        params = land_plan_params(os.environ if environ is None else environ)
+    except ValueError as exc:
+        print(f"gate_registry: {exc}", file=sys.stderr)
+        return 2
+    landing = bool(args.landing)
+    changes = tuple(args.changed_in or ())
     # What a landing leaves to hosted CI, named on stderr below so the
     # judgment says which gates it did not measure.
     audited: list[str] = []
-    if args.all:
+    if args.all and params is not None and not landing and not changes:
+        base, tip = params
+        selected = drop_ci_only(set(GATES))
+        landing = True
+        changes = (f"{base}..{tip}",)
+        reason = (f"every gate a landing can select, as a landing's "
+                  f"({base[:12]}..{tip[:12]}, bx's plan parameters)")
+    elif args.all:
         selected, reason = set(GATES), "every gate (--all)"
         if args.landing:
             audited = hosted_only(repo_root, selected)
@@ -8413,8 +8567,7 @@ def print_plan(args, repo_root: Path) -> int:
     tree_is_head = tracked_tree_is_head(repo_root)
     head = head_commit(repo_root)
     units = plan_units(selected, rust=args.rust, tree_is_head=tree_is_head,
-                       head=head, landing=bool(args.landing),
-                       changes=tuple(args.changed_in or ()),
+                       head=head, landing=landing, changes=changes,
                        shards={s: shard_count(repo_root, s) for s in selected},
                        triggers=gate_triggers(repo_root),
                        reads=gate_reads(repo_root))
@@ -8497,7 +8650,11 @@ def run_cli(ap: argparse.ArgumentParser, args) -> int:
     repo_root = args.repo_root.resolve()
 
     if args.self_test:
-        return self_test(repo_root)
+        # The cases ask for plans as a push and a run by hand do, so the
+        # parameters of a landing's dry plan, when the self-test runs inside
+        # one, are not theirs; the case that plans as a dry plan sets them.
+        with plan_params({}):
+            return self_test(repo_root)
 
     if args.mapping:
         # A reader that scrapes this file's source picks up the self-test's

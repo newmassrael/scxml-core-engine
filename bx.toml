@@ -2820,6 +2820,10 @@ outputs = [
 # ARGUMENTS, so that it decides the list of units, and never as an environment
 # variable a unit would read and the key would not hold (RFC 0020, section 10).
 # `plan` below is what a run by hand gets: every gate, the PREPUSH_FULL set.
+# Given the plan parameters BX_LAND_BASE and BX_LAND_TIP (RFC 0066, section
+# 4.4), which bx hands a landing's dry plan (RFC 0083, section 4.2), the same
+# command plans what a landing can run: every gate a push can select, each unit
+# a landing's ("A landing's dry plan" in the registry).
 #
 # There is no list of gates here. `tools/git-hooks/gate_registry.py` is the one
 # list, and the plan is its answer printed as units: one per selected gate that
