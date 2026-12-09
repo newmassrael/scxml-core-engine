@@ -4,13 +4,14 @@
 //! An algorithm builds working lists beside the list it returns
 //! (SCE_FORGE.md §4.12, byte-buffer-build v2), on every backend that generates
 //! algorithms: each buffer is held to its own declared bound, the output in the
-//! caller's destination on Rust and C11 and every working list in the body's
-//! own storage, and a loop walks a working list or the output as it walks a
-//! list parameter.
+//! caller's destination on Rust and C11, every working list in the body's own
+//! storage on Rust and the growable backends and in the destination's `work` on
+//! C11 (docs/adr/0082, section 2), and a loop walks a working list or the output
+//! as it walks a list parameter.
 //!
 //! The document's three buffers declare three bounds (3, 7 and 5), so a
-//! backend that gave one buffer another's bound, or held a working list in the
-//! destination, writes a text this test does not find.
+//! backend that gave one buffer another's bound, or held a working list where
+//! that backend does not hold one, writes a text this test does not find.
 
 use std::path::{Path, PathBuf};
 
@@ -118,18 +119,19 @@ fn expected(language: Language) -> &'static [&'static str] {
             "for &h in his.iter() {",
         ],
         // The output behind the destination's pointer; each working list a
-        // struct of the body's frame, every append bounded by its own array.
+        // member of the destination's `work`, which the caller holds with it,
+        // every append bounded by its own array.
         Language::C11 => &[
             "(*out).len = 0u;",
             "if ((*out).len < 5u)",
-            "items[3];",
-            "seen.len = 0u;",
-            "if (seen.len < 3u)",
-            "items[7];",
-            "his.len = 0u;",
-            "if (his.len < 7u)",
-            "seen.items[__s_i]",
-            "his.items[__h_i]",
+            " items[3];\n            size_t len;\n        } seen;\n",
+            "            uint64_t items[7];\n            size_t len;\n        } his;\n    } work;\n}",
+            "(*out).work.seen.len = 0u;",
+            "if ((*out).work.seen.len < 3u)",
+            "(*out).work.his.len = 0u;",
+            "if ((*out).work.his.len < 7u)",
+            "(*out).work.seen.items[__s_i]",
+            "(*out).work.his.items[__h_i]",
         ],
         Language::Cpp => &[
             "seen.reserve(3);",
@@ -196,6 +198,32 @@ fn each_buffer_is_held_to_its_own_bound_on_every_algorithm_backend() {
         "what each backend writes for the three buffers is not found:\n{}",
         missing.join("\n")
     );
+}
+
+/// C11 holds every working list in the storage its caller holds for the call,
+/// the destination's `work`, and none in the frame of the function
+/// (docs/adr/0082, section 2): the body names each only as a member of it, and
+/// the destination declares each once.
+#[test]
+fn a_c11_working_list_is_held_in_the_destination_and_not_in_the_frame() {
+    let (_dir, document) = fixture();
+    let c11 = generated(&document, Language::C11);
+    for name in ["seen", "his"] {
+        for read in ["len", "items["] {
+            let named = c11.matches(&format!("{name}.{read}")).count();
+            let held = c11.matches(&format!("(*out).work.{name}.{read}")).count();
+            assert!(
+                named > 0 && named == held,
+                "`{name}.{read}` is named {named} times, {held} of them in the destination's \
+                 work:\n{c11}"
+            );
+        }
+        assert_eq!(
+            c11.matches(&format!("}} {name};")).count(),
+            1,
+            "the destination declares `{name}` once, and the frame does not:\n{c11}"
+        );
+    }
 }
 
 /// Rust and C11 take the output alone from the caller: a working list is no

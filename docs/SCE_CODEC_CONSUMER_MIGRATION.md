@@ -7390,3 +7390,17 @@ link's sender. And a fold made `camera-v1`, `camera_v1` and `camera.v1` one name
   registration change name everywhere. No tracked document types such an invoke.
 - **The rename is mechanical**: no name a host wrote before is another's now.
 
+## A C11 algorithm's working lists are held in its destination (ADR 0082 §7)
+
+Landing: the commit that adds this section. It changes the C11 destination of an algorithm whose body builds a
+working list beside its output (SCE_FORGE.md §4.12, v2): in the standard library `sce:std/mesh/causal_cut`
+(`causal_cut_list_t`) and `sce:std/hash/sha256` (`sha256_bytes_t`). Every other algorithm's destination is written
+as it was, and no call changes.
+
+- **The destination gains a member `work`** after `len`, the working lists the body holds there, each a
+  `struct { T items[N]; size_t len; }` of its own bound. A host reads only `items`, `bytes` or `text` and `len` of
+  it, as before, and writes nothing into `work`.
+- **The destination is larger by its working lists**: `causal_cut_list_t` by about 36 KiB (its 4096 member bits
+  and four lists of 64), `sha256_bytes_t` by about 340 bytes. That storage was the function's frame and is now
+  where the host holds the destination; a host that holds it on a small stack holds it in static storage or in the
+  object that makes the call instead, as a generated machine holds it in its `scratch`.
