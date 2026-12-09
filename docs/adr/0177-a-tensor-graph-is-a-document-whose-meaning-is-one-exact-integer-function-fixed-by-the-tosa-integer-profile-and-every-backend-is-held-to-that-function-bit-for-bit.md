@@ -15,7 +15,7 @@
   harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6); since, the six other lanes and the rows of
   ADR 0169's manifest ("Order of work", step 6, "Built since").
 - Built 2026-12-09: step 7's elementwise operators of PRO-INT, its reductions, CAST, TABLE, REVERSE, TRANSPOSE,
-  SLICE, PAD, TILE and CONCAT, with CONST_SHAPE ("Order of work", step 7).
+  SLICE, PAD, TILE and CONCAT, with CONST_SHAPE, GATHER and SCATTER ("Order of work", step 7).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -520,6 +520,20 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
      - RESHAPE still takes its output's shape from the output's declared shape, not from TOSA 1.1's `shape`
        argument of `shape_t`; the two are the same function, and reading the argument is a later change.
      - The numerical harness holds every lane to `tensor_graph_shape` (`tests/forge/resources/tensor_graph_shape.scxml`).
+   - Built 2026-12-09: GATHER and SCATTER, the first operators that read an element of a variable input as an index.
+     - `row_count`, a compile-time constant the argument table marks optional, may be left out and is 1 then:
+       `admission::Argument` states whether an argument is optional, the parser leaves an optional one out of the
+       model where the document does, and the check reads 1.
+     - Whether an index reads rows of the value, and whether SCATTER writes a row twice, are `REQUIRE`s over the
+       elements; the interval analysis holds each index's interval to the rows at both ends, and the rows two indices
+       of a batch can write to be apart for every value of each. A graph whose indices may meet is refused
+       (`tensor-graph/unpredictable-reachable`): the domain of each index of `<sce:requires>` can keep them apart,
+       as a CONST of the indices does.
+     - The lowering's step for GATHER is `Compute::Gather`, the element of the row its index gives, the index read
+       at `k`. SCATTER is `Compute::Scatter`, read element by element as every other step is: the element of
+       `values_in`, or of the one row of its batch whose index writes the element's row, which the check showed is
+       at most one.
+     - The numerical harness holds every lane to `tensor_graph_gather` (`tests/forge/resources/tensor_graph_gather.scxml`).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.
 
