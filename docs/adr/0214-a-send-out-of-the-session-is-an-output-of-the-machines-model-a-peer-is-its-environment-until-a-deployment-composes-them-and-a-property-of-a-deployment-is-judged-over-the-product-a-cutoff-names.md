@@ -644,7 +644,7 @@ instance hands on, as the event of its row or as a refusal, and of each close. J
 event from outside under its exploration's names, in any order: a row of an instance after its `closed`, or before
 any open, is a run of the machine's environment that no host makes, and a property broken only by such a run is
 broken of no deployment. What a host may post, and in what order, is `docs/formal/LinkChannel.tla`'s, whose receive
-side (`Deliver`, `NoRowAfterClosed`, `NoCloseByRefusal`) states it as of this date. A violation of a product was
+side (`Deliver`, `NoRowAfterClosed`, `NoCloseByRefusal`, `NothingAfterLost`) states it as of this date. A violation of a product was
 said by TLC's account alone, which names actions and variables and no line of a document.
 
 - **One instance of the link's model for each import.** For each `<sce:import kind="link">` of a member whose link
@@ -661,6 +661,8 @@ said by TLC's account alone, which names actions and variables and no line of a 
   - `Hear<n>Row<r>`: `Deliver` of a frame as the event of the link's `r`-th row, and its arrival while the
     instance is open; a frame of an instance that is closed is discarded and arrives nowhere;
   - `Refuse<n>`, where the link declares `<sce:refused>`: `Deliver` of a refusal, and the arrival of its event;
+    of a link whose framer's header can be refused, the refusal of a header too, which says the instance closes
+    and after which the link hands on nothing more of it, the close itself the host's (`End<n>`);
   - `End<n>`: `HostClose` for the peer or the host, and the arrival of the link's `closed` event.
 
   The events are those the build reads from the import (`LinkKind`, its rows typed by
@@ -675,9 +677,17 @@ said by TLC's account alone, which names actions and variables and no line of a 
   transition takes that the exploration names no value for is a problem of the declaration, since no data are
   assumed.
 - **The engine's two promises are parts of the product.** `DiscardStale` (a frame of an instance no longer held
-  is discarded) and `RefusalKeepsOpen` (a refusal is posted, and its instance stays open until a close) are
-  constants of the product's module, which every run of the judge gives `TRUE`. A configuration that gives one
-  `FALSE` is the product without that promise, which is how a test shows the run the promise rules out.
+  is discarded) and `LostStops` (a stream that lost where its frames start hands on nothing more) are constants
+  of the product's module, which every run of the judge gives `TRUE`. A configuration that gives one `FALSE` is
+  the product without that promise, which is how a test shows the run the promise rules out.
+- **Whether a refusal closes is the link's.** `RefusalKeepsOpen` is no promise but a fact of each link, given to
+  its instance from the import: `FALSE` where the link frames a stream by its framer's header and a header can be
+  refused (`LinkKind::refusal_closes`, read from the framer as the link's own generation reads it), since its
+  generated link then hands on the refusal of a header with `closes` true and reads nothing more of the stream
+  (`refuse_lost`, `refuse_short` and `is_lost` in Rust, `_refuse_header` and `deframe.lost` in C11), for the
+  host to close the instance; `TRUE` for a link of datagrams and for a stream whose header refuses none, whose
+  refusal has no `closes`. Given `TRUE` for every link, the product would hold no stream that loses its boundary;
+  given `FALSE` for every link, it would hold refusals that close where the link's never do.
 - **The cutoff is the member's.** An instance's open is an arrival at the member, and so is each frame posted,
   so the member's `most` (D7) bounds both: the link is given as many instances as the fewer of its capacity and
   that `most`, and each instance hands on at most `most` frames. A frame of a closed instance, discarded, moves
