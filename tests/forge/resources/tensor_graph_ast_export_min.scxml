@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0177, D5: a tensor graph whose operators write an argument of
      each form, a value, a bool_t, an integer and a rounding mode, and whose
-     DOUBLE_ROUND names the extension it requires. -->
+     DOUBLE_ROUND names the extension it requires. Its input is i8_t, widened
+     to i32_t before the bias is added, so every sum is a value of i32_t on
+     every input (D2). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="tensor-graph" name="tensor_graph_ast_export_min"
        sce:tosa-profile="PRO-INT">
   <datamodel>
-    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 3]"/>
+    <data id="x" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3]"/>
     <data id="y" sce:direction="out" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3]"/>
   </datamodel>
   <sce:op operator="CONST" output="bias" dtype="i32_t" shape="[1, 3]">1 2 3</sce:op>
@@ -15,7 +17,12 @@
   <sce:op operator="CONST" output="shift" dtype="i8_t" shape="[1]">30</sce:op>
   <sce:op operator="CONST" output="zp_i32" dtype="i32_t" shape="[1]">0</sce:op>
   <sce:op operator="CONST" output="zp_i8" dtype="i8_t" shape="[1]">0</sce:op>
-  <sce:op operator="ADD" output="sum" dtype="i32_t" shape="[1, 3]" input1="x" input2="bias"/>
+  <sce:op operator="RESCALE" output="wide" dtype="i32_t" shape="[1, 3]"
+          input="x" multiplier="multiplier" shift="shift"
+          input_zp="zp_i8" output_zp="zp_i32" scale32="true"
+          rounding_mode="SINGLE_ROUND" per_channel="false"
+          input_unsigned="false" output_unsigned="false"/>
+  <sce:op operator="ADD" output="sum" dtype="i32_t" shape="[1, 3]" input1="wide" input2="bias"/>
   <sce:op operator="RESCALE" output="scaled" dtype="i8_t" shape="[1, 3]"
           input="sum" multiplier="multiplier" shift="shift"
           input_zp="zp_i32" output_zp="zp_i8" scale32="true"

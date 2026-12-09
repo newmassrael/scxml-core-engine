@@ -2314,6 +2314,11 @@ pub enum DiagnosticCode {
     /// A compile time constant input that reads no CONST's output.
     #[serde(rename = "tensor-graph/argument-not-constant")]
     TensorGraphArgumentNotConstant,
+    /// An operator with a `REQUIRE` the bounds of its arguments, over every
+    /// input of the graph's domain, do not show to hold: the graph may compute
+    /// a result TOSA leaves unpredictable.
+    #[serde(rename = "tensor-graph/unpredictable-reachable")]
+    TensorGraphUnpredictableReachable,
 
     // ── §synth-5-J-2 Rust no_std variant rejection (item C3).
     //    Producer: `cmd_generate` walks the parsed SCXML model when
@@ -5251,6 +5256,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         TensorGraphShapeMismatch,
         TensorGraphConstantDigestMismatch,
         TensorGraphArgumentNotConstant,
+        TensorGraphUnpredictableReachable,
         // Codegen Rust no_std variant rejection (SCE Protocol-Synthesis RFC §synth-5-J-2,
         // item C3)
         CodegenNoStdScriptNotSupported,
@@ -5886,7 +5892,9 @@ impl DiagnosticCode {
             | ValidationSeamModifiesNotAField
             | ValidationSeamModifiesRepeated => Some("ADR 0170 D1"),
             ValidationSeamCall => Some("ADR 0170 D8"),
-            TensorGraphProfileNotAdmitted | TensorGraphExtensionNotAdmitted => Some("ADR 0177 D2"),
+            TensorGraphProfileNotAdmitted
+            | TensorGraphExtensionNotAdmitted
+            | TensorGraphUnpredictableReachable => Some("ADR 0177 D2"),
             TensorGraphOperatorNotAdmitted => Some("ADR 0177 D4"),
             TensorGraphValueRedefined
             | TensorGraphGraphNotAcyclic
@@ -7729,6 +7737,7 @@ impl DiagnosticCode {
             | TensorGraphShapeMismatch
             | TensorGraphConstantDigestMismatch
             | TensorGraphArgumentNotConstant
+            | TensorGraphUnpredictableReachable
             | ValidationMigrationChainBroken
             | ValidationHostHandleScope
             | ValidationHostHandleType
@@ -8249,6 +8258,7 @@ impl DiagnosticCode {
             TensorGraphShapeMismatch => "tensor-graph/shape-mismatch",
             TensorGraphConstantDigestMismatch => "tensor-graph/constant-digest-mismatch",
             TensorGraphArgumentNotConstant => "tensor-graph/argument-not-constant",
+            TensorGraphUnpredictableReachable => "tensor-graph/unpredictable-reachable",
             TimerPeriodBelowTickRate => "timer/period-below-tick-rate",
             TimerSlotOverflow => "timer/slot-overflow",
             ExternSymbolNotInWhitelist => "extern/symbol-not-in-whitelist",
@@ -10828,6 +10838,19 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(value.clone()),
             fix: None,
             key_fragments: vec![element.clone(), argument.clone(), value.clone()],
+        },
+        // The condition is TOSA's, over every input of the graph's domain: no
+        // one token the document writes is it, so it and the input that fails
+        // it travel in `message` alone.
+        ValidationError::TensorGraphUnpredictableReachable {
+            element, condition, ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TensorGraphUnpredictableReachable,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![element.clone(), condition.clone()],
         },
         // ── docs/adr/0151, D12: the refusals of a view's plan. Each repair is
         //    the author's (a key, an order, a type, a relation), so none carries
@@ -18526,6 +18549,19 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:f914598cd75575d2","code":"tensor-graph/argument-not-constant","stage":"validation","spec":"ADR 0177 D5","message":"<sce:op output=\"h\">: A_zp reads 'x', which no CONST defines; PRO-INT makes A_zp a compile time constant, which a conformant graph connects to the output of a CONST (docs/adr/0177, D5)","actual":"x"}"#,
+            ),
+            (
+                // A sum of an input of the whole range of i32_t and a bias: the
+                // condition is TOSA's, the input that fails it rides the message,
+                // and there is no `actual`.
+                "forge/tensor-graph-unpredictable-reachable",
+                ValidationError::TensorGraphUnpredictableReachable {
+                    element: "<sce:op output=\"y\">".into(),
+                    condition: "ADD: REQUIRE: apply_add_s: a + b is a value of in_t".into(),
+                    witness: Some("x at 2147483647 in every element".into()),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2e4dc6ec7e98b725","code":"tensor-graph/unpredictable-reachable","stage":"validation","spec":"ADR 0177 D2","message":"<sce:op output=\"y\">: ADD: REQUIRE: apply_add_s: a + b is a value of in_t is not shown to hold for every input of the graph's domain, and it fails for x at 2147483647 in every element; a tensor graph is a total function on its domain, every value of each input's data type, so no REQUIRE of its operators fails there (docs/adr/0177, D2 and D7)"}"#,
             ),
             (
                 // A map whose key is a float (docs/adr/0108, D1): the type as
@@ -27783,7 +27819,8 @@ mod tests {
             | TensorGraphGraphNotAcyclic
             | TensorGraphShapeMismatch
             | TensorGraphConstantDigestMismatch
-            | TensorGraphArgumentNotConstant => NeutralOrDeterministic,
+            | TensorGraphArgumentNotConstant
+            | TensorGraphUnpredictableReachable => NeutralOrDeterministic,
         }
     }
 
@@ -28632,7 +28669,8 @@ mod tests {
                 | TensorGraphGraphNotAcyclic
                 | TensorGraphShapeMismatch
                 | TensorGraphConstantDigestMismatch
-                | TensorGraphArgumentNotConstant => true,
+                | TensorGraphArgumentNotConstant
+                | TensorGraphUnpredictableReachable => true,
             }
         }
         for &code in ALL_DIAGNOSTIC_CODES {
@@ -28644,9 +28682,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            719,
+            720,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 719 distinct variants to match the DiagnosticCode \
+             expected 720 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -29993,7 +30031,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | TensorGraphGraphNotAcyclic
             | TensorGraphShapeMismatch
             | TensorGraphConstantDigestMismatch
-            | TensorGraphArgumentNotConstant => Registered(NoAnchor::NotYetMeasured),
+            | TensorGraphArgumentNotConstant
+            | TensorGraphUnpredictableReachable => Registered(NoAnchor::NotYetMeasured),
             // docs/adr/0111, D3: raised on the `<sce:host-handle>` refused
             // while the document is parsed, as `validation/duplicate-id` is
             // (which a run placed below); no scenario raises one yet.

@@ -14,24 +14,33 @@
 //! bytes of its file, held to the file's digest, and each operator held to its
 //! check in the reference evaluator (`sce-tensor-graph-reference`), which
 //! reads its arguments' types, its attributes and its compile time constants
-//! and never an element of a graph input. No backend lowers a tensor graph
-//! yet, so every backend refuses to generate one by name
-//! ([`document_ungenerated`]).
+//! and never an element of a graph input. Then each operator's `REQUIRE`s,
+//! the obligations of D2, are discharged over the graph's domain, every value
+//! of each input's data type (D7): the bounds of every value the graph
+//! computes are derived operator by operator by the reference evaluator's
+//! interval analysis (`sce_tensor_graph_reference::bounds`), and an operator
+//! whose `REQUIRE` they do not show to hold is refused, with an input that
+//! fails it where a search of the extreme inputs finds one ([`witness`]). No
+//! backend lowers a tensor graph yet, so every backend refuses to generate one
+//! by name ([`document_ungenerated`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use sce_tensor_graph_reference as reference;
 use sce_tensor_graph_reference::admission::{self, Admission};
+use sce_tensor_graph_reference::bounds::{self, Bounds};
 use sce_tensor_graph_reference::{
     check_add, check_argmax, check_clamp, check_constant, check_identity, check_matmul,
-    check_rescale, check_reshape, DType, Invalid, Operator, Rescale, RoundingMode, Tensor,
-    TensorType,
+    check_rescale, check_reshape, tensor_size, DType, Invalid, Operator, Rescale, RoundingMode,
+    Tensor, TensorType,
 };
 use sha2::{Digest as _, Sha256};
 
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
     ForgeDocument, ParsedForge, TensorArgumentValue, TensorConstant, TensorGraphModel, TensorOp,
+    TensorPort,
 };
 
 /// Why every backend refuses to generate a tensor graph.
@@ -65,7 +74,10 @@ pub fn check(
 }
 
 /// Each operator of `model` in document order, against the types of the
-/// values above it and the constants the CONSTs above it hold.
+/// values above it and the constants the CONSTs above it hold; then the
+/// bounds of the value it defines, over the graph's domain, from the bounds
+/// of the values it reads, each `REQUIRE` of it held to them (docs/adr/0177,
+/// D2).
 fn check_graph(
     model: &TensorGraphModel,
     base_dir: &Path,
@@ -74,18 +86,15 @@ fn check_graph(
     let mut types: BTreeMap<&str, TensorType<'_>> = model
         .inputs
         .iter()
-        .map(|port| {
-            (
-                port.name.as_str(),
-                TensorType {
-                    dtype: dtype_of(&port.dtype),
-                    shape: &port.shape,
-                },
-            )
-        })
+        .map(|port| (port.name.as_str(), port_type(port)))
+        .collect();
+    let mut bounded: BTreeMap<&str, Bounds> = model
+        .inputs
+        .iter()
+        .map(|port| (port.name.as_str(), Bounds::of_type(port_type(port))))
         .collect();
     let mut constants: BTreeMap<&str, Tensor> = BTreeMap::new();
-    for op in &model.ops {
+    for (through, op) in model.ops.iter().enumerate() {
         let element = format!("<sce:op output=\"{}\">", op.output);
         let at = |error: ForgeError| Located::new(error, document, op.source_line, None);
         let refused = |invalid: Invalid| {
@@ -99,15 +108,9 @@ fn check_graph(
             dtype: dtype_of(&op.dtype),
             shape: &op.shape,
         };
-        let input = |name: &str| match op.argument(name) {
-            Some(TensorArgumentValue::Value(value)) => types[value.as_str()],
-            _ => unreachable!("the parser held {name} of {} to a value", op.operator),
-        };
-        let constant = |name: &str| match op.argument(name) {
-            Some(TensorArgumentValue::Value(value)) => &constants[value.as_str()],
-            _ => unreachable!("the parser held {name} of {} to a CONST", op.operator),
-        };
-        let checked = match operator_of(&op.operator) {
+        let input = |name: &str| types[value_named(op, name)];
+        let operator = operator_of(&op.operator);
+        let checked = match operator {
             Operator::Const => {
                 let tensor = constant_of(op, &element, base_dir).map_err(at)?;
                 let checked = check_constant(tensor.tensor_type(), output);
@@ -126,35 +129,254 @@ fn check_graph(
             Operator::Matmul => check_matmul(
                 input("A"),
                 input("B"),
-                constant("A_zp"),
-                constant("B_zp"),
+                constant(op, &constants, "A_zp"),
+                constant(op, &constants, "B_zp"),
                 output,
             ),
-            Operator::Rescale => check_rescale(
-                input("input"),
-                output,
-                &Rescale {
-                    multiplier: constant("multiplier"),
-                    shift: constant("shift"),
-                    input_zp: constant("input_zp"),
-                    output_zp: constant("output_zp"),
-                    scale32: boolean(op, "scale32"),
-                    rounding_mode: rounding_of(op),
-                    per_channel: boolean(op, "per_channel"),
-                    input_unsigned: boolean(op, "input_unsigned"),
-                    output_unsigned: boolean(op, "output_unsigned"),
-                },
-            ),
-            Operator::Argmax => {
-                let axis =
-                    i32::try_from(integer(op, "axis")).expect("the parser held axis to an i32_t");
-                check_argmax(input("input"), axis, output)
+            Operator::Rescale => {
+                check_rescale(input("input"), output, &rescale_arguments(op, &constants))
             }
+            Operator::Argmax => check_argmax(input("input"), axis(op), output),
         };
-        checked.map_err(refused)?;
+        checked.map_err(&refused)?;
         types.insert(op.output.as_str(), output);
+        match bounds_of(op, operator, &bounded, &constants) {
+            Ok(found) => {
+                bounded.insert(op.output.as_str(), found);
+            }
+            Err(invalid) if invalid.is_unpredictable() => {
+                return Err(at(ValidationError::TensorGraphUnpredictableReachable {
+                    element,
+                    condition: invalid.to_string(),
+                    witness: witness(model, &constants, through),
+                }
+                .into()));
+            }
+            Err(invalid) => return Err(refused(invalid)),
+        }
     }
     Ok(())
+}
+
+/// The bounds of the value `op` defines, over every input of the graph's
+/// domain, from the bounds of the values it reads; the `REQUIRE` they do not
+/// show to hold, where there is one (docs/adr/0177, D2).
+fn bounds_of(
+    op: &TensorOp,
+    operator: Operator,
+    bounded: &BTreeMap<&str, Bounds>,
+    constants: &BTreeMap<&str, Tensor>,
+) -> Result<Bounds, Invalid> {
+    let input = |name: &str| &bounded[value_named(op, name)];
+    match operator {
+        Operator::Const => Ok(Bounds::of_tensor(&constants[op.output.as_str()])),
+        Operator::Identity => Ok(bounds::identity(input("input1"))),
+        Operator::Reshape => bounds::reshape(input("input1"), &op.shape),
+        Operator::Add => bounds::add(input("input1"), input("input2"), &op.shape),
+        Operator::Clamp => bounds::clamp(
+            input("input"),
+            integer(op, "min_val"),
+            integer(op, "max_val"),
+        ),
+        Operator::Matmul => bounds::matmul(
+            input("A"),
+            input("B"),
+            constant(op, constants, "A_zp"),
+            constant(op, constants, "B_zp"),
+            &op.shape,
+        ),
+        Operator::Rescale => bounds::rescale(
+            input("input"),
+            dtype_of(&op.dtype),
+            &rescale_arguments(op, constants),
+        ),
+        Operator::Argmax => bounds::argmax(input("input"), axis(op), &op.shape),
+    }
+}
+
+/// The most elements of the graph's inputs together that a search for a
+/// witness evaluates the graph on.
+const WITNESS_ELEMENTS: usize = 1 << 20;
+
+/// What each element of a graph input is set to in a search for a witness.
+#[derive(Clone, Copy)]
+enum Extreme {
+    Least,
+    Most,
+    Zero,
+    MinusOne,
+}
+
+/// Each [`Extreme`], in the order a search tries them.
+const EXTREMES: [Extreme; 4] = [
+    Extreme::Least,
+    Extreme::Most,
+    Extreme::Zero,
+    Extreme::MinusOne,
+];
+
+impl Extreme {
+    /// The value of `dtype` it is, read signed; -1 is no value of `bool_t`.
+    fn value(self, dtype: DType) -> Option<i64> {
+        let value = match self {
+            Extreme::Least => dtype.minimum_s(),
+            Extreme::Most => dtype.maximum_s(),
+            Extreme::Zero => 0,
+            Extreme::MinusOne => -1,
+        };
+        dtype.holds(value).then_some(value)
+    }
+}
+
+/// An input of the graph on which its operators, up to the one at `through`,
+/// reach a `REQUIRE` that fails, written as it is set: each graph input with
+/// every element the least value of its type, the most, 0 or -1, each input
+/// set apart where the graph has at most two and all set alike otherwise.
+/// `None` where none of these fails, or where the inputs hold more than
+/// [`WITNESS_ELEMENTS`] elements together. The interval analysis is sound and
+/// not complete, so a refusal with no witness may be of a graph no input
+/// fails; it is refused all the same, since its totality is not proved.
+fn witness(
+    model: &TensorGraphModel,
+    constants: &BTreeMap<&str, Tensor>,
+    through: usize,
+) -> Option<String> {
+    let mut elements = 0usize;
+    for port in &model.inputs {
+        elements = elements.checked_add(tensor_size(&port.shape)?)?;
+    }
+    if elements > WITNESS_ELEMENTS {
+        return None;
+    }
+    let assignments: Vec<Vec<Extreme>> = if model.inputs.len() <= 2 {
+        model
+            .inputs
+            .iter()
+            .fold(vec![Vec::new()], |assignments, _| {
+                assignments
+                    .into_iter()
+                    .flat_map(|prefix| {
+                        EXTREMES.into_iter().map(move |extreme| {
+                            let mut next = prefix.clone();
+                            next.push(extreme);
+                            next
+                        })
+                    })
+                    .collect()
+            })
+    } else {
+        EXTREMES
+            .into_iter()
+            .map(|extreme| vec![extreme; model.inputs.len()])
+            .collect()
+    };
+    'assignment: for assignment in assignments {
+        let mut inputs: BTreeMap<&str, Tensor> = BTreeMap::new();
+        let mut parts = Vec::new();
+        for (port, extreme) in model.inputs.iter().zip(assignment) {
+            let dtype = dtype_of(&port.dtype);
+            let Some(value) = extreme.value(dtype) else {
+                continue 'assignment;
+            };
+            let size = tensor_size(&port.shape)?;
+            let tensor = Tensor::new(dtype, &port.shape, vec![value; size]).ok()?;
+            inputs.insert(port.name.as_str(), tensor);
+            parts.push(format!("{} at {value}", port.name));
+        }
+        if matches!(
+            evaluate(model, constants, inputs, through),
+            Err(invalid) if invalid.is_unpredictable()
+        ) {
+            return Some(if parts.is_empty() {
+                "every input".to_string()
+            } else {
+                format!("{} in every element", parts.join(" and "))
+            });
+        }
+    }
+    None
+}
+
+/// Evaluate the operators of `model` up to the one at `through` on the
+/// graph inputs `values`, by the reference evaluator: the condition of the
+/// first operator that refuses them, where one does.
+fn evaluate<'a>(
+    model: &'a TensorGraphModel,
+    constants: &BTreeMap<&str, Tensor>,
+    mut values: BTreeMap<&'a str, Tensor>,
+    through: usize,
+) -> Result<(), Invalid> {
+    for op in &model.ops[..=through] {
+        let value = |name: &str| &values[value_named(op, name)];
+        let computed = match operator_of(&op.operator) {
+            Operator::Const => constants[op.output.as_str()].clone(),
+            Operator::Identity => reference::identity(value("input1")),
+            Operator::Reshape => reference::reshape(value("input1"), &op.shape)?,
+            Operator::Add => reference::add(value("input1"), value("input2"), &op.shape)?,
+            Operator::Clamp => reference::clamp(
+                value("input"),
+                integer(op, "min_val"),
+                integer(op, "max_val"),
+            )?,
+            Operator::Matmul => reference::matmul(
+                value("A"),
+                value("B"),
+                value("A_zp"),
+                value("B_zp"),
+                &op.shape,
+            )?,
+            Operator::Rescale => reference::rescale(
+                value("input"),
+                dtype_of(&op.dtype),
+                &rescale_arguments(op, constants),
+            )?,
+            Operator::Argmax => reference::argmax(value("input"), axis(op), &op.shape)?,
+        };
+        values.insert(op.output.as_str(), computed);
+    }
+    Ok(())
+}
+
+/// The type of a graph input or output: its data type and its shape.
+fn port_type(port: &TensorPort) -> TensorType<'_> {
+    TensorType {
+        dtype: dtype_of(&port.dtype),
+        shape: &port.shape,
+    }
+}
+
+/// The value the input `name` of `op` reads.
+fn value_named<'a>(op: &'a TensorOp, name: &str) -> &'a str {
+    match op.argument(name) {
+        Some(TensorArgumentValue::Value(value)) => value,
+        _ => unreachable!("the parser held {name} of {} to a value", op.operator),
+    }
+}
+
+/// The tensor of the CONST the compile time constant `name` of `op` reads.
+fn constant<'a>(op: &TensorOp, constants: &'a BTreeMap<&str, Tensor>, name: &str) -> &'a Tensor {
+    &constants[value_named(op, name)]
+}
+
+/// RESCALE's arguments beside its input, its compile time constants read from
+/// `constants`.
+fn rescale_arguments<'a>(op: &TensorOp, constants: &'a BTreeMap<&str, Tensor>) -> Rescale<'a> {
+    Rescale {
+        multiplier: constant(op, constants, "multiplier"),
+        shift: constant(op, constants, "shift"),
+        input_zp: constant(op, constants, "input_zp"),
+        output_zp: constant(op, constants, "output_zp"),
+        scale32: boolean(op, "scale32"),
+        rounding_mode: rounding_of(op),
+        per_channel: boolean(op, "per_channel"),
+        input_unsigned: boolean(op, "input_unsigned"),
+        output_unsigned: boolean(op, "output_unsigned"),
+    }
+}
+
+/// ARGMAX's `axis`, which the parser held to an `i32_t`.
+fn axis(op: &TensorOp) -> i32 {
+    i32::try_from(integer(op, "axis")).expect("the parser held axis to an i32_t")
 }
 
 /// The tensor a CONST holds: its written values, or its file's bytes, held to
