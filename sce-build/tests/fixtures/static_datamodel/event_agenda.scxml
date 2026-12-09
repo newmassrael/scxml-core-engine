@@ -62,6 +62,8 @@
   and not shown, so that a caller that has had the 64th continues with skip one past its
   `nth`. The scan is by period from the start, and fails after 40000 of them; a period
   holds at most 366 days.
+  The days left out are gathered from `values` once, before the scan, so each day the
+  scan shows is looked up among them by halving and not by a walk of `values`.
 
   weekly on Monday and Wednesday from 1970-01-05 over the first two weeks → days 4, 6, 11
   and 13 of the count; monthly on the last Friday (BYDAY -1FR) → the last Friday of each
@@ -86,10 +88,14 @@
     <sce:param name="windowEnd" type="int64"/>
     <sce:param name="skip" type="uint32"/>
     <sce:return type="list&lt;record:Occurrence&gt;[64]" may-fail="true"/>
-    <!-- A call costs at most about 40000 * 366 * |values| * 67 ticks, 5.0e11 at
-         the bounds its parameters state (docs/adr/0169, D2 item 5): past the
-         default budget of a call, so the budget it needs is declared. -->
-    <sce:budget ticks="1099511627776"/>
+    <!-- A call costs at most about 3.6e10 ticks at the bounds its parameters
+         state (docs/adr/0169, D2 item 5), some 2400 for each day of each of
+         the 40000 periods the scan may look at: two tests of the day by
+         selects, and a halving of the days left out. A rule's next day can lie
+         that many periods on, and a period is looked at day by day, which no
+         lookup shortens. Past the default budget of a call, so the budget it
+         needs is declared. -->
+    <sce:budget ticks="68719476736"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:Occurrence&gt;[64]"/>
@@ -123,6 +129,63 @@
       <sce:var name="m0" type="int64" init="mp &lt; 10 ? mp + 3 : mp - 9"/>
       <sce:var name="y0" type="int64" init="m0 &lt;= 2 ? yoe + era * 400 + 1 : yoe + era * 400"/>
       <sce:var name="months0" type="int64" init="y0 * 12 + m0 - 1"/>
+
+      <!-- The days left out of this to-do, each once and in the order of the
+           days: a day's own field read as the value written last, and whether
+           more than one value holds it, which is a conflict of the occurrence
+           of that day. Gathered once, a pass of `values` for each day, so the
+           scan finds a day by halving the list and not by a walk of `values`;
+           a list of at most 2^32 days is halved in 32 steps. -->
+      <sce:var name="leftDays" type="list&lt;int64&gt;[merge_values=512]"/>
+      <sce:var name="leftOut" type="list&lt;bool&gt;[merge_values=512]"/>
+      <sce:var name="leftTwice" type="list&lt;bool&gt;[merge_values=512]"/>
+      <sce:var name="leftCount" type="uint32" init="0"/>
+      <sce:foreach item="ev" in="values">
+        <sce:if cond="ev.id === id &amp;&amp; ev.field &gt;= 64 &amp;&amp; ev.field &lt; 65536">
+          <sce:assign target="leftCount" expr="leftCount + 1"/>
+        </sce:if>
+      </sce:foreach>
+      <sce:var name="leftStarted" type="bool" init="false"/>
+      <sce:var name="leftLast" type="uint64" init="0"/>
+      <sce:while cond="leftCount &gt; 0" max-iter="merge_values=512">
+        <sce:assign target="leftCount" expr="leftCount - 1"/>
+        <sce:var name="leftChosen" type="bool" init="false"/>
+        <sce:var name="leftBest" type="uint64" init="0"/>
+        <sce:foreach item="ew" in="values">
+          <sce:if cond="ew.id === id &amp;&amp; ew.field &gt;= 64 &amp;&amp; ew.field &lt; 65536 &amp;&amp; (!leftStarted || ew.field &gt; leftLast) &amp;&amp; (!leftChosen || ew.field &lt; leftBest)">
+            <sce:assign target="leftChosen" expr="true"/>
+            <sce:assign target="leftBest" expr="ew.field"/>
+          </sce:if>
+        </sce:foreach>
+        <sce:if cond="leftChosen">
+          <sce:var name="xfound" type="bool" init="false"/>
+          <sce:var name="xheld" type="int64" init="0"/>
+          <sce:var name="xw" type="int64" init="0"/>
+          <sce:var name="xc" type="uint32" init="0"/>
+          <sce:var name="xn" type="uint64" init="0"/>
+          <sce:var name="xv" type="int64" init="0"/>
+          <sce:foreach item="wx" in="values">
+            <sce:if cond="wx.id === id &amp;&amp; wx.field === leftBest">
+              <sce:assign target="xheld" expr="xheld + 1"/>
+              <sce:if cond="!xfound || later(wx.wallTime, wx.counter, wx.nodeId, xw, xc, xn)">
+                <sce:assign target="xfound" expr="true"/>
+                <sce:assign target="xw" expr="wx.wallTime"/>
+                <sce:assign target="xc" expr="wx.counter"/>
+                <sce:assign target="xn" expr="wx.nodeId"/>
+                <sce:assign target="xv" expr="wx.value"/>
+              </sce:if>
+            </sce:if>
+          </sce:foreach>
+          <sce:append target="leftDays" expr="leftBest - 64"/>
+          <sce:append target="leftOut" expr="xfound &amp;&amp; xv === 1"/>
+          <sce:append target="leftTwice" expr="xheld &gt; 1"/>
+          <sce:assign target="leftStarted" expr="true"/>
+          <sce:assign target="leftLast" expr="leftBest"/>
+          <sce:else>
+            <sce:assign target="leftCount" expr="0"/>
+          </sce:else>
+        </sce:if>
+      </sce:while>
 
       <sce:var name="p" type="int64" init="0"/>
       <sce:var name="nth" type="int64" init="0"/>
@@ -189,28 +252,24 @@
                             <sce:var name="excluded" type="bool" init="false"/>
                             <sce:var name="mark" type="uint8" init="s.flag"/>
                             <sce:if cond="dd &gt;= 0 &amp;&amp; dd &lt; 65472">
-                              <sce:var name="xfield" type="uint64" init="dd + 64"/>
-                              <sce:var name="xfound" type="bool" init="false"/>
-                              <sce:var name="xheld" type="int64" init="0"/>
-                              <sce:var name="xw" type="int64" init="0"/>
-                              <sce:var name="xc" type="uint32" init="0"/>
-                              <sce:var name="xn" type="uint64" init="0"/>
-                              <sce:var name="xv" type="int64" init="0"/>
-                              <sce:foreach item="wx" in="values">
-                                <sce:if cond="wx.id === id &amp;&amp; wx.field === xfield">
-                                  <sce:assign target="xheld" expr="xheld + 1"/>
-                                  <sce:if cond="!xfound || later(wx.wallTime, wx.counter, wx.nodeId, xw, xc, xn)">
-                                    <sce:assign target="xfound" expr="true"/>
-                                    <sce:assign target="xw" expr="wx.wallTime"/>
-                                    <sce:assign target="xc" expr="wx.counter"/>
-                                    <sce:assign target="xn" expr="wx.nodeId"/>
-                                    <sce:assign target="xv" expr="wx.value"/>
+                              <sce:var name="lo" type="int64" init="0"/>
+                              <sce:var name="hi" type="int64" init="len(leftDays)"/>
+                              <sce:while cond="lo &lt; hi" max-iter="32">
+                                <sce:var name="mid" type="int64" init="(lo + hi) / 2"/>
+                                <sce:if cond="leftDays[mid] &lt; dd">
+                                  <sce:assign target="lo" expr="mid + 1"/>
+                                  <sce:else>
+                                    <sce:assign target="hi" expr="mid"/>
+                                  </sce:else>
+                                </sce:if>
+                              </sce:while>
+                              <sce:if cond="lo &lt; len(leftDays)">
+                                <sce:if cond="leftDays[lo] === dd">
+                                  <sce:assign target="excluded" expr="leftOut[lo]"/>
+                                  <sce:if cond="leftTwice[lo]">
+                                    <sce:assign target="mark" expr="1"/>
                                   </sce:if>
                                 </sce:if>
-                              </sce:foreach>
-                              <sce:assign target="excluded" expr="xfound &amp;&amp; xv === 1"/>
-                              <sce:if cond="xheld &gt; 1">
-                                <sce:assign target="mark" expr="1"/>
                               </sce:if>
                             </sce:if>
                             <sce:if cond="!excluded">
