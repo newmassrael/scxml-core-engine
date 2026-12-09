@@ -1139,7 +1139,7 @@ fn record_scope<'t>(
         if let Some(held) = imported.held_enum(&reference.alias) {
             scope.enums.insert(
                 reference.alias.clone(),
-                crate::forge::import_source::scoped_enum(&held.model),
+                crate::forge::import_source::scoped_enum_of(&held.model, held.source.clone()),
             );
         }
     }
