@@ -1148,7 +1148,7 @@ impl Width {
 }
 
 /// What a value of the model holds, by kind (docs/adr/0156, D17).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Held {
     /// An integer of the width, as the mathematical integer it is.
     Integer(Width),
@@ -1162,9 +1162,16 @@ pub enum Held {
     },
     /// A record of the event schema the import `alias` names, as a record of
     /// TLA+ of its fields: each field by its name with its kind, in the
-    /// schema's order.
+    /// schema's order. `identity` is the schema's document, which every
+    /// alias a document imports it under names alike
+    /// ([`crate::forge::value_type::TypeEnv::record_key`]): two kinds of
+    /// record are one kind where they are of one document, whatever alias
+    /// each is read by, as every lane's judge holds a record to its schema
+    /// (`crate::forge::types::RecordId`). A record the model makes of its own
+    /// (a lift's) is named by what it is.
     Record {
         alias: String,
+        identity: String,
         fields: Vec<(String, Held)>,
     },
     /// A value of the union the import `alias` names (docs/adr/0092), as the
@@ -1212,6 +1219,96 @@ pub enum Held {
         bound: u32,
     },
 }
+
+/// Two kinds are one where they hold the same values: a record by the
+/// document of its schema and its fields, never by the alias a document
+/// imports the schema under ([`Held::Record`]); every other kind by all it
+/// holds.
+impl PartialEq for Held {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Held::Integer(a), Held::Integer(b)) => a == b,
+            (Held::Boolean, Held::Boolean) => true,
+            (
+                Held::Enum { alias, variants },
+                Held::Enum {
+                    alias: other_alias,
+                    variants: other_variants,
+                },
+            ) => alias == other_alias && variants == other_variants,
+            (
+                Held::Record {
+                    identity, fields, ..
+                },
+                Held::Record {
+                    identity: other_identity,
+                    fields: other_fields,
+                    ..
+                },
+            ) => identity == other_identity && fields == other_fields,
+            (
+                Held::Union {
+                    alias,
+                    tag,
+                    tag_enum,
+                    cases,
+                },
+                Held::Union {
+                    alias: other_alias,
+                    tag: other_tag,
+                    tag_enum: other_tag_enum,
+                    cases: other_cases,
+                },
+            ) => {
+                alias == other_alias
+                    && tag == other_tag
+                    && tag_enum == other_tag_enum
+                    && cases == other_cases
+            }
+            (Held::Optional(a), Held::Optional(b)) => a == b,
+            (Held::Text { bound }, Held::Text { bound: other }) => bound == other,
+            (Held::Bytes { bound }, Held::Bytes { bound: other }) => bound == other,
+            (
+                Held::List { elem, bound },
+                Held::List {
+                    elem: other_elem,
+                    bound: other_bound,
+                },
+            ) => elem == other_elem && bound == other_bound,
+            (
+                Held::Map { key, value, bound },
+                Held::Map {
+                    key: other_key,
+                    value: other_value,
+                    bound: other_bound,
+                },
+            ) => key == other_key && value == other_value && bound == other_bound,
+            (
+                Held::Set { key, bound },
+                Held::Set {
+                    key: other_key,
+                    bound: other_bound,
+                },
+            ) => key == other_key && bound == other_bound,
+            (
+                Held::Integer(_)
+                | Held::Boolean
+                | Held::Enum { .. }
+                | Held::Record { .. }
+                | Held::Union { .. }
+                | Held::Optional(_)
+                | Held::Text { .. }
+                | Held::Bytes { .. }
+                | Held::List { .. }
+                | Held::Map { .. }
+                | Held::Set { .. },
+                _,
+            ) => false,
+        }
+    }
+}
+
+impl Eq for Held {}
 
 /// A case of a [`Held::Union`]: the variant of the tag's enum it is for, by
 /// its name and the integer it is carried as, and the fields of the record it
@@ -1421,6 +1518,7 @@ impl Held {
                         let carried = format!("VariantGetUnsafe({tag}, {value})");
                         let held = Held::Record {
                             alias: case.variant.clone(),
+                            identity: case.variant.clone(),
                             fields: fields.clone(),
                         };
                         each.push(format!(
@@ -3095,11 +3193,24 @@ pub(super) fn fitted_value(
 /// The data of the event an expression of a `sce-static` document is read on
 /// ([`Writer::computed`]): the kind of each field its schema declares, in the
 /// schema's order, the text that reads the record of them from the event
-/// ([`payload_record`]), and the schema's name.
+/// ([`payload_record`]), the schema's name, and the document it is
+/// ([`payload_identity`]).
 struct EventData<'a> {
     fields: &'a [(String, Held)],
     record: String,
     schema: &'a str,
+    identity: String,
+}
+
+/// The document of the schema of the data the event `event` carries, as the
+/// statechart's `scope` reads it, which a record of that schema is one kind
+/// with whatever alias names it ([`Held::Record`]); the event's own name
+/// where the statechart reads no schema of it.
+fn payload_identity(scope: &StaticScope, event: &str) -> String {
+    scope.payload_schema(event).map_or_else(
+        || event.to_string(),
+        |schema| static_terms::record_identity(&scope.type_scope, schema),
+    )
 }
 
 /// One step from a value to a place inside it ([`Writer::place_below`]).
@@ -5203,6 +5314,7 @@ impl<'m> Writer<'m> {
                         let event = tla_string(&event_tag(name));
                         let carried = Held::Record {
                             alias: name.clone(),
+                            identity: payload_identity(&statics.scope, name),
                             fields: fields.clone(),
                         }
                         .predicate(&self.carriage.data(&format!("VariantGetUnsafe({event}, e)")));
@@ -6400,6 +6512,7 @@ impl<'m> Writer<'m> {
             );
             let kind = Held::Record {
                 alias: field.clone(),
+                identity: field.clone(),
                 fields: vec![
                     (LIFT_TAKEN_FIELD.to_string(), Held::Boolean),
                     (LIFT_READ_FIELD.to_string(), Held::Boolean),
@@ -6739,7 +6852,7 @@ impl<'m> Writer<'m> {
                 }
                 _ => Err(format!("{value} names no variant of the enum `{alias}`")),
             },
-            Held::Record { alias, fields } => {
+            Held::Record { alias, fields, .. } => {
                 let object = value
                     .as_object()
                     .ok_or_else(|| format!("{value} is no record `{alias}`"))?;
@@ -6963,8 +7076,13 @@ impl<'m> Writer<'m> {
                     self.refuse(PLACE, Construct::OutsideData(name.to_string()));
                     return;
                 };
+                let identity = self.statics.as_ref().map_or_else(
+                    || name.to_string(),
+                    |statics| payload_identity(&statics.scope, name),
+                );
                 let record = Held::Record {
                     alias: name.to_string(),
+                    identity,
                     fields,
                 };
                 let mut terms = Vec::with_capacity(given.values.len());
@@ -7455,6 +7573,7 @@ impl<'m> Writer<'m> {
                         fields: fields.as_slice(),
                         record: payload_record(event, fields, self.carriage),
                         schema: statics.scope.payload_schema(event).unwrap_or(event),
+                        identity: payload_identity(&statics.scope, event),
                     }),
                     _ => None,
                 });
@@ -7469,6 +7588,7 @@ impl<'m> Writer<'m> {
                             fields: data.fields,
                             record: data.record.as_str(),
                             schema: data.schema,
+                            identity: data.identity.as_str(),
                         }),
                         origin,
                         states: &statics.states,
@@ -7648,7 +7768,7 @@ impl<'m> Writer<'m> {
                 return Err(index());
             }
             let (step, next) = match &held {
-                Held::Record { alias, fields } => {
+                Held::Record { alias, fields, .. } => {
                     let Some((_, field)) = fields.iter().find(|(name, _)| name == segment) else {
                         return Err(format!("`{segment}` is no field of the record `{alias}`"));
                     };
@@ -16828,6 +16948,7 @@ topology:
                 field.clone(),
                 Held::Record {
                     alias: field.clone(),
+                    identity: field.clone(),
                     fields: vec![
                         (LIFT_TAKEN_FIELD.to_string(), Held::Boolean),
                         ("read".to_string(), Held::Boolean),
@@ -19318,5 +19439,45 @@ topology:
             1,
         );
         assert_refused_as_no_variable(&taken, &invoked);
+    }
+
+    /// A record is one kind by the document of its schema, never by the alias
+    /// a document imports it under: a list of records of one document fits a
+    /// place another document's alias of it types, as every lane's judge holds
+    /// it (`crate::forge::types::RecordId`), and records of two documents
+    /// stay two kinds whatever their aliases. Turns red if `Held`'s equality
+    /// reads a record's alias again, or stops reading its document.
+    #[test]
+    fn a_record_is_one_kind_by_its_document_whatever_alias_names_it() {
+        let tag = |alias: &str, identity: &str| Held::Record {
+            alias: alias.to_string(),
+            identity: identity.to_string(),
+            fields: vec![(
+                "rank".to_string(),
+                Held::Integer(Width {
+                    signed: false,
+                    bits: 8,
+                }),
+            )],
+        };
+        let list = |record: Held| Held::List {
+            elem: Box::new(record),
+            bound: 4,
+        };
+        let here = list(tag("Tag", "/here/tag.scxml"));
+        let granted = list(tag("Grant", "/here/tag.scxml"));
+        let elsewhere = list(tag("Tag", "/there/tag.scxml"));
+        assert_eq!(here, granted);
+        assert_ne!(here, elsewhere);
+        assert_ne!(tag("Tag", "/here/tag.scxml"), Held::Boolean);
+        let sent = Computation::Data("tags".to_string());
+        assert_eq!(
+            fitted_value(&granted, &sent, Some(&here), &here.snowcat()),
+            Some(sent.clone())
+        );
+        assert_eq!(
+            fitted_value(&elsewhere, &sent, Some(&here), &here.snowcat()),
+            None
+        );
     }
 }

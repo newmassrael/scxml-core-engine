@@ -1995,6 +1995,7 @@ mod tests {
                 field.clone(),
                 Held::Record {
                     alias: field.clone(),
+                    identity: field.clone(),
                     fields: vec![
                         (LIFT_TAKEN_FIELD.to_string(), Held::Boolean),
                         ("read".to_string(), Held::Boolean),

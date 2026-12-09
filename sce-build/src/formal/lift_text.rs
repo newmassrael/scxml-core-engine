@@ -117,7 +117,7 @@ fn spelled(held: &Held, value: &Json) -> Result<String, String> {
                 .collect::<Result<Vec<String>, String>>()?;
             Ok(list_json(each, std::convert::identity))
         }
-        Held::Record { alias, fields } => {
+        Held::Record { alias, fields, .. } => {
             let object = value
                 .as_object()
                 .ok_or_else(|| format!("{value} is no record `{alias}`"))?;
@@ -227,7 +227,7 @@ pub(super) fn shaped(held: &Held, value: &Json) -> Result<Shape, String> {
                 .collect::<Result<Vec<Shape>, String>>()?;
             Ok(Shape::List(each))
         }
-        Held::Record { alias, fields } => {
+        Held::Record { alias, fields, .. } => {
             let object = value
                 .as_object()
                 .ok_or_else(|| format!("{value} is no record `{alias}`"))?;
@@ -498,6 +498,7 @@ mod tests {
     fn answer() -> Held {
         Held::Record {
             alias: "Answer".to_string(),
+            identity: "Answer".to_string(),
             fields: vec![
                 ("id".to_string(), integer(false, 32)),
                 ("amount".to_string(), integer(true, 64)),
@@ -615,6 +616,7 @@ mod tests {
         );
         let plan = Held::Record {
             alias: "Plan".to_string(),
+            identity: "Plan".to_string(),
             fields: vec![(
                 "steps".to_string(),
                 Held::List {
@@ -645,6 +647,7 @@ mod tests {
         );
         let titled = |held: Held| Held::Record {
             alias: "Titled".to_string(),
+            identity: "Titled".to_string(),
             fields: vec![("title".to_string(), held)],
         };
         let nul = printed(
@@ -730,6 +733,7 @@ mod tests {
     fn version() -> Held {
         Held::Record {
             alias: "Version".to_string(),
+            identity: "Version".to_string(),
             fields: vec![
                 ("major".to_string(), integer(false, 64)),
                 ("minor".to_string(), integer(false, 64)),
@@ -816,6 +820,7 @@ mod tests {
         );
         let small = Held::Record {
             alias: "Small".to_string(),
+            identity: "Small".to_string(),
             fields: vec![
                 ("id".to_string(), integer(false, 32)),
                 ("low".to_string(), integer(true, 8)),
@@ -1016,6 +1021,7 @@ mod tests {
             fields.extend(more.iter().map(|name| ((*name).to_string(), Held::Boolean)));
             Held::Record {
                 alias: "Refusal".to_string(),
+                identity: "Refusal".to_string(),
                 fields,
             }
         };
@@ -1068,6 +1074,7 @@ mod tests {
         let text = || Box::new(Held::Text { bound: 8 });
         let kind = Held::Record {
             alias: "Given".to_string(),
+            identity: "Given".to_string(),
             fields: vec![
                 ("text".to_string(), Held::Text { bound: 96 }),
                 ("note".to_string(), Held::Optional(text())),
