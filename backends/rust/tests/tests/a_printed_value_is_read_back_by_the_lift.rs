@@ -135,6 +135,7 @@ fn ty(written: &str) -> ValueType {
 
 fn closed_enum(name: &str, variants: &[&str]) -> ScopedEnum {
     ScopedEnum {
+        identity: String::new(),
         name: name.to_string(),
         variants: variants
             .iter()
