@@ -154,8 +154,9 @@ is refused as having an unknown key.
 
 The runtime is pinned with the tools, since a tool pinned by its digest that runs on whatever virtual machine a
 machine has is not pinned: a verdict is a function of the program run, and a JVM of another release runs another
-program, or none (Apalache 0.63.0 is built for Java 21, class file 65). The pin is Eclipse Temurin's JRE for Linux on
-x64. `formal install` installs it with TLC or Apalache, at `~/.local/jre/<version>`. TLC is run by that runtime's
+program, or none (Apalache 0.63.0 is built for Java 21, class file 65). The pin is Eclipse Temurin's JDK for Linux on
+x64 (its JRE until 2026-12-10, when TLC came to be built from its source, which needs the compiler). `formal install`
+installs it with TLC or Apalache, at `~/.local/jdk/<version>`. TLC is run by that runtime's
 `bin/java`, and Apalache's launcher, which runs the `java` its search path finds first, is given a search path led by
 that runtime's `bin` and `JAVA_HOME` naming it. A runtime that is not there, or that cannot load the tool, is
 `formal/tool-unavailable` (exit 15), never a verdict.
@@ -163,8 +164,12 @@ that runtime's `bin` and `JAVA_HOME` naming it. A runtime that is not there, or 
 TLAPS, Kani and CBMC joined it on 2026-11-28 with ADR 0156 (D13), by the owner's approval (amended 2026-11-28). TLAPS
 is pinned by its source (amended 2026-12-02 by ADR 0179, "Amended 2026-12-02: tlapm is pinned by its source"): the last
 stable release, 1.5.0, cannot parse the standard module `Apalache` every model extends, and its `1.6.0-pre` is a
-rolling pre-release whose asset is replaced, as TLC's `v1.8.0` is. Its pin is one commit of `tlaplus/tlapm` and the
-digest of GitHub's archive of it, which records the commit and is held to it; opam, the opam repository's commit, the
+rolling pre-release whose asset is replaced, as TLC's `v1.8.0` is. TLC is pinned by its source too since 2026-12-10, when
+it was taken from 1.7.4 to its 1.8 line, of which Maven Central holds no release: one commit of `tlaplus/tlaplus` and the
+digest of GitHub's archive of it, which the installer holds to that commit, built by its `customBuild.xml` with Apache
+Ant 1.10.15 on the pinned JDK, both pinned beside it; the jar is admitted by the digest its build recorded beside it,
+and a `bin/tla2tools` beside the jar answers `--version` with the commit while the jar is that one. TLAPS's pin is one
+commit of `tlaplus/tlapm` and the digest of GitHub's archive of it, which records the commit and is held to it; opam, the opam repository's commit, the
 exported switch of OCaml packages, Isabelle, Z3, LS4 and the Community Modules are pinned beside it. `formal install`
 builds it as its authors do (the package's own opam build, then the steps of `make release`, ADR 0179), which builds
 Isabelle's heaps, checks the basic proofs and the relocation of the installation,

@@ -181,7 +181,9 @@ an always-true property passes every model, so what is shown is not that a prope
 al., TLA-Prover, 2026, alter the property) but which part of the protocol it stands on. Applied to the models of that
 day, twelve properties had no such run: ten have one now, each by taking one part out or going against one assumption,
 and two of `BroadcastLogWrapped` were arithmetic and were taken out. "Could not run" (exit 3) is the answer without Java
-or TLC. TLC is a stable release pinned by its digest.
+or TLC. TLC was a stable release pinned by its digest, 1.7.4; since 2026-12-10 it is the commit `932d35ec2b9f` of
+its 1.8 line, pinned by the digest of its source and built from it (ADR 0146 D3), since its 1.8 line has no release
+whose bytes stay put.
 
 ### D6. Assumptions are named
 
@@ -616,10 +618,15 @@ the specification's, and each is read off it. The graph is read a line at a time
 of every state nothing is kept but whether a state broke it, and only where `AG EF` is asked are the steps kept, as the
 numbers of the states they join, with one bit for each such predicate of each state; where it is asked of none, no step
 is read, and a line that is neither a state nor a step (TLC ends the graph with one for each level of its search, naming
-every state of the level) is passed over and never held. TLC writes each state whole into the graph, every variable of
-the machine as it prints it beside the predicates, and a line for every step: the pinned TLC (1.7.4) applies no `ALIAS`
-to the graph, and a `VIEW` is the state's fingerprint as well as its label, so a graph of the predicates alone would be
-a graph of fewer states. So the graph never reaches the disk: TLC writes it into a pipe in the run's directory, which
+every state of the level) is passed over and never held. TLC writes a line for every step and one for each state, and
+each state's line holds the whole state, every variable of the machine as it prints it beside the predicates. The pinned
+TLC (amended 2026-12-10: the commit `932d35ec2b9f` of its 1.8 line, built from its source, where it was 1.7.4) labels
+the state with the configuration's `ALIAS` and writes the whole state again as the line's tooltip, but for a state the
+run starts in; 1.7.4 applied no `ALIAS` and wrote the whole state as the label alone. The run of the graph names the
+carrying module's `ALIAS`, the record of its predicates, so the label the judge reads holds them and nothing of the
+machine; the tooltip keeps each line as large as the whole state at least, so the alias does not make the graph smaller
+than 1.7.4's, which without it would be the whole state twice. A `VIEW` is the state's fingerprint as well as its
+label, so a graph of the predicates alone would be a graph of fewer states. So the graph never reaches the disk: TLC writes it into a pipe in the run's directory, which
 the judge reads on a thread of its own while TLC searches (on Linux; elsewhere it is a file, read once TLC has ended and
 removed with the run's directory). Written to a file, one consumer's graph took 21 GB of disk in 16 minutes. A part made
 stronger breaks in a document none of whose guarantees is vacuous, and costs nothing: the guarantee is vacuous by the
