@@ -836,9 +836,10 @@ fi
 # (scripts/lib/ignored_tests.sh), by the first part alone: a violating run that
 # names one property of several, the Houdini fixture's fixed point and its
 # record, each printed form of `tla_print` read by TLC as the formula it
-# means, and the deployment verdicts' run without discarding stale frames,
-# whose lines come back as the documents'. The fixture of event runs is
-# formal-traces' (its test is run there).
+# means, the one graph of the turnstile's states, which decides each check
+# as a run of TLC that makes it alone does, and the deployment verdicts' run
+# without discarding stale frames, whose lines come back as the documents'.
+# The fixture of event runs is formal-traces' (its test is run there).
 if [[ "$FIRST_PART" == 1 ]]; then
     source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
     sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
@@ -846,5 +847,6 @@ if [[ "$FIRST_PART" == 1 ]]; then
         the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate \
         every_printed_form_is_the_formula_it_means
     sce_gate_ignored_tests -p sce-build --features cli --lib -- \
+        formal::verdicts::tests::the_graph_of_the_states_decides_each_check_as_tlc_does \
         formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines
 fi

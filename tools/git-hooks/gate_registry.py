@@ -3644,6 +3644,8 @@ SKIP_CONDITIONS = {
     "backends/rust/peer-capi/tests/a_c_abi_is_what_the_lanes_call_and_replays_the_recorded_scenario.rs": (
         ("tool",), "a lane's compiler or runtime, or a replay another lane builds; "
         "SCE_REQUIRE_TOOLS fails the case"),
+    "sce-build/src/formal/verdicts.rs": (
+        ("tool",), "the pinned Java and TLC, which sce-codegen formal install puts in place"),
     "sce-build/src/formal/verdicts/deployment.rs": (
         ("tool",), "the pinned Java and TLC, which sce-codegen formal install puts in place"),
     "sce-build/src/target_atomics.rs": (("tool",), "rustc"),
