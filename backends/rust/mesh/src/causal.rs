@@ -967,6 +967,171 @@ mod tests {
         assert_eq!(cut_of(3, &known), Vec::<Entry>::new());
     }
 
+    /// The member `known`'s entry `k` belongs to.
+    fn holder_of(k: &CausalKnownPayload) -> (u64, u64) {
+        (k.holder_hi, k.holder_lo)
+    }
+
+    /// The author `known`'s entry `k` gives a number.
+    fn author_of(k: &CausalKnownPayload) -> (u64, u64) {
+        (k.hi, k.lo)
+    }
+
+    /// The cut as the body before docs/adr/0085 section 3.5 computed it,
+    /// written here as it was: the members in the order they first appear,
+    /// the authors of the first member's entries, and each of them judged once,
+    /// at its first entry of `known`, by the distinct members that name it
+    /// and the least number they give it.
+    fn cut_by_the_earlier_body(members: u32, known: &[CausalKnownPayload]) -> Vec<Entry> {
+        let mut holders: Vec<(u64, u64)> = Vec::new();
+        let mut named: Vec<(u64, u64)> = Vec::new();
+        for mark in known {
+            if !holders.contains(&holder_of(mark)) {
+                holders.push(holder_of(mark));
+            }
+            if holders.first() == Some(&holder_of(mark)) && !named.contains(&author_of(mark)) {
+                named.push(author_of(mark));
+            }
+        }
+        let mut out = Vec::new();
+        if holders.len() < members as usize {
+            return out;
+        }
+        let mut listed: Vec<(u64, u64)> = Vec::new();
+        for first in known {
+            let id = author_of(first);
+            if !named.contains(&id) || listed.contains(&id) {
+                continue;
+            }
+            listed.push(id);
+            let mut low = first.seq;
+            let mut naming: Vec<(u64, u64)> = Vec::new();
+            for entry in known.iter().filter(|entry| author_of(entry) == id) {
+                low = low.min(entry.seq);
+                if !naming.contains(&holder_of(entry)) {
+                    naming.push(holder_of(entry));
+                }
+            }
+            if naming.len() == holders.len() && low > 0 {
+                out.push(Entry {
+                    hi: id.0,
+                    lo: id.1,
+                    seq: low,
+                });
+            }
+        }
+        out
+    }
+
+    /// A `known` of `holders` members and `authors` authors: each member
+    /// names each author with the chance `full` in a hundred, and names it
+    /// again with the chance `twice`, each time at a number below `top`, 0
+    /// among them; row by row, or shuffled when `shuffled`.
+    fn known_shaped(
+        rng: &mut Rng,
+        holders: u64,
+        authors: u64,
+        full: u64,
+        twice: u64,
+        top: u64,
+        shuffled: bool,
+    ) -> Vec<CausalKnownPayload> {
+        let mut known = Vec::new();
+        for holder in 0..holders {
+            for author in 0..authors {
+                if rng.chance(full) {
+                    known.push(known_of(holder, author, rng.step() % top));
+                }
+                if rng.chance(twice) {
+                    known.push(known_of(holder, author, rng.step() % top));
+                }
+            }
+        }
+        if shuffled {
+            for i in (1..known.len()).rev() {
+                let j = rng.below(i + 1);
+                known.swap(i, j);
+            }
+        }
+        known
+    }
+
+    /// The cut against the body before it (docs/adr/0085, section 3.5) on
+    /// small random shapes: up to five members and six authors, vectors full,
+    /// partial or scattered at random, an author named twice or at 0, the
+    /// entries row by row or shuffled, and every test against `members` from
+    /// 0 to 6. Red if the order of the cut, its minimum, the count of the
+    /// distinct members that name an author or the test against `members`
+    /// moves from the earlier body's.
+    #[test]
+    fn the_cut_is_the_earlier_bodys_on_small_random_shapes() {
+        let mut rng = Rng(0x5EED_CC07_0001);
+        let mut held = 0;
+        for round in 0..6000 {
+            let holders = 1 + rng.below(5) as u64;
+            let authors = 1 + rng.below(6) as u64;
+            let known: Vec<CausalKnownPayload> = match round % 3 {
+                0 => {
+                    let count = rng.below(14);
+                    (0..count)
+                        .map(|_| {
+                            let holder = rng.below(holders as usize) as u64;
+                            let author = rng.below(authors as usize) as u64;
+                            known_of(holder, author, rng.step() % 5)
+                        })
+                        .collect()
+                }
+                1 => {
+                    let shuffled = rng.chance(70);
+                    known_shaped(&mut rng, holders, authors, 85, 10, 6, shuffled)
+                }
+                _ => {
+                    let shuffled = rng.chance(70);
+                    known_shaped(&mut rng, holders, authors, 60, 10, 6, shuffled)
+                }
+            };
+            let members = rng.below(7) as u32;
+            let earlier = cut_by_the_earlier_body(members, &known);
+            held += usize::from(!earlier.is_empty());
+            assert_eq!(
+                cut_of(members, &known),
+                earlier,
+                "round {round}, members {members}, known {known:?}"
+            );
+        }
+        assert!(
+            held > 600,
+            "a cut is held often enough to be judged: {held}"
+        );
+    }
+
+    /// The cut against the body before it (docs/adr/0085, section 3.5) on
+    /// views of 32 to 64 members, each naming each of 32 to 64 authors with
+    /// the chance 97 in a hundred, shuffled, so `known` holds up to 4096
+    /// entries and the cut a few authors, written in the order of their first
+    /// entries, which the shuffle sets off from the order the first member
+    /// names them in. Red as the small shapes are, and if a member past the
+    /// first 32 is given no bit of its own.
+    #[test]
+    fn the_cut_is_the_earlier_bodys_on_full_views_shuffled() {
+        let mut rng = Rng(0x5EED_CC07_0002);
+        let mut held = 0;
+        for round in 0..12 {
+            let holders = 32 + rng.below(33) as u64;
+            let authors = 32 + rng.below(33) as u64;
+            let known = known_shaped(&mut rng, holders, authors, 97, 0, 50, true);
+            let members = (holders + rng.below(3) as u64 - 1) as u32;
+            let earlier = cut_by_the_earlier_body(members, &known);
+            held += usize::from(!earlier.is_empty());
+            assert_eq!(
+                cut_of(members, &known),
+                earlier,
+                "round {round}, {holders} members of {authors} authors, test against {members}"
+            );
+        }
+        assert!(held > 3, "a cut is held often enough to be judged: {held}");
+    }
+
     /// The mark. Red if a received vector is not recorded as its member's
     /// latest: members that never wrote then never move the cut, and the
     /// log keeps the change.

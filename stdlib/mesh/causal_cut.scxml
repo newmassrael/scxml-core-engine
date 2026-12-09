@@ -19,13 +19,25 @@
   An author is in the cut when every member known names it and the least
   number any of them gives it is above 0. Only an author the first member of
   `known` names can be, so the authors judged are that member's, at most 64,
-  a vector's bound. Each is judged once, at the entry that first names it, by
-  one walk of `known` that keeps its least number and the distinct members
-  that name it. Every list the body scans holds at most 64 members or authors,
-  so a call costs O(K * V) for K entries of `known` and a view of V members,
-  at most 64: linear in `known`. The body keeps no map, since an algorithm's
-  map is not lowered on every backend this rule is generated for
-  (SCE_FORGE.md §4.12).
+  a vector's bound.
+
+  `known` is indexed once (docs/adr/0085, section 3.5). The first walk gives
+  each member a bit of its own, in the order the members appear, writes each
+  entry's member bit beside it (`bitOf`), gathers the bits of every member
+  in `everyone`, and lists the authors of the first member's entries
+  (`named`). Each author listed is then judged by one walk of `known`: the
+  least number the entries that name it give, the first of those entries, and
+  the bits of the members they belong to. It is in the cut when those bits are
+  `everyone` and the least number is above 0. The authors in the cut are
+  written in the order of their first entries, by a selection over at most 64;
+  an author the first member names twice is judged twice, to one verdict, and
+  written once, since its first entry is one entry. No walk of `known` stands
+  inside another, so a call costs O(K * V) for K entries of `known` and a
+  view of V members, at most 64, in the structure its cost is computed over as
+  well as in its runs. The body keeps no map, since an algorithm's map is not
+  lowered on every backend this rule is generated for (SCE_FORGE.md §4.12), and
+  writes no list at an index, which no algorithm does: an entry's member bit
+  is read back from `bitOf` at the entry's position.
 
   A vector names each author once (causal_raise), and the cut does not rely
   on it: a member that names an author twice counts once, at the lower of its
@@ -49,101 +61,125 @@
   </sce:signature>
   <sce:body>
     <sce:var name="holders" type="list&lt;record:Id&gt;[64]"/>
+    <sce:var name="bitOf" type="list&lt;uint64&gt;[4096]"/>
     <sce:var name="named" type="list&lt;record:Id&gt;[64]"/>
+    <sce:var name="everyone" type="uint64" init="0"/>
     <sce:var name="firstHi" type="uint64" init="0"/>
     <sce:var name="firstLo" type="uint64" init="0"/>
-    <sce:var name="found" type="bool" init="false"/>
     <sce:foreach item="mark" in="known">
-      <sce:assign target="found" expr="false"/>
+      <sce:var name="whoHi" type="uint64" init="mark.holderHi"/>
+      <sce:var name="whoLo" type="uint64" init="mark.holderLo"/>
+      <sce:var name="bit" type="uint64" init="0"/>
+      <sce:var name="probe" type="uint64" init="1"/>
+      <!-- `probe` is the bit of the member at each place of `holders`, and
+           the bit a new member takes after the last of them. -->
       <sce:foreach item="holder" in="holders">
-        <sce:if cond="holder.hi === mark.holderHi &amp;&amp; holder.lo === mark.holderLo">
-          <sce:assign target="found" expr="true"/>
+        <sce:if cond="holder.hi === whoHi &amp;&amp; holder.lo === whoLo">
+          <sce:assign target="bit" expr="probe"/>
         </sce:if>
+        <sce:assign target="probe" expr="probe &lt;&lt; 1"/>
       </sce:foreach>
-      <sce:if cond="!found">
+      <sce:if cond="bit === 0">
         <sce:if cond="len(holders) === 0">
-          <sce:assign target="firstHi" expr="mark.holderHi"/>
-          <sce:assign target="firstLo" expr="mark.holderLo"/>
+          <sce:assign target="firstHi" expr="whoHi"/>
+          <sce:assign target="firstLo" expr="whoLo"/>
         </sce:if>
+        <sce:assign target="bit" expr="probe"/>
+        <sce:assign target="everyone" expr="everyone | bit"/>
         <sce:var name="member" type="record:Id">
-          <sce:set name="hi" expr="mark.holderHi"/>
-          <sce:set name="lo" expr="mark.holderLo"/>
+          <sce:set name="hi" expr="whoHi"/>
+          <sce:set name="lo" expr="whoLo"/>
         </sce:var>
         <sce:append target="holders" expr="member"/>
       </sce:if>
-      <sce:if cond="mark.holderHi === firstHi &amp;&amp; mark.holderLo === firstLo">
-        <sce:assign target="found" expr="false"/>
-        <sce:foreach item="told" in="named">
-          <sce:if cond="told.hi === mark.hi &amp;&amp; told.lo === mark.lo">
-            <sce:assign target="found" expr="true"/>
-          </sce:if>
-        </sce:foreach>
-        <sce:if cond="!found">
-          <sce:var name="column" type="record:Id">
-            <sce:set name="hi" expr="mark.hi"/>
-            <sce:set name="lo" expr="mark.lo"/>
-          </sce:var>
-          <sce:append target="named" expr="column"/>
-        </sce:if>
+      <sce:append target="bitOf" expr="bit"/>
+      <sce:if cond="whoHi === firstHi &amp;&amp; whoLo === firstLo">
+        <sce:var name="column" type="record:Id">
+          <sce:set name="hi" expr="mark.hi"/>
+          <sce:set name="lo" expr="mark.lo"/>
+        </sce:var>
+        <sce:append target="named" expr="column"/>
       </sce:if>
     </sce:foreach>
     <sce:var name="out" type="list&lt;record:Entry&gt;[64]"/>
     <sce:if cond="len(holders) &gt;= members">
-      <sce:var name="listed" type="list&lt;record:Id&gt;[64]"/>
-      <sce:var name="fresh" type="bool" init="false"/>
-      <sce:var name="low" type="uint64" init="0"/>
-      <sce:foreach item="author" in="known">
-        <sce:assign target="fresh" expr="false"/>
-        <sce:foreach item="candidate" in="named">
-          <sce:if cond="candidate.hi === author.hi &amp;&amp; candidate.lo === author.lo">
-            <sce:assign target="fresh" expr="true"/>
+      <sce:var name="stable" type="list&lt;record:Entry&gt;[64]"/>
+      <sce:var name="firstAt" type="list&lt;uint32&gt;[64]"/>
+      <sce:foreach item="author" in="named">
+        <sce:var name="aHi" type="uint64" init="author.hi"/>
+        <sce:var name="aLo" type="uint64" init="author.lo"/>
+        <sce:var name="low" type="uint64" init="0"/>
+        <sce:var name="first" type="uint32" init="0"/>
+        <sce:var name="seen" type="bool" init="false"/>
+        <sce:var name="naming" type="uint64" init="0"/>
+        <sce:var name="t" type="uint32" init="0"/>
+        <sce:foreach item="entry" in="known">
+          <sce:if cond="t &lt; len(bitOf)">
+            <sce:if cond="entry.hi === aHi &amp;&amp; entry.lo === aLo">
+              <sce:if cond="!seen">
+                <sce:assign target="low" expr="entry.seq"/>
+                <sce:assign target="first" expr="t"/>
+                <sce:assign target="seen" expr="true"/>
+                <sce:else>
+                  <sce:if cond="entry.seq &lt; low">
+                    <sce:assign target="low" expr="entry.seq"/>
+                  </sce:if>
+                </sce:else>
+              </sce:if>
+              <sce:assign target="naming" expr="naming | bitOf[t]"/>
+            </sce:if>
+            <sce:assign target="t" expr="t + 1"/>
           </sce:if>
         </sce:foreach>
-        <sce:if cond="fresh">
-          <sce:foreach item="seen" in="listed">
-            <sce:if cond="seen.hi === author.hi &amp;&amp; seen.lo === author.lo">
-              <sce:assign target="fresh" expr="false"/>
-            </sce:if>
-          </sce:foreach>
-        </sce:if>
-        <sce:if cond="fresh">
-          <sce:var name="judged" type="record:Id">
-            <sce:set name="hi" expr="author.hi"/>
-            <sce:set name="lo" expr="author.lo"/>
+        <sce:if cond="naming === everyone &amp;&amp; low &gt; 0">
+          <sce:var name="judged" type="record:Entry">
+            <sce:set name="hi" expr="aHi"/>
+            <sce:set name="lo" expr="aLo"/>
+            <sce:set name="seq" expr="low"/>
           </sce:var>
-          <sce:append target="listed" expr="judged"/>
-          <sce:assign target="low" expr="author.seq"/>
-          <sce:var name="naming" type="list&lt;record:Id&gt;[64]"/>
-          <sce:foreach item="entry" in="known">
-            <sce:if cond="entry.hi === author.hi &amp;&amp; entry.lo === author.lo">
-              <sce:if cond="entry.seq &lt; low">
-                <sce:assign target="low" expr="entry.seq"/>
-              </sce:if>
-              <sce:assign target="found" expr="false"/>
-              <sce:foreach item="namer" in="naming">
-                <sce:if cond="namer.hi === entry.holderHi &amp;&amp; namer.lo === entry.holderLo">
-                  <sce:assign target="found" expr="true"/>
-                </sce:if>
-              </sce:foreach>
-              <sce:if cond="!found">
-                <sce:var name="signer" type="record:Id">
-                  <sce:set name="hi" expr="entry.holderHi"/>
-                  <sce:set name="lo" expr="entry.holderLo"/>
-                </sce:var>
-                <sce:append target="naming" expr="signer"/>
-              </sce:if>
-            </sce:if>
-          </sce:foreach>
-          <sce:if cond="len(naming) === len(holders) &amp;&amp; low &gt; 0">
-            <sce:var name="stable" type="record:Entry">
-              <sce:set name="hi" expr="author.hi"/>
-              <sce:set name="lo" expr="author.lo"/>
-              <sce:set name="seq" expr="low"/>
-            </sce:var>
-            <sce:append target="out" expr="stable"/>
-          </sce:if>
+          <sce:append target="stable" expr="judged"/>
+          <sce:append target="firstAt" expr="first"/>
         </sce:if>
       </sce:foreach>
+      <!-- The authors in the cut, in the order of their first entries: each
+           round takes the one whose first entry is the least after the last
+           one taken. Two authors' first entries are two entries, so each
+           round takes one author, and an author judged twice is taken once. -->
+      <sce:var name="after" type="uint32" init="0"/>
+      <sce:var name="started" type="bool" init="false"/>
+      <sce:var name="more" type="bool" init="len(stable) &gt; 0"/>
+      <sce:while cond="more" max-iter="64">
+        <sce:var name="best" type="uint32" init="0"/>
+        <sce:var name="chosen" type="bool" init="false"/>
+        <sce:var name="bestHi" type="uint64" init="0"/>
+        <sce:var name="bestLo" type="uint64" init="0"/>
+        <sce:var name="bestSeq" type="uint64" init="0"/>
+        <sce:var name="k" type="uint32" init="0"/>
+        <sce:foreach item="candidate" in="stable">
+          <sce:if cond="k &lt; len(firstAt)">
+            <sce:var name="place" type="uint32" init="firstAt[k]"/>
+            <sce:if cond="(!started || place &gt; after) &amp;&amp; (!chosen || place &lt; best)">
+              <sce:assign target="best" expr="place"/>
+              <sce:assign target="chosen" expr="true"/>
+              <sce:assign target="bestHi" expr="candidate.hi"/>
+              <sce:assign target="bestLo" expr="candidate.lo"/>
+              <sce:assign target="bestSeq" expr="candidate.seq"/>
+            </sce:if>
+            <sce:assign target="k" expr="k + 1"/>
+          </sce:if>
+        </sce:foreach>
+        <sce:if cond="chosen">
+          <sce:var name="taken" type="record:Entry">
+            <sce:set name="hi" expr="bestHi"/>
+            <sce:set name="lo" expr="bestLo"/>
+            <sce:set name="seq" expr="bestSeq"/>
+          </sce:var>
+          <sce:append target="out" expr="taken"/>
+          <sce:assign target="after" expr="best"/>
+          <sce:assign target="started" expr="true"/>
+        </sce:if>
+        <sce:assign target="more" expr="chosen &amp;&amp; len(out) &lt; len(stable)"/>
+      </sce:while>
     </sce:if>
     <sce:return expr="out"/>
   </sce:body>
