@@ -9,7 +9,11 @@
 -- C++:  #include via CMake-generated string literal
 -- Rust: include_str!() at compile time
 
+-- `JSON` is a member of `_sce_engine` too (ecma_semantics.lua, which every
+-- engine loads first, says why), and the functions below call each other
+-- through it, so a document variable named `JSON` leaves them whole.
 JSON = {}
+_sce_engine.JSON = JSON
 
 -- A finite number as ECMAScript's Number::toString spells it, radix 10 (the one
 -- spelling SCE writes on every engine: ARCHITECTURE.md, "JSON Number Text
@@ -37,7 +41,7 @@ function JSON._split_decimal(text)
     local digit_list = {}
     local mark = #text
     for i = 1, #text do
-        local c = string.sub(text, i, i)
+        local c = _sce_engine.string.sub(text, i, i)
         if c == "e" then
             mark = i
             break
@@ -45,7 +49,7 @@ function JSON._split_decimal(text)
             digit_list[#digit_list + 1] = c
         end
     end
-    return digit_list, tonumber(string.sub(text, mark + 1))
+    return digit_list, _sce_engine.tonumber(_sce_engine.string.sub(text, mark + 1))
 end
 
 -- The decimal of the same digit count one unit higher in its last place.
@@ -58,7 +62,7 @@ function JSON._next_decimal_above(digit_list, exponent)
         i = i - 1
     end
     if i >= 1 then
-        above[i] = string.format("%d", tonumber(above[i]) + 1)
+        above[i] = _sce_engine.string.format("%d", _sce_engine.tonumber(above[i]) + 1)
     else
         -- All nines carry out of the first digit: 1 followed by zeros.
         above[1] = "1"
@@ -69,8 +73,8 @@ end
 
 function JSON._decimal_text(digit_list, exponent)
     local head = digit_list[1]
-    if #digit_list > 1 then head = head .. "." .. table.concat(digit_list, "", 2) end
-    return head .. "e" .. string.format("%d", exponent)
+    if #digit_list > 1 then head = head .. "." .. _sce_engine.table.concat(digit_list, "", 2) end
+    return head .. "e" .. _sce_engine.string.format("%d", exponent)
 end
 
 function JSON._number_text(v)
@@ -81,51 +85,51 @@ function JSON._number_text(v)
         v = -v
     end
     -- Seventeen digits always read back, so the search below has an answer.
-    local digit_list, exponent = JSON._split_decimal(string.format("%.16e", v))
+    local digit_list, exponent = _sce_engine.JSON._split_decimal(_sce_engine.string.format("%.16e", v))
     for p = 0, 15 do
-        local rounded, rounded_exponent = JSON._split_decimal(string.format("%." .. p .. "e", v))
-        if tonumber(JSON._decimal_text(rounded, rounded_exponent)) == v then
+        local rounded, rounded_exponent = _sce_engine.JSON._split_decimal(_sce_engine.string.format("%." .. p .. "e", v))
+        if _sce_engine.tonumber(_sce_engine.JSON._decimal_text(rounded, rounded_exponent)) == v then
             digit_list, exponent = rounded, rounded_exponent
             break
         end
-        local above, above_exponent = JSON._next_decimal_above(rounded, rounded_exponent)
-        if tonumber(JSON._decimal_text(above, above_exponent)) == v then
+        local above, above_exponent = _sce_engine.JSON._next_decimal_above(rounded, rounded_exponent)
+        if _sce_engine.tonumber(_sce_engine.JSON._decimal_text(above, above_exponent)) == v then
             digit_list, exponent = above, above_exponent
             break
         end
     end
-    local digits = table.concat(digit_list)
+    local digits = _sce_engine.table.concat(digit_list)
     local k = #digits
     -- The value is 0.<digits> * 10^point; the specification's `k` and `n`.
     local point = exponent + 1
     local function zeros(n)
         local z = {}
         for i = 1, n do z[i] = "0" end
-        return table.concat(z)
+        return _sce_engine.table.concat(z)
     end
     local out
     if k <= point and point <= 21 then
         out = digits .. zeros(point - k)
     elseif 0 < point and point <= 21 then
-        out = string.sub(digits, 1, point) .. "." .. string.sub(digits, point + 1)
+        out = _sce_engine.string.sub(digits, 1, point) .. "." .. _sce_engine.string.sub(digits, point + 1)
     elseif -6 < point and point <= 0 then
         out = "0." .. zeros(-point) .. digits
     else
         local power = point - 1
-        local head = string.sub(digits, 1, 1)
-        if k > 1 then head = head .. "." .. string.sub(digits, 2) end
+        local head = _sce_engine.string.sub(digits, 1, 1)
+        if k > 1 then head = head .. "." .. _sce_engine.string.sub(digits, 2) end
         local power_sign = "+"
         if power < 0 then
             power_sign = "-"
             power = -power
         end
-        out = head .. "e" .. power_sign .. string.format("%d", power)
+        out = head .. "e" .. power_sign .. _sce_engine.string.format("%d", power)
     end
     return sign .. out
 end
 
 function JSON.stringify(v, indent)
-    local t = type(v)
+    local t = _sce_engine.type(v)
     if v == nil then return "null"
     elseif t == "boolean" then return v and "true" or "false"
     elseif t == "number" then
@@ -137,8 +141,8 @@ function JSON.stringify(v, indent)
         -- A whole number of Lua's integer subtype (5.3 and later; the
         -- engines without `math.type` have none) is its digits, which no
         -- double carries past 2^53.
-        if math.type and math.type(v) == "integer" then return string.format("%d", v) end
-        return JSON._number_text(v)
+        if _sce_engine.math.type and _sce_engine.math.type(v) == "integer" then return _sce_engine.string.format("%d", v) end
+        return _sce_engine.JSON._number_text(v)
     elseif t == "string" then
         -- Escaped character by character rather than with `gsub`, because the
         -- Lua behind the six backends is not one Lua: go-lua ships no `gsub`
@@ -156,7 +160,7 @@ function JSON.stringify(v, indent)
         -- (ARCHITECTURE.md, "JSON Text (Single Source of Truth)").
         local out = {'"'}
         for i = 1, #v do
-            local c = string.sub(v, i, i)
+            local c = _sce_engine.string.sub(v, i, i)
             if c == '\\' then out[#out+1] = '\\\\'
             elseif c == '"' then out[#out+1] = '\\"'
             elseif c == '\b' then out[#out+1] = '\\b'
@@ -164,11 +168,11 @@ function JSON.stringify(v, indent)
             elseif c == '\n' then out[#out+1] = '\\n'
             elseif c == '\r' then out[#out+1] = '\\r'
             elseif c == '\t' then out[#out+1] = '\\t'
-            elseif string.byte(c) < 32 then out[#out+1] = string.format('\\u%04x', string.byte(c))
+            elseif _sce_engine.string.byte(c) < 32 then out[#out+1] = _sce_engine.string.format('\\u%04x', _sce_engine.string.byte(c))
             else out[#out+1] = c end
         end
         out[#out+1] = '"'
-        return table.concat(out)
+        return _sce_engine.table.concat(out)
     elseif t == "table" then
         -- Detect arrays: all keys must be positive integers.
         -- Handles sparse tables (gaps emit "null") by iterating to max index.
@@ -177,8 +181,8 @@ function JSON.stringify(v, indent)
         local max_idx = 0
         local count = 0
         local is_arr = true
-        for k, _ in pairs(v) do
-            if type(k) == "number" and k > 0 and k == math.floor(k) then
+        for k, _ in _sce_engine.pairs(v) do
+            if _sce_engine.type(k) == "number" and k > 0 and k == _sce_engine.math.floor(k) then
                 count = count + 1
                 if k > max_idx then max_idx = k end
             else
@@ -190,22 +194,22 @@ function JSON.stringify(v, indent)
         if is_arr then
             local parts = {}
             for i = 1, max_idx do
-                parts[i] = (v[i] ~= nil) and JSON.stringify(v[i]) or "null"
+                parts[i] = (v[i] ~= nil) and _sce_engine.JSON.stringify(v[i]) or "null"
             end
-            return "[" .. table.concat(parts, ",") .. "]"
+            return "[" .. _sce_engine.table.concat(parts, ",") .. "]"
         else
             local keys = {}
-            for k, _ in pairs(v) do
+            for k, _ in _sce_engine.pairs(v) do
                 keys[#keys+1] = k
             end
-            table.sort(keys, function(a, b)
-                return tostring(a) < tostring(b)
+            _sce_engine.table.sort(keys, function(a, b)
+                return _sce_engine.tostring(a) < _sce_engine.tostring(b)
             end)
             local parts = {}
-            for _, k in ipairs(keys) do
-                parts[#parts+1] = JSON.stringify(tostring(k)) .. ":" .. JSON.stringify(v[k])
+            for _, k in _sce_engine.ipairs(keys) do
+                parts[#parts+1] = _sce_engine.JSON.stringify(_sce_engine.tostring(k)) .. ":" .. _sce_engine.JSON.stringify(v[k])
             end
-            return "{" .. table.concat(parts, ",") .. "}"
+            return "{" .. _sce_engine.table.concat(parts, ",") .. "}"
         end
     end
     return "null"
@@ -246,7 +250,7 @@ end
 function JSON._skip_ws(s, i)
     local n = #s
     while i <= n do
-        local c = string.sub(s, i, i)
+        local c = _sce_engine.string.sub(s, i, i)
         if c == " " or c == "\t" or c == "\n" or c == "\r" then
             i = i + 1
         else
@@ -259,18 +263,18 @@ end
 -- RFC 8259 §7's `\uXXXX`, as UTF-8 bytes. Encoded by hand rather than with
 -- `utf8.char`, which is Lua 5.3+ and this file reaches older interpreters.
 function JSON._utf8(cp)
-    if cp < 0x80 then return string.char(cp) end
+    if cp < 0x80 then return _sce_engine.string.char(cp) end
     if cp < 0x800 then
-        return string.char(0xC0 + math.floor(cp / 0x40), 0x80 + cp % 0x40)
+        return _sce_engine.string.char(0xC0 + _sce_engine.math.floor(cp / 0x40), 0x80 + cp % 0x40)
     end
     if cp < 0x10000 then
-        return string.char(0xE0 + math.floor(cp / 0x1000),
-                           0x80 + math.floor(cp / 0x40) % 0x40,
+        return _sce_engine.string.char(0xE0 + _sce_engine.math.floor(cp / 0x1000),
+                           0x80 + _sce_engine.math.floor(cp / 0x40) % 0x40,
                            0x80 + cp % 0x40)
     end
-    return string.char(0xF0 + math.floor(cp / 0x40000),
-                       0x80 + math.floor(cp / 0x1000) % 0x40,
-                       0x80 + math.floor(cp / 0x40) % 0x40,
+    return _sce_engine.string.char(0xF0 + _sce_engine.math.floor(cp / 0x40000),
+                       0x80 + _sce_engine.math.floor(cp / 0x1000) % 0x40,
+                       0x80 + _sce_engine.math.floor(cp / 0x40) % 0x40,
                        0x80 + cp % 0x40)
 end
 
@@ -280,11 +284,11 @@ function JSON._parse_string(s, i)
     i = i + 1
     local out = {}
     while i <= n do
-        local c = string.sub(s, i, i)
+        local c = _sce_engine.string.sub(s, i, i)
         if c == '"' then
-            return table.concat(out), i + 1, true
+            return _sce_engine.table.concat(out), i + 1, true
         elseif c == "\\" then
-            local esc = string.sub(s, i + 1, i + 1)
+            local esc = _sce_engine.string.sub(s, i + 1, i + 1)
             i = i + 2
             if esc == '"' then out[#out+1] = '"'
             elseif esc == "\\" then out[#out+1] = "\\"
@@ -295,24 +299,24 @@ function JSON._parse_string(s, i)
             elseif esc == "r" then out[#out+1] = "\r"
             elseif esc == "t" then out[#out+1] = "\t"
             elseif esc == "u" then
-                local hex = string.sub(s, i, i + 3)
-                local cp = (#hex == 4) and tonumber(hex, 16) or nil
+                local hex = _sce_engine.string.sub(s, i, i + 3)
+                local cp = (#hex == 4) and _sce_engine.tonumber(hex, 16) or nil
                 if cp == nil then return nil, i, false end
                 i = i + 4
                 -- A character outside the BMP is written as a surrogate
                 -- pair, and the two halves are one character.
-                if cp >= 0xD800 and cp <= 0xDBFF and string.sub(s, i, i + 1) == "\\u" then
-                    local lo = tonumber(string.sub(s, i + 2, i + 5), 16)
+                if cp >= 0xD800 and cp <= 0xDBFF and _sce_engine.string.sub(s, i, i + 1) == "\\u" then
+                    local lo = _sce_engine.tonumber(_sce_engine.string.sub(s, i + 2, i + 5), 16)
                     if lo ~= nil and lo >= 0xDC00 and lo <= 0xDFFF then
                         cp = 0x10000 + (cp - 0xD800) * 0x400 + (lo - 0xDC00)
                         i = i + 6
                     end
                 end
-                out[#out+1] = JSON._utf8(cp)
+                out[#out+1] = _sce_engine.JSON._utf8(cp)
             else
                 return nil, i, false
             end
-        elseif string.byte(c) < 32 then
+        elseif _sce_engine.string.byte(c) < 32 then
             -- RFC 8259 §7 forbids a raw control character inside a string.
             return nil, i, false
         else
@@ -328,45 +332,45 @@ end
 function JSON._parse_number(s, i)
     local n = #s
     local start = i
-    if string.sub(s, i, i) == "-" then i = i + 1 end
+    if _sce_engine.string.sub(s, i, i) == "-" then i = i + 1 end
     -- RFC 8259 §6's `int` is `0` or `[1-9][0-9]*`: a leading zero is not a
     -- JSON number. `tonumber` takes `01` happily, which is the kind of
     -- difference that makes a reader's accepted set its host language's
     -- rather than the grammar's.
-    local first = string.byte(s, i)
+    local first = _sce_engine.string.byte(s, i)
     if first == nil or first < 48 or first > 57 then return nil, i, false end
     if first == 48 then
         i = i + 1
-        local after = string.byte(s, i)
+        local after = _sce_engine.string.byte(s, i)
         if after ~= nil and after >= 48 and after <= 57 then return nil, i, false end
     else
         while i <= n do
-            local b = string.byte(s, i)
+            local b = _sce_engine.string.byte(s, i)
             if b >= 48 and b <= 57 then i = i + 1 else break end
         end
     end
-    if string.sub(s, i, i) == "." then
+    if _sce_engine.string.sub(s, i, i) == "." then
         i = i + 1
         local frac = 0
         while i <= n do
-            local b = string.byte(s, i)
+            local b = _sce_engine.string.byte(s, i)
             if b >= 48 and b <= 57 then i = i + 1; frac = frac + 1 else break end
         end
         if frac == 0 then return nil, i, false end
     end
-    local e = string.sub(s, i, i)
+    local e = _sce_engine.string.sub(s, i, i)
     if e == "e" or e == "E" then
         i = i + 1
-        local sign = string.sub(s, i, i)
+        local sign = _sce_engine.string.sub(s, i, i)
         if sign == "+" or sign == "-" then i = i + 1 end
         local expd = 0
         while i <= n do
-            local b = string.byte(s, i)
+            local b = _sce_engine.string.byte(s, i)
             if b >= 48 and b <= 57 then i = i + 1; expd = expd + 1 else break end
         end
         if expd == 0 then return nil, i, false end
     end
-    local num = tonumber(string.sub(s, start, i - 1))
+    local num = _sce_engine.tonumber(_sce_engine.string.sub(s, start, i - 1))
     if num == nil then return nil, i, false end
     return num, i, true
 end
@@ -374,17 +378,17 @@ end
 -- 1-based, the way every other sequence in this datamodel is; the
 -- ECMAScript-to-Lua frontend rewrites `[0]` to `[1]`.
 function JSON._parse_array(s, i)
-    i = JSON._skip_ws(s, i + 1)
+    i = _sce_engine.JSON._skip_ws(s, i + 1)
     local arr = {}
-    if string.sub(s, i, i) == "]" then return arr, i + 1, true end
+    if _sce_engine.string.sub(s, i, i) == "]" then return arr, i + 1, true end
     local count = 0
     while true do
-        local v, ni, ok = JSON._parse_value(s, i)
+        local v, ni, ok = _sce_engine.JSON._parse_value(s, i)
         if not ok then return nil, ni, false end
         count = count + 1
         arr[count] = v
-        i = JSON._skip_ws(s, ni)
-        local c = string.sub(s, i, i)
+        i = _sce_engine.JSON._skip_ws(s, ni)
+        local c = _sce_engine.string.sub(s, i, i)
         if c == "," then
             i = i + 1
         elseif c == "]" then
@@ -396,21 +400,21 @@ function JSON._parse_array(s, i)
 end
 
 function JSON._parse_object(s, i)
-    i = JSON._skip_ws(s, i + 1)
+    i = _sce_engine.JSON._skip_ws(s, i + 1)
     local obj = {}
-    if string.sub(s, i, i) == "}" then return obj, i + 1, true end
+    if _sce_engine.string.sub(s, i, i) == "}" then return obj, i + 1, true end
     while true do
-        i = JSON._skip_ws(s, i)
-        if string.sub(s, i, i) ~= '"' then return nil, i, false end
-        local key, ki, kok = JSON._parse_string(s, i)
+        i = _sce_engine.JSON._skip_ws(s, i)
+        if _sce_engine.string.sub(s, i, i) ~= '"' then return nil, i, false end
+        local key, ki, kok = _sce_engine.JSON._parse_string(s, i)
         if not kok then return nil, ki, false end
-        i = JSON._skip_ws(s, ki)
-        if string.sub(s, i, i) ~= ":" then return nil, i, false end
-        local v, ni, ok = JSON._parse_value(s, i + 1)
+        i = _sce_engine.JSON._skip_ws(s, ki)
+        if _sce_engine.string.sub(s, i, i) ~= ":" then return nil, i, false end
+        local v, ni, ok = _sce_engine.JSON._parse_value(s, i + 1)
         if not ok then return nil, ni, false end
         obj[key] = v
-        i = JSON._skip_ws(s, ni)
-        local c = string.sub(s, i, i)
+        i = _sce_engine.JSON._skip_ws(s, ni)
+        local c = _sce_engine.string.sub(s, i, i)
         if c == "," then
             i = i + 1
         elseif c == "}" then
@@ -425,16 +429,16 @@ end
 -- reads as absent, and the third return is what tells a caller the parse
 -- succeeded rather than refused.
 function JSON._parse_value(s, i)
-    i = JSON._skip_ws(s, i)
+    i = _sce_engine.JSON._skip_ws(s, i)
     if i > #s then return nil, i, false end
-    local c = string.sub(s, i, i)
-    if c == '"' then return JSON._parse_string(s, i) end
-    if c == "{" then return JSON._parse_object(s, i) end
-    if c == "[" then return JSON._parse_array(s, i) end
-    if string.sub(s, i, i + 3) == "true" then return true, i + 4, true end
-    if string.sub(s, i, i + 4) == "false" then return false, i + 5, true end
-    if string.sub(s, i, i + 3) == "null" then return nil, i + 4, true end
-    return JSON._parse_number(s, i)
+    local c = _sce_engine.string.sub(s, i, i)
+    if c == '"' then return _sce_engine.JSON._parse_string(s, i) end
+    if c == "{" then return _sce_engine.JSON._parse_object(s, i) end
+    if c == "[" then return _sce_engine.JSON._parse_array(s, i) end
+    if _sce_engine.string.sub(s, i, i + 3) == "true" then return true, i + 4, true end
+    if _sce_engine.string.sub(s, i, i + 4) == "false" then return false, i + 5, true end
+    if _sce_engine.string.sub(s, i, i + 3) == "null" then return nil, i + 4, true end
+    return _sce_engine.JSON._parse_number(s, i)
 end
 
 -- The whole-document read, and the only place that answers "was this JSON?"
@@ -443,10 +447,10 @@ end
 -- `_event.data` to the datamodel's absent value, the other falls through to
 -- the data model's string reading of an arriving payload.
 function JSON._parse_document(s)
-    if type(s) ~= "string" or s == "" then return nil, false end
-    local value, i, ok = JSON._parse_value(s, 1)
+    if _sce_engine.type(s) ~= "string" or s == "" then return nil, false end
+    local value, i, ok = _sce_engine.JSON._parse_value(s, 1)
     if not ok then return nil, false end
-    i = JSON._skip_ws(s, i)
+    i = _sce_engine.JSON._skip_ws(s, i)
     -- RFC 8259: one value, and nothing after it. Trailing text is how
     -- `2 + 3` used to get in.
     if i <= #s then return nil, false end
@@ -461,7 +465,7 @@ end
 -- surfaced that as a tuple — measured, by the ECMA-262 semantics table, which
 -- is the only place in this repository that evaluates the call bare.
 function JSON.parse(s)
-    local value = JSON._parse_document(s)
+    local value = _sce_engine.JSON._parse_document(s)
     return value
 end
 

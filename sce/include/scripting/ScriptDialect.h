@@ -28,8 +28,9 @@ namespace SCE::ScriptDialect {
  *
  * Measured 2026-08-28 against the runtime this backend actually loads:
  *
- *   stringify   `JSON.stringify(x)`      the SAME text — `JSON` is a real
- *                                        Lua table (`json_builtins.lua:14`)
+ *   stringify   `JSON.stringify(x)`      `_sce_engine.JSON.stringify(x)`, the
+ *                                        table `json_builtins.lua` makes, read
+ *                                        where `ecma_semantics.lua` holds it
  *   isArray     `(x) instanceof Array`   `_isArray(x)`  (ecma_semantics:102)
  *   typeOf      `typeof (x)`             `_typeof(x)`   (ecma_semantics:78)
  *   lengthOf    `(x).length`             `#(x)` — an Array is stored here as
@@ -39,8 +40,9 @@ namespace SCE::ScriptDialect {
  *   temp bind   `var n = (x)`            `n = (x)` — Lua has no `var`, a
  *                                        bare assignment makes the global
  *
- * Only the first is the same in both, and it is the only one the GENERATED
- * C++ path reaches today (`resultToString`). The other five are on
+ * The first was the same text in both until the Lua runtime held `JSON` apart
+ * from the variables (docs/adr/0213, step 5c), and it is the only one the
+ * GENERATED C++ path reaches today (`resultToString`). The other five are on
  * `resultToStringArray` / `extractScriptValueArray`, which no template calls —
  * so they are spelled here not because they are urgent but because leaving one
  * ECMAScript-only composition behind is how the next reader concludes the
@@ -51,8 +53,10 @@ namespace SCE::ScriptDialect {
  * (`IScriptEngine::heldLanguageObjects`): a document's variable is a global of
  * the same scope and may be named `JSON`, and QuickJS holds the objects as
  * `$SceEngine.JSON` and `$SceEngine.Array`, which no variable's id spells.
- * An ECMAScript question asked of the Lua engine is lowered, and that engine
- * holds nothing, so it reads the names bare as before.
+ * An ECMAScript question asked of the Lua engine is lowered, and the frontend
+ * reads `JSON` where the Lua runtime holds it (`_sce_engine.JSON`), so that
+ * engine answers no holder; Lua text composed here names `_sce_engine`
+ * itself, as it names `_isArray`. No variable's id begins with `_`.
  *
  * ⚠ `elementAt` takes the index the CALLER counts in, which is 0-based in both
  * spellings: `_scxml_index` does the shift to Lua's 1-based storage itself. A
@@ -67,11 +71,15 @@ inline std::string languageObject(const IScriptEngine &engine, const char *objec
     return held.empty() ? std::string(object) : held + "." + object;
 }
 
-/// `JSON.stringify(x)` — identical in both languages, `JSON` read where
-/// `engine` holds it.
+/// `JSON.stringify(x)`, `JSON` read where `engine` holds it; in Lua, where
+/// the Lua runtime holds it.
 inline ScriptSource stringify(const IScriptEngine &engine, const ScriptSource &value) {
+    ScriptSourceBuilder builder(value.language());
+    if (value.language() == ScriptLanguage::Lua) {
+        return builder.add("_sce_engine.JSON.stringify(").add(value).add(")").build();
+    }
     const std::string json = languageObject(engine, "JSON") + ".stringify(";
-    return ScriptSourceBuilder(value.language()).add(json.c_str()).add(value).add(")").build();
+    return builder.add(json.c_str()).add(value).add(")").build();
 }
 
 /// ECMA-262 13.10.2 `x instanceof Array`, `Array` read where `engine` holds it.

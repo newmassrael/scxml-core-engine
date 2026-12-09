@@ -167,7 +167,9 @@ public:
      * character of no XML name, so of no `<data id>`), answers that name, and
      * `ScriptDialect` reads each object as its member (`$SceEngine.JSON`).
      * An engine whose composed text reads the objects by their own names
-     * answers the empty string. docs/adr/0213, "The Interpreter".
+     * answers the empty string, and so does one whose own reading of
+     * ECMAScript keeps them apart: the Lua engine's frontend lowers `JSON` to
+     * `_sce_engine.JSON`. docs/adr/0213, "The Interpreter".
      */
     virtual std::string heldLanguageObjects() const = 0;
 
