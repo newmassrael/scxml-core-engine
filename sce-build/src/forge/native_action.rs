@@ -6386,7 +6386,7 @@ mod tests {
              host_.appendFragment(payload, offset, total);\n    }\n",
             "    void resetSlot() override {\n        tell_(\"reset_slot\", std::nullopt);\n        \
              host_.resetSlot();\n    }\n",
-            "        arguments.set(\"day\", \
+            "        sceArguments.set(\"day\", \
              ::SCE::Saved::savedWriteOptional(day, ::SCE::Saved::savedWriteInt32));\n",
             "    uint8_t level() const override {\n        return host_.level();\n    }\n",
             "        MActions *host = slot && actions == slot.get() ? &slot->host_ : actions;\n        \
