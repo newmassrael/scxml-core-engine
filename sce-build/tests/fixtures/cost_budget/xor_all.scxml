@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The exclusive or of every byte of data: 5*|data| + 6 ticks, a walk of
+  data whose round is one assignment of three nodes (docs/adr/0169, D2
+  item 5).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="xor_all" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes[64]"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint8" init="0"/>
+    <sce:foreach item="b" in="data">
+      <sce:assign target="s" expr="s ^ b"/>
+    </sce:foreach>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>

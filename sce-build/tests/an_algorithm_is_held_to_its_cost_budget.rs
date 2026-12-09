@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! What a call of an algorithm costs is a term of the bounds its document
+//! states, built by syntax-directed rules (docs/adr/0169, D2 item 5): a
+//! sequence costs the sum of its statements, a branch its condition and the
+//! larger of its arms, a walk of `x` `|x| * (1 + body)`, a loop its `max-iter`
+//! passes and one test more, and a call the callee's term read at the
+//! arguments. Its value at the build's limits is held to the budget the
+//! signature declares, or to the default of a call, 2^24 ticks, and a body past
+//! it is refused (`obligation/cost-over-budget`) on every backend and in the
+//! Interpreter, the term and its value in the message.
+//!
+//! * `pairs`: a walk of `known` (4096 bytes) inside a walk of `known`, 117452806
+//!   ticks, refused.
+//! * `pairs_budgeted`: the same body, which declares 2^27 ticks: generated.
+//! * `xor_framed`: a call of `xor_all` read at the frame it hands it.
+
+use std::path::{Path, PathBuf};
+
+use sce_build::forge::cost_term::{document_cost, AlgorithmCost, ImportCost, DEFAULT_CALL_BUDGET};
+use sce_build::forge::diagnostic::{DiagnosticCode, Stage, ToDiagnostics};
+use sce_build::forge::model::ParsedForge;
+use sce_build::forge::parser::parse_forge_with_imports;
+use sce_build::forge::static_js::lower_algorithm_document;
+use sce_build::generator::Language;
+use sce_build::{DocumentLabel, ForgeCompileOptions};
+
+const LABEL: DocumentLabel<'static> = DocumentLabel {
+    identifier: "probe",
+    diagnostic_label: "probe.scxml",
+};
+
+/// The term of `pairs` as a refusal prints it.
+const PAIRS_TERM: &str = "7*|known|^2 + 3*|known| + 6";
+
+/// Its value at the 4096 bytes `known` states.
+const PAIRS_VALUE: u128 = 7 * 4096 * 4096 + 3 * 4096 + 6;
+
+/// The fixture `name`, under `sce-build/tests/fixtures/cost_budget`.
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cost_budget")
+        .join(format!("{name}.scxml"))
+}
+
+fn parse(text: &str) -> ParsedForge {
+    parse_forge_with_imports(text, LABEL)
+        .unwrap_or_else(|e| panic!("the document parses: {e:?}\n{text}"))
+        .expect("a forge document")
+}
+
+/// What a call of the algorithm `text` costs, its imports read beside the
+/// fixtures.
+fn cost_of(text: &str) -> AlgorithmCost {
+    let parsed = parse(text);
+    match document_cost(
+        &parsed.document,
+        &parsed.imports,
+        &fixture("pairs").with_file_name(""),
+    ) {
+        Some(ImportCost::Algorithm(cost)) => cost,
+        other => panic!("an algorithm has a cost: {other:?}"),
+    }
+}
+
+/// An algorithm `probe` with `params` (each a `<sce:param>`), a `uint16`
+/// return and `body`.
+fn algorithm(params: &str, body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe" version="1.0">
+  <sce:signature>
+{params}
+    <sce:return type="uint16"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint16" init="0"/>
+{body}
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// The ticks every probe spends outside `body`: its local, 2, and its return, 2.
+const FRAME: u128 = 4;
+
+const DATA: &str = r#"    <sce:param name="data" type="bytes[64]"/>"#;
+
+/// The term of `probe` with `body`, and its value at the build.
+fn term_of(params: &str, body: &str) -> (String, Option<u128>) {
+    let cost = cost_of(&algorithm(params, body));
+    (cost.term.to_string(), cost.term.at_build())
+}
+
+#[test]
+fn a_sequence_costs_the_sum_of_its_statements() {
+    // Two assignments of three nodes each, a tick each besides.
+    let (term, value) = term_of(
+        "",
+        r#"    <sce:assign target="s" expr="s + 1"/>
+    <sce:assign target="s" expr="s * 2"/>"#,
+    );
+    assert_eq!(term, (FRAME + 8).to_string());
+    assert_eq!(value, Some(FRAME + 8));
+}
+
+#[test]
+fn a_branch_costs_its_condition_and_its_larger_arm() {
+    // 1 + `s > 3` (3) + the larger of 8 and 2.
+    let (term, _) = term_of(
+        "",
+        r#"    <sce:if cond="s > 3">
+      <sce:assign target="s" expr="s + 1"/>
+      <sce:assign target="s" expr="s + 2"/>
+      <sce:else>
+        <sce:assign target="s" expr="0"/>
+      </sce:else>
+    </sce:if>"#,
+    );
+    assert_eq!(term, (FRAME + 12).to_string());
+}
+
+#[test]
+fn a_walk_costs_its_length_times_one_round() {
+    // 1 + `data` (1) + |data| * (1 + `s = s ^ b` (4)).
+    let (term, value) = term_of(
+        DATA,
+        r#"    <sce:foreach item="b" in="data">
+      <sce:assign target="s" expr="s ^ b"/>
+    </sce:foreach>"#,
+    );
+    assert_eq!(term, format!("5*|data| + {}", FRAME + 2));
+    assert_eq!(value, Some(5 * 64 + FRAME + 2));
+}
+
+#[test]
+fn a_walk_inside_a_walk_costs_a_square() {
+    // The inner walk, 5*|data| + 2, is the outer one's round with its tick.
+    let (term, value) = term_of(
+        DATA,
+        r#"    <sce:foreach item="a" in="data">
+      <sce:foreach item="b" in="data">
+        <sce:assign target="s" expr="s ^ b"/>
+      </sce:foreach>
+    </sce:foreach>"#,
+    );
+    assert_eq!(term, format!("5*|data|^2 + 3*|data| + {}", FRAME + 2));
+    assert_eq!(value, Some(5 * 64 * 64 + 3 * 64 + FRAME + 2));
+}
+
+#[test]
+fn a_loop_costs_its_max_iter_passes_and_one_test_more() {
+    // 1 + 11 tests of `s < 10` (3) + 10 passes of `s = s + 1` (4).
+    let (term, _) = term_of(
+        "",
+        r#"    <sce:while cond="s < 10" max-iter="10">
+      <sce:assign target="s" expr="s + 1"/>
+    </sce:while>"#,
+    );
+    assert_eq!(term, (FRAME + 1 + 11 * 3 + 10 * 4).to_string());
+}
+
+/// A call costs the callee's term with the length of its parameter read at
+/// the argument: `xor_all`'s `5*|data| + 6` at a frame of 16, not at the 64
+/// its parameter states.
+#[test]
+fn a_call_costs_the_callees_term_read_at_its_argument() {
+    let text = std::fs::read_to_string(fixture("xor_framed")).expect("the fixture reads");
+    let cost = cost_of(&text);
+    // The return's tick, the argument's read, the call's tick and the callee.
+    assert_eq!(cost.term.to_string(), "5*|frame| + 9");
+    assert_eq!(cost.term.at_build(), Some(5 * 16 + 9));
+    let callee = cost_of(&std::fs::read_to_string(fixture("xor_all")).expect("the fixture reads"));
+    assert_eq!(callee.term.to_string(), "5*|data| + 6");
+}
+
+/// The fixture `name`, generated for Rust.
+fn generated(
+    name: &str,
+) -> Result<(), sce_build::forge::error::Located<sce_build::forge::error::ForgeError>> {
+    sce_build::compile_forge_file(
+        &fixture(name),
+        Language::Rust,
+        &[],
+        &ForgeCompileOptions::default(),
+    )
+    .map(|_| ())
+}
+
+/// A body past the default budget of a call is refused, on every backend, with
+/// the term, the bound it reads and its value in the message.
+#[test]
+fn a_body_past_the_default_budget_is_refused_with_its_term() {
+    assert!(PAIRS_VALUE > u128::from(DEFAULT_CALL_BUDGET));
+    for &language in Language::ALL {
+        let refusal = match sce_build::compile_forge_file(
+            &fixture("pairs"),
+            language,
+            &[],
+            &ForgeCompileOptions {
+                go_module_prefix: Some("example.com/probe".to_string()),
+                ..ForgeCompileOptions::default()
+            },
+        ) {
+            Ok(_) => panic!("pairs generated on {}", language.canonical_name()),
+            Err(refusal) => refusal,
+        };
+        let record = refusal.error.to_diagnostics().remove(0);
+        let why = refusal.error.to_string();
+        assert!(
+            matches!(record.code, DiagnosticCode::ObligationCostOverBudget),
+            "{}: {:?}: {why}",
+            language.canonical_name(),
+            record.code
+        );
+        assert!(matches!(record.stage, Stage::Validation), "{why}");
+        for held in [
+            format!("`{PAIRS_TERM}`"),
+            "`|known|` = 4096".to_string(),
+            PAIRS_VALUE.to_string(),
+            DEFAULT_CALL_BUDGET.to_string(),
+        ] {
+            assert!(why.contains(&held), "no `{held}` in: {why}");
+        }
+        assert_eq!(
+            record.actual.as_deref(),
+            Some(PAIRS_VALUE.to_string().as_str())
+        );
+    }
+}
+
+/// The Interpreter refuses the body every backend refuses, for the same
+/// reason.
+#[test]
+fn the_interpreter_holds_a_body_to_its_budget() {
+    let path = fixture("pairs");
+    let refusal = match lower_algorithm_document(path.to_str().expect("a utf-8 path")) {
+        Ok(_) => panic!("the Interpreter lowered pairs"),
+        Err(refusal) => refusal,
+    };
+    let record = refusal.error.to_diagnostics().remove(0);
+    assert!(
+        matches!(record.code, DiagnosticCode::ObligationCostOverBudget),
+        "{:?}: {}",
+        record.code,
+        refusal.error
+    );
+}
+
+/// A body that declares the budget its work needs is held to that budget, and
+/// generates.
+#[test]
+fn a_declared_budget_admits_the_body_it_covers() {
+    let text = std::fs::read_to_string(fixture("pairs_budgeted")).expect("the fixture reads");
+    let cost = cost_of(&text);
+    assert_eq!(cost.budget, Some(1 << 27));
+    assert_eq!(cost.term.to_string(), PAIRS_TERM);
+    if let Err(refusal) = generated("pairs_budgeted") {
+        panic!("pairs_budgeted is refused: {}", refusal.error);
+    }
+    path_lowered("pairs_budgeted");
+}
+
+fn path_lowered(name: &str) {
+    let path = fixture(name);
+    lower_algorithm_document(path.to_str().expect("a utf-8 path"))
+        .unwrap_or_else(|e| panic!("the Interpreter refused {name}: {}", e.error));
+}
+
+/// A budget is a positive number of ticks: one that is not is refused where the
+/// signature is read, never read as the default.
+#[test]
+fn a_budget_that_states_no_positive_number_is_refused() {
+    for ticks in ["0", "-1", "many", "18446744073709551616"] {
+        let text = algorithm(&format!(r#"    <sce:budget ticks="{ticks}"/>"#), "");
+        let refused = match parse_forge_with_imports(&text, LABEL) {
+            Ok(_) => panic!("ticks=\"{ticks}\" is read"),
+            Err(refused) => refused,
+        };
+        assert!(
+            refused.error.to_string().contains("ticks"),
+            "{ticks}: {}",
+            refused.error
+        );
+    }
+}

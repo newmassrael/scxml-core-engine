@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The body of pairs.scxml, which declares the budget its walk needs: 2^27
+  ticks, at least its 117452806 at the 4096 bytes known states
+  (docs/adr/0169, D2 item 5).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="pairs_budgeted" version="1.0">
+  <sce:signature>
+    <sce:param name="known" type="bytes[4096]"/>
+    <sce:return type="bool"/>
+    <sce:budget ticks="134217728"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="repeated" type="bool" init="false"/>
+    <sce:foreach item="a" in="known">
+      <sce:foreach item="b" in="known">
+        <sce:if cond="a === b">
+          <sce:assign target="repeated" expr="true"/>
+        </sce:if>
+      </sce:foreach>
+    </sce:foreach>
+    <sce:return expr="repeated"/>
+  </sce:body>
+</scxml>
