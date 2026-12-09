@@ -638,25 +638,14 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
     // whatever its route names (docs/adr/0214, D6): no event to the machine
     // the route may name, and one to each other member of the group's view
     // (D17). These are the destinations by which a send of one member comes
-    // to another, the receiver's own name first.
+    // to another, the receiver's own name first, as `Member::routes_to`
+    // reads them for the key of an obligation too (D15).
     let reaching = |from: usize, to: usize| -> Vec<String> {
-        let mut routes = Vec::new();
-        if !matches!(
-            members[from].channels.get(names[to]),
-            Some(Channel::Causal(_))
-        ) {
-            routes.push(format!("#{}", names[to]));
-        }
-        if from != to {
-            for (route, channel) in &members[from].channels {
-                if let Channel::Causal(view) = channel {
-                    if view.machines.iter().any(|machine| machine == names[to]) {
-                        routes.push(format!("#{route}"));
-                    }
-                }
-            }
-        }
-        routes
+        members[from]
+            .routes_to(names[to])
+            .into_iter()
+            .map(|(route, _)| format!("#{route}"))
+            .collect()
     };
     let sent_to = |from: usize, to: usize| -> Vec<&Sent> {
         let routes = reaching(from, to);
