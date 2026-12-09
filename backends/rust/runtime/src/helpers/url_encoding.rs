@@ -51,28 +51,14 @@ pub fn url_encode(input: &str) -> String {
 
 /// §scxml-C-2: Decode a percent-encoded URL string.
 ///
-/// Reverses the encoding applied by [`url_encode`]. Invalid percent sequences
-/// are passed through unchanged.
-pub fn url_decode(input: &str) -> String {
-    let mut decoded = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) =
-                (hex_digit_value(bytes[i + 1]), hex_digit_value(bytes[i + 2]))
-            {
-                decoded.push((hi << 4 | lo) as char);
-                i += 3;
-                continue;
-            }
-        }
-        decoded.push(bytes[i] as char);
-        i += 1;
-    }
-
-    decoded
+/// Reverses the encoding applied by [`url_encode`]: RFC 3986 reads each escape
+/// as the one octet it spells and every other character as its own UTF-8
+/// octets ([`crate::helpers::send::percent_decoded_octets`]), and the octets
+/// are the text when they are UTF-8. `None` when they are not: an escape of
+/// half a character names no text, and is not read as some other one. A `%`
+/// without two hex digits behind it is kept as it is.
+pub fn url_decode(input: &str) -> Option<String> {
+    String::from_utf8(crate::helpers::send::percent_decoded_octets(input).collect()).ok()
 }
 
 /// RFC 3986: Check if a byte is an unreserved character.
@@ -81,16 +67,6 @@ pub fn url_decode(input: &str) -> String {
 #[inline]
 fn is_unreserved(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'.' || byte == b'_' || byte == b'~'
-}
-
-/// Parse a hex digit character to its numeric value.
-fn hex_digit_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        _ => None,
-    }
 }
 
 /// Hex character lookup table.

@@ -148,6 +148,7 @@ on:
       # sce-build's unit tests: an edit to a table alone starts the suite.
       - 'tests/json_text/**'
       - 'tests/durations/**'
+      - 'tests/send_target/**'
       - 'tests/document_stem/**'
       - 'tests/external_event_budget/**'
       - 'tests/scripting/**'
@@ -419,6 +420,7 @@ on:
       # sce-build's unit tests: an edit to a table alone starts the suite.
       - 'tests/json_text/**'
       - 'tests/durations/**'
+      - 'tests/send_target/**'
       - 'tests/document_stem/**'
       - 'tests/external_event_budget/**'
       - 'tests/scripting/**'

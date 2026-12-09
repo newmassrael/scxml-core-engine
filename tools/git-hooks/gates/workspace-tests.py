@@ -87,6 +87,9 @@
         "tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py",
         "tests/json_text/**",
         "tests/durations/**",
+        # The session-target table every lane's classifier reads, the Rust
+        # runtime's `helpers::send` among them.
+        "tests/send_target/**",
         "tests/document_stem/**",
         "tests/external_event_budget/**",
         "tests/scripting/**",

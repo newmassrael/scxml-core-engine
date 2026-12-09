@@ -1,0 +1,29 @@
+{
+  "about": "Where a <send> to the SCXML Event I/O Processor goes when its target names a session (docs/adr/0214, the amendment of 2026-12-09: a session target is read by one function in every lane). The two spellings of a session address are `#_scxml_<id>`, the id as written, and the location a session publishes, `sce://scxml/<id>`, the id percent-encoded: its escapes are read as the octets RFC 3986 makes them, and those octets are the id only when they are UTF-8. A location whose id is empty or is not UTF-8 names no session, which is error.communication. An id that is the sender's own, or the empty id of `#_scxml_`, is the sender's own external queue; any other is a session, which the engine then reaches only when it is the sender's parent or a running child of the sender. Every engine's classifier is held to these cases, the Interpreter's and each generated runtime's, so a target is read the same whether it is written in `target` or computed by `targetexpr`. `own` is the sending session's id; `kind` is `self`, `session` (with the `id` it names) or `unreachable`.",
+  "cases": [
+    { "name": "the bare session prefix names the sender", "target": "#_scxml_", "own": "me", "kind": "self" },
+    { "name": "the sender's own id names the sender", "target": "#_scxml_me", "own": "me", "kind": "self" },
+    { "name": "another id names another session", "target": "#_scxml_other", "own": "me", "kind": "session", "id": "other" },
+    { "name": "a written id is not decoded", "target": "#_scxml_a%20b", "own": "me", "kind": "session", "id": "a%20b" },
+    { "name": "a written id past ASCII is the sender's own", "target": "#_scxml_\u00e9t\u00e9", "own": "\u00e9t\u00e9", "kind": "self" },
+    { "name": "the sender's own location names the sender", "target": "sce://scxml/me", "own": "me", "kind": "self" },
+    { "name": "another location names another session", "target": "sce://scxml/other", "own": "me", "kind": "session", "id": "other" },
+    { "name": "an escape is decoded", "target": "sce://scxml/a%20b", "own": "me", "kind": "session", "id": "a b" },
+    { "name": "an escaped reserved character is decoded once", "target": "sce://scxml/x%252Fy", "own": "me", "kind": "session", "id": "x%2Fy" },
+    { "name": "a percent sign without two hex digits is kept", "target": "sce://scxml/a%zzb", "own": "me", "kind": "session", "id": "a%zzb" },
+    { "name": "a trailing percent sign is kept", "target": "sce://scxml/50%", "own": "me", "kind": "session", "id": "50%" },
+    { "name": "escapes of either case are read alike", "target": "sce://scxml/a%2fb%2Fc", "own": "me", "kind": "session", "id": "a/b/c" },
+    { "name": "the escaped octets of a two-byte character are one character", "target": "sce://scxml/%C3%A9t%C3%A9", "own": "me", "kind": "session", "id": "\u00e9t\u00e9" },
+    { "name": "an escaped id past ASCII is the sender's own", "target": "sce://scxml/%C3%A9t%C3%A9", "own": "\u00e9t\u00e9", "kind": "self" },
+    { "name": "the escaped octets of a three-byte character are one character", "target": "sce://scxml/x%E2%82%AC", "own": "x\u20ac", "kind": "self" },
+    { "name": "an id written past ASCII and not escaped is read as written", "target": "sce://scxml/\u00e9t\u00e9", "own": "\u00e9t\u00e9", "kind": "self" },
+    { "name": "the location prefix alone names no session", "target": "sce://scxml/", "own": "me", "kind": "unreachable" },
+    { "name": "an octet that starts no UTF-8 sequence names no session", "target": "sce://scxml/%FF", "own": "me", "kind": "unreachable" },
+    { "name": "a sequence cut short names no session", "target": "sce://scxml/a%C3", "own": "me", "kind": "unreachable" },
+    { "name": "a continuation octet alone names no session", "target": "sce://scxml/%A9", "own": "me", "kind": "unreachable" },
+    { "name": "an overlong form names no session", "target": "sce://scxml/%C0%AF", "own": "me", "kind": "unreachable" },
+    { "name": "an encoded surrogate names no session", "target": "sce://scxml/%ED%A0%80", "own": "me", "kind": "unreachable" },
+    { "name": "a code point past U+10FFFF names no session", "target": "sce://scxml/%F4%90%80%80", "own": "me", "kind": "unreachable" },
+    { "name": "octets that are not UTF-8 never name the sender", "target": "sce://scxml/%C3%A9t%C3", "own": "\u00e9t", "kind": "unreachable" }
+  ]
+}

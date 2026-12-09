@@ -37,7 +37,7 @@ pub struct IoProcessorDescriptor {
 
 /// What every SCXML Event I/O Processor location begins with, before the
 /// percent-encoded session id ([`scxml_location`]). Alone, it names no session.
-pub const SCXML_LOCATION_PREFIX: &str = "sce://scxml/";
+pub use super::scxml_constants::SCXML_LOCATION_PREFIX;
 
 /// Address that reaches this session over the SCXML Event I/O Processor.
 ///
@@ -59,10 +59,13 @@ pub fn scxml_location(session_id: &str) -> String {
 /// can read a session back out of it.
 ///
 /// Returns an empty string when the input is not an SCXML processor location
-/// or names no session.
+/// or names no session: nothing after the prefix, or escapes whose octets are
+/// not UTF-8 (RFC 3986 reads an escape as one octet, and a session id is a
+/// text; [`crate::helpers::send::session_address`] is the reading every
+/// target goes through).
 pub fn session_id_from_scxml_location(uri: &str) -> String {
     match uri.strip_prefix(SCXML_LOCATION_PREFIX) {
-        Some(rest) if !rest.is_empty() => url_decode(rest),
+        Some(rest) if !rest.is_empty() => url_decode(rest).unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -256,6 +259,11 @@ mod tests {
             "a b/c#d"
         );
         assert_eq!(session_id_from_scxml_location("sce://scxml/"), "");
+        assert_eq!(
+            session_id_from_scxml_location("sce://scxml/%C3%A9t%C3%A9"),
+            "\u{e9}t\u{e9}"
+        );
+        assert_eq!(session_id_from_scxml_location("sce://scxml/%FF"), "");
         assert_eq!(session_id_from_scxml_location("session-1"), "");
         assert_eq!(session_id_from_scxml_location("http://host/x"), "");
     }

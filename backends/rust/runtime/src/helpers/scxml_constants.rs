@@ -30,6 +30,11 @@ pub const PARENT_TARGET: &str = "#_parent";
 /// specific session's external queue (§scxml-6.2).
 pub const SCXML_SESSION_TARGET_PREFIX: &str = "#_scxml_";
 
+/// What every SCXML Event I/O Processor location begins with, before the
+/// percent-encoded session id (`io_processors::scxml_location`): the other
+/// spelling of a session's address (§scxml-C-1). Alone, it names no session.
+pub const SCXML_LOCATION_PREFIX: &str = "sce://scxml/";
+
 /// Invoke target prefix — `#_{invokeid}` routes events from parent to a specific
 /// invoked child state machine (§scxml-6.4).
 pub const INVOKE_TARGET_PREFIX: &str = "#_";

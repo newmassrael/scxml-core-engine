@@ -308,6 +308,116 @@ pub fn is_mesh_target(target: &str) -> bool {
     mesh_peer(target).is_some()
 }
 
+/// What a target that names a session by its id names (§scxml-C-1).
+///
+/// A session has two spellings of its address: `#_scxml_<id>`, the id as
+/// written, and the location it publishes, `sce://scxml/<id>`, the id
+/// percent-encoded (`io_processors::scxml_location`). A location's escapes
+/// are read as the octets RFC 3986 makes them ([`percent_decoded_octets`]),
+/// and those octets are an id only when they are UTF-8. Read with nothing
+/// allocated, so a `no_std` machine reads a target as a `std` one does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionAddress<'a> {
+    /// The sending session itself: its own id, or the empty id of `#_scxml_`.
+    Sender,
+    /// Another session, by the id `#_scxml_<id>` writes, as written.
+    Written(&'a str),
+    /// Another session, by its published location: the id as the location
+    /// encodes it, whose octets are UTF-8.
+    Located(&'a str),
+    /// A location that names no session: its id is empty, or its octets are
+    /// not UTF-8. A send to it raises error.communication.
+    NoSession,
+}
+
+/// Read a target value as a session address ([`SessionAddress`]), or `None`
+/// when it is neither spelling of one.
+///
+/// The one reading of a session address on this runtime: [`classify_target`]
+/// takes it for every target value, written or computed, and a `no_std`
+/// machine's written target is judged by it too.
+/// `tests/send_target/session_target_cases.json` holds the cases every lane's
+/// reader is held to.
+pub fn session_address<'a>(target: &'a str, own_session_id: &str) -> Option<SessionAddress<'a>> {
+    if let Some(id) = target.strip_prefix(scxml_constants::SCXML_SESSION_TARGET_PREFIX) {
+        return Some(if id.is_empty() || id == own_session_id {
+            SessionAddress::Sender
+        } else {
+            SessionAddress::Written(id)
+        });
+    }
+    let encoded = target.strip_prefix(scxml_constants::SCXML_LOCATION_PREFIX)?;
+    if encoded.is_empty() || !octets_are_utf8(percent_decoded_octets(encoded)) {
+        return Some(SessionAddress::NoSession);
+    }
+    if percent_decoded_octets(encoded).eq(own_session_id.bytes()) {
+        return Some(SessionAddress::Sender);
+    }
+    Some(SessionAddress::Located(encoded))
+}
+
+/// The octets RFC 3986 reads `text` as: each `%` followed by two hex digits,
+/// of either case, is the one octet they spell, and every other character is
+/// its own UTF-8 octets, a `%` without two hex digits behind it included.
+/// Each escape is read once, so `%252F` is `%2F`.
+pub fn percent_decoded_octets(text: &str) -> impl Iterator<Item = u8> + '_ {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    core::iter::from_fn(move || {
+        let byte = *bytes.get(at)?;
+        if byte == b'%' {
+            let digit = |offset: usize| bytes.get(at + offset).and_then(|&b| hex_digit(b));
+            if let (Some(high), Some(low)) = (digit(1), digit(2)) {
+                at += 3;
+                return Some(high << 4 | low);
+            }
+        }
+        at += 1;
+        Some(byte)
+    })
+}
+
+/// The value of the hex digit `byte`, of either case.
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
+}
+
+/// Whether `octets` are well-formed UTF-8 (RFC 3629): every sequence whole,
+/// none overlong, no surrogate and nothing past U+10FFFF. Read as they come,
+/// so nothing is held.
+fn octets_are_utf8(mut octets: impl Iterator<Item = u8>) -> bool {
+    while let Some(lead) = octets.next() {
+        // The continuations a lead octet takes, and the range of the first,
+        // which is where an overlong form, a surrogate and a code point past
+        // U+10FFFF are told apart (RFC 3629, section 4).
+        let (continuations, first) = match lead {
+            0x00..=0x7F => continue,
+            0xC2..=0xDF => (1, 0x80..=0xBF),
+            0xE0 => (2, 0xA0..=0xBF),
+            0xE1..=0xEC | 0xEE..=0xEF => (2, 0x80..=0xBF),
+            0xED => (2, 0x80..=0x9F),
+            0xF0 => (3, 0x90..=0xBF),
+            0xF1..=0xF3 => (3, 0x80..=0xBF),
+            0xF4 => (3, 0x80..=0x8F),
+            _ => return false,
+        };
+        if !octets.next().is_some_and(|octet| first.contains(&octet)) {
+            return false;
+        }
+        for _ in 1..continuations {
+            if !matches!(octets.next(), Some(0x80..=0xBF)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// §scxml-6.2.4 + §scxml-C-1: where a `<send>` to the SCXML Event I/O
 /// Processor goes, read from its target value.
 ///
@@ -358,18 +468,15 @@ pub fn classify_target(target: &str, own_session_id: &str) -> SendTarget {
     if target == scxml_constants::PARENT_TARGET {
         return SendTarget::Parent;
     }
-    if let Some(session_id) = target.strip_prefix(scxml_constants::SCXML_SESSION_TARGET_PREFIX) {
-        if session_id.is_empty() || session_id == own_session_id {
-            return SendTarget::SelfExternal;
+    match session_address(target, own_session_id) {
+        Some(SessionAddress::Sender) => return SendTarget::SelfExternal,
+        Some(SessionAddress::Written(id)) => return SendTarget::Session(id.to_string()),
+        Some(SessionAddress::Located(encoded)) => {
+            return crate::helpers::url_encoding::url_decode(encoded)
+                .map_or(SendTarget::Unreachable, SendTarget::Session);
         }
-        return SendTarget::Session(session_id.to_string());
-    }
-    let located = crate::helpers::io_processors::session_id_from_scxml_location(target);
-    if !located.is_empty() {
-        if located == own_session_id {
-            return SendTarget::SelfExternal;
-        }
-        return SendTarget::Session(located);
+        Some(SessionAddress::NoSession) => return SendTarget::Unreachable,
+        None => {}
     }
     if is_child_invoke_target(target) {
         return SendTarget::Invocation(extract_invoke_id(target).to_string());
@@ -793,6 +900,54 @@ mod mesh_target_table {
         let longest = "k".repeat(MAX_SESSION_KEY_BYTES);
         assert!(is_key_segment(&longest));
         assert!(!is_key_segment(&format!("{longest}k")));
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+mod session_target_table {
+    use super::{classify_target, SendTarget};
+    use crate::json::{parse, Value};
+
+    /// tests/send_target/session_target_cases.json: where a target that names
+    /// a session by its id goes, the cases every lane's classifier is held to,
+    /// read with this crate's own JSON parser. Red if a location is decoded
+    /// other than as RFC 3986's octets read as UTF-8, if a location naming no
+    /// session is taken for some session, or if a written id is decoded.
+    #[test]
+    fn a_session_target_is_read_as_every_lane_reads_it() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/send_target/session_target_cases.json"
+        );
+        let table = std::fs::read_to_string(path).expect("the shared session-target table");
+        let Value::Object(members) = parse(&table).expect("the table is JSON") else {
+            panic!("the table is an object");
+        };
+        let Some((_, Value::Array(cases))) = members.iter().find(|(key, _)| key == "cases") else {
+            panic!("the table has cases");
+        };
+        assert!(cases.len() >= 20, "the table lost cases: {}", cases.len());
+        for case in cases {
+            let Value::Object(fields) = case else {
+                panic!("a case is an object");
+            };
+            let text = |key: &str| match fields.iter().find(|(k, _)| k == key) {
+                Some((_, Value::Text(text))) => text.as_str(),
+                other => panic!("a case's {key} is text, got {other:?}"),
+            };
+            let (name, target, own) = (text("name"), text("target"), text("own"));
+            let want = match text("kind") {
+                "self" => SendTarget::SelfExternal,
+                "session" => SendTarget::Session(text("id").to_string()),
+                "unreachable" => SendTarget::Unreachable,
+                other => panic!("{name}: no kind {other:?}"),
+            };
+            assert_eq!(
+                classify_target(target, own),
+                want,
+                "{name}: {target:?} from {own:?}"
+            );
+        }
     }
 }
 
