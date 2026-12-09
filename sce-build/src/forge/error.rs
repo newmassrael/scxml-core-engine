@@ -3682,7 +3682,7 @@ pub enum ValidationError {
     ///
     /// Wire code: `obligation/budget-over-unbounded-cost`.
     #[error(
-        "{subject}: the cost of {what} has no value at this build, so {budget} holds nothing: {why} — bound the cost, or remove the <sce:budget> (docs/adr/0169, D2)"
+        "{subject}: the cost of {what} has no value at this build, so {budget}, holds nothing: {why} — bound the cost, or remove the <sce:budget> (docs/adr/0169, D2)"
     )]
     ObligationBudgetOverUnboundedCost {
         /// `algorithm 'name'` or `machine 'name'`.
