@@ -59,6 +59,7 @@ const LAYOUT: &str = "tensor_graph_layout";
 const SHAPE: &str = "tensor_graph_shape";
 const GATHER: &str = "tensor_graph_gather";
 const POOL: &str = "tensor_graph_pool";
+const CONV: &str = "tensor_graph_conv";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -338,7 +339,7 @@ fn a_type_an_operator_or_a_rounding_mode_of_an_experimental_extension_is_refused
 #[test]
 fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
     let error = refused(&graph(
-        r#"  <sce:op operator="CONV2D" output="y" dtype="i8_t" shape="[1, 4]"/>"#,
+        r#"  <sce:op operator="FFT2D" output="y" dtype="i8_t" shape="[1, 4]"/>"#,
     ))
     .error;
     assert_eq!(
@@ -349,7 +350,7 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
         ValidationError::TensorGraphOperatorNotAdmitted {
             operator, admitted, ..
         } => {
-            assert_eq!(operator, "CONV2D");
+            assert_eq!(operator, "FFT2D");
             assert_eq!(
                 admitted,
                 [
@@ -402,6 +403,10 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
                     "SCATTER",
                     "AVG_POOL2D",
                     "MAX_POOL2D",
+                    "CONV2D",
+                    "CONV3D",
+                    "DEPTHWISE_CONV2D",
+                    "TRANSPOSE_CONV2D",
                 ]
             );
         }
@@ -2275,6 +2280,141 @@ fn a_pool_is_admitted_only_where_its_window_and_its_sum_hold() {
     checked(&greatest).expect("the greatest element of a window needs no sum");
 }
 
+/// Every lane sums a convolution over the taps `sce_t` of each element's
+/// window: a coordinate of the padded input is the window's start plus the
+/// tap's reach, or for TRANSPOSE_CONV2D the output's moved by the origin less
+/// the tap's, read where it is of the input.
+#[test]
+fn every_lane_spells_a_convolution() {
+    let path = resource_dir().join(format!("{CONV}.scxml"));
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    for &language in Language::ALL {
+        let unit = sce_build::compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers the graph: {e}"))
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit");
+        let (div, and) = match language {
+            Language::Python => ("//", "and"),
+            _ => ("/", "&&"),
+        };
+        let mut lines = vec![
+            // CONV2D of 3 by 3 padded by 1 around: the tap is the window's
+            // row by 6, its column by 2 and the input channel.
+            format!("sce_o {div} 12 + sce_t {div} 6"),
+            format!("sce_o {div} 3 % 4 + sce_t {div} 2 % 3"),
+            "[sce_y * 8 + sce_x * 2 + sce_t % 2 - 10]".to_string(),
+            "[sce_o % 3 * 18 + sce_t]".to_string(),
+            // DEPTHWISE_CONV2D: the input channel is the output's by 2.
+            format!("[sce_o {div} 2 % 2 + sce_y * 8 + sce_x * 2 - 10]"),
+            "[sce_o % 4 + sce_t * 4]".to_string(),
+            // TRANSPOSE_CONV2D by a stride of 2 with an out_pad of -1.
+            format!("sce_o {div} 16 + 3 - sce_t {div} 6"),
+            format!("[sce_y {div} 2 * 8 + sce_x {div} 2 * 2 + sce_t % 2 - 10]"),
+            // CONV3D: the depth first.
+            format!("sce_o {div} 12 + sce_t {div} 4"),
+            "[sce_d * 9 + sce_y * 3 + sce_x - 9]".to_string(),
+        ];
+        if language == Language::Rust {
+            lines.push("(1..5).contains(&sce_y) && (1..5).contains(&sce_x)".to_string());
+            lines.push("(2..10).contains(&sce_y) && sce_y % 2 == 0".to_string());
+            lines.push(".sum::<i32>()".to_string());
+        } else {
+            lines.push(format!(
+                "sce_y >= 1 {and} sce_y < 5 {and} sce_x >= 1 {and} sce_x < 5"
+            ));
+            lines.push(format!("sce_y >= 2 {and} sce_y < 10 {and} sce_y % 2 == 0"));
+        }
+        for line in lines {
+            assert!(
+                unit.contains(&line),
+                "{language:?} spells {line:?}:\n{unit}"
+            );
+        }
+    }
+}
+
+/// A convolution is held to its check, and its sum to `acc_t` over the
+/// graph's domain: its mode's extension is the input's or the weight's, and
+/// a window of more taps than `i32_t` sums may leave it.
+#[test]
+fn a_convolution_is_admitted_only_where_its_window_and_its_sum_hold() {
+    let convolved = |dtype: &str, weight: &str, acc: &str, zero: &str, channels: usize| {
+        graph_of(
+            "PRO-INT",
+            &[
+                port("x", "in", dtype, &format!("[1, 1, 1, {channels}]")),
+                port("w", "in", weight, &format!("[1, 1, 1, {channels}]")),
+                port("y", "out", acc, "[1, 1, 1, 1]"),
+            ]
+            .join("\n"),
+            &format!(
+                r#"  <sce:op operator="CONST" output="zp" dtype="{dtype}" shape="[1]">{zero}</sce:op>
+  <sce:op operator="CONST" output="wzp" dtype="{weight}" shape="[1]">0</sce:op>
+  <sce:op operator="CONST" output="b" dtype="{acc}" shape="[1]">0</sce:op>
+  <sce:op operator="CONV2D" output="y" dtype="{acc}" shape="[1, 1, 1, 1]" input="x" weight="w" bias="b" input_zp="zp" weight_zp="wzp" pad="[0, 0, 0, 0]" stride="[1, 1]" dilation="[1, 1]"/>"#
+            ),
+        )
+    };
+    let wide = parsed(&convolved("i16_t", "i8_t", "i48_t", "0", 4));
+    assert_eq!(model(&wide).extensions, ["EXT-INT16"]);
+    let narrow = parsed(&convolved("i8_t", "i4_t", "i32_t", "0", 4));
+    assert_eq!(model(&narrow).extensions, ["EXT-INT4"]);
+    checked(&convolved("i8_t", "i8_t", "i32_t", "-3", 4))
+        .expect("a sum of four products of i8_t holds");
+    checked(&convolved("i16_t", "i8_t", "i48_t", "0", 4))
+        .expect("a sum of four products of i16_t by i8_t holds");
+    match validation(
+        checked(&convolved("i16_t", "i8_t", "i48_t", "1", 4))
+            .expect_err("an i16_t zero point is 0")
+            .error,
+    ) {
+        ValidationError::TensorGraphShapeMismatch { element, condition } => {
+            assert_eq!(element, "<sce:op output=\"y\">");
+            assert_eq!(
+                condition,
+                "CONV2D: ERROR_IF: !is_same<in_t,i8_t>() && input_zp != 0"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    match validation(
+        checked(&convolved("i8_t", "i8_t", "i16_t", "0", 4))
+            .expect_err("a CONV2D of i8_t sums in i32_t")
+            .error,
+    ) {
+        ValidationError::TensorGraphShapeMismatch { condition, .. } => {
+            assert_eq!(
+                condition,
+                "CONV2D: the argument table: output and bias are of out_t, the acc_t of the mode"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // 131072 taps of 128 times 128 each reach 1 << 31.
+    let many = convolved("i8_t", "i8_t", "i32_t", "0", 131_072);
+    let refusal = checked(&many).expect_err("the sum of the window may leave i32_t");
+    assert_eq!(
+        code_of(&refusal.error),
+        DiagnosticCode::TensorGraphUnpredictableReachable
+    );
+    match validation(refusal.error) {
+        ValidationError::TensorGraphUnpredictableReachable { condition, .. } => {
+            assert_eq!(
+                condition,
+                "CONV2D: REQUIRE: apply_add_s: a + b is a value of in_t"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// The oracle of the numerical harness (`tensor_graphs` of
 /// tests/forge/conformance/numerical_reference.json), which every lane that
 /// lowers a tensor graph is held to bit for bit, is the reference evaluator's
@@ -2299,6 +2439,7 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
         (SHAPE, 5, 2),
         (GATHER, 5, 2),
         (POOL, 5, 0),
+        (CONV, 5, 0),
     ];
     let mut graphs: Vec<&str> = oracle["tensor_graphs"]
         .as_object()

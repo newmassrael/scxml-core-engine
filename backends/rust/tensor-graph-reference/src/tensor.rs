@@ -182,6 +182,10 @@ pub enum Operator {
     Scatter,
     AvgPool2d,
     MaxPool2d,
+    Conv2d,
+    Conv3d,
+    DepthwiseConv2d,
+    TransposeConv2d,
 }
 
 impl Operator {
@@ -237,6 +241,10 @@ impl Operator {
             Operator::Scatter => "SCATTER",
             Operator::AvgPool2d => "AVG_POOL2D",
             Operator::MaxPool2d => "MAX_POOL2D",
+            Operator::Conv2d => "CONV2D",
+            Operator::Conv3d => "CONV3D",
+            Operator::DepthwiseConv2d => "DEPTHWISE_CONV2D",
+            Operator::TransposeConv2d => "TRANSPOSE_CONV2D",
         }
     }
 }

@@ -34,6 +34,7 @@ use crate::arith::{
     apply_scale_32, apply_sub_s, count_leading_zeros, zero_extend,
 };
 use crate::cast::check_cast;
+use crate::conv::{plan_convolution, Convolve, MOST_RANK};
 use crate::elementwise::{
     constant_requires, most_shift, plan_elementwise, product_round, shift_condition, Elementwise,
     Plan,
@@ -1411,5 +1412,90 @@ pub fn avg_pool2d(
         }
         let count = pooling.count(oy, ox);
         monotone(acc, |acc| averaged(acc, count, output_zp, in_out_t))
+    })
+}
+
+/// A convolution's bounds: over each tap of an output element's window that
+/// reads the input, the input's element less its zero point times the
+/// weight's less its zero point, where `apply_sub_s` requires each
+/// difference and `apply_add_s` each partial sum to stay in `acc_t`, then
+/// plus the bias of the element's channel, which `apply_add_s` requires of
+/// `out_t`. The bounds vary along the batches and a spatial dimension where
+/// the input's do, along a spatial dimension where a window may reach past
+/// the input or, transposed, step over its elements, and along the channels
+/// where the weight's or the bias's do, or DEPTHWISE_CONV2D's input's.
+#[allow(clippy::too_many_arguments)]
+pub fn convolution(
+    operator: Operator,
+    input: &Bounds,
+    weight: &Bounds,
+    bias: &Bounds,
+    input_zp: &Tensor,
+    weight_zp: &Tensor,
+    attributes: Convolve<'_>,
+    shape: &[usize],
+) -> Result<Bounds, Invalid> {
+    let plan = plan_convolution(
+        operator,
+        input.tensor_type(),
+        weight.tensor_type(),
+        bias.tensor_type(),
+        input_zp,
+        weight_zp,
+        attributes,
+        TensorType {
+            dtype: bias.dtype,
+            shape,
+        },
+    )?;
+    let acc_t = plan.acc_t;
+    let rank = shape.len();
+    let mut extents = vec![if input.varies_along(rank, 0) {
+        plan.n
+    } else {
+        1
+    }];
+    let reaches = plan.before.iter().zip(&plan.after);
+    for (axis, (&extent, (&before, &after))) in plan.output.iter().zip(reaches).enumerate() {
+        let clipped = plan.transposed() || before != 0 || after != 0;
+        extents.push(if clipped || input.varies_along(rank, axis + 1) {
+            extent
+        } else {
+            1
+        });
+    }
+    let channels_vary = bias.varies_along(1, 0)
+        || if plan.depthwise() {
+            input.varies_along(rank, rank - 1)
+                || weight.varies_along(rank, rank - 2)
+                || weight.varies_along(rank, rank - 1)
+        } else {
+            weight.varies_along(rank, 0)
+        };
+    extents.push(if channels_vary { plan.out_channels } else { 1 });
+    let (mut input_at, mut weight_at) = ([0usize; MOST_RANK], [0usize; MOST_RANK]);
+    tabulate(operator, acc_t, shape, extents, |index| {
+        let mut acc = Interval::exactly(0);
+        for t in 0..plan.taps() {
+            if !plan.tap(index, t, &mut input_at[..rank], &mut weight_at[..rank]) {
+                continue;
+            }
+            let value = monotone(input.at(&input_at[..rank]), |value| {
+                apply_sub_s(operator, acc_t, value, plan.input_zp)
+            })?;
+            let weight_el = monotone(weight.at(&weight_at[..rank]), |value| {
+                apply_sub_s(operator, acc_t, value, plan.weight_zp)
+            })?;
+            let term = product(acc_t, value, weight_el);
+            acc = Interval {
+                least: apply_add_s(operator, acc_t, acc.least, term.least)?,
+                most: apply_add_s(operator, acc_t, acc.most, term.most)?,
+            };
+        }
+        let bias_el = bias.at(&[plan.bias_at(index[rank - 1])]);
+        Ok(Interval {
+            least: apply_add_s(operator, acc_t, acc.least, bias_el.least)?,
+            most: apply_add_s(operator, acc_t, acc.most, bias_el.most)?,
+        })
     })
 }

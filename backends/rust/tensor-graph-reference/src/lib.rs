@@ -38,7 +38,9 @@
 //!   [`tile`] and [`transpose`], whose `shape_t` arguments are the outputs of a
 //!   CONST_SHAPE ([`check_const_shape`]); [`gather`] and [`scatter`]; and
 //!   the pooling operators [`avg_pool2d`] and [`max_pool2d`], over the
-//!   [`Window`] their attributes give.
+//!   [`Window`] their attributes give; and the convolutions CONV2D,
+//!   CONV3D, DEPTHWISE_CONV2D and TRANSPOSE_CONV2D, each computed by
+//!   [`convolution`] over the window [`Convolve`] gives.
 //!   Every other operator of the profile is added one at a time, toward D4's
 //!   end state.
 //!
@@ -58,6 +60,7 @@ pub mod admission;
 mod arith;
 pub mod bounds;
 mod cast;
+mod conv;
 mod elementwise;
 mod layout;
 mod ops;
@@ -68,6 +71,7 @@ mod table;
 mod tensor;
 
 pub use cast::{cast, check_cast};
+pub use conv::{check_convolution, convolution, Convolve};
 pub use elementwise::{check_elementwise, elementwise, Elementwise};
 pub use layout::{
     check_concat, check_pad, check_reverse, check_slice, check_tile, check_transpose, concat, pad,

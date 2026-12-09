@@ -41,6 +41,9 @@
 {% macro inside(sp, v) %}{% if sp.least is not none %}{{ v }} >= {{ sp.least }}{% if sp.below is not none %} && {% endif %}{% endif %}{% if sp.below is not none %}{{ v }} < {{ sp.below }}{% endif %}{% endmacro %}
 {% macro in_input(p) %}{{ inside(p.rows, "sce_y") }}{% if (p.rows.least is not none or p.rows.below is not none) and (p.columns.least is not none or p.columns.below is not none) %} && {% endif %}{{ inside(p.columns, "sce_x") }}{% endmacro %}
 {% macro start(sp) %}{% if sp.start %}{{ part(sp.start) }}{% else %}0{% endif %}{% endmacro %}
+{% macro coordinate(r) %}{% set lead = r.start is not none or r.shift %}{% if r.start %}{{ part(r.start) }}{% endif %}{% if r.shift %}{% if r.start %} + {% endif %}{{ r.shift }}{% endif %}{% if r.tap %}{% if lead %}{{ " - " if r.descending else " + " }}{% endif %}{{ part(r.tap) }}{% endif %}{% if not lead and not r.tap %}0{% endif %}{% endmacro %}
+{% macro reach_in(r) %}{{ inside(r, "sce_" ~ r.name) }}{% if r.every %}{% if r.least is not none or r.below is not none %} && {% endif %}sce_{{ r.name }} % {{ r.every }} == 0{% endif %}{% endmacro %}
+{% macro conv_in_input(v) %}{% for r in v.reaches if r.guarded %}{{ reach_in(r) }}{% if not loop.last %} && {% endif %}{% endfor %}{% endmacro %}
 {% macro clip(v, least, most) %}if ({{ v }} < {{ least }}) {{ least }} else if ({{ v }} > {{ most }}) {{ most }} else {{ v }}{% endmacro %}
 {# An elementwise step (docs/adr/0177, step 7): its arguments read as
    `sce_a`, `sce_b` and `sce_c`, an integer one widened to a `Long`, in
@@ -276,6 +279,29 @@ fun {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: {{ kttype(p.hel
         val sce_result = ((sce_acc * {{ pick_at(f.multiplier, "sce_position") }} + {{ pick_at(f.round, "sce_position") }}) shr {{ pick_shift_at(f.shift, "sce_position") }}){{ plus(f.output_zp, "L") }}
         {{ s.ident }}[sce_o] = ({{ clip("sce_result", long(f.least), long(f.most)) }}){{ to(s.held) }}
 {% endif %}
+{% elif c.kind == "conv" %}
+{# A convolution (docs/adr/0177, step 7): over the taps `sce_t` of the
+   element's window, the input's element at each tap's coordinates, where
+   they are of the input, less its zero point, times the weight's less its
+   zero point, summed in the accumulator; then plus the bias. #}
+{% set v = c.conv %}
+{% set acc = "Int" if v.accumulator == "i32" else "Long" %}
+{% set widen = ".toInt()" if v.accumulator == "i32" else ".toLong()" %}
+        var sce_sum: {{ acc }} = 0{% if acc == "Long" %}L{% endif %}
+
+        for (sce_t in 0 until {{ v.taps }}) {
+{% for r in v.reaches %}
+            val sce_{{ r.name }} = {{ coordinate(r) }}
+{% endfor %}
+{% if v.guarded %}
+            if ({{ conv_in_input(v) }}) {
+                sce_sum += ({{ at(v.input.read) }}{{ widen }}{{ minus(v.input.zero_point, "") }}) * ({{ at(v.weight.read) }}{{ widen }}{{ minus(v.weight.zero_point, "") }})
+            }
+{% else %}
+            sce_sum += ({{ at(v.input.read) }}{{ widen }}{{ minus(v.input.zero_point, "") }}) * ({{ at(v.weight.read) }}{{ widen }}{{ minus(v.weight.zero_point, "") }})
+{% endif %}
+        }
+        {{ s.ident }}[sce_o] = (sce_sum + {{ at(v.bias) }}){{ to(s.held) }}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         val sce_value = {% if r.mask is not none %}({{ wide(r.input) }} and {{ long(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp, "L") }}

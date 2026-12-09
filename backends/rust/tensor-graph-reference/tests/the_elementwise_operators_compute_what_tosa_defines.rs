@@ -504,7 +504,11 @@ fn an_elementwise_operator_is_named_by_its_operator_and_read_from_its_table() {
             | Operator::Gather
             | Operator::Scatter
             | Operator::AvgPool2d
-            | Operator::MaxPool2d => assert_eq!(made, None, "{}", operator.name()),
+            | Operator::MaxPool2d
+            | Operator::Conv2d
+            | Operator::Conv3d
+            | Operator::DepthwiseConv2d
+            | Operator::TransposeConv2d => assert_eq!(made, None, "{}", operator.name()),
             _ => {
                 let made = made.unwrap_or_else(|| panic!("{} is elementwise", operator.name()));
                 assert_eq!(made.operator(), operator);
@@ -536,7 +540,7 @@ fn an_elementwise_operator_is_named_by_its_operator_and_read_from_its_table() {
             output_zp: &zp
         })
     );
-    assert_eq!(admission::operator("CONV2D"), Admission::NotYetAdmitted);
+    assert_eq!(admission::operator("FFT2D"), Admission::NotYetAdmitted);
 }
 
 #[test]
