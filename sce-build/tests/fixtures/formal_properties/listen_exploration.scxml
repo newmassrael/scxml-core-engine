@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: the product of the one
+     machine of listen_deploy.yaml and the link it imports, each event the
+     link posts arriving at most three times in all. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="listen_exploration">
+  <sce:deployment src="listen_deploy.yaml"/>
+  <sce:member machine="server" exploration="listen_server_exploration.scxml"/>
+</scxml>

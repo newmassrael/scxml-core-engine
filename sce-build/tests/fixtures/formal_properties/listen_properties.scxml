@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, the amendment of 2026-12-09: what the deployment
+     listen_deploy.yaml promises of its server. The server never takes a note
+     after its instance closed (LISTEN-1): the host posts nothing of an
+     instance after its close, and discards a frame of an instance that is
+     closed. Judged alone the server breaks it, its environment giving a note
+     after the close; over the product it holds, and without the engine's
+     promise to discard such a frame it does not. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="listen_properties">
+  <sce:deployment src="listen_deploy.yaml"/>
+  <sce:guarantee>
+    <sce:always req="LISTEN-1" cond="!server.In('stale')"/>
+  </sce:guarantee>
+</scxml>

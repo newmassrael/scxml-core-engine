@@ -367,9 +367,14 @@ fact is the journal's `Extend` and the follower taking the next entry its `Take`
 event the fact was said with, so in the order said, each once, none passed and none lost, whatever the bindings
 declare. `<sce:journal most>` is the most entries such a journal holds. The journal of a machine that is no member
 and an observed stream stay the follower's environment's; a follower whose pool keys its sessions by a field of an
-entry's data is refused by name, since the one session the product holds of it would take every entry. A verdict
-that holds names each of those counts the search reached (the most events to a member, by its name, `the most
-events a wire holds (1)` and `the most entries a journal holds (2)`), each set of values a
+entry's data is refused by name, since the one session the product holds of it would take every entry. A link a
+member imports whose host opens its instances (`<sce:opened>`) is an instance of `LinkChannel.tla`, what its host may
+post (docs/adr/0214, the amendment of 2026-12-09): the host's open, each frame handed on as its row's event or as a
+refusal, and the close are each a step of the link's model and the member's `Arrive` of the event it posts, with a
+value the member's exploration names, and a frame of an instance that is closed arrives nowhere; the engine's
+promises of a link's frames (`DiscardStale`, `RefusalKeepsOpen`) are constants of the product's module, which every
+run gives TRUE. A verdict that holds names each of those counts the search reached (the most events to a member,
+by its name, `the most events a wire holds (1)` and `the most entries a journal holds (2)`), each set of values a
 member's exploration names, with the member's name before it, and `one session of the pool` or `one instance of the
 open machine` for a member the deployment runs many of, of which the product holds one. A condition reads each
 machine by its name, at that machine's last observation and once each machine it reads has made one:

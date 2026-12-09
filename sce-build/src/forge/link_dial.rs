@@ -514,6 +514,20 @@ pub fn resolve(model: &mut SCXMLModel, diag_label: &str) -> Result<(), Located<F
     Ok(())
 }
 
+/// Whether a transition of `model`, in any state, takes `event` by any of its
+/// descriptors, a prefix and `*` included: what [`refuse_untaken_opens`] asks
+/// of a link's open, and what the product of a deployment asks of each event
+/// a link a member imports posts, which arrives at the member only where it
+/// is taken (docs/adr/0214, the amendment of 2026-12-09).
+pub fn taken(model: &SCXMLModel, event: &str) -> bool {
+    model.states.values().any(|state| {
+        state
+            .transitions
+            .iter()
+            .any(|transition| attribute_matches(&transition.event, event))
+    })
+}
+
 /// Refuse each link `model` imports whose `<sce:opened>` event no transition
 /// of the machine takes, by any of its descriptors, a prefix and `*`
 /// included, in any state (`validation/link-opened-untaken`, at the link's
@@ -537,13 +551,7 @@ pub fn refuse_untaken_opens(
         let Some(opened) = kind.opened.as_deref() else {
             continue;
         };
-        let taken = model.states.values().any(|state| {
-            state
-                .transitions
-                .iter()
-                .any(|transition| attribute_matches(&transition.event, opened))
-        });
-        if !taken {
+        if !taken(model, opened) {
             return Err(Located::new(
                 ValidationError::LinkOpenedUntaken {
                     construct: format!("<sce:import kind=\"link\" as=\"{}\">", kind.alias),
