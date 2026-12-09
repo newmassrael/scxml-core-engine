@@ -50,8 +50,9 @@ pub const ADMITTED_OPERATORS: [Operator; 8] = [
     Operator::Argmax,
 ];
 
-/// The data types of PRO-INT and its Complete extensions.
-const ADMITTED_TYPES: [DType; 6] = [
+/// The data types of PRO-INT and its Complete extensions, in the order a
+/// refusal names them.
+pub const ADMITTED_TYPES: [DType; 6] = [
     DType::Bool,
     DType::I4,
     DType::I8,
