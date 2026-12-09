@@ -3234,8 +3234,10 @@ topology:
         # refused anywhere else, none defaulted (`mesh/deploy-invalid-members`):
         # how long a member a session kept a message of lives past its last
         # exchange, how long one no session kept yet (and an offer) lives, and
-        # how many stand at once.
-        members: { lease_ms: <integer>, provisional_ms: <integer>, max_instances: <integer> }
+        # how many stand at once. `max_subscriptions` (docs/adr/0152, D8): how
+        # many subscriptions one member holds at once, written exactly when an
+        # audience of a `subscribable:` admits the machine.
+        members: { lease_ms: <integer>, provisional_ms: <integer>, max_instances: <integer>, max_subscriptions: <integer> }
 
         # The event journal (docs/adr/0114). Optional, on a keyed pool alone.
         # `journal: true` (D1): the sessions keep a journal of the facts their
@@ -3248,6 +3250,21 @@ topology:
         # itself (`mesh/deploy-invalid-journal`).
         journal: true | false
         follows: [<machine or stream>, ...]
+
+        # The values clients may subscribe to (docs/adr/0152, D1, D8 and D9).
+        # Optional, on a keyed pool alone (`mesh/deploy-subscribable-not-durable`).
+        # `value`: a published variable of the document, or one that holds a
+        # view. `audience`: `viewer`, any member of a binding of the machine,
+        # each given the value of a view with a viewer for itself, or the open
+        # machines, each joined to this one by a binding of each side, whose
+        # instances may subscribe (`mesh/deploy-subscribable-audience-not-open`
+        # for one that is not open). The bounds have no default: the removal
+        # markers a changelog keeps, how long one is kept, and, beside `viewer`
+        # alone, the viewers whose values are kept at once
+        # (`mesh/deploy-invalid-subscribable`). No backend serves one yet
+        # (`mesh/codegen-subscriptions-unsupported`).
+        subscribable:
+          - { value: <variable>, audience: viewer | [<open machine>, ...], tombstones: <integer>, tombstone_retention_ms: <integer>, max_viewers: <integer> }
 
         bindings:
           "<target_id>":
