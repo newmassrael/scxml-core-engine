@@ -28,6 +28,10 @@
     <sce:param name="edges" type="list&lt;record:Edge&gt;[256]"/>
     <sce:param name="user" type="uint32"/>
     <sce:return type="list&lt;uint32&gt;[256]" may-fail="true"/>
+    <!-- A call costs at most about 257 * |edges| * 256 * 18 ticks, 2.9e8 at the
+         bounds its parameters state (docs/adr/0169, D2 item 5): past the
+         default budget of a call, so the budget it needs is declared. -->
+    <sce:budget ticks="1073741824"/>
   </sce:signature>
   <sce:body>
     <sce:var name="found" type="list&lt;uint32&gt;[256]"/>

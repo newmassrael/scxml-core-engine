@@ -41,6 +41,11 @@
     <sce:param name="groups" type="list&lt;uint32&gt;[256]"/>
     <sce:param name="owner" type="uint32"/>
     <sce:return type="list&lt;uint32&gt;[256]" may-fail="true"/>
+    <!-- A call costs at most about |tree| * 256 * |acl| * |groups| * 8 ticks,
+         3.1e10 at the bounds its parameters state (docs/adr/0169, D2 item 5):
+         past the default budget of a call, so the budget it needs is declared.
+         -->
+    <sce:budget ticks="68719476736"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;uint32&gt;[256]"/>
