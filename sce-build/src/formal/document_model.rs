@@ -983,7 +983,7 @@ pub(super) fn write_with_facts(
                 module: module.to_string(),
                 text,
                 flat: flat.flat,
-                timed: timed_text(module, document),
+                timed: timed_text(module, document, writer.values.last_moment),
                 assumptions: flat.assumptions,
                 tables: std::mem::take(&mut writer.values),
             },
@@ -10522,8 +10522,52 @@ Refines == Promise!Spec /\\ []Agrees
 /// D15): the clock of Clock.tla beside the steps of the flat module, the
 /// fairness the interpreter, the clock and each send are owed, and what the
 /// module checks of it. It reads only what every flat module defines, so it
-/// is the same text for every document.
-const TIMED_OPERATORS: &str = "CONSTANTS
+/// is the same text for every document whose model holds no instant.
+///
+/// Where the model holds the turn's instant (docs/adr/0172, D3 and D6), whose
+/// last moment is `last_moment`, the instant is the clock's (D3: one clock):
+/// the module counts the milliseconds of the clock beside the ticks left to
+/// each send, a turn opens only at the instant on the clock, which must be a
+/// moment the exploration names, time passes whether or not a send waits, up
+/// to the last moment, and a send left waiting where the clock ends is excused
+/// the fairness each send is owed, as the properties module excuses it
+/// (`TimeEnded`).
+fn timed_operators(last_moment: Option<i128>) -> String {
+    let clock_var = if last_moment.is_some() {
+        ",\n    \\* the turn's instant on the clock: its milliseconds since its origin,\n    \
+         \\* DelayUnit more at each tick (docs/adr/0172, D3)\n    \\* @type: Int;\n    clockNow"
+    } else {
+        ""
+    };
+    let (clock_held, kept, kept_vars, turn, advance, ticking) = if last_moment.is_some() {
+        (
+            ", clockNow",
+            " /\\ UNCHANGED clockNow",
+            "<<left, clockNow>>",
+            " /\\ TurnOnClock",
+            " /\\ clockNow' = clockNow + DelayUnit",
+            "(DocClock!Ticking \\/ clockNow' # clockNow)",
+        )
+    } else {
+        ("", "", "left", "", "", "DocClock!Ticking")
+    };
+    let opens = if last_moment.is_some() {
+        "\n    /\\ TurnOnClock\n    /\\ UNCHANGED clockNow"
+    } else {
+        ""
+    };
+    let (instant_operators, tick_ready, origin, at_moment, excused) = match last_moment {
+        Some(last) => (
+            instant_clock_operators(last),
+            TICK_READY_ON_THE_INSTANT,
+            format!(" /\\ clockNow = datamodel.{INSTANT_DATA}"),
+            " /\\ (Settled => ClockOnAMoment)",
+            " \\/ <>[]LeftAtClockEnd(n)",
+        ),
+        None => (String::new(), TICK_READY, String::new(), "", ""),
+    };
+    format!(
+        "CONSTANTS
     \\* the milliseconds of one tick
     \\* @type: Int;
     DelayUnit,
@@ -10546,9 +10590,9 @@ const TIMED_OPERATORS: &str = "CONSTANTS
 VARIABLES
     \\* [the mark of each send pending -> the ticks left before it is due]
     \\* @type: Int -> Int;
-    left
+    left{clock_var}
 
-timedVars == <<vars, left>>
+timedVars == <<vars, left{clock_held}>>
 
 \\* The clock (Clock.tla) over the sends the flat module holds.
 DocClock == INSTANCE Clock
@@ -10577,17 +10621,17 @@ OnClock == ~OffClockHere
 \\* Every send pending holds a mark the fairness of each send names.
 \\* @type: Bool;
 MarksHeld == DocClock!HeldByMarks
-
+{instant_operators}
 \\* The flat module's steps, each giving the sends pending after it their
 \\* ticks.
 \\* @type: Bool;
-TimedStart == Start /\\ ~OffClockHere /\\ left' = LeftAfter(StartResult)
+TimedStart == Start /\\ ~OffClockHere /\\ left' = LeftAfter(StartResult){kept}
 \\* @type: Bool;
-TimedMacrostep == Macrostep /\\ ~OffClockHere /\\ left' = LeftAfter(EventlessResult)
+TimedMacrostep == Macrostep /\\ ~OffClockHere /\\ left' = LeftAfter(EventlessResult){kept}
 \\* @type: Bool;
-TimedExternal == External /\\ ~OffClockHere /\\ left' = LeftAfter(ExternalResult)
+TimedExternal == External /\\ ~OffClockHere /\\ left' = LeftAfter(ExternalResult){kept}
 \\* @type: Bool;
-TimedStop == Stop /\\ ~OffClockHere /\\ left' = LeftAfter(StopResult)
+TimedStop == Stop /\\ ~OffClockHere /\\ left' = LeftAfter(StopResult){kept}
 
 \\* What the interpreter does, as against its environment and the clock.
 \\* @type: Bool;
@@ -10603,30 +10647,26 @@ MarkAt(i) == DelayedAt(delayed, i).mark
 TimedDue(i) ==
     /\\ Due(i)
     /\\ DocClock!DueNow(MarkAt(i))
-    /\\ left' = DocClock!LeftWithout(MarkAt(i))
+    /\\ left' = DocClock!LeftWithout(MarkAt(i)){opens}
 
 \\* The calls a macrostep left to make are made (the flat module's Call),
 \\* which takes no time and makes no send.
 \\* @type: Bool;
-TimedCall == Call /\\ UNCHANGED left
+TimedCall == Call /\\ UNCHANGED {kept_vars}
 
 \\* An event comes from outside (the flat module's Arrive), which takes no
 \\* time.
 \\* @type: $event => Bool;
-TimedArrive(e) == Arrive(e) /\\ UNCHANGED left
+TimedArrive(e) == Arrive(e) /\\ UNCHANGED {kept_vars}{turn}
 
-\\* The clock may tick on the running machine, settled as the flat module
-\\* settles.
-\\* @type: Bool;
-TickReady == DocClock!TickAllowed(phase = \"loop\", Settled)
-
+{tick_ready}
 \\* One tick passes: every send that waits has one tick less, and nothing of
 \\* the flat module's state changes.
 \\* @type: Bool;
-Tick == TickReady /\\ DocClock!Ticked /\\ UNCHANGED vars
+Tick == TickReady /\\ DocClock!Ticked{advance} /\\ UNCHANGED vars
 
 \\* @type: Bool;
-TimedInit == Init /\\ left = DocClock!NoTicks
+TimedInit == Init /\\ left = DocClock!NoTicks{origin}
 
 \\* @type: Bool;
 TimedNext ==
@@ -10653,7 +10693,7 @@ TimedCameDue(n) == \\E i \\in 1..DelayedCapacity : TimedDue(i) /\\ MarkAt(i) = n
 \\* @type: Int => Bool;
 DueEnabled(n) == \\E i \\in 1..DelayedCapacity : DueReady(i) /\\ MarkAt(i) = n
 \\* @type: Int => Bool;
-DueNowEnabled(n) == DueEnabled(n) /\\ DocClock!DueNow(n)
+DueNowEnabled(n) == DueEnabled(n) /\\ DocClock!DueNow(n){at_moment}
 
 \\* The interpreter is not starved: WF of TimedStep, with StepEnabled for its
 \\* enabledness, so a step withheld by OffClockHere, as one withheld by a
@@ -10681,7 +10721,7 @@ TimedLiveSpec == TimedSpec /\\ InterpreterFair /\\ CallFair /\\ TickFair /\\ Due
 \\* pending comes due, WF of CameDue(n) for each mark, the interpreter is not
 \\* starved, and the calls a macrostep left to make are made.
 \\* @type: Bool;
-SendsComeDue == \\A n \\in Marks : []<>(~DueEnabled(n)) \\/ []<><<CameDue(n)>>_vars
+SendsComeDue == \\A n \\in Marks : []<>(~DueEnabled(n)) \\/ []<><<CameDue(n)>>_vars{excused}
 \\* @type: Bool;
 UntimedFair ==
     /\\ []<>(~StepEnabled) \\/ []<><<Step>>_vars
@@ -10695,20 +10735,88 @@ TimedRefines == Refines /\\ UntimedFair
 
 \\* No time passes within a macrostep: a step that moves the clock alone is
 \\* taken on a settled machine.
-TimeWaitsForSettling == [][DocClock!Ticking => Settled]_timedVars
+TimeWaitsForSettling == [][{ticking} => Settled]_timedVars
 
 \\* A send comes due only when no tick is left to it.
 DueOnTime ==
     [][\\A i \\in 1..DelayedCapacity : Due(i) => DocClock!ZeroLeft(MarkAt(i))]_timedVars
+"
+    )
+}
+
+/// When the clock of a timed module may tick, where its model holds no
+/// instant: as Clock.tla's `TickAllowed`, only while a send waits.
+const TICK_READY: &str = "\\* The clock may tick on the running machine, settled as the flat module
+\\* settles.
+\\* @type: Bool;
+TickReady == DocClock!TickAllowed(phase = \"loop\", Settled)
 ";
+
+/// When the clock of a timed module may tick, where its model holds the
+/// turn's instant (docs/adr/0172, D3 and D6): whether or not a send waits,
+/// since the instant a later turn opens at passes too, never past the last
+/// moment, and, where no tick may pass a send that is due, passing one only
+/// where the clock stands at no moment a turn may open at, where it cannot
+/// come due.
+const TICK_READY_ON_THE_INSTANT: &str =
+    "\\* The clock may tick on the running machine, settled as the flat module
+\\* settles, whether or not a send waits, since the instant a later turn
+\\* opens at passes too, and never past the last moment; where TickBounded
+\\* holds, it passes a send that is due only where the clock stands at no
+\\* moment a turn may open at.
+\\* @type: Bool;
+TickReady ==
+    /\\ phase = \"loop\"
+    /\\ TickSettled => Settled
+    /\\ TickBounded => (ClockOnAMoment => \\A n \\in DOMAIN left : left[n] > 0)
+    /\\ ~ClockEnded
+";
+
+/// What a timed module whose model holds the turn's instant writes of the
+/// clock that instant is read on (docs/adr/0172, D3: one clock), where the
+/// last moment the exploration names is `last` (D6).
+fn instant_clock_operators(last: i128) -> String {
+    format!(
+        "
+\\* The last moment the exploration names for the turn's instant, where time
+\\* ends in the model (docs/adr/0172, D6).
+\\* @type: Int;
+LastMoment == {last}
+
+\\* No tick is left to the clock before the last moment.
+\\* @type: Bool;
+ClockEnded == clockNow + DelayUnit > LastMoment
+
+\\* The clock stands at a moment a turn may open at: one the exploration
+\\* names, not below the instant of the last turn.
+\\* @type: Bool;
+ClockOnAMoment == \\E co_d \\in DocSample(FALSE, datamodel) : co_d.{INSTANT_DATA} = clockNow
+
+\\* A step that opens a turn, which leaves a settled machine unsettled as an
+\\* event from outside and a send coming due to the session do, opens it at
+\\* the instant on the clock: the turn's instant and the clock are one
+\\* (docs/adr/0172, D3).
+\\* @type: Bool;
+TurnOnClock == Settled /\\ ~(Settled') => datamodel'.{INSTANT_DATA} = clockNow
+
+\\* The send of the mark n is left waiting where the clock ends: no tick is
+\\* left, and it is not due or the clock stands at no moment a turn may
+\\* open at.
+\\* @type: Int => Bool;
+LeftAtClockEnd(n) == ClockEnded /\\ (~DocClock!DueNow(n) \\/ ~ClockOnAMoment)
+"
+    )
+}
 
 /// The text of the timed module of the document `document`, whose module is
 /// `module` (docs/adr/0115, D15): the module with the digital clock of
 /// `docs/formal/Clock.tla` beside the steps of its flat module, composed over
 /// the module rather than written again from the tables, as
 /// `docs/formal/AppendixDTimed.tla` puts the same clock beside Appendix D's
-/// steps.
-fn timed_text(module: &str, document: &str) -> String {
+/// steps. Where the model holds the turn's instant, `last_moment` is the
+/// last moment the exploration names for it, and the clock is the instant's
+/// (docs/adr/0172, D3: one clock; [`timed_operators`]).
+fn timed_text(module: &str, document: &str, last_moment: Option<i128>) -> String {
     let head = [
         format!("---- MODULE {module}{TIMED_SUFFIX} ----"),
         format!("\\* The document {document} with a clock (docs/adr/0115, D15), written by"),
@@ -10722,7 +10830,11 @@ fn timed_text(module: &str, document: &str) -> String {
         format!("EXTENDS {module}"),
         String::new(),
     ];
-    format!("{}\n{TIMED_OPERATORS}====\n", head.join("\n"))
+    format!(
+        "{}\n{}====\n",
+        head.join("\n"),
+        timed_operators(last_moment)
+    )
 }
 
 /// `name` as the rest of a variant's tag: each ASCII letter and digit as
@@ -13177,10 +13289,16 @@ topology:
     /// names for the same steps. Turns red if a definition of the timed
     /// module takes a name of the flat module, of the module, or of the
     /// modules of the semantics the flat module extends, or two of its own
-    /// share one.
+    /// share one; of a model that holds no instant and of one that holds it,
+    /// whose timed module defines the clock the instant is read on.
     #[test]
     fn every_definition_of_a_timed_module_has_a_name_of_its_own() {
-        let model = modelled(BARE);
+        for model in [modelled(BARE), instant_delays_model()] {
+            timed_definitions_are_its_own(&model);
+        }
+    }
+
+    fn timed_definitions_are_its_own(model: &DocumentModel) {
         let timed = definitions_of(&code_of_module(&model.timed));
         let mut seen = BTreeSet::new();
         let twice: Vec<&String> = timed.iter().filter(|name| !seen.insert(*name)).collect();
@@ -18219,6 +18337,140 @@ topology:
         .expect("a model");
         assert!(!read.tables.delays);
         assert_eq!(read.tables.last_moment, Some(250));
+    }
+
+    /// The model of [`INSTANT_DELAYS`] where the exploration names the moments
+    /// 0, 100 and 250 of the turn's instant: its model holds the instant, and
+    /// its sends wait.
+    fn instant_delays_model() -> DocumentModel {
+        let outside = ["first", "next", "revive", "cull"].map(str::to_string);
+        let sampled = [ExploredValues {
+            name: crate::forge::expr::TURN_INSTANT.to_string(),
+            values: vec!["250".to_string(), "0".to_string(), "100".to_string()],
+            line: Some(4),
+        }];
+        write(
+            &static_fixture(INSTANT_DELAYS),
+            "doc.scxml",
+            Options {
+                events: &outside,
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &[],
+                    deployed: &[],
+                    sampled: &sampled,
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model")
+    }
+
+    /// docs/adr/0172, D3 (one clock) and D6: where the model holds the turn's
+    /// instant, its timed module counts the clock's milliseconds beside the
+    /// ticks left to each send, from the instant the start was given; a step
+    /// that opens a turn opens it at the instant on the clock, every other
+    /// step keeps the clock, a tick moves it by one tick's milliseconds,
+    /// whether or not a send waits, never past the last moment, and a send
+    /// left waiting where the clock ends is excused the fairness each send is
+    /// owed. A model that holds no instant is written as before. Turns red if
+    /// an event from outside or a send coming due opens a turn at an instant
+    /// the clock is not at, a step of the interpreter or a call moves the
+    /// clock, a tick does not, the clock passes the last moment or waits for
+    /// a send to tick, the start's instant is not the clock's origin, a send
+    /// the clock's end strands is owed its coming due, or the clock is
+    /// written for a model that holds no instant.
+    #[test]
+    fn a_timed_module_reads_the_turns_instant_on_its_clock() {
+        let model = instant_delays_model();
+        assert_eq!(model.tables.last_moment, Some(250));
+        let timed = &model.timed;
+        let definition = |name: &str| -> String {
+            let opens = format!("\n{name} ==");
+            let at = timed
+                .find(&opens)
+                .unwrap_or_else(|| panic!("missing {opens:?} in\n{timed}"));
+            // A definition runs to the blank line or the comment that follows
+            // it: the four steps of the interpreter are written one to a line.
+            let rest = &timed[at + 1..];
+            let ends = [rest.find("\n\n"), rest.find("\n\\*")]
+                .into_iter()
+                .flatten()
+                .min()
+                .unwrap_or(rest.len());
+            rest[..ends].to_string()
+        };
+        for expected in [
+            "    left,\n    \\* the turn's instant on the clock",
+            "    clockNow\n\ntimedVars == <<vars, left, clockNow>>\n",
+            "\nLastMoment == 250\n",
+            "\nClockEnded == clockNow + DelayUnit > LastMoment\n",
+            "\nClockOnAMoment == \\E co_d \\in DocSample(FALSE, datamodel) : \
+             co_d._x_now_ms = clockNow\n",
+            "\nTurnOnClock == Settled /\\ ~(Settled') => datamodel'._x_now_ms = clockNow\n",
+            "\nTimedInit == Init /\\ left = DocClock!NoTicks /\\ clockNow = datamodel._x_now_ms\n",
+            "\nTimedArrive(e) == Arrive(e) /\\ UNCHANGED <<left, clockNow>> /\\ TurnOnClock\n",
+            "\nTimedCall == Call /\\ UNCHANGED <<left, clockNow>>\n",
+            "\nTick == TickReady /\\ DocClock!Ticked /\\ clockNow' = clockNow + DelayUnit \
+             /\\ UNCHANGED vars\n",
+            "\nDueNowEnabled(n) == DueEnabled(n) /\\ DocClock!DueNow(n) /\\ \
+             (Settled => ClockOnAMoment)\n",
+            " \\/ []<><<CameDue(n)>>_vars \\/ <>[]LeftAtClockEnd(n)\n",
+            "\nTimeWaitsForSettling == [][(DocClock!Ticking \\/ clockNow' # clockNow) => \
+             Settled]_timedVars\n",
+        ] {
+            assert!(timed.contains(expected), "missing {expected:?} in\n{timed}");
+        }
+        for step in ["TimedStart", "TimedMacrostep", "TimedExternal", "TimedStop"] {
+            assert!(
+                definition(step).ends_with(" /\\ UNCHANGED clockNow"),
+                "{}",
+                definition(step)
+            );
+        }
+        assert!(
+            definition("TimedDue(i)")
+                .ends_with("\n    /\\ TurnOnClock\n    /\\ UNCHANGED clockNow"),
+            "{}",
+            definition("TimedDue(i)")
+        );
+        let ready = definition("TickReady");
+        for part in [
+            "    /\\ phase = \"loop\"\n",
+            "    /\\ TickBounded => (ClockOnAMoment => \\A n \\in DOMAIN left : left[n] > 0)\n",
+            "    /\\ ~ClockEnded",
+        ] {
+            assert!(ready.contains(part), "missing {part:?} in\n{ready}");
+        }
+        // Time passes on the instant's clock whether or not a send waits: the
+        // clock's own rule, which waits for one, is not the rule here.
+        assert!(!ready.contains("TickAllowed"), "{ready}");
+
+        // The controls: a model that holds no instant, with sends that wait
+        // and with none, has no clock of the instant, and its timed module is
+        // the one every such document has.
+        let timers = write(
+            &static_file("static_timers.scxml"),
+            "doc.scxml",
+            Options::default(),
+        )
+        .expect("a model");
+        for model in [timers, modelled(BARE)] {
+            assert!(!model.timed.contains("clockNow"), "{}", model.timed);
+            assert!(!model.timed.contains("LastMoment"), "{}", model.timed);
+            assert!(
+                model
+                    .timed
+                    .contains("\nTickReady == DocClock!TickAllowed(phase = \"loop\", Settled)\n"),
+                "{}",
+                model.timed
+            );
+            assert!(
+                model.timed.contains("\ntimedVars == <<vars, left>>\n"),
+                "{}",
+                model.timed
+            );
+        }
     }
 
     /// docs/adr/0156, D17: the ids the machine generates begin with a prefix
