@@ -7284,3 +7284,28 @@ Landing: the commit that adds this section. No committed link frames a stream by
   header can be refused (`forge::link_framing::HeaderJudge::Refusing`): it gains `closes`, `is_lost` and the
   framer's judgment, a refused header closes the instance, and nothing after it is read. It used to read such a
   header as one that states a frame whatever it held, and refuse the frame whole.
+
+## The C forge runtime's headers are `sce/c/forge/*.h` (ADR 0111, order step 4)
+
+Landing: the commits that add this section. The C forge runtime's headers move from `sce/forge/` to `sce/c/forge/`
+under the same include root (`backends/c/forge-runtime/include`, installed as `include/sce-c/forge-runtime`), and
+the C++ forge runtime keeps `sce/forge/`. Every generated C11 file is written again: the C11 goldens
+(`tests/forge/expected/*.c.h`) and the committed C11 trees (`backends/c/runtime/include/sce/generated`,
+`backends/c/runtime/seams/generated`) move with it. No Rust, C++, Go, Kotlin, Python or Swift file moves.
+
+- **C written by hand against the runtime includes the new name.** `#include "sce/forge/bytes.h"` is
+  `#include "sce/c/forge/bytes.h"`, and so for every header of the C runtime (`algorithm.h`, `codec.h`, `wire.h`,
+  `optional.h`, `map.h`, `link.h`, `queue.h` and the rest): a seam's body, a host's link driver, a test. The
+  include directory a build gives is the one it gave; only the name under it changes. Generated C11 follows the
+  generator and needs nothing.
+- **A runtime header's guard is `SCE_C_FORGE_<NAME>_H`**, where it was `SCE_FORGE_<NAME>_H`. Code that tested a
+  guard to learn whether a header was included tests the new name.
+- **A generated C11 header's guard is `SCE_C_GENERATED_<NAME>_H`**, where it was `SCE_FORGE_<NAME>_H`, the guard the
+  C++ header of the same document has: a C++ unit that included both lanes' header of one document (the standard
+  `error_reason.h`) read the second as empty. The C++ guards are unchanged.
+- **A target may link both forge runtimes.** CMake no longer refuses a target that links `SCE::sce_forge_runtime`
+  (through any C++ tier) and `SCE::forge_runtime_c`, and the interface property `SCE_FORGE_RUNTIME` is gone: a C++
+  program that calls a C library generated in the C11 lane includes the library's headers beside the C++ ones in
+  one unit. The Bazel rules still hand the C runtimes to a library as implementation dependencies alone.
+- **`sce/types.h`, `sce/number_text.h` and `sce/payload_reading.h` open `extern "C"`**, as the runtime's other
+  headers do. They hold types and `static inline` functions alone, so nothing a program links changes.
