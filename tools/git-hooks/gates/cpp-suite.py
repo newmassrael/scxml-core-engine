@@ -94,10 +94,11 @@
     # the two network namespaces their parent and worker run on
     # (tests/mesh/run_two_host_fixture.sh), and Docker's default seccomp
     # profile refuses that to the unprivileged user the image runs as. So the
-    # image starts without that filter (`container_options` in gate_table.py
-    # says what it is started with, and why that and nothing narrower); where
-    # a machine still refuses the namespaces, the gate says it could not run
-    # those cases (scripts/gates/cpp-suite.sh).
+    # image starts with that profile and two rules more, `unshare` into a user
+    # and a network namespace and `setns` into a network one
+    # (`container_options` in gate_table.py); where a machine still refuses
+    # the namespaces, the gate says it could not run those cases
+    # (scripts/gates/cpp-suite.sh).
     "container_user_namespaces": True,
     "cache": True,
     "inputs": None,

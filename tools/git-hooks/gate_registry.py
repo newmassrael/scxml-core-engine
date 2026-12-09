@@ -976,6 +976,75 @@ CONTAINER_RUNNER_MARKS = ('--rust "$release"', '.local/rust/$release:ro')
 CONTAINER_OPTIONS_MARKS = ('container-options "$slug"',
                            '${options[@]+"${options[@]}"}')
 
+# The default seccomp profile a gate's image starts from when its entry sets
+# `container_user_namespaces` (`container_options` in gate_table.py): the
+# default.json of github.com/moby/profiles/seccomp v0.3.0, the release Docker
+# Engine docker-v29.10.1 vendors (vendor/modules.txt of moby/moby at that
+# tag), kept verbatim at this path and pinned by its SHA-256. Copyright The
+# Moby Authors, Apache License 2.0. Fetched from
+# https://raw.githubusercontent.com/moby/moby/docker-v29.10.1/vendor/github.com/moby/profiles/seccomp/default.json
+# A later release is taken by replacing the file, its name and this digest,
+# and the profile gate_table.py names is written again from it.
+USER_NAMESPACE_SECCOMP_BASE = "tools/ci-images/seccomp/moby-profiles-seccomp-v0.3.0.json"
+USER_NAMESPACE_SECCOMP_BASE_SHA256 = (
+    "6416b47770785a41ac59073cdc77d9fe98517df2799dc83ef207e622de3053f6")
+# The rules that profile adds to the default, after its last, and nothing
+# else. `unshare` is allowed when its flags name no namespace but a user and
+# a network one: the mask is CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS |
+# CLONE_NEWIPC | CLONE_NEWPID | CLONE_NEWTIME, and the masked flags must be 0
+# (Docker reads `value` as the mask of SCMP_CMP_MASKED_EQ, as the default's
+# own `clone` rule does). `setns` is allowed into a network namespace only
+# (nstype CLONE_NEWNET). Nothing is added for `clone` or `clone3`: the
+# cases run `unshare` and `nsenter` without --fork, so neither clones into a
+# namespace, and the default's ENOSYS for `clone3` is what makes the C
+# library fall back to `clone`.
+USER_NAMESPACE_SECCOMP_ADDITIONS = (
+    {"names": ["unshare"], "action": "SCMP_ACT_ALLOW",
+     "args": [{"index": 0,
+               "value": 0x00020000 | 0x02000000 | 0x04000000 | 0x08000000
+               | 0x20000000 | 0x00000080,
+               "op": "SCMP_CMP_MASKED_EQ"}],
+     "comment": "Added for gates whose cases make their own user and network namespaces: unshare(2) whose flags name no namespace but a user and a network one (CLONE_NEWNS, CLONE_NEWCGROUP, CLONE_NEWUTS, CLONE_NEWIPC, CLONE_NEWPID and CLONE_NEWTIME masked to 0)"},
+    {"names": ["setns"], "action": "SCMP_ACT_ALLOW",
+     "args": [{"index": 1, "value": 0x40000000, "op": "SCMP_CMP_EQ"}],
+     "comment": "Added for gates whose cases make their own user and network namespaces: setns(2) into a network namespace only (nstype CLONE_NEWNET)"},
+)
+
+
+def user_namespace_profile_failures(base: bytes, profile: bytes) -> list[str]:
+    """What `a-gate-image-lets-its-cases-make-namespaces-where-its-entry-asks`
+    refuses of the default profile kept in the tree (`base`, its bytes) and
+    of the profile a gate's image starts with (`profile`): a default that is
+    not the pinned release's, and a profile that is anything but that default
+    with USER_NAMESPACE_SECCOMP_ADDITIONS after its last rule."""
+    import hashlib
+
+    failures: list[str] = []
+    if hashlib.sha256(base).hexdigest() != USER_NAMESPACE_SECCOMP_BASE_SHA256:
+        failures.append(
+            f"container_user_namespaces: {USER_NAMESPACE_SECCOMP_BASE} is not "
+            f"the pinned release's default profile (SHA-256 "
+            f"{hashlib.sha256(base).hexdigest()}, pinned "
+            f"{USER_NAMESPACE_SECCOMP_BASE_SHA256})")
+    try:
+        default = json.loads(base)
+        made = json.loads(profile)
+    except ValueError as exc:
+        return failures + [f"container_user_namespaces: a profile is not JSON: {exc}"]
+    expected = dict(default)
+    expected["syscalls"] = (list(default.get("syscalls", []))
+                            + [dict(rule) for rule in USER_NAMESPACE_SECCOMP_ADDITIONS])
+    if made != expected:
+        rules = made.get("syscalls", []) if isinstance(made, dict) else []
+        more = [rule for rule in rules if rule not in expected["syscalls"]]
+        fewer = [rule for rule in expected["syscalls"] if rule not in rules]
+        failures.append(
+            f"container_user_namespaces: {gate_table.USER_NAMESPACE_PROFILE} is "
+            f"not {USER_NAMESPACE_SECCOMP_BASE} with USER_NAMESPACE_SECCOMP_ADDITIONS "
+            f"after its last rule: it adds {more!r}, lacks {fewer!r}, or differs "
+            f"in its order or outside its rules")
+    return failures
+
 
 def container_user_namespace_failures(table, runner_body):
     """What `a-gate-image-lets-its-cases-make-namespaces-where-its-entry-asks`
@@ -6192,9 +6261,10 @@ def self_test(repo_root: Path) -> int:
     # `container_user_namespaces` is True or absent, on a gate that runs in an
     # image, and the runner starts that image with what
     # `gate_table.py container-options` names for it. Any other value would
-    # read as asked and lift nothing, and a runner that stopped reading the
-    # options would start the image under the seccomp filter its cases cannot
-    # make their namespaces under, so they would be skipped wherever it runs.
+    # read as asked and change nothing, and a runner that stopped reading the
+    # options would start the image under Docker's default seccomp profile,
+    # which its cases cannot make their namespaces under, so they would be
+    # skipped wherever it runs.
     # The fixture holds the reader to each refusal and to a well-formed entry.
     cases += 1
     failures.extend(container_user_namespace_failures(
@@ -6215,6 +6285,32 @@ def self_test(repo_root: Path) -> int:
             "container_user_namespaces: the reader no longer refuses exactly "
             "the fixture's malformed entries and the runner that holds none "
             f"of the marks: {fixture_refusals!r}")
+    # The profile those images start with is Docker's default and the two
+    # rules USER_NAMESPACE_SECCOMP_ADDITIONS names, and nothing more: a rule
+    # added beside them would widen what every such image lets its cases do
+    # without this file saying so. The fixture holds the reader to a profile
+    # with one rule more and to a default that is not the pinned release's.
+    base_path = repo_root / USER_NAMESPACE_SECCOMP_BASE
+    profile_path = repo_root / gate_table.USER_NAMESPACE_PROFILE
+    if not base_path.is_file() or not profile_path.is_file():
+        failures.append(
+            f"container_user_namespaces: {USER_NAMESPACE_SECCOMP_BASE} or "
+            f"{gate_table.USER_NAMESPACE_PROFILE} is missing, so no image can "
+            f"start with the profile its gate asks for")
+    else:
+        base_bytes = base_path.read_bytes()
+        failures.extend(user_namespace_profile_failures(
+            base_bytes, profile_path.read_bytes()))
+        widened = json.loads(profile_path.read_bytes())
+        widened["syscalls"].append({"names": ["mount"], "action": "SCMP_ACT_ALLOW"})
+        if not user_namespace_profile_failures(
+                base_bytes, json.dumps(widened).encode()) \
+                or not user_namespace_profile_failures(
+                    base_bytes + b" ", profile_path.read_bytes()):
+            failures.append(
+                "container_user_namespaces: the reader accepts a profile with "
+                "a rule more than the default and its additions, or a default "
+                "that is not the pinned release's")
 
     # a-gate-image-is-pinned. Every image a gate runs in names its base by
     # digest, reads its packages from a dated snapshot and checks every
