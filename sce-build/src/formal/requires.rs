@@ -16,7 +16,12 @@
 //! its mechanism refines its promise module, as TLC checks at each
 //! configuration [`Connector::runs`] names (docs/adr/0156, D8: a machine is
 //! checked against the promises of its connectors, and each connector keeps
-//! its own). A row whose property a document must declare in a form of its
+//! its own). No obligation is stated over a promise the generator does not
+//! hold: a declaration no row holds ([`named`]), and a connector whose
+//! promise module is not held under the name it gives, whose module does not
+//! instantiate it, or whose run does not check the refinement ([`kept`]),
+//! refuse the deployment that names them. A row whose property a document
+//! must declare in a form of its
 //! own, or whose construct the generator does not read yet, waits for what
 //! [`Derived::Waits`] names: it derives nothing and refuses nothing until
 //! then, so the manifest lists its kind as not wholly derived.
@@ -34,6 +39,17 @@ pub struct Row {
     pub discharged_by: &'static str,
     /// Whether the generator derives the obligations of the row.
     pub derived: Derived,
+}
+
+impl Row {
+    /// The declarations of a binding the row reads, each naming a connector;
+    /// none where the row waits.
+    pub fn declared(&self) -> &'static [Declared] {
+        match self.derived {
+            Derived::Binding(declared) => declared,
+            Derived::Waits(_) => &[],
+        }
+    }
 }
 
 /// Whether the obligations of a row are derived.
@@ -377,6 +393,108 @@ pub fn statement(text: &str) -> Option<String> {
     Some(format!("{specification} => {}", checked.join(" /\\ ")))
 }
 
+/// Whether `text` holds the word `keyword` followed by the word `name`: the
+/// head of a module (`MODULE`), or an instance of one (`INSTANCE`).
+fn names(text: &str, keyword: &str, name: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words
+        .windows(2)
+        .any(|pair| pair[0] == keyword && pair[1] == name)
+}
+
+/// A run of a connector, with what it checks.
+#[derive(Debug, Clone)]
+pub struct Stated {
+    pub run: &'static Run,
+    /// The run's [`statement`].
+    pub statement: String,
+}
+
+/// The runs of `connector`, each with what it checks, where the connector
+/// keeps the promise it names as the generator holds it: its module is the
+/// one it names, the promise module it names is held under that name, its
+/// module instantiates that promise, a binding of either receipt has a run,
+/// and every run is a configuration of the module that checks the
+/// refinement. Otherwise what fails: an obligation stated over it would
+/// claim a promise its discharge never checks.
+pub fn kept(connector: &Connector) -> Result<Vec<Stated>, String> {
+    let Connector {
+        module, promise, ..
+    } = *connector;
+    if !names(connector.text, "MODULE", module) {
+        return Err(format!(
+            "the connector {module} is held with no module of that name"
+        ));
+    }
+    if !names(connector.promise_text, "MODULE", promise) {
+        return Err(format!(
+            "the connector {module} names the promise {promise}, whose module the generator \
+             does not hold"
+        ));
+    }
+    if !names(connector.text, "INSTANCE", promise) {
+        return Err(format!(
+            "the connector {module} names the promise {promise}, which its module does not \
+             instantiate"
+        ));
+    }
+    for durable in [false, true] {
+        if !connector.runs.iter().any(|run| run.when.admits(durable)) {
+            let receipt = if durable { "durable" } else { "not durable" };
+            return Err(format!(
+                "the connector {module} has no configuration for a binding whose receipt is \
+                 {receipt}"
+            ));
+        }
+    }
+    connector
+        .runs
+        .iter()
+        .map(|run| {
+            if !run.config.starts_with(module) {
+                return Err(format!("{} is no configuration of {module}", run.config));
+            }
+            let statement = statement(run.text).ok_or_else(|| {
+                format!("{} names no specification or checks nothing", run.config)
+            })?;
+            if statement
+                .split(" /\\ ")
+                .any(|part| part.ends_with("Refines"))
+            {
+                Ok(Stated { run, statement })
+            } else {
+                Err(format!(
+                    "{} does not check that {module} refines {promise}: {statement}",
+                    run.config
+                ))
+            }
+        })
+        .collect()
+}
+
+/// The declarations of `rows` that a binding which declares `said` (each
+/// `key: value` it writes that may name a connector) makes, in the order of
+/// the rows; or the first of `said` no row holds, which names a promise the
+/// table does not know.
+pub fn named(rows: &[Row], said: &[(&str, &str)]) -> Result<Vec<&'static Declared>, String> {
+    let held: Vec<&'static Declared> = rows
+        .iter()
+        .flat_map(Row::declared)
+        .filter(|declared| said.contains(&(declared.key, declared.value)))
+        .collect();
+    match said.iter().find(|&&(key, value)| {
+        !held
+            .iter()
+            .any(|declared| declared.key == key && declared.value == value)
+    }) {
+        Some((key, value)) => Err(format!(
+            "declares `{key}: {value}`, which names a promise no row of the table of \
+             docs/adr/0169, D3, holds"
+        )),
+        None => Ok(held),
+    }
+}
+
 /// The head of the table `docs/SCE_ACCEPTED_SUBSET.md` prints.
 pub const APPENDIX_HEAD: [&str; 2] = [
     "| Construct | Property the document must declare | Record | Discharged by | Derived |",
@@ -424,13 +542,58 @@ mod tests {
     /// Every connector a row names.
     fn connectors() -> Vec<&'static Connector> {
         ROWS.iter()
-            .flat_map(|row| match row.derived {
-                Derived::Binding(declared) => declared,
-                Derived::Waits(_) => &[],
-            })
+            .flat_map(Row::declared)
             .map(|declared| declared.connector)
             .collect()
     }
+
+    /// The durable receipt held with a promise module of another name.
+    const ANOTHER_PROMISE: Connector = Connector {
+        promise_text: "---- MODULE OtherService ----\n====\n",
+        ..DURABLE_RECEIPT
+    };
+
+    /// The durable receipt held with a module that instantiates no promise.
+    const NO_INSTANCE: Connector = Connector {
+        text: "---- MODULE DurableReceipt ----\n====\n",
+        ..DURABLE_RECEIPT
+    };
+
+    /// The durable receipt named for a module it is not held as.
+    const ANOTHER_MODULE: Connector = Connector {
+        module: "Durable",
+        ..DURABLE_RECEIPT
+    };
+
+    /// The durable receipt with a run that checks no refinement.
+    const NO_REFINEMENT: Connector = Connector {
+        runs: &[Run {
+            config: "DurableReceipt.cfg",
+            text: "SPECIFICATION Spec\nINVARIANT NoLoss\n",
+            when: When::Always,
+        }],
+        ..DURABLE_RECEIPT
+    };
+
+    /// The durable receipt with no run for a binding of a durable receipt.
+    const NO_DURABLE_RUN: Connector = Connector {
+        runs: &[Run {
+            config: "DurableReceipt.cfg",
+            text: "SPECIFICATION Spec\nPROPERTY Refines\n",
+            when: When::NotDurable,
+        }],
+        ..DURABLE_RECEIPT
+    };
+
+    /// The durable receipt with a run of another module's configuration.
+    const ANOTHER_CONFIG: Connector = Connector {
+        runs: &[Run {
+            config: "OrderingBuffer.cfg",
+            text: "SPECIFICATION Spec\nPROPERTY Refines\n",
+            when: When::Always,
+        }],
+        ..DURABLE_RECEIPT
+    };
 
     /// Turns red if a configuration is read for another statement than the
     /// one TLC checks: an invariant not held always, a property dropped, or
@@ -469,35 +632,89 @@ mod tests {
             "the causal layer, the ordering buffer and the receipt"
         );
         for connector in connectors {
-            assert!(
-                connector
-                    .text
-                    .contains(&format!("INSTANCE {}", connector.promise)),
-                "{} does not instantiate {}",
-                connector.module,
-                connector.promise
-            );
-            assert!(connector
-                .promise_text
-                .contains(&format!("MODULE {}", connector.promise)));
-            for durable in [false, true] {
-                assert!(
-                    connector.runs.iter().any(|run| run.when.admits(durable)),
-                    "{} has no run for a binding whose receipt is durable: {durable}",
-                    connector.module
-                );
-            }
-            for run in connector.runs {
-                assert!(run.config.starts_with(connector.module), "{}", run.config);
-                let stated =
-                    statement(run.text).unwrap_or_else(|| panic!("{} states nothing", run.config));
-                assert!(
-                    stated.split(" /\\ ").any(|part| part.ends_with("Refines")),
-                    "{}: {stated}",
-                    run.config
-                );
+            let stated = kept(connector).unwrap_or_else(|problem| panic!("{problem}"));
+            assert_eq!(stated.len(), connector.runs.len(), "{}", connector.module);
+            for (stated, run) in stated.iter().zip(connector.runs) {
+                assert_eq!(stated.run.config, run.config);
+                assert_eq!(Some(&stated.statement), statement(run.text).as_ref());
             }
         }
+    }
+
+    /// Turns red if a connector is kept whose promise module the generator
+    /// does not hold under the name it gives, whose module instantiates no
+    /// promise of that name or is not the one it names, whose run checks no
+    /// refinement or is another module's, or which leaves a binding of a
+    /// durable receipt with no run: each check of [`kept`].
+    #[test]
+    fn a_connector_that_does_not_keep_the_promise_it_names_is_refused() {
+        let cases: [(&Connector, &str); 6] = [
+            (
+                &ANOTHER_PROMISE,
+                "the connector DurableReceipt names the promise ReceiptService, whose module \
+                 the generator does not hold",
+            ),
+            (
+                &NO_INSTANCE,
+                "the connector DurableReceipt names the promise ReceiptService, which its \
+                 module does not instantiate",
+            ),
+            (
+                &ANOTHER_MODULE,
+                "the connector Durable is held with no module of that name",
+            ),
+            (
+                &NO_REFINEMENT,
+                "DurableReceipt.cfg does not check that DurableReceipt refines \
+                 ReceiptService: Spec => []NoLoss",
+            ),
+            (
+                &NO_DURABLE_RUN,
+                "the connector DurableReceipt has no configuration for a binding whose \
+                 receipt is durable",
+            ),
+            (
+                &ANOTHER_CONFIG,
+                "OrderingBuffer.cfg is no configuration of DurableReceipt",
+            ),
+        ];
+        for (connector, refused) in cases {
+            assert_eq!(kept(connector).err().as_deref(), Some(refused));
+        }
+    }
+
+    /// Turns red if a declaration no row holds derives nothing in silence,
+    /// or the declarations a row holds are not given in the order of its
+    /// row.
+    #[test]
+    fn a_declaration_no_row_holds_names_a_promise_the_table_does_not_know() {
+        let modules = |said: &[(&str, &str)]| {
+            named(&ROWS, said).map(|declared| {
+                declared
+                    .iter()
+                    .map(|declared| declared.connector.module)
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            modules(&[("receipt", "durable"), ("ordering", "required")]),
+            Ok(vec!["OrderingBuffer", "DurableReceipt"])
+        );
+        assert_eq!(modules(&[("delivery", "causal")]), Ok(vec!["CausalLayer"]));
+        assert_eq!(modules(&[]), Ok(Vec::new()));
+        let without_the_bindings = &ROWS[..10];
+        assert!(without_the_bindings.iter().all(|row| row
+            .declared()
+            .iter()
+            .all(|declared| declared.key != "receipt")));
+        assert_eq!(
+            named(without_the_bindings, &[("receipt", "durable")]).map(|declared| declared.len()),
+            Err(
+                "declares `receipt: durable`, which names a promise no row of the table of \
+                 docs/adr/0169, D3, holds"
+                    .to_string()
+            )
+        );
     }
 
     /// Turns red if `docs/SCE_ACCEPTED_SUBSET.md` does not print the table as
