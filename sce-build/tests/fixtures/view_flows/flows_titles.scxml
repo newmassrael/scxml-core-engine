@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D10, step 7 of its order: the title of every project, a
+     view with no viewer whose table is public. A machine that binds its
+     filtered projects here shows every viewer each project, so the case of
+     a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table.rs that
+     holds it is refused at the binding. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="flows_titles">
+  <sce:import kind="event-schema" src="view_desk_project.scxml" as="Project"/>
+  <sce:import kind="event-schema" src="flows_title.scxml" as="Title"/>
+  <sce:table name="projects" type="map&lt;uint8, record:Project&gt;[desk_projects=2]" public="true"/>
+  <sce:query>
+    <sce:from table="projects" as="p"/>
+    <sce:select>
+      <sce:field name="project" expr="p.key"/>
+      <sce:field name="title" expr="p.row.title"/>
+    </sce:select>
+    <sce:order by="project asc"/>
+  </sce:query>
+  <sce:result type="record:Title" key="project" bound="desk_titles=2"/>
+</scxml>

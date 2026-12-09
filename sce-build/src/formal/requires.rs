@@ -334,9 +334,10 @@ pub const ROWS: [Row; 12] = [
         record: "ADR 0151 D10",
         discharged_by: "TLC on the self-composed model",
         derived: Derived::Waits(
-            "for a reading of which value a machine publishes is computed from a filtered \
-             table, the certification of ADR 0151 D10 (its order step 7); the statement and the \
-             self-composed model that discharges it are read",
+            "for a rule that names the machines whose statement it requires: the certification \
+             of ADR 0151 D10 (its order step 7) refuses at generation every machine that \
+             publishes a value computed from a filtered table, so none is generated; the \
+             statement and the self-composed model that discharges it are read",
         ),
     },
     Row {

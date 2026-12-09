@@ -25,7 +25,7 @@
 
 use std::path::Path;
 
-use super::plan::{PlanBody, PlanBound};
+use super::plan::{PlanBody, PlanBound, PlanVisibility, ViewPlan};
 use super::Typing;
 use crate::forge::error::{
     ForgeError, GenerateError, ImportError, Located, SourceLocation, ValidationError,
@@ -35,7 +35,7 @@ use crate::forge::model::{EventSchemaModel, ForgeDocument, ForgeKind, SceType};
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{fits, Bound, ScopedRecord, TypeIdentity, TypeScope, ValueType};
 use crate::generator::Language;
-use crate::model::{ContentSite, HeldView, SCXMLModel};
+use crate::model::{ContentBlock, ContentSite, HeldView, SCXMLModel};
 
 /// A record the build derives, by its alias: its schema and its scoped
 /// description ([`crate::forge::seam_call::record`]).
@@ -93,6 +93,24 @@ pub struct BoundTable {
     pub variable: String,
     /// Whether the table is a set, whose rows are its keys.
     pub set: bool,
+    /// Who the view that declares the table shows its rows to (D6).
+    pub shown: Shown,
+}
+
+/// Who a view shows the rows of a table it declares to (D6): what makes the
+/// variable bound to it a point where a value leaves the machine, or a
+/// filtered table (D10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// `public="true"`: every viewer is shown every row, so the variable is a
+    /// point where a value leaves the machine.
+    Public,
+    /// `<sce:visible>`: a viewer is shown the rows its relations let through,
+    /// so the variable is a filtered table.
+    Filtered,
+    /// A table of a document of relations: a filter reads its rows, and no
+    /// viewer is shown them.
+    Never,
 }
 
 /// Read the view each variable of `model` holds from the files beside it in
@@ -252,7 +270,7 @@ fn resolve_one(
                 at_data,
             )
         })?;
-    let tables = bind(model, scope, held, &typed.typing, diag_label)?;
+    let tables = bind(model, scope, held, &typed.plan, &typed.typing, diag_label)?;
 
     let value = value_alias(&held.view);
     if model.imported_records.contains_key(&value) {
@@ -356,6 +374,33 @@ fn tables_of<'t>(typing: &'t Typing, reads: &[String], out: &mut Vec<Declared<'t
     }
 }
 
+/// Who the view `reads` leads to from `plan` shows the rows of its table `table`
+/// to. A table the plans do not hold, which a table `tables_of` found always
+/// is, would be read as filtered, the label that refuses the most.
+fn shown_in(plan: &ViewPlan, reads: &[String], table: &str) -> Shown {
+    let mut plan = plan;
+    for alias in reads {
+        match plan.reads.iter().find(|read| read.alias == *alias) {
+            Some(read) => plan = &read.plan,
+            None => return Shown::Filtered,
+        }
+    }
+    match &plan.body {
+        PlanBody::Query(query) => match query.tables.iter().find(|t| t.name == table) {
+            Some(declared) => match declared.visibility {
+                PlanVisibility::Public => Shown::Public,
+                // A table of another view's rows has no declared type, so no
+                // variable is bound to one passed on.
+                PlanVisibility::Relation { .. } | PlanVisibility::PassedOn { .. } => {
+                    Shown::Filtered
+                }
+            },
+            None => Shown::Filtered,
+        },
+        PlanBody::Relations(_) => Shown::Never,
+    }
+}
+
 /// How a table is named in a refusal: by itself, or with the path of the view
 /// that declares it.
 fn table_named(reads: &[String], table: &str) -> String {
@@ -366,12 +411,13 @@ fn table_named(reads: &[String], table: &str) -> String {
     }
 }
 
-/// The variable `held`'s bindings, each held to a table of the view `typing`
-/// types, every table bound once.
+/// The variable `held`'s bindings, each held to a table of the view `plan`
+/// plans and `typing` types, every table bound once.
 fn bind(
     model: &SCXMLModel,
     scope: &TypeScope,
     held: &HeldView,
+    plan: &ViewPlan,
     typing: &Typing,
     diag_label: &str,
 ) -> Result<Vec<BoundTable>, Located<ForgeError>> {
@@ -462,11 +508,13 @@ fn bind(
                 ),
             ));
         }
+        let shown = shown_in(plan, &reads, name);
         bound[at_table] = Some(BoundTable {
             reads,
             table: name.to_string(),
             variable: variable.to_string(),
             set: matches!(declared, ValueType::Set { .. }),
+            shown,
         });
     }
     tables
@@ -540,26 +588,7 @@ pub fn refuse_assigned(model: &SCXMLModel, diag_label: &str) -> Result<(), Locat
         return Ok(());
     }
     for block in model.content_blocks_in_document_order() {
-        let state = block.state;
-        let site = match (block.site, block.transition()) {
-            (ContentSite::Transition(_), Some(transition))
-                if !transition.event.trim().is_empty() =>
-            {
-                format!(
-                    "the transition of state '{state}' on '{}'",
-                    transition.event.trim()
-                )
-            }
-            (ContentSite::Transition(_), _) => {
-                format!("a transition of state '{state}' that takes no event")
-            }
-            (ContentSite::Entry(_), _) => format!("the <onentry> of state '{state}'"),
-            (ContentSite::Exit(_), _) => format!("the <onexit> of state '{state}'"),
-            (ContentSite::Initial, _) => format!("the initial transition of state '{state}'"),
-            (ContentSite::HistoryDefault(history), _) => {
-                format!("the default transition of <history> '{history}' of state '{state}'")
-            }
-        };
+        let site = site_named(&block);
         crate::forge::journal::unwritten(block.actions(), &held, &site, diag_label, |write| {
             ValidationError::ViewAssigned {
                 element: write.element,
@@ -571,6 +600,31 @@ pub fn refuse_assigned(model: &SCXMLModel, diag_label: &str) -> Result<(), Locat
         })?;
     }
     Ok(())
+}
+
+/// Where the content `block` stands, as a refusal of a statement in it names
+/// the place: the transition of a state on its event, a transition that takes
+/// none, an `<onentry>`, an `<onexit>`, an initial transition, or a history's
+/// default transition.
+pub(crate) fn site_named(block: &ContentBlock<'_>) -> String {
+    let state = block.state;
+    match (block.site, block.transition()) {
+        (ContentSite::Transition(_), Some(transition)) if !transition.event.trim().is_empty() => {
+            format!(
+                "the transition of state '{state}' on '{}'",
+                transition.event.trim()
+            )
+        }
+        (ContentSite::Transition(_), _) => {
+            format!("a transition of state '{state}' that takes no event")
+        }
+        (ContentSite::Entry(_), _) => format!("the <onentry> of state '{state}'"),
+        (ContentSite::Exit(_), _) => format!("the <onexit> of state '{state}'"),
+        (ContentSite::Initial, _) => format!("the initial transition of state '{state}'"),
+        (ContentSite::HistoryDefault(history), _) => {
+            format!("the default transition of <history> '{history}' of state '{state}'")
+        }
+    }
 }
 
 /// Refuse `model` on `lane` where it holds a view the lane does not keep: a

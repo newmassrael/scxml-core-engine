@@ -2573,6 +2573,13 @@ pub fn emit_model_artifacts(
     // name on every other lane.
     forge::journal::refuse_unkept(model, forge::standard_host::HostLane::Generated(language))
         .map_err(|refused| locate_codegen_error(refused, source_name, model))?;
+    // docs/adr/0151, D10: no value that leaves a machine depends on a row of a
+    // filtered table. Certified where the machine is written, on every lane,
+    // before a lane says whether it keeps the views the machine holds; the
+    // model of a machine that leaks is still written, so a statement of two
+    // runs can find the leak as well.
+    forge::view::flows::certify(model, source_name)
+        .map_err(|refused| model.with_enclosing_anchor(refused))?;
     // docs/adr/0151, D9 and D11: a view a machine holds is kept by the lane
     // that prints its circuit, the Rust one, and refused by name on every
     // other lane.

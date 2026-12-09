@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D10, step 7 of its order: the desk of
+     formal_properties/view_desk.scxml, certified. Its filtered table, the
+     projects, is read by the view with a viewer it holds, and the title a
+     project event brings is kept in it; nothing that leaves the machine (seen
+     and known, declared out, and the tasks, bound to a table the view declares
+     public) is computed from either. Each case of
+     sce-build/tests/a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table.rs
+     is this machine with one thing changed, beside the desk's documents. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="flows_desk">
+  <sce:import kind="event-schema" src="view_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="view_desk_project.scxml" as="Project"/>
+  <sce:import kind="event-schema" src="view_desk_tuple.scxml" as="Tuple"/>
+  <sce:import kind="event-schema" src="view_desk_row.scxml" as="Row"/>
+  <sce:import kind="view" src="view_desk_tasks.scxml" as="Desk"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint8, record:Task&gt;[desk_tasks=1]"/>
+    <data id="projects" sce:type="map&lt;uint8, record:Project&gt;[desk_projects=2]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[desk_tuples=2]"/>
+    <data id="task" sce:type="record:Task">
+      <sce:set name="project" expr="1"/>
+    </data>
+    <data id="project" sce:type="record:Project">
+      <sce:set name="title" expr="'p'"/>
+    </data>
+    <data id="first" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="1"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="1"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="seen" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="known" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="desk" sce:view="Desk">
+      <sce:bind table="tasks" expr="tasks"/>
+      <sce:bind table="projects" expr="projects"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="open" initial="idle">
+    <state id="idle"/>
+    <transition event="setup" type="internal">
+      <sce:put target="tuples" key="first"/>
+      <sce:put target="tasks" key="1" expr="task"/>
+    </transition>
+    <transition event="desk.project" type="internal">
+      <assign location="project.title" expr="_event.data.title"/>
+      <sce:put target="projects" key="1" expr="project"/>
+    </transition>
+    <transition event="count" type="internal">
+      <assign location="seen" expr="seen + 1"/>
+    </transition>
+  </state>
+</scxml>

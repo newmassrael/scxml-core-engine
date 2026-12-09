@@ -1252,6 +1252,7 @@ references against a real document and drift silently.
 | `view/bound-without-order` | `validation` | no | ADR 0151 D2 |
 | `view/cycle` | `validation` | no | ADR 0151 D3 |
 | `view/expression-may-fail` | `validation` | no | ADR 0151 D1 |
+| `view/filtered-table-flows-out` | `validation` | no | ADR 0151 D10 |
 | `view/page-mismatch` | `validation` | no | ADR 0194 D4 |
 | `view/parameter-not-keyed` | `validation` | no | ADR 0194 D2 |
 | `view/parameter-type-mismatch` | `validation` | no | ADR 0194 D2 |

@@ -28,7 +28,11 @@
 //! [`mod@held`] resolves a view a statechart holds in a variable (D9): the
 //! record of its value, the variables bound to its tables, and the refusals of
 //! a binding, of a write of the value, and of a lane that keeps no circuit.
+//!
+//! [`mod@flows`] certifies that no value that leaves a machine depends on a
+//! row of a filtered table (D10).
 
+pub mod flows;
 pub mod held;
 pub mod plan;
 pub mod reference;

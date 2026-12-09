@@ -2646,6 +2646,13 @@ name = "a_machine_holds_a_view"
 path = "tests/a_machine_holds_a_view.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen check` on a machine that holds a filtered table, so it
+# carries the `cli` gate.
+[[test]]
+name = "a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table"
+path = "tests/a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen check` on a record a schema imports, so it carries the `cli` gate.
 [[test]]
 name = "a_record_a_schema_imports_is_held_through_that_schema"

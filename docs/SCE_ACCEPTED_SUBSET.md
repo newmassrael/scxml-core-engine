@@ -896,6 +896,21 @@ one where no `properties` document of the statechart among the documents it is g
 states `<sce:noninterference view>` of the alias, `obligation/property-undeclared`
 at the variable.
 
+Where such a machine is written, on every backend and in the Interpreter's lowering,
+what leaves it is certified not to depend on a filtered table, a variable bound to a
+table a view with a viewer reads through `<sce:visible>` (docs/adr/0151, D10). A value
+leaves at a variable declared `sce:direction="out"`, a variable bound to a table a view
+declares public, a send of any type but to `#_internal`, a `<cancel>`, a send over a
+link, the end of a handle, an invocation and the end of the machine at a final state of
+the top; it depends on a filtered table when it is computed from one, or computed,
+written or sent under a guard, an `<if>`, a `<foreach>`, a state's activity, an internal
+event or a failure that read one, and a field of an event's data that is kept in a
+filtered table is as secret wherever the event is read. A machine that breaks it is
+`view/filtered-table-flows-out`, naming where the value leaves, the table and the chain
+of flows; one that holds a filtered table and a statement the certification reads no
+meaning of (a `<script>`, a native action, a test statement, a `<finalize>`) is
+`generate/unsupported-feature`.
+
 The six `test-` kinds are the test profile (docs/adr/0091; their forms are
 `docs/SCE_TEST_PROFILE.md` §11). Five are declarations read by the forge parser:
 `test-port-type` (`<sce:message type direction>` per message, `direction` one of `in`,
@@ -14376,6 +14391,7 @@ and its decode refuses a frame whose gate selects the other.
 ## Appendix — `DiagnosticCode` index (745 codes)
 ## Appendix — `DiagnosticCode` index (747 codes)
 ## Appendix — `DiagnosticCode` index (748 codes)
+## Appendix — `DiagnosticCode` index (749 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14748,6 +14764,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `view/backend-unsupported` | Generate |
 | `view/binding-mismatch` | Validation |
 | `view/assigned` | Validation |
+| `view/filtered-table-flows-out` | Validation |
 | `obligation/property-undeclared` | Validation |
 | `graph/table-not-map` | Validation |
 | `graph/endpoint-type-mismatch` | Validation |
@@ -15189,7 +15206,7 @@ derives nothing and refuses nothing yet, and says what it waits for.
 | Construct | Property the document must declare | Record | Discharged by | Derived |
 |---|---|---|---|---|
 | a view whose rows have an audience (who may read, ADR 0151 D5) | `<sce:noninterference view="..."/>`: what a viewer sees depends only on rows the viewer may read | ADR 0151 D7 | TLC on the self-composed model | derived of each view with a viewer a statechart holds: each `<sce:noninterference view>` a properties document of the machine states of it, the invariant `ViewNoninterference_<id>` of the machine's self-composed model |
-| a machine that publishes a value computed from a filtered table | `<sce:noninterference/>` of the machine | ADR 0151 D10 | TLC on the self-composed model | waits for a reading of which value a machine publishes is computed from a filtered table, the certification of ADR 0151 D10 (its order step 7); the statement and the self-composed model that discharges it are read |
+| a machine that publishes a value computed from a filtered table | `<sce:noninterference/>` of the machine | ADR 0151 D10 | TLC on the self-composed model | waits for a rule that names the machines whose statement it requires: the certification of ADR 0151 D10 (its order step 7) refuses at generation every machine that publishes a value computed from a filtered table, so none is generated; the statement and the self-composed model that discharges it are read |
 | a published value a client may subscribe to | the refinement of `ValueService.tla` by the server's subscription protocol: no change after a cursor is skipped, one slow client delays none | ADR 0152 D10 | TLC (`Subscriptions.tla`), traces | waits for `subscribable:` in a deployment (ADR 0152 D1), whose promise, `Subscriptions.tla` refining `ValueService.tla`, it then names |
 | a protocol: a document that implements a connector or a service another machine relies on | a promise module and the refinement mapping to it | ADR 0115 D1 and D2, ADR 0156 D6 | TLC, Apalache, TLAPS | waits for a form in which a deployment says that a machine serves another under a promise; the refinement a properties document declares (ADR 0156 D6) is its discharge |
 | replicated state (a shared list, a `broadcast-log`, a merge of `stdlib/merge/`) | convergence: two replicas that delivered the same changes hold the same value (strong eventual consistency, Shapiro et al. 2011; Gomes et al. 2017) | ADR 0046, ADR 0062 | TLC (`SharedListConvergence.tla` the pattern) | waits for a model of a document's replicated state, which no generator writes yet |

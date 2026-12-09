@@ -2211,6 +2211,11 @@ pub enum DiagnosticCode {
     /// D9). `actual` is the place as written.
     #[serde(rename = "view/assigned")]
     ViewAssigned,
+    /// A value that leaves a machine depends on a row of a filtered table
+    /// (docs/adr/0151, D10). `actual` is absent: the refusal names a chain of
+    /// flows, no one token.
+    #[serde(rename = "view/filtered-table-flows-out")]
+    ViewFilteredTableFlowsOut,
 
     // ── docs/adr/0169, D3: a construct requires the property that makes it
     //    correct. Decided by the documents a judgement is given together.
@@ -5402,6 +5407,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ViewBackendUnsupported,
         ViewBindingMismatch,
         ViewAssigned,
+        ViewFilteredTableFlowsOut,
         ObligationPropertyUndeclared,
         GraphTableNotMap,
         GraphEndpointTypeMismatch,
@@ -6072,6 +6078,7 @@ impl DiagnosticCode {
             ViewTableWithoutVisibility | ViewViewerMismatch => Some("ADR 0151 D6"),
             ViewBackendUnsupported => Some("ADR 0151 D11"),
             ViewBindingMismatch | ViewAssigned => Some("ADR 0151 D9"),
+            ViewFilteredTableFlowsOut => Some("ADR 0151 D10"),
             ObligationPropertyUndeclared => Some("ADR 0169 D3"),
             GraphTableNotMap
             | GraphEndpointTypeMismatch
@@ -7993,6 +8000,7 @@ impl DiagnosticCode {
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            | ViewFilteredTableFlowsOut
             // docs/adr/0169, D3: the property is the author's to declare.
             | ObligationPropertyUndeclared
             | GraphTableNotMap
@@ -8530,6 +8538,7 @@ impl DiagnosticCode {
             ViewBackendUnsupported => "view/backend-unsupported",
             ViewBindingMismatch => "view/binding-mismatch",
             ViewAssigned => "view/assigned",
+            ViewFilteredTableFlowsOut => "view/filtered-table-flows-out",
             ObligationPropertyUndeclared => "obligation/property-undeclared",
             GraphTableNotMap => "graph/table-not-map",
             GraphEndpointTypeMismatch => "graph/endpoint-type-mismatch",
@@ -11335,6 +11344,20 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 value.clone(),
                 site.clone(),
             ],
+        },
+        // docs/adr/0151, D10: the refusal names a chain of flows, no one
+        // token, so neither `expected` nor `actual`.
+        ValidationError::ViewFilteredTableFlowsOut {
+            leaves,
+            table,
+            chain: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ViewFilteredTableFlowsOut,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![leaves.clone(), table.clone()],
         },
         // ── docs/adr/0165: the refusals of a graph and of the statements over
         //    it. Each repair is the author's (a table, a type, a bound, a
@@ -22451,6 +22474,19 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:6006866522573204","code":"view/assigned","stage":"validation","spec":"ADR 0151 D9","message":"<assign> location=\"board.total\" in the <onentry> of state 's': writes 'board', a variable that holds a view, whose value is the query of the tables it binds wherever it is read (docs/adr/0151, D9): write the tables","actual":"board.total"}"#,
             ),
             (
+                // A published variable counted over a filtered table
+                // (docs/adr/0151, D10): the chain is in the message, and no
+                // token is `actual`.
+                "forge/view-filtered-table-flows-out",
+                ValidationError::ViewFilteredTableFlowsOut {
+                    leaves: "the variable 'seen', declared sce:direction=\"out\"".into(),
+                    table: "projects".into(),
+                    chain: "'projects' -> 'seen' (implicit: the <assign> to 'seen' in the transition of state 'open' on 'count', under the array of the <foreach> over 'projects' in the transition of state 'open' on 'count') -> the variable 'seen', declared sce:direction=\"out\" (explicit: the snapshot carries it)".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:c8bd451db477ff00","code":"view/filtered-table-flows-out","stage":"validation","spec":"ADR 0151 D10","message":"the variable 'seen', declared sce:direction=\"out\" depends on the filtered table 'projects': 'projects' -> 'seen' (implicit: the <assign> to 'seen' in the transition of state 'open' on 'count', under the array of the <foreach> over 'projects' in the transition of state 'open' on 'count') -> the variable 'seen', declared sce:direction=\"out\" (explicit: the snapshot carries it); no value that leaves a machine depends on a row a viewer may not read (docs/adr/0151, D10): compute it in a view with a viewer"}"#,
+            ),
+            (
                 // A view with a viewer held by a machine that no properties
                 // document of the set declares noninterference of
                 // (docs/adr/0169, D3): what is missing is in another document,
@@ -28718,6 +28754,9 @@ mod tests {
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            | ViewFilteredTableFlowsOut
+            // docs/adr/0169, D3: the property is the author's to declare.
+            | ObligationPropertyUndeclared
             // docs/adr/0165: each repair is the author's choice of a table, an
             // expression or a name, and none is offered; the four of a type or
             // a bound a place must have are with `expression/type-mismatch`.
@@ -29613,6 +29652,7 @@ mod tests {
                 | ViewBackendUnsupported
                 | ViewBindingMismatch
                 | ViewAssigned
+                | ViewFilteredTableFlowsOut
                 // docs/adr/0169, D3: the property is the author's to declare.
                 | ObligationPropertyUndeclared
                 | GraphTableNotMap
@@ -29662,9 +29702,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            754,
+            755,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 754 distinct variants to match the DiagnosticCode \
+             expected 755 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -31005,6 +31045,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            | ViewFilteredTableFlowsOut
             // docs/adr/0169, D3: the property is the author's to declare.
             | ObligationPropertyUndeclared
             | GraphTableNotMap

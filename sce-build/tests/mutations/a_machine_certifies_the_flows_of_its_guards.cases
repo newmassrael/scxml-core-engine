@@ -1,0 +1,32 @@
+# Mutation cases for docs/adr/0151, D10: a machine certifies the flows of its
+# guards (step 7 of the record's order of work).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_machine_certifies_the_flows_of_its_guards.cases`.
+#
+# A transition runs at the join of its source state's activity, its event's
+# label and its guard's, so a value written by a transition whose guard read a
+# filtered table depends on that table. The guard's case of
+# sce-build/tests/a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table.rs
+# writes a published variable under a guard that reads the projects and must be
+# refused naming the guard; the mutant drops the guard's flow into whether its
+# transition is enabled, so the program-counter label of the transition loses
+# the guard's label and the machine is certified.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --features cli --test a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table
+mutation_targets sce-build/src/forge/view/flows.rs
+
+mutation_case "a transition's guard is dropped from its program-counter label" <<'PY'
+edit("sce-build/src/forge/view/flows.rs",
+     """                    self.flow(
+                        read,
+                        enabled,
+                        format!("explicit: the guard of {name} reads it"),
+                    );
+""",
+     """                    let _ = enabled;
+""")
+PY

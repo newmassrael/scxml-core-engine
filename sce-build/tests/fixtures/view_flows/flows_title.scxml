@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A row of flows_titles.scxml (docs/adr/0151, D10, step 7 of its order): a
+     project by its key, and its title. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="flows_title"
+       sce:event-name="desk.title">
+  <datamodel>
+    <data id="project" sce:type="uint8" sce:direction="in"/>
+    <data id="title" sce:type="string[4]" sce:direction="in"/>
+  </datamodel>
+</scxml>

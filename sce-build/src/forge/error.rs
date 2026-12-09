@@ -2230,6 +2230,29 @@ pub enum ValidationError {
         site: String,
     },
 
+    /// docs/adr/0151, D10: a value that leaves a machine depends on a row of a
+    /// filtered table, a variable bound to a table a view with a viewer reads
+    /// through `<sce:visible>`, explicitly or through a guard, a branch, a
+    /// loop, a state's activity or a failure that read one. `leaves` names the
+    /// point where the value leaves (a variable published, a variable bound as
+    /// a public table, a send, an invocation, the end of the machine), `table`
+    /// the variable bound to the filtered table, and `chain` each flow from the
+    /// one to the other, explicit or implicit. Refused where the machine is
+    /// written ([`crate::forge::view::flows::certify`]). No fix: what the value
+    /// is computed from is the author's, who moves it into a view with a viewer.
+    ///
+    /// Wire code: `view/filtered-table-flows-out`.
+    #[error(
+        "{leaves} depends on the filtered table '{table}': {chain}; no value that leaves a \
+         machine depends on a row a viewer may not read (docs/adr/0151, D10): compute it in a \
+         view with a viewer"
+    )]
+    ViewFilteredTableFlowsOut {
+        leaves: String,
+        table: String,
+        chain: String,
+    },
+
     /// docs/adr/0169, D3: a document of the set judged uses a construct of
     /// D3's table (`crate::formal::requires::ROWS`), and no document of the
     /// set declares the property the table names for it. `subject` is the

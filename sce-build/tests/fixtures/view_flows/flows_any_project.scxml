@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D10, step 7 of its order: whether a map of projects holds
+     one under a key above 0, a rule that only reads the table it is lent. A
+     machine that publishes what it returns of its filtered projects is refused
+     by the case of
+     a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table.rs that
+     calls it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="flows_any_project"
+       version="1.0">
+  <sce:import kind="event-schema" src="view_desk_project.scxml" as="Project"/>
+  <sce:signature>
+    <sce:param name="projects" type="map&lt;uint8, record:Project&gt;"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="found" type="bool" init="false"/>
+    <sce:foreach in="projects" item="p" key="k">
+      <sce:if cond="k &gt; 0">
+        <sce:assign target="found" expr="true"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="found"/>
+  </sce:body>
+</scxml>
