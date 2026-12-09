@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A note that may be empty (docs/adr/0092): an empty case and a case that holds
+  `wide_note.scxml`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="union"
+       name="union_note">
+  <sce:import kind="enum" src="note_kind.scxml" as="NoteKind"/>
+  <sce:import kind="event-schema" src="wide_note.scxml" as="WideNote"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:NoteKind">
+      <sce:case variant="empty"/>
+      <sce:case variant="note" record="WideNote"/>
+    </data>
+  </datamodel>
+</scxml>
