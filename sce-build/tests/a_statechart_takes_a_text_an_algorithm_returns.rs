@@ -94,6 +94,28 @@ const BYTES_OF_CHECKED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// [`BYTES_OF_CHECKED`] built through a working list beside its output
+/// (SCE_FORGE.md §4.12, v2): what a C11 machine hands the `<symbol>_work_t` it
+/// holds for the call (docs/adr/0082, section 7).
+const BYTES_OF_WORKING: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="bytes_of" version="1.0">
+  <sce:signature>
+    <sce:param name="n" type="uint8"/>
+    <sce:return type="bytes[16]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="seen" type="list&lt;uint8&gt;[4]"/>
+    <sce:append target="seen" expr="n"/>
+    <sce:var name="out" type="bytes[16]"/>
+    <sce:foreach item="s" in="seen">
+      <sce:append target="out" expr="s"/>
+    </sce:foreach>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// An algorithm that takes a byte string and returns its length.
 const SIZE_OF: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -520,6 +542,41 @@ fn c11_hands_a_may_fail_algorithm_its_failure_record_after_the_destination() {
     assert!(
         code.contains(",&sce_failure_)||(sce_forge_algorithm_fail(&sce_failure_,"),
         "the failure record follows the destination:\n{code}"
+    );
+}
+
+/// An algorithm that builds a working list beside the byte string it returns
+/// takes the `<symbol>_work_t` its caller holds after the destination and
+/// before the failure record (docs/adr/0082, section 7): the machine holds it
+/// in a union of its scratch of its own, `call_work`, apart from the calls'
+/// union that holds the destination, since the two are live during the call.
+#[test]
+fn c11_hands_an_algorithm_its_working_lists_after_the_destination() {
+    let case = Case {
+        algorithm: BYTES_OF_WORKING,
+        ..CASES[1]
+    };
+    let code = case.generated(Language::C11, &["c", "h"]);
+    let declared = code
+        .find("_work_twork_")
+        .unwrap_or_else(|| panic!("the machine holds the work of the call:\n{code}"));
+    let rest = &code[declared + "_work_twork_".len()..];
+    let symbol = &rest[..rest.find(';').expect("the member ends")];
+    assert!(
+        code.contains(&format!("{symbol}_work_twork_{symbol};}}call_work;")),
+        "the work is a member of the union `call_work`:\n{code}"
+    );
+    assert!(
+        code.contains(&format!(
+            ",&sm->scratch.call.into_{symbol},&sm->scratch.call_work.work_{symbol},\
+             &sce_failure_)||("
+        )),
+        "the work follows the destination, and the failure record follows it:\n{code}"
+    );
+    let plain = CASES[1].generated(Language::C11, &["c", "h"]);
+    assert!(
+        !plain.contains("call_work") && !plain.contains("_work_t"),
+        "an algorithm that builds no working list is handed no work:\n{plain}"
     );
 }
 

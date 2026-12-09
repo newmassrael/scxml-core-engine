@@ -312,13 +312,20 @@ static void test_{{ f.name }}(void) {
    by the harness as any caller holds it (docs/adr/0082; docs/adr/0184, D3), and
    the record a `may-fail` one passes its failure on into. #}
         {{ f.function }}_{% if f.output.type == "bytes" %}bytes{% elif f.builds_text %}text{% else %}list{% endif %}_t actual;
+{# The working lists it builds beside its answer (docs/adr/0082, section 7),
+   in the `<fn>_work_t` handed after the destination, held static as a caller
+   on a small stack holds it, and emptied by the algorithm where it declares
+   each. #}
+{% if f.holds_work %}
+        static {{ f.function }}_work_t work;
+{% endif %}
 {% if f.may_fail %}
         sce_forge_algorithm_failure_t failure = { false, SCE_FORGE_ALGORITHM_OVERFLOW };
 {% endif %}
 {% if written_always %}
-        {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}&actual);
+        {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}&actual{% if f.holds_work %}, &work{% endif %});
 {% else %}
-        const bool ok = {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}&actual{% if f.may_fail %}, &failure{% endif %});
+        const bool ok = {{ f.function }}({{ call_args }}{% if f.args %}, {% endif %}&actual{% if f.holds_work %}, &work{% endif %}{% if f.may_fail %}, &failure{% endif %});
 {% endif %}
 {% if f.may_fail %}
         if (cases[i].fails != NULL) {
