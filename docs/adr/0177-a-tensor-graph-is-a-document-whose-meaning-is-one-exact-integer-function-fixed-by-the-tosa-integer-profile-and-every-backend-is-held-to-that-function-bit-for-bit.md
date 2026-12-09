@@ -290,6 +290,36 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
      the run of D9.2 holds the two against each other.
 4. The grammar: `sce-forge-ext.xsd`, the parser, the AST export, the codes and their acceptance rows, the kind
    catalog's entry with an example document (D5, D10).
+   - Built 2026-12-09: `ForgeKind::TensorGraph` and `TensorGraphModel`, read by
+     `sce-build/src/forge/parser/tensor_graph.rs` and checked by `sce-build/src/forge/tensor_graph.rs`, which holds
+     each operator to its check in the reference evaluator of step 3 (a check reads its arguments' types, its
+     attributes and its compile-time constants, never an element of an input), builds each constant from its text or
+     from its file's bytes held to their digest, and places a refusal at its `<sce:op>`. The grammar's
+     `sce:tosa-profile`, `sce:dtype` and `sce:shape` and the element `op`; the forge AST's `tensor-graph`
+     document; the kind catalog's entry and `sce-build/kind-examples/tensor-graph.scxml`. Its test,
+     `sce-build/tests/a_tensor_graph_is_held_to_tosa_integer_profile.rs`, holds each code to a document that earns it.
+   - Amended in building it:
+     - The operators are children of the root, not of one `<sce:graph>`: that name is ADR 0165's global element in the
+       grammar, of another content, and XSD 1.0 holds one declaration of a global name.
+     - The profile is written on the root, `sce:tosa-profile="PRO-INT"`, so that PRO-FP is refused by what the document
+       says and not by an inference from its types.
+     - The extensions are not declared: they are read from the types the operators are of and from the rounding modes
+       (Table 7 and each operator's Supported Data Types), and carried on the model as `extensions`.
+     - A ninth code, `tensor-graph/argument-not-constant`: an argument TOSA's table marks as a compile-time constant
+       (a zero point, a multiplier, a shift) that names a value no CONST defines. It is decided where the document is
+       read, as `graph-not-acyclic` is, and no `ERROR_IF` states it.
+     - Every other condition of an operator's check, its argument table, an `ERROR_IF` or a `LEVEL_CHECK`, is
+       `tensor-graph/shape-mismatch`, its message the condition as the specification writes it; a graph output of
+       another type or shape than the value it names is too.
+     - Until step 6, every backend refuses a tensor graph by name with `generate/unsupported-feature`, as an inductive
+       document is refused (ADR 0164, D13), and `codegen_matrix::TENSOR_GRAPH_BACKENDS` is empty; D9's
+       `codegen/generic-kind-backend-emit-missing` is the refusal of a kind a backend's template should hold, which no
+       backend's does yet.
+   - Not built here: the zero point of a quantized port (TOSA carries a zero point as a compile-time constant input of
+     the operator that reads it, so a port's quantization belongs with the record of step 8);
+     `tensor-graph/unpredictable-reachable` (step 5, which derives the obligations it reports); inline eligibility
+     (D8), which waits for `previous(x)` (D6) to say which graphs keep memory, so a tensor graph is a document of its
+     own until then; and a tuple output.
 5. The obligations of D2 derived per operator instance and discharged over D7's domain (ADR 0169).
 6. The Rust lowering, its fixtures in the numerical harness, and the amendments of `SCE_FORGE.md` §3.2, §8 and §10.
 7. The remaining PRO-INT operators, one at a time, toward D4's end state, which is the release (D4).
