@@ -40,7 +40,18 @@ fn repo_root() -> PathBuf {
 /// only this run's build, so there is one candidate for every crate a flag has
 /// to find.
 pub fn rustc_flags(scratch: &Path) -> Vec<String> {
+    rustc_flags_with(scratch, &[])
+}
+
+/// [`rustc_flags`], the runtime built with `features` besides the heap tier:
+/// `ticks` for a unit generated to count the ticks it spends (docs/adr/0169,
+/// D2 item 5).
+pub fn rustc_flags_with(scratch: &Path, features: &[&str]) -> Vec<String> {
     let root = repo_root();
+    let features: Vec<String> = std::iter::once("alloc")
+        .chain(features.iter().copied())
+        .map(|feature| format!("{feature:?}"))
+        .collect();
     let crate_dir = scratch.join("runtime");
     std::fs::create_dir_all(crate_dir.join("src")).expect("mkdir");
     std::fs::write(crate_dir.join("src/lib.rs"), "").expect("write lib.rs");
@@ -59,10 +70,11 @@ pub fn rustc_flags(scratch: &Path) -> Vec<String> {
              # The one crate the generated files name, with the heap tier the\n\
              # conformance crate builds it with.\n\
              [dependencies]\n\
-             sce-forge-runtime = {{ path = {forge:?}, default-features = false, features = [\"alloc\"] }}\n\
+             sce-forge-runtime = {{ path = {forge:?}, default-features = false, features = [{features}] }}\n\
              \n\
              [workspace]\n",
             forge = root.join("backends/rust/forge-runtime").to_string_lossy(),
+            features = features.join(", "),
         ),
     )
     .expect("write Cargo.toml");

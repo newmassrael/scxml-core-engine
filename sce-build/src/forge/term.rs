@@ -273,6 +273,64 @@ impl Term {
             .unwrap_or(0)
     }
 
+    /// The term written as an integer expression of a target language: each
+    /// atom as `atom` writes it, a product as its factors joined by `*` (each
+    /// in parentheses where there is more than one), a sum as its terms joined
+    /// by `+`, and the larger of two arms as `max` writes it. `None` where
+    /// `atom` writes no atom the term reads: a generated count of the ticks a
+    /// statement spends (docs/adr/0169, D2 item 5) is written so.
+    pub fn render(
+        &self,
+        atom: &dyn Fn(&Atom) -> Option<String>,
+        max: &dyn Fn(&str, &str) -> String,
+    ) -> Option<String> {
+        let mut written: Option<String> = None;
+        for arm in &self.arms {
+            let mut terms = Vec::with_capacity(arm.len());
+            for (monomial, coefficient) in arm {
+                let mut factors = Vec::new();
+                if *coefficient != 1 || monomial.is_empty() {
+                    factors.push(coefficient.to_string());
+                }
+                for (read, power) in monomial {
+                    let factor = atom(read)?;
+                    for _ in 0..*power {
+                        factors.push(factor.clone());
+                    }
+                }
+                // An atom stands in parentheses among other factors, so the
+                // operators it is written with bind inside it.
+                let coefficient_first = usize::from(*coefficient != 1 || monomial.is_empty());
+                terms.push(if factors.len() == 1 {
+                    factors.remove(0)
+                } else {
+                    factors
+                        .iter()
+                        .enumerate()
+                        .map(|(at, factor)| {
+                            if at < coefficient_first {
+                                factor.clone()
+                            } else {
+                                format!("({factor})")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" * ")
+                });
+            }
+            let sum = if terms.is_empty() {
+                "0".to_string()
+            } else {
+                terms.join(" + ")
+            };
+            written = Some(match written {
+                Some(sofar) => max(&sofar, &sum),
+                None => sum,
+            });
+        }
+        Some(written.unwrap_or_else(|| "0".to_string()))
+    }
+
     /// The wire form of the term (docs/adr/0118, D5): a tree of `max`, `sum`,
     /// `product`, `const`, `limit` and `size` nodes, which a consumer
     /// evaluates at its own values without reading an expression language.
@@ -449,6 +507,37 @@ mod tests {
         assert_eq!(term.to_string(), "3*|known|^2 + |known|");
         assert_eq!(term.at_build(), Some(3 * 4096 * 4096 + 4096));
         assert_eq!(term.degree(), 2);
+    }
+
+    #[test]
+    fn a_term_is_written_as_an_expression_of_a_target_language() {
+        let x = size("x", 4);
+        let term = Term::constant(2)
+            .times(&x)
+            .times(&x)
+            .plus(&Term::constant(3))
+            .max(&x.times(&Term::constant(100)));
+        let written = term.render(
+            &|atom| match atom {
+                Atom::Size { of, .. } => Some(format!("{of}.len() as u64")),
+                Atom::Limit { value, .. } => Some(value.to_string()),
+            },
+            &|a, b| format!("max({a}, {b})"),
+        );
+        assert_eq!(
+            written.as_deref(),
+            Some("max(3 + 2 * (x.len() as u64) * (x.len() as u64), 100 * (x.len() as u64))")
+        );
+        assert_eq!(
+            x.render(&|_| Some("n".to_string()), &|a, _| a.to_string())
+                .as_deref(),
+            Some("n")
+        );
+        assert_eq!(
+            term.render(&|_| None, &|a, _| a.to_string()),
+            None,
+            "an atom it cannot write leaves the term unwritten"
+        );
     }
 
     #[test]

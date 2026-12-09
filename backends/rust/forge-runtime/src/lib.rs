@@ -108,6 +108,11 @@ pub mod table;
 // The fence of a text template's untrusted hole (docs/adr/0087, section 3.1):
 // every marker removed from the value, in place, with no allocator.
 pub mod text_template;
+// The count of the ticks a body generated to count them spends (docs/adr/0169,
+// D2 item 5): a measurement no product build asks for, and the crate's one
+// global state, so a feature of its own, on a target with 64-bit atomics.
+#[cfg(all(feature = "ticks", target_has_atomic = "64"))]
+pub mod ticks;
 pub mod timer;
 // The read of a union's case a test of its tag proved (docs/adr/0092, section
 // 6.1): the one arm of the other cases, which no run reaches.

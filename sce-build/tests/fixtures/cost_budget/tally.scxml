@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A fold of the bytes of data whose round takes one of two branches of
+  unlike cost, then a loop of three passes: 13*|data| + 45 ticks, the larger
+  branch in each round (docs/adr/0169, D2 item 5). A run over bytes that all
+  take the larger branch spends exactly that; one over bytes that take the
+  smaller spends less.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="tally" version="1.0">
+  <sce:signature>
+    <sce:param name="data" type="bytes[32]"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint8" init="0"/>
+    <sce:foreach item="b" in="data">
+      <sce:if cond="b &gt; 127">
+        <sce:assign target="s" expr="s ^ b"/>
+        <sce:assign target="s" expr="s ^ 1"/>
+        <sce:else>
+          <sce:assign target="s" expr="s | 1"/>
+        </sce:else>
+      </sce:if>
+    </sce:foreach>
+    <sce:var name="i" type="uint8" init="0"/>
+    <sce:while cond="i &lt; 3" max-iter="3">
+      <sce:assign target="s" expr="s &gt;&gt; 1"/>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>

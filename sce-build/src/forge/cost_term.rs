@@ -229,10 +229,7 @@ pub fn at_limits(term: &Term) -> String {
 /// (`judge_algorithm_body`), with what each import costs read where the
 /// import is enriched.
 pub fn check(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeError> {
-    let known: Vec<(String, ImportCost)> = imports
-        .iter()
-        .filter_map(|import| Some((import.alias.clone(), import.cost.clone()?)))
-        .collect();
+    let known = import_costs(imports);
     let cost = algorithm_cost(m, &known);
     match over_budget(
         &format!("algorithm '{}'", m.name),
@@ -247,31 +244,7 @@ pub fn check(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeE
 /// What a call of `m` costs, with `imports` what each of its imports costs, by
 /// the alias it imports it under.
 pub fn algorithm_cost(m: &AlgorithmModel, imports: &[(String, ImportCost)]) -> AlgorithmCost {
-    let mut analysis = Analysis {
-        imports,
-        scope: Vec::new(),
-    };
-    for param in &m.signature.params {
-        // A parameter is a view of its argument: its type states no outermost
-        // bound, and the length it takes is the one it states beside it.
-        let shape = analysis.type_shape(&param.sce_type, &param.name);
-        let shape = with_length(shape, param_length(&param.name, param.bound.as_ref()));
-        analysis.declare(&param.name, shape);
-    }
-    for constant in &m.consts {
-        let shape = match &constant.sce_type {
-            AlgorithmConstType::Scalar(SceType::String | SceType::Bytes) => constant
-                .init
-                .as_deref()
-                .map_or(Shape::Unknown, |init| analysis.tree_shape(init)),
-            AlgorithmConstType::Scalar(_) => Shape::Scalar,
-            AlgorithmConstType::Array { len, .. } => Shape::Seq {
-                len: Term::constant(u128::from(*len)),
-                elem: Box::new(Shape::Scalar),
-            },
-        };
-        analysis.declare(&constant.name, shape);
-    }
+    let mut analysis = Analysis::of(m, imports, true);
     let term = analysis.body(&m.body);
     let returns = m
         .signature
@@ -288,6 +261,81 @@ pub fn algorithm_cost(m: &AlgorithmModel, imports: &[(String, ImportCost)]) -> A
         term,
         returns,
         budget: m.signature.budget,
+    }
+}
+
+/// What each import of `imports` costs, by the alias it is imported under:
+/// what [`ImportContext::cost`] read where the import was enriched.
+pub fn import_costs(imports: &[ImportContext]) -> Vec<(String, ImportCost)> {
+    imports
+        .iter()
+        .filter_map(|import| Some((import.alias.clone(), import.cost.clone()?)))
+        .collect()
+}
+
+/// The ticks each statement of a body spends of its own, apart from the
+/// statements it holds and from the work of an algorithm it calls
+/// (docs/adr/0169, D2 item 5): what a body generated to count its ticks adds
+/// where each statement runs. Summed over a run, the count is at most the term
+/// of the call at the lengths of its arguments, the bound
+/// `a_call_costs_no_more_than_its_term` holds the rules to.
+pub struct OwnTicks<'a> {
+    analysis: Analysis<'a>,
+}
+
+impl<'a> OwnTicks<'a> {
+    /// The ticks of the statements of `m`, with `imports` what each of its
+    /// imports costs ([`import_costs`]).
+    pub fn of(m: &AlgorithmModel, imports: &'a [(String, ImportCost)]) -> Self {
+        let mut analysis = Analysis::of(m, imports, false);
+        analysis.bind_all(&m.body);
+        Self { analysis }
+    }
+
+    /// What `stmt`, a statement of the body, spends of its own each time it
+    /// runs: a term of the lengths of the parameters, the bounds of the body
+    /// and the build's limits.
+    pub fn of_statement(&self, stmt: &AlgorithmStmt) -> Term {
+        self.analysis.own(stmt)
+    }
+}
+
+impl<'a> Analysis<'a> {
+    /// The walk of the body of `m`, its parameters and its constants in
+    /// scope.
+    fn of(m: &AlgorithmModel, imports: &'a [(String, ImportCost)], callees: bool) -> Self {
+        let mut analysis = Self {
+            imports,
+            scope: Vec::new(),
+            callees,
+        };
+        analysis.declare_signature(m);
+        analysis
+    }
+
+    /// Put the parameters and the constants of `m` in scope.
+    fn declare_signature(&mut self, m: &AlgorithmModel) {
+        for param in &m.signature.params {
+            // A parameter is a view of its argument: its type states no outermost
+            // bound, and the length it takes is the one it states beside it.
+            let shape = self.type_shape(&param.sce_type, &param.name);
+            let shape = with_length(shape, param_length(&param.name, param.bound.as_ref()));
+            self.declare(&param.name, shape);
+        }
+        for constant in &m.consts {
+            let shape = match &constant.sce_type {
+                AlgorithmConstType::Scalar(SceType::String | SceType::Bytes) => constant
+                    .init
+                    .as_deref()
+                    .map_or(Shape::Unknown, |init| self.tree_shape(init)),
+                AlgorithmConstType::Scalar(_) => Shape::Scalar,
+                AlgorithmConstType::Array { len, .. } => Shape::Seq {
+                    len: Term::constant(u128::from(*len)),
+                    elem: Box::new(Shape::Scalar),
+                },
+            };
+            self.declare(&constant.name, shape);
+        }
     }
 }
 
@@ -555,10 +603,22 @@ fn substituted(alias: &str, callee: &AlgorithmCost, arguments: &[Shape]) -> Term
     })
 }
 
+/// How many passes the loop over `cond` makes at most: its `max-iter`.
+fn passes(cond: &str, max_iter: &Bound) -> Term {
+    fixed_length(
+        &format!("passes of <sce:while cond=\"{}\">", cond.trim()),
+        Some(max_iter),
+    )
+}
+
 /// The walk of a body: what each name in scope is.
 struct Analysis<'a> {
     imports: &'a [(String, ImportCost)],
     scope: Vec<(String, Shape)>,
+    /// Whether a call counts the work of the algorithm it calls: in the term
+    /// of a call, and not in the ticks a statement counts of its own, where
+    /// the callee counts its own.
+    callees: bool,
 }
 
 impl Analysis<'_> {
@@ -733,6 +793,9 @@ impl Analysis<'_> {
     /// `arguments`; nothing for a name that is no algorithm the document
     /// imports (`len`, an extern), whose call is its tick alone.
     fn called(&self, alias: &str, arguments: &[Shape]) -> Term {
+        if !self.callees {
+            return Term::zero();
+        }
         match self.import(alias) {
             Some(ImportCost::Algorithm(callee)) => substituted(alias, callee, arguments),
             Some(ImportCost::Unread) => Term::atom(Atom::unbounded(&format!(
@@ -816,7 +879,136 @@ impl Analysis<'_> {
         cost
     }
 
+    /// What `stmt` costs run once: its own ticks ([`Self::own`]) and those
+    /// of the statements it holds, each body as often as the statement runs
+    /// it. The name it declares is in scope after it.
     fn stmt(&mut self, stmt: &AlgorithmStmt) -> Term {
+        let own = self.own(stmt);
+        let held = match stmt {
+            AlgorithmStmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                let then_cost = self.body(then_body);
+                let else_cost = match else_body {
+                    Some(else_body) => self.body(else_body),
+                    None => Term::zero(),
+                };
+                then_cost.max(&else_cost)
+            }
+            AlgorithmStmt::While {
+                cond,
+                body,
+                max_iter,
+                ..
+            } => {
+                let most = passes(cond, max_iter);
+                most.times(&self.body(body))
+            }
+            AlgorithmStmt::Foreach {
+                item,
+                source,
+                key,
+                body,
+                ..
+            } => {
+                let (rounds, item_shape, key_shape) = self.walked(source);
+                let mark = self.scope.len();
+                self.declare(item, item_shape);
+                if let Some(key) = key {
+                    self.declare(key, key_shape);
+                }
+                let round = self.body(body);
+                self.scope.truncate(mark);
+                rounds.times(&round)
+            }
+            _ => Term::zero(),
+        };
+        self.bind(stmt);
+        own.plus(&held)
+    }
+
+    /// The name `stmt` declares, put in scope with what it holds.
+    fn bind(&mut self, stmt: &AlgorithmStmt) {
+        let bound = match stmt {
+            AlgorithmStmt::Var { name, sce_type, .. } => {
+                Some((name, self.type_shape(sce_type, name)))
+            }
+            AlgorithmStmt::RecordVar { name, alias, .. }
+            | AlgorithmStmt::RecordFromCall { name, alias, .. } => Some((
+                name,
+                record_of(self.imports, alias).map_or(Shape::Unknown, Shape::Record),
+            )),
+            AlgorithmStmt::UnionVar { name, .. } | AlgorithmStmt::UnionCopied { name, .. } => {
+                Some((name, Shape::Unknown))
+            }
+            _ => None,
+        };
+        if let Some((name, shape)) = bound {
+            self.declare(name, shape);
+        }
+    }
+
+    /// Every name `stmts` and the statements they hold declare, a loop's item
+    /// and key among them, put in scope at once: the scope a statement is
+    /// read in apart from where it stands, which holds because no body
+    /// declares a name twice (`crate::forge::namespace::check`).
+    fn bind_all(&mut self, stmts: &[AlgorithmStmt]) {
+        for stmt in stmts {
+            self.bind(stmt);
+            match stmt {
+                AlgorithmStmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    self.bind_all(then_body);
+                    if let Some(else_body) = else_body {
+                        self.bind_all(else_body);
+                    }
+                }
+                AlgorithmStmt::While { body, .. } => self.bind_all(body),
+                AlgorithmStmt::Foreach {
+                    item,
+                    source,
+                    key,
+                    body,
+                    ..
+                } => {
+                    let (_, item_shape, key_shape) = self.walked(source);
+                    self.declare(item, item_shape);
+                    if let Some(key) = key {
+                        self.declare(key, key_shape);
+                    }
+                    self.bind_all(body);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// How many rounds a walk of `source` makes at most, and what its item
+    /// and its key are.
+    fn walked(&self, source: &str) -> (Term, Shape, Shape) {
+        match self.tree_shape(source) {
+            Shape::Seq { len, elem } => (len, *elem, Shape::Scalar),
+            Shape::Keyed { len, key, value } => (len, *value, *key),
+            Shape::Text(len) => (len, Shape::Scalar, Shape::Scalar),
+            Shape::Scalar | Shape::Record(_) | Shape::Unknown => (
+                Term::atom(Atom::unbounded(source.trim())),
+                Shape::Unknown,
+                Shape::Unknown,
+            ),
+        }
+    }
+
+    /// The ticks `stmt` spends of its own, apart from the statements it
+    /// holds: what it reads and stores, a branch's test, each test of a loop's
+    /// condition, a walk's fetch of its source and the tick of each round.
+    /// A call's callee is counted with the call where [`Self::callees`] says
+    /// so, and apart, by the callee itself, where it does not.
+    fn own(&self, stmt: &AlgorithmStmt) -> Term {
         let one = Term::constant(1);
         match stmt {
             AlgorithmStmt::Var {
@@ -824,48 +1016,19 @@ impl Analysis<'_> {
                 sce_type,
                 init,
                 ..
-            } => {
-                let shape = self.type_shape(sce_type, name);
-                let cost = match init {
-                    Some(init) => self.stored(&shape).plus(&self.expr(init)),
-                    None => one,
-                };
-                self.declare(name, shape);
-                cost
-            }
-            AlgorithmStmt::RecordVar {
-                name,
-                alias,
-                fields,
-                ..
-            } => {
-                let cost = fields
+            } => match init {
+                Some(init) => self
+                    .stored(&self.type_shape(sce_type, name))
+                    .plus(&self.expr(init)),
+                None => one,
+            },
+            AlgorithmStmt::RecordVar { fields, .. } | AlgorithmStmt::UnionVar { fields, .. } => {
+                fields
                     .iter()
-                    .fold(one, |sum, field| sum.plus(&self.expr(&field.expr)));
-                let shape = record_of(self.imports, alias).map_or(Shape::Unknown, Shape::Record);
-                self.declare(name, shape);
-                cost
+                    .fold(one, |sum, field| sum.plus(&self.expr(&field.expr)))
             }
-            AlgorithmStmt::UnionVar { name, fields, .. } => {
-                let cost = fields
-                    .iter()
-                    .fold(one, |sum, field| sum.plus(&self.expr(&field.expr)));
-                self.declare(name, Shape::Unknown);
-                cost
-            }
-            AlgorithmStmt::RecordFromCall {
-                name, alias, init, ..
-            } => {
-                let cost = one.plus(&self.expr(init));
-                let shape = record_of(self.imports, alias).map_or(Shape::Unknown, Shape::Record);
-                self.declare(name, shape);
-                cost
-            }
-            AlgorithmStmt::UnionCopied { name, init, .. } => {
-                let cost = one.plus(&self.expr(init));
-                self.declare(name, Shape::Unknown);
-                cost
-            }
+            AlgorithmStmt::RecordFromCall { init, .. }
+            | AlgorithmStmt::UnionCopied { init, .. } => one.plus(&self.expr(init)),
             AlgorithmStmt::Assign { target, expr, .. } => {
                 self.stored(&self.tree_shape(target)).plus(&self.expr(expr))
             }
@@ -875,63 +1038,17 @@ impl Analysis<'_> {
                     .unwrap_or_else(|| Term::constant(1));
                 contract(Operation::Append, &units).plus(&self.expr(expr))
             }
-            AlgorithmStmt::If {
-                cond,
-                then_body,
-                else_body,
-                ..
-            } => {
-                let test = self.expr(cond);
-                let then_cost = self.body(then_body);
-                let else_cost = match else_body {
-                    Some(else_body) => self.body(else_body),
-                    None => Term::zero(),
-                };
-                one.plus(&test).plus(&then_cost.max(&else_cost))
-            }
-            AlgorithmStmt::While {
-                cond,
-                body,
-                max_iter,
-                ..
-            } => {
-                // At most `max-iter` passes, and one test more than passes: the
-                // one that ends the loop.
-                let passes = fixed_length(
-                    &format!("passes of <sce:while cond=\"{}\">", cond.trim()),
-                    Some(max_iter),
-                );
-                let test = self.expr(cond);
-                let pass = self.body(body);
-                one.plus(&passes.plus(&Term::constant(1)).times(&test))
-                    .plus(&passes.times(&pass))
-            }
-            AlgorithmStmt::Foreach {
-                item,
-                source,
-                key,
-                body,
-                ..
-            } => {
-                let (rounds, item_shape, key_shape) = match self.tree_shape(source) {
-                    Shape::Seq { len, elem } => (len, *elem, Shape::Scalar),
-                    Shape::Keyed { len, key, value } => (len, *value, *key),
-                    Shape::Text(len) => (len, Shape::Scalar, Shape::Scalar),
-                    Shape::Scalar | Shape::Record(_) | Shape::Unknown => (
-                        Term::atom(Atom::unbounded(source.trim())),
-                        Shape::Unknown,
-                        Shape::Unknown,
-                    ),
-                };
-                let fetched = self.expr(source);
-                let mark = self.scope.len();
-                self.declare(item, item_shape);
-                if let Some(key) = key {
-                    self.declare(key, key_shape);
-                }
-                let round = Term::constant(1).plus(&self.body(body));
-                self.scope.truncate(mark);
-                one.plus(&fetched).plus(&rounds.times(&round))
+            AlgorithmStmt::If { cond, .. } => one.plus(&self.expr(cond)),
+            // At most `max-iter` passes, and one test more than passes: the
+            // one that ends the loop.
+            AlgorithmStmt::While { cond, max_iter, .. } => one.plus(
+                &passes(cond, max_iter)
+                    .plus(&Term::constant(1))
+                    .times(&self.expr(cond)),
+            ),
+            AlgorithmStmt::Foreach { source, .. } => {
+                let (rounds, _, _) = self.walked(source);
+                one.plus(&self.expr(source)).plus(&rounds)
             }
             AlgorithmStmt::Put {
                 target, key, expr, ..
