@@ -1,0 +1,51 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# Tensor graph kind (docs/adr/0177, D9): one exact integer function, held
+   bit for bit to the oracle. A case gives each graph input's elements in
+   row-major order and either each graph output's, compared as integers, or
+   the failure the function reports for an input outside its domain. Every
+   element is written as the integer TOSA reads it, a bool_t as 0 or 1.
+   `spec` is bound by the harness. #}
+{% set g = f.signature %}
+{% set call %}{{ f.name }}.{{ g.function }}({% for p in g.inputs %}input{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %}){% endset %}
+{% if g.fails %}
+        from sce_forge_runtime.algorithm import AlgorithmFailure
+
+{% endif %}
+        cases = spec["cases"]
+        self.assertTrue(cases, "{{ f.name }}: the oracle states no case")
+        for at, case in enumerate(cases):
+            given = case["inputs"]
+{% for p in g.inputs %}
+{% if p.element == "bool" %}
+            input{{ loop.index0 }} = [e != 0 for e in given["{{ p.name }}"]]
+{% else %}
+            input{{ loop.index0 }} = list(given["{{ p.name }}"])
+{% endif %}
+            self.assertEqual(
+                len(input{{ loop.index0 }}),
+                {{ p.size }},
+                f"{{ f.name }} case {at}: the input {{ p.name }} is given as many elements as its shape holds",
+            )
+{% endfor %}
+            fails = case.get("fails")
+{% if g.fails %}
+            try:
+                outputs = {{ call }}
+            except AlgorithmFailure as caught:
+                self.assertEqual(caught.error.contract_name, fails, f"{{ f.name }} case {at}: the failure")
+                continue
+            self.assertIsNone(fails, f"{{ f.name }} case {at}: computed outputs where the oracle states a failure")
+{% else %}
+            self.assertIsNone(fails, f"{{ f.name }} case {at}: the function checks no input, so no case fails")
+            outputs = {{ call }}
+{% endif %}
+            expected = case["outputs"]
+{% for p in g.outputs %}
+            self.assertEqual(
+                [int(e) for e in outputs.{{ p.ident }}],
+                expected["{{ p.name }}"],
+                f"{{ f.name }} case {at}: the output {{ p.name }}",
+            )
+{% endfor %}
