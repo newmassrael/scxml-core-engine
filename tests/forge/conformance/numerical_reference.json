@@ -52370,7 +52370,7 @@
     "pattern_kind": {
       "fixture": "PatternKind",
       "signature": "enum PatternKind : uint16",
-      "description": "The Mesh envelope's pattern (SCE_MESH.md §13, key 3), from sce:std/mesh/pattern_kind.scxml. The numbers are the wire's; 10-13 are reserved for the Stream patterns and must not appear, so a conversion that assigned ordinals would give 19 consecutive values and fail here.",
+      "description": "The Mesh envelope's pattern (SCE_MESH.md §13, key 3), from sce:std/mesh/pattern_kind.scxml. The numbers are the wire's, 1 to 23 with no hole; no variant is 0, so a conversion that assigned ordinals from 0 would give each a number one below its own and fail here.",
       "underlying_type": "uint16",
       "variants": [
         { "name": "fireForget", "value": 1 },
@@ -52382,6 +52382,10 @@
         { "name": "fieldRead", "value": 7 },
         { "name": "fieldWrite", "value": 8 },
         { "name": "fieldNotify", "value": 9 },
+        { "name": "valueSubscribe", "value": 10 },
+        { "name": "valueReset", "value": 11 },
+        { "name": "valueChange", "value": 12 },
+        { "name": "valueEnd", "value": 13 },
         { "name": "invokeStart", "value": 14 },
         { "name": "invokeStarted", "value": 15 },
         { "name": "childEvent", "value": 16 },

@@ -197,7 +197,11 @@ import Testing
         let held = try admitted(
             inbound.admit(link: "ecu", envelopeBytes(id: 3, sequence: 3), delivery: delivery, nowMs: 0))
         #expect(held.released.isEmpty)
-        for (id, pattern) in [(10, PatternKind.rpcReply), (11, PatternKind.fieldNotify)] {
+        let unnumbered: [(Int, PatternKind)] = [
+            (10, .rpcReply), (11, .fieldNotify), (12, .valueSubscribe), (13, .valueReset), (14, .valueChange),
+            (15, .valueEnd),
+        ]
+        for (id, pattern) in unnumbered {
             let bytes = try envelopeBytes(id: id, sequence: nil, pattern: pattern)
             let passed = try admitted(inbound.admit(link: "ecu", bytes, delivery: delivery, nowMs: 0))
             #expect(passed.released.map(\.pattern) == [pattern], "\(pattern) is released at once")

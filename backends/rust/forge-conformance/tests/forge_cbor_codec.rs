@@ -208,14 +208,14 @@ fn the_mesh_envelope_writes_the_bytes_the_cpp_codec_writes() {
         Ok(envelope.clone())
     );
 
-    // A pattern in the reserved Stream range (10–13) is not a value of the
-    // closed set, as the C++ decoder refuses it.
+    // No pattern is 0: a number no variant declares is not a value of the
+    // closed set.
     let mut reserved = golden.clone();
     let at = reserved
         .windows(2)
         .position(|w| w == [0x03, 0x01])
         .expect("3: 1");
-    reserved[at + 1] = 0x0b;
+    reserved[at + 1] = 0x00;
     assert_eq!(
         Envelope::decode(&mut SceCursor::new(&reserved)),
         Err(CodecError::UndeclaredEnumValue)

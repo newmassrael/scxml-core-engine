@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/mesh/value_end.scxml — the data of an envelope of pattern 13,
+  `valueEnd` (docs/adr/0152, D4): server to client, that the subscription
+  of a number ended, and why (`value_end_reason.scxml`).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="value_end">
+  <sce:import kind="enum" src="value_end_reason.scxml" as="ValueEndReason"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="number" sce:type="uint64" sce:key="0" sce:direction="out"/>
+    <data id="reason" sce:type="enum:ValueEndReason" sce:key="1" sce:direction="out"/>
+  </datamodel>
+</scxml>

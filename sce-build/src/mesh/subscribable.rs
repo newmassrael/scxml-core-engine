@@ -1403,6 +1403,55 @@ topology:
         }
     }
 
+    /// docs/adr/0152, D4: [`value_subscribe_max_len`] counts the record
+    /// `sce:std/mesh/value_subscribe.scxml` declares: its six entries in key
+    /// order, each at its largest, the value's name at the bound of its text
+    /// and the key at the bound of its byte string. Red if the document or the
+    /// count moves alone.
+    #[test]
+    fn the_cursor_counted_is_the_record_the_standard_document_declares() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../stdlib/mesh/value_subscribe.scxml"
+        );
+        let text = std::fs::read_to_string(path).expect("the standard document");
+        let label = crate::DocumentLabel {
+            identifier: "value_subscribe",
+            diagnostic_label: "value_subscribe",
+        };
+        let Ok(Some(crate::forge::model::ForgeDocument::Codec(codec))) =
+            crate::forge::parser::parse_forge(&text, label)
+        else {
+            panic!("value_subscribe.scxml is no codec");
+        };
+        let entries: Vec<(&str, u8)> = codec
+            .cbor_entries
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.key))
+            .collect();
+        assert_eq!(
+            entries,
+            vec![
+                ("number", 0),
+                ("value", 1),
+                ("session_key", 2),
+                ("generation", 3),
+                ("version", 4),
+                ("after", 5),
+            ]
+        );
+        let env = crate::forge::value_type::TypeScope::default();
+        let declared = codec.cbor_entries.iter().try_fold(
+            cbor_head_len(codec.cbor_entries.len() as u64),
+            |total, entry| {
+                let entry = codec_cbor_max_len(&entry.sce_type, &env).expect("a size");
+                Some(total + 1 + entry)
+            },
+        );
+        let value = "v".repeat(262_144);
+        assert_eq!(value_subscribe_max_len(&value, 16_777_216), declared);
+    }
+
     /// docs/adr/0152, D9: no backend serves a subscription, so every backend
     /// refuses a machine that takes a role in one, by its name, and generates a
     /// machine that takes none. Red if a backend's arm admits one.

@@ -7585,3 +7585,18 @@ Landing: the commit that adds this section. No generated tree moves.
   either enum exhaustively adds the arms.
 - **`ResolvedView` gains `key: Vec<String>`**, the columns of a row that key the view's rows. A consumer that builds
   one by its fields writes the result's key.
+
+## A Mesh envelope's patterns 10 to 13 are a subscription's (ADR 0152, D4)
+
+Landing: the commit that adds this section. The generated Mesh trees (mesh-rust, mesh-kotlin, mesh-swift, mesh-cpp)
+and the Swift static-datamodel tree move with `stdlib/mesh/pattern_kind.scxml`.
+
+- **`PatternKind` gains `valueSubscribe` (10), `valueReset` (11), `valueChange` (12) and `valueEnd` (13)**, which a
+  decode refused before as values no variant declared. A consumer that matches the enum exhaustively adds the arms;
+  one that tested a refusal with 10 to 13 tests it with 0, which no variant declares. The hand-written C++
+  `SCE::Mesh::PatternKind` leaves them out, as it leaves out 22, and `dispatchEnvelope` drops one.
+- **New standard documents** `value_subscribe`, `value_reset`, `value_page`, `value_change`, `value_move`,
+  `value_end` and `value_end_reason` under `stdlib/mesh` generate a module, a class or a file each in the Rust,
+  Kotlin and Swift Mesh trees.
+- **The Rust, Kotlin and Swift routers drop an envelope of one of the four** before its engine, as they drop a
+  `causalVector` on a binding that is not causal.

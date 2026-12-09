@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/mesh/value_reset.scxml — the data of an envelope of pattern 11,
+  `valueReset` (docs/adr/0152, D4): server to client, one page of one value
+  of a subscription. Its generation, the version of the session it was read
+  at, the version the reset's first page was read at, the key range it covers
+  (after `after`, or from the first key, through `through`), its rows in key
+  order as the deterministic CBOR array of the value's rows, and whether it is
+  the last.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="value_reset">
+  <sce:import kind="enum" src="value_page.scxml" as="ValuePage"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="number" sce:type="uint64" sce:key="0" sce:direction="out"/>
+    <data id="generation" sce:type="bytes" sce:key="1" sce:length="16" sce:direction="out"/>
+    <data id="version" sce:type="uint64" sce:key="2" sce:direction="out"/>
+    <data id="first" sce:type="uint64" sce:key="3" sce:direction="out"/>
+    <!-- The key the page starts after; absent for the first page. -->
+    <data id="after" sce:type="optional&lt;bytes[16777216]&gt;" sce:key="4" sce:direction="out"/>
+    <!-- The last key the page covers; absent for a page of no row. -->
+    <data id="through" sce:type="optional&lt;bytes[16777216]&gt;" sce:key="5" sce:direction="out"/>
+    <data id="rows" sce:type="bytes[16777216]" sce:key="6" sce:direction="out"/>
+    <data id="page" sce:type="enum:ValuePage" sce:key="7" sce:direction="out"/>
+  </datamodel>
+</scxml>
