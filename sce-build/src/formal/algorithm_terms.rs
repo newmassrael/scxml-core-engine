@@ -1188,6 +1188,11 @@ impl<'b> Body<'b, '_> {
         let value = match source {
             TextSource::Absent => Computation::Absent,
             TextSource::Literal => self.computed(text, proven, None)?,
+            // The field of the element read at an index is the expression it
+            // is, the element of the sequence where the index puts it, which
+            // fails `out-of-range` outside it as every lane's checked read
+            // does (SCE_FORGE.md §4.12).
+            TextSource::ElementField { .. } => self.computed(text, proven, None)?,
             TextSource::Field { record, field } => field_of(record, field),
             TextSource::PresentField { record, field } => {
                 Computation::Value(Box::new(field_of(record, field)))
@@ -1837,7 +1842,7 @@ mod tests {
        sce:kind="algorithm" name="amount_at" version="1.0">
   <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
   <sce:signature>
-    <sce:param name="entries" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="entries" type="list&lt;record:Entry&gt;[8]"/>
     <sce:param name="pos" type="uint32"/>
     <sce:return type="int32" may-fail="true"/>
   </sce:signature>
@@ -1926,7 +1931,7 @@ mod tests {
   <sce:import kind="event-schema" src="schema_tagged.scxml" as="Tagged"/>
   <sce:import kind="enum" src="probe_kind.scxml" as="Kind"/>
   <sce:signature>
-    <sce:param name="entries" type="list&lt;record:Tagged&gt;"/>
+    <sce:param name="entries" type="list&lt;record:Tagged&gt;[8]"/>
     <sce:param name="pos" type="uint32"/>
     <sce:return type="bool" may-fail="true"/>
   </sce:signature>
@@ -1958,7 +1963,7 @@ mod tests {
         ] {
             std::fs::write(dir.path().join(name), text).expect("write a document");
         }
-        let written = translated_in(dir.path(), "probe_tagged_at.scxml");
+        let written = translated_at(dir.path(), "probe_tagged_at.scxml");
         assert_eq!(operator(&written, "TaggedAt"), "DocAlgorithm_tagged_at");
         for expected in [
             "ElementAt(",
@@ -1966,6 +1971,103 @@ mod tests {
             ".kind",
             ".vars.entries",
             ".vars.pos",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+    }
+
+    /// A record local's text field written from the text field of the element
+    /// of a list of records read at an index is that field of the sequence's
+    /// element, as every lane's route judges the write (`judge_text_write`,
+    /// `TextSource::ElementField`). Turns red if `Body::text_written` refuses
+    /// the element's field (the algorithm then has no operator), or writes it
+    /// as anything but the element's field.
+    #[test]
+    fn a_record_text_field_is_written_from_a_field_of_an_element_at_an_index() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (name, text) in [
+            (
+                "probe_kind.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="probe_kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="low" value="0"/>
+      <sce:variant name="high" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
+"#,
+            ),
+            (
+                "schema_tagged.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="schema_tagged" sce:event-name="probe.tagged">
+  <sce:import kind="enum" src="probe_kind.scxml" as="Kind"/>
+  <datamodel>
+    <data id="label" sce:type="string" sce:max-size="8" sce:direction="in"/>
+    <data id="kind" sce:type="enum:Kind" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#,
+            ),
+            (
+                "algorithm_tag_at.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="tag_at" version="1.0">
+  <sce:import kind="event-schema" src="schema_tagged.scxml" as="Tagged"/>
+  <sce:import kind="enum" src="probe_kind.scxml" as="Kind"/>
+  <sce:signature>
+    <sce:param name="entries" type="list&lt;record:Tagged&gt;[8]"/>
+    <sce:param name="pos" type="uint32"/>
+    <sce:return type="bool" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="record:Tagged">
+      <sce:set name="label" expr="entries[pos].label"/>
+      <sce:set name="kind" expr="entries[pos].kind"/>
+    </sce:var>
+    <sce:return expr="out.label === 'x'"/>
+  </sce:body>
+</scxml>
+"#,
+            ),
+            (
+                "probe_tag_at.scxml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="probe_tag_at">
+  <sce:import kind="event-schema" src="schema_tagged.scxml" as="Tagged"/>
+  <sce:import kind="algorithm" src="algorithm_tag_at.scxml" as="TagAt"/>
+  <datamodel>
+    <data id="entries" sce:type="list&lt;record:Tagged&gt;[8]" sce:direction="out"/>
+    <data id="first" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <transition event="probe.tagged" type="internal">
+      <assign location="first" expr="TagAt(entries, 0)"/>
+    </transition>
+  </state>
+</scxml>
+"#,
+            ),
+        ] {
+            std::fs::write(dir.path().join(name), text).expect("write a document");
+        }
+        let written = translated_at(dir.path(), "probe_tag_at.scxml");
+        assert_eq!(operator(&written, "TagAt"), "DocAlgorithm_tag_at");
+        for expected in [
+            " EXCEPT !.vars.out = [",
+            "ElementAt(",
+            ".label",
+            ".vars.entries",
         ] {
             assert!(
                 written.text.contains(expected),
@@ -2006,7 +2108,7 @@ mod tests {
        sce:kind="algorithm" name="due_at" version="1.0">
   <sce:import kind="event-schema" src="schema_due.scxml" as="Due"/>
   <sce:signature>
-    <sce:param name="entries" type="list&lt;record:Due&gt;"/>
+    <sce:param name="entries" type="list&lt;record:Due&gt;[8]"/>
     <sce:param name="pos" type="uint32"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
@@ -2042,7 +2144,7 @@ mod tests {
         ] {
             std::fs::write(dir.path().join(name), text).expect("write a document");
         }
-        let written = translated_in(dir.path(), "probe_due_at.scxml");
+        let written = translated_at(dir.path(), "probe_due_at.scxml");
         assert_eq!(operator(&written, "DueAt"), "DocAlgorithm_due_at");
         for expected in [
             "ElementAt(",
@@ -2083,7 +2185,7 @@ mod tests {
        sce:kind="algorithm" name="entry_at" version="1.0">
   <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
   <sce:signature>
-    <sce:param name="entries" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="entries" type="list&lt;record:Entry&gt;[8]"/>
     <sce:param name="pos" type="uint32"/>
     <sce:return type="int32" may-fail="true"/>
   </sce:signature>
@@ -2115,7 +2217,7 @@ mod tests {
 "#,
         )
         .expect("write the statechart");
-        let written = translated_in(dir.path(), "probe_entry_at.scxml");
+        let written = translated_at(dir.path(), "probe_entry_at.scxml");
         assert_eq!(operator(&written, "EntryAt"), "DocAlgorithm_entry_at");
         for expected in ["ElementAt(", "!.vars.held = ", ".amount", ".vars.pos"] {
             assert!(
