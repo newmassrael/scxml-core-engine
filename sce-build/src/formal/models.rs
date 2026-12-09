@@ -304,8 +304,6 @@ static GRAPH_STEP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(-?\d+) -> (-?\d+)").expect("a valid expression"));
 static GRAPH_STATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"^(-?\d+) \[label="(.*)""#).expect("a valid expression"));
-static GRAPH_HOLDS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"sce_holds = (TRUE|FALSE)").expect("a valid expression"));
 
 /// A line of a configuration without its comment, trimmed.
 fn code_of(line: &str) -> &str {
@@ -417,34 +415,77 @@ pub fn promise_only(config_text: &str, promise: &str) -> String {
     kept.join("\n")
 }
 
+/// The variable a module of [`possible_module`] carries its predicate in.
+const HOLDS: &str = "sce_holds";
+
+/// The variable a module of [`possible_module_each`] carries the predicate
+/// numbered `number`, from 1, in.
+fn holds_variable(number: usize) -> String {
+    format!("{HOLDS}_{number}")
+}
+
 /// A module whose states carry, as one more variable, whether `predicate` holds.
 ///
 /// The variable is a function of the state, so the graph is the module's own. A
 /// module whose specification is `Init`, `Next` and `vars` is what this reads.
 pub fn possible_module(module: &str, predicate: &str) -> String {
-    possible_module_of(
+    carrying(
         &format!("{module}Possible"),
         module,
-        predicate,
+        &[(HOLDS.to_string(), predicate)],
         ("Init", "Next", "vars"),
     )
 }
 
-/// [`possible_module`] named `name`, over a module whose specification is the
-/// initial predicate, the next-state action and the tuple of variables
-/// `spec` names: a module of a document's properties
-/// (`super::properties`) carries its own beside the semantics'.
-pub fn possible_module_of(
+/// A module named `name` whose states carry, as one more variable each,
+/// whether each of `predicates` holds, over a module whose specification is
+/// the initial predicate, the next-state action and the tuple of variables
+/// `spec` names: a module of a document's properties (`super::properties`)
+/// carries its own beside the semantics'. The predicate numbered n from 1 is
+/// carried by `sce_holds_n`. Each variable is a function of the state, so the
+/// graph is the module's own however many there are, and `AG EF` of each is
+/// decided over the one graph ([`possible_over_each`]).
+pub fn possible_module_each(
     name: &str,
     module: &str,
-    predicate: &str,
+    predicates: &[&str],
+    spec: (&str, &str, &str),
+) -> String {
+    let carried: Vec<(String, &str)> = predicates
+        .iter()
+        .enumerate()
+        .map(|(at, predicate)| (holds_variable(at + 1), *predicate))
+        .collect();
+    carrying(name, module, &carried, spec)
+}
+
+/// The module named `name` that extends `module`, whose specification
+/// `(init, next, vars)` names, and carries each predicate of `carried` in the
+/// variable beside it.
+fn carrying(
+    name: &str,
+    module: &str,
+    carried: &[(String, &str)],
     (init, next, vars): (&str, &str, &str),
 ) -> String {
+    let variables = carried
+        .iter()
+        .map(|(variable, _)| variable.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let at_start: String = carried
+        .iter()
+        .map(|(variable, predicate)| format!(" /\\ {variable} = ({predicate})"))
+        .collect();
+    let after: String = carried
+        .iter()
+        .map(|(variable, predicate)| format!(" /\\ {variable}' = ({predicate})'"))
+        .collect();
     format!(
-        "---- MODULE {name} ----\nEXTENDS {module}\nVARIABLE sce_holds\n\
-         PossibleInit == {init} /\\ sce_holds = ({predicate})\n\
-         PossibleNext == {next} /\\ sce_holds' = ({predicate})'\n\
-         PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<{vars}, sce_holds>>\n====\n"
+        "---- MODULE {name} ----\nEXTENDS {module}\nVARIABLE {variables}\n\
+         PossibleInit == {init}{at_start}\n\
+         PossibleNext == {next}{after}\n\
+         PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<{vars}, {variables}>>\n====\n"
     )
 }
 
@@ -534,9 +575,32 @@ pub fn modules_extend_apalache(formal: &Path) -> bool {
 /// A state graph: each state with whether its predicate holds, and the steps.
 pub type Graph = (BTreeMap<String, bool>, Vec<(String, String)>);
 
+/// A state graph whose states carry several predicates: each state with
+/// whether each holds, in the order of the variables that carry them, and
+/// the steps.
+pub type Graphs = (BTreeMap<String, Vec<bool>>, Vec<(String, String)>);
+
 /// The states of a graph TLC wrote, each with whether its predicate holds, and
 /// its steps.
 pub fn graph_of(dot: &str) -> Result<Graph, String> {
+    let (each, steps) = graph_of_each(dot, &[HOLDS.to_string()])?;
+    let holds = each
+        .into_iter()
+        .map(|(state, held)| (state, held[0]))
+        .collect();
+    Ok((holds, steps))
+}
+
+/// The states of a graph TLC wrote, each with whether the predicate each of
+/// `variables` carries holds, and its steps.
+pub fn graph_of_each(dot: &str, variables: &[String]) -> Result<Graphs, String> {
+    let readers: Vec<Regex> = variables
+        .iter()
+        .map(|variable| {
+            Regex::new(&format!(r"\b{} = (TRUE|FALSE)\b", regex::escape(variable)))
+                .expect("a valid expression")
+        })
+        .collect();
     let mut holds = BTreeMap::new();
     let mut steps = Vec::new();
     for line in dot.lines() {
@@ -545,13 +609,17 @@ pub fn graph_of(dot: &str) -> Result<Graph, String> {
             continue;
         }
         if let Some(state) = GRAPH_STATE.captures(line) {
-            let Some(value) = GRAPH_HOLDS.captures(&state[2]) else {
-                let shown: String = line.chars().take(120).collect();
-                return Err(format!(
-                    "a state that does not say whether its predicate holds: {shown}"
-                ));
-            };
-            holds.insert(state[1].to_string(), &value[1] == "TRUE");
+            let mut held = Vec::with_capacity(readers.len());
+            for reader in &readers {
+                let Some(value) = reader.captures(&state[2]) else {
+                    let shown: String = line.chars().take(120).collect();
+                    return Err(format!(
+                        "a state that does not say whether its predicate holds: {shown}"
+                    ));
+                };
+                held.push(&value[1] == "TRUE");
+            }
+            holds.insert(state[1].to_string(), held);
         }
     }
     Ok((holds, steps))
@@ -1593,11 +1661,58 @@ fn run_possible(
 pub(crate) fn possible_over(
     tools: tlc::Tools<'_>,
     sources: &Path,
-    (carried, text): (&str, &str),
+    carried: (&str, &str),
     beside: &[(String, String)],
     config_text: &str,
     resources: tlc::Resources,
 ) -> Result<Result<bool, String>, FormalError> {
+    let decided = decided_over(
+        tools,
+        sources,
+        carried,
+        beside,
+        config_text,
+        resources,
+        &[HOLDS.to_string()],
+    )?;
+    Ok(decided.map(|each| each[0]))
+}
+
+/// Decide `AG EF` of each of the `count` predicates the module `carried` of
+/// [`possible_module_each`] carries, over the one graph TLC writes of it, as
+/// [`possible_over`] decides one: `Ok(Ok(each))`, in the order of the
+/// predicates, or `Ok(Err(why))` where TLC wrote no graph that can be read.
+pub(crate) fn possible_over_each(
+    tools: tlc::Tools<'_>,
+    sources: &Path,
+    carried: (&str, &str),
+    config_text: &str,
+    resources: tlc::Resources,
+    count: usize,
+) -> Result<Result<Vec<bool>, String>, FormalError> {
+    let variables: Vec<String> = (1..=count).map(holds_variable).collect();
+    decided_over(
+        tools,
+        sources,
+        carried,
+        &[],
+        config_text,
+        resources,
+        &variables,
+    )
+}
+
+/// Decide `AG EF` of the predicate each of `variables` carries in the module
+/// `carried`, over the whole graph TLC writes of it.
+fn decided_over(
+    tools: tlc::Tools<'_>,
+    sources: &Path,
+    (carried, text): (&str, &str),
+    beside: &[(String, String)],
+    config_text: &str,
+    resources: tlc::Resources,
+    variables: &[String],
+) -> Result<Result<Vec<bool>, String>, FormalError> {
     let mut extra = vec![(format!("{carried}.tla"), text.to_string())];
     extra.extend_from_slice(beside);
     let answer = tlc::run(&tlc::Run {
@@ -1630,7 +1745,7 @@ pub(crate) fn possible_over(
     let Some(dot) = &answer.graph else {
         return Ok(Err("TLC wrote no graph".to_string()));
     };
-    let (holds, steps) = match graph_of(dot) {
+    let (holds, steps) = match graph_of_each(dot, variables) {
         Ok(graph) => graph,
         Err(problem) => return Ok(Err(problem)),
     };
@@ -1642,7 +1757,15 @@ pub(crate) fn possible_over(
             holds.len()
         )));
     }
-    Ok(Ok(always_possible(&holds, &steps)))
+    Ok(Ok((0..variables.len())
+        .map(|at| {
+            let one: BTreeMap<String, bool> = holds
+                .iter()
+                .map(|(state, held)| (state.clone(), held[at]))
+                .collect();
+            always_possible(&one, &steps)
+        })
+        .collect()))
 }
 
 /// What SANY said of the modules a judgement reads, each read alone and no
@@ -3311,6 +3434,46 @@ mod tests {
         assert!(!always_possible(&alone, &[pair("1", "1")]));
         assert!(!always_possible(&BTreeMap::new(), &[]));
         assert!(graph_of("1 [label=\"x = 1\"];").is_err());
+    }
+
+    /// Turns red if a module that carries several predicates is written
+    /// otherwise than one variable for each, numbered in their order, if a
+    /// state's predicates are read out of order or one by another's name
+    /// (`sce_holds_1` inside `sce_holds_10`), or if a state that does not say
+    /// one of them is read.
+    #[test]
+    fn several_predicates_are_carried_and_read_over_one_graph() {
+        let module = possible_module_each("MPossible", "M", &["P", "Q"], ("I", "N", "v"));
+        assert_eq!(
+            module,
+            "---- MODULE MPossible ----\nEXTENDS M\nVARIABLE sce_holds_1, sce_holds_2\n\
+             PossibleInit == I /\\ sce_holds_1 = (P) /\\ sce_holds_2 = (Q)\n\
+             PossibleNext == N /\\ sce_holds_1' = (P)' /\\ sce_holds_2' = (Q)'\n\
+             PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<v, sce_holds_1, sce_holds_2>>\n\
+             ====\n"
+        );
+        assert_eq!(
+            possible_module("M", "P"),
+            "---- MODULE MPossible ----\nEXTENDS M\nVARIABLE sce_holds\n\
+             PossibleInit == Init /\\ sce_holds = (P)\n\
+             PossibleNext == Next /\\ sce_holds' = (P)'\n\
+             PossibleSpec == PossibleInit /\\ [][PossibleNext]_<<vars, sce_holds>>\n====\n"
+        );
+        let variables = ["sce_holds_1".to_string(), "sce_holds_2".to_string()];
+        let dot = "strict digraph {\n\
+                   1 [label=\"/\\\\ sce_holds_10 = TRUE\\n/\\\\ sce_holds_1 = FALSE\\n/\\\\ sce_holds_2 = TRUE\"]\n\
+                   2 [label=\"/\\\\ sce_holds_1 = TRUE\\n/\\\\ sce_holds_2 = FALSE\"]\n\
+                   1 -> 2 [label=\"\"];\n2 -> 1 [label=\"\"];\n";
+        let (holds, steps) = graph_of_each(dot, &variables).expect("a graph");
+        let expected: BTreeMap<String, Vec<bool>> = [
+            ("1".to_string(), vec![false, true]),
+            ("2".to_string(), vec![true, false]),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(holds, expected);
+        assert_eq!(steps.len(), 2);
+        assert!(graph_of_each("1 [label=\"sce_holds_1 = TRUE\"];", &variables).is_err());
     }
 
     #[test]

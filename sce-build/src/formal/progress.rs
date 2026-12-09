@@ -5,7 +5,10 @@
 //! starts, which counts the run, names the step of the judgement it is made
 //! for (the guarantee, the alteration, the run of a manifest, each with its
 //! place among the others) and the module and configuration it checks, and
-//! each line in which TLC says how far its search has gone.
+//! each line in which TLC says how far its search has gone. The account of
+//! a violation a judge shows is headed the same way ([`violation_head`]): by
+//! the number of the run that found it and what it broke, so a run that
+//! checked many things at once is read back to the one it broke.
 //!
 //! The lines go where the command line asked them to ([`show_with`]), which
 //! is the standard error of the human form, and nowhere where it asked for
@@ -105,6 +108,13 @@ fn started_line(run: usize, steps: &[String], module: &str, config: &str) -> Str
     format!("formal: TLC run {run}{within}: module {module}, configuration {config}")
 }
 
+/// The line that heads the account of a violation the run of TLC numbered
+/// `run` found of `broken`, a property by the name the run checked it by and
+/// the name its document gives it.
+pub(crate) fn violation_head(run: usize, broken: &str) -> String {
+    format!("formal: TLC run {run}: {broken} is violated")
+}
+
 /// The line that shows what the run numbered `run` printed as `line`, where
 /// it says how far its search has gone.
 fn progress_line(run: usize, line: &str) -> Option<String> {
@@ -135,6 +145,16 @@ mod tests {
             started_line(7, &steps, "Props", "Props.cfg"),
             "formal: TLC run 7 (alteration 1 of 4, guarantee 2 of 5, REQ-4): module Props, \
              configuration Props.cfg"
+        );
+    }
+
+    /// Turns red if the account of a violation is not headed as the run's
+    /// own line is, by its number, with what it broke.
+    #[test]
+    fn a_violation_is_headed_by_its_run_and_what_it_broke() {
+        assert_eq!(
+            violation_head(4, "Guarantee2 (REQ-4)"),
+            "formal: TLC run 4: Guarantee2 (REQ-4) is violated"
         );
     }
 
