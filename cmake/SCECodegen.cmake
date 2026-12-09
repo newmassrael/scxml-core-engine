@@ -30,8 +30,8 @@
 # target of its own (SCE::forge_runtime_c, SCE::seam_runtime_c), which
 # sce_add_forge links for LANGUAGE c11 and which a C project finds with
 # find_package(SCE COMPONENTS seam_runtime_c). Their headers are installed
-# apart from the C++ runtime's, whose names they share, and a target links one
-# forge runtime or the other.
+# apart from the C++ runtime's and named apart from them (`sce/c/forge/*.h`
+# beside `sce/forge/*.h`), so one target may link both forge runtimes.
 #
 # Every function below declares its generation through
 # `sce_codegen_generation` (SCECodegenPlan.cmake, installed beside this file),
@@ -438,9 +438,9 @@ C forge runtime and the C seam runtime (SCE::forge_runtime_c,
 SCE::seam_runtime_c): an installed SCE declares them with
 find_package(SCE COMPONENTS seam_runtime_c), and the call refuses a
 configuration that declares neither. Each is installed under an include root of
-its own, apart from the C++ runtime whose headers have the same names, and a
-target that links both forge runtimes is refused when the build is generated:
-generated C11 is compiled by a target of its own.
+its own, apart from the C++ runtime, and its headers are `sce/c/forge/*.h`
+beside the C++ runtime's `sce/forge/*.h`, so a C++ target may link both and
+include generated C11 headers beside the C++ ones.
 
 Example:
   sce_add_state_machine(TARGET my_app SCXML_FILE thermostat.scxml)
@@ -472,13 +472,12 @@ function(sce_add_forge)
     endif()
 
     # What the C11 a generation writes includes of SCE's: the C forge runtime
-    # (a byte string's `sce/forge/bytes.h`, a codec's, a link's) and the C seam
+    # (a byte string's `sce/c/forge/bytes.h`, a codec's, a link's) and the C seam
     # runtime (the standard seams' `seams/generated/*.h`, which a link's pump
     # reaches). Each is an exported target of its own whose include root holds
     # its headers alone (docs/adr/0111, the amendments of 2026-12-07), so the
-    # target links them by name, and its `sce/forge/*.h` is the C runtime's and
-    # never the C++ runtime's of the same names. C++ gets its runtime from the
-    # tier the target links.
+    # target links them by name. C++ gets its runtime from the tier the target
+    # links, and its `sce/forge/*.h` are named apart from the C runtime's.
     if(SCE_LANGUAGE STREQUAL "c11")
         foreach(_sce_c_runtime IN ITEMS SCE::forge_runtime_c SCE::seam_runtime_c)
             if(NOT TARGET ${_sce_c_runtime})

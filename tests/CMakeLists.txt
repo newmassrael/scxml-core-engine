@@ -731,9 +731,8 @@ sce_add_state_machine(
 # C++ machine declares the entries of the seams it imports and includes no
 # header of the C11 lane, so the seams' C11 headers, their bodies and the
 # definitions of the entries are a C library of their own, compiled against the
-# C forge runtime and linked into the test. One target reads one forge runtime
-# (the compatible interface property SCE_FORGE_RUNTIME), and the library links
-# the C runtimes privately, so the test reads the C++ runtime alone.
+# C forge runtime and linked into the test. The library links the C runtimes
+# privately, so the test reads the C++ runtime alone.
 #
 # The checked call an entry stands over is compiled where the C compiler reads
 # a contract's integers in 128 bits (`sce/seam_call.h`). A compiler that has
