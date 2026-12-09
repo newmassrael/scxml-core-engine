@@ -89,9 +89,10 @@ use crate::run_trace::Fired;
 use super::document_flat::{capacity_constants, NO_OVERFLOW};
 use super::document_model::{
     self, event_tag, event_value, push_substitutions, table_substitutions, tla_string, Binding,
-    Carriage, DocumentModel, Facts, Held, Scope, Sent, Term, Tla, Ty, Typed, CUT_TO_TLC,
-    DOCUMENT_PREFIX, NO_ORIGIN, PARTS, SEMANTICS, SEND_TAG, VALUE_PARTS,
+    Carriage, Comparison, DocumentModel, Facts, Held, Scope, Sent, Term, Tla, Ty, Typed, Width,
+    CUT_TO_TLC, DOCUMENT_PREFIX, NO_ORIGIN, PARTS, SEMANTICS, SEND_TAG, VALUE_PARTS,
 };
+use super::static_terms::{self, At, Computation, Printer, Relation};
 use super::FormalError;
 
 mod children;
@@ -3110,7 +3111,7 @@ impl Observed<'_> {
         match self.world.facts.data.iter().find(|(id, _)| id == name) {
             Some((_, ty)) if unpublished || self.world.readable.contains(name) => Ok(reads(
                 Tla::atom(format!("{}.data.{name}", self.record)),
-                *ty,
+                ty.clone(),
             )),
             Some(_) => Err(format!(
                 "`{name}` is a <data> {} does not publish, and a property reads what the \
@@ -3599,6 +3600,163 @@ fn reads(tla: Tla, ty: Ty) -> Typed<Tla> {
     Typed::new(Term::Var(tla), ty)
 }
 
+/// The string `text` compared with a value of the type `against`: a text
+/// where `against` is one, itself or as an optional value, in the form the
+/// model holds a text, its code points (docs/adr/0156, D17); none where it
+/// is no text, and the string is then read as the scope reads any other.
+fn text_literal(text: &str, against: &Ty) -> Option<Typed<Tla>> {
+    let texts = match against {
+        Ty::Value(Held::Text { .. }) => true,
+        Ty::Value(Held::Optional(inner)) => matches!(**inner, Held::Text { .. }),
+        _ => false,
+    };
+    texts.then(|| {
+        let bound = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        reads(
+            Tla::atom(static_terms::code_points(text)),
+            Ty::Value(Held::Text { bound }),
+        )
+    })
+}
+
+/// The kind of a value of type `ty` as the model's computation reads it
+/// (docs/adr/0156, D17), or none for an event name, which is no value of
+/// the data. An integer a condition computes is placed at no width, and a
+/// comparison reads no width of it.
+fn kind_of(ty: &Ty) -> Option<Held> {
+    match ty {
+        Ty::Int => Some(Held::Integer(Width {
+            signed: true,
+            bits: 64,
+        })),
+        Ty::Bool => Some(Held::Boolean),
+        Ty::Value(held) => Some(held.clone()),
+        Ty::Name => None,
+    }
+}
+
+/// Whether a value of the kind `l` and one of `r` are compared as values of
+/// one type, `l_literal` and `r_literal` whether each is an integer written
+/// as a literal: of one type as the model writes it and of one enum where
+/// each is a value of one, an optional value with a value of the kind it
+/// holds, and a value of an enum with a literal, the variant it carries
+/// (docs/adr/0055; docs/adr/0156, D17).
+fn kinds_meet(l: &Held, l_literal: bool, r: &Held, r_literal: bool) -> bool {
+    match (l, r) {
+        (Held::Optional(l), Held::Optional(r)) => kinds_meet(l, false, r, false),
+        (Held::Optional(l), r) => kinds_meet(l, false, r, r_literal),
+        (l, Held::Optional(r)) => kinds_meet(l, l_literal, r, false),
+        (Held::Enum { .. }, Held::Integer(_)) => r_literal,
+        (Held::Integer(_), Held::Enum { .. }) => l_literal,
+        (l, r) => document_model::same_one_value(l, r),
+    }
+}
+
+/// The relation of the model's computation that `op` is.
+fn relation_of(op: Comparison) -> Relation {
+    match op {
+        Comparison::Equal => Relation::Equal,
+        Comparison::NotEqual => Relation::NotEqual,
+        Comparison::Less => Relation::Less,
+        Comparison::Greater => Relation::Greater,
+        Comparison::LessOrEqual => Relation::LessOrEqual,
+        Comparison::GreaterOrEqual => Relation::GreaterOrEqual,
+    }
+}
+
+/// A side of a comparison as the model's computation reads it: a literal as
+/// itself, and every other value as the term the condition reads it by,
+/// with its kind.
+fn computed(side: Typed<Tla>, kind: Held) -> Computation {
+    match side.term {
+        Term::Int(value) => Computation::Integer(i128::from(value)),
+        Term::Bool(value) => Computation::Boolean(value),
+        term => Computation::Local {
+            term: term.written().operand(),
+            held: kind,
+        },
+    }
+}
+
+/// `computation`, which reads nothing but terms a condition has read
+/// already, written as the model writes the document's own
+/// (`super::static_terms`), as an atom. A computation that may fail is
+/// refused: a condition that fails would be neither true nor false
+/// (docs/adr/0115, D15).
+fn written_value(computation: &Computation) -> Result<Tla, String> {
+    let mut fresh = 0;
+    let printed = Printer::new(DOCUMENT_PREFIX, &mut fresh).print(
+        computation,
+        At {
+            data: "data",
+            conf: "conf",
+        },
+    );
+    if printed.answer {
+        return Err(
+            "a computation that may fail, which a condition does not hold: it would be \
+             neither true nor false"
+                .to_string(),
+        );
+    }
+    Ok(Tla::atom(printed.text))
+}
+
+/// `l` compared with `r` by `op`, where either is a value of a `sce-static`
+/// machine beyond the integers and the booleans (docs/adr/0156, D17):
+/// computed as the model computes a comparison of the machine's own
+/// ([`static_terms::compare_read`]) and written as it writes one, so a
+/// property reads each value in the one form the model holds it in.
+fn compared(op: Comparison, l: Typed<Tla>, r: Typed<Tla>) -> Result<Typed<Tla>, String> {
+    let unlike = || {
+        format!(
+            "compares {} with {}, which are of no one type",
+            l.ty.word(),
+            r.ty.word()
+        )
+    };
+    let (Some(l_kind), Some(r_kind)) = (kind_of(&l.ty), kind_of(&r.ty)) else {
+        return Err(unlike());
+    };
+    let literal = |side: &Typed<Tla>| matches!(side.term, Term::Int(_));
+    if !kinds_meet(&l_kind, literal(&l), &r_kind, literal(&r)) {
+        return Err(unlike());
+    }
+    let computation =
+        static_terms::compare_read(relation_of(op), computed(l, l_kind), computed(r, r_kind))?;
+    written_value(&computation).map(|tla| reads(tla, Ty::Bool))
+}
+
+/// `len(v)` of a value a condition reads (docs/adr/0187, D1): the UTF-8
+/// bytes of a text, the bytes of a byte string, and how many a list, a map
+/// or a set holds, written as the model writes the length of a value of the
+/// machine's own.
+fn length<S: Scope<Var = Tla>>(args: &[Expr], scope: &mut S) -> Result<Typed<Tla>, String> {
+    let [arg] = args else {
+        return Err(static_terms::LEN_OF_OTHER_THAN_ONE.to_string());
+    };
+    let read = document_model::translate(arg, scope)?;
+    let held = match read.ty {
+        Ty::Value(
+            held @ (Held::Text { .. }
+            | Held::Bytes { .. }
+            | Held::List { .. }
+            | Held::Map { .. }
+            | Held::Set { .. }),
+        ) => held,
+        _ => return Err(static_terms::LEN_OF_NO_LENGTH.to_string()),
+    };
+    let text = matches!(held, Held::Text { .. });
+    let measured = Computation::Length {
+        of: Box::new(Computation::Local {
+            term: read.term.written().operand(),
+            held,
+        }),
+        text,
+    };
+    written_value(&measured).map(|tla| reads(tla, Ty::Int))
+}
+
 impl Scope for PropertyScope<'_> {
     type Var = Tla;
 
@@ -3708,9 +3866,10 @@ impl Scope for PropertyScope<'_> {
             ExprKind::Ident(name) if name == SENT_COUNT || name == CAME_COUNT => {
                 self.count(name, args)
             }
+            ExprKind::Ident(name) if name == "len" => length(args, self),
             _ => Err(
-                "a call other than In(), previous(), sent(), sentCount(), cameCount() and \
-                 prophecy(), which has no translation"
+                "a call other than In(), previous(), sent(), sentCount(), cameCount(), prophecy() \
+                 and len(), which has no translation"
                     .to_string(),
             ),
         }
@@ -3765,7 +3924,7 @@ impl Scope for PropertyScope<'_> {
                 let (_, observers) = self.records();
                 Ok(reads(
                     Tla::atom(format!("{observers}[{number}].data.{field}")),
-                    *ty,
+                    ty.clone(),
                 ))
             }
             (_, None) => Err("a computed member, which has no translation".to_string()),
@@ -3774,6 +3933,22 @@ impl Scope for PropertyScope<'_> {
 
     fn string(&mut self, text: &str) -> Result<Typed<Tla>, String> {
         event_name(text, self.world.carriage)
+    }
+
+    fn literal(&mut self, text: &str, against: &Ty) -> Result<Typed<Tla>, String> {
+        match text_literal(text, against) {
+            Some(read) => Ok(read),
+            None => self.string(text),
+        }
+    }
+
+    fn compare(
+        &mut self,
+        op: Comparison,
+        l: Typed<Tla>,
+        r: Typed<Tla>,
+    ) -> Result<Typed<Tla>, String> {
+        compared(op, l, r)
     }
 
     fn needs_integers(&mut self) {
@@ -5498,6 +5673,88 @@ mod tests {
             "bag |-> [ranks |-> <<>>]",
         ] {
             assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+    }
+
+    /// The locker of the fixture read with its exploration, judged by the
+    /// properties whose guarantees are `body`.
+    fn published_values_with(body: &str) -> Documents {
+        let mut documents = read(
+            &fixture("published_values_text_properties.scxml"),
+            &fixture("published_values_exploration.scxml"),
+            document_model::Reading::default(),
+        )
+        .expect("the documents");
+        let text = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="published_values_properties">
+            <sce:machine src="published_values.scxml"/>
+            {body}
+            </scxml>"#
+        );
+        let ForgeDocument::Properties(properties) = forge(&text, "published_values_properties")
+        else {
+            panic!("a properties document");
+        };
+        documents.properties.model = properties;
+        documents.properties.text = text;
+        documents
+    }
+
+    /// docs/adr/0115, D15; docs/adr/0156, D17: a property reads a text the
+    /// machine publishes in the form its model holds a text, its code points:
+    /// a string compared with it is a text of its code points and not an
+    /// event's name, and `len()` of it is its UTF-8 bytes as the model
+    /// measures a text of the machine's own. Turns red if a text `<data>` is
+    /// no data a property reads (`Facts` of a `sce-static` machine keeping
+    /// its integers and booleans alone), a string compared with it is read as
+    /// an event's name, or its length is written other than as `Utf8Length`.
+    #[test]
+    fn a_property_reads_a_text_the_machine_publishes() {
+        let module = written_of(
+            "published_values_text_properties.scxml",
+            "published_values_exploration.scxml",
+        );
+        for expected in [
+            "(obs.data.holder = <<97, 110, 110>>)",
+            "(obs.data.holder # <<97, 110, 110>>)",
+            "Utf8Length(obs.data.holder) <= 3",
+        ] {
+            assert!(
+                module.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                module.text
+            );
+        }
+    }
+
+    /// docs/adr/0151, D2; docs/adr/0187, D1: a text is compared with a text
+    /// alone and by equality alone, and `len()` takes one value that has a
+    /// length, each refused by name as the machine's own expressions are.
+    /// Turns red if texts are ordered, a text is compared with an integer,
+    /// or `len()` of two values or of a boolean is written.
+    #[test]
+    fn a_text_is_compared_with_a_text_by_equality_alone() {
+        let body = r#"<sce:guarantee>
+                <sce:always req="TEXT-1" cond="holder &lt; 'bob'"/>
+                <sce:always req="TEXT-2" cond="holder === 3"/>
+                <sce:always req="TEXT-3" cond="len(holder, holder) === 3"/>
+                <sce:always req="TEXT-4" cond="len(In('held')) === 0"/>
+            </sce:guarantee>"#;
+        let (code, found) = refusals_of(write(&published_values_with(body)));
+        assert_eq!(code, "no-translation", "{found:?}");
+        let found = found.join("\n");
+        for expected in [
+            "`TEXT-1` (<sce:always>): orders texts, an order (docs/adr/0151, D2) no translation \
+             of the model writes yet",
+            "`TEXT-2` (<sce:always>): compares a string[8] with an integer, which are of no one \
+             type",
+            "`TEXT-3` (<sce:always>): `len()` of other than one value",
+            "`TEXT-4` (<sce:always>): `len()` of a value that is no byte string, text, list, \
+             map or set the model holds",
+        ] {
+            assert!(found.contains(expected), "missing {expected:?} in\n{found}");
         }
     }
 

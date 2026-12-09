@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15; docs/adr/0156, D17: a property reads the text the
+     locker publishes in the form its model holds a text, compares it with a
+     string and measures its UTF-8 bytes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="published_values_text_properties">
+  <sce:machine src="published_values.scxml"/>
+  <sce:guarantee>
+    <sce:always req="TEXT-1" cond="!In('held') || holder === 'ann'"/>
+    <sce:always req="TEXT-2" cond="In('held') || holder !== 'ann'"/>
+    <sce:always req="TEXT-3" cond="len(holder) &lt;= 3"/>
+  </sce:guarantee>
+</scxml>

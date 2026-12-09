@@ -378,6 +378,11 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties held_values_properties.scxml held_values_exploration.scxml 0 \
         "every property holds as judged"
+    # docs/adr/0115, D15: the properties of a locker read what it publishes in
+    # the form its model holds each kind, so a property whose term were
+    # written otherwise than the model's own would fail here.
+    judge_properties published_values_text_properties.scxml published_values_exploration.scxml 0 \
+        "every property holds as judged"
     # docs/adr/0115, D15: a connection of ISO 15765-2 transport, whose frames
     # come from outside with bytes in their data, whose deployment and input
     # the environment gives, and whose conditions call algorithms. Each

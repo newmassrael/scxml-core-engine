@@ -849,7 +849,9 @@ pub(super) struct Facts {
     /// The id of every state, in the order the tables number them; a
     /// `<history>` is no state a configuration holds, and is not among them.
     pub(super) states: Vec<String>,
-    /// Each `<data>`'s id and type, in document order.
+    /// Each `<data>`'s id and type, in document order: of a `sce-static`
+    /// document every kind its model holds (docs/adr/0156, D17), each as
+    /// [`Ty::of_held`] reads it.
     pub(super) data: Vec<(String, Ty)>,
     /// Each row of the transitions, in the tables' order: a written
     /// transition by its source state's id and its position among that
@@ -867,7 +869,11 @@ impl Facts {
         let tables = writer.tables;
         Self {
             states: tables.states.iter().map(|row| row.id.clone()).collect(),
-            data: writer.variables.clone(),
+            data: if writer.statics.is_some() {
+                writer.read_data.clone()
+            } else {
+                writer.variables.clone()
+            },
             rows: tables
                 .transitions
                 .iter()
@@ -1052,31 +1058,62 @@ enum Role {
 }
 
 /// The type of a value of the model's data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Ty {
     Int,
     Bool,
     /// An event, the variant of its name: what a property compares
     /// `_event.name` with (docs/adr/0115, D15). No `<data>` holds one.
     Name,
+    /// A value of a `sce-static` document's kind other than an integer and a
+    /// boolean, held in the form its model holds it (docs/adr/0156, D17):
+    /// what a property reads of such a `<data>`, and a literal it compares
+    /// one with. A document's own conditions read none through
+    /// [`translate`]: a `sce-static` document's are computed
+    /// (`super::static_terms`).
+    Value(Held),
 }
 
 impl Ty {
-    /// The type of a value of this type, as Apalache's type system (Snowcat)
-    /// writes it.
-    fn snowcat(self) -> &'static str {
-        match self {
-            Ty::Int => "Int",
-            Ty::Bool => "Bool",
-            Ty::Name => "$event",
+    /// The type a value of the kind `held` is read as: an integer of any
+    /// width and a boolean in the domain every translation reads, and every
+    /// other kind as itself.
+    pub(super) fn of_held(held: &Held) -> Self {
+        match held {
+            Held::Integer(_) => Ty::Int,
+            Held::Boolean => Ty::Bool,
+            other => Ty::Value(other.clone()),
         }
     }
 
-    pub(super) fn word(self) -> &'static str {
+    /// Whether a value of this type is beyond the integers, the booleans and
+    /// the names of events, so that only a scope that reads one compares it
+    /// ([`Scope::compare`]).
+    fn beyond(&self) -> bool {
+        matches!(self, Ty::Value(_))
+    }
+
+    /// The type of a value of this type, as Apalache's type system (Snowcat)
+    /// writes it.
+    fn snowcat(&self) -> String {
         match self {
-            Ty::Int => "an integer",
-            Ty::Bool => "a boolean",
-            Ty::Name => "an event name",
+            Ty::Int => "Int".to_string(),
+            Ty::Bool => "Bool".to_string(),
+            Ty::Name => "$event".to_string(),
+            Ty::Value(held) => held.snowcat(),
+        }
+    }
+
+    pub(super) fn word(&self) -> String {
+        match self {
+            Ty::Int => "an integer".to_string(),
+            Ty::Bool => "a boolean".to_string(),
+            Ty::Name => "an event name".to_string(),
+            Ty::Value(held) => {
+                let word = held.word();
+                let article = if word.starts_with('o') { "an" } else { "a" };
+                format!("{article} {word}")
+            }
         }
     }
 }
@@ -1220,100 +1257,122 @@ pub enum Held {
     },
 }
 
-/// Two kinds are one where they hold the same values: a record by the
-/// document of its schema and its fields, never by the alias a document
-/// imports the schema under ([`Held::Record`]); every other kind by all it
-/// holds.
+/// The part of a [`Held`] its equality, its order and its hash read: a
+/// record by the document of its schema and its fields, never by the alias a
+/// document imports the schema under ([`Held::Record`]); every other kind by
+/// all it holds.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum HeldKey<'a> {
+    Integer(Width),
+    Boolean,
+    Enum {
+        alias: &'a str,
+        variants: &'a [(String, i128)],
+    },
+    Record {
+        identity: &'a str,
+        fields: &'a [(String, Held)],
+    },
+    Union {
+        alias: &'a str,
+        tag: &'a str,
+        tag_enum: &'a str,
+        cases: &'a [HeldCase],
+    },
+    Optional(&'a Held),
+    Text {
+        bound: u32,
+    },
+    Bytes {
+        bound: u32,
+    },
+    List {
+        elem: &'a Held,
+        bound: u32,
+    },
+    Map {
+        key: &'a Held,
+        value: &'a Held,
+        bound: u32,
+    },
+    Set {
+        key: &'a Held,
+        bound: u32,
+    },
+}
+
+impl Held {
+    /// What two kinds are compared by ([`HeldKey`]).
+    fn key(&self) -> HeldKey<'_> {
+        match self {
+            Held::Integer(width) => HeldKey::Integer(*width),
+            Held::Boolean => HeldKey::Boolean,
+            Held::Enum { alias, variants } => HeldKey::Enum { alias, variants },
+            Held::Record {
+                identity, fields, ..
+            } => HeldKey::Record { identity, fields },
+            Held::Union {
+                alias,
+                tag,
+                tag_enum,
+                cases,
+            } => HeldKey::Union {
+                alias,
+                tag,
+                tag_enum,
+                cases,
+            },
+            Held::Optional(held) => HeldKey::Optional(held),
+            Held::Text { bound } => HeldKey::Text { bound: *bound },
+            Held::Bytes { bound } => HeldKey::Bytes { bound: *bound },
+            Held::List { elem, bound } => HeldKey::List {
+                elem,
+                bound: *bound,
+            },
+            Held::Map { key, value, bound } => HeldKey::Map {
+                key,
+                value,
+                bound: *bound,
+            },
+            Held::Set { key, bound } => HeldKey::Set { key, bound: *bound },
+        }
+    }
+}
+
+/// Two kinds are one where they hold the same values ([`HeldKey`]).
 impl PartialEq for Held {
     fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Held::Integer(a), Held::Integer(b)) => a == b,
-            (Held::Boolean, Held::Boolean) => true,
-            (
-                Held::Enum { alias, variants },
-                Held::Enum {
-                    alias: other_alias,
-                    variants: other_variants,
-                },
-            ) => alias == other_alias && variants == other_variants,
-            (
-                Held::Record {
-                    identity, fields, ..
-                },
-                Held::Record {
-                    identity: other_identity,
-                    fields: other_fields,
-                    ..
-                },
-            ) => identity == other_identity && fields == other_fields,
-            (
-                Held::Union {
-                    alias,
-                    tag,
-                    tag_enum,
-                    cases,
-                },
-                Held::Union {
-                    alias: other_alias,
-                    tag: other_tag,
-                    tag_enum: other_tag_enum,
-                    cases: other_cases,
-                },
-            ) => {
-                alias == other_alias
-                    && tag == other_tag
-                    && tag_enum == other_tag_enum
-                    && cases == other_cases
-            }
-            (Held::Optional(a), Held::Optional(b)) => a == b,
-            (Held::Text { bound }, Held::Text { bound: other }) => bound == other,
-            (Held::Bytes { bound }, Held::Bytes { bound: other }) => bound == other,
-            (
-                Held::List { elem, bound },
-                Held::List {
-                    elem: other_elem,
-                    bound: other_bound,
-                },
-            ) => elem == other_elem && bound == other_bound,
-            (
-                Held::Map { key, value, bound },
-                Held::Map {
-                    key: other_key,
-                    value: other_value,
-                    bound: other_bound,
-                },
-            ) => key == other_key && value == other_value && bound == other_bound,
-            (
-                Held::Set { key, bound },
-                Held::Set {
-                    key: other_key,
-                    bound: other_bound,
-                },
-            ) => key == other_key && bound == other_bound,
-            (
-                Held::Integer(_)
-                | Held::Boolean
-                | Held::Enum { .. }
-                | Held::Record { .. }
-                | Held::Union { .. }
-                | Held::Optional(_)
-                | Held::Text { .. }
-                | Held::Bytes { .. }
-                | Held::List { .. }
-                | Held::Map { .. }
-                | Held::Set { .. },
-                _,
-            ) => false,
-        }
+        self.key() == other.key()
     }
 }
 
 impl Eq for Held {}
 
+/// Kinds are ordered by what their equality reads ([`HeldKey`]), so two
+/// kinds that are one are never ordered apart.
+impl PartialOrd for Held {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Held {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
+/// A kind hashes what its equality reads ([`HeldKey`]).
+impl std::hash::Hash for Held {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
+}
+
 /// A case of a [`Held::Union`]: the variant of the tag's enum it is for, by
 /// its name and the integer it is carried as, and the fields of the record it
 /// holds, none for a case that holds its tag alone.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HeldCase {
     pub variant: String,
     pub value: i128,
@@ -1353,7 +1412,7 @@ impl HeldCase {
 /// Whether two kinds of the one value an event carries are of one type
 /// (docs/adr/0214, D2): of one type as Snowcat writes it, and of one
 /// enumeration where they are values of one.
-fn same_one_value(held: &Held, other: &Held) -> bool {
+pub(super) fn same_one_value(held: &Held, other: &Held) -> bool {
     held.snowcat() == other.snowcat()
         && match (held, other) {
             (Held::Enum { alias, .. }, Held::Enum { alias: of, .. }) => alias == of,
@@ -4057,6 +4116,10 @@ struct Writer<'m> {
     refusals: Vec<Refusal>,
     /// Each `<data>`'s id and type, in document order.
     variables: Vec<(String, Ty)>,
+    /// Each `<data>` a `sce-static` document's model holds, by its id with
+    /// the type a property reads it as ([`Ty::of_held`]), in document order:
+    /// what [`Facts`] holds of its data.
+    read_data: Vec<(String, Ty)>,
     /// Each input's id (`sce:direction="in"`), which the model holds no
     /// value of: its `<data>` and every read of it are refused ([`INPUT`]).
     inputs: Vec<String>,
@@ -4186,6 +4249,7 @@ impl<'m> Writer<'m> {
             tables,
             refusals: Vec::new(),
             variables: Vec::new(),
+            read_data: Vec::new(),
             inputs: Vec::new(),
             guards: Vec::new(),
             blocks: Vec::new(),
@@ -4446,7 +4510,7 @@ impl<'m> Writer<'m> {
                         variable.id,
                         value.term.tla("data").alone()
                     ));
-                    self.variables.push((variable.id.clone(), value.ty));
+                    self.variables.push((variable.id.clone(), value.ty.clone()));
                     self.values
                         .data
                         .push((variable.id.clone(), value.ty, value.term));
@@ -4472,7 +4536,7 @@ impl<'m> Writer<'m> {
         self.variables
             .iter()
             .find(|(id, _)| id == name)
-            .map(|(_, ty)| *ty)
+            .map(|(_, ty)| ty.clone())
     }
 
     /// `text` parsed as ECMAScript, or `None` with its refusal recorded.
@@ -5349,6 +5413,7 @@ impl<'m> Writer<'m> {
                         Ty::Int => format!("d.{id} \\in Int"),
                         Ty::Bool => format!("d.{id} \\in BOOLEAN"),
                         Ty::Name => format!("{prefix}EventOK(d.{id})"),
+                        Ty::Value(held) => held.predicate(&format!("d.{id}")),
                     })
                     .collect();
                 let holds = if held.is_empty() {
@@ -6074,21 +6139,13 @@ impl<'m> Writer<'m> {
             }
         }
         for (variable, held) in &held_data {
-            // What a property reads of the data (`Facts`): its integers and
-            // its booleans.
-            match held {
-                Held::Integer(_) => self.variables.push((variable.id.clone(), Ty::Int)),
-                Held::Boolean => self.variables.push((variable.id.clone(), Ty::Bool)),
-                Held::Enum { .. }
-                | Held::Record { .. }
-                | Held::Union { .. }
-                | Held::Optional(_)
-                | Held::Text { .. }
-                | Held::Bytes { .. }
-                | Held::List { .. }
-                | Held::Map { .. }
-                | Held::Set { .. } => {}
+            // What a property reads of the data (`Facts`): every kind the
+            // model holds, in the form it holds it (docs/adr/0156, D17).
+            let ty = Ty::of_held(held);
+            if matches!(ty, Ty::Int | Ty::Bool) {
+                self.variables.push((variable.id.clone(), ty.clone()));
             }
+            self.read_data.push((variable.id.clone(), ty));
         }
         self.values.typed = Some(
             held_data
@@ -9864,6 +9921,27 @@ pub(super) trait Scope {
         -> Result<Typed<Self::Var>, String>;
     /// The string literal `text`.
     fn string(&mut self, text: &str) -> Result<Typed<Self::Var>, String>;
+    /// The string literal `text` compared with a value of the type
+    /// `against`: as [`Self::string`] reads it, where the scope reads no
+    /// string as a value of that type.
+    fn literal(&mut self, text: &str, _against: &Ty) -> Result<Typed<Self::Var>, String> {
+        self.string(text)
+    }
+    /// `l` compared with `r` by `op`, where either is a value beyond the
+    /// integers, the booleans and the names of events ([`Ty::Value`]): only
+    /// a scope that reads such a value has a translation of the comparison.
+    fn compare(
+        &mut self,
+        _op: Comparison,
+        l: Typed<Self::Var>,
+        r: Typed<Self::Var>,
+    ) -> Result<Typed<Self::Var>, String> {
+        Err(format!(
+            "compares {} with {}, which the model's data do not hold",
+            l.ty.word(),
+            r.ty.word()
+        ))
+    }
     /// The translation needs the integers below zero (`Integers`).
     fn needs_integers(&mut self);
 }
@@ -9893,7 +9971,7 @@ pub(super) fn translate<S: Scope + ?Sized>(
         ExprKind::Ident(name) => scope.ident(name),
         ExprKind::Unary { op, operand } => {
             let inner = translate(operand, scope)?;
-            match (op, inner.ty) {
+            match (op, &inner.ty) {
                 (UnaryOp::Not, Ty::Bool) => {
                     Ok(Typed::new(Term::Not(Box::new(inner.term)), Ty::Bool))
                 }
@@ -9943,16 +10021,34 @@ pub(super) fn translate<S: Scope + ?Sized>(
                     return Err("an operator on objects, which the model does not hold".to_string())
                 }
             };
-            let l = translate(left, scope)?;
-            let r = translate(right, scope)?;
-            let spelling = match &operator {
-                Operator::Compare(op) => op.tla(),
-                Operator::Arithmetic(op) => op.tla(),
-            };
             let equality = matches!(
                 operator,
                 Operator::Compare(Comparison::Equal | Comparison::NotEqual)
             );
+            // A string compared is read as a value of the type of what it is
+            // compared with (`Scope::literal`).
+            let compared = matches!(operator, Operator::Compare(_));
+            let (l, r) = match (&left.kind, &right.kind) {
+                (ExprKind::Str(text), _) if compared => {
+                    let r = translate(right, scope)?;
+                    (scope.literal(text, &r.ty)?, r)
+                }
+                (_, ExprKind::Str(text)) if compared => {
+                    let l = translate(left, scope)?;
+                    let r = scope.literal(text, &l.ty)?;
+                    (l, r)
+                }
+                _ => (translate(left, scope)?, translate(right, scope)?),
+            };
+            if let Operator::Compare(comparison) = &operator {
+                if l.ty.beyond() || r.ty.beyond() {
+                    return scope.compare(*comparison, l, r);
+                }
+            }
+            let spelling = match &operator {
+                Operator::Compare(op) => op.tla(),
+                Operator::Arithmetic(op) => op.tla(),
+            };
             if equality {
                 if l.ty != r.ty {
                     return Err(format!(
@@ -9962,7 +10058,7 @@ pub(super) fn translate<S: Scope + ?Sized>(
                     ));
                 }
             } else if l.ty != Ty::Int || r.ty != Ty::Int {
-                let other = if l.ty == Ty::Int { r.ty } else { l.ty };
+                let other = if l.ty == Ty::Int { &r.ty } else { &l.ty };
                 return Err(format!("`{spelling}` is applied to {}", other.word()));
             }
             let (left, right) = (Box::new(l.term), Box::new(r.term));
@@ -10040,7 +10136,7 @@ impl Scope for DataScope<'_> {
             ));
         }
         match self.variables.iter().find(|(id, _)| id == name) {
-            Some((_, ty)) => Ok(Typed::new(Term::Var(name.to_string()), *ty)),
+            Some((_, ty)) => Ok(Typed::new(Term::Var(name.to_string()), ty.clone())),
             None if self.inputs.iter().any(|id| id == name) => {
                 Err(format!("`{name}` is an input, {INPUT}"))
             }

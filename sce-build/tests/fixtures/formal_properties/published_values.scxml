@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15; docs/adr/0156, D17: a locker that publishes the
+     name of whoever holds it. `take` stores the name and `give` clears
+     it, so the name is empty exactly where the locker is free. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="published_values" initial="free">
+  <datamodel>
+    <data id="holder" sce:type="string[8]" expr="''" sce:direction="out"/>
+  </datamodel>
+  <state id="free">
+    <transition event="take" target="held">
+      <assign location="holder" expr="'ann'"/>
+    </transition>
+  </state>
+  <state id="held">
+    <transition event="give" target="free">
+      <assign location="holder" expr="''"/>
+    </transition>
+  </state>
+</scxml>
