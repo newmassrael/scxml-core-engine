@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  An algorithm calls others with lists and takes their lists whole
+  (SCE_FORGE.md §4.12, "Where a list crosses"), on every backend:
+
+    a list parameter lent      kept = below(xs, limit), into a working list
+    a list local lent          out = below(kept, 0), into the list returned
+    a list local lent again    sum(kept), a number, in a condition
+
+  `kept` is the elements of `xs` below `limit`, `out` those of them below
+  0, and 99 follows them when there are fewer than four and the sum of
+  `kept`, with its last element once more, is above 10. A failure of either
+  call of `algorithm_list_below` (a limit at or below -1000) is the caller's.
+  The callees are `algorithm_list_below` and `algorithm_list_param_sum`,
+  each a conformance fixture of its own, so the harness builds all three.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:import kind="algorithm" src="algorithm_list_below.scxml" as="below"/>
+  <sce:import kind="algorithm" src="algorithm_list_param_sum.scxml" as="sum"/>
+  <sce:signature>
+    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="limit" type="int32"/>
+    <sce:return type="list&lt;int32&gt;[4]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;int32&gt;[4]"/>
+    <sce:var name="kept" type="list&lt;int32&gt;[4]"/>
+    <sce:assign target="kept" expr="below(xs, limit)"/>
+    <sce:assign target="out" expr="below(kept, 0)"/>
+    <sce:if cond="len(out) &lt; 4 &amp;&amp; sum(kept) &gt; 10">
+      <sce:append target="out" expr="99"/>
+    </sce:if>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

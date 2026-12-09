@@ -2740,6 +2740,30 @@ def list_param_sum(values: list):
     return ("ok", sum(values) + (values[-1] if values else 0))
 
 
+def list_below(values: list, limit: int):
+    """algorithm_list_below — the elements below `limit`, in order, after the
+    precondition that `limit` is above -1000."""
+    if limit <= -1000:
+        return ("fails", "precondition")
+    return ("ok", [x for x in values if x < limit])
+
+
+def list_call_whole(values: list, limit: int):
+    """algorithm_list_call_whole — `algorithm_list_below` taken whole twice, the
+    second time of its own answer below 0, and 99 after them where fewer than four
+    are left and `algorithm_list_param_sum` of the first answer is above 10. The
+    first call's failure is the caller's, and the second's limit is 0, which never
+    fails; the sum is asked only of an answer with room left, as `&&`
+    short-circuits."""
+    kept = list_below(values, limit)
+    if kept[0] != "ok":
+        return kept
+    out = [x for x in kept[1] if x < 0]
+    if len(out) < 4 and list_param_sum(kept[1])[1] > 10:
+        out.append(99)
+    return ("ok", out)
+
+
 def legacy_hlc_compare(a: dict, b: dict):
     """algorithm_hlc_compare — 1 when `a` is the later stamp, else 0."""
     return ("ok", 1 if hlc_key(a) > hlc_key(b) else 0)
@@ -4565,6 +4589,32 @@ def list_sum_args(rng: SplitMix64):
     return [[rng.pick(I32_EDGES) if rng.below(3) == 0 else rng.between(I32_MIN, I32_MAX) for _ in range(rng.between(0, longest))]]
 
 
+#: The bound of the list `algorithm_list_below` returns, which no case passes:
+#: a bounded backend fails past it and a growable one grows (SCE_FORGE.md §4.12).
+LIST_BELOW_BOUND = 4
+
+
+def list_below_args(rng: SplitMix64):
+    """A limit at an edge of the precondition or of int32, or near the elements;
+    up to eight elements, at most `LIST_BELOW_BOUND` of them below the limit,
+    many of them near 0 so that both answers and the sum's threshold are
+    reached."""
+    if rng.below(3) == 0:
+        limit = rng.pick([-1000, -999, -1, 0, 1, 10, 11, I32_MIN, I32_MAX])
+    else:
+        limit = rng.between(-20, 40)
+    values: list = []
+    below = 0
+    for _ in range(rng.between(0, 8)):
+        x = rng.pick(I32_EDGES) if rng.below(4) == 0 else rng.between(-20, 40)
+        if x < limit:
+            if below == LIST_BELOW_BOUND:
+                continue
+            below += 1
+        values.append(x)
+    return [values, limit]
+
+
 def weekly_args(rng: SplitMix64):
     """A recurrence and a window of at most 366 days at or after day 0: the
     usual week, a window at the end of int64, and a start far enough before it
@@ -5183,6 +5233,13 @@ FIXTURES = {
         text_buffer_args,
         200,
         0xE110_0084,
+    ),
+    "algorithm_list_below": (lambda args: list_below(*args), list_below_args, 200, 0xE110_0095),
+    "algorithm_list_call_whole": (
+        lambda args: list_call_whole(*args),
+        list_below_args,
+        300,
+        0xE110_0096,
     ),
 }
 
