@@ -18,7 +18,7 @@
 
 mutation_gradle . :sce-kotlin-tests:test --tests 'com.sce.runtime.EventDataKeyOrderTest'
 mutation_oracles backends/kotlin/tests/src/test/kotlin/com/sce/runtime/EventDataKeyOrderTest.kt
-mutation_targets backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/Json.kt
+mutation_targets backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/Json.kt backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Text.kt
 
 # ── The writer keeps the order the document declared ───────────────
 #
@@ -34,14 +34,16 @@ PY
 # ── A key is ordered by UTF-16 unit again ──────────────────────────
 #
 # `String.compareTo` and the code point order disagree where a surrogate pair
-# meets a character in U+E000..U+FFFF. The condition below makes that pair
-# compare as units, which is exactly what a plain `compareTo` does; the table's
-# U+FF5E-before-U+1F600 case and the unit test of `Json.compareKeys` must go red.
+# meets a character in U+E000..U+FFFF. `Json.compareKeys` is the forge
+# runtime's `SceText.order`, a walk of code points; reading a pair as its first
+# unit makes the walk compare units, which is exactly what a plain `compareTo`
+# does; the table's U+FF5E-before-U+1F600 case and the unit tests of
+# `Json.compareKeys` and `SceText.order` must go red.
 
 mutation_case "two keys are compared by UTF-16 unit, not by code point" <<'PY'
-edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/Json.kt",
-     r'''leftIsSurrogate == rightIsSurrogate -> l.compareTo(r)''',
-     r'''leftIsSurrogate == rightIsSurrogate || l.code >= 0xE000 || r.code >= 0xE000 -> l.compareTo(r)''')
+edit("backends/kotlin/forge-runtime/src/commonMain/kotlin/com/sce/forge/runtime/Text.kt",
+     r'''return 0x10000 + ((unit.code - 0xD800) shl 10) + (low.code - 0xDC00)''',
+     r'''return unit.code''')
 PY
 
 # ── The canonical writer stops sorting ─────────────────────────────

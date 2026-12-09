@@ -6994,6 +6994,10 @@ impl BinOp {
             Self::StrictEq | Self::StrictNeq | Self::Lt | Self::Gt | Self::LtEq | Self::GtEq
         )
     }
+    /// `<`, `<=`, `>` and `>=`: the comparisons that order their operands.
+    fn is_ordering(self) -> bool {
+        matches!(self, Self::Lt | Self::Gt | Self::LtEq | Self::GtEq)
+    }
     fn is_logical(self) -> bool {
         matches!(self, Self::And | Self::Or)
     }
@@ -13860,6 +13864,27 @@ fn kotlin_emit_node(expr: &TypedExpr) -> Result<KotlinExpr, ExprError> {
                     call
                 });
             }
+            // Two texts are ordered by their code points (docs/adr/0151, D2),
+            // which is the order of their UTF-8 bytes every other backend
+            // compares. `String.compareTo` compares UTF-16 units, which puts a
+            // code point past U+FFFF before one from U+E000 to U+FFFF, so the
+            // order is the runtime's `SceText.order`, held against zero.
+            if op.is_ordering()
+                && matches!(left.ty, InferredType::Str)
+                && matches!(right.ty, InferredType::Str)
+            {
+                return Ok(KotlinExpr::binary(
+                    kotlin_binop(*op),
+                    KotlinExpr::path_call(
+                        "com.sce.forge.runtime.SceText.order",
+                        vec![
+                            kotlin_expr(left, InferredType::Str)?,
+                            kotlin_expr(right, InferredType::Str)?,
+                        ],
+                    ),
+                    KotlinExpr::atom("0"),
+                ));
+            }
             let operand_ty = binary_operand_type(*op, left.ty, right.ty);
             let equality = matches!(op, BinOp::StrictEq | BinOp::StrictNeq);
             // A shift count is an `Int` whatever is shifted: `UInt.shl`,
@@ -17681,6 +17706,27 @@ fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError
                 return Ok(JsExpr::path_call(
                     format!("{namespace}.{}", js_bitwise_helper(*op)),
                     vec![emit_js(left, expr.ty)?, emit_js(right, expr.ty)?],
+                ));
+            }
+            // Two texts are ordered by their code points (docs/adr/0151, D2), as
+            // every generated backend orders their UTF-8 bytes. The language's
+            // `<` compares UTF-16 units, which puts a code point past U+FFFF
+            // before one from U+E000 to U+FFFF, so the order is the library's
+            // `textOrder`, held against zero.
+            if op.is_ordering()
+                && matches!(left.ty, InferredType::Str)
+                && matches!(right.ty, InferredType::Str)
+            {
+                return Ok(JsExpr::binary(
+                    js_binop(*op),
+                    JsExpr::path_call(
+                        format!("{RUNTIME_GLOBAL}.textOrder"),
+                        vec![
+                            emit_js(left, InferredType::Str)?,
+                            emit_js(right, InferredType::Str)?,
+                        ],
+                    ),
+                    JsExpr::atom("0"),
                 ));
             }
             // A real division is `/`; between two integers it is the truncating
@@ -21944,6 +21990,75 @@ mod tests {
         );
         assert_eq!(rust("word === above"), "word == above");
         assert_eq!(rust("word !== 'rc'"), "word != \"rc\"");
+    }
+
+    /// Kotlin orders two texts by their code points (docs/adr/0151, D2), the
+    /// order of their UTF-8 bytes every other backend compares, and not by
+    /// `String.compareTo`, which compares UTF-16 units and so puts U+10000
+    /// before U+E000: each ordering of two texts is the runtime's
+    /// `SceText.order` held against zero, whatever the operator. Equality,
+    /// which the two orders agree on, is left to `==`. Turns red where the
+    /// text-ordering arm of `kotlin_expr` is taken out.
+    #[test]
+    fn kotlin_orders_two_texts_by_the_runtimes_code_point_order() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("word", InferredType::Str);
+        ctx.insert_var("above", InferredType::Str);
+        let kotlin = |expr: &str| tp_with(expr, ExprTarget::Kotlin, &ctx);
+        assert_eq!(
+            kotlin("word < above"),
+            "com.sce.forge.runtime.SceText.order(word, above) < 0"
+        );
+        assert_eq!(
+            kotlin("word <= above"),
+            "com.sce.forge.runtime.SceText.order(word, above) <= 0"
+        );
+        assert_eq!(
+            kotlin("word > above"),
+            "com.sce.forge.runtime.SceText.order(word, above) > 0"
+        );
+        assert_eq!(
+            kotlin("word >= 'rc'"),
+            "com.sce.forge.runtime.SceText.order(word, \"rc\") >= 0"
+        );
+        assert_eq!(
+            kotlin("'rc' < word"),
+            "com.sce.forge.runtime.SceText.order(\"rc\", word) < 0"
+        );
+        for equality in ["word === above", "word !== 'rc'"] {
+            assert!(
+                !kotlin(equality).contains("SceText"),
+                "{equality} is an equality, not an order"
+            );
+        }
+    }
+
+    /// The Interpreter's lowering orders two texts by their code points
+    /// (docs/adr/0151, D2), as the generated backends do, and not by the
+    /// language's `<`, which compares UTF-16 units: each ordering of two texts
+    /// is the library's `textOrder` held against zero. Equality is left as
+    /// written. Turns red where the text-ordering arm of `emit_js` is taken
+    /// out.
+    #[test]
+    fn js_orders_two_texts_by_the_librarys_code_point_order() {
+        let mut ctx = TypeCtx::new();
+        ctx.insert_var("word", InferredType::Str);
+        ctx.insert_var("above", InferredType::Str);
+        let js = |expr: &str| tp_with(expr, ExprTarget::Js, &ctx);
+        assert_eq!(js("word < above"), "$SceStatic.textOrder(word, above) < 0");
+        assert_eq!(
+            js("word <= above"),
+            "$SceStatic.textOrder(word, above) <= 0"
+        );
+        assert_eq!(js("word > above"), "$SceStatic.textOrder(word, above) > 0");
+        assert_eq!(js("word >= 'rc'"), "$SceStatic.textOrder(word, 'rc') >= 0");
+        assert_eq!(js("'rc' < word"), "$SceStatic.textOrder('rc', word) < 0");
+        for equality in ["word === above", "word !== 'rc'"] {
+            assert!(
+                !js(equality).contains("textOrder"),
+                "{equality} is an equality, not an order"
+            );
+        }
     }
 
     /// A conditional of texts is one Rust type whatever form each arm takes (a

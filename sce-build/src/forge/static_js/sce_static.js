@@ -1020,6 +1020,39 @@
     return bytes;
   }
 
+  /* The order of two texts (docs/adr/0151, D2): below zero where a is before b,
+     zero where they are the same text, above zero where a is after b. A text is
+     ordered by its code points, a prefix first, which is the order of its UTF-8
+     bytes and the order every generated backend compares. The < of the language
+     compares UTF-16 units instead, and a code point past U+FFFF is a pair whose
+     first unit lies in U+D800..U+DBFF, below every unit from U+E000 to U+FFFF.
+     Two texts that differ first at a pair and at a unit of that range are the one
+     place the two orders part: there the pair is after. Anywhere else the first
+     units that differ are ordered as their code points are, and a text that ends
+     first is before. */
+  function textOrder(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') {
+      fail('expected two strings, read ' + String(a) + ' and ' + String(b));
+    }
+    var shared = Math.min(a.length, b.length);
+    for (var i = 0; i < shared; i++) {
+      var x = a.charCodeAt(i);
+      var y = b.charCodeAt(i);
+      if (x !== y) {
+        var xPaired = x >= 0xD800 && x <= 0xDFFF;
+        var yPaired = y >= 0xD800 && y <= 0xDFFF;
+        if (xPaired === yPaired) {
+          return x < y ? -1 : 1;
+        }
+        return xPaired ? 1 : -1;
+      }
+    }
+    if (a.length === b.length) {
+      return 0;
+    }
+    return a.length < b.length ? -1 : 1;
+  }
+
   /* The UTF-8 bytes of a string, as numbers, which is how an algorithm holds a
      byte string: the encoding utf8Length() counts, a surrogate pair four bytes
      and a surrogate alone the three bytes of U+FFFD, as every encoder of the
@@ -1445,6 +1478,7 @@
     mapRemove: mapRemove,
     mapUpdate: mapUpdate,
     utf8Length: utf8Length,
+    textOrder: textOrder,
     utf8Bytes: utf8Bytes,
     appendText: appendText,
     appendCodePoint: function (text, capacity, codePoint) {

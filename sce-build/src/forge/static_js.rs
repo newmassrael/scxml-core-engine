@@ -3499,6 +3499,9 @@ mod tests {
             "appendText: appendText",
             "appendCodePoint: function",
             "appendScalar: function",
+            // Two texts ordered by their code points (docs/adr/0151, D2), which
+            // `emit_js` writes for `<`, `<=`, `>` and `>=` between texts.
+            "textOrder: textOrder",
         ] {
             assert!(text.contains(member), "no `{member}` in the library");
         }
@@ -3773,6 +3776,28 @@ mod tests {
             "function lesser(a, b) {\n      var x = exact(a);\n      var y = exact(b);",
         ] {
             assert!(code.contains(helper), "no `{helper}` in sce_static.js");
+        }
+    }
+
+    /// Two texts are ordered by their code points, a prefix first (docs/adr/0151,
+    /// D2), as every generated backend orders their UTF-8 bytes. The language's
+    /// `<` compares UTF-16 units, which order a code point past U+FFFF before
+    /// one from U+E000 to U+FFFF, so `textOrder` takes the first units that
+    /// differ as their code points are ordered: as they are, unless exactly one
+    /// is half of a pair, which is then the greater. Turns red where the pair's
+    /// arm is taken out and the units are compared as they are.
+    #[test]
+    fn the_library_orders_two_texts_by_their_code_points() {
+        let code = without_block_comments(RUNTIME_SOURCE);
+        for part in [
+            "function textOrder(a, b) {",
+            "var xPaired = x >= 0xD800 && x <= 0xDFFF;",
+            "var yPaired = y >= 0xD800 && y <= 0xDFFF;",
+            "if (xPaired === yPaired) {\n          return x < y ? -1 : 1;\n        }\n        return xPaired ? 1 : -1;",
+            "if (a.length === b.length) {\n      return 0;\n    }\n    return a.length < b.length ? -1 : 1;",
+            "textOrder: textOrder,",
+        ] {
+            assert!(code.contains(part), "no `{part}` in sce_static.js");
         }
     }
 

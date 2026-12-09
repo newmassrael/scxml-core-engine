@@ -3,6 +3,8 @@
 
 package com.sce.runtime
 
+import com.sce.forge.runtime.SceText
+
 /**
  * The runtime's one JSON reader and writer for typed values.
  *
@@ -81,28 +83,11 @@ object Json {
      * `String.compareTo` compares UTF-16 units and agrees with that order
      * except in one place: a character above U+FFFF is a surrogate pair, whose
      * units (U+D800..U+DFFF) sort BELOW the basic-plane characters
-     * U+E000..U+FFFF although the character itself is above them. So where two
-     * keys first differ and exactly one of the two units is a surrogate, that
-     * one is the greater.
+     * U+E000..U+FFFF although the character itself is above them. It is the
+     * order of two texts a generated machine compares (docs/adr/0151, D2), so
+     * it is the forge runtime's [SceText.order], the one place it is written.
      */
-    fun compareKeys(left: String, right: String): Int {
-        val shared = minOf(left.length, right.length)
-        for (at in 0 until shared) {
-            val l = left[at]
-            val r = right[at]
-            if (l == r) continue
-            val leftIsSurrogate = l.code in SURROGATES
-            val rightIsSurrogate = r.code in SURROGATES
-            return when {
-                leftIsSurrogate == rightIsSurrogate -> l.compareTo(r)
-                leftIsSurrogate -> 1
-                else -> -1
-            }
-        }
-        return left.length - right.length
-    }
-
-    private val SURROGATES = 0xD800..0xDFFF
+    fun compareKeys(left: String, right: String): Int = SceText.order(left, right)
 
     /** Why a value has no form in the JSON Canonicalization Scheme ([writeJcs]). */
     class NotCanonical(val reason: String) : Exception(reason)
