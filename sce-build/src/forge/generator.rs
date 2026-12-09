@@ -34524,12 +34524,15 @@ pub fn generate_kotlin_with_imports(
         // is read and checked, and refused by name on a backend not in
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
-        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
-        // and refused by name on a backend not in
-        // `codegen_matrix::TENSOR_GRAPH_BACKENDS`.
-        ForgeDocument::TensorGraph(m) => {
-            return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
-        }
+        // docs/adr/0177, D9: the function a tensor graph is, lowered once for
+        // every lane (`tensor_graph::lowering`) and spelled by the Kotlin template.
+        ForgeDocument::TensorGraph(m) => crate::forge::tensor_graph::lowering::render(
+            &env,
+            m,
+            imports,
+            options,
+            crate::generator::Language::Kotlin,
+        )?,
         // docs/adr/0092, section 7: Kotlin lowers a union to a sealed
         // interface, one case per variant of its tag's enum.
         ForgeDocument::Union(m) => render_union_kotlin(&env, m, imports, options)?,

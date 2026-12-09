@@ -885,7 +885,13 @@ fn the_rust_lane_lowers_a_tensor_graph_and_every_other_backend_refuses_it_by_nam
     };
     assert_eq!(
         codegen_matrix::TENSOR_GRAPH_BACKENDS,
-        [Language::Rust, Language::C11, Language::Cpp, Language::Go]
+        [
+            Language::Rust,
+            Language::C11,
+            Language::Cpp,
+            Language::Go,
+            Language::Kotlin
+        ]
     );
     for language in Language::ALL.iter().copied() {
         let generated = sce_build::compile_forge_file(
@@ -1181,6 +1187,63 @@ fn the_go_lane_prints_a_graph_as_one_function_of_arrays() {
     );
     assert!(
         unit.contains("return TensorGraphMlpOutputs{}, scealgorithm.Precondition"),
+        "{unit}"
+    );
+}
+
+/// The Kotlin lane prints the same lowering as one file of its package: a
+/// class of the outputs' primitive arrays, a private constant of each CONST,
+/// and a function that checks each array's length, which its type does not
+/// state, and returns an input outside its domain as the forge runtime's
+/// precondition failure.
+#[test]
+fn the_kotlin_lane_prints_a_graph_as_one_function_of_arrays() {
+    let unit = unit_in(&fixture_dir().join("clamp_graph.scxml"), Language::Kotlin);
+    assert!(unit.contains("class ClampGraphOutputs("), "{unit}");
+    assert!(unit.contains("    val y: ByteArray,"), "{unit}");
+    assert!(
+        unit.contains("fun clampGraph(x: ByteArray): ClampGraphOutputs {"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("kotlin.require(x.size == 4) { \"the input x holds 4 elements\" }"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "(if (sce_value < -10L) -10L else if (sce_value > 10L) 10L else sce_value).toByte()"
+        ),
+        "{unit}"
+    );
+    assert!(!unit.contains("AlgorithmResult"), "{unit}");
+
+    let unit = unit_in(
+        &resource_dir().join(format!("{MLP}.scxml")),
+        Language::Kotlin,
+    );
+    assert!(
+        unit.contains(
+            "fun tensorGraphMlp(x: ByteArray, offset: IntArray): \
+             com.sce.forge.runtime.AlgorithmResult<TensorGraphMlpOutputs> {"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "private val SCE_LEAST_OFFSET: IntArray = kotlin.intArrayOf(-1000, -2000, 0)"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "return com.sce.forge.runtime.AlgorithmResult.Failed(\
+             com.sce.forge.runtime.AlgorithmError.Precondition)"
+        ),
+        "{unit}"
+    );
+    // The arithmetic shift of a 64-bit value, by a channel's own shift.
+    assert!(
+        unit.contains(" shr kotlin.intArrayOf(31, 36, 33)[sce_channel])"),
         "{unit}"
     );
 }
