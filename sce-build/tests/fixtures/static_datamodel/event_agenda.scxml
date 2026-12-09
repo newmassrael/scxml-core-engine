@@ -88,14 +88,16 @@
     <sce:param name="windowEnd" type="int64"/>
     <sce:param name="skip" type="uint32"/>
     <sce:return type="list&lt;record:Occurrence&gt;[64]" may-fail="true"/>
-    <!-- A call costs at most about 3.6e10 ticks at the bounds its parameters
-         state (docs/adr/0169, D2 item 5), some 2400 for each day of each of
-         the 40000 periods the scan may look at: two tests of the day by
-         selects, and a halving of the days left out. A rule's next day can lie
-         that many periods on, and a period is looked at day by day, which no
-         lookup shortens. Past the default budget of a call, so the budget it
-         needs is declared. -->
-    <sce:budget ticks="68719476736"/>
+    <!-- A call costs at most about 3.6e10 + 100 * merge_values * |values|
+         ticks at the bounds its parameters state (docs/adr/0169, D2 item 5).
+         The first is some 2400 for each day of each of the 40000 periods the
+         scan may look at: two tests of the day by selects, and a halving of
+         the days left out. A rule's next day can lie that many periods on, and
+         a period is looked at day by day, which no lookup shortens. The second
+         is the gathering of the days left out, a pass of `values` for each
+         day, as in register_values. The budget is the scan's 2^36 and a term
+         of `merge_values`, so it holds at every number a build gives it. -->
+    <sce:budget ticks="68719476736 + 128 * merge_values=512 * merge_values=512 + 128 * merge_values=512"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:Occurrence&gt;[64]"/>

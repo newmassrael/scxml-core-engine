@@ -36,10 +36,15 @@
     <sce:param name="adds" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <sce:param name="tombstones" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <sce:return type="list&lt;record:Entry&gt;[merge_entries=1024]" may-fail="true"/>
-    <!-- A call costs at most about |adds| * |tombstones| * 28 ticks, 2.8e7 at
-         the bounds its parameters state (docs/adr/0169, D2 item 5): past the
-         default budget of a call, so the budget it needs is declared. -->
-    <sce:budget ticks="67108864"/>
+    <!-- A call costs at most about 27 * |adds| * |tombstones| ticks, 2.8e7 at
+         the bounds its parameters state (docs/adr/0169, D2 item 5): each add
+         is looked for among the tombstones by a walk of them. No body of a
+         lower degree gives the same answer here, as in orset_union: a lookup
+         in a map or a set is a walk of its entries by its contract, and a
+         list put in order to be halved takes a list for each pass of a merge,
+         which no list's bound states as `merge_entries` moves. The budget is
+         a term of that limit, so it holds at every number a build gives it. -->
+    <sce:budget ticks="32 * merge_entries=1024 * merge_entries=1024 + 32 * merge_entries=1024 + 32"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>

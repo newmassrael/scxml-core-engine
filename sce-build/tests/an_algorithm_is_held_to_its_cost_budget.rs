@@ -645,3 +645,76 @@ fn a_generic_whose_cost_reads_no_parameter_is_refused_where_it_is_read() {
         panic!("a budget of the parameter defers the judgement: {refused}");
     }
 }
+
+/// The documents of the to-do list whose cost grows with a limit the build of
+/// a team moves (`backends/rust/world/build.rs`'s `large`, which
+/// `c11_integration_static_large` replays), and `undo_set_readds`, whose
+/// lists are of the same limit: each walks a list of `merge_entries` or
+/// `merge_values` inside a walk of another, so its cost is a square of the
+/// limit, and its budget is a term of the limit.
+const GROWN_BY_A_TEAM: &[&str] = &[
+    "../stdlib/merge/orset_union.scxml",
+    "../stdlib/merge/orset_live.scxml",
+    "../stdlib/merge/undo_set_readds.scxml",
+    "../stdlib/shared/register_values.scxml",
+    "tests/fixtures/static_datamodel/event_conflict.scxml",
+    "tests/fixtures/static_datamodel/event_agenda.scxml",
+];
+
+/// What a call of the algorithm at `document`, under `sce-build`, costs, its
+/// imports read beside it, every bound and its budget read under `limits`.
+fn cost_under(document: &str, limits: &Limits) -> AlgorithmCost {
+    let _scope = sce_build::limits::scope(limits);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(document);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{document} reads: {e}"));
+    let parsed = parse(&text);
+    match document_cost(
+        &parsed.document,
+        &parsed.imports,
+        path.parent().expect("a document is in a directory"),
+    ) {
+        Some(ImportCost::Algorithm(cost)) => cost,
+        other => panic!("{document}: an algorithm has a cost: {other:?}"),
+    }
+}
+
+/// Each document of [`GROWN_BY_A_TEAM`] is within the budget it declares at
+/// the limits it is written with and at the 65536 values and entries of a
+/// team, and at a team's limits its cost passes the budget it declares at its
+/// own: a budget written as a number would refuse the build of a team, where a
+/// term of the limit holds at both.
+#[test]
+fn a_cost_grown_by_a_teams_limits_is_within_its_budget() {
+    let team =
+        Limits::parse(["merge_values=65536", "merge_entries=65536"]).expect("the limits of a team");
+    for document in GROWN_BY_A_TEAM {
+        let mut values = Vec::new();
+        for limits in [Limits::none(), team.clone()] {
+            let cost = cost_under(document, &limits);
+            let value = cost.term.at_build().unwrap_or_else(|| {
+                panic!(
+                    "{document}: the term {} has no value at the build",
+                    cost.term
+                )
+            });
+            let budget = cost
+                .budget
+                .unwrap_or_else(|| panic!("{document} declares a budget"));
+            assert!(
+                value <= u128::from(budget),
+                "{document} at [{}]: the term {} is {value} ticks, past its budget {budget}",
+                limits.canonical(),
+                cost.term
+            );
+            values.push((value, budget));
+        }
+        let (_, own_budget) = values[0];
+        let (team_value, team_budget) = values[1];
+        assert!(
+            team_value > u128::from(own_budget),
+            "{document}: {team_value} ticks at a team's limits are within {own_budget}, \
+             the budget at its own, so its budget need not move"
+        );
+        assert!(team_budget > own_budget, "{document}: the budget moves");
+    }
+}

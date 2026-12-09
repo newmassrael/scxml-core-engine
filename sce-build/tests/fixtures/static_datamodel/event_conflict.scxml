@@ -17,11 +17,15 @@
     <sce:param name="values" type="list&lt;record:Value&gt;[merge_values=512]"/>
     <sce:param name="id" type="uint64"/>
     <sce:return type="bool"/>
-    <!-- A call costs at most about |values|^2 * 33 ticks, 8.4e6 at the bounds
-         its parameters state (docs/adr/0169, D2 item 5): within a factor of two
-         of the default budget of a call, 2^24, so the budget it needs is
-         declared with that room. -->
-    <sce:budget ticks="33554432"/>
+    <!-- A call costs at most about 33 * |values|^2 ticks, 8.7e6 at the bounds
+         its parameters state (docs/adr/0169, D2 item 5): each value of a field
+         that can hold a conflict is compared with every value. Whether two
+         values share a register with other dots is a question of pairs that
+         only an order answers in fewer, and an order takes a list for each
+         pass of a merge, which no list's bound states as `merge_values`
+         moves. The budget is a term of that limit, so it holds at every number
+         a build gives it. -->
+    <sce:budget ticks="64 * merge_values=512 * merge_values=512 + 32 * merge_values=512 + 16"/>
   </sce:signature>
   <sce:body>
     <sce:var name="twice" type="bool" init="false"/>

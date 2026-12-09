@@ -28,16 +28,16 @@
     <sce:param name="a" type="list&lt;record:Entry&gt;[$merge_entries]"/>
     <sce:param name="b" type="list&lt;record:Entry&gt;[$merge_entries]"/>
     <sce:return type="list&lt;record:Entry&gt;[$merge_entries]" may-fail="true"/>
-    <!-- A call costs at most about |a| * |b| * 28 ticks, 2.9e7 at the bounds
+    <!-- A call costs at most about 27 * |a| * |b| ticks, 2.8e7 at the bounds
          its parameters state (docs/adr/0169, D2 item 5): each entry of `b` is
          looked for by a walk of `a`. No body of a lower degree gives the same
          answer here: a lookup in a map or a set is a walk of its entries by
-         its contract, and `a` put in order, to be halved, takes a list for
-         each pass of a merge, about |a| * log |a| elements, since a list an
+         its contract, and a list put in order, to be halved, takes a list for
+         each pass of a merge, about n * log n elements, since a list an
          algorithm builds is only appended to; no list's bound, a number or
-         one named limit, states that as `merge_entries` moves. Past the
-         default budget of a call, so the budget it needs is declared. -->
-    <sce:budget ticks="67108864"/>
+         one named limit, states that as `merge_entries` moves. The budget is
+         a term of that limit, so it holds at every number a build gives it. -->
+    <sce:budget ticks="32 * merge_entries=1024 * merge_entries=1024 + 32 * merge_entries=1024 + 32"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:Entry&gt;[$merge_entries]"/>
