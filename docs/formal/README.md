@@ -136,6 +136,16 @@ observer calls no host: an `<sce:action>` of one is refused.
 - `<sce:always>` and `<sce:step>` are invariants of the machine with its observations; `<sce:recurs>` and
   `<sce:leads-to>` temporal properties under the interpreter's fairness and time's (a delayed send that is due comes);
   `<sce:possible>` is `AG EF` over the whole graph, as in `models.json`.
+- A condition reads a value a `sce-static` machine publishes as the machine's model holds it, through the
+  comparison the model compares its own values by (`static_terms::compare_read`), never a second encoding
+  (docs/adr/0156, D17): a text is its code points (`holder === 'ann'` is `obs.data.holder = <<97, 110, 110>>`),
+  compared by equality alone, and `len(holder)` is the length the model computes of it; a value of an enumeration
+  is its variant's name, compared with `Alias.variant` or a number of the enumeration by equality alone; `null` is
+  the absent value of an optional value alone (`since === null` is `~IsPresent(obs.data.since)`), and a value it
+  is compared with is present and equal; a field of a record is read by a name its schema declares
+  (`slot.number`). A string compared with a text is read as a text, and elsewhere as an event's name; a map of a
+  refinement (`<sce:map>`) that gives a text the machine holds writes a text it gives by `value` as code points as
+  well. The fixture's `published_values.scxml` is judged so, one properties document of each kind.
 - An assumption reads only the event that comes (`_event.name`): an `<sce:always>` of it is a condition each event that
   comes meets, an `<sce:recurs>` one that keeps coming. One that reads the machine is refused by name
   (`formal/property-refused`), as is a guarantee that reads nothing of it. An `<sce:always>` assumption may also tie
@@ -427,7 +437,10 @@ one of `max_instances` instances is open the sender is given `error.communicatio
 A send to `#<open machine>`, a journal kept by more than one session, a follower held as a family that reads no
 key from an entry, and a follower that reads `_event.origin` are refused by name. A condition reads each
 machine by its name, at that machine's last observation and once each machine it reads has made one:
-`first.In('holding')`, `ledger.held`, `first.sent('#ledger', 'ledger.reserve')`. A guarantee is written in any
+`first.In('holding')`, `ledger.held`, `first.sent('#ledger', 'ledger.reserve')`, and the values a member publishes
+as a condition of that member alone reads them (`left.holder === 'ann'`, `len(left.holder)`,
+`right.mode === Mode.busy`, `left.since !== null`, `left.slot.number`), `Mode` naming the enumeration every member
+that imports one under it imports, where no member is named `Mode`. A guarantee is written in any
 form one of a machine is and judged as that form is: `<sce:always>` and `<sce:step>` as invariants of the product,
 `<sce:recurs>` and `<sce:leads-to>` as properties of it, and `<sce:possible>` as `AG EF` over its graph, with no
 witness written, a witness being a scenario of one machine. In an `<sce:step>`, `previous(e)` reads each machine
