@@ -5966,7 +5966,7 @@ mod tests {
     }
 
     /// The operators `text` defines at the left margin, by their names.
-    fn defined(text: &str) -> BTreeSet<&str> {
+    pub(super) fn defined(text: &str) -> BTreeSet<&str> {
         text.lines()
             .filter_map(|line| {
                 let end = line
