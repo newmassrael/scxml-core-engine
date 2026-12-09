@@ -3,13 +3,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
 # Install one tool the formal judges pin (docs/adr/0146, D3): fetch it by curl,
-# admit what was fetched by the sha256 its pin names, and unpack it.
+# admit what was fetched by the sha256 its pin names, and unpack or build it.
 #
 #     install_tool.sh <tool> <place> [<scratch>]
 #
 # <tool> is tlc, java, verus, apalache, storm, tlaps, kani or cbmc. <place> is
-# where the tool goes: the jar's path for TLC, a directory for the others. It
-# must be absent or an
+# the directory the tool goes into. It must be absent or an
 # empty directory, as a build machine's tool store gives it; a place that holds
 # anything is refused rather than written into. The tool is fetched and put
 # together in a directory of its own under <scratch>, which is removed when the
@@ -28,6 +27,20 @@
 # JVM and no Isabelle, and asks nothing of the Rust release Verus or Kani runs
 # on. The Java runtime's own `bin/java` answers it.
 #
+# TLC is built from the source of one commit of tlaplus/tlaplus, which its pin
+# names as its version, with GitHub's archive of that commit and the archive's
+# digest: TLA+ publishes no release of its 1.8 line whose bytes stay (the asset
+# of v1.8.0 is replaced in place, and Maven Central holds no 1.8 release). The
+# build is the source tree's own, `customBuild.xml`'s targets compile,
+# compile-test and dist, run by the Ant of the pin `ant` on the JDK of the pin
+# `java`, each fetched into the scratch and admitted by its digest, in a home of
+# its own; the libraries it compiles against are in the source tree, so it
+# fetches nothing more. A jar built twice is not the same bytes (its entries
+# carry the time of the build), so the installer records the digest of the one
+# it built beside it, `tla2tools.jar.sha256`, by which the judge admits it, and
+# writes `bin/tla2tools`, which answers `--version` with the commit only while
+# the jar is still the one recorded.
+#
 # TLAPS is built from the source of one commit of tlaplus/tlapm, which its pin
 # names by its full hash and by the digest of GitHub's archive of it, as tlapm's
 # own build documents (DEVELOPING.md, and its workflow ci.yml): its OCaml
@@ -43,8 +56,8 @@
 #
 # What it needs and does not install: curl, sha256sum, tar, unzip (Verus,
 # Apalache and TLAPS), dpkg-deb (Storm and CBMC), and access to the hosts the
-# pins name. TLAPS's build needs git (to read the commit an archive records),
-# gzip, make, gcc and g++, patch, pkg-config, the headers of zlib, rsync (opam
+# pins name. TLC's build needs git (to read the commit an archive records) and
+# gzip. TLAPS's build needs them too, and make, gcc and g++, patch, pkg-config, the headers of zlib, rsync (opam
 # copies a repository at a path with it), perl's shasum (Isabelle's makefile
 # checks its archive), gawk and time (tlapm's tests). CBMC runs gcc to
 # preprocess C, as its package's dependencies say. The Rust release Kani runs on
@@ -97,6 +110,10 @@ url="$(field url)"
 sha256="$(field sha256)"
 [[ -n "$version" && -n "$url" ]] || die "the pin of $tool in $pins names no version or no url"
 [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || die "the pin of $tool in $pins names no sha256 of 64 lowercase hex digits"
+if [[ "$tool" == tlc ]]; then
+    [[ "$version" =~ ^[0-9a-f]{40}$ ]] ||
+        die "the pin of tlc in $pins names no commit of 40 lowercase hex digits as its version: TLC is built from the source of one commit of tlaplus/tlaplus, and its pin names that commit's full hash"
+fi
 if [[ "$tool" == tlaps ]]; then
     commit="$(field commit)"
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] ||
@@ -158,8 +175,89 @@ recorded_commit() {
     git get-tar-commit-id <"$2" || true
 }
 
+# Build TLC's jar from the gzipped source archive `$1`, admitted by the pin of
+# tlc, into `$2`. The archive is held to the commit the pin names, as the
+# source of TLAPS is, and built by the source tree's own build: the targets
+# compile, compile-test (the jar packs classes of the tests) and dist of
+# `customBuild.xml`, run by the pinned Ant on the pinned JDK, both fetched into
+# the scratch and admitted by their digests. The build runs in a home of its own
+# and reads no configuration of the machine's Ant (`--noconfig`), no library of
+# a user's (`-nouserlib`) and no class path of the environment's
+# (`-noclasspath`). A jar that does not hold TLC and SANY is refused.
+build_tla2tools() {
+    local archive="$1" into="$2" commit recorded work tools ant jdk home log kept_log jar listing
+    commit="$(field_of "$(pin_of tlc)" version)"
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] ||
+        die "the pin of tlc in $pins names no commit of 40 lowercase hex digits as its version"
+    work="$scratch/tla2tools"
+    mkdir "$work"
+    recorded="$(recorded_commit "$archive" "$work/source.tar")"
+    [[ "$recorded" == "$commit" ]] ||
+        die "the source of TLC fetched holds commit ${recorded:-none recorded}, and the pin of tlc names $commit"
+    tar -xf "$work/source.tar" -C "$work" || die "tar could not unpack the source of TLC"
+    rm -f "$work/source.tar"
+    tools="$work/tlaplus-$commit/tlatools/org.lamport.tlatools"
+    [[ -f "$tools/customBuild.xml" ]] ||
+        die "the source of TLC holds no tlaplus-$commit/tlatools/org.lamport.tlatools/customBuild.xml"
+
+    fetch_pinned ant "$work/ant.tar.gz"
+    fetch_pinned java "$work/jdk.tar.gz"
+    tar -xzf "$work/ant.tar.gz" -C "$work" || die "tar could not unpack the pinned Ant"
+    tar -xzf "$work/jdk.tar.gz" -C "$work" || die "tar could not unpack the pinned JDK"
+    rm -f "$work/ant.tar.gz" "$work/jdk.tar.gz"
+    ant="$work/apache-ant-$(field_of "$(pin_of ant)" version)"
+    jdk="$work/jdk-$(field_of "$(pin_of java)" version)"
+    [[ -f "$ant/bin/ant" ]] || die "the pinned Ant holds no $(basename "$ant")/bin/ant"
+    for needed in java javac jar; do
+        [[ -x "$jdk/bin/$needed" ]] || die "the pinned JDK holds no $(basename "$jdk")/bin/$needed"
+    done
+
+    # The build's log is kept beside the place when the build fails, as
+    # TLAPS's is: the scratch is removed on exit.
+    home="$work/home"
+    mkdir "$home"
+    log="$work/build.log"
+    kept_log="$parent/tla2tools-$commit.build.log"
+    rm -f "$kept_log"
+    (cd "$tools" && env HOME="$home" JAVA_HOME="$jdk" ANT_HOME="$ant" PATH="$jdk/bin:$PATH" \
+        ANT_OPTS="-Duser.home=$home" ANT_ARGS= CLASSPATH= JAVACMD= \
+        sh "$ant/bin/ant" --noconfig -noinput -nouserlib -noclasspath -q \
+        -f customBuild.xml compile compile-test dist) >"$log" 2>&1 || {
+        cp "$log" "$kept_log"
+        die "TLC $commit was not built; its whole log is at $kept_log: $(tail -n 20 "$log")"
+    }
+    jar="$tools/dist/tla2tools.jar"
+    [[ -f "$jar" ]] || die "the build of TLC $commit made no dist/tla2tools.jar"
+    listing="$("$jdk/bin/jar" tf "$jar")" || die "the pinned JDK could not read the jar TLC $commit built"
+    for class in tlc2/TLC.class tla2sany/SANY.class; do
+        grep -qxF "$class" <<<"$listing" || die "the jar TLC $commit built holds no $class"
+    done
+    mv "$jar" "$into"
+}
+
 fetched="$scratch/fetched"
 fetch_admitted "$tool" "$url" "$fetched" "$sha256"
+
+# The program `bin/tla2tools`: it answers `--version` with the commit the jar
+# beside it was built from, and only while the jar is the one the build
+# recorded. The judge runs the jar with the pinned Java, never this program.
+tla2tools_wrapper() {
+    cat <<EOF
+#!/bin/sh
+# Written by install_tool.sh: the tla2tools.jar of TLC built from commit $version.
+here="\$(dirname "\$(readlink -f "\$0")")/.."
+if [ "\$1" = --version ]; then
+    if (cd "\$here" && sha256sum --check --status tla2tools.jar.sha256); then
+        echo "tla2tools $version"
+        exit 0
+    fi
+    echo "tla2tools: \$here/tla2tools.jar is not the jar built from $version" >&2
+    exit 1
+fi
+echo "tla2tools: answers --version alone; the judge runs \$here/tla2tools.jar with the pinned Java" >&2
+exit 2
+EOF
+}
 
 # The program `bin/verus`: Verus run on the Rust release it was built with, at
 # the place scripts/install_rust.sh puts every declared release, with no
@@ -229,10 +327,11 @@ EOF
 }
 
 # The URL tlapm's build fetches SANY from (deps/tla2tools.jar/Makefile): the
-# asset of TLA+'s rolling pre-release v1.8.0, which is replaced in place, so no
+# asset of TLA+'s rolling release v1.8.0, which is replaced in place, so no
 # digest pins it (its digest moved between 2026-11-28 and 2026-12-02). The build
-# is given the pinned TLC's jar for it, the one SANY of the toolchain; the judge
-# runs tlapm with its own parser, never `--parser sany`.
+# is given for it the jar built from the commit the pin tlc names, by the
+# procedure that builds TLC, so tlapm's SANY is the toolchain's one source of
+# TLC; the judge runs tlapm with its own parser, never `--parser sany`.
 TLAPM_SANY_URL="https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 
 # The URL tlapm's build fetches the TLA+ Community Modules from (library/dune),
@@ -351,13 +450,20 @@ unpacked="$scratch/unpacked"
 mkdir "$unpacked"
 case "$tool" in
     tlc)
-        built="$fetched"
+        built="$scratch/tlc"
+        mkdir -p "$built/bin"
+        build_tla2tools "$fetched" "$built/tla2tools.jar"
+        (cd "$built" && sha256sum tla2tools.jar >tla2tools.jar.sha256) ||
+            die "sha256sum could not record the digest of the jar TLC $version built"
+        tla2tools_wrapper >"$built/bin/tla2tools"
+        chmod 0755 "$built/bin/tla2tools"
         ;;
     java)
-        # Eclipse Temurin's runtime, which unpacks as jdk-<version>-jre/.
+        # Eclipse Temurin's JDK, which unpacks as jdk-<version>/: TLC and
+        # Apalache run on its bin/java, and TLC's build compiles by its javac.
         tar -xzf "$fetched" -C "$unpacked" || die "tar could not unpack $url"
-        built="$unpacked/jdk-$version-jre"
-        [[ -f "$built/bin/java" ]] || die "$url holds no jdk-$version-jre/bin/java"
+        built="$unpacked/jdk-$version"
+        [[ -f "$built/bin/java" ]] || die "$url holds no jdk-$version/bin/java"
         ;;
     verus)
         # The release's x86-linux archive; unzip keeps each file's mode.
@@ -422,7 +528,8 @@ case "$tool" in
         fetch_pinned isabelle "$inputs/isabelle"
         fetch_pinned z3 "$inputs/z3"
         fetch_pinned ls4 "$inputs/ls4"
-        fetch_pinned tlc "$inputs/tla2tools.jar"
+        fetch_pinned tlc "$inputs/tla2tools-source.tar.gz"
+        build_tla2tools "$inputs/tla2tools-source.tar.gz" "$inputs/tla2tools.jar"
         fetch_pinned community_modules "$inputs/CommunityModules.jar"
         repository_commit="$(field_of "$(pin_of opam_repository)" version)"
         recorded="$(recorded_commit "$inputs/opam-repository.tar.gz" "$scratch/repository.tar")"

@@ -417,12 +417,12 @@ install_inputs = ["scripts/install_genmc.sh"]
 packages = ["g++-14", "clang-19", "llvm-19-dev", "cmake", "ninja-build", "libffi-dev", "zlib1g-dev", "libedit-dev"]
 needed_by = ["genmc-queue"]
 
-# THE FORMAL JUDGE'S TOOLS (docs/adr/0146, D3): Verus, Apalache, the Java runtime TLC and Apalache
-# run on, Storm, TLAPS, Kani and CBMC, each at the release sce-build/src/formal/toolchain.json pins by version, URL and
-# sha256. That file is the one place the pins are written, and each table reads its version from the
+# THE FORMAL JUDGE'S TOOLS (docs/adr/0146, D3): Verus, Apalache, the JDK TLC and Apalache run on,
+# TLC, Storm, TLAPS, Kani and CBMC, each at the release sce-build/src/formal/toolchain.json pins by version, URL and
+# sha256 (TLC and TLAPS at the commit of their source). That file is the one place the pins are written, and each table reads its version from the
 # tool's line there. The one procedure that installs them is sce-build/src/formal/install_tool.sh,
 # beside the pins: it fetches the release by curl, admits what was fetched by the pinned sha256 and
-# unpacks it into {prefix}, working in {scratch}. Both files are each table's install inputs, so a
+# unpacks or builds it into {prefix}, working in {scratch}. Both files are each table's install inputs, so a
 # move of a pin or of the procedure is a new store entry. `sce-codegen formal install` carries the
 # same script and pins compiled in and runs the script the same way where no machine installed the
 # tool, so a gate finds the entry these tables link and fetches nothing. Until 2026-11-28 these
@@ -464,19 +464,47 @@ install = "bash sce-build/src/formal/install_tool.sh apalache {prefix} {scratch}
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
 needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-traces"]
 
-# THE JAVA RUNTIME TLC and Apalache run on: Eclipse Temurin's JRE for Linux on x64, the pin `java`.
-# The entry is the runtime's own tree, whose `bin/java` the judge runs by its path, never a `java` a
+# THE JAVA RUNTIME TLC and Apalache run on: Eclipse Temurin's JDK for Linux on x64, the pin `java`,
+# a JDK and not a runtime alone since TLC is built from its source by its `javac` (the next table).
+# The entry is the JDK's own tree, whose `bin/java` the judge runs by its path, never a `java` a
 # search path finds; its `--version` names the release, so `check` is left to its default, the
 # version itself. It is needed by the units of the three gates that run TLC and Apalache, of
 # formal-parse, which runs SANY, TLC's parser, on it, and of formal-theorems, whose tests run SANY
-# and TLC beside TLAPS.
-[platform.linux.tools.jre]
+# and TLC beside TLAPS. Until 2026-12-10 the pin was the JRE, at ~/.local/jre/{version}; the place
+# moved with the archive, so an entry of the JRE is never taken for the JDK.
+[platform.linux.tools.jdk]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "java": \{"version": "([0-9.+]+)"'
-path = "~/.local/jre/{version}/bin/java"
-prefix_link = "~/.local/jre/{version}"
+path = "~/.local/jdk/{version}/bin/java"
+prefix_link = "~/.local/jdk/{version}"
 install = "bash sce-build/src/formal/install_tool.sh java {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
+
+# TLC, the model checker of levels 2, 4 and 5, and SANY, its parser, in one jar: the 1.8 line,
+# pinned by its source (the pin `tlc`, whose version is the full hash of one commit of
+# tlaplus/tlaplus), since TLA+ publishes no release of that line whose bytes stay: the asset of
+# v1.8.0 is replaced in place, and Maven Central holds no 1.8 release. The installer fetches
+# GitHub's archive of the commit, admits it by its digest and by the commit it records, and builds
+# it by the source tree's own build (`customBuild.xml`: compile, compile-test, dist) with the Ant
+# of the pin `ant` on the JDK of the pin `java`, each fetched into {scratch} and admitted by its
+# digest, in a home of its own; the source tree holds the libraries it compiles against, so nothing
+# else is fetched, and no package of the machine's Java or Ant is used. A jar built twice is not the
+# same bytes, so the entry holds the jar, the digest its build recorded (`tla2tools.jar.sha256`),
+# by which the judge admits it, and `bin/tla2tools`, which answers `--version` with the commit
+# only while the jar is the recorded one. The version is the commit, so a new commit is a new entry.
+# `packages` is git, which reads the commit an archive records. Needed by every gate that runs TLC
+# or SANY: the units of formal-models, formal-symbolic and formal-traces, formal-parse, and
+# formal-theorems, whose tests run SANY and TLC beside TLAPS.
+[platform.linux.tools.tlc]
+version_file = "sce-build/src/formal/toolchain.json"
+version_pattern = '^  "tlc": \{"version": "([0-9a-f]{40})"'
+path = "~/.local/tlc/{version}/bin/tla2tools"
+check = "tla2tools {version}"
+prefix_link = "~/.local/tlc/{version}"
+install = "bash sce-build/src/formal/install_tool.sh tlc {prefix} {scratch}"
+install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
+packages = ["git"]
 needed_by = ["formal-models", "formal-parse", "formal-symbolic", "formal-theorems", "formal-traces"]
 
 # STORM, the probabilistic checker of the level of quantity (`scripts/gates/formal-models.sh`: the
@@ -504,7 +532,8 @@ needed_by = ["formal-models"]
 # packages of tlapm-switch.export by the pinned opam from the pinned opam repository, then `make
 # release`, which builds Isabelle's heaps and the back ends, checks the basic proofs and the
 # relocation, and packs the release unpacked into the entry. Every input is fetched by a pin of its
-# own, the back ends tlapm's makefiles fetch by a `wget` that answers from the pins alone, and the
+# own, the back ends tlapm's makefiles fetch by a `wget` that answers from the pins alone (SANY the
+# jar built from the source of the pin `tlc`, by the procedure of the table `tlc`), and the
 # build runs in a home of its own under {scratch}. `packages` are what that build asks of the system.
 # The version names the commit, so a new commit is a new entry. `bin/tlaps` under the entry runs
 # tlapm with the back ends of its build, and answers `--version` by itself, so `check` starts no

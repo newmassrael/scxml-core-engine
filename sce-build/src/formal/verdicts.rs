@@ -187,15 +187,16 @@ pub fn properties_digest(
     digest(&parts)
 }
 
-/// The digest of this judge: the pinned TLC and the Java runtime it runs on,
-/// the sources of this generator, which writes the models, and the modules of
-/// the semantics they extend.
+/// The digest of this judge: the pinned TLC, by everything its jar is built
+/// from, and the Java runtime it runs on, the sources of this generator, which
+/// writes the models, and the modules of the semantics they extend.
 pub fn tool_digest() -> String {
     let pins = toolchain::pinned();
+    let tlc = pins.tlc_build().digest();
     let mut parts: Vec<&[u8]> = Vec::new();
     parts.extend_from_slice(&[
         b"tlc",
-        pins.tlc.sha256.as_bytes(),
+        tlc.as_bytes(),
         b"java",
         pins.java.sha256.as_bytes(),
         b"sce-codegen",
