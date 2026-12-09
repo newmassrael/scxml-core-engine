@@ -312,8 +312,8 @@ pub fn to_lua_value(source: &str, scope: &DocumentScope) -> Result<String, ExprE
 /// raised at, for a caller holding the attribute it was read from.
 pub fn lower_value(source: &str, scope: &DocumentScope) -> Result<String, Refusal> {
     let ast = parser::parse_expression(source)?;
-    resolve::expression(&ast, scope)?;
-    lua::emit_value(&ast)
+    let objects = resolve::expression(&ast, scope)?;
+    lua::emit_value(&ast, &objects)
 }
 
 /// Translate an ECMAScript expression used as a **condition** —
@@ -330,8 +330,8 @@ pub fn to_lua_condition(source: &str, scope: &DocumentScope) -> Result<String, E
 /// [`lower_value`].
 pub fn lower_condition(source: &str, scope: &DocumentScope) -> Result<String, Refusal> {
     let ast = parser::parse_expression(source)?;
-    resolve::expression(&ast, scope)?;
-    lua::emit_condition(&ast)
+    let objects = resolve::expression(&ast, scope)?;
+    lua::emit_condition(&ast, &objects)
 }
 
 /// The boolean a **condition** has at build time, or `None` when
@@ -466,8 +466,8 @@ pub fn to_lua_script(source: &str, scope: &DocumentScope) -> Result<String, Expr
 /// `source` as given, since a body is not trimmed before it is read.
 pub fn lower_script(source: &str, scope: &DocumentScope) -> Result<String, Refusal> {
     let stmts = parser::parse_script(source)?;
-    resolve::script(&stmts, scope)?;
-    lua::emit_script(&stmts)
+    let objects = resolve::script(&stmts, scope)?;
+    lua::emit_script(&stmts, &objects)
 }
 
 /// Translate an assignment target (`<assign location>`, `<foreach item>`).

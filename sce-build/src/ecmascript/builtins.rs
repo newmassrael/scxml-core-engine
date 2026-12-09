@@ -365,12 +365,13 @@ pub const UNIMPLEMENTED_METHODS: &[&str] = &[
 ///
 /// Three groups, and the reason each is here is different:
 ///
-/// * `Math` — not a Lua table at all. [`super::lua`] rewrites
-///   `Math.<member>` to Lua's `math`, so the identifier never reaches
-///   the engine, but it is a name the author may legally write.
-/// * `JSON`, `Object`, `String`, `Number`, `Boolean`, `parseInt`,
-///   `parseFloat` — installed by `sce/include/scripting/*.lua`, which
-///   every engine loads. `String`/`Number`/`Boolean` are ECMA-262
+/// * `Math`, `JSON`, `Object`, `String`, `Number`, `Boolean`,
+///   `parseInt`, `parseFloat` — installed by
+///   `sce/include/scripting/*.lua`, which every engine loads. The first
+///   three are ordinary globals a document may replace, and
+///   [`super::lua`] writes a reference [`super::resolve`] proves is the
+///   language's object in Lua's own library (`Math.<member>` as `math`),
+///   and any other as a read of the global. `String`/`Number`/`Boolean` are ECMA-262
 ///   15.5.1 / 15.6.1 / 15.7.1 conversion functions, not constructors:
 ///   this datamodel has no `new`.
 /// * `In` and the system variables the specification reserves —

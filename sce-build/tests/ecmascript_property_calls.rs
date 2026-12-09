@@ -700,3 +700,45 @@ fn evaluate((engine, session): &(LuaEngine, String), source: &str) -> f64 {
         Err(err) => panic!("{source} lowered to {lua} and did not evaluate: {err}"),
     }
 }
+
+/// A reference the frontend cannot prove is the namespace, one a document
+/// declaring `Math` makes, reads the global the shared library installs.
+/// That global answers what the proved reference answers until the document
+/// replaces it, and the document's value after.
+#[test]
+fn a_namespace_read_by_its_name_answers_as_the_namespace_until_replaced() {
+    let scope = DocumentScope::declaring(["Math"]);
+    let (engine, session) = engine_with(&[]);
+    let number = |source: &str| -> f64 {
+        let lua = to_lua_value(source, &scope)
+            .unwrap_or_else(|err| panic!("{source} did not lower: {err}"));
+        assert!(
+            !lua.contains("_sce_engine.math"),
+            "{source} lowered to {lua}, the namespace's own vocabulary, though \
+             the document declares `Math`"
+        );
+        match engine.evaluate_expression(&session, &lua) {
+            Ok(ScriptValue::Int(n)) => n as f64,
+            Ok(ScriptValue::Double(n)) => n,
+            Ok(other) => panic!("{source} lowered to {lua} and evaluated to {other:?}"),
+            Err(err) => panic!("{source} lowered to {lua} and did not evaluate: {err}"),
+        }
+    };
+    for (source, expected) in [
+        ("Math.floor(2.5) + Math.max(1, 3)", 5.0),
+        ("Math.pow(2, 3)", 8.0),
+        ("Math.round(2.5)", 3.0),
+        ("Math.PI", std::f64::consts::PI),
+        ("Math.SQRT1_2", std::f64::consts::FRAC_1_SQRT_2),
+    ] {
+        assert_eq!(number(source), expected, "{source} as the namespace");
+    }
+    engine
+        .execute_script(&session, "Math = {PI = 3}")
+        .expect("a document may replace the global");
+    assert_eq!(
+        number("Math.PI"),
+        3.0,
+        "Math.PI after the document replaced Math"
+    );
+}
