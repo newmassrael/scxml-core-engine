@@ -10,7 +10,8 @@
 //!   §3.4.1), which fails `out-of-range` for an index outside the list and
 //!   answers no union in its place: a thrown failure (Rust, Swift, Kotlin,
 //!   Python) or a recorded one beside the language's own default of the type
-//!   (C++, Go, C11; docs/adr/0099, section 2.2).
+//!   (C++, Go), or beside the list's first element read in place (C11;
+//!   docs/adr/0099, section 2.2; docs/adr/0175, D11).
 //! * The copy is written only after the read completed, and a failed read
 //!   raises `error.execution` and ends the block (§scxml-4.9).
 //! * A union that may be absent takes the same element as its present value.
@@ -146,22 +147,40 @@ fn cpp_writes_the_element_only_when_no_failure_was_recorded() {
     holds(&code, RAISED);
 }
 
-/// Pinned by `CTarget::record_at` and `CTarget::receiving_write_of`: the local
-/// names the variable's type, the language's own `{0}` stands beside a failed
-/// read and is never written (docs/adr/0099, section 2.2).
+/// Pinned by `CTarget::record_at`, `CTarget::receiving_write_of` and
+/// `CTarget::put`: the element is read in the list's own place, the first
+/// element standing for a failed read, which is never written (docs/adr/0099,
+/// section 2.2); it is taken into the member of the scratch's `made` union of
+/// the variable's type, and the variable takes it from there, so no value of
+/// the type stands in a local (docs/adr/0175, D11).
 #[test]
 fn c11_writes_the_element_only_when_no_failure_was_recorded() {
     let code = machine(Language::C11);
+    let element = "((*sm->event_data.as.shapes_picked).many).data[sce_forge_checked_index_from_i(\
+                   &sce_failure_, (int64_t)((*sm->event_data.as.shapes_picked).at), \
+                   ((*sm->event_data.as.shapes_picked).many).len) ? \
+                   ((*sm->event_data.as.shapes_picked).at) : 0]";
+    let union = "sm->scratch.made.of_static_union_union_union_shape";
+    let optional = "sm->scratch.made.of_sce_optional_record_static_union_union_union_shape";
     holds(
         &code,
         &[
-            "static_union_union_union_shape_t sce_value = ((sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)((*sm->event_data.as.shapes_picked).at), ((*sm->event_data.as.shapes_picked).many).len)",
-            "sce_optional_record_static_union_union_union_shape_t sce_value = \
-             sce_optional_record_static_union_union_union_shape_some(",
-            "sm->policy.v_picked = sce_value;",
-            "sm->policy.v_picked_maybe = sce_value;",
+            element,
+            &format!("{union} = "),
+            &format!("memset(&({optional}), 0, sizeof({optional})); ({optional}).value = "),
+            &format!("({optional}).present = true;"),
+            &format!("sm->policy.v_picked = {union};"),
+            &format!("sm->policy.v_picked_maybe = {optional};"),
+            "        static_union_union_union_shape_t of_static_union_union_union_shape;",
+            "        sce_optional_record_static_union_union_union_shape_t \
+             of_sce_optional_record_static_union_union_union_shape;",
+            "    } made;",
         ],
+    );
+    assert!(
+        !code.contains("static_union_union_union_shape_t sce_value =")
+            && !code.contains("sce_optional_record_static_union_union_union_shape_t sce_value ="),
+        "no value of the variable's type stands in a local:\n{code}"
     );
     holds(&code, RAISED);
 }
@@ -263,23 +282,26 @@ fn cpp_reads_each_index_in_turn_into_the_statements_failure() {
 }
 
 /// Pinned by `StaticTarget::element_within`'s nesting and `CTarget::record_at`: the
-/// inner read's range is the length of the list the outer read answers, which is
-/// the empty value of the element where the outer index failed.
+/// inner read's range is the length of the list the outer read answers, the
+/// list the outer list's first element holds where the outer index failed, so
+/// the inner index is read within the list it indexes either way.
 #[test]
 fn c11_reads_each_index_in_turn_into_the_statements_failure() {
     holds(
         &machine(Language::C11),
         &[
-            "(sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)((*sm->event_data.as.shapes_grouped).inner), \
-             ((sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)((*sm->event_data.as.shapes_grouped).at), \
-             ((*sm->event_data.as.shapes_grouped).groups).len)",
-            "(sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)((*sm->event_data.as.shapes_rowed).inner), \
-             ((sce_forge_checked_index_from_i(&sce_failure_, \
-             (int64_t)((*sm->event_data.as.shapes_rowed).at), \
-             ((*sm->event_data.as.shapes_rowed).rows).len)",
+            "data[sce_forge_checked_index_from_i(&sce_failure_, \
+             (int64_t)((*sm->event_data.as.shapes_grouped).inner), ",
+            "((*sm->event_data.as.shapes_grouped).groups).data[sce_forge_checked_index_from_i(\
+             &sce_failure_, (int64_t)((*sm->event_data.as.shapes_grouped).at), \
+             ((*sm->event_data.as.shapes_grouped).groups).len) ? \
+             ((*sm->event_data.as.shapes_grouped).at) : 0]",
+            "data[sce_forge_checked_index_from_i(&sce_failure_, \
+             (int64_t)((*sm->event_data.as.shapes_rowed).inner), ",
+            "((*sm->event_data.as.shapes_rowed).rows).data[sce_forge_checked_index_from_i(\
+             &sce_failure_, (int64_t)((*sm->event_data.as.shapes_rowed).at), \
+             ((*sm->event_data.as.shapes_rowed).rows).len) ? \
+             ((*sm->event_data.as.shapes_rowed).at) : 0]",
         ],
     );
 }

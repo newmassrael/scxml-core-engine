@@ -149,6 +149,13 @@ pub struct StaticField {
     /// (docs/adr/0108, D13 item 2). `None` for every other variable, and for a
     /// target whose empty map is a value [`Self::init`] spells.
     pub starts_maps: Option<MapsStart>,
+    /// The statements that start the variable at [`Self::init`] where it
+    /// stands, for a target that writes a value of a struct type there part by
+    /// part rather than assigning the value whole
+    /// ([`StaticTarget::start_in_place`], docs/adr/0175, D11): no frame then
+    /// holds a value of the variable's size. `None` where the template assigns
+    /// [`Self::init`].
+    pub start: Option<String>,
 }
 
 /// What starts the maps and the sets a record variable holds
@@ -4063,6 +4070,14 @@ pub trait StaticTarget {
     }
     /// `target = value`.
     fn assign(&self, target: &str, value: &str) -> String;
+    /// The statements that start the machine's variable `field` (its field
+    /// name) at `value`, its initial value as this target spelled it, where
+    /// the variable stands, for a value the target writes there part by part
+    /// (docs/adr/0175, D11). `None` for a value the machine's template assigns
+    /// the variable, which is every value by default.
+    fn start_in_place(&self, _field: &str, _value: &str) -> Option<String> {
+        None
+    }
     /// `target = <the list value holds>` for the list variable `target`, `value`
     /// being [`Self::list_within`] of what an imported algorithm returns. The
     /// assignment by default, which is right where that is the list variable's own
@@ -11173,6 +11188,7 @@ fn union_variable_field(
         }
     };
     Ok(StaticField {
+        start: None,
         id: var.id.clone(),
         name: target.field_name(&var.id),
         ty: field_ty.clone(),
@@ -11454,6 +11470,7 @@ fn composed_record_variable_field(
         }
     }
     Ok(StaticField {
+        start: None,
         id: var.id.clone(),
         name: target.field_name(&var.id),
         ty: field_ty.clone(),
@@ -13087,6 +13104,7 @@ pub fn lower(
                 }
                 let view = target.record_view(&ty, schema);
                 fields.push(StaticField {
+                    start: None,
                     id: var.id.clone(),
                     name,
                     init,
@@ -13195,6 +13213,7 @@ pub fn lower(
                     (ty.as_attr(), None, None, empty)
                 };
                 fields.push(StaticField {
+                    start: None,
                     id: var.id.clone(),
                     name,
                     ty: held_ty,
@@ -13329,6 +13348,7 @@ pub fn lower(
                     rewrites.note_element(var.value_type_spelling.as_ref(), &element);
                 }
                 fields.push(StaticField {
+                    start: None,
                     id: var.id.clone(),
                     name,
                     ty: held.ty,
@@ -13376,6 +13396,7 @@ pub fn lower(
                     .record_view(&record_ty, &place.schema)
                     .map(|_| ty.clone());
                 fields.push(StaticField {
+                    start: None,
                     id: var.id.clone(),
                     name,
                     ty,
@@ -13437,6 +13458,7 @@ pub fn lower(
                 let init = optional_initial(&var.expr, place, target, &what, &initial, &literal)?;
                 rewrites.note(&var.expr, var.expr_spelling.as_ref(), &init);
                 fields.push(StaticField {
+                    start: None,
                     id: var.id.clone(),
                     name,
                     ty,
@@ -13505,6 +13527,7 @@ pub fn lower(
                     init
                 };
                 fields.push(StaticField {
+                    start: None,
                     id: var.id.clone(),
                     name,
                     init,
@@ -13569,6 +13592,7 @@ pub fn lower(
                 _ => init,
             };
             fields.push(StaticField {
+                start: None,
                 id: var.id.clone(),
                 name,
                 ty: storage
@@ -14498,6 +14522,30 @@ pub fn lower(
     // beside its adapters, which cross a call's records the same way.
     adapter_defs.extend(declarations.unit_functions.into_values());
     let imports: Vec<String> = imports.into_iter().collect();
+    // docs/adr/0175, D11: each variable the template writes a value of starts
+    // where it stands, for a target that writes a whole value there part by
+    // part; a module parameter at its type's zero, which its component
+    // overwrites. Before the scratch is declared, which holds what a start
+    // makes first.
+    for field in &mut fields {
+        if matches!(field.saved_kind, "list" | "record_list" | "map" | "set") {
+            continue;
+        }
+        let start = if field.module_parameter {
+            match (SceType::from_attr(&field.saved_type), field.bound) {
+                (Some(SceType::String), Some(bound)) if field.saved_kind == "scalar" => target
+                    .string_storage(bound, "\"\"")
+                    .map(|storage| storage.init),
+                (Some(SceType::Bytes), Some(bound)) if field.saved_kind == "scalar" => target
+                    .bytes_storage(bound, "{ 0 }")
+                    .map(|storage| storage.init),
+                _ => None,
+            }
+        } else {
+            Some(field.init.clone())
+        };
+        field.start = start.and_then(|value| target.start_in_place(&field.name, &value));
+    }
     let scratch = target.scratch(machine, &scratch_sites);
     let deployment = deployment_of(deployment_values)?;
     // docs/adr/0172, D2 and D3: what the machine samples as each turn opens.
@@ -24305,6 +24353,116 @@ pub(crate) fn c11_record_type(machine: &str, alias: &str) -> String {
     )
 }
 
+/// A whole value of a struct type a C11 machine holds, as [`CTarget`] spelled it:
+/// the parts its one expression is made of. A place takes the value part by part
+/// where it stands ([`CTarget::put`]), since the expression of the whole, a
+/// compound literal or the answer of a function that returns the struct, is
+/// storage of automatic duration of the struct's size (docs/adr/0175, D11).
+#[derive(Debug, Clone)]
+pub(crate) enum CWhole {
+    /// `(T){ .f = v, ... }`: a record, each field at its value.
+    Record {
+        ty: String,
+        fields: Vec<(String, String)>,
+    },
+    /// `(T){ 0 }`, a list's empty value and an absent optional value: every byte
+    /// zero.
+    Zero { ty: String },
+    /// `(T){ "..." }`: the buffer of a text filled from a literal.
+    TextLiteral { ty: String, literal: String },
+    /// `<T>_of(text)`: the buffer of a text filled from a text held to its bound.
+    Text {
+        ty: String,
+        capacity: u32,
+        text: String,
+    },
+    /// `<T>_of(view)`: the buffer of a byte string filled from a view of bytes
+    /// held to its bound.
+    Bytes {
+        ty: String,
+        capacity: u32,
+        view: String,
+    },
+    /// `sce_optional_<elem>_some(v)`: an optional value present at `value`.
+    Present { ty: String, value: String },
+    /// `<list>_of(data, len)`: a list of the `len` elements at `data`, as many
+    /// as its bound holds.
+    List {
+        ty: String,
+        data: String,
+        len: String,
+    },
+}
+
+/// docs/adr/0175, D11: the whole values a C11 machine's code spelled, by their
+/// spelling ([`CWhole`]): the machine's target keeps them, and so does each
+/// composed walk it hands out, so a place takes either's value where it stands.
+pub(crate) type CWholes = std::sync::Arc<std::sync::Mutex<BTreeMap<String, CWhole>>>;
+
+/// `text`, the spelling of the whole value `whole`, kept by `wholes` where a
+/// machine's code is spelled.
+pub(crate) fn c11_spelled(wholes: Option<&CWholes>, text: String, whole: CWhole) -> String {
+    if let Some(wholes) = wholes {
+        wholes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(text.clone(), whole);
+    }
+    text
+}
+
+impl CWhole {
+    /// The C type of the value.
+    fn ty(&self) -> &str {
+        match self {
+            Self::Record { ty, .. }
+            | Self::Zero { ty }
+            | Self::TextLiteral { ty, .. }
+            | Self::Text { ty, .. }
+            | Self::Bytes { ty, .. }
+            | Self::Present { ty, .. }
+            | Self::List { ty, .. } => ty,
+        }
+    }
+}
+
+/// The variable the C11 place `place` is of, as the machine spells it:
+/// `sm->policy.<name>` for a variable of the machine, and the leading name of
+/// any other place; empty for a place spelled from no name (`(*p).f`), of which
+/// nothing is known.
+fn c11_place_root(place: &str) -> &str {
+    let place = place.trim_start_matches('(');
+    let held = if place.starts_with("sm->policy.") {
+        "sm->policy.".len()
+    } else {
+        0
+    };
+    let end = place[held..]
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .map_or(place.len(), |at| held + at);
+    &place[..end]
+}
+
+/// Whether the C11 text `text` is an initializer of braces that zeroes what it
+/// initializes (`{ 0 }`, `{ { 0 }, 0 }`): only zeros between its braces.
+fn c11_zero_initializer(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with('{')
+        && text.contains('0')
+        && text
+            .chars()
+            .all(|c| matches!(c, '{' | '}' | ',' | '0') || c.is_whitespace())
+}
+
+/// Whether the C11 text `text` reads the variable `root`
+/// ([`c11_place_root`]): true for an empty root, of which nothing is known.
+fn c11_names_place(text: &str, root: &str) -> bool {
+    root.is_empty()
+        || text.match_indices(root).any(|(at, _)| {
+            !text[at + root.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
 /// C11: a variable is a member of the machine's policy struct (`sm->policy`),
 /// set by the machine's own statements. A failed checked operation is a value
 /// (zero, with a flag raised in `sce_failure_`) rather than a jump, as in C++, so
@@ -24351,6 +24509,16 @@ pub struct CTarget {
     /// [`StaticTarget::snapshot_match_defs`] once the walk is done. Each is
     /// named by its place in this list.
     match_defs: std::sync::Mutex<Vec<String>>,
+    /// docs/adr/0175, D11: each whole value of a struct type this target and
+    /// its composed walks spelled, by its spelling ([`CWhole`]), so the place a
+    /// statement writes it into takes it part by part. `None` for the target
+    /// that spells only the arguments of a call (`C_ARGUMENTS`), which writes
+    /// no place.
+    wholes: Option<CWholes>,
+    /// docs/adr/0175, D11: the type of each value a statement makes in the
+    /// machine before a place takes it whole: one that can fail, and one that
+    /// reads the place it is written to ([`Self::write_whole`]).
+    made: std::sync::Mutex<BTreeSet<String>>,
 }
 
 /// What lowers the arguments of a host action ([`target_for`]): the one thing a
@@ -24419,6 +24587,8 @@ impl CTarget {
                 .collect(),
             machine: machine.to_string(),
             match_defs: std::sync::Mutex::new(Vec::new()),
+            wholes: Some(CWholes::default()),
+            made: std::sync::Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -24430,7 +24600,196 @@ impl CTarget {
             enums: std::collections::BTreeMap::new(),
             machine: String::new(),
             match_defs: std::sync::Mutex::new(Vec::new()),
+            wholes: None,
+            made: std::sync::Mutex::new(BTreeSet::new()),
         }
+    }
+
+    /// `text`, the spelling of the whole value `whole`, kept by it
+    /// ([`Self::wholes`]).
+    fn spelled(&self, text: String, whole: CWhole) -> String {
+        c11_spelled(self.wholes.as_ref(), text, whole)
+    }
+
+    /// The buffer of a text of `bound` bytes holding the literal `init`, an
+    /// initializer of its array: `(T){ init }`, kept as a whole the place
+    /// takes where it stands.
+    fn text_literal_made(&self, bound: u32, init: &str) -> String {
+        let ty = c_string_storage_type(bound);
+        let text = format!("({ty}){{ {init} }}");
+        let whole = match init.trim() {
+            "\"\"" => CWhole::Zero { ty },
+            literal if literal.starts_with('"') => CWhole::TextLiteral {
+                ty,
+                literal: literal.to_string(),
+            },
+            _ => return text,
+        };
+        self.spelled(text, whole)
+    }
+
+    /// The buffer of a byte string of `bound` bytes filled from `view`, a view
+    /// of bytes already held to the bound, or the initializer `{ 0 }` of no
+    /// bytes, kept as a whole the place takes where it stands.
+    fn bytes_made(&self, bound: u32, view: &str) -> String {
+        let ty = c_bytes_storage_type(bound);
+        let text = format!("{}({view})", c_bytes_storage_of(bound));
+        if view.trim().is_empty() {
+            return text;
+        }
+        let whole = if view.trim() == "{ 0 }" {
+            CWhole::Zero { ty }
+        } else {
+            CWhole::Bytes {
+                ty,
+                capacity: bound,
+                view: view.to_string(),
+            }
+        };
+        self.spelled(text, whole)
+    }
+
+    /// The whole value `value` spells, where this target spelled it.
+    fn whole_of(&self, value: &str) -> Option<CWhole> {
+        self.wholes
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(value.trim())
+            .cloned()
+    }
+
+    /// The statements that write `value` into the place `dest` where it stands
+    /// (docs/adr/0175, D11): a whole value this target spelled ([`CWhole`]) part
+    /// by part, its bytes first zeroed as the expression of it zeroes them, and
+    /// any other value by assignment. A part is read after the parts before it
+    /// are written, so `dest` is a place no part reads ([`Self::write_whole`]).
+    fn put(&self, dest: &str, value: &str) -> String {
+        let zeroed = format!("memset(&({dest}), 0, sizeof({dest}));");
+        match self.whole_of(value) {
+            // A part spelled as an initializer of a member, which no
+            // assignment takes: a map's zero storage ([`Self::map_empty`]) is
+            // its bytes zeroed, and any other one a value of the member's type.
+            None if c11_zero_initializer(value) => zeroed,
+            None if value.trim_start().starts_with('{') => {
+                format!("{dest} = (__typeof__({dest})){value};")
+            }
+            None => format!("{dest} = {value};"),
+            Some(CWhole::Zero { .. }) => zeroed,
+            Some(CWhole::Record { fields, .. }) => {
+                let mut statements = zeroed;
+                for (field, part) in &fields {
+                    statements.push(' ');
+                    statements.push_str(&self.put(&format!("({dest}).{field}"), part));
+                }
+                statements
+            }
+            // As an initializer fills the array: the literal's bytes, its
+            // terminator among them, up to the array's size.
+            Some(CWhole::TextLiteral { literal, .. }) => format!(
+                "{zeroed} memcpy(({dest}).{C_BUFFER_TEXT}, {literal}, sizeof({literal}) < \
+                 sizeof(({dest}).{C_BUFFER_TEXT}) ? sizeof({literal}) : sizeof(({dest}).{C_BUFFER_TEXT}));"
+            ),
+            // As `<T>_of` fills the buffer: the text up to the bound, the rest
+            // zero.
+            Some(CWhole::Text { capacity, text, .. }) => format!(
+                "{{ const char *const sce_text_ = {text}; size_t sce_at_ = 0u; \
+                 for (; sce_at_ < {capacity}u && sce_text_[sce_at_] != '\\0'; ++sce_at_) {{ \
+                 ({dest}).{C_BUFFER_TEXT}[sce_at_] = sce_text_[sce_at_]; }} \
+                 memset(&({dest}).{C_BUFFER_TEXT}[sce_at_], 0, sizeof(({dest}).{C_BUFFER_TEXT}) - sce_at_); }}"
+            ),
+            // As `<T>_of` fills the buffer: the bytes up to the bound, the rest
+            // zero, and their count.
+            Some(CWhole::Bytes { capacity, view, .. }) => format!(
+                "{{ const sce_forge_bytes_view_t sce_bytes_ = {view}; \
+                 const size_t sce_held_ = sce_bytes_.len < {capacity}u ? sce_bytes_.len : {capacity}u; \
+                 for (size_t sce_at_ = 0u; sce_at_ < sce_held_; ++sce_at_) {{ \
+                 ({dest}).data[sce_at_] = sce_bytes_.data[sce_at_]; }} \
+                 memset(&({dest}).data[sce_held_], 0, sizeof(({dest}).data) - sce_held_); \
+                 ({dest}).len = sce_held_; }}"
+            ),
+            Some(CWhole::Present { value: present, .. }) => format!(
+                "{zeroed} {} ({dest}).present = true;",
+                self.put(&format!("({dest}).value"), &present)
+            ),
+            // As `<list>_of` fills the list: the elements up to the bound, the
+            // rest zero, and their count. The count is read before the list is
+            // zeroed.
+            Some(CWhole::List { data, len, .. }) => {
+                let bound = format!("(sizeof(({dest}).data) / sizeof(({dest}).data[0]))");
+                format!(
+                    "{{ const size_t sce_len_ = {len}; {zeroed} \
+                     for (size_t sce_at_ = 0u; sce_at_ < sce_len_ && sce_at_ < {bound}; ++sce_at_) {{ \
+                     ({dest}).data[sce_at_] = ({data})[sce_at_]; }} \
+                     ({dest}).len = sce_len_ < {bound} ? sce_len_ : {bound}; }}"
+                )
+            }
+        }
+    }
+
+    /// Whether a part of `whole` reads the variable `root` ([`c11_place_root`]).
+    fn reads_place(&self, whole: &CWhole, root: &str) -> bool {
+        let part = |text: &str| match self.whole_of(text) {
+            Some(inner) => self.reads_place(&inner, root),
+            None => c11_names_place(text, root),
+        };
+        match whole {
+            CWhole::Zero { .. } | CWhole::TextLiteral { .. } => false,
+            CWhole::Record { fields, .. } => fields.iter().any(|(_, value)| part(value)),
+            CWhole::Text { text, .. } => part(text),
+            CWhole::Bytes { view, .. } => part(view),
+            CWhole::Present { value, .. } => part(value),
+            CWhole::List { data, len, .. } => part(data) || part(len),
+        }
+    }
+
+    /// The statements that write `value` into `dest`, a place a statement
+    /// writes (docs/adr/0175, D11): where it stands ([`Self::put`]), unless a
+    /// part of the value reads the place, which writing it part by part would
+    /// change before the part read it. Such a value is made in the machine
+    /// first ([`Self::made_place`]), and the place takes it whole from there.
+    ///
+    /// The statements are one block, a statement where an assignment is.
+    fn write_whole(&self, dest: &str, value: &str) -> String {
+        match self.whole_of(value) {
+            None => format!("{dest} = {value};"),
+            Some(whole) if self.reads_place(&whole, c11_place_root(dest)) => {
+                let made = self.made_place(whole.ty());
+                format!("{{ {} {dest} = {made}; }}", self.put(&made, value))
+            }
+            Some(_) => format!("{{ {} }}", self.put(dest, value)),
+        }
+    }
+
+    /// Where the machine makes a value of the type `ty` before a place takes it
+    /// whole (docs/adr/0175, D11): a member of the union [`C11_MADE`] of its
+    /// scratch ([`StaticTarget::scratch`]). A statement writes one place at a
+    /// time, so one member of each type serves every statement.
+    fn made_place(&self, ty: &str) -> String {
+        self.made
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(ty.to_string());
+        format!("sm->scratch.{C11_MADE}.{}", c11_lifted_member(ty))
+    }
+
+    /// The block that makes `value`, which can fail, in `made`, a place of
+    /// [`Self::made_place`], and then `write`s it from there where it did not:
+    /// a failure runs `failed` and ends the block the element stands in, as
+    /// [`StaticTarget::receiving_write`]'s does.
+    fn received_into(
+        &self,
+        made: &str,
+        write: &dyn Fn(&str) -> String,
+        value: &str,
+        failed: &str,
+    ) -> String {
+        format!(
+            "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; {} \
+             if (sce_failure_.failed) {{ {failed} return; }} {} }}",
+            self.put(made, value),
+            write(made)
+        )
     }
 
     /// docs/SCE_TEST_PROFILE.md §12.3: the defined function through which a
@@ -25760,10 +26119,13 @@ impl StaticTarget for CTarget {
         &self,
         machine: &'a str,
     ) -> Option<Box<dyn crate::forge::composed_lowering::ComposedSpelling + 'a>> {
-        Some(Box::new(crate::forge::composed_lowering::C11Composed::new(
-            machine,
-            self.composed_enums(machine),
-        )))
+        Some(Box::new(
+            crate::forge::composed_lowering::C11Composed::new(
+                machine,
+                self.composed_enums(machine),
+            )
+            .keeping_wholes(self.wholes.clone()),
+        ))
     }
     // One spelling for a read and a send: the writer writes the JSON a send
     // carries as it writes the JSON the inject seam carries.
@@ -25827,9 +26189,17 @@ impl StaticTarget for CTarget {
     fn record_field(&self, id: &str) -> String {
         id.to_string()
     }
+    // docs/adr/0175, D11: a place takes the record field by field
+    // ([`Self::put`]).
     fn record_value(&self, ty: &str, fields: &[(String, String)]) -> String {
         let inits: Vec<String> = fields.iter().map(|(f, v)| format!(".{f} = {v}")).collect();
-        format!("({ty}){{ {} }}", inits.join(", "))
+        self.spelled(
+            format!("({ty}){{ {} }}", inits.join(", ")),
+            CWhole::Record {
+                ty: ty.to_string(),
+                fields: fields.to_vec(),
+            },
+        )
     }
     // A union, and one that may be absent, is plain data copied by assignment,
     // which its reader answers by value as a record's does.
@@ -25885,7 +26255,7 @@ impl StaticTarget for CTarget {
             &format!("SCE Accepted Subset §2.15: a list of at most {capacity} of `{record}`."),
         );
         BoundedList {
-            empty: format!("({ty}){{ 0 }}"),
+            empty: self.spelled(format!("({ty}){{ 0 }}"), CWhole::Zero { ty: ty.clone() }),
             ty,
             def: Some(def),
         }
@@ -25908,7 +26278,7 @@ impl StaticTarget for CTarget {
             ),
         );
         BoundedList {
-            empty: format!("({ty}){{ 0 }}"),
+            empty: self.spelled(format!("({ty}){{ 0 }}"), CWhole::Zero { ty: ty.clone() }),
             ty,
             def: Some(def),
         }
@@ -25973,7 +26343,7 @@ impl StaticTarget for CTarget {
     // of a value already held to the bound, which a literal's is.
     fn bytes_storage(&self, capacity: u32, init: &str) -> Option<StringStorage> {
         Some(StringStorage {
-            init: format!("{}({init})", c_bytes_storage_of(capacity)),
+            init: self.bytes_made(capacity, init),
             ty: c_bytes_storage_type(capacity),
             def: c_bytes_storage_def(capacity),
             view: "sce_forge_bytes_view_t".to_string(),
@@ -25987,7 +26357,7 @@ impl StaticTarget for CTarget {
     // A record's byte-string field is the buffer of its bound and its length, which
     // an expression reads as a variable's is, and which is written as one is.
     fn record_bytes_literal(&self, bound: u32, value: &str) -> String {
-        format!("{}({value})", c_bytes_storage_of(bound))
+        self.bytes_made(bound, value)
     }
     fn assign_bytes_field(&self, target: &str, field: &str, value: &str) -> String {
         self.assign_bytes(&format!("{target}.{field}"), value)
@@ -25995,7 +26365,7 @@ impl StaticTarget for CTarget {
     // The buffer a bytes field of a record is made of, filled from the view of the
     // bytes a payload carried, which were held to the bound.
     fn record_bytes_runtime(&self, bound: u32, bytes: &str) -> String {
-        format!("{}({bytes})", c_bytes_storage_of(bound))
+        self.bytes_made(bound, bytes)
     }
     // A payload holds a byte string as an array of the schema's bound and the
     // length beside it (`build_c11_event_payload`); an expression reads the two as
@@ -26014,7 +26384,7 @@ impl StaticTarget for CTarget {
         let ty = c_string_storage_type(capacity);
         let def = c_string_storage_def(capacity);
         Some(StringStorage {
-            init: format!("({ty}){{ {init} }}"),
+            init: self.text_literal_made(capacity, init),
             ty,
             def,
             view: "const char *".to_string(),
@@ -26048,16 +26418,32 @@ impl StaticTarget for CTarget {
     }
     // The buffer a literal fills, as a variable's does ([`Self::string_storage`]).
     fn record_string_literal(&self, bound: u32, literal: &str) -> String {
-        format!("({}){{ {literal} }}", c_string_storage_type(bound))
+        self.text_literal_made(bound, literal)
     }
     // The text fits: a payload's field of the record's own bound
     // (docs/adr/0133), or the bound's own helper's answer, so the buffer is
     // filled from it.
     fn record_string_runtime(&self, bound: u32, text: &str) -> String {
-        format!("{}({text})", c_string_storage_of(bound))
+        self.spelled(
+            format!("{}({text})", c_string_storage_of(bound)),
+            CWhole::Text {
+                ty: c_string_storage_type(bound),
+                capacity: bound,
+                text: text.to_string(),
+            },
+        )
     }
+    // docs/adr/0175, D11: a whole value this target spelled is written where
+    // the place stands ([`Self::write_whole`]).
     fn assign(&self, target: &str, value: &str) -> String {
-        format!("{target} = {value};")
+        self.write_whole(target, value)
+    }
+    // docs/adr/0175, D11: a variable starts at a whole value where it stands in
+    // `sm->policy`, as a statement writes one ([`Self::write_whole`]).
+    fn start_in_place(&self, field: &str, value: &str) -> Option<String> {
+        self.whole_of(value)
+            .is_some()
+            .then(|| self.write_whole(&format!("sm->policy.{field}"), value))
     }
     // The algorithm writes its list into the destination the machine holds for the
     // call (docs/adr/0082), and the call answers whether it did: only a list it wrote is
@@ -26188,7 +26574,14 @@ impl StaticTarget for CTarget {
     // the colours of its slot's roles (docs/adr/0086, section 8.5 (e)), and apart from
     // them: a loop's copy is live through a `<send>` in its body.
     fn scratch(&self, machine: &str, sites: &[ScratchSite]) -> Option<Scratch> {
-        if sites.is_empty() {
+        let made: Vec<String> = self
+            .made
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|ty| format!("{ty} {};", c11_lifted_member(ty)))
+            .collect();
+        if sites.is_empty() && made.is_empty() {
             return None;
         }
         let mut defs = Vec::new();
@@ -26266,6 +26659,12 @@ impl StaticTarget for CTarget {
         if !lifted.is_empty() {
             parts.push(union(&lifted, C11_LIFTED));
         }
+        // docs/adr/0175, D11: a whole value a statement makes before a place
+        // takes it, one statement at a time, apart from the lifts' union: a
+        // value made of a lifted one reads it.
+        if !made.is_empty() {
+            parts.push(union(&made, C11_MADE));
+        }
         Some(Scratch {
             defs,
             members: parts,
@@ -26293,7 +26692,7 @@ impl StaticTarget for CTarget {
         )
     }
     fn assign_field(&self, target: &str, field: &str, value: &str) -> String {
-        format!("{target}.{field} = {value};")
+        self.write_whole(&format!("{target}.{field}"), value)
     }
     // Through the log seams, as the machine's other `<log>` is
     // ([`c_log_seam`]).
@@ -26512,15 +26911,19 @@ impl StaticTarget for CTarget {
              sce_text_put_u64(&sce_said, sce_payload_code_has_bound(sce_code) ? (uint64_t){bound} : 0u); \
              {} sce_text_put_text(&sce_said, sce_refusal); \
              {} _sce_log_write(SCE_LOG_WARNING, \"<sce:lift>\", 10u, \
-             sce_line, sce_said.len); {refusal_ty} sce_why = {why}; {refused} }} }}",
+             sce_line, sce_said.len); {refused} }} }}",
             literal(&not_read),
             literal(" at '"),
             literal("', bound "),
             literal(" ("),
             literal(")"),
             absent = self.assign(lift.refusal, &self.optional_none(&refusal_ty)?),
-            why = self.record_value(&refusal_ty, &members),
-            refused = self.assign(lift.refusal, &self.optional_some(&refusal_ty, "sce_why")?),
+            // docs/adr/0175, D11: the refusal is written where the variable
+            // stands, field by field, and not built in a local first.
+            refused = self.assign(
+                lift.refusal,
+                &self.optional_some(&refusal_ty, &self.record_value(&refusal_ty, &members))?
+            ),
         ))
     }
     fn lift_import(&self) -> Option<String> {
@@ -26547,7 +26950,8 @@ impl StaticTarget for CTarget {
         overflow: &str,
         failed: &str,
     ) -> String {
-        let write = format!("{target}.data[{target}.len] = {value};");
+        // docs/adr/0175, D11: a whole value is written where the slot stands.
+        let write = self.write_whole(&format!("{target}.data[{target}.len]"), value);
         let full = format!("if ({target}.len >= {capacity}u) {{ {overflow} return; }}");
         if value_can_fail {
             format!(
@@ -27235,6 +27639,11 @@ impl StaticTarget for CTarget {
         ty: InferredType,
         failed: &str,
     ) -> String {
+        // docs/adr/0175, D11: a whole value this target spelled is made in the
+        // machine, where nothing but the place reads it, and not in a local.
+        if let Some(whole) = self.whole_of(value) {
+            return self.received_into(&self.made_place(whole.ty()), write, value, failed);
+        }
         // An optional value's type carries a bound or a document its inferred type
         // does not (docs/adr/0055), and a value of an enum is one the expression
         // layer does not type at all, so the local of either is declared of the
@@ -27253,8 +27662,9 @@ impl StaticTarget for CTarget {
             write("sce_value")
         )
     }
-    // A record made whole is computed into a local of its own type, which a C
-    // local must name.
+    // A record made whole is computed into the machine's place of its own type
+    // (docs/adr/0175, D11), which the place it is written to takes when it did
+    // not fail; a local for a type a C member cannot be named by.
     fn receiving_write_of(
         &self,
         write: &dyn Fn(&str) -> String,
@@ -27262,6 +27672,12 @@ impl StaticTarget for CTarget {
         held: &str,
         failed: &str,
     ) -> String {
+        if !self.machine.is_empty()
+            && !held.is_empty()
+            && held.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return self.received_into(&self.made_place(held), write, value, failed);
+        }
         format!(
             "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; {held} sce_value = {value}; \
              if (sce_failure_.failed) {{ {failed} return; }} {} }}",
@@ -27497,16 +27913,23 @@ impl StaticTarget for CTarget {
     fn optional_type(&self, present: &str) -> Option<String> {
         c11_optional_type(present)
     }
+    // docs/adr/0175, D11: a place takes an optional value where it stands, its
+    // flag after its present value ([`Self::put`]).
     fn optional_none(&self, present: &str) -> Option<String> {
-        Some(format!(
-            "sce_optional_{}_none()",
-            c11_optional_elem(present)?
+        Some(self.spelled(
+            format!("sce_optional_{}_none()", c11_optional_elem(present)?),
+            CWhole::Zero {
+                ty: c11_optional_type(present)?,
+            },
         ))
     }
     fn optional_some(&self, present: &str, value: &str) -> Option<String> {
-        Some(format!(
-            "sce_optional_{}_some({value})",
-            c11_optional_elem(present)?
+        Some(self.spelled(
+            format!("sce_optional_{}_some({value})", c11_optional_elem(present)?),
+            CWhole::Present {
+                ty: c11_optional_type(present)?,
+                value: value.to_string(),
+            },
         ))
     }
     // A number's and a `bool`'s are the runtime's own. A text's and a byte
@@ -27553,14 +27976,16 @@ impl StaticTarget for CTarget {
         Some(self.assign_bytes_field(&format!("{target}.value"), field, value))
     }
     // The element of a list of records, whole, as a checked index read: the
-    // failure is recorded and the read gives a zero record when the index is
-    // outside the list, which the statement around it never uses
-    // ([`StaticTarget::receiving_write_of`]). The index is read for its range and
-    // for the element, which an expression writes nothing between.
+    // failure is recorded and the read gives the list's first element when the
+    // index is outside the list, which the statement around it never uses
+    // ([`StaticTarget::receiving_write_of`]). The element is the list's own
+    // place, so a place takes it with no copy of the record made beside it
+    // (docs/adr/0175, D11). The index is read for its range and for the
+    // element, which an expression writes nothing between.
     fn record_at(&self, list: &str, index: &str) -> Option<String> {
         Some(format!(
-            "(sce_forge_checked_index_from_i(&sce_failure_, (int64_t)({index}), ({list}).len) \
-             ? ({list}).data[{index}] : (__typeof__(({list}).data[0])){{0}})"
+            "({list}).data[sce_forge_checked_index_from_i(&sce_failure_, (int64_t)({index}), \
+             ({list}).len) ? ({index}) : 0]"
         ))
     }
     // C has no closure: the present value is mapped under a test of the flag,
@@ -28048,6 +28473,11 @@ const C11_RENDERED: &str = "rendered";
 /// into before the variable takes it ([`ScratchSite::Lifted`]).
 const C11_LIFTED: &str = "lifted";
 
+/// The union of a C11 machine's `scratch` a statement makes a whole value in
+/// before a place takes it (docs/adr/0175, D11): one that can fail, or one that
+/// reads the place it is written to ([`CTarget::made_place`]).
+const C11_MADE: &str = "made";
+
 /// The member of a C11 machine's `scratch` its statements write their joins of
 /// strings into (docs/adr/0175, D11), each join into the part of it the
 /// lowering handed it ([`crate::forge::types::JoinBuffers`]).
@@ -28067,7 +28497,8 @@ pub(crate) fn c11_joined_member(held: usize) -> Option<String> {
     (held > 0).then(|| format!("    char {C11_JOINED}[{held}];"))
 }
 
-/// The member of [`C11_LIFTED`] that holds a lifted value of the type `ty`.
+/// The member of [`C11_LIFTED`] that holds a lifted value of the type `ty`, and
+/// of [`C11_MADE`] that holds a value of it made before a place takes it.
 fn c11_lifted_member(ty: &str) -> String {
     format!("of_{}", ty.trim_end_matches("_t"))
 }
@@ -37765,15 +38196,234 @@ mod tests {
                  (sm->policy.v_pick.value.frame).len = (v).len;"
             )
         );
-        // An element of a list, whole, is a checked index read of a zero record.
+        // An element of a list, whole, is a checked index read of the list's
+        // own place: the first element stands for an index outside the list,
+        // and no record is built beside the list (docs/adr/0175, D11).
         assert_eq!(
             c.record_at("sm->policy.v_items", "1").as_deref(),
             Some(
-                "(sce_forge_checked_index_from_i(&sce_failure_, (int64_t)(1), \
-                 (sm->policy.v_items).len) ? (sm->policy.v_items).data[1] : \
-                 (__typeof__((sm->policy.v_items).data[0])){0})"
+                "(sm->policy.v_items).data[sce_forge_checked_index_from_i(&sce_failure_, \
+                 (int64_t)(1), (sm->policy.v_items).len) ? (1) : 0]"
             )
         );
+    }
+
+    /// docs/adr/0175, D11: a whole value of a struct type a C11 machine's
+    /// statement writes, a record, an optional value, a text or a byte string
+    /// in the buffer of its bound and a list, is written where the place
+    /// stands, part by part, its bytes zeroed first as its expression zeroes
+    /// them: no compound literal and no answer of a function of the value's
+    /// size stands beside the place. Each statement is one block.
+    #[test]
+    fn c11_writes_a_whole_value_where_its_place_stands() {
+        let c = CTarget::new("m", "m", &std::collections::BTreeMap::new());
+        assert_eq!(
+            c.assign(
+                "sm->policy.v_due",
+                &c.optional_none("int64_t").expect("an optional number")
+            ),
+            "{ memset(&(sm->policy.v_due), 0, sizeof(sm->policy.v_due)); }"
+        );
+        assert_eq!(
+            c.assign(
+                "sm->policy.v_due",
+                &c.optional_some("double", "x").expect("an optional number")
+            ),
+            "{ memset(&(sm->policy.v_due), 0, sizeof(sm->policy.v_due)); \
+             (sm->policy.v_due).value = x; (sm->policy.v_due).present = true; }"
+        );
+        let title = c.record_string_runtime(16, "text");
+        let item = c.record_value(
+            "m_record_item_t",
+            &[
+                ("count".to_string(), "3".to_string()),
+                ("title".to_string(), title),
+            ],
+        );
+        let written = c.assign("sm->policy.v_item", &item);
+        for part in [
+            "{ memset(&(sm->policy.v_item), 0, sizeof(sm->policy.v_item)); \
+             (sm->policy.v_item).count = 3; { const char *const sce_text_ = text; ",
+            "for (; sce_at_ < 16u && sce_text_[sce_at_] != '\\0'; ++sce_at_) { \
+             ((sm->policy.v_item).title).data[sce_at_] = sce_text_[sce_at_]; } \
+             memset(&((sm->policy.v_item).title).data[sce_at_], 0, \
+             sizeof(((sm->policy.v_item).title).data) - sce_at_); } }",
+        ] {
+            assert!(written.contains(part), "`{part}` in {written}");
+        }
+        assert!(
+            !written.contains("(m_record_item_t){")
+                && !written.contains("sce_static_string_16_of("),
+            "{written}"
+        );
+        let field = c.assign_field(
+            "sm->policy.v_item",
+            "frame",
+            &c.record_bytes_runtime(4, "view"),
+        );
+        for part in [
+            "{ { const sce_forge_bytes_view_t sce_bytes_ = view; \
+             const size_t sce_held_ = sce_bytes_.len < 4u ? sce_bytes_.len : 4u; ",
+            "(sm->policy.v_item.frame).data[sce_at_] = sce_bytes_.data[sce_at_]; }",
+            "(sm->policy.v_item.frame).len = sce_held_; } }",
+        ] {
+            assert!(field.contains(part), "`{part}` in {field}");
+        }
+        let list = c.spelled(
+            "sce_static_list_uint8_4_of(src.data, src.len)".to_string(),
+            CWhole::List {
+                ty: "sce_static_list_uint8_4_t".to_string(),
+                data: "src.data".to_string(),
+                len: "src.len".to_string(),
+            },
+        );
+        let taken = c.assign("sm->policy.v_late", &list);
+        let bound = "(sizeof((sm->policy.v_late).data) / sizeof((sm->policy.v_late).data[0]))";
+        for part in [
+            "{ { const size_t sce_len_ = src.len; \
+             memset(&(sm->policy.v_late), 0, sizeof(sm->policy.v_late)); "
+                .to_string(),
+            format!("sce_at_ < sce_len_ && sce_at_ < {bound}; ++sce_at_) {{ "),
+            "(sm->policy.v_late).data[sce_at_] = (src.data)[sce_at_]; }".to_string(),
+            format!("(sm->policy.v_late).len = sce_len_ < {bound} ? sce_len_ : {bound}; }} }}"),
+        ] {
+            assert!(taken.contains(&part), "`{part}` in {taken}");
+        }
+        // A part spelled as an initializer: a map's zero storage is its bytes
+        // zeroed, and any other one a value of the member's type.
+        let keyed = c.record_value(
+            "m_record_keyed_t",
+            &[
+                ("faces".to_string(), "{ 0 }".to_string()),
+                ("rows".to_string(), "{ .len = 0u }".to_string()),
+            ],
+        );
+        assert_eq!(
+            c.assign("sm->policy.v_keyed", &keyed),
+            "{ memset(&(sm->policy.v_keyed), 0, sizeof(sm->policy.v_keyed)); \
+             memset(&((sm->policy.v_keyed).faces), 0, sizeof((sm->policy.v_keyed).faces)); \
+             (sm->policy.v_keyed).rows = (__typeof__((sm->policy.v_keyed).rows)){ .len = 0u }; }"
+        );
+        // The empty list is its bytes zeroed.
+        let empty = c.bounded_list(&SceType::Uint8, Some(4)).empty;
+        assert_eq!(
+            c.assign("sm->policy.v_late", &empty),
+            "{ memset(&(sm->policy.v_late), 0, sizeof(sm->policy.v_late)); }"
+        );
+        // Nothing is made beside the places above, so the scratch holds nothing.
+        assert!(c.scratch("m", &[]).is_none());
+        // Any other value is assigned.
+        assert_eq!(
+            c.assign("sm->policy.v_count", "3"),
+            "sm->policy.v_count = 3;"
+        );
+    }
+
+    /// docs/adr/0175, D11: a whole value a part of which reads the place it
+    /// is written to is made in the machine's scratch first, a member of the
+    /// union `made` of its type, and the place takes it whole from there; a
+    /// value that reads another variable whose name starts as the place's does
+    /// is written where the place stands. The target that spells only the
+    /// arguments of a call keeps no whole value and assigns each.
+    #[test]
+    fn c11_makes_a_value_that_reads_its_own_place_in_the_scratch() {
+        let c = CTarget::new("m", "m", &std::collections::BTreeMap::new());
+        let next = c.record_value(
+            "m_record_item_t",
+            &[(
+                "count".to_string(),
+                "sm->policy.v_item.count + 1u".to_string(),
+            )],
+        );
+        assert_eq!(
+            c.assign("sm->policy.v_item", &next),
+            "{ memset(&(sm->scratch.made.of_m_record_item), 0, \
+             sizeof(sm->scratch.made.of_m_record_item)); \
+             (sm->scratch.made.of_m_record_item).count = sm->policy.v_item.count + 1u; \
+             sm->policy.v_item = sm->scratch.made.of_m_record_item; }"
+        );
+        let other = c.record_value(
+            "m_record_item_t",
+            &[("count".to_string(), "sm->policy.v_item_count".to_string())],
+        );
+        assert!(
+            c.assign("sm->policy.v_item", &other)
+                .starts_with("{ memset(&(sm->policy.v_item), 0, sizeof(sm->policy.v_item));"),
+            "{}",
+            c.assign("sm->policy.v_item", &other)
+        );
+        let scratch = c.scratch("m", &[]).expect("a value made beside its place");
+        assert_eq!(
+            scratch.members,
+            vec!["    union {\n        m_record_item_t of_m_record_item;\n    } made;".to_string()]
+        );
+        let arguments = CTarget::arguments();
+        let argument =
+            arguments.record_value("m_record_item_t", &[("count".to_string(), "3".to_string())]);
+        assert_eq!(
+            arguments.assign("x", &argument),
+            "x = (m_record_item_t){ .count = 3 };"
+        );
+    }
+
+    /// docs/adr/0175, D11: a whole value that can fail is made in the
+    /// machine's scratch and written only when it did not, never in a local of
+    /// its type; and a variable starts at a whole value where it stands.
+    #[test]
+    fn c11_makes_a_value_that_can_fail_in_the_scratch_and_starts_a_variable_in_place() {
+        let c = CTarget::new("m", "m", &std::collections::BTreeMap::new());
+        let write = |value: &str| c.assign("sm->policy.v_picked", value);
+        assert_eq!(
+            c.receiving_write_of(&write, "list.data[0]", "m_union_shape_t", "FAILED();"),
+            "{ sce_forge_algorithm_failure_t sce_failure_ = {0}; \
+             sm->scratch.made.of_m_union_shape = list.data[0]; \
+             if (sce_failure_.failed) { FAILED(); return; } \
+             sm->policy.v_picked = sm->scratch.made.of_m_union_shape; }"
+        );
+        let maybe = c
+            .optional_some("m_union_shape_t", "list.data[0]")
+            .expect("an optional union");
+        let received = c.receiving_write(&write, &maybe, InferredType::Unknown, "FAILED();");
+        for part in [
+            "{ sce_forge_algorithm_failure_t sce_failure_ = {0}; \
+             memset(&(sm->scratch.made.of_sce_optional_record_m_union_shape), 0, \
+             sizeof(sm->scratch.made.of_sce_optional_record_m_union_shape)); \
+             (sm->scratch.made.of_sce_optional_record_m_union_shape).value = list.data[0]; \
+             (sm->scratch.made.of_sce_optional_record_m_union_shape).present = true; \
+             if (sce_failure_.failed) { FAILED(); return; } ",
+            "sm->policy.v_picked = sm->scratch.made.of_sce_optional_record_m_union_shape; }",
+        ] {
+            assert!(received.contains(part), "`{part}` in {received}");
+        }
+        assert!(!received.contains("sce_value"), "{received}");
+
+        let label = c
+            .string_storage(8, "\"hi\"")
+            .expect("a text in a buffer")
+            .init;
+        assert_eq!(
+            c.start_in_place("v_label", &label).as_deref(),
+            Some(
+                "{ memset(&(sm->policy.v_label), 0, sizeof(sm->policy.v_label)); \
+                 memcpy((sm->policy.v_label).data, \"hi\", sizeof(\"hi\") < \
+                 sizeof((sm->policy.v_label).data) ? sizeof(\"hi\") : \
+                 sizeof((sm->policy.v_label).data)); }"
+            )
+        );
+        let blank = c
+            .string_storage(8, "\"\"")
+            .expect("a text in a buffer")
+            .init;
+        assert_eq!(
+            c.start_in_place("v_label", &blank).as_deref(),
+            Some("{ memset(&(sm->policy.v_label), 0, sizeof(sm->policy.v_label)); }")
+        );
+        let key = c.bytes_storage(2, "{ 0 }").expect("bytes in a buffer").init;
+        assert_eq!(
+            c.start_in_place("v_key", &key).as_deref(),
+            Some("{ memset(&(sm->policy.v_key), 0, sizeof(sm->policy.v_key)); }")
+        );
+        assert_eq!(c.start_in_place("v_count", "0"), None);
     }
 
     const COUNTER: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"

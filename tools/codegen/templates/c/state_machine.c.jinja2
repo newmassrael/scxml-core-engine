@@ -6353,13 +6353,23 @@ SCE_SM_FN static sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_cons
        of the document's. The component reads the run's value into it before the initial
        configuration is entered, so it starts at a value nothing reads: its type's zero,
        or for an enum the variant its document declares first. */
+{% if field.start %}
+    {{ field.start }}
+{% else %}
     sm->policy.{{ field.name }} = {{ module_parameter_starts[field.id] }};
+{% endif %}
 {% elif field.saved_kind in ["map", "set"] %}
     /* docs/adr/0108, D8: the map starts empty under the next seed drawn from the one
        the construction was given; its storage the memset above cleared. */
     {{ field.init }}
 {% elif field.saved_kind != "list" and field.saved_kind != "record_list" %}
+{% if field.start %}
+    /* docs/adr/0175, D11: the value is written where the variable stands, part by
+       part, so no frame holds a value of the variable's size. */
+    {{ field.start }}
+{% else %}
     sm->policy.{{ field.name }} = {{ field.init }};
+{% endif %}
 {% if field.starts_maps %}
     /* docs/adr/0108, D13 item 2: each map the record holds starts empty where the record
        stands, each under a seed of its own drawn from the next one drawn from the seed the
@@ -8444,13 +8454,21 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_invoked_accept({{ csym_prefix }
     if (params != NULL && params->has_{{ field.name }}) {
         sm->policy.{{ field.name }} = params->{{ field.name }};
     } else {
+{% if field.start %}
+        {{ field.start }}
+{% else %}
         sm->policy.{{ field.name }} = {{ field.init }};
+{% endif %}
     }
 {% elif field.saved_kind in ["map", "set"] %}
     /* docs/adr/0108, D8: declared again empty, under the seed `_invoked_begin` started it with. */
     sce_map_clear(&sm->policy.{{ field.name }});
 {% elif field.saved_kind != "list" and field.saved_kind != "record_list" %}
+{% if field.start %}
+    {{ field.start }}
+{% else %}
     sm->policy.{{ field.name }} = {{ field.init }};
+{% endif %}
 {% if field.starts_maps %}
     /* docs/adr/0108, D13 item 2: declared again, each map the record holds empty under the
        seed `_invoked_begin` started it with. */

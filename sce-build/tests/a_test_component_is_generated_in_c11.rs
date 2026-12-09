@@ -958,7 +958,9 @@ fn a_module_parameter_is_read_from_the_run_before_the_machine_starts() {
 
 /// §11.8: a byte string module parameter is read back held to its bound, as a
 /// restored byte string is, and a text by the reader of its bounded buffer;
-/// each starts at the empty value of the buffer of its bound.
+/// each starts at the empty value of the buffer of its bound, its bytes zeroed
+/// where it stands and never assigned a value of the bound built beside it
+/// (docs/adr/0175, D11).
 #[test]
 fn a_bounded_module_parameter_is_read_back_held_to_its_bound() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -986,8 +988,8 @@ fn a_bounded_module_parameter_is_read_back_held_to_its_bound() {
     std::fs::write(&path, component).expect("the component is written");
     let code = text_at(&path);
     for needle in [
-        "\n    sm->policy.v_key = (sce_static_bytes_2_t){ { 0 }, 0 };\n",
-        "\n    sm->policy.v_label = (sce_static_string_8_t){ { 0 } };\n",
+        "\n    { memset(&(sm->policy.v_key), 0, sizeof(sm->policy.v_key)); }\n",
+        "\n    { memset(&(sm->policy.v_label), 0, sizeof(sm->policy.v_label)); }\n",
         "\n    sce_static_bytes_2_t read1;\n",
         "\n    sce_static_string_8_t read2;\n",
         "!sce_saved_read_bytes(raw1, \"key\", (read1).data, 2u, &(read1).len, err)",

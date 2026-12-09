@@ -161,9 +161,11 @@ fn each_read_and_write_is_spelled_by_the_cases_the_tests_leave() {
 }
 
 /// Pinned by `union_variable_field` (`sce-build/src/forge/static_lowering.rs`),
-/// `C11Composed::union_value` and `C11Composed::copy_present_into`: a variable
-/// of the union starts at the case its `<sce:set>`s build, one that may be
-/// absent starts absent, and a union put into one whole is made present.
+/// `C11Composed::union_value`, `C11Composed::copy_present_into` and
+/// `CTarget::put`: a variable of the union starts at the case its `<sce:set>`s
+/// build, one that may be absent starts absent, its bytes zeroed where it
+/// stands, and a union put into one whole is made present there, its value and
+/// then its flag, with no optional value built beside it (docs/adr/0175, D11).
 #[test]
 fn a_union_variable_starts_built_or_absent_and_is_put_in_whole() {
     let code = machine();
@@ -171,9 +173,10 @@ fn a_union_variable_starts_built_or_absent_and_is_put_in_whole() {
         &code,
         &[
             "static_union_union_union_shape_case_rect((static_union_record_rect_t){ .width = ",
-            "sm->policy.v_kept = sce_optional_record_static_union_union_union_shape_none();",
-            "sm->policy.v_lifted = sce_optional_record_static_union_union_union_shape_none();",
-            "sce_optional_record_static_union_union_union_shape_some((",
+            "{ memset(&(sm->policy.v_kept), 0, sizeof(sm->policy.v_kept)); }",
+            "{ memset(&(sm->policy.v_lifted), 0, sizeof(sm->policy.v_lifted)); }",
+            "{ memset(&(sm->policy.v_kept), 0, sizeof(sm->policy.v_kept)); (sm->policy.v_kept).value = (",
+            "(sm->policy.v_kept).present = true; }",
             "SCE_OPTIONAL_DECLARE_RECORD(record_static_union_union_union_shape, \
              static_union_union_union_shape_t)",
         ],

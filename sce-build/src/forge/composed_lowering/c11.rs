@@ -157,6 +157,11 @@ pub struct C11Composed<'a> {
     /// the statechart holds it by: what an enum's declared name is written by.
     enums: BTreeMap<String, String>,
     reached: RefCell<Reached>,
+    /// docs/adr/0175, D11: where the machine's target keeps each whole value
+    /// its code spelled ([`crate::forge::static_lowering::CWhole`]), so a
+    /// place takes a value a walk made where it stands. `None` for a walk whose
+    /// values no statement of the machine writes.
+    wholes: Option<crate::forge::static_lowering::CWholes>,
 }
 
 impl<'a> C11Composed<'a> {
@@ -167,7 +172,38 @@ impl<'a> C11Composed<'a> {
             machine,
             enums,
             reached: RefCell::new(Reached::default()),
+            wholes: None,
         }
+    }
+
+    /// This spelling, keeping each whole value it spells in `wholes`, the
+    /// machine's target's (docs/adr/0175, D11).
+    pub(crate) fn keeping_wholes(
+        mut self,
+        wholes: Option<crate::forge::static_lowering::CWholes>,
+    ) -> Self {
+        self.wholes = wholes;
+        self
+    }
+
+    /// `text`, the spelling of the whole value `whole`, kept where the
+    /// machine's target keeps its own ([`Self::keeping_wholes`]).
+    fn spelled(&self, text: String, whole: crate::forge::static_lowering::CWhole) -> String {
+        crate::forge::static_lowering::c11_spelled(self.wholes.as_ref(), text, whole)
+    }
+
+    /// The list of the type `list_ty` made of the `{value}.len` elements at
+    /// `{value}.{items}` by the constructor its declaration holds
+    /// (`c11_list_def`), kept as a whole a place takes where it stands.
+    fn list_of(&self, list_ty: &str, value: &str, items: &str) -> String {
+        self.spelled(
+            format!("{}_of({value}.{items}, {value}.len)", stem(list_ty)),
+            crate::forge::static_lowering::CWhole::List {
+                ty: list_ty.to_string(),
+                data: format!("{value}.{items}"),
+                len: format!("{value}.len"),
+            },
+        )
     }
 
     /// The declarations of the types the walks reached since the last call,
@@ -1145,8 +1181,7 @@ impl ComposedSpelling for C11Composed<'_> {
                     | ValueType::Inductive { .. } => return None,
                 };
                 let list = self.list_type(&elem, max.max);
-                let value = value_of(held);
-                Some(format!("{}_of({value}.items, {value}.len)", stem(&list)))
+                Some(self.list_of(&list, &value_of(held), "items"))
             }
             ValueType::Optional { .. }
             | ValueType::Record { .. }
@@ -1263,8 +1298,7 @@ impl ComposedSpelling for C11Composed<'_> {
             return None;
         };
         if copied_as_it_is(elem) {
-            let value = value_of(held);
-            return Some(format!("{}_of({value}.items, {value}.len)", stem(list_ty)));
+            return Some(self.list_of(list_ty, &value_of(held), "items"));
         }
         let from = c11_unit_type(unit).ok()?;
         let capacity = max.max;
@@ -1312,17 +1346,32 @@ impl ComposedSpelling for C11Composed<'_> {
     }
     // The buffer of the larger bound, filled from the text, which fits it.
     fn copy_text(&self, max: u32, held: &Held) -> String {
-        format!(
-            "{}({}.data)",
-            crate::forge::static_lowering::c_string_storage_of(max),
-            value_of(held)
+        let text = format!("{}.data", value_of(held));
+        self.spelled(
+            format!(
+                "{}({text})",
+                crate::forge::static_lowering::c_string_storage_of(max)
+            ),
+            crate::forge::static_lowering::CWhole::Text {
+                ty: crate::forge::static_lowering::c_string_storage_type(max),
+                capacity: max,
+                text,
+            },
         )
     }
     fn copy_bytes(&self, max: u32, held: &Held) -> String {
         let value = value_of(held);
-        format!(
-            "{}((sce_forge_bytes_view_t){{ {value}.data, {value}.len }})",
-            crate::forge::static_lowering::c_bytes_storage_of(max)
+        let view = format!("(sce_forge_bytes_view_t){{ {value}.data, {value}.len }}");
+        self.spelled(
+            format!(
+                "{}({view})",
+                crate::forge::static_lowering::c_bytes_storage_of(max)
+            ),
+            crate::forge::static_lowering::CWhole::Bytes {
+                ty: crate::forge::static_lowering::c_bytes_storage_type(max),
+                capacity: max,
+                view,
+            },
         )
     }
     fn copy_optional(&self, _held: &Held, _elem: &str, _elem_ty: &str) -> String {
@@ -1344,7 +1393,13 @@ impl ComposedSpelling for C11Composed<'_> {
                 "every C11 type a part is held in ends in `_t` or is a scalar: `{present}`"
             )
         };
-        format!("sce_optional_{name}_some({value})")
+        self.spelled(
+            format!("sce_optional_{name}_some({value})"),
+            crate::forge::static_lowering::CWhole::Present {
+                ty: format!("sce_optional_{name}_t"),
+                value: value.to_string(),
+            },
+        )
     }
     fn copy_list(&self, _held: &Held, _elem: &str, _elem_ty: &str) -> String {
         unreachable!(
@@ -1359,8 +1414,7 @@ impl ComposedSpelling for C11Composed<'_> {
         if !copied_as_it_is(elem) {
             unreachable!("{C11_COPIES_ELEMENTS_AS_THEY_ARE}: `{elem}`")
         }
-        let value = value_of(held);
-        format!("{}_of({value}.data, {value}.len)", stem(list_ty))
+        self.list_of(list_ty, &value_of(held), "data")
     }
 
     // A record that holds a composition carries its saved form in the
@@ -1590,12 +1644,21 @@ impl ComposedSpelling for C11Composed<'_> {
             .iter()
             .map(|(id, value)| format!(".{id} = {value}"))
             .collect();
-        Some(format!("({ty}){{ {} }}", members.join(", ")))
+        Some(self.spelled(
+            format!("({ty}){{ {} }}", members.join(", ")),
+            crate::forge::static_lowering::CWhole::Record {
+                ty: ty.to_string(),
+                fields: fields.to_vec(),
+            },
+        ))
     }
     // The list's struct of no element: the library's `{len, data[bound]}`,
     // its length zero (`c11_list_def`).
     fn empty_list(&self, ty: &str) -> Option<String> {
-        Some(format!("({ty}){{ .len = 0u }}"))
+        Some(self.spelled(
+            format!("({ty}){{ .len = 0u }}"),
+            crate::forge::static_lowering::CWhole::Zero { ty: ty.to_string() },
+        ))
     }
     // The type `sce/c/forge/map.h` declares for the key, the value and the
     // bound, named by them as a map variable's is
@@ -2106,6 +2169,44 @@ mod tests {
             "m",
             [("Level".to_string(), "level_enum_t".to_string())].into(),
         )
+    }
+
+    /// docs/adr/0175, D11: the spelling a machine's target hands out keeps each
+    /// whole value it spells where the target keeps its own, so a place takes
+    /// it part by part; a spelling handed nowhere keeps none.
+    #[test]
+    fn the_values_a_machine_s_walk_makes_whole_are_kept_by_its_target() {
+        use crate::forge::static_lowering::{CWhole, CWholes};
+        let wholes = CWholes::default();
+        let spelling = c11().keeping_wholes(Some(wholes.clone()));
+        let record = spelling
+            .record_of("m_record_item_t", &[("id".to_string(), "1".to_string())])
+            .expect("a record");
+        let empty = spelling
+            .empty_list("sce_static_list_uint8_2_t")
+            .expect("a list");
+        let present = spelling.copy_present_into("v", "int64_t");
+        let kept = wholes.lock().expect("the wholes");
+        assert!(
+            matches!(kept.get(&record), Some(CWhole::Record { ty, fields })
+                if ty == "m_record_item_t" && fields.len() == 1),
+            "{kept:?}"
+        );
+        assert!(
+            matches!(kept.get(&empty), Some(CWhole::Zero { ty }) if ty == "sce_static_list_uint8_2_t"),
+            "{kept:?}"
+        );
+        assert!(
+            matches!(kept.get(&present), Some(CWhole::Present { ty, value })
+                if ty == "sce_optional_int64_t" && value == "v"),
+            "{kept:?}"
+        );
+        drop(kept);
+        // A spelling that keeps none spells the same text.
+        assert_eq!(
+            c11().record_of("m_record_item_t", &[("id".to_string(), "1".to_string())]),
+            Some(record)
+        );
     }
 
     /// A `record:R` variable of a record that holds a composition starts at the
