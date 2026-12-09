@@ -18291,9 +18291,13 @@ enum FormalCommand {
     /// D9), each by its name, `<kind>:<document>:<node>:<invariant>:<case>`,
     /// stable while the document keeps the node, its statement, the dischargers
     /// that take it, the inputs it reads by their digests and its key, the
-    /// digest of everything its discharge is a function of. A document of
-    /// another kind is listed with its source hash, and derives none yet; the
-    /// kinds of obligation not derived yet are listed apart. A person reads one
+    /// digest of everything its discharge is a function of. Of the properties
+    /// of a deployment given with an exploration that composes the same
+    /// deployment, each discharge and each guarantee of several machines the
+    /// module of the discharges states, a discharge that can stand by nothing
+    /// as `FALSE` and why (docs/adr/0214, D15). Any other document of another
+    /// kind is listed with its source hash, and derives none yet; the kinds of
+    /// obligation not derived yet are listed apart. A person reads one
     /// line per obligation; with `--error-format=json` the manifest is one line
     /// of JSON (`schemas/sce-obligations.v1.schema.json`), a build output never
     /// committed. A document with no model is `formal/no-translation` (exit

@@ -26,8 +26,19 @@
 //! on an unreachable state. The kinds of D2, D3 and D10 the generator does not
 //! derive yet are listed apart, each with the step of docs/adr/0169's order of
 //! work that derives it, so a manifest never reads as complete when it is not.
-//! A document of another kind than a statechart derives none of them yet, and
-//! is listed with its source hash.
+//!
+//! The second kind is a composition's (docs/adr/0214, D15): where the set
+//! holds the properties of a deployment and an exploration of the same
+//! deployment that writes `<sce:composed/>`, each statement the module of the
+//! discharges holds is an obligation of the properties document. That is
+//! each discharge, of an assumption a discharge names, by each machine that
+//! sends its machine events, and each guarantee of several machines; a
+//! discharge that can stand by nothing is listed with the statement `FALSE`
+//! and why. TLC decides each, under the module's specification. Whether a
+//! guarantee holds of its machine alone, and whether that machine's every
+//! macrostep ends, are that machine's own judgement and no obligation of
+//! this kind. Any other document of another kind than a statechart derives
+//! nothing yet, and is listed with its source hash.
 //!
 //! The manifest is a build output, never committed (docs/adr/0097): the judge
 //! and the editor compute it. Its wire form is
@@ -40,7 +51,9 @@ use serde::Serialize;
 use super::discharge::{sha256_hex, KeyInputs};
 use super::document_flat::capacity_constants;
 use super::document_model::{self, Options, Slots, SEMANTICS_MODULES};
-use super::properties::Unread;
+use super::properties::composition::{self, By, Kept, SPEC};
+use super::properties::deployment::{self, Member};
+use super::properties::{read_composition, Unread};
 use super::theorems::Action;
 use super::toolchain;
 use super::FormalError;
@@ -59,6 +72,17 @@ pub const VERSION: u32 = 1;
 
 /// The kind of a statechart's inductive obligations.
 pub const INDUCTIVE: &str = "inductive";
+
+/// The kind of a composition's obligations (docs/adr/0214, D15).
+pub const COMPOSITION: &str = "composition";
+
+/// The dischargers of an obligation of a composition: TLC, which runs the
+/// module of the discharges with the statement as its invariant.
+pub const COMPOSITION_DISCHARGERS: &[&str] = &["tlc"];
+
+/// The statement of a discharge that can stand by nothing: no discharger
+/// shows it.
+pub const UNSTATED: &str = "FALSE";
 
 /// The node an obligation of the whole machine is of: the document's root.
 pub const ROOT_NODE: &str = "/scxml";
@@ -159,6 +183,23 @@ pub struct Document {
     /// The model its obligations are stated of, where it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelRecord>,
+    /// Of the properties of a deployment, the composition its obligations
+    /// are stated of, where the set holds an exploration that composes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub composition: Option<CompositionRecord>,
+}
+
+/// The module of the discharges a composition's obligations are stated of
+/// (docs/adr/0214, D9 and D15).
+#[derive(Debug, Clone, Serialize)]
+pub struct CompositionRecord {
+    /// The exploration that composes the deployment, by the path it was
+    /// given as.
+    pub exploration: String,
+    pub module: String,
+    pub module_sha256: String,
+    /// The digest of the semantics the module extends.
+    pub semantics_sha256: String,
 }
 
 /// The flat module a statechart's inductive obligations are stated of.
@@ -193,12 +234,45 @@ pub struct Obligation {
     pub node: &'static str,
     pub statement: String,
     pub dischargers: &'static [&'static str],
-    pub inputs: Inputs,
+    pub inputs: ObligationInputs,
     /// The digest of everything its discharge is a function of.
     pub key: String,
+    /// Where the statement is `FALSE`, a discharge that can stand by
+    /// nothing: why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
-/// What an obligation reads, each by its digest.
+/// What an obligation reads, by its kind.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum ObligationInputs {
+    Inductive(Inputs),
+    Composition(CompositionInputs),
+}
+
+/// What an obligation of a composition reads, each by its digest: the two
+/// documents of the deployment, the documents of the machines it is of, the
+/// binding between them and the module of the discharges.
+#[derive(Debug, Clone, Serialize)]
+pub struct CompositionInputs {
+    /// The source hash of the properties of the deployment.
+    pub document: String,
+    /// The source hash of the exploration that composes it.
+    pub exploration: String,
+    /// The source hash of the document each machine it is of is read by:
+    /// a machine's contract, or its own document where what is read is the
+    /// sends it makes, the receiver first.
+    pub documents: Vec<String>,
+    /// The sha256 of what carries the events between those machines.
+    pub binding: String,
+    /// The sha256 of the module of the discharges.
+    pub model: String,
+    /// The semantics the module extends.
+    pub semantics: String,
+}
+
+/// What an inductive obligation reads, each by its digest.
 #[derive(Debug, Clone, Serialize)]
 pub struct Inputs {
     /// The document's source hash.
@@ -276,6 +350,7 @@ pub fn derive(
                 document: shown,
                 kind,
                 model: None,
+                composition: None,
             });
             continue;
         }
@@ -344,9 +419,226 @@ pub fn derive(
             kind,
             source_hash: stated.inputs.document.clone(),
             model: Some(record),
+            composition: None,
         });
     }
+    // docs/adr/0214, D15: the properties of a deployment with the one
+    // exploration of the set that composes the same deployment. Each
+    // document was pushed in the order given, so the place of a path is the
+    // place of its record.
+    for (at, properties) in documents.iter().enumerate() {
+        if manifest.documents[at].kind != "properties" {
+            continue;
+        }
+        let mut composing: Option<(usize, deployment::Documents)> = None;
+        for (other, exploration) in documents.iter().enumerate() {
+            if manifest.documents[other].kind != "exploration" {
+                continue;
+            }
+            let Some(read) = read_composition(properties, exploration, reading)? else {
+                continue;
+            };
+            if let Some((first, _)) = &composing {
+                return Err(Unread::Formal(FormalError::Declaration {
+                    manifest: manifest.documents[at].document.clone(),
+                    problems: vec![format!(
+                        "is composed by the explorations {} and {}, and a set of documents \
+                         states each discharge of the deployment once (docs/adr/0214, D15)",
+                        manifest.documents[*first].document, manifest.documents[other].document
+                    )],
+                }));
+            }
+            composing = Some((other, read));
+        }
+        let Some((other, read)) = composing else {
+            continue;
+        };
+        let shown = manifest.documents[at].document.clone();
+        let exploration = manifest.documents[other].document.clone();
+        let (record, obligations) =
+            composed_obligations(&shown, &exploration, &read, reading, &semantics, &tools)?;
+        manifest.documents[at].composition = Some(record);
+        manifest.obligations.extend(obligations);
+    }
     Ok(manifest)
+}
+
+/// The obligations of the composition `documents` read, the properties
+/// `shown` and the exploration `exploration` as given (docs/adr/0214,
+/// D15): each discharge, of each assumption a discharge names by each machine
+/// that sends its machine events, and each guarantee of several machines;
+/// or what the composition refuses.
+fn composed_obligations(
+    shown: &str,
+    exploration: &str,
+    documents: &deployment::Documents,
+    reading: document_model::Reading<'_>,
+    semantics: &str,
+    tools: &[(&'static str, &str); 3],
+) -> Result<(CompositionRecord, Vec<Obligation>), Unread> {
+    let written = composition::write(documents).map_err(Unread::Formal)?;
+    let record = CompositionRecord {
+        exploration: exploration.to_string(),
+        module: written.module.clone(),
+        module_sha256: sha256_hex(written.text.as_bytes()),
+        semantics_sha256: semantics.to_string(),
+    };
+    let stated = StatedComposition {
+        document: shown,
+        written: &written,
+        semantics,
+        tools,
+        document_hash: source_hash(&documents.properties.path, shown, reading)?,
+        exploration_hash: source_hash(&documents.exploration.path, exploration, reading)?,
+        model: record.module_sha256.clone(),
+    };
+    let members = &documents.members;
+    let mut obligations = Vec::new();
+    for assumption in &written.assumptions {
+        let receiver = &members[assumption.of];
+        let invariant = format!("{}.{}", receiver.name, assumption.req);
+        for sender in &assumption.senders {
+            let from = sender.member.map(|at| &members[at]);
+            let mut read = vec![read_by(receiver, false, reading)?];
+            if let Some(from) = from {
+                read.push(read_by(
+                    from,
+                    matches!(sender.by, By::Document { .. }),
+                    reading,
+                )?);
+            }
+            let carried = match from {
+                Some(from) => from.carried_to(receiver),
+                None => format!("`{}` is no member of the exploration", sender.name),
+            };
+            let (statement, why) = match &sender.by {
+                By::Guarantee { obligation, .. } | By::Document { obligation } => {
+                    (Some(obligation.as_str()), None)
+                }
+                By::Nothing { why } | By::Unpromised { why, .. } => (None, Some(why.clone())),
+            };
+            obligations.push(stated.obligation(
+                &invariant,
+                &sender.name,
+                statement,
+                why,
+                read,
+                &carried,
+            ));
+        }
+    }
+    for kept in &written.guarantees {
+        let Kept::Joined(joined) = kept else {
+            continue;
+        };
+        let at: Vec<&Member> = joined.members.iter().map(|m| &members[*m]).collect();
+        let mut read = Vec::with_capacity(at.len());
+        let mut carried = Vec::new();
+        for from in &at {
+            read.push(read_by(from, false, reading)?);
+            for to in at.iter().filter(|to| to.name != from.name) {
+                carried.push(format!(
+                    "{} to {}: {}",
+                    from.name,
+                    to.name,
+                    from.carried_to(to)
+                ));
+            }
+        }
+        let case: Vec<&str> = at.iter().map(|member| member.name.as_str()).collect();
+        obligations.push(stated.obligation(
+            &joined.req,
+            &case.join("+"),
+            Some(joined.obligation.as_str()),
+            None,
+            read,
+            &carried.join("\n"),
+        ));
+    }
+    Ok((record, obligations))
+}
+
+/// The source hash of the document a composition reads `member` by: its
+/// contract, or its own document where what is read is the sends it makes
+/// (`sends`) or the deployment names no contract of it.
+fn read_by(
+    member: &Member,
+    sends: bool,
+    reading: document_model::Reading<'_>,
+) -> Result<String, Unread> {
+    let path = match (&member.contract, sends) {
+        (Some(contract), false) => &contract.properties.path,
+        _ => &member.documents.machine.path,
+    };
+    source_hash(path, &path.to_string_lossy(), reading)
+}
+
+/// What every obligation of one composition is stated over.
+struct StatedComposition<'a> {
+    document: &'a str,
+    written: &'a composition::Composition,
+    semantics: &'a str,
+    tools: &'a [(&'static str, &'a str); 3],
+    document_hash: String,
+    exploration_hash: String,
+    /// The sha256 of the module of the discharges.
+    model: String,
+}
+
+impl StatedComposition<'_> {
+    /// The obligation of `invariant` in `case`: that the module of the
+    /// discharges holds the invariant `statement` names, or, where it names
+    /// none, `FALSE` for the reason `why`. `read` is the source hash of
+    /// each document of a machine it is of, and `carried` what carries the
+    /// events between them.
+    fn obligation(
+        &self,
+        invariant: &str,
+        case: &str,
+        statement: Option<&str>,
+        why: Option<String>,
+        read: Vec<String>,
+        carried: &str,
+    ) -> Obligation {
+        let (statement, config) = match statement {
+            Some(operator) => (
+                format!("{SPEC} => []{operator}"),
+                self.written.config(operator),
+            ),
+            None => (UNSTATED.to_string(), String::new()),
+        };
+        let mut key = KeyInputs::obligation(COMPOSITION)
+            .field("statement", statement.as_bytes())
+            .field("why", why.as_deref().unwrap_or_default().as_bytes())
+            .field("module", self.written.text.as_bytes())
+            .field("config", config.as_bytes())
+            .field("semantics", self.semantics.as_bytes())
+            .field("binding", carried.as_bytes());
+        for (tool, sha256) in self.tools {
+            key = key.field(tool, sha256.as_bytes());
+        }
+        Obligation {
+            name: format!(
+                "{COMPOSITION}:{}:{ROOT_NODE}:{invariant}:{case}",
+                self.document
+            ),
+            kind: COMPOSITION,
+            document: self.document.to_string(),
+            node: ROOT_NODE,
+            statement,
+            dischargers: COMPOSITION_DISCHARGERS,
+            inputs: ObligationInputs::Composition(CompositionInputs {
+                document: self.document_hash.clone(),
+                exploration: self.exploration_hash.clone(),
+                documents: read,
+                binding: sha256_hex(carried.as_bytes()),
+                model: self.model.clone(),
+                semantics: self.semantics.to_string(),
+            }),
+            key: key.key().as_str().to_string(),
+            why,
+        }
+    }
 }
 
 /// What every inductive obligation of one document is stated over.
@@ -379,8 +671,9 @@ impl Stated<'_> {
             node: ROOT_NODE,
             statement,
             dischargers: INDUCTIVE_DISCHARGERS,
-            inputs: self.inputs.clone(),
+            inputs: ObligationInputs::Inductive(self.inputs.clone()),
             key: key.key().as_str().to_string(),
+            why: None,
         }
     }
 }
@@ -455,8 +748,8 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
             .iter()
             .filter(|o| o.document == document.document)
             .collect();
-        match &document.model {
-            Some(model) => lines.push(format!(
+        match (&document.model, &document.composition) {
+            (Some(model), _) => lines.push(format!(
                 "{}: {} obligation(s) of the flat module {}, {} candidate(s) by {} action(s) and the initial states",
                 document.document,
                 of.len(),
@@ -464,13 +757,26 @@ pub fn listing(manifest: &Manifest) -> Vec<String> {
                 model.invariant.len(),
                 model.actions.len()
             )),
-            None => lines.push(format!(
+            (None, Some(composition)) => lines.push(format!(
+                "{}: {} obligation(s) of the composition {} names, in the module {}",
+                document.document,
+                of.len(),
+                composition.exploration,
+                composition.module
+            )),
+            (None, None) => lines.push(format!(
                 "{}: a document of sce:kind=\"{}\", of which no obligation is derived yet",
                 document.document, document.kind
             )),
         }
         for obligation in of {
-            lines.push(format!("  {}: {}", obligation.name, obligation.statement));
+            match &obligation.why {
+                Some(why) => lines.push(format!(
+                    "  {}: {} ({why})",
+                    obligation.name, obligation.statement
+                )),
+                None => lines.push(format!("  {}: {}", obligation.name, obligation.statement)),
+            }
         }
     }
     for underived in &manifest.underived {
@@ -678,6 +984,290 @@ mod tests {
         assert_eq!(manifest.documents[0].kind, "enum");
         assert!(manifest.documents[0].model.is_none());
         assert_eq!(manifest.documents[0].source_hash.len(), 64);
+    }
+
+    /// A document of the fixture the properties judge is run on.
+    fn guard(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/formal_properties")
+            .join(name)
+    }
+
+    /// The manifest of `documents` at no limits, or the test fails with what
+    /// refused it.
+    fn derived(documents: &[PathBuf]) -> Manifest {
+        match derive(documents, no_limits(), document_model::Reading::default()) {
+            Ok(manifest) => manifest,
+            Err(Unread::Document(refused)) => panic!("refused: {refused:?}"),
+            Err(Unread::Formal(err)) => panic!("refused: {err}"),
+        }
+    }
+
+    /// What a composition's obligation reads, which every one of them has.
+    fn composition_inputs(obligation: &Obligation) -> &CompositionInputs {
+        match &obligation.inputs {
+            ObligationInputs::Composition(inputs) => inputs,
+            ObligationInputs::Inductive(_) => panic!("{} reads a flat module", obligation.name),
+        }
+    }
+
+    /// The obligation of `manifest` named `name`.
+    fn named<'m>(manifest: &'m Manifest, name: &str) -> &'m Obligation {
+        manifest
+            .obligations
+            .iter()
+            .find(|obligation| obligation.name == name)
+            .unwrap_or_else(|| panic!("no obligation {name} in {:?}", listing(manifest)))
+    }
+
+    /// The errors `instance` breaks the obligations schema with.
+    fn schema_errors(instance: &Value) -> Vec<String> {
+        let schema = schema();
+        let mut found = Vec::new();
+        if let Err(errors) = validator(&schema).validate(instance) {
+            found.extend(errors.map(|e| e.to_string()));
+        }
+        found
+    }
+
+    /// docs/adr/0214, D15: the properties of the yard with the exploration
+    /// that composes it state each discharge of the module of the discharges
+    /// as an obligation of the properties: the post's assumption by the
+    /// gate's guarantee, the gate's by the post's and by what the bell's
+    /// document sends. Turns red if a discharge is left out or stated of
+    /// another invariant (the loops over the assumptions and their senders in
+    /// `composed_obligations`), if the statement is not the invariant under
+    /// the module's specification, or if the manifest leaves its schema.
+    #[test]
+    fn a_composition_states_each_discharge_as_an_obligation_of_its_properties() {
+        let properties = guard("guard_properties.scxml");
+        let exploration = guard("guard_composed_exploration.scxml");
+        let manifest = derived(&[properties.clone(), exploration.clone()]);
+        let shown = properties.to_string_lossy().into_owned();
+        let names: Vec<&str> = manifest
+            .obligations
+            .iter()
+            .map(|o| o.name.as_str())
+            .collect();
+        let expected: Vec<String> = [
+            "post.POST-ENV-1:gate",
+            "gate.GATE-ENV-1:post",
+            "gate.GATE-ENV-1:bell",
+        ]
+        .iter()
+        .map(|tail| format!("composition:{shown}:/scxml:{tail}"))
+        .collect();
+        assert_eq!(names, expected);
+        let statements: Vec<&str> = manifest
+            .obligations
+            .iter()
+            .map(|o| o.statement.as_str())
+            .collect();
+        assert_eq!(
+            statements,
+            [
+                "DischargeSpec => []Discharge1x2",
+                "DischargeSpec => []Discharge2x1",
+                "DischargeSpec => []Silent2x3",
+            ]
+        );
+        for obligation in &manifest.obligations {
+            assert_eq!(obligation.kind, COMPOSITION);
+            assert_eq!(obligation.document, shown);
+            assert_eq!(obligation.dischargers, ["tlc"]);
+            assert!(obligation.why.is_none());
+            assert_eq!(composition_inputs(obligation).documents.len(), 2);
+        }
+        // The gate's contract is read by both of its discharges, first.
+        let by_post = composition_inputs(&manifest.obligations[1]);
+        let by_bell = composition_inputs(&manifest.obligations[2]);
+        assert_eq!(by_post.documents[0], by_bell.documents[0]);
+        assert_ne!(by_post.documents[1], by_bell.documents[1]);
+        let keys: std::collections::BTreeSet<&str> = manifest
+            .obligations
+            .iter()
+            .map(|o| o.key.as_str())
+            .collect();
+        assert_eq!(keys.len(), 3, "two obligations share a key");
+
+        assert_eq!(manifest.documents.len(), 2);
+        let record = manifest.documents[0]
+            .composition
+            .as_ref()
+            .expect("the properties are stated of their composition");
+        assert_eq!(record.module, "guard_propertiesDischarge");
+        assert_eq!(record.exploration, exploration.to_string_lossy());
+        assert!(manifest.documents[1].composition.is_none());
+        let instance = serde_json::to_value(&manifest).expect("the manifest is JSON");
+        let found = schema_errors(&instance);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    /// docs/adr/0214, D15: a discharge that can stand by nothing, here by a
+    /// machine that binds the gate and is no member of the exploration, is
+    /// listed with the statement `FALSE` and why, so a manifest never reads
+    /// as if it could be discharged. Turns red if such a discharge is left
+    /// out, or given a statement a discharger could show.
+    #[test]
+    fn a_discharge_that_stands_by_nothing_is_false_and_says_why() {
+        let properties = guard("guard_properties.scxml");
+        let manifest = derived(&[
+            properties.clone(),
+            guard("guard_composed_pair_exploration.scxml"),
+        ]);
+        let shown = properties.to_string_lossy().into_owned();
+        let bell = named(
+            &manifest,
+            &format!("composition:{shown}:/scxml:gate.GATE-ENV-1:bell"),
+        );
+        assert_eq!(bell.statement, UNSTATED);
+        let why = bell.why.as_deref().expect("why it stands by nothing");
+        assert!(why.contains("is no member the exploration names"), "{why}");
+        assert_eq!(composition_inputs(bell).documents.len(), 1);
+        let instance = serde_json::to_value(&manifest).expect("the manifest is JSON");
+        let found = schema_errors(&instance);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    /// docs/adr/0214, D15: an obligation of a composition is keyed by what
+    /// carries the events between its machines. With the post's binding for
+    /// the gate promising the order it sends in, the module of the discharges
+    /// is as it was and the key of the gate's assumption by the post moves,
+    /// while the post's by the gate, over a binding that did not change,
+    /// stays. Turns red if the binding is no input of the key.
+    #[test]
+    fn a_composition_obligation_is_keyed_by_the_binding_it_rests_on() {
+        let dir = WorkDir::new("obligations-binding").expect("a scratch directory");
+        let fixtures = guard("");
+        for entry in std::fs::read_dir(&fixtures).expect("the fixtures") {
+            let path = entry.expect("a fixture").path();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            if name.starts_with("guard_") {
+                std::fs::copy(&path, dir.path().join(name)).expect("a fixture is copied");
+            }
+        }
+        let documents = [
+            dir.path().join("guard_properties.scxml"),
+            dir.path().join("guard_composed_exploration.scxml"),
+        ];
+        let before = derived(&documents);
+        let deploy = dir.path().join("guard_deploy.yaml");
+        let text = std::fs::read_to_string(&deploy).expect("the deployment");
+        let bound = "        bindings:\n          \"#gate\":\n            transport: local\n";
+        assert!(
+            text.contains(bound),
+            "the post binds the gate first in\n{text}"
+        );
+        let ordered = text.replacen(
+            bound,
+            "        bindings:\n          \"#gate\":\n            transport: local\n            ordering: required\n",
+            1,
+        );
+        std::fs::write(&deploy, ordered).expect("the deployment is written");
+        let after = derived(&documents);
+        let shown = documents[0].to_string_lossy().into_owned();
+        let module = |m: &Manifest| {
+            m.documents[0]
+                .composition
+                .as_ref()
+                .expect("a composition")
+                .module_sha256
+                .clone()
+        };
+        assert_eq!(module(&before), module(&after));
+        let of = |m: &Manifest, tail: &str| {
+            named(m, &format!("composition:{shown}:/scxml:{tail}")).clone()
+        };
+        let (moved, kept) = ("gate.GATE-ENV-1:post", "post.POST-ENV-1:gate");
+        assert_ne!(
+            composition_inputs(&of(&before, moved)).binding,
+            composition_inputs(&of(&after, moved)).binding
+        );
+        assert_ne!(of(&before, moved).key, of(&after, moved).key);
+        assert_eq!(of(&before, kept).key, of(&after, kept).key);
+    }
+
+    /// docs/adr/0214, D15: a set of documents states each discharge of a
+    /// deployment once. Turns red if two explorations that compose one
+    /// properties document are both taken.
+    #[test]
+    fn two_explorations_that_compose_one_properties_document_are_refused() {
+        match derive(
+            &[
+                guard("guard_properties.scxml"),
+                guard("guard_composed_exploration.scxml"),
+                guard("guard_composed_pair_exploration.scxml"),
+            ],
+            no_limits(),
+            document_model::Reading::default(),
+        ) {
+            Err(Unread::Formal(FormalError::Declaration { problems, .. })) => assert!(
+                problems[0].contains("is composed by the explorations"),
+                "{problems:?}"
+            ),
+            Err(Unread::Formal(err)) => panic!("refused otherwise: {err}"),
+            Err(Unread::Document(refused)) => panic!("refused otherwise: {refused:?}"),
+            Ok(manifest) => panic!("taken: {:?}", listing(&manifest)),
+        }
+    }
+
+    /// docs/adr/0214, D15: an exploration that searches the product writes no
+    /// composition, so the properties derive nothing with it. Turns red if a
+    /// product exploration is read as one that composes.
+    #[test]
+    fn a_product_exploration_derives_no_obligation_of_a_composition() {
+        let manifest = derived(&[
+            guard("guard_properties.scxml"),
+            guard("guard_exploration.scxml"),
+        ]);
+        assert!(manifest.obligations.is_empty(), "{:?}", listing(&manifest));
+        assert!(manifest.documents[0].composition.is_none());
+    }
+
+    /// Turns red if the schema accepts an obligation of a composition the
+    /// generator never writes: each case changes one field of a manifest
+    /// first shown valid.
+    #[test]
+    fn the_obligations_schema_rejects_a_composition_the_generator_does_not_write() {
+        let schema = schema();
+        let held = validator(&schema);
+        let valid = serde_json::to_value(derived(&[
+            guard("guard_properties.scxml"),
+            guard("guard_composed_exploration.scxml"),
+        ]))
+        .expect("the manifest is JSON");
+        assert!(
+            held.validate(&valid).is_ok(),
+            "the control manifest must be valid, or a refusal below shows nothing"
+        );
+        let cases: [Mutation; 4] = [
+            ("a composition that reads no binding", |m| {
+                m["obligations"][0]["inputs"]
+                    .as_object_mut()
+                    .expect("inputs are an object")
+                    .remove("binding");
+            }),
+            ("a composition Apalache takes", |m| {
+                m["obligations"][0]["dischargers"] = serde_json::json!(["apalache"]);
+            }),
+            ("a composition's inputs under the inductive kind", |m| {
+                m["obligations"][0]["kind"] = serde_json::json!("inductive");
+            }),
+            ("a composition's record without its module", |m| {
+                m["documents"][0]["composition"]
+                    .as_object_mut()
+                    .expect("a composition is an object")
+                    .remove("module");
+            }),
+        ];
+        for (case, change) in cases {
+            let mut changed = valid.clone();
+            change(&mut changed);
+            assert!(held.validate(&changed).is_err(), "{case} must be refused");
+        }
     }
 
     /// Turns red if a step's statement drops a parameter's range or the
