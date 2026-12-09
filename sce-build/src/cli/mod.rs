@@ -4608,6 +4608,14 @@ enum Commands {
     /// gives every variable a value of its type, and the configuration of the
     /// flat module's name. A models manifest declares it; `formal models
     /// --record` writes the largest inductive subset Houdini finds.
+    ///
+    /// With `--exploration` each module is written with what the exploration
+    /// of the machine names, as the module of its properties is
+    /// (docs/adr/0115, D15): the events from outside, the data of each, the
+    /// values the deployment supplies, the inputs and the moments of the
+    /// turn's instant `_x.now_ms`. A document that reads the instant has a
+    /// model only so (docs/adr/0172, D6), and its timed module reads the
+    /// instant on its clock.
     Model {
         /// SCXML file path
         scxml: String,
@@ -4674,6 +4682,21 @@ enum Commands {
         /// than the document's capacity, as `--queue-slots` holds a queue.
         #[arg(long, value_name = "SLOTS")]
         delayed_slots: Option<usize>,
+        /// The exploration document (`sce:kind="exploration"`) of the same
+        /// machine, whose events from outside and whose values the model is
+        /// given (docs/adr/0115, D15; docs/adr/0172, D6). The machine is read
+        /// as the build the exploration names, with its features and the
+        /// processors its host serves, so `--outside` and `--features` are
+        /// the exploration's. An exploration of another machine, of a
+        /// deployment, or that names no variant of a machine written against
+        /// a feature model is refused as `formal properties` refuses it
+        /// (`formal/declaration`).
+        #[arg(
+            long,
+            value_name = "PATH",
+            conflicts_with_all = ["jani", "outside", "features"]
+        )]
+        exploration: Option<PathBuf>,
         #[command(flatten)]
         reading: ReadingArgs,
     },
@@ -5555,6 +5578,7 @@ pub fn main() {
             features,
             queue_slots,
             delayed_slots,
+            exploration,
             reading,
         } => {
             let features = selected_features(features);
@@ -5573,25 +5597,78 @@ pub fn main() {
                 None if houdini => ModelText::Houdini,
                 None => ModelText::Module,
             };
-            cmd_model(
-                &scxml,
-                reading.reading().with_features(features.as_deref()),
-                crate::formal::document_model::Options {
-                    module: module.as_deref(),
-                    w3c_verdict,
-                    events: &outside,
-                    wired: &[],
-                    slots: crate::formal::document_model::Slots {
-                        events: queue_slots,
-                        delayed: delayed_slots,
-                    },
-                    given: crate::formal::document_model::Given::default(),
-                    originated: false,
-                    children: false,
-                },
-                text,
-                error_format,
-            )
+            let slots = crate::formal::document_model::Slots {
+                events: queue_slots,
+                delayed: delayed_slots,
+            };
+            match exploration {
+                // docs/adr/0172, D6: the machine as the build the exploration
+                // names, given what the exploration names, as the properties
+                // judge reads the two.
+                Some(exploration) => {
+                    use crate::formal::properties::{read_explored, Unread};
+                    let explored =
+                        read_explored(Path::new(&scxml), &exploration, reading.reading())
+                            .unwrap_or_else(|unread| match unread {
+                                Unread::Document(refused) => {
+                                    error_format.emit_and_exit(&*refused, "SCXML parse error: ")
+                                }
+                                Unread::Formal(err) => error_format.emit_and_exit(&err, ""),
+                            });
+                    let named = &explored.exploration.model;
+                    let manifest = explored.exploration.path.display().to_string();
+                    cmd_model(
+                        &scxml,
+                        &explored.machine.model,
+                        crate::formal::document_model::Options {
+                            module: module.as_deref(),
+                            w3c_verdict,
+                            events: &named.outside,
+                            wired: &[],
+                            slots,
+                            given: crate::formal::document_model::Given {
+                                manifest: &manifest,
+                                payloads: &named.payloads,
+                                deployed: &named.deployed,
+                                sampled: &named.sampled,
+                                origins: &named.origins,
+                            },
+                            originated: false,
+                            children: false,
+                        },
+                        text,
+                        error_format,
+                    )
+                }
+                None => {
+                    // The model the generator receives, of the variant
+                    // `--features` selects where it is given, read under what
+                    // the build is given and with the sends `--host-processor`
+                    // makes the host's, so the tables are the ones its code is
+                    // printed from.
+                    let model = crate::formal::document_model::read_document(
+                        &scxml,
+                        reading.reading().with_features(features.as_deref()),
+                    )
+                    .unwrap_or_else(|e| error_format.emit_and_exit(&e, "SCXML parse error: "));
+                    cmd_model(
+                        &scxml,
+                        &model,
+                        crate::formal::document_model::Options {
+                            module: module.as_deref(),
+                            w3c_verdict,
+                            events: &outside,
+                            wired: &[],
+                            slots,
+                            given: crate::formal::document_model::Given::default(),
+                            originated: false,
+                            children: false,
+                        },
+                        text,
+                        error_format,
+                    )
+                }
+            }
         }
         Commands::ContractModule {
             scxml,
@@ -19144,37 +19221,31 @@ enum ModelText<'a> {
     Jani(&'a crate::formal::document_jani::Environment),
 }
 
-/// Write a document's model over Appendix D, its flat module, its timed
-/// module, its assumptions module, the Houdini entry of its flat module, or
-/// its second encoding, as `text` asks.
+/// Write the model of `model`, read from `scxml`, over Appendix D, its flat
+/// module, its timed module, its assumptions module, the Houdini entry of its
+/// flat module, or its second encoding, as `text` asks.
 /// See `Commands::Model`.
 fn cmd_model(
     scxml: &str,
-    reading: crate::formal::document_model::Reading<'_>,
+    model: &crate::model::SCXMLModel,
     options: crate::formal::document_model::Options<'_>,
     text: ModelText<'_>,
     error_format: ErrorFormat,
 ) {
-    // The model the generator receives, of the variant `--features` selects
-    // where it is given, read under what the build is given and with the sends
-    // `--host-processor` makes the host's, so the tables are the ones its code
-    // is printed from.
-    let model = crate::formal::document_model::read_document(scxml, reading)
-        .unwrap_or_else(|e| error_format.emit_and_exit(&e, "SCXML parse error: "));
     let written =
         match text {
             ModelText::Jani(environment) => {
-                crate::formal::document_jani::write(&model, scxml, options, environment)
+                crate::formal::document_jani::write(model, scxml, options, environment)
                     .map(|written| written.text)
             }
-            ModelText::Flat => crate::formal::document_model::write(&model, scxml, options)
+            ModelText::Flat => crate::formal::document_model::write(model, scxml, options)
                 .map(|written| written.flat),
-            ModelText::Timed => crate::formal::document_model::write(&model, scxml, options)
+            ModelText::Timed => crate::formal::document_model::write(model, scxml, options)
                 .map(|written| written.timed),
-            ModelText::Assumptions => crate::formal::document_model::write(&model, scxml, options)
+            ModelText::Assumptions => crate::formal::document_model::write(model, scxml, options)
                 .map(|written| written.assumptions),
             ModelText::Houdini => {
-                crate::formal::document_model::write(&model, scxml, options).map(|written| {
+                crate::formal::document_model::write(model, scxml, options).map(|written| {
                     let entry = written.houdini_entry(options.w3c_verdict);
                     let mut json = serde_json::to_string_pretty(&entry)
                         .expect("an entry of names and lists is JSON");
@@ -19182,7 +19253,7 @@ fn cmd_model(
                     json
                 })
             }
-            ModelText::Module => crate::formal::document_model::write(&model, scxml, options)
+            ModelText::Module => crate::formal::document_model::write(model, scxml, options)
                 .map(|written| written.text),
         };
     match written {

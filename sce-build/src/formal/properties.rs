@@ -352,27 +352,12 @@ fn read_machine(
     explored: &Path,
     reading: document_model::Reading<'_>,
 ) -> Result<Documents, Unread> {
-    if !same_file(machine_path, explored) {
-        return Err(Unread::Formal(FormalError::Declaration {
-            manifest: exploration.path.display().to_string(),
-            problems: vec![format!(
-                "explores {}, and the properties {} are of {}",
-                explored.display(),
-                properties.path.display(),
-                machine_path.display()
-            )],
-        }));
-    }
-    let machine = read_statechart(machine_path, built_as(&exploration.model, reading))?;
-    if exploration.model.features.is_none() {
-        if let Some(line) = &machine.model.product_line {
-            return Err(Unread::Formal(unselected_variant(
-                &exploration.path,
-                machine_path,
-                line,
-            )));
-        }
-    }
+    let asked = format!(
+        "the properties {} are of {}",
+        properties.path.display(),
+        machine_path.display()
+    );
+    let machine = read_explored_machine(&exploration, machine_path, explored, &asked, reading)?;
     let mut observers = Vec::with_capacity(properties.model.observers.len());
     for observer in &properties.model.observers {
         observers.push(ReadObserver {
@@ -409,6 +394,89 @@ fn read_machine(
         deployed_as: None,
         children,
     })
+}
+
+/// A machine and the exploration of it, read for the machine's own model
+/// (`sce-codegen model --exploration`, docs/adr/0172, D6): the model is then
+/// given what the exploration names, the events from outside and the values
+/// the environment gives, as the module of its properties is.
+#[derive(Debug, Clone)]
+pub struct Explored {
+    pub machine: Read<SCXMLModel>,
+    pub exploration: Read<ExplorationModel>,
+}
+
+/// Read the exploration at `exploration` and the machine at `machine`, which
+/// it must explore, as the build the exploration names reads the machine
+/// ([`built_as`]), under what `reading` gives the build of it. Refused as
+/// [`read_subject`] refuses the same documents (`formal/declaration`): a
+/// document that is no exploration, an exploration of another machine or of a
+/// deployment, whose model is the product of its machines and no one
+/// machine's, and one that names no variant of a machine written against a
+/// feature model.
+pub fn read_explored(
+    machine: &Path,
+    exploration: &Path,
+    reading: document_model::Reading<'_>,
+) -> Result<Explored, Unread> {
+    let (text, model) = read_forge(exploration, |document| match document {
+        ForgeDocument::Exploration(model) => Ok(model),
+        other => Err(other.kind().as_attr()),
+    })?;
+    let explored = Named::by(exploration, model.subject());
+    let read = Read {
+        path: exploration.to_path_buf(),
+        text,
+        model,
+    };
+    let asked = format!("the model asked is of {}", machine.display());
+    match explored {
+        Some(Named::Machine(explored)) => {
+            let machine = read_explored_machine(&read, machine, &explored, &asked, reading)?;
+            Ok(Explored {
+                machine,
+                exploration: read,
+            })
+        }
+        explored => Err(Unread::Formal(FormalError::Declaration {
+            manifest: read.path.display().to_string(),
+            problems: vec![format!(
+                "explores {}, and {asked}",
+                named_words(explored.as_ref())
+            )],
+        })),
+    }
+}
+
+/// The machine at `machine_path` as the build `exploration` names reads it
+/// ([`built_as`]), which must be the machine the exploration explores
+/// (`explored`): a refusal of another one ends with `asked`, what the
+/// machine is asked for. A machine written against a feature model the
+/// exploration names no variant of is refused ([`unselected_variant`]).
+fn read_explored_machine(
+    exploration: &Read<ExplorationModel>,
+    machine_path: &Path,
+    explored: &Path,
+    asked: &str,
+    reading: document_model::Reading<'_>,
+) -> Result<Read<SCXMLModel>, Unread> {
+    if !same_file(machine_path, explored) {
+        return Err(Unread::Formal(FormalError::Declaration {
+            manifest: exploration.path.display().to_string(),
+            problems: vec![format!("explores {}, and {asked}", explored.display())],
+        }));
+    }
+    let machine = read_statechart(machine_path, built_as(&exploration.model, reading))?;
+    if exploration.model.features.is_none() {
+        if let Some(line) = &machine.model.product_line {
+            return Err(Unread::Formal(unselected_variant(
+                &exploration.path,
+                machine_path,
+                line,
+            )));
+        }
+    }
+    Ok(machine)
 }
 
 /// `src` as a document beside `document` names it.
@@ -4927,6 +4995,67 @@ mod tests {
                 other.map(|_| "documents")
             ),
         }
+    }
+
+    /// docs/adr/0172, D6: a machine's own model is written with what the
+    /// exploration of it names (`sce-codegen model --exploration`), read as
+    /// the properties judge reads the two: as the build the exploration names,
+    /// and only of the machine it explores. Turns red if `read_explored`
+    /// reads a machine the exploration does not explore, takes the
+    /// exploration of a deployment for one machine's, reads a machine written
+    /// against a feature model with no variant named, or drops the moments
+    /// the exploration names.
+    #[test]
+    fn a_machine_is_read_with_the_exploration_of_it_alone() {
+        let watch = read_explored(
+            &fixture("watch.scxml"),
+            &fixture("watch_exploration.scxml"),
+            document_model::Reading::default(),
+        )
+        .expect("the watch and its exploration");
+        assert_eq!(watch.machine.model.name, "watch");
+        assert_eq!(watch.exploration.model.features, Some(Vec::new()));
+        assert!(
+            watch.exploration.model.sampled.iter().any(|given| {
+                given.name == crate::forge::expr::TURN_INSTANT && given.values.len() == 4
+            }),
+            "{:?}",
+            watch.exploration.model.sampled
+        );
+        let refused = |machine: &str, exploration: &str| -> Vec<String> {
+            match read_explored(
+                &fixture(machine),
+                &fixture(exploration),
+                document_model::Reading::default(),
+            ) {
+                Err(Unread::Formal(FormalError::Declaration { problems, .. })) => problems,
+                other => panic!(
+                    "a declaration's problem, and not {:?}",
+                    other.map(|_| "documents")
+                ),
+            }
+        };
+        let other = refused("door.scxml", "watch_exploration.scxml");
+        assert_eq!(other.len(), 1, "{other:?}");
+        assert!(
+            other[0].starts_with("explores ")
+                && other[0].contains("watch.scxml, and the model asked is of ")
+                && other[0].ends_with("door.scxml"),
+            "{other:?}"
+        );
+        let deployment = refused("holders_desk.scxml", "holders_exploration.scxml");
+        assert_eq!(deployment.len(), 1, "{deployment:?}");
+        assert!(
+            deployment[0].starts_with("explores the deployment ")
+                && deployment[0].ends_with("holders_desk.scxml"),
+            "{deployment:?}"
+        );
+        let unselected = refused("door.scxml", "door_unselected_exploration.scxml");
+        assert_eq!(unselected.len(), 1, "{unselected:?}");
+        assert!(
+            unselected[0].contains("and names no variant of it"),
+            "{unselected:?}"
+        );
     }
 
     /// The fixture the gate judges as written and under each of its
