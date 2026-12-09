@@ -5727,4 +5727,420 @@ mod tests {
             Some("alice".to_string())
         );
     }
+
+    use crate::values::wire::{Asked as ValueAsked, Change, Cursor, Move, Reset, Row as WireRow};
+    use crate::values::ONE_ROW;
+
+    /// The machine `cloud` as a keyed pool of one session that publishes `board` to the
+    /// instances of `phone`, each holding at most two subscriptions (docs/adr/0152, D1 and D8).
+    const PUBLISHING: Machine = Machine {
+        open_peers: &[crate::peers::OpenPeer {
+            peer: OPEN.open_peers[0].peer,
+            members: Members {
+                max_subscriptions: 2,
+                ..OPEN.open_peers[0].members
+            },
+        }],
+        sessions: Some(crate::peers::Sessions {
+            key_from: crate::peers::KeyFrom::One,
+            max_key_bytes: 0,
+            idle_ms: 60_000,
+            max_live: 8,
+            max_inbox: 8,
+            commit_delay_us: 0,
+            follows: crate::peers::Follows::NONE,
+            position_from: None,
+            subscribable: &[crate::peers::Subscribable {
+                value: "board",
+                audience: &["phone"],
+                tombstones: 8,
+                tombstone_retention_ms: 60_000,
+                record: "",
+            }],
+        }),
+        ..OPEN
+    };
+
+    /// The value `board` of the pool's one session.
+    const BOARD: sce_rust_session_store::Published<'static> = sce_rust_session_store::Published {
+        value: "board",
+        viewer: "",
+    };
+
+    /// A server of `PUBLISHING` under the `key` authenticator that signs its responses, the store
+    /// its pool keeps its sessions, members and changelogs in, the changelogs, and the key the
+    /// instance `phone/a1` signs with.
+    struct Publishing {
+        serving: Serving,
+        store: Arc<sce_rust_session_store::MemoryStore>,
+        values: Arc<PublishedValues>,
+        /// The fence of the pool's lease on its one session.
+        fence: u64,
+        key: KeyPair,
+    }
+
+    impl Publishing {
+        fn new() -> Self {
+            let host = OfInstances {
+                judged: Arc::new(Mutex::new(Vec::new())),
+                answer: Arc::new(Mutex::new(Durability::Now)),
+            };
+            let server = HttpsServer::new(
+                ServerSettings {
+                    signer: Some(ResponseSigner::new(
+                        "server-2026",
+                        KeyPair::from_seed(&[3u8; 32]),
+                    )),
+                    ..ServerSettings::default()
+                },
+                Authenticator::Key(KeyPins::first_use(Arc::new(MemoryCredentials::new()))),
+                |name: &str| instance_of(name).is_some_and(|(machine, _)| machine == "phone"),
+                host,
+            )
+            .expect("a server");
+            let store = Arc::new(sce_rust_session_store::MemoryStore::new());
+            server.keep_members(Arc::clone(&store) as Arc<dyn MembershipStore>, &PUBLISHING);
+            let values = Arc::new(PublishedValues::new(
+                Arc::clone(&store) as Arc<dyn sce_rust_session_store::PublishingStore>
+            ));
+            server.keep_subscriptions(Arc::clone(&values), &PUBLISHING);
+            let fence = sce_rust_session_store::SessionStore::acquire(
+                &*store,
+                "",
+                "a",
+                sce_rust_session_store::LATEST_MOMENT,
+                0,
+            )
+            .expect("a lease on the session")
+            .fence;
+            Publishing {
+                serving: listening(server),
+                store,
+                values,
+                fence,
+                key: KeyPair::from_seed(&[1u8; 32]),
+            }
+        }
+
+        /// The exchange of `phone/a1` that carries `values` and the fields `extra`, asking to be
+        /// held `hold_ms`, signed by its key.
+        fn request(
+            &self,
+            values: &[WireValue],
+            hold_ms: u64,
+            extra: &[(&str, String)],
+        ) -> super::super::HttpsRequest {
+            let url = alloc::format!("http://{}/sce-mesh/1/phone/a1", self.serving.address);
+            let mut body = Vec::new();
+            for value in values {
+                body.extend(value.envelope("phone", Some("a1")).expect("an envelope"));
+            }
+            let mut headers = alloc::vec![
+                ("Content-Type".to_string(), CONTENT_TYPE.to_string()),
+                (ACK_HEADER.to_string(), "0".to_string()),
+                (HOLD_HEADER.to_string(), hold_ms.to_string()),
+                (NONCE_HEADER.to_string(), NONCE.to_string()),
+                (CONTENT_DIGEST_HEADER.to_string(), content_digest(&body)),
+            ];
+            headers.extend(
+                extra
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.clone())),
+            );
+            let signed = RequestSigner::new(self.key.clone())
+                .sign(
+                    &normalize_target_uri(&url).expect("a URL"),
+                    &headers,
+                    unix_seconds(),
+                )
+                .expect("every covered field");
+            headers.extend(signed);
+            super::super::HttpsRequest {
+                url,
+                headers,
+                body,
+                timeout: Duration::from_secs(10),
+            }
+        }
+
+        fn send(&self, request: super::super::HttpsRequest) -> super::super::HttpsResponse {
+            use super::super::HttpsTransport;
+
+            self.serving.port.exchange(request).expect("a response")
+        }
+
+        /// A join of `phone/a1`, confirmed by an exchange under its offer that carries
+        /// `values`: the incarnation, and the response of the confirming exchange.
+        fn joined(&self, values: &[WireValue]) -> (u64, super::super::HttpsResponse) {
+            let offered = self.send(self.request(&[], 0, &[]));
+            assert_eq!(offered.status, 200, "a join is offered");
+            let offer = offered
+                .header(ETAG_HEADER)
+                .and_then(incarnation_of)
+                .expect("an offer");
+            let confirmed = self.send(self.request(values, 0, &under_offer(offer)));
+            assert_eq!(confirmed.status, 200);
+            (offer, confirmed)
+        }
+
+        /// Keep the session's state `state` at `version` with `edit` of `board`: its new
+        /// version, which is told to the server as a write of the pool would.
+        fn keep(&self, state: &[u8], version: u64, edit: sce_rust_session_store::Edit<'_>) -> u64 {
+            use sce_rust_session_store::{SessionStore, ValueWrite, Write};
+
+            let fence = self.fence;
+            let written = self
+                .store
+                .write(
+                    "",
+                    &Write {
+                        values: &[ValueWrite { of: BOARD, edit }],
+                        now_ms: 1_000,
+                        ..Write::put(state, None, version, fence)
+                    },
+                )
+                .expect("a write the store keeps")
+                .version;
+            self.values.changed("", "board", written);
+            written
+        }
+    }
+
+    /// The value envelopes of a response.
+    fn values_of(response: &super::super::HttpsResponse) -> Vec<WireValue> {
+        split_sequence(&response.body)
+            .iter()
+            .filter_map(|message| crate::values::wire::read_envelope(&frame::envelope_of(message)))
+            .map(|(source, value)| {
+                assert_eq!(source, "cloud", "a value envelope is the server machine's");
+                value.expect("a value that decodes")
+            })
+            .collect()
+    }
+
+    fn subscribe(cursor: Cursor) -> WireValue {
+        WireValue::Subscribe(Subscribe {
+            number: 1,
+            asked: Some(ValueAsked {
+                value: "board".to_string(),
+                session_key: None,
+                cursor,
+            }),
+        })
+    }
+
+    /// docs/adr/0152, D3 to D5: the exchange that subscribes is answered with the value whole, a
+    /// reset's last page with the unit that completes it, numbered by nothing; a cursor at the
+    /// session's version is owed nothing and is held; a change kept meanwhile answers the held
+    /// exchange at once with the session's unit. Red if `exchange` hands a `valueSubscribe` to
+    /// the host, if a response leaves out what is owed, or if a change does not wake the held
+    /// exchange (`Subscriptions::new`'s watch).
+    #[test]
+    fn a_subscription_is_answered_with_its_value_and_woken_by_its_change() {
+        use sce_rust_session_store::{Edit, Markers, Row};
+
+        let publishing = Publishing::new();
+        let first = publishing.keep(
+            b"1",
+            0,
+            Edit::Start {
+                generation: &[1; 16],
+                rows: &[Row {
+                    key: ONE_ROW,
+                    bytes: &[0x01],
+                    blobs: &[],
+                }],
+            },
+        );
+        let (offer, confirmed) = publishing.joined(&[subscribe(Cursor::Nothing)]);
+        assert_eq!(confirmed.header(FIRST_HEADER), None, "a value was numbered");
+        assert_eq!(
+            values_of(&confirmed),
+            [
+                WireValue::Reset(Reset {
+                    number: 1,
+                    generation: [1; 16],
+                    version: first,
+                    first,
+                    after: None,
+                    through: Some(ONE_ROW.to_vec()),
+                    rows: alloc::vec![WireRow {
+                        key: ONE_ROW.to_vec(),
+                        bytes: alloc::vec![0x01],
+                    }],
+                    last: true,
+                }),
+                WireValue::Change(Change {
+                    version: first,
+                    moves: alloc::vec![Move {
+                        number: 1,
+                        from: first,
+                        rows: Vec::new(),
+                        removed: Vec::new(),
+                    }],
+                }),
+            ]
+        );
+        let whole = subscribe(Cursor::Whole {
+            generation: [1; 16],
+            version: first,
+        });
+        let silent = publishing.send(publishing.request(
+            core::slice::from_ref(&whole),
+            0,
+            &under_offer(offer),
+        ));
+        assert_eq!(silent.status, 200);
+        assert!(
+            values_of(&silent).is_empty(),
+            "a cursor at its version is owed nothing"
+        );
+
+        let held = publishing.request(core::slice::from_ref(&whole), 5_000, &under_offer(offer));
+        let started = Instant::now();
+        let (woken, second) = std::thread::scope(|scope| {
+            let answer = scope.spawn(|| publishing.send(held));
+            std::thread::sleep(Duration::from_millis(300));
+            let second = publishing.keep(
+                b"2",
+                first,
+                Edit::Change {
+                    rows: &[Row {
+                        key: ONE_ROW,
+                        bytes: &[0x02],
+                        blobs: &[],
+                    }],
+                    removed: &[],
+                    markers: Markers {
+                        tombstones: 8,
+                        retention_ms: 60_000,
+                    },
+                },
+            );
+            (answer.join().expect("the held exchange"), second)
+        });
+        assert!(
+            started.elapsed() < Duration::from_millis(4_000),
+            "the held exchange waited out its hold"
+        );
+        assert_eq!(
+            values_of(&woken),
+            [WireValue::Change(Change {
+                version: second,
+                moves: alloc::vec![Move {
+                    number: 1,
+                    from: first,
+                    rows: alloc::vec![WireRow {
+                        key: ONE_ROW.to_vec(),
+                        bytes: alloc::vec![0x02],
+                    }],
+                    removed: Vec::new(),
+                }],
+            })]
+        );
+    }
+
+    /// docs/adr/0152, D8 and D9: a value the deployment does not list is gone, a subscribe past
+    /// `max_subscriptions` is refused with its bound, and a subscribe over a binding that does
+    /// not sign is refused as such. Red if `signs` lets an unsigned binding serve a
+    /// subscription, or a refusal is answered with nothing.
+    #[test]
+    fn a_subscribe_is_refused_past_its_bound_for_a_gone_value_and_unsigned() {
+        use crate::values::wire::End;
+
+        let publishing = Publishing::new();
+        let named = |number: u64, value: &str| {
+            WireValue::Subscribe(Subscribe {
+                number,
+                asked: Some(ValueAsked {
+                    value: value.to_string(),
+                    session_key: None,
+                    cursor: Cursor::Nothing,
+                }),
+            })
+        };
+        let (_, confirmed) = publishing.joined(&[
+            named(1, "board"),
+            named(2, "gone"),
+            named(3, "board"),
+            named(4, "board"),
+        ]);
+        let ends: Vec<End> = values_of(&confirmed)
+            .into_iter()
+            .filter_map(|value| match value {
+                WireValue::End(end) => Some(end),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                End {
+                    number: 2,
+                    reason: ValueEndReason::ValueGone,
+                },
+                End {
+                    number: 4,
+                    reason: ValueEndReason::BoundReached,
+                },
+            ]
+        );
+
+        // The same subscribe over a bearer binding, which signs nothing.
+        let server = HttpsServer::new(
+            ServerSettings::default(),
+            Authenticator::Bearer(Arc::new(|_: &str, token: &str| token == "t")),
+            |name: &str| instance_of(name).is_some_and(|(machine, _)| machine == "phone"),
+            OfInstances {
+                judged: Arc::new(Mutex::new(Vec::new())),
+                answer: Arc::new(Mutex::new(Durability::Now)),
+            },
+        )
+        .expect("a server");
+        let store = Arc::new(sce_rust_session_store::MemoryStore::new());
+        server.keep_members(store, &OPEN);
+        let Serving {
+            _runtime,
+            address,
+            port,
+            ..
+        } = listening(server);
+        let offered = {
+            use super::super::HttpsTransport;
+            port.exchange(instance_request(
+                "phone/a1",
+                address,
+                Vec::new(),
+                "n1",
+                None,
+            ))
+            .expect("a response")
+        };
+        let offer = offered
+            .header(ETAG_HEADER)
+            .and_then(incarnation_of)
+            .expect("an offer");
+        let body = named(1, "board")
+            .envelope("phone", Some("a1"))
+            .expect("an envelope");
+        let refused = {
+            use super::super::HttpsTransport;
+            port.exchange(instance_request(
+                "phone/a1",
+                address,
+                body,
+                "n2",
+                Some(offer),
+            ))
+            .expect("a response")
+        };
+        assert_eq!(refused.status, 200);
+        assert_eq!(
+            values_of(&refused),
+            [WireValue::End(End {
+                number: 1,
+                reason: ValueEndReason::NotSigned,
+            })]
+        );
+    }
 }
