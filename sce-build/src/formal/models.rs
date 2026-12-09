@@ -1645,6 +1645,61 @@ pub(crate) fn possible_over(
     Ok(Ok(always_possible(&holds, &steps)))
 }
 
+/// What SANY said of the modules a judgement reads, each read alone and no
+/// run made ([`parse_modules`], [`read_roots`]): how many it read, and each
+/// one it refused, named with why.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Parsed {
+    pub read: usize,
+    pub refused: Vec<String>,
+}
+
+impl Parsed {
+    /// Why the modules of the judgement of `document` are not all read, as
+    /// the diagnostic the judge leaves through (`formal/verdict`), or None
+    /// where SANY read each.
+    pub fn failure(&self, document: &str) -> Option<FormalError> {
+        (!self.refused.is_empty()).then(|| FormalError::Verdict {
+            manifest: document.to_string(),
+            runs: self.read,
+            failures: self.refused.clone(),
+        })
+    }
+}
+
+/// A module SANY reads alone as a run of TLC reads it ([`read_roots`]):
+/// `module`, the root the run names, among the modules of `sources` (each
+/// `.tla` there), the semantics the judge carries and `beside`, each file
+/// staged for that run alone by its name and its text, as
+/// [`stage_modules`] stages a run. `shown` is what its line names it by.
+pub(crate) struct ParseRoot<'a> {
+    pub(crate) sources: &'a Path,
+    pub(crate) module: String,
+    pub(crate) beside: Vec<(String, String)>,
+    pub(crate) shown: String,
+}
+
+/// Read each of `roots` with SANY alone ([`tlc::parse`]), and make no run:
+/// each in a directory of its own, staged as its run's is, in a process of
+/// its own, as many at once as the judge was given workers, each given an
+/// equal share of its memory. Each one's line goes to `report`.
+pub(crate) fn read_roots(
+    tools: tlc::Tools<'_>,
+    roots: &[ParseRoot<'_>],
+    resources: tlc::Resources,
+    report: &mut Report<'_>,
+) -> Result<Parsed, FormalError> {
+    let at_once = readers(resources, roots.len());
+    let memory = memory_share(resources, at_once);
+    let answers = read_at_once(roots, at_once, |root| {
+        let work = WorkDir::new("sany")?;
+        stage_modules(root.sources, work.path(), &root.beside)?;
+        tlc::parse(tools, work.path(), &root.module, memory)
+    });
+    let shown: Vec<String> = roots.iter().map(|root| root.shown.clone()).collect();
+    judged_reads(&shown, answers, report)
+}
+
 /// Read every module a run over `formal` reads with SANY alone ([`tlc::parse`]),
 /// and make no run: the modules of `formal` and the semantics the judge
 /// carries, staged as every run stages them ([`stage_modules`]), each in a
@@ -1665,41 +1720,69 @@ fn parse_modules(
         .filter_map(|path| path.file_stem())
         .map(|stem| stem.to_string_lossy().into_owned())
         .collect();
-    let at_once = resources.workers.get().min(modules.len()).max(1);
-    let share = resources.memory.total_mb() / at_once as u64;
-    let memory = tlc::Memory::of_total(share.max(tlc::MEMORY_FLOOR_MB));
+    let at_once = readers(resources, modules.len());
+    let memory = memory_share(resources, at_once);
     let answers = read_at_once(&modules, at_once, |module| {
         tlc::parse(tools, work.path(), module, memory)
     });
-    let mut failures = Vec::new();
-    for (module, answer) in modules.iter().zip(answers) {
-        let answer = answer?;
-        match tlc::parse_judged(answer.status, &answer.output) {
-            None => (report.out)(&format!("ok   {module}.tla: SANY reads it")),
-            Some(why) => {
-                (report.out)(&format!("FAIL {module}.tla: {why}"));
-                (report.detail)(&tlc::reported(&answer.output, 25));
-                failures.push(format!("{module}.tla: {why}"));
-            }
-        }
-    }
-    if !failures.is_empty() {
-        return Err(FormalError::Verdict {
-            manifest: manifest.to_string(),
-            runs: modules.len(),
-            failures,
-        });
+    let shown: Vec<String> = modules
+        .iter()
+        .map(|module| format!("{module}.tla"))
+        .collect();
+    if let Some(failure) = judged_reads(&shown, answers, report)?.failure(manifest) {
+        return Err(failure);
     }
     (report.out)("SANY reads every module");
     Ok(())
 }
 
-/// `read` of each of `modules`, `at_once` of them at a time, the answers in
-/// the order of `modules`.
-fn read_at_once<T: Send>(
-    modules: &[String],
+/// How many virtual machines of SANY read `count` modules at once with
+/// `resources`: one for each worker the judge was given, never more than
+/// there are modules, and one at least.
+fn readers(resources: tlc::Resources, count: usize) -> usize {
+    resources.workers.get().min(count).max(1)
+}
+
+/// What each of `at_once` virtual machines of SANY is given of
+/// `resources`' memory: an equal share, never less than the floor a virtual
+/// machine is given.
+fn memory_share(resources: tlc::Resources, at_once: usize) -> tlc::Memory {
+    let share = resources.memory.total_mb() / at_once as u64;
+    tlc::Memory::of_total(share.max(tlc::MEMORY_FLOOR_MB))
+}
+
+/// Each of `answers`, SANY's of the module the line of `shown` at its place
+/// names, judged from its report ([`tlc::parse_judged`]): each one's line
+/// goes to `report`, with the report SANY printed of one it refused.
+fn judged_reads(
+    shown: &[String],
+    answers: Vec<Result<tlc::Answer, FormalError>>,
+    report: &mut Report<'_>,
+) -> Result<Parsed, FormalError> {
+    let mut parsed = Parsed {
+        read: shown.len(),
+        refused: Vec::new(),
+    };
+    for (shown, answer) in shown.iter().zip(answers) {
+        let answer = answer?;
+        match tlc::parse_judged(answer.status, &answer.output) {
+            None => (report.out)(&format!("ok   {shown}: SANY reads it")),
+            Some(why) => {
+                (report.out)(&format!("FAIL {shown}: {why}"));
+                (report.detail)(&tlc::reported(&answer.output, 25));
+                parsed.refused.push(format!("{shown}: {why}"));
+            }
+        }
+    }
+    Ok(parsed)
+}
+
+/// `read` of each of `items`, `at_once` of them at a time, the answers in
+/// the order of `items`.
+fn read_at_once<I: Sync, T: Send>(
+    items: &[I],
     at_once: usize,
-    read: impl Fn(&str) -> T + Sync,
+    read: impl Fn(&I) -> T + Sync,
 ) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let answered: Mutex<BTreeMap<usize, T>> = Mutex::new(BTreeMap::new());
@@ -1707,10 +1790,10 @@ fn read_at_once<T: Send>(
         for _ in 0..at_once {
             scope.spawn(|| loop {
                 let at = next.fetch_add(1, Ordering::Relaxed);
-                let Some(module) = modules.get(at) else {
+                let Some(item) = items.get(at) else {
                     break;
                 };
-                let answer = read(module);
+                let answer = read(item);
                 answered
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -3739,6 +3822,7 @@ mod tests {
                 "{at_once} at once"
             );
         }
-        assert!(read_at_once(&[], 4, |module| module.to_string()).is_empty());
+        let none: &[String] = &[];
+        assert!(read_at_once(none, 4, |module| module.to_string()).is_empty());
     }
 }
