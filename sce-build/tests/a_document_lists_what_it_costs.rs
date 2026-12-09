@@ -20,6 +20,11 @@ use serde_json::Value;
 const PAIRS_TERM: &str = "7*|known|^2 + 3*|known| + 6";
 const PAIRS_CALL: u128 = 7 * 4096 * 4096 + 3 * 4096 + 6;
 
+/// The reason `pairs_exempt.scxml`, the body of `pairs.scxml`, waives its
+/// budget for.
+const PAIRS_EXEMPT_REASON: &str =
+    "a test of the exemption ledger: the walk of every pair is the point";
+
 /// The default budget of a call, 2^24, and of a macrostep, 2^26.
 const DEFAULT_CALL_BUDGET: u64 = 1 << 24;
 const DEFAULT_MACROSTEP_BUDGET: u64 = 1 << 26;
@@ -119,7 +124,12 @@ fn a_call_and_a_macrostep_are_listed_with_their_terms_and_budgets() {
     assert_eq!(cost["budgets"][0]["from"], "default");
     assert_eq!(cost["budgets"][0]["ticks"], DEFAULT_MACROSTEP_BUDGET);
     assert_eq!(cost["budgets"][0]["within"], false);
+    assert!(cost["budgets"][0].get("exempt").is_none());
+    held_to_the_schema(&listing);
+}
 
+/// Panics unless `listing` is held to `schemas/sce-costs.v1.schema.json`.
+fn held_to_the_schema(listing: &Value) {
     let schema: Value = serde_json::from_str(
         &std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../schemas/sce-costs.v1.schema.json"),
@@ -131,11 +141,38 @@ fn a_call_and_a_macrostep_are_listed_with_their_terms_and_budgets() {
         .with_draft(jsonschema::Draft::Draft7)
         .compile(&schema)
         .expect("the schema compiles");
-    let found: Vec<String> = match validator.validate(&listing) {
+    let found: Vec<String> = match validator.validate(listing) {
         Ok(()) => Vec::new(),
         Err(errors) => errors.map(|e| e.to_string()).collect(),
     };
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// Turns red if a budget an exemption waives is listed without its reason, or
+/// counted as a cost past a budget (`exempt` of `BudgetHeld` and the verdict of
+/// `costs::listing`, docs/adr/0169, D4).
+#[test]
+fn a_waived_budget_is_listed_with_its_reason_and_not_counted() {
+    let path = fixture("pairs_exempt");
+    let listing = listing(&[shown(&path)]);
+    let budget = &listing["documents"][0]["call"]["budgets"][0];
+    assert_eq!(budget["from"], "default");
+    assert_eq!(budget["within"], false);
+    assert_eq!(budget["exempt"], PAIRS_EXEMPT_REASON);
+    held_to_the_schema(&listing);
+
+    let ran = costs(false, &[shown(&path)]);
+    assert_eq!(ran.status, Some(0), "{:?}", ran.record);
+    let lines: Vec<&str> = ran.stdout.lines().collect();
+    let expected = format!(
+        "  a call costs at most {PAIRS_TERM} ticks: {PAIRS_CALL}; past, and exempt from, the \
+         default budget, {DEFAULT_CALL_BUDGET} (exempt: {PAIRS_EXEMPT_REASON})"
+    );
+    assert!(lines.contains(&expected.as_str()), "{lines:#?}");
+    assert_eq!(
+        lines.last().copied(),
+        Some("1 document(s), 0 cost(s) past a budget")
+    );
 }
 
 /// Turns red if a macrostep read under a deployment is not held to the

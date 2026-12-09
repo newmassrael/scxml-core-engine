@@ -30,6 +30,8 @@ use super::document_model;
 use super::properties::Unread;
 use super::FormalError;
 use crate::forge::cost_term::{self, Budget, ImportCost};
+use crate::forge::exemption::{self, Exemption};
+use crate::forge::model::ForgeDocument;
 use crate::forge::term::Term;
 use crate::macrostep_cost::MacrostepCost;
 use crate::manifest::DocumentKind;
@@ -104,6 +106,11 @@ pub struct BudgetHeld {
     /// Whether the term's value is within it: `None` where the term has no
     /// value.
     pub within: Option<bool>,
+    /// The reason the document waives it, where an exemption of its cost does
+    /// (docs/adr/0169, D4); a deployment's budget of a reaction is never
+    /// waived.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exempt: Option<String>,
 }
 
 /// What a macrostep of a statechart costs.
@@ -185,7 +192,13 @@ pub fn derive(
                 if let Some(ImportCost::Algorithm(call)) =
                     cost_term::document_cost(&parsed.document, &parsed.imports, base_dir)
                 {
-                    document.call = Some(held(&call.term, &[Budget::Call(call.budget)]));
+                    let exempt = match &parsed.document {
+                        ForgeDocument::Algorithm(algorithm) => {
+                            exemption::of(&algorithm.signature.exemptions, exemption::COST)
+                        }
+                        _ => None,
+                    };
+                    document.call = Some(held(&call.term, &[Budget::Call(call.budget)], exempt));
                 }
             }
         }
@@ -215,7 +228,13 @@ fn macrostep(cost: &MacrostepCost, model: &crate::model::SCXMLModel) -> Macroste
         internal_events,
         unbounded,
         microstep: cost.microstep.to_string(),
-        cost: cost.term().map(|term| held(&term, &budgets)),
+        cost: cost.term().map(|term| {
+            held(
+                &term,
+                &budgets,
+                exemption::of(&model.exemptions, exemption::COST),
+            )
+        }),
         transitions: cost
             .transitions
             .iter()
@@ -230,8 +249,9 @@ fn macrostep(cost: &MacrostepCost, model: &crate::model::SCXMLModel) -> Macroste
     }
 }
 
-/// `term` held to each of `budgets`.
-fn held(term: &Term, budgets: &[Budget]) -> Cost {
+/// `term` held to each of `budgets`, the document's own waived by `exempt`
+/// where it names one.
+fn held(term: &Term, budgets: &[Budget], exempt: Option<&Exemption>) -> Cost {
     let value = term.at_build();
     Cost {
         term: term.to_string(),
@@ -254,6 +274,12 @@ fn held(term: &Term, budgets: &[Budget]) -> Cost {
                     Budget::Reaction(_) => "deployment",
                 },
                 within: value.map(|value| value <= u128::from(budget.ticks())),
+                exempt: match budget {
+                    Budget::Reaction(_) => None,
+                    Budget::Call(_) | Budget::Macrostep(_) => {
+                        exempt.map(|exemption| exemption.reason.clone())
+                    }
+                },
             })
             .collect(),
     }
@@ -271,15 +297,24 @@ pub fn listing(listing: &Listing) -> Vec<String> {
             .budgets
             .iter()
             .map(|budget| {
-                let verdict = match budget.within {
-                    Some(true) => "within",
-                    Some(false) => {
+                let verdict = match (budget.within, &budget.exempt) {
+                    (Some(true), _) => "within",
+                    (Some(false), Some(_)) => "past, and exempt from,",
+                    (Some(false), None) => {
                         past += 1;
                         "past"
                     }
-                    None => "not judged against",
+                    (None, _) => "not judged against",
                 };
-                format!("{verdict} the {} budget, {}", budget.from, budget.ticks)
+                let reason = budget
+                    .exempt
+                    .as_ref()
+                    .map(|reason| format!(" (exempt: {reason})"))
+                    .unwrap_or_default();
+                format!(
+                    "{verdict} the {} budget, {}{reason}",
+                    budget.from, budget.ticks
+                )
             })
             .collect();
         lines.push(format!(
