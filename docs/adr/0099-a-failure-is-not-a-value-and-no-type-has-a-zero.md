@@ -563,5 +563,6 @@ took first), so the rule is restated in the printer's terms:
   bare where it stands alone, as an argument or as the whole of an expression. `(try Checked.mul((try
   Checked.add(count, step)), 2))` prints `(try Checked.mul(try Checked.add(count, step), 2))`.
 - The text API that hands a Swift expression to a caller as text still hands it grouped, so a caller that splices it
-  as an operand needs nothing more. `expr::swift::holds_throwing`, which reads that text for a `(try `, stays until
-  the static lowering's optional map builds trees too.
+  as an operand needs nothing more. `expr::swift::holds_throwing`, which read that text for a `(try `, is gone: the
+  static lowering's optional map is handed whether the body of its closure can fail with the body (`Receiving`), and
+  marks the `map` with `try` by that, not by the text.

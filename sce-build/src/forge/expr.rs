@@ -472,6 +472,16 @@ pub struct Receiving {
     pub can_fail: bool,
 }
 
+impl Receiving {
+    /// Code that records no failure: a value read, built or converted as it is.
+    pub fn cannot_fail(text: String) -> Self {
+        Self {
+            text,
+            can_fail: false,
+        }
+    }
+}
+
 /// [`transpile_into`] for a place that receives the failures of what it
 /// runs (SCE_FORGE.md §3.4.1) and must know whether there are any: a
 /// `sce-static` statechart's statement or guard turns one into

@@ -1241,9 +1241,11 @@ impl<'a> UnitCrossing<'a> {
         // write an empty one.
         target.enum_crossing(&machine_type, model, "v", crossing)?;
         target.optional_convert(value, &from, &to, &|present| {
-            target
-                .enum_crossing(&machine_type, model, present, crossing)
-                .unwrap_or_default()
+            Receiving::cannot_fail(
+                target
+                    .enum_crossing(&machine_type, model, present, crossing)
+                    .unwrap_or_default(),
+            )
         })
     }
 }
@@ -3160,13 +3162,15 @@ pub trait StaticTarget {
     /// present value named `v`, a name the target binds — and absent where it
     /// is absent: how a present text is held to the bound of the place it is
     /// written to. `map` is the statement's own expression, so a failure it
-    /// records is the statement's. `None` for a target with no spelling yet,
-    /// which refuses the document by name.
+    /// records is the statement's: it answers its spelling with whether it can
+    /// fail ([`Receiving`]), which a target that marks a call whose argument can
+    /// fail reads (Swift's `try` over a `map` whose closure throws). `None` for
+    /// a target with no spelling yet, which refuses the document by name.
     fn optional_map(
         &self,
         _value: &str,
         _present: &str,
-        _map: &dyn Fn(&str) -> String,
+        _map: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         None
     }
@@ -3184,7 +3188,7 @@ pub trait StaticTarget {
         value: &str,
         from: &str,
         _to: &str,
-        convert: &dyn Fn(&str) -> String,
+        convert: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         self.optional_map(value, from, convert)
     }
@@ -3192,14 +3196,15 @@ pub trait StaticTarget {
     /// the typed value this backend's wire helpers take
     /// ([`Self::wire_value`]): JSON `null` where it is absent, and `wire(v)`
     /// where it is present — `wire(v)` spells the wire value of a present value
-    /// named `v`, a name the target binds (docs/adr/0055, section 4). What a
+    /// named `v`, a name the target binds, with whether it can fail, as
+    /// [`Self::optional_map`]'s `map` answers it (docs/adr/0055, section 4). What a
     /// `<send>`'s and a `<donedata>`'s `<param>` carry. `None` for a target with
     /// no spelling yet, which refuses the `<param>` by name.
     fn wire_optional(
         &self,
         _value: &str,
         _present: &str,
-        _wire: &dyn Fn(&str) -> String,
+        _wire: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         None
     }
@@ -5428,11 +5433,11 @@ impl StaticTarget for KotlinTarget {
         &self,
         value: &str,
         _present: &str,
-        map: &dyn Fn(&str) -> String,
+        map: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         Some(format!(
             "({value})?.let {{ {KOTLIN_PRESENT} -> {} }}",
-            map(KOTLIN_PRESENT)
+            map(KOTLIN_PRESENT).text
         ))
     }
     // `null`, which `valueToJson` writes as JSON `null`, where the value is
@@ -5441,7 +5446,7 @@ impl StaticTarget for KotlinTarget {
         &self,
         value: &str,
         present: &str,
-        wire: &dyn Fn(&str) -> String,
+        wire: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         self.optional_map(value, present, wire)
     }
@@ -7167,9 +7172,9 @@ impl StaticTarget for RustTarget {
         &self,
         value: &str,
         _present: &str,
-        map: &dyn Fn(&str) -> String,
+        map: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
-        Some(crate::forge::rust_optional::mapped(value, map))
+        Some(crate::forge::rust_optional::mapped(value, &|v| map(v).text))
     }
     // The runtime's `ScriptValue::Null`, which its JSON writer spells `null`, where
     // the value is absent.
@@ -7177,9 +7182,9 @@ impl StaticTarget for RustTarget {
         &self,
         value: &str,
         _present: &str,
-        wire: &dyn Fn(&str) -> String,
+        wire: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
-        Some(crate::forge::rust_optional::wire(value, wire))
+        Some(crate::forge::rust_optional::wire(value, &|v| wire(v).text))
     }
     // Lent to the adapter, which converts what the algorithm's types differ in and
     // gives nothing back of it. The literal `null` handed to an optional record is
@@ -18781,11 +18786,11 @@ impl StaticTarget for CppTarget {
         &self,
         value: &str,
         _present: &str,
-        map: &dyn Fn(&str) -> String,
+        map: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         Some(format!(
             "SCE::Forge::mapPresent({value}, [&](const auto &{CPP_PRESENT}) {{ return {}; }})",
-            map(CPP_PRESENT)
+            map(CPP_PRESENT).text
         ))
     }
     // `ScriptNull`, which the engine's wire helpers write as JSON `null`, where
@@ -18794,13 +18799,13 @@ impl StaticTarget for CppTarget {
         &self,
         value: &str,
         _present: &str,
-        wire: &dyn Fn(&str) -> String,
+        wire: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         Some(format!(
             "[&]() -> ScriptValue {{ const auto &sceOptional = {value}; \
              if (!sceOptional.has_value()) {{ return ScriptValue(ScriptNull{{}}); }} \
              const auto &{CPP_PRESENT} = *sceOptional; return {}; }}()",
-            wire(CPP_PRESENT)
+            wire(CPP_PRESENT).text
         ))
     }
     // The literal `null` handed to an optional record is the absent value the slot's
@@ -19041,7 +19046,7 @@ impl StaticTarget for CppTarget {
                         declarations
                             .push(format!("const {} &{name}", self.optional_type(&machine)?));
                         arguments.push(self.optional_map(&name, &machine, &|held| {
-                            present(held).unwrap_or_default()
+                            Receiving::cannot_fail(present(held).unwrap_or_default())
                         })?);
                     } else {
                         let held = if *code == 'p' {
@@ -19170,7 +19175,9 @@ impl StaticTarget for CppTarget {
                         record_of(alias, machine.clone(), value, Crossing::FromAlgorithm)
                     };
                     present(CPP_PRESENT)?;
-                    self.optional_map(from, &algorithm, &|held| present(held).unwrap_or_default())?
+                    self.optional_map(from, &algorithm, &|held| {
+                        Receiving::cannot_fail(present(held).unwrap_or_default())
+                    })?
                 }
                 StaticSlot::Record(alias) => {
                     record_of(alias, machine_record(alias), from, Crossing::FromAlgorithm)?
@@ -20581,11 +20588,11 @@ impl StaticTarget for GoTarget<'_> {
         &self,
         value: &str,
         present: &str,
-        map: &dyn Fn(&str) -> String,
+        map: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         Some(format!(
             "optional.Map({value}, func({GO_PRESENT} {present}) {present} {{ return {} }})",
-            map(GO_PRESENT)
+            map(GO_PRESENT).text
         ))
     }
     // The package's `Convert`, over a function literal that names both types.
@@ -20594,11 +20601,11 @@ impl StaticTarget for GoTarget<'_> {
         value: &str,
         from: &str,
         to: &str,
-        convert: &dyn Fn(&str) -> String,
+        convert: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         Some(format!(
             "optional.Convert({value}, func({GO_PRESENT} {from}) {to} {{ return {} }})",
-            convert(GO_PRESENT)
+            convert(GO_PRESENT).text
         ))
     }
     // `nil`, which `ScriptValueToJSON` and `PayloadJSON` write as `null`, where
@@ -20607,11 +20614,11 @@ impl StaticTarget for GoTarget<'_> {
         &self,
         value: &str,
         present: &str,
-        wire: &dyn Fn(&str) -> String,
+        wire: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         Some(format!(
             "optional.Wire({value}, func({GO_PRESENT} {present}) any {{ return {} }})",
-            wire(GO_PRESENT)
+            wire(GO_PRESENT).text
         ))
     }
     // Kept only where the machine's text names the package
@@ -21233,7 +21240,7 @@ impl StaticTarget for GoTarget<'_> {
                         .optional_map(
                             &format!("r.{}", self.record_field(&field.id)),
                             "[]byte",
-                            &|v| format!("append([]byte{{}}, {v}...)"),
+                            &|v| Receiving::cannot_fail(format!("append([]byte{{}}, {v}...)")),
                         )
                         .expect("Go maps an optional value"),
                     _ => format!("r.{}", self.record_field(&field.id)),
@@ -22325,9 +22332,9 @@ impl StaticTarget for PythonTarget {
         &self,
         value: &str,
         _present: &str,
-        map: &dyn Fn(&str) -> String,
+        map: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
-        Some(Self::present_or(value, "None", &map(PYTHON_PRESENT)))
+        Some(Self::present_or(value, "None", &map(PYTHON_PRESENT).text))
     }
     // JSON `null` (`ScriptValue.null()`, which `to_json_literal` writes as
     // `null`) where the value is absent, and the present value's own wire value
@@ -22336,12 +22343,12 @@ impl StaticTarget for PythonTarget {
         &self,
         value: &str,
         _present: &str,
-        wire: &dyn Fn(&str) -> String,
+        wire: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         Some(Self::present_or(
             value,
             "_ScriptValue.null()",
-            &wire(PYTHON_PRESENT),
+            &wire(PYTHON_PRESENT).text,
         ))
     }
     // The literal `null` an optional record's slot takes holds no variable: it is
@@ -29146,11 +29153,11 @@ impl StaticTarget for CTarget {
         &self,
         value: &str,
         present: &str,
-        map: &dyn Fn(&str) -> String,
+        map: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         let held = format!("({value})");
         let read = crate::forge::expr::c_present_read(&held, c11_present_kind(present));
-        let then = self.optional_some(present, &map(&read))?;
+        let then = self.optional_some(present, &map(&read).text)?;
         let otherwise = self.optional_none(present)?;
         let cond = format!("{held}.present");
         // docs/adr/0175, D11: a place takes the one of the two values the flag
@@ -29171,13 +29178,13 @@ impl StaticTarget for CTarget {
         &self,
         value: &str,
         present: &str,
-        wire: &dyn Fn(&str) -> String,
+        wire: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         let held = format!("({value})");
         let read = crate::forge::expr::c_present_read(&held, c11_present_kind(present));
         Some(format!(
             "({held}.present ? {} : sce_forge_wire_null())",
-            wire(&read)
+            wire(&read).text
         ))
     }
     // The machine holds its copy of the component's runtime context
@@ -30460,11 +30467,11 @@ impl StaticTarget for SwiftTarget {
         &self,
         value: &str,
         _present: &str,
-        map: &dyn Fn(&str) -> String,
+        map: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         let body = map(SWIFT_PRESENT);
-        let mapped = format!("({value}).map {{ ({SWIFT_PRESENT}) in {body} }}");
-        Some(if crate::forge::expr::swift::holds_throwing(&body) {
+        let mapped = format!("({value}).map {{ ({SWIFT_PRESENT}) in {} }}", body.text);
+        Some(if body.can_fail {
             crate::forge::expr::swift::throwing(&mapped)
         } else {
             mapped
@@ -30606,7 +30613,7 @@ impl StaticTarget for SwiftTarget {
                     let held = held_record(alias, *code)?;
                     declarations.push(format!("_ {name}: {}", self.optional_type(&held)?));
                     arguments.push(self.optional_map(&name, &held, &|present| {
-                        to_algorithm(alias, present).unwrap_or_default()
+                        Receiving::cannot_fail(to_algorithm(alias, present).unwrap_or_default())
                     })?);
                 }
                 // A list of numbers or truth values is an `Array` of the same element
@@ -30686,7 +30693,7 @@ impl StaticTarget for SwiftTarget {
                 (
                     self.optional_type(&machine_record(alias))?,
                     self.optional_map("r", &machine_record(alias), &|present| {
-                        from_algorithm(alias, present).unwrap_or_default()
+                        Receiving::cannot_fail(from_algorithm(alias, present).unwrap_or_default())
                     })?,
                 )
             }
@@ -31492,7 +31499,7 @@ impl StaticTarget for SwiftTarget {
         &self,
         value: &str,
         present: &str,
-        wire: &dyn Fn(&str) -> String,
+        wire: &dyn Fn(&str) -> Receiving,
     ) -> Option<String> {
         let wired = self.optional_map(value, present, wire)?;
         Some(format!("{wired} ?? WireValue.null"))
@@ -31590,7 +31597,9 @@ impl StaticTarget for SwiftTarget {
                                 };
                                 match &f.sce_type {
                                     EntryType::Optional { .. } => {
-                                        self.optional_map(&read, &ty, &crossed)?
+                                        self.optional_map(&read, &ty, &|value| {
+                                            Receiving::cannot_fail(crossed(value))
+                                        })?
                                     }
                                     EntryType::Scalar(_) => crossed(read.as_str()),
                                 }
@@ -31672,7 +31681,7 @@ impl StaticTarget for SwiftTarget {
         let shown = |value: &str| -> Option<String> {
             if ty.is_optional() {
                 let described = self.optional_map(value, "", &|present| {
-                    format!("String(describing: {present})")
+                    Receiving::cannot_fail(format!("String(describing: {present})"))
                 })?;
                 Some(format!("({described} ?? \"null\")"))
             } else {
@@ -32147,14 +32156,17 @@ fn payload_record_value(
                 Some(bound),
             ) => {
                 bounded |= matches!(elem, SceType::Bytes);
+                // A byte string past its bound fails ([`StaticTarget::bounded_bytes`]);
+                // a text is cut to the bound it fits ([`StaticTarget::fitting_string`]).
                 let held = |v: &str| match elem {
-                    SceType::Bytes => {
-                        target.record_bytes_runtime(bound, &target.bounded_bytes(v, bound))
-                    }
-                    _ => target.record_string_runtime(
+                    SceType::Bytes => Receiving {
+                        text: target.record_bytes_runtime(bound, &target.bounded_bytes(v, bound)),
+                        can_fail: true,
+                    },
+                    _ => Receiving::cannot_fail(target.record_string_runtime(
                         bound,
                         &target.fitting_string(v, u64::from(bound), bound),
-                    ),
+                    )),
                 };
                 let present = optional_present(target, machine, elem, Some(bound));
                 target
@@ -36000,7 +36012,7 @@ fn map_walk_unit_reads(
                             let back = back_of(&reference.alias)?;
                             let present = optional_present(target, rewrites.machine, elem, None);
                             target.optional_map(&read, &present, &|value| {
-                                format!("{back}({value})")
+                                Receiving::cannot_fail(format!("{back}({value})"))
                             })?
                         }
                         EntryType::Scalar(_) | EntryType::Optional { .. } if renamed => read,
@@ -36881,8 +36893,13 @@ fn optional_whole_value(
         let value = lower(expr, optional)?;
         return Ok(if place.bound.is_some() {
             Receiving {
+                // A present value held to the place's bound can fail
+                // ([`StaticTarget::bounded_string`]).
                 text: target
-                    .optional_map(&value.text, &place.present, &held)
+                    .optional_map(&value.text, &place.present, &|v| Receiving {
+                        text: held(v),
+                        can_fail: true,
+                    })
                     .ok_or_else(|| optional_not_lowered(construct, lang))?,
                 can_fail: true,
             }
@@ -37482,7 +37499,7 @@ fn lower_wire_value(
         }
         .map_err(|r| refused(r.error.to_string()))?;
         let wired = target
-            .wire_optional(&value.text, &present, &wire)
+            .wire_optional(&value.text, &present, &|v| Receiving::cannot_fail(wire(v)))
             .ok_or_else(|| optional_not_lowered(&construct, lang))?;
         if target.lowers_host_action_arguments() {
             rewrites.note(written, param.spelling, &wired);
@@ -39745,6 +39762,40 @@ mod tests {
         }
     }
 
+    /// A Swift `map` over an optional value is marked `try` exactly where the
+    /// body of its closure can fail, as the body's lowering says it can
+    /// (docs/adr/0099, section 3.2), whatever its text holds: a body that
+    /// records a failure throws through the `map`, and a body that cannot fail
+    /// has no `try` over it, a string literal that spells one among its text.
+    #[test]
+    fn a_swift_optional_map_is_tried_by_whether_its_body_can_fail() {
+        let failing = SwiftTarget.optional_map("title", "String", &|v| Receiving {
+            text: format!("Checked.bounded({v}, capacity: 8)"),
+            can_fail: true,
+        });
+        assert_eq!(
+            failing.as_deref(),
+            Some("(try (title).map { (scePresent) in Checked.bounded(scePresent, capacity: 8) })")
+        );
+        let plain = SwiftTarget.optional_map("title", "String", &|v| {
+            Receiving::cannot_fail(format!("{v} + \"(try \""))
+        });
+        assert_eq!(
+            plain.as_deref(),
+            Some("(title).map { (scePresent) in scePresent + \"(try \" }")
+        );
+        // The wire value of an optional value maps the same way, and a wire
+        // value is built by no call that can fail.
+        assert_eq!(
+            SwiftTarget
+                .wire_optional("due", "Int64", &|v| Receiving::cannot_fail(format!(
+                    ".signed64({v})"
+                )))
+                .as_deref(),
+            Some("(due).map { (scePresent) in .signed64(scePresent) } ?? WireValue.null")
+        );
+    }
+
     /// A `<sce:render>` is logged through each machine runtime that has a log
     /// (docs/adr/0087, section 3.1): one line naming the machine, the template
     /// and the variable, the Go and Swift machines through their runtime's
@@ -39841,9 +39892,9 @@ mod tests {
             "{status}"
         );
         assert_eq!(
-            c.optional_map("title", "sce_static_string_16_t", &|v: &str| format!(
-                "hold({v})"
-            ))
+            c.optional_map("title", "sce_static_string_16_t", &|v: &str| {
+                Receiving::cannot_fail(format!("hold({v})"))
+            })
             .as_deref(),
             Some(
                 "((title).present ? sce_optional_string_16_some(hold((title).value.data)) \
@@ -39851,13 +39902,17 @@ mod tests {
             )
         );
         assert_eq!(
-            c.wire_optional("due", "int64_t", &|v: &str| format!("wire({v})"))
-                .as_deref(),
+            c.wire_optional("due", "int64_t", &|v: &str| {
+                Receiving::cannot_fail(format!("wire({v})"))
+            })
+            .as_deref(),
             Some("((due).present ? wire((due).value) : sce_forge_wire_null())")
         );
         assert_eq!(
-            c.wire_optional("title", "const char *", &|v: &str| format!("wire({v})"))
-                .as_deref(),
+            c.wire_optional("title", "const char *", &|v: &str| {
+                Receiving::cannot_fail(format!("wire({v})"))
+            })
+            .as_deref(),
             Some("((title).present ? wire((title).value.data) : sce_forge_wire_null())")
         );
         let int64 = crate::forge::types::OptionalElem::Number(
@@ -40069,7 +40124,9 @@ mod tests {
         // A choice between two whole values: the place takes the one the flag
         // chooses, the flag read before either is written.
         let mapped = c
-            .optional_map("p.due", "int64_t", &|v| format!("{v} + 1"))
+            .optional_map("p.due", "int64_t", &|v| {
+                Receiving::cannot_fail(format!("{v} + 1"))
+            })
             .expect("an optional number");
         assert_eq!(
             mapped,

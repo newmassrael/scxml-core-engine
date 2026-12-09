@@ -97,20 +97,6 @@ fn failing_closure(body: SwiftExpr, result: Option<&str>) -> SwiftExpr {
     SwiftExpr::closure(format!("() throws(AlgorithmError){result}"), body)
 }
 
-/// How [`throwing`] opens a call it marks.
-const THROWING_MARK: &str = "(try ";
-
-/// Whether `text`, Swift a writer outside this emitter made of its own spellings,
-/// holds a call that can throw: every such spelling marks one through [`throwing`],
-/// so the mark is in the text exactly where one is. A construct that wraps text it
-/// did not type (a closure over a statement's own expression) asks this to know
-/// whether it throws in turn. A string literal that happens to hold the mark makes the
-/// answer `true` for text that cannot throw, which costs a `try` over nothing (a
-/// warning) and never a call left unmarked.
-pub(crate) fn holds_throwing(text: &str) -> bool {
-    text.contains(THROWING_MARK)
-}
-
 /// Whether evaluating `expr` can fail (SCE_FORGE.md §3.4.1): it is, or holds, a
 /// checked operation or a call of a `may-fail` algorithm. Every other node is a
 /// read, a literal or an operator that cannot fail, which the lowering admitted

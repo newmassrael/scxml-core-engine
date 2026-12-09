@@ -1110,9 +1110,9 @@ impl StaticTarget for JsTarget {
         &self,
         value: &str,
         _present: &str,
-        map: &dyn Fn(&str) -> String,
+        map: &dyn Fn(&str) -> crate::forge::expr::Receiving,
     ) -> Option<String> {
-        Some(map_present(value, map))
+        Some(map_present(value, &|v| map(v).text))
     }
     // `null` crosses as JSON `null`, and a present value as its own wire value
     // (a 64-bit integer as the text of its digits): the value leaves the
@@ -1122,9 +1122,9 @@ impl StaticTarget for JsTarget {
         &self,
         value: &str,
         _present: &str,
-        wire: &dyn Fn(&str) -> String,
+        wire: &dyn Fn(&str) -> crate::forge::expr::Receiving,
     ) -> Option<String> {
-        Some(map_present(without_out(value), wire))
+        Some(map_present(without_out(value), &|v| wire(v).text))
     }
     // A template has no unit here: the library's one `render` is handed the
     // template's parts where the statement stands (docs/adr/0087, section 3.1,
