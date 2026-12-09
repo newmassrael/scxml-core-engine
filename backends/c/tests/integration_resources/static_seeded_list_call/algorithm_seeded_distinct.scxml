@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The numbers of `given` without repeats, in the order each is first met: a set
+  of its own (`seen`) holds the numbers met so far, keyed under the seed its
+  caller hands it (docs/adr/0108, D8), and the list it returns is built beside
+  it. A C11 machine that calls it holds both, the struct of its maps and the
+  destination of its list, for the one call, and the algorithm writes both
+  through the call: `static_seeded_list_call`, beside it, is the machine.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="seeded_distinct"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="given" type="list&lt;uint32&gt;"/>
+    <sce:return type="list&lt;uint32&gt;[8]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="seen" type="set&lt;uint32&gt;[8]"/>
+    <sce:var name="out" type="list&lt;uint32&gt;[8]"/>
+    <sce:foreach item="number" in="given">
+      <sce:if cond="!has(seen, number)">
+        <sce:put target="seen" key="number"/>
+        <sce:append target="out" expr="number"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

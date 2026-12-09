@@ -48,6 +48,9 @@
 //   * `static_payload_other_event` (a document of this channel alone): content
 //     that reads a payload does not run for an event of another name its
 //     transition's descriptor matches, which carries none.
+//   * `static_seeded_list_call` (a document of this channel alone): one call
+//     writes both the maps of its own of an algorithm that takes the machine's
+//     seed and the list it returns, and neither is written over by the other.
 //   * `sync_client`: a call of an imported algorithm — a header of `static inline`
 //     functions the machine includes — in a guard and in an assignment, over the
 //     payload of each answer, and a call that refuses its arguments is a failure
@@ -268,6 +271,7 @@
 #include "static_record_string_sm.h"
 #include "static_render_sm.h"
 #include "static_schema_revision_sm.h"
+#include "static_seeded_list_call_sm.h"
 #include "static_send_content_sm.h"
 #include "static_send_delay_sm.h"
 #include "static_send_event_sm.h"
@@ -4452,6 +4456,49 @@ static const variable_t linkstate_interest_variables[] = {
 };
 MAP_SCENARIO(linkstate_interest, linkstate_interest_states, linkstate_interest_variables, LINKSTATE_INTEREST_START_OK)
 
+// static_seeded_list_call (a document of this channel alone): one call of an
+// algorithm that keys a set of its own under the machine's seed and returns a
+// list writes both the struct of its maps and the destination of its list, each
+// held by the machine for the call (docs/adr/0108, D4 "Storage"; docs/adr/0082).
+// Held where one overlaps the other, the set the algorithm asks is written over by
+// the list it builds, or the list by the set, and `kept` is not 5, 3, 9 and 1.
+static int a_seeded_list_call_keeps_its_maps_apart_from_its_list(void) {
+    static_seeded_list_call_t sm;
+    REQUIRE_STARTED(static_seeded_list_call_init(&sm, MAP_SCENARIO_SEED), STATIC_SEEDED_LIST_CALL_START_OK);
+    static_seeded_list_call_event_with_meta_t meta;
+    memset(&meta, 0, sizeof(meta));
+    if (!static_seeded_list_call_resolve_event_by_name("go", &meta.event)) {
+        (void)fprintf(stderr, "static_seeded_list_call: FAIL - the machine has no go\n");
+        static_seeded_list_call_destroy(&sm);
+        return 1;
+    }
+    static_seeded_list_call_raise_external(&sm, &meta);
+    static_seeded_list_call_step(&sm);
+    static const uint32_t want[] = {5u, 3u, 9u, 1u};
+    const size_t want_len = sizeof(want) / sizeof(want[0]);
+    const sce_forge_uint32_view_t kept = static_seeded_list_call_get_kept(&sm);
+    int bad = 0;
+    if (static_seeded_list_call_get_refusals(&sm) != 0u) {
+        (void)fprintf(stderr, "static_seeded_list_call: FAIL - the call failed %u times\n",
+                      (unsigned)static_seeded_list_call_get_refusals(&sm));
+        bad = 1;
+    }
+    bool same = kept.len == want_len;
+    for (size_t i = 0; same && i < want_len; ++i) {
+        same = kept.data[i] == want[i];
+    }
+    if (!same) {
+        (void)fprintf(stderr, "static_seeded_list_call: FAIL - kept %zu numbers, want 5, 3, 9, 1:", kept.len);
+        for (size_t i = 0; i < kept.len; ++i) {
+            (void)fprintf(stderr, " %u", (unsigned)kept.data[i]);
+        }
+        (void)fprintf(stderr, "\n");
+        bad = 1;
+    }
+    static_seeded_list_call_destroy(&sm);
+    return bad;
+}
+
 int main(void) {
     int bad = 0;
     // Each scenario file by its name, and the steps it has at the least.
@@ -4590,6 +4637,7 @@ int main(void) {
     bad |= presence_peer_scenario("presence_peer_server", 12);
     bad |= content_that_reads_a_payload_does_not_run_for_a_delivery_without_one();
     bad |= content_that_reads_a_payload_does_not_run_for_another_event_its_descriptor_matches();
+    bad |= a_seeded_list_call_keeps_its_maps_apart_from_its_list();
     bad |= a_payload_enum_field_is_written_as_the_name_its_enum_declares();
     bad |= the_wire_writer_escapes_text_and_refuses_a_full_buffer();
     bad |= a_table_past_its_bound_is_refused_by_the_machines_reader();

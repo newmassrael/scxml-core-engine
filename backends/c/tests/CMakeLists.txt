@@ -2821,6 +2821,18 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         SCXML_FILE "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/static_payload_other_event/static_payload_other_event.scxml"
         STAGE_ALSO schema_meter_reading.scxml
     )
+    # One call writes both the maps of its own of an algorithm that takes its caller's seed
+    # and the destination of the list it returns, each storage the machine holds for it
+    # (docs/adr/0108, D4 "Storage"; docs/adr/0082). A document of this channel alone,
+    # beside the algorithm, whose header is generated for the machine's to include;
+    # `test_static_scalars.c` sends its one event itself.
+    sce_generate_static_integration_c_test(static_seeded_list_call
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/static_seeded_list_call/static_seeded_list_call.scxml"
+        STAGE_ALSO algorithm_seeded_distinct.scxml
+    )
+    sce_c_integration_generation(_SEEDED_DISTINCT
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration_resources/static_seeded_list_call/algorithm_seeded_distinct.scxml")
     # The payload's enum field is a value of an enum the machine imports under
     # the alias its schema writes, so the staging carries both beside it.
     sce_generate_static_integration_c_test(static_payload_enum
@@ -3739,6 +3751,8 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_payload_enum_grown_SOURCES}
         ${INTEGRATION_C_TEST_static_payload_relay_SOURCES}
         ${INTEGRATION_C_TEST_static_payload_other_event_SOURCES}
+        ${INTEGRATION_C_TEST_static_seeded_list_call_SOURCES}
+        ${_SEEDED_DISTINCT_HEADERS}
         ${INTEGRATION_C_TEST_static_enum_SOURCES}
         ${INTEGRATION_C_TEST_static_enum_number_SOURCES}
         ${INTEGRATION_C_TEST_static_forge_calls_SOURCES}

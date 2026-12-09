@@ -1446,7 +1446,8 @@ pub enum ScratchSite {
     DirectBytes { symbol: String },
     /// A call of the algorithm `symbol` by its own name, which holds the maps of
     /// its own there (docs/adr/0108, D4 "Storage", the struct its unit declares):
-    /// one that takes its caller's seed.
+    /// one that takes its caller's seed. A member of a union apart from the
+    /// destination's, since a call that returns a list writes both.
     Maps { symbol: String },
     /// A call of the algorithm `symbol` by its own name, which builds working
     /// lists beside what it returns there, the `<symbol>_work_t` it is handed
@@ -26532,7 +26533,10 @@ impl StaticTarget for CTarget {
         for callee in called_by_name_with_maps(scope) {
             let symbol = generated_callee(Language::C11, callee, None).call;
             if let Some(sig) = ctx.funcs.get_mut(callee.alias.as_str()) {
-                let maps = format!("&{}", c11_scratch(&c11_direct_maps(&symbol)));
+                let maps = format!(
+                    "&{}",
+                    c11_scratch_in(C11_CALL_MAPS, &c11_direct_maps(&symbol))
+                );
                 sig.storage = Some(match sig.storage.take() {
                     Some(destination) => destination.preceded_by(maps),
                     None => CallStorage::handed(maps),
@@ -26617,6 +26621,7 @@ impl StaticTarget for CTarget {
         }
         let mut defs = Vec::new();
         let mut calls = Vec::new();
+        let mut maps = Vec::new();
         let mut works = Vec::new();
         let mut loops: std::collections::BTreeMap<usize, Vec<String>> = Default::default();
         let mut rendered: Option<u64> = None;
@@ -26633,7 +26638,7 @@ impl StaticTarget for CTarget {
                     crate::forge::generator::c11_bytes_destination_type(symbol),
                     c11_direct_storage(symbol)
                 )),
-                ScratchSite::Maps { symbol } => calls.push(format!(
+                ScratchSite::Maps { symbol } => maps.push(format!(
                     "{} {};",
                     crate::forge::generator::c11_algorithm_maps_type(symbol),
                     c11_direct_maps(symbol)
@@ -26681,10 +26686,14 @@ impl StaticTarget for CTarget {
         if !calls.is_empty() {
             parts.push(union(&calls, C11_CALL_STORAGE));
         }
-        // The working lists of a call are live beside its destination, so they
-        // are a union of their own, which no member of the calls' union overlaps
-        // (docs/adr/0082, section 7); two calls are never live at once, so one
-        // union holds every call's.
+        // The maps of a call and its working lists are live beside its
+        // destination, so each is a union of its own, which no member of the
+        // calls' union overlaps (docs/adr/0108, D4 "Storage"; docs/adr/0082,
+        // section 7); two calls are never live at once, so one union holds every
+        // call's.
+        if !maps.is_empty() {
+            parts.push(union(&maps, C11_CALL_MAPS));
+        }
         if !works.is_empty() {
             parts.push(union(&works, C11_CALL_WORK));
         }
@@ -28502,6 +28511,11 @@ pub(crate) const C11_OPTIONAL_INCLUDE: &str = "#include <sce/c/forge/optional.h>
 /// (docs/adr/0082).
 const C11_CALL_STORAGE: &str = "call";
 
+/// The union of a C11 machine's `scratch` that holds the maps of its own of an
+/// algorithm it calls (docs/adr/0108, D4 "Storage"), apart from
+/// [`C11_CALL_STORAGE`], since a call's maps are live beside its destination.
+const C11_CALL_MAPS: &str = "call_maps";
+
 /// The union of a C11 machine's `scratch` that holds the working lists of its
 /// calls (docs/adr/0082, section 7), apart from [`C11_CALL_STORAGE`], since a
 /// call's working lists are live beside its destination.
@@ -28515,7 +28529,14 @@ const C11_ADAPTER_WORK: &str = "work";
 /// union of its `scratch` (docs/adr/0082), which the machine's code reaches through
 /// `sm`.
 fn c11_scratch(member: &str) -> String {
-    format!("sm->scratch.{C11_CALL_STORAGE}.{member}")
+    c11_scratch_in(C11_CALL_STORAGE, member)
+}
+
+/// Where a C11 machine holds a call's storage of one kind: the member `member` of
+/// the union `union` of its `scratch` ([`C11_CALL_STORAGE`], [`C11_CALL_MAPS`],
+/// [`C11_CALL_WORK`]), which the machine's code reaches through `sm`.
+fn c11_scratch_in(union: &str, member: &str) -> String {
+    format!("sm->scratch.{union}.{member}")
 }
 
 /// The member of a C11 machine's `scratch` a `<sce:render>` writes its text
@@ -28587,7 +28608,8 @@ fn c11_direct_storage(symbol: &str) -> String {
 
 /// The member of a C11 machine's `scratch` a call of the algorithm `symbol` by its own
 /// name holds the maps of its own in (docs/adr/0108, D4 "Storage",
-/// [`ScratchSite::Maps`]), apart from [`c11_direct_storage`] and an adapter's.
+/// [`ScratchSite::Maps`]): a member of the union [`C11_CALL_MAPS`], apart from
+/// [`c11_direct_storage`] and an adapter's, which the same call writes.
 fn c11_direct_maps(symbol: &str) -> String {
     format!("maps_{symbol}")
 }
@@ -28610,8 +28632,8 @@ fn c11_direct_call_storage(callee: &StaticCallee, symbol: &str) -> CallStorage {
         CallStorage::destination(format!("&{}", c11_scratch(&c11_direct_storage(symbol))));
     if callee.holds_work {
         destination.followed_by(format!(
-            "&sm->scratch.{C11_CALL_WORK}.{}",
-            c11_direct_work(symbol)
+            "&{}",
+            c11_scratch_in(C11_CALL_WORK, &c11_direct_work(symbol))
         ))
     } else {
         destination
@@ -41147,15 +41169,19 @@ mod tests {
         );
     }
 
-    /// The working lists an algorithm called by its own name builds beside what
-    /// it returns are held in a union of their own in the machine's scratch, of
-    /// the algorithm's `<symbol>_work_t`, and not in the calls' union beside its
-    /// destination (docs/adr/0082, section 7): the two are live during one call,
-    /// and a member of one union would overlap the other.
+    /// The maps of its own an algorithm called by its own name holds, and the
+    /// working lists it builds beside what it returns, are held each in a union
+    /// of their own in the machine's scratch, and not in the calls' union beside
+    /// its destination (docs/adr/0108, D4 "Storage"; docs/adr/0082, section 7):
+    /// the three are live during one call, and a member of one union would
+    /// overlap the others.
     #[test]
-    fn c11_a_calls_working_lists_are_a_union_apart_from_its_destination() {
+    fn c11_a_calls_maps_and_working_lists_are_unions_apart_from_its_destination() {
         let sites = [
             ScratchSite::Direct {
+                symbol: "lib_cut".to_string(),
+            },
+            ScratchSite::Maps {
                 symbol: "lib_cut".to_string(),
             },
             ScratchSite::Work {
@@ -41169,15 +41195,18 @@ mod tests {
             scratch.members,
             vec![
                 "    union {\n        lib_cut_list_t into_lib_cut;\n    } call;".to_string(),
+                "    union {\n        lib_cut_maps_t maps_lib_cut;\n    } call_maps;".to_string(),
                 "    union {\n        lib_cut_work_t work_lib_cut;\n    } call_work;".to_string(),
             ]
         );
-        assert!(
-            crate::forge::c11_scratch::ROLES
-                .iter()
-                .all(|role| role.name != C11_CALL_WORK),
-            "`{C11_CALL_WORK}` is the name of a role of the slot"
-        );
+        for union in [C11_CALL_MAPS, C11_CALL_WORK] {
+            assert!(
+                crate::forge::c11_scratch::ROLES
+                    .iter()
+                    .all(|role| role.name != union),
+                "`{union}` is the name of a role of the slot"
+            );
+        }
     }
 
     /// A statechart that forwards a field of an event's payload whose type is an

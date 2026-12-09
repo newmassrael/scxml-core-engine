@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15): a machine that
+  holds no map calls by its own name an algorithm that keys a set of its own
+  under the seed the machine hands it and returns a list (docs/adr/0108, D4
+  "Storage" and D8), so one call writes both the struct of the algorithm's maps
+  and the destination of its list, each storage the machine holds for it.
+
+  A document of the C11 channel alone, beside its C test
+  (`backends/c/tests/integration/test_static_scalars.c`): what it holds is
+  where a C11 machine keeps the storage of a call, which no other lane has.
+  Held in one union, the two would overlap, and the list the call answers, or
+  the set it asks, would be written over by the other.
+
+    idle  `go` puts 5, 3, 5, 9, 3 and 1 into `given`, and `kept` takes
+          `Distinct(given)`: 5, 3, 9 and 1.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="static_seeded_list_call">
+  <sce:import kind="algorithm" src="algorithm_seeded_distinct.scxml" as="Distinct"/>
+  <datamodel>
+    <data id="given" sce:type="list&lt;uint32&gt;[8]" sce:direction="out"/>
+    <data id="kept" sce:type="list&lt;uint32&gt;[8]" sce:direction="out"/>
+    <data id="refusals" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="go" type="internal">
+      <sce:append target="given" expr="5"/>
+      <sce:append target="given" expr="3"/>
+      <sce:append target="given" expr="5"/>
+      <sce:append target="given" expr="9"/>
+      <sce:append target="given" expr="3"/>
+      <sce:append target="given" expr="1"/>
+      <assign location="kept" expr="Distinct(given)"/>
+    </transition>
+    <transition event="error.execution" type="internal">
+      <assign location="refusals" expr="refusals + 1"/>
+    </transition>
+  </state>
+</scxml>
