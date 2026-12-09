@@ -348,18 +348,74 @@ fn a_c11_caller_hands_on_the_pointer_it_was_lent() {
 
 /// A statechart's call of an algorithm, through the adapter the machine
 /// declares for it: a record the machine holds is made in the algorithm's type
-/// where the adapter holds it and lent by its address, and a record an
-/// algorithm that may fail returns is written into the adapter's own local, its
-/// failure into the statement's record the machine hands the adapter last. The
-/// adapter writes the machine's record where the machine holds its answer and
-/// answers the address, which the machine reads it through, never a record
-/// returned by value; held to
+/// in the call's storage the machine holds and lent by its address, and a
+/// record an algorithm that may fail returns is written into that storage too,
+/// never a local of the adapter, its failure into the statement's record the
+/// machine hands the adapter last. The adapter writes the machine's record
+/// where the machine holds its answer and answers the address, which the
+/// machine reads it through, never a record returned by value; held to
 /// `sce-build/tests/fixtures/static_datamodel/static_state_algorithm.scxml`.
 /// Pinned by `CTarget::state_adapter`, `CTarget::adapter_answer`,
 /// `CTarget::hand_call_storage` and `CTarget::scratch`
 /// (`sce-build/src/forge/static_lowering.rs`).
 #[test]
 fn a_c11_machine_lends_an_algorithm_the_record_it_makes_and_names_the_place_it_writes() {
+    let text = state_algorithm_c11();
+    let total = "static_state_algorithm_record_total_t";
+    let storage = "static_state_algorithm_call_Bump__v_storage_t";
+    // The record lent and the record written back are members of the call's
+    // storage, in the algorithm's type.
+    holds(
+        &text,
+        &format!("    SchemaTotalPayload_t l0;\n    SchemaTotalPayload_t r;\n}} {storage};"),
+    );
+    holds(
+        &text,
+        &format!("static inline const {total} *call_Bump__v("),
+    );
+    holds(
+        &text,
+        &format!("{storage} *s, {total} *out, sce_forge_algorithm_failure_t *failure) {{\n"),
+    );
+    holds(
+        &text,
+        "    memset(&(s->l0), 0, sizeof(s->l0)); (s->l0).count = ",
+    );
+    holds(
+        &text,
+        "(&s->l0, p1, &s->r, failure)) {\n        memset(out, 0, sizeof(*out));\n        \
+         return out;\n    }\n",
+    );
+    holds(&text, "s->r.count");
+    holds(&text, "    return out;\n}");
+    // The machine hands the call's storage, the place it holds the answer in
+    // and the statement's failure record, and reads the record through the
+    // address answered.
+    holds(&text, "(*call_Bump__v(");
+    holds(
+        &text,
+        "&sm->scratch.call.call_Bump__v, &sm->scratch.answered.call_Bump__v, &sce_failure_))",
+    );
+    holds(&text, &format!("        {total} call_Bump__v;\n"));
+    holds(&text, "    } answered;\n");
+    for gone in [
+        "call_Bump__v_take(",
+        "call_Bump__v_result_t",
+        "sce_f.error",
+        "p0_lent",
+        "    SchemaTotalPayload_t r;\n    if",
+    ] {
+        assert!(
+            !text.contains(gone),
+            "no adapter answers a result by value: `{gone}`\n{text}"
+        );
+    }
+}
+
+/// What C11 writes for `static_state_algorithm.scxml`
+/// (`sce-build/tests/fixtures/static_datamodel/`): its sources and headers, one
+/// text.
+fn state_algorithm_c11() -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/static_datamodel/static_state_algorithm.scxml");
     let files = sce_build::compile_scxml_lang_typed(
@@ -369,37 +425,38 @@ fn a_c11_machine_lends_an_algorithm_the_record_it_makes_and_names_the_place_it_w
     )
     .unwrap_or_else(|e| panic!("the machine generates on C11: {e:?}"))
     .files;
-    let text: String = files
+    files
         .iter()
         .filter(|(name, _)| name.ends_with(".c") || name.ends_with(".h"))
         .map(|(_, code)| code.as_str())
         .collect::<Vec<_>>()
-        .join("\n");
-    holds(&text, "(&p0_lent, ");
-    let total = "static_state_algorithm_record_total_t";
+        .join("\n")
+}
+
+/// An adapter that answers a narrow value still lends the algorithm the record
+/// it makes from the machine's where the machine holds the call's storage, not
+/// in a local of its own: `AmountOf`, asked of the payload in a guard, makes
+/// the algorithm's entry in `s->l0` and hands its address, and the machine
+/// hands the guard's call the storage. Pinned by the record arm of
+/// `CTarget::state_adapter`, `CTarget::adapter_storage` and the storage
+/// `CTarget::hand_call_storage` hands (`sce-build/src/forge/static_lowering.rs`,
+/// docs/adr/0175, D11).
+#[test]
+fn a_c11_adapter_lends_a_record_from_the_calls_storage_where_it_answers_a_number() {
+    let text = state_algorithm_c11();
+    let storage = "static_state_algorithm_call_AmountOf__v_storage_t";
     holds(
         &text,
-        &format!("static inline const {total} *call_Bump__v("),
+        &format!("    SchemaEntryPayload_t l0;\n}} {storage};"),
     );
     holds(
         &text,
-        &format!("{total} *out, sce_forge_algorithm_failure_t *failure) {{\n"),
+        &format!("{storage} *s) {{\n    memset(&(s->l0), 0, sizeof(s->l0));"),
     );
-    holds(
-        &text,
-        ", &r, failure)) {\n        memset(out, 0, sizeof(*out));\n        return out;\n    }\n",
+    holds(&text, "(&s->l0);\n    return r;\n}");
+    holds(&text, "&sm->scratch.call.call_AmountOf__v)");
+    assert!(
+        !text.contains("SchemaEntryPayload_t p0_lent"),
+        "no adapter makes the algorithm's record in its own frame:\n{text}"
     );
-    holds(&text, "    return out;\n}");
-    // The machine hands the place it holds the answer in and the statement's
-    // failure record, and reads the record through the address answered.
-    holds(&text, "(*call_Bump__v(");
-    holds(&text, "&sm->scratch.answered.call_Bump__v, &sce_failure_))");
-    holds(&text, &format!("        {total} call_Bump__v;\n"));
-    holds(&text, "    } answered;\n");
-    for gone in ["call_Bump__v_take(", "call_Bump__v_result_t", "sce_f.error"] {
-        assert!(
-            !text.contains(gone),
-            "no adapter answers a result by value: `{gone}`\n{text}"
-        );
-    }
 }

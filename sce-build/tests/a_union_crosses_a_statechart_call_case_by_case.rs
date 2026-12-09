@@ -271,9 +271,11 @@ fn c11_maps_the_machines_union_into_the_units_and_back() {
              &value->as.circle;\n        \
              (*made) = union_shape_minimal_case_circle((ShapeRadiusMinimalPayload_t){ .radius = \
              (*sce_case).radius });\n        return;\n    }\n",
-            "    union_shape_minimal_t p0_crossed;\n    call_Extent__v_union_in0(&p0_crossed, &p0);\n",
-            // Lent to the algorithm by its address, never copied into its frame.
-            "(&p0_crossed);\n",
+            // Made in the call's storage the machine holds (docs/adr/0175,
+            // D11), never in the adapter's frame ...
+            "call_Extent__v_storage_t *s) {\n    call_Extent__v_union_in0(&s->l0, &p0);\n",
+            // ... and lent to the algorithm by its address.
+            "(&s->l0);\n",
             // The union taken back.
             &format!(
                 "static inline void call_Grown__v_union_out({machine_union} *made, \
@@ -287,12 +289,27 @@ fn c11_maps_the_machines_union_into_the_units_and_back() {
             // address the adapter answers (docs/adr/0175, D11).
             &format!("static inline const {machine_union} *call_Grown__v("),
             &format!("{machine_union} *out"),
-            "    call_Grown__v_union_out(&((*out)), &(r));\n    return out;\n}",
+            // ... from the unit's union the algorithm wrote into the call's
+            // storage.
+            "    call_Grown__v_union_out(&((*out)), &(s->r));\n    return out;\n}",
             "(*call_Grown__v(",
         ],
     );
     assert!(!code.contains("__typeof__(value.as."), "{code}");
     assert!(!code.contains("sce_made;"), "{code}");
+    assert!(!code.contains("p0_crossed"), "{code}");
+    // The storage of each call, which the machine's header declares: the
+    // unit's union lent, and the one the algorithm writes back.
+    let header = machine(Language::C11, &|name| {
+        name == "statechart_shape_crossing_sm.h"
+    });
+    holds(
+        &header,
+        &[
+            &format!("    {unit} l0;\n}} statechart_shape_crossing_call_Extent__v_storage_t;"),
+            &format!("    {unit} r;\n}} statechart_shape_crossing_call_Grown__v_storage_t;"),
+        ],
+    );
 }
 
 /// The module path a Go machine imports the generated packages under.
