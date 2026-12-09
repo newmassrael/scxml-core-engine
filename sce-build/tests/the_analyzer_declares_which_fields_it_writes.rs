@@ -294,12 +294,12 @@ fn the_fields_the_analyzer_writes_are_the_ones_it_declares() {
 /// Fields the analyzer writes that the wire schema leaves out on purpose
 /// (`schemars(skip)`), so a rendering built from the schema cannot show
 /// them.
-const OUTSIDE_THE_SCHEMA: &[&str] = &[
-    // Whether a `<send idlocation>` under `sce-static` makes the machine
-    // count generated ids; transient and outside the AST contract, as its
-    // doc comment on the model says.
-    "needs_auto_send_id",
-];
+///
+/// None: such a field is serialized for a template alone (`model.rs`,
+/// `for_templates`), so this walk, which serializes the model as JSON, never
+/// sees one. `needs_auto_send_id` stood here while it was written to every
+/// serialization, the forge-AST export among them.
+const OUTSIDE_THE_SCHEMA: &[&str] = &[];
 
 /// Every field the analyzer writes, measured rather than enumerated.
 ///
