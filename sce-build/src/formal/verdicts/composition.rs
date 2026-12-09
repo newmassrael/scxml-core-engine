@@ -22,6 +22,9 @@
 //! statement that what they admit, at every count the wires allow, meets
 //! it holds; it is not judged where one of those does not, the reason
 //! named, and is vacuous where a part of it made stronger still follows.
+//! One of progress rests besides on the first guarantee of progress of a
+//! machine it reads through which the statement holds and that holds as its
+//! machine was judged alone (docs/adr/0214, D18).
 //!
 //! A discharge stands where the guarantee implies the assumption of every
 //! event its machine sends, the guarantee holds as its machine was judged
@@ -47,7 +50,7 @@ use super::{
 };
 use crate::formal::models::{read_roots, semantics_extend_apalache, ParseRoot, Parsed, Report};
 use crate::formal::properties::composition::{
-    self, By, Composition, Discharged, Joined, Kept, Placed,
+    self, By, Composition, Discharged, Joined, Kept, Placed, Through,
 };
 use crate::formal::properties::deployment::Documents;
 use crate::formal::properties::Strengthened;
@@ -410,7 +413,7 @@ pub fn judge(
                     .collect();
                 let answered = match (unstood(joined, &members, &discharges, &reach), &runner) {
                     (Some(why), _) => Answered::Unjudged(why),
-                    (None, Some(runner)) => runner.implied(joined)?,
+                    (None, Some(runner)) => runner.implied(joined, &members)?,
                     // The module is staged wherever it states a guarantee of
                     // several machines, so this is never reached.
                     (None, None) => Answered::Unjudged(
@@ -677,8 +680,10 @@ fn resting(
 /// holds where their guarantees hold answered (docs/adr/0214, D13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Answered<'a> {
-    /// It holds, and no part of the guarantee made stronger still follows.
-    Holds,
+    /// It holds, and no part of the guarantee made stronger still follows;
+    /// of a guarantee of progress, through the guarantee of progress of a
+    /// member named (docs/adr/0214, D18).
+    Holds(Option<&'a Through>),
     /// It holds, and so does the guarantee with this part made stronger.
     Vacuous(&'a Strengthened),
     /// What the members' guarantees admit, at some count the wires allow,
@@ -701,19 +706,7 @@ fn unstood(
     let unheld: Vec<String> = joined
         .premises
         .iter()
-        .filter_map(|(at, req)| {
-            let alone = &members[*at];
-            match alone
-                .judgement
-                .verdicts
-                .iter()
-                .find(|verdict| verdict.req == *req)
-            {
-                Some(verdict) if verdict.verdict.holds() => None,
-                Some(verdict) => Some(format!("`{}`: {verdict}", alone.name)),
-                None => Some(format!("`{req}` was not judged of `{}`", alone.name)),
-            }
-        })
+        .filter_map(|(at, req)| not_held_alone(&members[*at], req))
         .collect();
     if !unheld.is_empty() {
         return Some(format!(
@@ -735,10 +728,26 @@ fn unstood(
     })
 }
 
+/// Why the guarantee `req` of `alone` does not hold as its machine was
+/// judged alone, or none where it does.
+fn not_held_alone(alone: &Alone, req: &str) -> Option<String> {
+    match alone
+        .judgement
+        .verdicts
+        .iter()
+        .find(|verdict| verdict.req == req)
+    {
+        Some(verdict) if verdict.verdict.holds() => None,
+        Some(verdict) => Some(format!("`{}`: {verdict}", alone.name)),
+        None => Some(format!("`{req}` was not judged of `{}`", alone.name)),
+    }
+}
+
 /// What keeps the guarantee of several machines `joined`, as the line that
 /// says what it rests on begins: each member it reads with the guarantees
-/// of it the statement rests on.
-fn joined_by(joined: &Joined, members: &[Alone]) -> String {
+/// of it the statement rests on, the guarantee of progress `through` among
+/// them where it rests on one (docs/adr/0214, D18).
+fn joined_by(joined: &Joined, through: Option<&Through>, members: &[Alone]) -> String {
     let mut kept: Vec<String> = Vec::new();
     for at in &joined.members {
         let reqs: Vec<&str> = joined
@@ -746,6 +755,11 @@ fn joined_by(joined: &Joined, members: &[Alone]) -> String {
             .iter()
             .filter(|(member, _)| member == at)
             .map(|(_, req)| req.as_str())
+            .chain(
+                through
+                    .filter(|through| through.member == *at)
+                    .map(|through| through.req.as_str()),
+            )
             .collect();
         if !reqs.is_empty() {
             kept.push(format!("`{}` keeps {}", members[*at].name, reqs.join(", ")));
@@ -775,6 +789,20 @@ fn together(
 ) -> (Verdict, Option<String>) {
     match answered {
         Answered::Unjudged(why) => (Verdict::NotJudged { why }, None),
+        // docs/adr/0214, D18.
+        Answered::Unmet if joined.form != "always" => (
+            Verdict::NotJudged {
+                why: format!(
+                    "no guarantee of progress of the machines it reads ({}) implies it with the \
+                     guarantees it rests on ({}) at every count the wires allow, which a \
+                     guarantee of progress of several machines holds by composition only where \
+                     one does: the product judges it at a cutoff (<sce:wire most>)",
+                    through_named(joined, members),
+                    rested_on(joined, members)
+                ),
+            },
+            None,
+        ),
         Answered::Unmet => (
             Verdict::NotJudged {
                 why: format!(
@@ -793,11 +821,12 @@ fn together(
             },
             None,
         ),
-        Answered::Holds => {
+        Answered::Holds(through) => {
             let read: Vec<(usize, &str)> = joined
                 .premises
                 .iter()
                 .map(|(at, req)| (*at, req.as_str()))
+                .chain(through.map(|through| (through.member, through.req.as_str())))
                 .collect();
             let bounds = bounds(&read, members, discharges, reach);
             let verdict = if bounds.is_empty() {
@@ -809,7 +838,7 @@ fn together(
                 verdict,
                 Some(resting(
                     &joined.req,
-                    joined_by(joined, members),
+                    joined_by(joined, through, members),
                     members,
                     discharges,
                     residual,
@@ -885,6 +914,22 @@ pub fn parse(
     read_roots(admitted.tools(), &read, resources, report_to)
 }
 
+/// The guarantees of progress of the members that a statement of the
+/// guarantee of progress of several machines `joined` may rest on, as a
+/// verdict that none implies it names them: each with its member, or none
+/// (docs/adr/0214, D18).
+fn through_named(joined: &Joined, members: &[Alone]) -> String {
+    if joined.through.is_empty() {
+        return "none".to_string();
+    }
+    let named: Vec<String> = joined
+        .through
+        .iter()
+        .map(|through| format!("`{}` of `{}`", through.req, members[through.member].name))
+        .collect();
+    named.join(", ")
+}
+
 /// The runs of the module of the discharges, staged once.
 struct Runner<'a> {
     tools: tlc::Tools<'a>,
@@ -897,13 +942,53 @@ impl Runner<'_> {
     /// What the runs of the statement that the guarantee of several
     /// machines `joined` holds where their guarantees hold answer: whether
     /// it holds, and where it does, the first of its stronger forms that
-    /// holds too (docs/adr/0115, D15).
-    fn implied<'j>(&self, joined: &'j Joined) -> Result<Answered<'j>, FormalError> {
+    /// holds too (docs/adr/0115, D15). Of a guarantee of progress, it holds
+    /// through the first guarantee of progress of a member through which
+    /// the statement holds and that holds as its machine, among `members`,
+    /// was judged alone (docs/adr/0214, D18).
+    fn implied<'j>(
+        &self,
+        joined: &'j Joined,
+        members: &[Alone],
+    ) -> Result<Answered<'j>, FormalError> {
         let what = format!("whether the guarantees `{}` rests on imply it", joined.req);
         match self.holds(&joined.obligation, &what)? {
             Err(why) => return Ok(Answered::Unjudged(why)),
             Ok(false) => return Ok(Answered::Unmet),
             Ok(true) => {}
+        }
+        let mut rests = None;
+        if !joined.through.is_empty() {
+            let mut unheld = Vec::new();
+            for through in &joined.through {
+                let alone = &members[through.member];
+                let what = format!(
+                    "whether `{}` of `{}` implies `{}`",
+                    through.req, alone.name, joined.req
+                );
+                match self.holds(&through.obligation, &what)? {
+                    Err(why) => return Ok(Answered::Unjudged(why)),
+                    Ok(false) => continue,
+                    Ok(true) => {}
+                }
+                match not_held_alone(alone, &through.req) {
+                    None => {
+                        rests = Some(through);
+                        break;
+                    }
+                    Some(why) => unheld.push(why),
+                }
+            }
+            if rests.is_none() {
+                return Ok(if unheld.is_empty() {
+                    Answered::Unmet
+                } else {
+                    Answered::Unjudged(format!(
+                        "it rests on what does not hold: {}",
+                        unheld.join("; ")
+                    ))
+                });
+            }
         }
         for stronger in &joined.strengthened {
             let what = format!(
@@ -914,7 +999,7 @@ impl Runner<'_> {
                 return Ok(Answered::Vacuous(stronger));
             }
         }
-        Ok(Answered::Holds)
+        Ok(Answered::Holds(rests))
     }
 
     /// Whether `invariant` of the module of the discharges holds, or why
@@ -1492,6 +1577,7 @@ mod tests {
     fn joined() -> Joined {
         Joined {
             req: "GUARD-4".to_string(),
+            form: "always",
             members: vec![0, 1],
             premises: vec![(0, "POST-1".to_string()), (1, "GATE-1".to_string())],
             obligation: "Joined1".to_string(),
@@ -1500,6 +1586,7 @@ mod tests {
                 by: true,
                 operator: "Joined1Stronger1".to_string(),
             }],
+            through: Vec::new(),
         }
     }
 
@@ -1569,7 +1656,7 @@ mod tests {
                 &discharges,
                 &none,
                 &reach,
-                Answered::Holds
+                Answered::Holds(None)
             ),
             (
                 Verdict::HoldsWithin {
@@ -1643,7 +1730,7 @@ mod tests {
         // Resting on no guarantee, what the wires allow alone implies it.
         let mut bare = joined();
         bare.premises.clear();
-        let (_, line) = together(&bare, &members, &[], &none, &reach, Answered::Holds);
+        let (_, line) = together(&bare, &members, &[], &none, &reach, Answered::Holds(None));
         assert_eq!(
             line,
             Some(
@@ -1651,6 +1738,95 @@ mod tests {
                  wires allow implies it, with no guarantee of the machines it reads"
                     .to_string()
             )
+        );
+    }
+
+    /// docs/adr/0214, D18: a guarantee of progress of several machines that
+    /// holds through a guarantee of progress of one of them holds within the
+    /// bounds of that one too, and the line names it among the guarantees it
+    /// rests on; one that no guarantee of progress implies is not judged,
+    /// each that might have named. Turns red if the guarantee of progress it
+    /// rests on is left out of the line or of the bounds, or the reason it is
+    /// not judged leaves out what it might have rested on.
+    #[test]
+    fn a_guarantee_of_progress_of_several_machines_is_said_through_the_one_it_rests_on() {
+        let mut members = yard();
+        members[2].judgement.verdicts.push(PropertyVerdict {
+            req: "BELL-2".to_string(),
+            form: "recurs".to_string(),
+            verdict: within(&["the most events from outside (1)"]),
+            witness: None,
+        });
+        let discharges = discharged();
+        let none: Vec<Vec<String>> = vec![Vec::new(); 3];
+        let reach = BTreeSet::from([0, 2]);
+        let through = Through {
+            member: 2,
+            req: "BELL-2".to_string(),
+            obligation: "Joined1Through1".to_string(),
+        };
+        let guarantee = Joined {
+            req: "GUARD-5".to_string(),
+            form: "recurs",
+            members: vec![0, 2],
+            premises: vec![(0, "POST-1".to_string())],
+            obligation: "Joined1".to_string(),
+            strengthened: Vec::new(),
+            through: vec![through.clone()],
+        };
+        assert_eq!(
+            together(
+                &guarantee,
+                &members,
+                &discharges,
+                &none,
+                &reach,
+                Answered::Holds(Some(&through))
+            ),
+            (
+                Verdict::HoldsWithin {
+                    bounds: vec![
+                        format!("`post`: {MOST}"),
+                        format!("`post`: {DATA}"),
+                        "`bell`: the most events from outside (1)".to_string(),
+                    ]
+                },
+                Some(format!(
+                    "GUARD-5: holds of the deployment at every size of it, by composition: \
+                     `post` keeps POST-1 and `bell` keeps BELL-2 judged alone, which imply it \
+                     at every count the wires allow; {POST_DISCHARGED}"
+                ))
+            )
+        );
+        assert_eq!(
+            together(
+                &guarantee,
+                &members,
+                &discharges,
+                &none,
+                &reach,
+                Answered::Unmet
+            ),
+            (
+                Verdict::NotJudged {
+                    why: "no guarantee of progress of the machines it reads (`BELL-2` of \
+                          `bell`) implies it with the guarantees it rests on (`POST-1` of \
+                          `post`) at every count the wires allow, which a guarantee of \
+                          progress of several machines holds by composition only where one \
+                          does: the product judges it at a cutoff (<sce:wire most>)"
+                        .to_string()
+                },
+                None
+            )
+        );
+        assert_eq!(
+            not_held_alone(&members[2], "BELL-2"),
+            None,
+            "the guarantee of progress holds alone"
+        );
+        assert_eq!(
+            not_held_alone(&members[2], "BELL-9"),
+            Some("`BELL-9` was not judged of `bell`".to_string())
         );
     }
 }

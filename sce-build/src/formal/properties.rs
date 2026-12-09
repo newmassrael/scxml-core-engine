@@ -755,6 +755,9 @@ pub(super) struct Contract {
     /// with the condition over the observation `obs` that an observation
     /// keeps meeting (docs/adr/0214, D14).
     pub(super) kept_recurring: Vec<(String, String)>,
+    /// Each guarantee of progress, by its `sce:req`, with its conditions
+    /// over the observation `obs` (docs/adr/0214, D18).
+    pub(super) kept_progress: Vec<(String, Progress)>,
     /// The counts of what crossed the machine's interface its conditions
     /// read (docs/adr/0214, D12), numbered as the module holds them.
     pub(super) counted: Counted,
@@ -768,6 +771,21 @@ pub(super) struct Contract {
     /// `sce:req`, with its condition over the counts at a send
     /// (`p_sent`), at each of which it is read (docs/adr/0214, D16).
     pub(super) kept_order: Vec<(String, String)>,
+}
+
+/// The conditions of a guarantee of progress over the observation `obs`
+/// (docs/adr/0214, D18).
+#[derive(Debug, Clone)]
+pub(super) enum Progress {
+    /// `<sce:recurs>`: `cond` holds again and again, unless from some
+    /// moment `unless` always does.
+    Recurs {
+        cond: String,
+        unless: Option<String>,
+    },
+    /// `<sce:leads-to>`: after an observation where `from` holds, one comes
+    /// where `to` does.
+    LeadsTo { from: String, to: String },
 }
 
 /// The counts of what crossed a machine's interface its conditions read
@@ -1675,10 +1693,28 @@ fn write_as(
             PropertyForm::Always { .. } => {
                 contract.kept.push((property.req.clone(), texts[0].clone()));
             }
-            PropertyForm::Recurs { unless: None, .. } => {
-                contract
-                    .kept_recurring
-                    .push((property.req.clone(), texts[0].clone()));
+            PropertyForm::Recurs { unless, .. } => {
+                if unless.is_none() {
+                    contract
+                        .kept_recurring
+                        .push((property.req.clone(), texts[0].clone()));
+                }
+                contract.kept_progress.push((
+                    property.req.clone(),
+                    Progress::Recurs {
+                        cond: texts[0].clone(),
+                        unless: texts.get(1).cloned(),
+                    },
+                ));
+            }
+            PropertyForm::LeadsTo { .. } => {
+                contract.kept_progress.push((
+                    property.req.clone(),
+                    Progress::LeadsTo {
+                        from: texts[0].clone(),
+                        to: texts[1].clone(),
+                    },
+                ));
             }
             _ => {}
         }
