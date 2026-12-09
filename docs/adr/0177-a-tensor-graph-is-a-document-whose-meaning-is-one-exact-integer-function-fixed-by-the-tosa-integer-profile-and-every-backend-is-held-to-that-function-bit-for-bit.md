@@ -5,6 +5,8 @@
   "Answers (2026-12-02)".
 - Built 2026-12-09: step 3's reference evaluator for the first operator set, without its Verus specification and the
   run of the TOSA reference model ("Order of work", step 3).
+- Built 2026-12-09: step 4, the grammar, the parser, the forge AST's document, the codes and the kind catalog's
+  entry, amended as step 4 records ("Order of work", step 4).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -296,7 +298,8 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
      attributes and its compile-time constants, never an element of an input), builds each constant from its text or
      from its file's bytes held to their digest, and places a refusal at its `<sce:op>`. The grammar's
      `sce:tosa-profile`, `sce:dtype` and `sce:shape` and the element `op`; the forge AST's `tensor-graph`
-     document; the kind catalog's entry and `sce-build/kind-examples/tensor-graph.scxml`. Its test,
+     document, added to `apis/forge-ast.v1.schema.json` additively (D5); the kind catalog's entry and
+     `sce-build/kind-examples/tensor-graph.scxml`. Its test,
      `sce-build/tests/a_tensor_graph_is_held_to_tosa_integer_profile.rs`, holds each code to a document that earns it.
    - Amended in building it:
      - The operators are children of the root, not of one `<sce:graph>`: that name is ADR 0165's global element in the

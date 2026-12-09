@@ -5800,6 +5800,71 @@
             "world"
           ],
           "type": "object"
+        },
+        {
+          "description": "An exact integer function written as TOSA's operator graph. See [`TensorGraphModel`].",
+          "properties": {
+            "extensions": {
+              "description": "The extensions of PRO-INT the graph's operators require, deduced from the types of their modes and their rounding modes, in name order.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "inputs": {
+              "description": "The graph's inputs, in document order.",
+              "items": {
+                "$ref": "#/definitions/TensorPort"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "enum": [
+                "tensor-graph"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "ops": {
+              "description": "The operators, in document order, each reading only the inputs and the outputs of the operators above it: at least one.",
+              "items": {
+                "$ref": "#/definitions/TensorOp"
+              },
+              "type": "array"
+            },
+            "outputs": {
+              "description": "The graph's outputs, in document order: at least one.",
+              "items": {
+                "$ref": "#/definitions/TensorPort"
+              },
+              "type": "array"
+            },
+            "profile": {
+              "description": "The TOSA profile the document declares: `PRO-INT`, the one admitted (D2).",
+              "type": "string"
+            },
+            "source_location": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SourceLocation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Post-preprocessor source position of the `<scxml sce:kind=\"tensor-graph\">` root element, where a refusal of the whole document anchors."
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "ops",
+            "outputs",
+            "profile"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -6313,6 +6378,13 @@
           "description": "A seam: the boundary below which code is neither generated nor written in a document — docs/adr/0170, D1: its operations, its abstract state, the world below it (opaque handles, a world state, the calls the body may make) and the contract of each, every type of them bounded. Rust and C11 generate its interface (D2); every other backend reads and checks it and refuses to generate it by name (`generate/unsupported-feature`).",
           "enum": [
             "seam"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "An exact integer function written as TOSA's operator graph over tensors of static shapes — docs/adr/0177, D1 and D5: its inputs, its outputs and its operators, whose meaning is the function TOSA 1.1.0's integer profile defines (D2). Read and checked on every backend; no backend lowers it yet, so generation refuses it by name (`generate/unsupported-feature`).",
+          "enum": [
+            "tensor_graph"
           ],
           "type": "string"
         }
@@ -10759,6 +10831,205 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "TensorArgument": {
+      "description": "An argument of an operator, by its name in the specification.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/definitions/TensorArgumentValue"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "TensorArgumentValue": {
+      "description": "What an argument holds: the name of a value it reads, for an input, or the value of an attribute, of the type the operator's table states.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "An input, the name of the value it reads.",
+          "properties": {
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `bool_t` attribute.",
+          "properties": {
+            "bool": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "bool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An attribute of an integer type (`i32_t`, or the operator's `in_out_t`).",
+          "properties": {
+            "integer": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "integer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A `rounding_mode_t` attribute, as the specification names it.",
+          "properties": {
+            "rounding_mode": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rounding_mode"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TensorConstant": {
+      "description": "The values of a CONST: written in the document, or the bytes of a file held to their digest (docs/adr/0177, D5).",
+      "oneOf": [
+        {
+          "description": "The elements in row-major order, as written.",
+          "properties": {
+            "form": {
+              "enum": [
+                "inline"
+              ],
+              "type": "string"
+            },
+            "values": {
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "form",
+            "values"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The file `src`, relative to the document, in TOSA's layout of the declared type and shape, and the lowercase hex SHA-256 of its bytes.",
+          "properties": {
+            "form": {
+              "enum": [
+                "file"
+              ],
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "src": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "form",
+            "sha256",
+            "src"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TensorOp": {
+      "description": "One operator of a tensor graph: the TOSA operator, the value it defines, that value's data type and shape, and its arguments, in the order the operator's argument table states them.",
+      "properties": {
+        "arguments": {
+          "description": "Every argument but CONST's values.",
+          "items": {
+            "$ref": "#/definitions/TensorArgument"
+          },
+          "type": "array"
+        },
+        "constant": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TensorConstant"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A CONST's values; `None` for every other operator."
+        },
+        "dtype": {
+          "type": "string"
+        },
+        "operator": {
+          "description": "The operator's name in the specification (`MATMUL`).",
+          "type": "string"
+        },
+        "output": {
+          "description": "The value the operator defines.",
+          "type": "string"
+        },
+        "shape": {
+          "items": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "dtype",
+        "operator",
+        "output",
+        "shape"
+      ],
+      "type": "object"
+    },
+    "TensorPort": {
+      "description": "An input or an output of a tensor graph: the value it is, its data type as TOSA names it and its static shape.",
+      "properties": {
+        "dtype": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "shape": {
+          "items": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "dtype",
+        "name",
+        "shape"
+      ],
       "type": "object"
     },
     "TestBranch": {
