@@ -118,7 +118,8 @@ jobs:
           path: |
             ~/.cache/sce-gate-containers/formal-symbolic/home/.cache/sce-formal
             ~/.cache/sce-gate-containers/formal-symbolic/home/.local/apalache
-            ~/.cache/sce-gate-containers/formal-symbolic/home/.local/jre
+            ~/.cache/sce-gate-containers/formal-symbolic/home/.local/jdk
+            ~/.cache/sce-gate-containers/formal-symbolic/home/.local/tlc
           # What the installer puts in a place is its own as much as the pins':
           # the key reads both, as a build machine's `install_inputs` do.
           key: tlc-apalache-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh') }}

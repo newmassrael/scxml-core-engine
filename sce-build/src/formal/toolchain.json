@@ -1,8 +1,9 @@
 {
-  "tlc": {"version": "1.7.4", "url": "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar", "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"},
+  "tlc": {"version": "932d35ec2b9fdb3d3e4d0a3321689c634a1f6b43", "url": "https://github.com/tlaplus/tlaplus/archive/932d35ec2b9fdb3d3e4d0a3321689c634a1f6b43.tar.gz", "sha256": "d6df9bc85123d6d2a9d660e8ccdc6f6b2b95598d14721000f73bbbcf2f81750d"},
   "verus": {"version": "0.2026.11.02.8bf68ee", "toolchain": "1.99.1", "url": "https://github.com/verus-lang/verus/releases/download/release/0.2026.11.02.8bf68ee/verus-0.2026.11.02.8bf68ee-x86-linux.zip", "sha256": "f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c"},
   "apalache": {"version": "0.63.0", "url": "https://github.com/apalache-mc/apalache/releases/download/v0.63.0/apalache-0.63.0.tgz", "sha256": "a756e96af249bf33cd7629667a49472cb26ac8227c48583da139b414834d59df"},
-  "java": {"version": "21.0.13.1+2", "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz", "sha256": "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"},
+  "java": {"version": "21.0.13.1+2", "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz", "sha256": "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"},
+  "ant": {"version": "1.10.15", "url": "https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.15-bin.tar.gz", "sha256": "71334d7e5d98cfe53d6c429a648a5021137a967378667306c5f613dff5180506"},
   "storm": {"version": "2.0.0", "url": "https://github.com/stormchecker/storm/releases/download/2.0.0/storm-2.0.0-debian12-amd64.deb", "sha256": "54d5c0b15c1ae7687897b43d118f62a3b6d7a2d1c30eec69dc760c0c37bf655a"},
   "tlaps": {"version": "1.6.0-pre+8759f9cb99d3", "commit": "8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0", "url": "https://github.com/tlaplus/tlapm/archive/8759f9cb99d3b52d2ba8b7b904b9fd73438f5de0.tar.gz", "sha256": "6ce0ea91cba94eeee4e16d725d965597a5febc0535dcf0b07979e6282577ca4c", "output": "toolbox"},
   "opam": {"version": "2.6.1", "url": "https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux", "sha256": "b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d"},

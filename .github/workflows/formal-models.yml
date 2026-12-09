@@ -117,7 +117,8 @@ jobs:
           path: |
             ~/.cache/sce-gate-containers/formal-parse/home/.cache/sce-formal
             ~/.cache/sce-gate-containers/formal-parse/home/.local/apalache
-            ~/.cache/sce-gate-containers/formal-parse/home/.local/jre
+            ~/.cache/sce-gate-containers/formal-parse/home/.local/jdk
+            ~/.cache/sce-gate-containers/formal-parse/home/.local/tlc
           key: tlc-apalache-parse-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh') }}
 
       - name: Formal parse gate
@@ -175,7 +176,8 @@ jobs:
           path: |
             ~/.cache/sce-gate-containers/formal-models/home/.cache/sce-formal
             ~/.cache/sce-gate-containers/formal-models/home/.local/apalache
-            ~/.cache/sce-gate-containers/formal-models/home/.local/jre
+            ~/.cache/sce-gate-containers/formal-models/home/.local/jdk
+            ~/.cache/sce-gate-containers/formal-models/home/.local/tlc
             ~/.cache/sce-gate-containers/formal-models/home/.local/storm
           # What the installer puts in a place is its own as much as the pins':
           # the key reads both, as a build machine's `install_inputs` do.

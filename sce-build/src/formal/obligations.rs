@@ -427,9 +427,12 @@ pub fn derive(
 ) -> Result<Manifest, Unread> {
     let semantics = semantics_digest();
     let pins = toolchain::pinned();
+    // TLC by everything its jar is built from: a jar built twice is not the
+    // same bytes, so no digest of the jar keys what it decided.
+    let tlc = pins.tlc_build().digest();
     let tools = [
         ("apalache", pins.apalache.sha256.as_str()),
-        ("tlc", pins.tlc.sha256.as_str()),
+        ("tlc", tlc.as_str()),
         ("java", pins.java.sha256.as_str()),
     ];
     let limits_record = LimitsRecord {
