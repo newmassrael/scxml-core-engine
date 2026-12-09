@@ -44,6 +44,45 @@ use crate::provenance::{RequirementId, SpecProvenance, UnresolvedMarker};
 /// collision footgun previously documented in `SCE_FORGE.md` §3.1.
 pub const SCXML_NAMESPACE: &str = "http://www.w3.org/2005/07/scxml";
 
+/// The `skip_serializing_if` of a field the templates read and the IR contract
+/// leaves out (`#[cfg_attr(test, schemars(skip))]`). Such a field is written
+/// only while the model is serialized for a template
+/// ([`minijinja::Value::from_serialize`], which
+/// [`minijinja::value::serializing_for_value`] reports), so every other
+/// serialization of the model, the forge-AST export among them, writes the
+/// fields the schema names and no other. Each helper also skips the value the
+/// field writes nothing for, as the field's own predicate did.
+///
+/// A field outside the contract that no template reads takes `#[serde(skip)]`
+/// instead. The `forge_ast_export` suite holds every `schemars(skip)` to one
+/// of the two, and holds every use of these to a `schemars(skip)`.
+mod for_templates {
+    /// Whether the model is being serialized for a template.
+    fn rendering() -> bool {
+        minijinja::value::serializing_for_value()
+    }
+
+    /// A text: written for a template, and only when it is not empty.
+    pub(super) fn skip_text(value: &str) -> bool {
+        value.is_empty() || !rendering()
+    }
+
+    /// A flag: written for a template, and only when it is set.
+    pub(super) fn skip_flag(value: &bool) -> bool {
+        !*value || !rendering()
+    }
+
+    /// An optional value: written for a template, and only when present.
+    pub(super) fn skip_absent<T>(value: &Option<T>) -> bool {
+        value.is_none() || !rendering()
+    }
+
+    /// A list: written for a template, and only when it holds something.
+    pub(super) fn skip_empty<T>(value: &[T]) -> bool {
+        value.is_empty() || !rendering()
+    }
+}
+
 /// §scxml-3.3: Transition element
 #[derive(Debug, Clone, Serialize, Default)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -175,7 +214,7 @@ pub struct Transition {
     /// a transient codegen artifact, never present on the parsed model that
     /// `--emit-ast` serializes, so it is not part of the language-agnostic IR
     /// schema.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_guard: String,
     /// Codegen-internal: whether [`Self::native_guard`] can fail — a checked
@@ -185,7 +224,7 @@ pub struct Transition {
     /// then holds in `native_guard` the head of the `if` rather than the
     /// condition: the statements that evaluate it, and `if (<verdict>)`.
     /// Outside the AST contract, as [`Self::native_guard`] is.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_guard_fails: bool,
     /// The branch of a test component this transition is, once the document
@@ -206,7 +245,7 @@ pub struct Transition {
     /// `forge::static_lowering` from [`Self::snapshot_branch`] on the cloned
     /// single-language model. Empty on every other transition. Outside the AST
     /// contract, as [`Self::native_guard`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_take: String,
     /// Codegen-internal: the statement that opens the content of a branch of a
@@ -215,7 +254,7 @@ pub struct Transition {
     /// whose content reads it through a binding of its own
     /// (`StaticTarget::taken_binding`). Empty on every other transition.
     /// Outside the AST contract, as [`Self::native_guard`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_prelude: String,
     /// The canonical path of the
@@ -235,14 +274,14 @@ pub struct Transition {
     /// [`native_guard`](Self::native_guard): the parse
     /// model leaves it empty and each generate pass stamps its own
     /// clone, so the `--emit-ast` export stays the language-agnostic IR.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub symbol_state_path: String,
     /// This transition's artifact
     /// label (`_transition_<idx>`, indexed within the owning state's
     /// transition list). See
     /// [`symbol_state_path`](Self::symbol_state_path).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub symbol_artifact: String,
     /// §scxml-3.11: History target if transition targets a history state
@@ -605,7 +644,7 @@ pub struct Action {
     /// it is absent from the AST export and the serialized wire form.
     /// Excluded from the AST JSON Schema (`schemars(skip)`): a backend
     /// codegen scratch field, not part of the public AST contract.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_action_rendered: String,
     /// Codegen-internal: whether [`Self::native_action_rendered`] can refuse its
@@ -621,7 +660,7 @@ pub struct Action {
     /// `false` for a call that cannot refuse, which is a statement, and on a
     /// backend whose refusal is a statement with the exit written in it (C,
     /// Python: `forge::native_action::refusal_is_expression`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_action_fails: bool,
     /// Codegen-internal: the whole statement this action lowered to in the
@@ -630,7 +669,7 @@ pub struct Action {
     /// `forge::static_lowering` on the cloned single-language model. When set,
     /// every backend's action dispatcher emits it verbatim. Transient and
     /// outside the AST contract, as [`Self::native_action_rendered`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_code: String,
     /// Codegen-internal: whether [`Self::native_code`] can fail — a checked
@@ -652,14 +691,14 @@ pub struct Action {
     /// (docs/adr/0133), and then `native_code` holds no error path at all.
     /// Read through [`Self::statement_can_fail`] by every reader that counts
     /// what a statement raises.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_fails: bool,
     /// Codegen-internal: an `<if>`'s condition lowered to the rendering
     /// backend's own code, the action twin of [`Transition::native_guard`].
     /// `cond_kt` / `cond_cpp` stay what the author wrote behind `kt:` /
     /// `cpp:`.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_cond: String,
     /// Codegen-internal: whether [`Self::native_cond`] can fail. A condition
@@ -674,7 +713,7 @@ pub struct Action {
     /// A backend with no expression that runs statements (C) then holds in
     /// [`Self::native_cond`] the head of the `if` rather than the condition,
     /// as [`Transition::native_guard_fails`] says.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_cond_fails: bool,
     /// Codegen-internal: the head of the loop a `<foreach>` of a `sce-static`
@@ -684,13 +723,13 @@ pub struct Action {
     /// [`Self::native_loop_prologue`], then the body, in place of its engine
     /// spelling. Transient and outside the AST contract, as
     /// [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_loop: String,
     /// Codegen-internal: the statements that open each iteration of
     /// [`Self::native_loop`] — binding the typed index, keeping an unread loop
     /// variable from being a warning.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_loop_prologue: String,
     /// Codegen-internal: the head that runs the body of [`Self::native_loop`]
@@ -701,7 +740,7 @@ pub struct Action {
     /// loop that would never loop. Empty for a target whose templates keep the
     /// loop. Transient and outside the AST contract, as [`Self::native_loop`]
     /// is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_loop_first: String,
     /// Codegen-internal: the event data of a `<send>` carrying a literal
@@ -711,7 +750,7 @@ pub struct Action {
     /// hands it to the event as it stands, with no script engine to evaluate
     /// the text. Transient and outside the AST contract, as
     /// [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_content: String,
     /// Codegen-internal: the `delayexpr` of a `<send>` in a `sce-static`
@@ -723,13 +762,13 @@ pub struct Action {
     /// evaluates, and on a target that computes the microseconds itself
     /// ([`Self::native_delay_us`]). Transient and outside the AST contract, as
     /// [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_delay: String,
     /// Codegen-internal: whether [`Self::native_delay`] can fail — a checked
     /// integer operation in the expression. A failure is an argument that cannot
     /// be evaluated: the message is not sent and the block ends.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_delay_fails: bool,
     /// Codegen-internal: the `delayexpr` of a `<send>` in a `sce-static`
@@ -741,13 +780,13 @@ pub struct Action {
     /// one duration reader. Set in place of [`Self::native_delay`], never beside
     /// it; empty on every other target. Transient and outside the AST contract,
     /// as [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_delay_us: String,
     /// Codegen-internal: whether [`Self::native_delay_us`] can fail — a checked
     /// integer operation in the expression. A failure is an argument that cannot
     /// be evaluated: the message is not sent and the block ends.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_delay_us_fails: bool,
     /// Codegen-internal: whether [`Self::native_delay_us`] is proven a time
@@ -758,7 +797,7 @@ pub struct Action {
     /// is no argument that cannot be evaluated, so the send raises nothing for
     /// it (docs/adr/0168, stage 2). `false` for every other delay. Transient and
     /// outside the AST contract, as [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_delay_us_total: bool,
     /// Codegen-internal: the `eventexpr` of a `<send>` in a `sce-static`
@@ -767,13 +806,13 @@ pub struct Action {
     /// the send delivers. Empty for a `<send>` with no `eventexpr`, and for one
     /// of a document under another data model, which a script engine evaluates.
     /// Transient and outside the AST contract, as [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_event: String,
     /// Codegen-internal: whether [`Self::native_event`] can fail — a checked
     /// integer operation in the expression. A failure is an argument that cannot
     /// be evaluated: the message is not sent and the block ends.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_event_fails: bool,
     /// Codegen-internal: the `targetexpr` of a `<send>` in a `sce-static`
@@ -784,13 +823,13 @@ pub struct Action {
     /// which a script engine evaluates, and for a backend that runs the
     /// document's own attribute. Transient and outside the AST contract, as
     /// [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_target: String,
     /// Codegen-internal: whether [`Self::native_target`] can fail — a checked
     /// integer operation in the expression. A failure is an argument that cannot
     /// be evaluated: the message is not sent and the block ends.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_target_fails: bool,
     /// Codegen-internal: an id of a `sce-static` document that is computed, as an
@@ -801,13 +840,13 @@ pub struct Action {
     /// to). Empty for any other, and for an element of a document under another
     /// data model, which a script engine evaluates. Transient and outside the
     /// AST contract, as [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_sendid: String,
     /// Codegen-internal: whether [`Self::native_sendid`] can fail — a checked
     /// integer operation in the expression. A failure is an argument that cannot
     /// be evaluated: `error.execution` is raised and the block ends.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_sendid_fails: bool,
     /// Codegen-internal: the whole statement a `<send>` with an `idlocation` in
@@ -818,7 +857,7 @@ pub struct Action {
     /// variable's bound to one the id fits. Empty for a `<send>` with no
     /// `idlocation`. Transient and outside the AST contract, as
     /// [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_idlocation: String,
     /// Codegen-internal: for a `<send type="sce:journal">` (docs/adr/0114, D1),
@@ -828,18 +867,18 @@ pub struct Action {
     /// action. Written where the document's imports are resolved
     /// ([`crate::forge::journal::resolve`]). Transient and outside the AST
     /// contract, as [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub journal_record: String,
     /// Codegen-internal: the revision of that schema, which writes the entry's
     /// data; `None` for every other action.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_absent")]
     #[cfg_attr(test, schemars(skip))]
     pub journal_revision: Option<u32>,
     /// Codegen-internal: the field that schema marks `sce:valid-time="from"`
     /// (docs/adr/0114, D5), which the entry's valid time is read from; empty
     /// for a schema that marks none, and for every other action.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub journal_valid_time: String,
     /// Codegen-internal: the `<content expr>` of a `<send>` in a `sce-static`
@@ -851,14 +890,14 @@ pub struct Action {
     /// request's `content`, as text. Empty for a `<send>` with no such content
     /// (a record named by one crosses as the pairs of its fields instead).
     /// Transient and outside the AST contract, as [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_content_value: String,
     /// Codegen-internal: whether [`Self::native_content_value`] can fail — a
     /// checked integer operation in the expression. A failure is an argument
     /// that cannot be evaluated: the message still goes, with the empty string
     /// as its content, `error.execution` is raised and the block ends after it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_content_value_fails: bool,
     /// The message a `<send>` of a test component sends, once the document is
@@ -879,7 +918,7 @@ pub struct Action {
     /// of the record type and the writer of its canonical form in the test log
     /// (§12.5). Transient and outside the AST contract, as
     /// [`Self::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_message: String,
 
@@ -1131,11 +1170,11 @@ pub struct ElseIfBranch {
     pub cond_cpp: String,
     pub cond_kt: String,
     /// See [`Action::native_cond`].
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_cond: String,
     /// See [`Action::native_cond_fails`].
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_cond_fails: bool,
     /// See [`Action::cond_cpp_transformed`].
@@ -1792,7 +1831,7 @@ pub struct Param {
     /// engine evaluates. Set by [`crate::forge::static_lowering`], never by the
     /// parser, so it is outside the IR contract — but the templates read it
     /// through the serialized model, as they read [`Action::native_code`].
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_value: String,
     /// Codegen-internal: whether [`Self::native_value`] is not a value but the
@@ -1803,7 +1842,7 @@ pub struct Param {
     /// The template names the pair, and the statements write its value.
     /// `false` for every other param. Set by [`crate::forge::static_lowering`],
     /// outside the IR contract, for the reason [`Self::native_value`] gives.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_writes: bool,
     /// Codegen-internal: under `datamodel="sce-static"`, the value an
@@ -1814,7 +1853,7 @@ pub struct Param {
     /// it abbreviates. Empty for every other param. Set by
     /// [`crate::forge::static_lowering`], outside the IR contract, for the
     /// reason [`Self::native_value`] gives.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_seed: String,
     /// Codegen-internal: the backend's spelling of the type of the child
@@ -1822,7 +1861,7 @@ pub struct Param {
     /// the type of a value it holds while it learns whether it could be
     /// computed — C11, which cannot ask an expression for its type. Empty
     /// wherever [`Self::native_seed`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_seed_type: String,
     /// Codegen-internal: whether [`Self::native_seed`] is the whole optional
@@ -1831,7 +1870,7 @@ pub struct Param {
     /// child's `InvokeParams` slot wraps in an optional of its own. The slot of
     /// such a variable is the optional type itself, so a seed that is absent is
     /// a value not handed. `false` for every other param.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_seed_optional: bool,
     /// Codegen-internal: whether [`Self::native_value`] or
@@ -1841,7 +1880,7 @@ pub struct Param {
     /// message whole, nothing delivered and the block ended (§scxml-6.2,
     /// §scxml-4.9; docs/adr/0167, D1), and an `<invoke>`'s leaves the pair out
     /// (§scxml-5.7.1), as one a script engine could not evaluate does.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_fails: bool,
     /// Codegen-internal: the lower count of the field a `<send>` writes this
@@ -1857,7 +1896,7 @@ pub struct Param {
     /// reads this to end the send there. Set by
     /// [`crate::forge::static_lowering`], outside the IR contract, for the
     /// reason [`Self::native_value`] gives.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_absent")]
     #[cfg_attr(test, schemars(skip))]
     pub native_send_least: Option<u32>,
     /// Codegen-internal: the place that holds the list
@@ -2217,7 +2256,7 @@ pub struct DoneData {
     /// hands it to the event as it stands, with no script engine to evaluate the
     /// text. Transient and outside the AST contract, as
     /// [`Action::native_content`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_content: String,
     /// Codegen-internal: the `<content expr>` of a `sce-static` document's
@@ -2229,14 +2268,14 @@ pub struct DoneData {
     /// whole data, as JSON. Empty for a `<donedata>` with no such content (a
     /// record named by one crosses as the pairs of its fields instead).
     /// Transient and outside the AST contract, as [`Self::native_content`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_content_value: String,
     /// Codegen-internal: whether [`Self::native_content_value`] can fail — a
     /// checked integer operation in the expression. A failure is the evaluation
     /// that failed (§scxml-5.5): `error.execution` is raised and the empty string
     /// is the content's value.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_content_value_fails: bool,
 }
@@ -2374,13 +2413,13 @@ pub struct DoneDataParam {
     /// script engine evaluates, and for one whose `expr` or `location` is
     /// empty. Set by [`crate::forge::static_lowering`], outside the IR
     /// contract, for the reason [`Param::native_value`] gives.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_value: String,
     /// Codegen-internal: whether [`Self::native_value`] can fail — a checked
     /// integer operation. A failure leaves the pair out and raises
     /// `error.execution` (§scxml-5.7.1), as [`Param::native_fails`] says.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_fails: bool,
 }
@@ -2465,28 +2504,6 @@ impl Invoke {
             Invoke::Scxml(info) => info.common.autoforward,
             Invoke::Hybrid(info) => info.common.autoforward,
             Invoke::MeshRpc(_) | Invoke::Unsupported(_) => false,
-        }
-    }
-
-    /// Clear what the parse and the host's declaration write onto this
-    /// invoke for the generators alone ([`SCXMLModel::clear_codegen_fields`]):
-    /// what its child is, per candidate for a hybrid invoke, and the record a
-    /// host-served invoke crosses as CBOR.
-    pub fn clear_codegen_fields(&mut self) {
-        match self {
-            Invoke::Scxml(info) => info.common.clear_codegen_fields(),
-            Invoke::Hybrid(info) => {
-                info.common.clear_codegen_fields();
-                for candidate in &mut info.candidates {
-                    candidate.clear_codegen_fields();
-                }
-            }
-            Invoke::MeshRpc(_) => {}
-            Invoke::Unsupported(info) => {
-                info.payload_result.clear();
-                info.payload_param.clear();
-                info.payload_cbor.clear();
-            }
         }
     }
 }
@@ -2600,13 +2617,13 @@ pub struct UnsupportedInvokeInfo {
     /// engine evaluates. [`Self::srcexpr`] is cleared once it is set, so no
     /// template evaluates the attribute a second time. Transient and outside
     /// the AST contract, as [`Action::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_src: String,
     /// Codegen-internal: whether [`Self::native_src`] can fail — a checked
     /// integer operation in the expression. A failure is an attribute that
     /// cannot be evaluated: `error.execution` is raised and nothing starts.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_src_fails: bool,
     /// The `expr` of the `<content>` child [`Self::contentexpr`] was read from,
@@ -2622,13 +2639,13 @@ pub struct UnsupportedInvokeInfo {
     /// cleared once it is set, so no template evaluates the attribute a second
     /// time. Transient and outside the AST contract, as
     /// [`Action::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_content: String,
     /// Codegen-internal: whether [`Self::native_content`] can fail — a checked
     /// integer operation in the expression. A failure is an attribute that
     /// cannot be evaluated: `error.execution` is raised and nothing starts.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_content_fails: bool,
     /// `true` when the host has declared it serves
@@ -2701,7 +2718,7 @@ pub struct UnsupportedInvokeInfo {
     /// `optional<record:...>` of that schema, which `done.invoke.<id>` is bound
     /// to ([`crate::forge::payload_record::derive_completions`]). Empty for
     /// every other invoke.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub payload_result: String,
     /// What an invoke of `sce-host-journal-read` says of the journal it reads
@@ -2733,7 +2750,7 @@ pub struct UnsupportedInvokeInfo {
     /// a signing, `plaintext` of a seal); empty for every other invoke. Set
     /// with [`Self::payload_cbor`] where the build decides which invokes a host
     /// serves ([`crate::forge::payload_record::write_descriptors`]).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub payload_param: String,
     /// Codegen-internal: the description of the type of the record
@@ -2741,7 +2758,7 @@ pub struct UnsupportedInvokeInfo {
     /// (`sce_rust_runtime::record_cbor`, `common/RecordCbor.h`), as JSON text
     /// ([`crate::forge::payload_record::describe`]); empty for an invoke that
     /// names no record.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub payload_cbor: String,
 }
@@ -2961,7 +2978,7 @@ pub struct InvokeSessionCommon {
     /// Empty for an invoke with no `idlocation`, and for a document under
     /// another data model, whose script engine takes the write. Transient and
     /// outside the AST contract, as [`Action::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_idlocation: String,
     pub child_needs_script_engine: bool,
@@ -3007,7 +3024,7 @@ pub struct InvokeSessionCommon {
     /// Derived beside [`Self::child_static_variables`], from the same child
     /// model, and outside the IR contract for the reason
     /// [`Param::native_seed`] gives.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_is_static: bool,
     /// Codegen-internal: a top-level `<final>` of the child carries a
@@ -3017,7 +3034,7 @@ pub struct InvokeSessionCommon {
     /// it. Derived beside [`Self::child_needs_script_engine`], from the same
     /// child model, and outside the IR contract for the reason
     /// [`Param::native_seed`] gives.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_ends_with_done_data: bool,
     /// Codegen-internal: the child declares `<sce:action>`s, which only a host
@@ -3025,7 +3042,7 @@ pub struct InvokeSessionCommon {
     /// ([`Self::child_host_call`]); a target that does not yet do so refuses the
     /// invoke instead. Derived beside [`Self::child_is_static`], and outside the
     /// IR contract for the reason [`Param::native_seed`] gives.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_declares_host_acts: bool,
     /// Codegen-internal: the child states a duty (docs/adr/0038), so its host
@@ -3035,7 +3052,7 @@ pub struct InvokeSessionCommon {
     /// a child with no duty has no seam to pass it to. Derived beside
     /// [`Self::child_declares_host_acts`], of which it is a subset, and outside the
     /// IR contract for the reason [`Param::native_seed`] gives.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_declares_host_duties: bool,
     /// Codegen-internal: a machine of the child takes, at its start, the seed its
@@ -3046,7 +3063,7 @@ pub struct InvokeSessionCommon {
     /// it a seed derived from its own. Derived beside
     /// [`Self::child_declares_host_acts`], and outside the IR contract for the
     /// reason [`Param::native_seed`] gives.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_takes_map_seed: bool,
     /// Codegen-internal: a judge of a saved state of the child puts a map's
@@ -3055,7 +3072,7 @@ pub struct InvokeSessionCommon {
     /// ([`crate::forge::static_lowering::judges_saved_maps`]). A child that
     /// takes a seed only for an algorithm it calls judges none. Outside the IR
     /// contract, as [`Self::child_takes_map_seed`] is.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_judges_saved_maps: bool,
     /// Codegen-internal: the call, in the target language, that answers the
@@ -3063,7 +3080,7 @@ pub struct InvokeSessionCommon {
     /// declares for this invoke. Empty for a child that declares no act. Set by
     /// [`crate::forge::native_action::render`] and read by the invoke templates
     /// through the serialized model, as [`Action::native_action_rendered`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub child_host_call: String,
     /// Codegen-internal: the type, in the target language, of what
@@ -3072,7 +3089,7 @@ pub struct InvokeSessionCommon {
     /// `<A as ParentActions>::ActionsForWorker`. Empty for every other target and
     /// for a child that declares no act. Set beside the call, and read by the
     /// templates that spell the child's type.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub child_host_type: String,
     /// Codegen-internal: what the child asks of Mesh, read from the child's
@@ -3124,21 +3141,6 @@ pub struct InvokeSessionCommon {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_receives: Option<ChildReceives>,
-}
-
-impl InvokeSessionCommon {
-    /// Clear what the parse derives from the child for the generators alone,
-    /// the serialized fields outside the IR contract it writes
-    /// (`populate_child_metadata_from_model`), for
-    /// [`SCXMLModel::clear_codegen_fields`].
-    pub fn clear_codegen_fields(&mut self) {
-        self.child_is_static = false;
-        self.child_ends_with_done_data = false;
-        self.child_declares_host_acts = false;
-        self.child_declares_host_duties = false;
-        self.child_takes_map_seed = false;
-        self.child_judges_saved_maps = false;
-    }
 }
 
 /// What a `datamodel="sce-static"` child reads of the events it is sent: the
@@ -3357,13 +3359,13 @@ pub struct MeshRpcInvokeInfo {
     /// standing: the templates read it as "this request resolves its peer when
     /// it starts", and only the one site that evaluates it prefers this.
     /// Transient and outside the AST contract, as [`Action::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_src: String,
     /// Codegen-internal: whether [`Self::native_src`] can fail — a checked
     /// integer operation in the expression. A failure is an attribute that
     /// cannot be evaluated: `error.execution` is raised and nothing is sent.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_src_fails: bool,
 }
@@ -3746,13 +3748,13 @@ pub struct HybridInvokeInfo {
     /// [`Self::srcexpr`] is cleared once it is set, so no template evaluates the
     /// attribute a second time. Transient and outside the AST contract, as
     /// [`Action::native_code`] is.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub native_src: String,
     /// Codegen-internal: whether [`Self::native_src`] can fail — a checked
     /// integer operation in the expression. A failure is an attribute that
     /// cannot be evaluated: `error.execution` is raised and nothing starts.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_src_fails: bool,
 }
@@ -3829,66 +3831,66 @@ pub struct InvokeCandidate {
     /// constructor to give it the invoke's arguments, starts such a child in two
     /// steps and hands the values over between them (C11). Outside the IR
     /// contract.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_is_static: bool,
     /// Codegen-internal: the candidate may address its parent —
     /// [`InvokeSessionCommon::child_has_send_to_parent`], per candidate. Gates
     /// the parent routing a backend stamps on a child it starts. Outside the IR
     /// contract.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_has_send_to_parent: bool,
     /// Codegen-internal: a top-level `<final>` of the candidate carries a
     /// `<donedata>` — [`InvokeSessionCommon::child_ends_with_done_data`], per
     /// candidate, since each is a different document with its own finals.
     /// Outside the IR contract.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_ends_with_done_data: bool,
     /// Codegen-internal: the candidate arms delayed sends, so it has a scheduler
     /// and a `_tick` entry point —
     /// [`InvokeSessionCommon::child_needs_event_scheduler`], per candidate.
     /// Outside the IR contract.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_needs_event_scheduler: bool,
     /// Codegen-internal: the candidate declares `<sce:action>`s —
     /// [`InvokeSessionCommon::child_declares_host_acts`], per candidate. Each
     /// candidate is a different document with its own acts, so the host the
     /// invoke builds it with is its own too. Outside the IR contract.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_declares_host_acts: bool,
     /// Codegen-internal: the candidate states a duty —
     /// [`InvokeSessionCommon::child_declares_host_duties`], per candidate.
     /// Outside the IR contract.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_declares_host_duties: bool,
     /// Codegen-internal: the candidate takes a map seed at its start —
     /// [`InvokeSessionCommon::child_takes_map_seed`], per candidate. Outside
     /// the IR contract.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_takes_map_seed: bool,
     /// Codegen-internal: a judge of the candidate's saved state puts its maps'
     /// entries somewhere —
     /// [`InvokeSessionCommon::child_judges_saved_maps`], per candidate.
     /// Outside the IR contract.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub child_judges_saved_maps: bool,
     /// Codegen-internal: the call that answers the host THIS candidate is built
     /// with — [`InvokeSessionCommon::child_host_call`], per candidate. Empty for a
     /// candidate that declares no act. Outside the IR contract.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub child_host_call: String,
     /// Codegen-internal: the type of what [`Self::child_host_call`] answers, per
     /// candidate — [`InvokeSessionCommon::child_host_type`]. Outside the IR
     /// contract.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_text")]
     #[cfg_attr(test, schemars(skip))]
     pub child_host_type: String,
     /// Codegen-internal: the arguments the invoke hands THIS candidate, each
@@ -3897,7 +3899,7 @@ pub struct InvokeCandidate {
     /// all it keeps (§scxml-6.4.3). Set by [`crate::forge::static_lowering`],
     /// outside the AST contract, but read by the templates through the
     /// serialized model as [`Action::native_code`] is.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_empty")]
     #[cfg_attr(test, schemars(skip))]
     pub seeds: Vec<Param>,
     /// Codegen-internal: the arguments this candidate declares no variable for,
@@ -3906,7 +3908,7 @@ pub struct InvokeCandidate {
     /// cannot be is reported (§scxml-6.4.3, §scxml-5.7.1). Set by
     /// [`crate::forge::static_lowering`] and read by the templates through the
     /// serialized model, as [`Self::seeds`] is; outside the AST contract.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_empty")]
     #[cfg_attr(test, schemars(skip))]
     pub unkept: Vec<Param>,
     /// Codegen-internal: what the candidate asks of Mesh —
@@ -3993,22 +3995,6 @@ impl InvokeCandidate {
             stem,
             ..Default::default()
         })
-    }
-
-    /// Clear what the parse derives from this candidate for the generators
-    /// alone, as [`InvokeSessionCommon::clear_codegen_fields`] does for a
-    /// child named once. Two of them, whether the child may address its parent
-    /// and whether it arms delayed sends, are inside the IR contract on the
-    /// invoke and outside it on a candidate.
-    pub fn clear_codegen_fields(&mut self) {
-        self.child_is_static = false;
-        self.child_has_send_to_parent = false;
-        self.child_ends_with_done_data = false;
-        self.child_needs_event_scheduler = false;
-        self.child_declares_host_acts = false;
-        self.child_declares_host_duties = false;
-        self.child_takes_map_seed = false;
-        self.child_judges_saved_maps = false;
     }
 }
 
@@ -6076,7 +6062,7 @@ pub struct SCXMLModel {
     /// Not part of the AST export's schema: the envelope is written before
     /// the build's inputs are applied, so it never carries this, and the wire
     /// surface does not describe a field it does not hold.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_absent")]
     #[cfg_attr(test, schemars(skip))]
     pub emitted_transition_table: Option<EmittedTransitionTable>,
     /// This document's transition function, when it declares one
@@ -6090,7 +6076,7 @@ pub struct SCXMLModel {
     ///
     /// Not part of the AST export's schema, for the table's reason: the
     /// envelope is written before it is set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_absent")]
     #[cfg_attr(test, schemars(skip))]
     pub emitted_transition_function: Option<EmittedTransitionFunction>,
     /// Whether any host-served `<send>` in this document carries a delay
@@ -6385,7 +6371,7 @@ pub struct SCXMLModel {
     /// that keeps it in the machine's own struct (C) declares, so a machine
     /// that generates none does not carry one. Transient and outside the AST
     /// contract, as [`Action::native_code`] is.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub needs_auto_send_id: bool,
     /// §scxml-B-2: any reachable `<data>` content / `<data src=...>`
@@ -7478,37 +7464,6 @@ impl SCXMLModel {
         };
         self.for_each_source_location_mut(&mut |location| {
             *location = positions.artifact_location(location);
-        });
-    }
-
-    /// Clear the fields the IR contract leaves out (`schemars(skip)`) that are
-    /// written before the forge-AST export reads the model: the templates
-    /// read them through the serialized model, so a model that holds them
-    /// serializes them, and the export would carry what its schema does not
-    /// name. For the copy the export writes
-    /// ([`crate::forge::ast_export::statechart_parsed_forge`]).
-    ///
-    /// Written before the export are what the analyzer counts (whether the
-    /// machine generates send ids), what the parse derives from each child
-    /// and candidate, the entry each journal send is made by, and the record a
-    /// host-served invoke crosses as CBOR, which the host's declaration
-    /// writes. Every other field outside the contract is written only on the
-    /// copy a generator renders from, after the export.
-    pub fn clear_codegen_fields(&mut self) {
-        self.needs_auto_send_id = false;
-        for state in self.states.values_mut() {
-            for invoke in &mut state.invokes {
-                invoke.clear_codegen_fields();
-            }
-        }
-        for invoke in &mut self.invokes {
-            invoke.clear_codegen_fields();
-        }
-        // The walk `crate::forge::journal::resolve` writes the entries by.
-        crate::host_processor_analyzer::visit_actions_mut(self, &mut |action| {
-            action.journal_record.clear();
-            action.journal_revision = None;
-            action.journal_valid_time.clear();
         });
     }
 
@@ -8902,6 +8857,154 @@ mod invoke_identifiers {
                     && !identifier.contains("__"),
                 "`{identifier}` puts an underscore where C reserves the name"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod template_only_fields {
+    //! A field the templates read and the IR contract leaves out is written for
+    //! a template and for nothing else ([`super::for_templates`]).
+
+    use super::{
+        Action, HybridInvokeInfo, Invoke, InvokeCandidate, InvokeSessionCommon, SCXMLModel,
+        ScxmlInvokeInfo, State,
+    };
+    use serde_json::Value;
+
+    /// Every object of `value`, depth first, that holds `key`.
+    fn objects_with<'v>(value: &'v Value, key: &str, found: &mut Vec<&'v Value>) {
+        match value {
+            Value::Object(map) => {
+                if map.contains_key(key) {
+                    found.push(value);
+                }
+                for inner in map.values() {
+                    objects_with(inner, key, found);
+                }
+            }
+            Value::Array(items) => {
+                for inner in items {
+                    objects_with(inner, key, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A model that holds one field of each kind of helper, in the places the
+    /// parse, the analyzer and a generator write them.
+    fn holding_template_fields() -> SCXMLModel {
+        let candidate = InvokeCandidate {
+            path: "candidate.scxml".to_string(),
+            stem: "candidate".to_string(),
+            child_is_static: true,
+            seeds: vec![super::Param {
+                name: "start".to_string(),
+                native_seed: "self.start".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let send = Action {
+            action_type: "send".to_string(),
+            native_code: "send();".to_string(),
+            journal_revision: Some(1),
+            ..Default::default()
+        };
+        let state = State {
+            id: "s".to_string(),
+            invokes: vec![
+                Invoke::Scxml(ScxmlInvokeInfo {
+                    common: InvokeSessionCommon {
+                        child_ends_with_done_data: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                Invoke::Hybrid(HybridInvokeInfo {
+                    candidates: vec![candidate],
+                    ..Default::default()
+                }),
+            ],
+            on_entry_blocks: vec![vec![send]],
+            ..Default::default()
+        };
+        let mut model = SCXMLModel {
+            needs_auto_send_id: true,
+            ..Default::default()
+        };
+        model.states.insert("s".to_string(), state);
+        model
+    }
+
+    /// One field per helper: a text, a flag, an optional value and a list, at
+    /// the model's root, on an invoke, on a candidate and on an action.
+    const TEMPLATE_ONLY: &[&str] = &[
+        "needs_auto_send_id",
+        "child_ends_with_done_data",
+        "child_is_static",
+        "seeds",
+        "native_seed",
+        "native_code",
+        "journal_revision",
+    ];
+
+    /// The template reads each field, and a JSON serialization of the same
+    /// model carries none of them. Turns red if a helper of `for_templates`
+    /// stops asking whether the model is serialized for a template, or if one
+    /// of these fields goes back to a predicate that does not.
+    #[test]
+    fn a_template_reads_what_no_other_serialization_writes() {
+        let model = holding_template_fields();
+        let rendered = serde_json::to_value(minijinja::Value::from_serialize(&model))
+            .expect("the template's value serializes");
+        let written = serde_json::to_value(&model).expect("the model serializes");
+        for key in TEMPLATE_ONLY {
+            let (mut for_template, mut elsewhere) = (Vec::new(), Vec::new());
+            objects_with(&rendered, key, &mut for_template);
+            objects_with(&written, key, &mut elsewhere);
+            assert!(
+                !for_template.is_empty(),
+                "a template reads {key}: {rendered}"
+            );
+            assert!(
+                elsewhere.is_empty(),
+                "the model writes {key} for no template: {written}"
+            );
+        }
+    }
+
+    /// A field the contract leaves out and no template reads is written for
+    /// none. Turns red if `payload_result` or `child_declares_host_acts`
+    /// goes back to being serialized.
+    #[test]
+    fn a_field_no_template_reads_is_written_for_none() {
+        let state = State {
+            id: "s".to_string(),
+            invokes: vec![
+                Invoke::Scxml(ScxmlInvokeInfo {
+                    common: InvokeSessionCommon {
+                        child_declares_host_acts: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                Invoke::Unsupported(super::UnsupportedInvokeInfo {
+                    payload_result: "Result".to_string(),
+                    ..Default::default()
+                }),
+            ],
+            ..Default::default()
+        };
+        let mut model = SCXMLModel::default();
+        model.states.insert("s".to_string(), state);
+        let rendered = serde_json::to_value(minijinja::Value::from_serialize(&model))
+            .expect("the template's value serializes");
+        for key in ["child_declares_host_acts", "payload_result"] {
+            let mut found = Vec::new();
+            objects_with(&rendered, key, &mut found);
+            assert!(found.is_empty(), "{key}: {rendered}");
         }
     }
 }
