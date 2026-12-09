@@ -11,10 +11,10 @@
 //! `sm` writes the enumeration constant `SM_STATE_X_0J_MIN_BYTES` for its
 //! state `x_0j.min_bytes`, and an enum named `sm_state_x_0j` writes the
 //! same identifier for its variant `min_bytes`; an algorithm named
-//! `sm_invoke_kid` writes the type `sm_invoke_kid_result_t`, which is the
-//! result record of the machine's typed `<invoke id="kid">`. Each document
-//! is accepted on its own, and a program that includes both does not
-//! compile.
+//! `sm_invoke_kid_result_t` writes its function as `sm_invoke_kid_result_t`,
+//! which is the result record of the machine's typed `<invoke id="kid">`.
+//! Each document is accepted on its own, and a program that includes both
+//! does not compile.
 //!
 //! **Read off what is generated, not predicted.** Every name a template or
 //! the generator writes at file scope is found in the text it wrote, so

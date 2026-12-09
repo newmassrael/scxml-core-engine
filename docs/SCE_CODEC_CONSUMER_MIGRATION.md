@@ -7523,3 +7523,28 @@ macrostep of the machine its root declares or the default; a deployment's `react
   `undo_set_readds`, `register_values`) declare their budgets as terms of that limit, so a build that moves it, as the
   build of a team at 65536 does, holds them to a budget that moved with it; a generated tree's `source-hash` and its
   `SCE-MAP` lines move, and what each returns is unchanged.
+## A C11 algorithm is lent its wide values and writes its value through its caller's pointer (ADR 0175, D11)
+
+Landing: the commit that adds this section. It changes the header of every C11 algorithm a consumer calls itself,
+from a host or from code of its own; a machine's call through its adapter and one algorithm's call of another are
+regenerated with it, and the committed C11 trees name no algorithm a consumer calls by this signature.
+
+- **The arguments are `(in..., [maps], out, [work], [failure])`.** A record, an optional record and a union the
+  algorithm takes are lent by a const pointer (`const WidePagePayload_t *page`), never copied into its frame; a
+  number, a `bool`, a value of an enum and an optional one of them are passed by value as before, and a text, a byte
+  string, a list and a map are passed as the views they were.
+- **The value is written through `T *sce_out_`, after the arguments, where it is a record, an optional record or a
+  union, and wherever the algorithm declares `may-fail`.** A list, a byte string, a text built in a buffer and a map
+  are written into the caller's destination as before, and `sce_out_` is not declared then.
+- **A `may-fail` function answers `bool`** and takes `sce_forge_algorithm_failure_t *` last, where it records the
+  error (`.failed`, `.error`) when it answers `false`. What `*sce_out_` holds after a `false` is not the value
+  and is not read. An algorithm that cannot fail and writes through `sce_out_` answers `void`; any other answers
+  its value as before.
+- **`<symbol>_result_t` is gone for algorithms.** Write
+  `T value; sce_forge_algorithm_failure_t why = { false, SCE_FORGE_ALGORITHM_OVERFLOW };` and
+  `if (!symbol(args..., &value, &why)) { ... why.error ... }` where the code read `r.ok`, `r.why` and `r.value`.
+  A lookup, a validator and a procedure keep their `_result_t`.
+- **`<symbol>_take(&failure, args...)` takes the arguments**, where it took the result struct, for an algorithm that
+  may fail and answers a number, a `bool`, a value of an enum or a text: it calls the algorithm and answers the
+  value, or a zero once it recorded the failure. A record, an optional record or a union has no `_take`; its type is
+  named `<symbol>_value_t` for a caller that declares a place it keeps none of.

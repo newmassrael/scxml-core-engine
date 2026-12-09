@@ -92,6 +92,11 @@ fn insert_stateless_imports<'a>(ctx: &mut TypeCtx<'a>, imports: &'a [ImportConte
         ) {
             ctx.insert_func(imp.alias.as_str(), sig);
         }
+        // docs/adr/0175, D11: a generated algorithm is called as its C11
+        // signature takes a call, whatever kind calls it.
+        if imp.kind == "algorithm" {
+            ctx.algorithm_callees.insert(imp.alias.clone());
+        }
     }
 }
 
@@ -2647,6 +2652,12 @@ impl StaticScope {
                 if let Some(sig) = value_func_sig(callee) {
                     ctx.insert_func(callee.alias.as_str(), into_destination(callee, sig));
                 }
+            }
+            // docs/adr/0175, D11: an algorithm called by its own alias is called
+            // as its C11 signature takes a call; one called through its adapter
+            // is the adapter's to call.
+            if callee.kind.is_algorithm() && !callee.value.as_ref().is_some_and(|v| v.adapted()) {
+                ctx.algorithm_callees.insert(callee.alias.clone());
             }
             // A validator's check and a lookup whose miss is an error answer
             // something other than the value: the call is read as the callee says

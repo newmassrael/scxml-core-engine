@@ -517,7 +517,9 @@ fn a_may_fail_caller_passes_the_failure_on_from_every_call() {
             Language::Rust => "algorithm_checked_arith::algorithm_checked_arith(",
             Language::Kotlin => "com.sce.forge.runtime.SceChecked.take(algorithmCheckedArith(",
             Language::Cpp => "SCE::Forge::Checked::take(sce_failure_,",
-            Language::C11 => "algorithm_checked_arith_take(&sce_failure_, algorithm_checked_arith(",
+            // docs/adr/0175, D11: the take hands the arguments to the function,
+            // which writes the value through the take's pointer.
+            Language::C11 => "algorithm_checked_arith_take(&sce_failure_, ",
             Language::Go => "scealgorithm.Take[int32](&sceFailure)(",
             // Python's exception passes itself on.
             Language::Python => "algorithm_checked_arith.algorithm_checked_arith(",

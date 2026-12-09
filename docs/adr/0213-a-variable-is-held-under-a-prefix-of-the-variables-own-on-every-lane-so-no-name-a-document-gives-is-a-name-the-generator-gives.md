@@ -1238,7 +1238,8 @@ The tests, each of which reads the generator's names from the generator:
   a path. A build that generates each document by a run of its own is not held to it across its documents: no
   run of it sees the unit.
 - Tests: `a_state_and_an_enum_variant_spelled_as_one_constant_are_refused`,
-  `a_typed_invokes_record_and_an_algorithms_result_of_one_name_are_refused` and
+  `a_typed_invokes_record_and_an_algorithm_of_its_name_are_refused` (an algorithm named as the record, since a C11
+  algorithm declares no result type of its own after docs/adr/0175, D11) and
   `documents_whose_names_begin_as_the_machines_and_never_meet_them_are_generated`
   (`sce-build/tests/no_two_documents_of_a_c_unit_write_one_identifier.rs`) compile each set for C11 and read the
   identifier from the generator's own spelling (`to_c11_upper_ident`, `variant_ident`, `c11_record_stem`). The

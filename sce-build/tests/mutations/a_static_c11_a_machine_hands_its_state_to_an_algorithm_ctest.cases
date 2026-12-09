@@ -25,6 +25,6 @@ mutation_oracles backends/c/tests/integration/test_static_scalars.c sce-build/te
 
 mutation_case "the failure of a call is answered as a value of nothing" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "    if (!r.ok) {{\\n        return ({result_type}){{ .ok = false, .why = r.why }};\\n    }}\\n    {}\\n}}",
-     "    if (!r.ok) {{\\n        return ({result_type}){{ .ok = true }};\\n    }}\\n    {}\\n}}")
+     "    if (!{}) {{\\n        return ({result_type}){{ .ok = false, .why = sce_f.error }};\\n    }}\\n    {}\\n}}",
+     "    if (!{}) {{\\n        return ({result_type}){{ .ok = true }};\\n    }}\\n    {}\\n}}")
 PY

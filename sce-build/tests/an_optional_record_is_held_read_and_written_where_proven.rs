@@ -1313,10 +1313,11 @@ fn c11_holds_the_optional_record_of_the_scenario_machine_in_the_runtime_struct()
             // ... and written the same way, the flag untouched.
             "sm->policy.v_pick.value.count = ",
             "memmove(sm->policy.v_pick.value.title.data, ",
-            // What the algorithm answers: its own optional record, copied field by
-            // field into the machine's.
+            // What the algorithm answers: its own optional record, written where
+            // the adapter holds it (docs/adr/0175, D11) and copied field by field
+            // into the machine's.
             "call_FirstAtLeast__v(",
-            "sce_optional_record_SchemaItemPickPayload_t r = ",
+            "sce_optional_record_SchemaItemPickPayload_t r;\n",
         ],
     );
 }
@@ -1344,7 +1345,8 @@ fn c11_spells_an_algorithms_optional_record_local_and_return() {
             "!found.present",
             // The record by name is lifted into the place that names the type.
             "found = sce_optional_record_SchemaItemPickPayload_some(it);",
-            "return found;",
+            // docs/adr/0175, D11: written through the caller's pointer.
+            "(*sce_out_) = found;",
         ],
     );
 }
@@ -1379,8 +1381,10 @@ fn c11_reads_and_writes_the_fields_of_an_algorithms_optional_record() {
     c11_writes(
         &written,
         &[
-            "sce_optional_record_SchemaItemPickPayload_t x",
-            "return x.value.count;",
+            // docs/adr/0175, D11: the optional record is lent, and read through
+            // the pointer.
+            "const sce_optional_record_SchemaItemPickPayload_t *x",
+            "return (*x).value.count;",
             "held = sce_optional_record_SchemaItemPickPayload_some(it);",
             "held.value.count = ",
             // A text goes into the buffer of its bound, as a record's field does.
