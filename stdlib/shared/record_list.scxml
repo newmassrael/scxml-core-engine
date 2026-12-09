@@ -1366,9 +1366,10 @@
          delivery is outside its type is refused where it is read, never reaches the
          change, and is counted here all the same. The block it stood in has ended, so a
          command that ended the change has its end raised here, where the change is
-         refused whole. -->
+         refused whole. The count is a sum that cannot fail, so the handler raises no
+         error.execution of its own once `refusals` holds its largest value. -->
     <transition event="error.execution" type="internal">
-      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
       <if cond="probing">
         <assign location="probing" expr="false"/>
         <assign location="spoiled" expr="true"/>
