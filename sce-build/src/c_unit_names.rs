@@ -36,11 +36,13 @@
 //!
 //! A name two documents claim in one of those is refused unless C takes the
 //! second claim as the first: a macro defined again with the same
-//! replacement, or a type defined again as the same type. A definition
-//! written under `#ifndef G` beside `#define G` is shared by every document
-//! that writes it under the same `G` (a structural type, a build feature's
-//! macro), and is held against every other claim of its name as any
-//! definition is.
+//! replacement, or a type defined again as the same type. A structure, union
+//! or enumeration written with no tag is a type of its own each time it is
+//! written, so a type defined as one is never defined again as the same type.
+//! A definition written under `#ifndef G` beside `#define G` is shared by
+//! every document that writes it under the same `G` (a structural type, a
+//! build feature's macro), and is held against every other claim of its name
+//! as any definition is.
 //!
 //! A declaration that defines nothing (a prototype, an `extern` object, a
 //! tag declared ahead) claims nothing: it names what something else
@@ -258,8 +260,16 @@ fn conflict(a: &Claim, b: &Claim) -> bool {
         // A macro rewrites every later use of its name, whatever that is.
         (Space::Macro, _) | (_, Space::Macro) => true,
         (one, other) if one != other => false,
-        // A type may be defined again as the same type.
-        _ => !(a.what == What::Typedef && b.what == What::Typedef && a.text == b.text),
+        // A type may be defined again as the same type, which a type written
+        // with no tag never is: each such structure, union or enumeration is
+        // a type of its own.
+        _ => {
+            !(a.what == What::Typedef
+                && b.what == What::Typedef
+                && !a.fresh
+                && !b.fresh
+                && a.text == b.text)
+        }
     }
 }
 
@@ -358,6 +368,10 @@ struct Claim {
     once: Option<String>,
     /// A function or an object the link joins with every other.
     external: bool,
+    /// A type the definition writes itself, a structure, union or
+    /// enumeration with no tag: no other definition names the same type,
+    /// however alike the two are spelled.
+    fresh: bool,
 }
 
 /// What a file defines and which files it includes by `#include "..."`.
@@ -394,6 +408,7 @@ struct Pending {
     text: String,
     frame: usize,
     external: bool,
+    fresh: bool,
 }
 
 /// What the C text `text` defines at file scope and includes.
@@ -475,6 +490,7 @@ fn scan(text: &str, header: bool) -> Scanned {
                     text: format!("{kind}{}", words.join(" ")),
                     frame: current,
                     external: false,
+                    fresh: false,
                 });
             }
             "include" => {
@@ -507,6 +523,7 @@ fn scan(text: &str, header: bool) -> Scanned {
             what: claim.what,
             text: claim.text,
             external: claim.external,
+            fresh: claim.fresh,
         })
         .collect();
     Scanned { claims, includes }
@@ -859,6 +876,7 @@ fn declaration(tokens: &[Token], start: usize, pending: &mut Vec<Pending>) -> us
                         text: String::new(),
                         frame: tokens[name].frame,
                         external: !has("static") && !has("inline"),
+                        fresh: false,
                     });
                     return close + 1;
                 }
@@ -875,13 +893,16 @@ fn declaration(tokens: &[Token], start: usize, pending: &mut Vec<Pending>) -> us
 }
 
 /// Add to `pending` the tags and enumeration constants the braced groups
-/// `bodies` of the declaration that begins at `tokens[start]` define.
+/// `bodies` of the declaration that begins at `tokens[start]` define, and
+/// answer whether one of them is a structure, union or enumeration written
+/// with no tag.
 fn tags_and_constants(
     tokens: &[Token],
     start: usize,
     bodies: &[(usize, usize)],
     pending: &mut Vec<Pending>,
-) {
+) -> bool {
+    let mut untagged = false;
     for &(open, close) in bodies {
         let before = before_attributes(tokens, start, open);
         if before <= start {
@@ -898,14 +919,16 @@ fn tags_and_constants(
         } else {
             continue;
         };
-        if let Some(tag) = tag {
-            pending.push(Pending {
+        match tag {
+            Some(tag) => pending.push(Pending {
                 identifier: tokens[tag].text.clone(),
                 what: What::Tag,
                 text: String::new(),
                 frame: tokens[tag].frame,
                 external: false,
-            });
+                fresh: false,
+            }),
+            None => untagged = true,
         }
         if keyword != "enum" {
             continue;
@@ -929,11 +952,13 @@ fn tags_and_constants(
                     text: String::new(),
                     frame: token.frame,
                     external: false,
+                    fresh: false,
                 });
             }
             expecting = false;
         }
     }
+    untagged
 }
 
 /// What the declaration `tokens[start..end]`, ended by `;`, defines;
@@ -945,7 +970,7 @@ fn statement(
     bodies: &[(usize, usize)],
     pending: &mut Vec<Pending>,
 ) {
-    tags_and_constants(tokens, start, bodies, pending);
+    let untagged = tags_and_constants(tokens, start, bodies, pending);
     let text = tokens[start..end]
         .iter()
         .map(|t| t.text.as_str())
@@ -1025,6 +1050,7 @@ fn statement(
             text: text.clone(),
             frame: tokens[name].frame,
             external: what == What::Object && external,
+            fresh: typedef && untagged,
         });
     }
 }
@@ -1230,6 +1256,48 @@ mod tests {
             first_collision(&[
                 file("one.scxml", "one.h", &one),
                 file("two.scxml", "two.h", &two)
+            ]),
+            None
+        );
+    }
+
+    /// Turns red if a type written with no tag is taken as the same type
+    /// each time its text is the same: C makes each such structure a type of
+    /// its own, so a typedef of one written by two documents is refused
+    /// unless one guard of its own shares it, while a typedef of a tagged
+    /// type names that one type however many times it is written.
+    #[test]
+    fn two_documents_that_write_one_untagged_type_collide() {
+        let header = |stem: &str| {
+            format!(
+                "#ifndef {stem}_H\n#define {stem}_H\n\
+                 typedef struct {{ int n; }} sce_pair_t;\n\
+                 typedef struct sce_named_s sce_named_t;\n#endif\n"
+            )
+        };
+        let (one, two) = (header("ONE"), header("TWO"));
+        let collision = first_collision(&[
+            file("one.scxml", "one.h", &one),
+            file("two.scxml", "two.h", &two),
+        ])
+        .expect("each typedef names a structure of its own");
+        assert_eq!(collision.identifier, "sce_pair_t");
+        assert_eq!(collision.first.what, "a type");
+        assert_eq!(collision.second.what, "a type");
+
+        let shared = |stem: &str| {
+            format!(
+                "#ifndef {stem}_H\n#define {stem}_H\n\
+                 #ifndef SCE_PAIR\n#define SCE_PAIR\n\
+                 typedef struct {{ int n; }} sce_pair_t;\n#endif\n\
+                 typedef struct sce_named_s sce_named_t;\n#endif\n"
+            )
+        };
+        let (one, two) = (shared("ONE"), shared("TWO"));
+        assert_eq!(
+            first_collision(&[
+                file("one.scxml", "one.h", &one),
+                file("two.scxml", "two.h", &two),
             ]),
             None
         );
