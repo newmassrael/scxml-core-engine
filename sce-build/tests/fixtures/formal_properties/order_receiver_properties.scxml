@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D15: the receiver's contract. It assumes the order it is
+     given (RECEIVER-ENV-1): a second comes only after more firsts than
+     seconds came. Under that it guarantees it never breaks (RECEIVER-1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="order_receiver_properties">
+  <sce:machine src="order_receiver.scxml"/>
+  <sce:assume>
+    <sce:always req="RECEIVER-ENV-1"
+        cond="_event.name != 'receiver.second' || cameCount('receiver.second') &lt; cameCount('receiver.first')"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="RECEIVER-1" cond="!In('broken')"/>
+  </sce:guarantee>
+</scxml>

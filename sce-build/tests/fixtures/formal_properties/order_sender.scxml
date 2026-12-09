@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D15: a sender that, asked from outside, tells the receiver
+     a first and then a second: `receiver.first` and `receiver.second` to
+     `#receiver`, both in one step and in that order. So at each send it makes
+     it has sent no more seconds than firsts, the order of sends
+     order_sender_properties.scxml guarantees. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="order_sender" initial="ready">
+  <datamodel>
+    <data id="asked" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="ready">
+    <transition event="sender.go">
+      <assign location="asked" expr="true"/>
+      <send target="#receiver" event="receiver.first"/>
+      <send target="#receiver" event="receiver.second"/>
+    </transition>
+  </state>
+</scxml>

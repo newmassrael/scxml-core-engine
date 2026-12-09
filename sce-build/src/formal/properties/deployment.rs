@@ -112,8 +112,8 @@ use super::{
     read_machine, read_statechart, same_file, sent_arguments, state_argument, strengthen,
     unselected_variant, write_as, AsMember, Check, Guarantee, Judged, Named, Observed, Over,
     PropertiesModule, Read, Slot, Spec, Strengthened, Unread, World, INTEGER_RANGE,
-    PREVIOUS_INSIDE_PREVIOUS, PREVIOUS_OF_A_STEP, PREVIOUS_TAKES_ONE, ROOT, WITHIN_INTEGER_RANGE,
-    WITHIN_MOST,
+    PREVIOUS_INSIDE_PREVIOUS, PREVIOUS_OF_A_STEP, PREVIOUS_TAKES_ONE, ROOT, SENT_SO_FAR,
+    WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
 
 /// What a sender's binding promises of the wire to its target
@@ -2132,6 +2132,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 carriage: member.written.machine.tables.carriage,
                 named: None,
                 counted: None,
+                sent_counts: SENT_SO_FAR,
             },
         })
         .collect();

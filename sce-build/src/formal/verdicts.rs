@@ -66,8 +66,8 @@ use super::document_model::{DocumentModel, ModelTables, SEMANTICS_MODULES};
 use super::models::{semantics_extend_apalache, Report};
 use super::properties::{
     Check, Documents, Judged, PropertiesModule, Spec, COPIES_NO_OVERFLOW, HAND_OFF_BOUND,
-    INTEGER_RANGE, MACROSTEPS_END, SETTLES_AGAIN, WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE,
-    WITHIN_MOST,
+    INTEGER_RANGE, MACROSTEPS_END, SENT_COUNTS_UNHELD, SETTLES_AGAIN, WITHIN_HAND_OFFS,
+    WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
@@ -923,21 +923,40 @@ impl Runner<'_> {
     /// whole space, or within the bounds the search reached, or nothing where
     /// that could not be read.
     fn holding(&self) -> Result<Verdict, FormalError> {
-        if self.written.most == 0 {
-            return Ok(Verdict::HoldsOfTheWholeSpace);
+        let holding = if self.written.most == 0 {
+            Verdict::HoldsOfTheWholeSpace
+        } else {
+            let answer = self.run(Spec::Safe, Check::Invariant(WITHIN_MOST))?;
+            match answer.status {
+                tlc::HOLDS => Verdict::HoldsOfTheWholeSpace,
+                tlc::SAFETY => Verdict::HoldsWithin {
+                    bounds: vec![format!(
+                        "the most events from outside ({})",
+                        self.written.most
+                    )],
+                },
+                status => Verdict::NotJudged {
+                    why: not_answered(
+                        "whether the most events were reached",
+                        status,
+                        &answer.output,
+                    ),
+                },
+            }
+        };
+        if !self.written.reads_order_of_sends() {
+            return Ok(holding);
         }
-        let answer = self.run(Spec::Safe, Check::Invariant(WITHIN_MOST))?;
+        // docs/adr/0214, D15: a guarantee of the order of sends is read where
+        // no count it compares is held, and a search that reached the hold
+        // judged nothing past it.
+        let answer = self.run(Spec::Safe, Check::Invariant(SENT_COUNTS_UNHELD))?;
         Ok(match answer.status {
-            tlc::HOLDS => Verdict::HoldsOfTheWholeSpace,
-            tlc::SAFETY => Verdict::HoldsWithin {
-                bounds: vec![format!(
-                    "the most events from outside ({})",
-                    self.written.most
-                )],
-            },
+            tlc::HOLDS => holding,
+            tlc::SAFETY => within_named(holding, &[order_hold(self.written.most)]),
             status => Verdict::NotJudged {
                 why: not_answered(
-                    "whether the most events were reached",
+                    "whether a count an order of sends compares reached the hold",
                     status,
                     &answer.output,
                 ),
@@ -1143,6 +1162,13 @@ impl Runner<'_> {
             }
         })
     }
+}
+
+/// The bound a search that reached the hold of a count a guarantee of the
+/// order of sends compares is named by, the most events that come being
+/// `most` (docs/adr/0214, D15).
+fn order_hold(most: u32) -> String {
+    format!("the most sends of an event an order of sends counts ({most})")
 }
 
 /// `holding` within the sets of values the exploration names that are not
@@ -1941,6 +1967,36 @@ mod tests {
             scenario: None,
         };
         assert_eq!(within_named(violated.clone(), &named), violated);
+    }
+
+    /// docs/adr/0214, D15: a search in which a count a guarantee of the order
+    /// of sends compares reached its hold names that hold, by the most
+    /// events that come, beside the bounds it reached already. Turns red if
+    /// the hold is named by other words or another number, or named in place
+    /// of the most events from outside.
+    #[test]
+    fn a_verdict_names_the_hold_an_order_of_sends_reached() {
+        let hold = order_hold(2);
+        assert_eq!(
+            hold,
+            "the most sends of an event an order of sends counts (2)"
+        );
+        let most = "the most events from outside (2)".to_string();
+        assert_eq!(
+            within_named(
+                Verdict::HoldsWithin {
+                    bounds: vec![most.clone()]
+                },
+                std::slice::from_ref(&hold)
+            ),
+            Verdict::HoldsWithin {
+                bounds: vec![most, hold.clone()]
+            }
+        );
+        assert_eq!(
+            within_named(Verdict::HoldsOfTheWholeSpace, std::slice::from_ref(&hold)),
+            Verdict::HoldsWithin { bounds: vec![hold] }
+        );
     }
 
     /// docs/adr/0156, D17: a search that withheld a step at TLC's integers

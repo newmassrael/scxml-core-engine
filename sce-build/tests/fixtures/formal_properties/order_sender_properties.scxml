@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D15: the sender's contract. It guarantees the order it
+     sends in (SENDER-1): at each send it makes, it has sent the receiver no
+     more seconds than firsts. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="order_sender_properties">
+  <sce:machine src="order_sender.scxml"/>
+  <sce:guarantee>
+    <sce:always req="SENDER-1"
+        cond="sentCount('#receiver', 'receiver.second') &lt;= sentCount('#receiver', 'receiver.first')"/>
+  </sce:guarantee>
+</scxml>

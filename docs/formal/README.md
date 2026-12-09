@@ -140,11 +140,16 @@ observer calls no host: an `<sce:action>` of one is refused.
   (`formal/property-refused`), as is a guarantee that reads nothing of it. An `<sce:always>` assumption may also tie
   what comes to what the machine sent by counts of what crossed its interface (docs/adr/0214, D12):
   `cameCount('<event>')`, the events of that name that came before the one now coming, and
-  `sentCount('<destination>', '<event>')`, the sends of that event to that destination so far, each compared with a
-  count of the other side alone. An `<sce:always>` guarantee may read them too, what came being what had come when the
+  `sentCount('<destination>', '<event>')`, the sends of that event to that destination so far, each compared with
+  another count alone. An `<sce:always>` guarantee may read them too, what came being what had come when the
   macrostep it observes began. Three history variables hold them (`sentSoFar`, `cameSoFar`, `cameBefore`), and a
   count of what was sent is held one past the most events that come, which no comparison with what came can tell
-  apart from the count itself.
+  apart from the count itself. An assumption may compare two counts of what came, the order the machine is given
+  events in, and a guarantee two counts of what was sent, the order it sends in (docs/adr/0214, D15): such a
+  guarantee reads nothing else and is read at each send out of the session, after the counts as the step that told
+  it began (`sentBefore`) and the sends of that step up to it, where no count it compares is held; a run of
+  `SentCountsUnheld` says whether the search reached the hold, which a verdict that holds then names (*the most
+  sends of an event an order of sends counts*).
 - Each guarantee that holds is judged again with each part of it made stronger, false under an even count of negations
   and true elsewhere; one that still holds is vacuous, and refused.
 - A verdict says no more than was judged: *holds of the whole space*, *holds within* the bounds the search reached (the
@@ -507,7 +512,15 @@ most what its one sender sent (no wire forges or repeats) and the guarantee hold
 that comes is one the assumption lets come. The counts range from 0 to their number, among which every order of them
 is found, and a comparison of two counts reads their order alone; an event two members send the receiver is
 refused. An event is read by its name, so the implication holds whatever data it carries
-and over any wire that forges nothing: the bindings' promises of order and receipt are not read. A machine whose
+and over any wire that forges nothing: the bindings' promises of order and receipt are not read. An assumption of the
+order events come in (D15) is discharged by the sender's guarantee of the order it sends in, over the way its sends
+go where that way keeps the order sent and loses nothing, a wire whose binding declares `ordering: required` and
+`receipt: durable` or a journal the receiver follows where its pool takes every entry: `Counted<n>x<k>` states
+the assumption at the sender's counts where it sent the event that comes, what came of each event the sender sends
+by that way being what it had sent of it (`OrderKept<n>x<k>` the guarantee read there). Over a way that keeps no
+order the discharge does not stand, the keys the binding lacks named, and a receiver that lets more events come than
+its sender is a problem of the declaration (`order_properties.scxml` over `order_deploy.yaml`, and
+`order_loose_properties.scxml` over `order_loose_deploy.yaml`, which promises neither). A machine whose
 journal the receiver follows is a sender of it as well, by each fact it says, and a guarantee over
 `sent('sce:journal', '<event>')` discharges an assumption of the follower (`shelf_properties.scxml`). A discharge
 stands where the implication holds, the guarantee holds as its machine was judged alone and every macrostep of that
