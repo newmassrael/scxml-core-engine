@@ -62,13 +62,12 @@ edit("sce-build/src/forge/deployment.rs",
 PY
 
 # A gated codec answered for outside its gate names a module the build leaves out.
-# Killed by `a_deployment_answers_a_gated_codec_under_its_gate`.
+# The deployment hands the storage macro no gate, so no impl of an inline node is
+# held under one. Killed by `a_deployment_answers_a_gated_codec_under_its_gate`.
 mutation_case "a gated codec is answered for outside its gate" <<'PY'
 edit("tools/codegen/templates/forge/rust/deployment.rs.jinja2",
-     r'''{% if codec.cfg %}
-{{ codec.cfg }}
-{% endif %}''',
-     r'''''')
+     r'''{{ storage.holds("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field, layouts, codec.cfg) }}''',
+     r'''{{ storage.holds("::sce_forge_runtime::codec", deployment, codec.module ~ "::" ~ field.tag, field, layouts, none) }}''')
 PY
 
 # A gate for a codec the set does not hold is a misspelling that leaves the codec
