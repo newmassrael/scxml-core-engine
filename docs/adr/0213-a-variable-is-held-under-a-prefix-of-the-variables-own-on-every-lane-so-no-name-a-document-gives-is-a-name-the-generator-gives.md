@@ -1,7 +1,7 @@
 # ADR 0213 — A variable is held under a prefix of the variables' own on every lane, so no name a document gives is a name the generator gives
 
 - Status: Accepted (2026-12-08) and implemented, under the owner's standing rule: the most long-term correct,
-  textbook structure, cost ignored, decided and not asked. Every step of "Order of work" has landed, 1 to 8d
+  textbook structure, cost ignored, decided and not asked. Every step of "Order of work" has landed, 1 to 8e
   (2026-12-08 to 2026-12-09), and so have the amendments D13 and D14.
 - Requested by: a downstream consumer's claim, its item 29. A `datamodel="sce-static"` machine that declares
   `<data id="session_id" sce:type="string[36]" expr="''"/>` passes `sce-codegen check`, and the Rust machine
@@ -838,6 +838,7 @@ objects of the language under the Lua runtime").
 | 8b | The typed host-invoke interface, spelled from an invoke's id in names a host writes, under the same rule: the completion behind a half of its own on Rust, C++, Kotlin and C11 (`complete_invoke_<id>`, `completeInvoke<Id>`, `postCompleteInvoke<Id>`) and C11's records behind `invoke_`; the runtime's names, `start_<id>`, `cancel_<id>` and the other lanes keep theirs (D12, "What a lane builds from an invoke's id") | Landed |
 | 8c | The names built from an invoke's `type` (the invoker a host implements, its registration, and on C11 its table and adapter), against the names of every other kind in the namespace they are written to: spelled from an identifier distinct types never share (`model::invoke_type_identifier`); the registration behind a half of its own on Rust and Kotlin (`register_invoker_of_<type>`, `registerInvokerOf<Type>`), and C11's table, adapter and registration behind `invoker_of_`; C++, Python, Go and Swift keep theirs ("Amendment, 2026-12-09: the names built from an invoke's type") | Landed |
 | 8d | Two documents of one C11 unit (`generate --with-imports`, a set) that write one file-scope identifier: refused as `manifest/c-identifier-collision`, naming both documents, both files and what each declares the name as, read off the files the unit writes (`c_unit_names`); no name changes, and two documents whose names begin alike and never meet are generated ("Amendment, 2026-12-09: two documents of one C unit (step 8d)") | Landed |
+| 8e | A function of the Swift standard library the Swift generator calls (`print`, `min`, `abs`, `precondition`, `preconditionFailure`, `sequence`, `fatalError`) is written `Swift.<name>`, apart from a member or a local a document names; nothing is refused ("Amendment, 2026-12-09: a function of the Swift standard library (step 8e)") | Landed |
 
 The tests, each of which reads the generator's names from the generator:
 
@@ -1244,6 +1245,50 @@ The tests, each of which reads the generator's names from the generator:
   reader's own cases (`c_unit_names.rs`) take each rule of C above and its exception.
 - Migration: none for a set that compiled. A set two of whose documents write one identifier, which did not
   compile, is refused by the generator. No name changes and no committed tree changes.
+
+## Amendment, 2026-12-09: a function of the Swift standard library (step 8e)
+
+- Requested by: the audit that followed step 8d, of the lanes the tests of "a name the generated code spells" do
+  not read whole: the names Kotlin, Swift, Go and Python fix (their reserved words and the functions and types
+  of their standard libraries) against the names a document gives. Read from the templates and the emitters, not
+  generated. One lane writes such a name where a name of the document can hide it:
+  - Swift looks a name up in the innermost scope that declares it, and a member of a type is nearer than the
+    module: inside a class with a property `print`, `print("x")` calls the property, which the compiler refuses
+    ("cannot call value of non-function type"). The generator wrote seven functions of the Swift module bare:
+    `print` (a `<log>`), `min` (the next deadline of the children), `precondition` and
+    `preconditionFailure` (the machine, its script session, its test component, a proven read of a union, a
+    case no path reaches, a recording host's input), `abs` (a validator's rate of change), `sequence` (a
+    bounded collection's walk) and `fatalError` (a procedure's helper the host has not set).
+  - The document names what is nearer: a published variable of a `sce-static` machine is read through a
+    property of its own spelling, a variant of a union is a case of the enum and a property of it, an input of a
+    validator is a parameter of `validate`, and an input of a recording host is a method. A machine whose
+    variable is `print` and which logs, a validator whose input is `abs`, and a union with a variant
+    `preconditionFailure` were accepted and did not compile.
+- **The generator writes the module before the name**, `Swift.print`, `Swift.preconditionFailure`, as the
+  expression lowering already wrote `Swift.min` and `Swift.max`. The module's own name holds the function apart
+  from every name a document gives, so nothing is refused and no name of a document moves (D8). The set is the
+  functions the Swift module declares at its scope, which the language fixes.
+- **What the other lanes do, read the same way.** None of them has the fault:
+  - Kotlin resolves a call by levels and passes over a property that cannot be called, and its readers are
+    properties; a local of a forge kind is held by `a_kotlin_kind_keeps_an_authors_names_apart_from_its_own`.
+  - Go reaches a method or a field only through its receiver, so neither hides a predeclared function; a local
+    of a forge kind is escaped (`go_local_spelling`) and held by `a_go_kind_keeps_an_authors_names_apart_from_its_own`.
+  - Python reaches an attribute only through `self`; a local is escaped by a shift (`python_local_spelling`),
+    held by the two Python oracles that run what they generate.
+  - A reserved word of any of the four is refused where the document declares it
+    (`validation/reserved-code-identifier`, `reader_names::is_reserved_word`).
+  - Swift's own locals that begin with a capital, which would hide a type, are escaped already
+    (`swift_local_spelling`).
+- **Left open.** No Swift oracle compiles a forge kind with every name renamed, as the Go, Kotlin and Python
+  oracles do; the template and emitter reads below stand where Swift is concerned, and a call of a function
+  the Swift runtime modules declare at their scope (`SceForgeRuntime`, `SceRuntime`) is not read: none is
+  written bare today.
+- Tests: `no_swift_template_calls_a_function_of_the_standard_library_bare`,
+  `no_swift_emitter_calls_a_function_of_the_standard_library_bare`,
+  `a_machine_reads_a_variable_named_as_a_library_function_beside_the_call_of_it` and
+  `a_validators_input_named_abs_is_read_beside_the_distance_it_keeps`
+  (`sce-build/tests/a_swift_unit_calls_the_standard_library_by_its_module.rs`).
+- Migration: the committed Swift trees are generated again. No document and no host changes.
 
 ## Amendment, 2026-12-09: the objects of the language under the Lua runtime (step 5e)
 
