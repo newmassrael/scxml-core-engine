@@ -66,12 +66,11 @@ jobs:
     name: Interface is platform-free, library judges as verify does
     runs-on: ubuntu-24.04
     timeout-minutes: 50
-    # `packages: write` for the image a run on main builds and pushes
-    # (.github/actions/gate-image says why the permission cannot follow the
-    # event); `contents: read` is what checkout needs.
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
       contents: read
-      packages: write
+      packages: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # The gate runs in the host image (tools/ci-images/host), with what this

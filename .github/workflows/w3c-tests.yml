@@ -79,11 +79,10 @@ jobs:
   test-cpp-shard:
     name: C++ W3C Tests (shard ${{ matrix.shard }} of 6)
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     # An allowance until a sharded run is read: a sixth of the build that
     # took 41 minutes in one job, the shared core and engine on top of it.
     timeout-minutes: 65
@@ -364,11 +363,10 @@ jobs:
   test-cpp-wasm-shard:
     name: C++ W3C Tests (WASM, ${{ matrix.tree }} engine, shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     # An allowance until a sharded run is read: a quarter of one tree's build,
     # which took 22 minutes as one program, with a link per program on top.
     timeout-minutes: 80
@@ -522,11 +520,10 @@ jobs:
   test-rust-shard:
     name: Rust W3C Tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 85
     strategy:
       fail-fast: false
@@ -699,11 +696,10 @@ jobs:
     # and the Kotlin results have no check of their own — the sibling C++ job
     # declared this and this one did not, so only one of the two reporters
     # could publish.
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       checks: write
-      packages: write
+      packages: read
 
     steps:
     - name: Checkout Repository
@@ -827,11 +823,10 @@ jobs:
   test-python-bindings:
     name: Python Bindings (pybind) W3C Tests
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 50
 
     steps:
@@ -935,11 +930,10 @@ jobs:
   test-python:
     name: Python W3C Tests
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 40
 
     steps:
@@ -1023,11 +1017,10 @@ jobs:
   test-go:
     name: Go W3C Tests
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 40
 
     steps:
@@ -1135,11 +1128,10 @@ jobs:
   test-c11-shard:
     name: C11 W3C Tests (shard ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    # packages: write pulls the gate's image, and pushes it when this run built
-    # it (.github/actions/gate-image).
+    # packages: read pulls the gate's image (.github/actions/gate-image).
     permissions:
       contents: read
-      packages: write
+      packages: read
     timeout-minutes: 45
     strategy:
       fail-fast: false

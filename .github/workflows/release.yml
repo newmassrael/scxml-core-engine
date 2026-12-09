@@ -35,11 +35,11 @@ jobs:
     timeout-minutes: 80
 
     # `contents: write` pushes the release tags and creates the release;
-    # `packages: write` lets the image action push an image this push built
+    # `packages: read` pulls the gate's image
     # (.github/actions/gate-image).
     permissions:
       contents: write
-      packages: write
+      packages: read
 
     steps:
     # Full history: the release is refused unless the tagged commit is on

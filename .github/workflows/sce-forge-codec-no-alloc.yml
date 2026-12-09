@@ -122,12 +122,11 @@ jobs:
     # The text algorithms are materialized by sce-codegen, which the gate
     # builds first.
     timeout-minutes: 50
-    # `packages: write` for the image a run on main builds and pushes
-    # (.github/actions/gate-image says why the permission cannot follow the
-    # event); `contents: read` is what checkout needs.
+    # `packages: read` pulls the gate's image
+    # (.github/actions/gate-image); `contents: read` is what checkout needs.
     permissions:
       contents: read
-      packages: write
+      packages: read
 
     steps:
     - name: Checkout Repository

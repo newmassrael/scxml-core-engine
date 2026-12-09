@@ -1147,9 +1147,12 @@ IMAGE_INSTALLS_RUST = re.compile(
 CONTAINER_RUNNER_MARKS = ('--rust "$release"', '.local/rust/$release:ro')
 
 # The action a lane's job runs before `scripts/gate` runs a gate in an image,
-# and the permission a push to main needs of the job's token.
+# and the permission a pull needs of the job's token: none for a public
+# package, `read` for one that is not. No lane pushes an image: the builder
+# (.github/workflows/gate-images.yml) is the one workflow that writes
+# packages (`only-the-builder-writes-packages`), so none asks to.
 GATE_IMAGE_ACTION = "./.github/actions/gate-image"
-GATE_IMAGE_PERMISSION = "packages: write"
+GATE_IMAGE_PERMISSION = "packages: read"
 
 # What a unit of a gate in an image reads beside the image's build context to
 # check the image (`gate_image` in scripts/gate): the reader of its address and
@@ -1408,7 +1411,7 @@ def image_lane_failures(repo_root: Path, table=None) -> list[str]:
     `env:` key or a `NAME=value` before a command, that the run inside is not
     handed (the gate's `container_env` or `shard_env`), a job that does not
     use the gate-image action, and one that does not declare the permission a
-    push of its image needs."""
+    pull of its image needs."""
     table = GATES if table is None else table
     failures: list[str] = []
     jobs_read = 0
@@ -1455,7 +1458,8 @@ def image_lane_failures(repo_root: Path, table=None) -> list[str]:
                 if not any(line.strip() == GATE_IMAGE_PERMISSION for line in code):
                     failures.append(f"gate-image: {where} runs {slug} in its image and "
                                     f"does not declare {GATE_IMAGE_PERMISSION!r}, which "
-                                    f"a run on main needs to push the image it built")
+                                    f"a pull of an image the registry does not serve "
+                                    f"publicly needs")
     if jobs_read == 0:
         failures.append("container_env: no job of any workflow runs a gate in an image, so "
                         "the case read nothing")
@@ -1604,6 +1608,45 @@ def cosign_tool_failures(repo_root: Path, table=None, tables=None) -> list[str]:
         failures.append(f"[platform.linux.tools.{name}] resolves to the release "
                         f"{version!r}, and gate_image.py checks with {program}: the two "
                         f"read one line of {install}")
+    return failures
+
+
+# What only the builder of the gate images may ask of a job's token
+# (docs/adr/0215, D2): to write packages, to be given an identity token to sign
+# with, and to write attestations. A lane that held any of them could move a
+# gate image's tag or sign as something it is not; a reader refuses what the
+# builder did not sign either way, and a lane has no use for them.
+BUILDER_PERMISSIONS = ("packages: write", "id-token: write", "attestations: write")
+
+
+def write_permission_failures(workflows: dict[str, str]) -> list[str]:
+    """What `only-the-builder-writes-packages` refuses in `workflows` (a
+    workflow's file name to its text): a workflow other than the builder that
+    declares one of `BUILDER_PERMISSIONS` or `write-all`, and a builder that
+    does not declare all of `BUILDER_PERMISSIONS`. A comment is prose and is
+    not read."""
+    builder = gate_image.BUILDER_WORKFLOW.rsplit("/", 1)[1]
+    failures: list[str] = []
+    for name, text in sorted(workflows.items()):
+        declared = set()
+        for line in text.splitlines():
+            code = line.split("#", 1)[0].strip()
+            if code in BUILDER_PERMISSIONS:
+                declared.add(code)
+            elif re.match(r"^permissions:\s*write-all$", code):
+                declared.update(BUILDER_PERMISSIONS)
+        if name == builder:
+            missing = sorted(set(BUILDER_PERMISSIONS) - declared)
+            if missing:
+                failures.append(f"{name} is the builder of the gate images and does not "
+                                f"declare {missing}, which it builds, signs and attests "
+                                f"with")
+        elif declared:
+            failures.append(f"{name} declares {sorted(declared)}; only {builder}, the "
+                            f"builder of the gate images, may write packages, sign or "
+                            f"attest")
+    if builder not in workflows:
+        failures.append(f"there is no {builder}, the one builder of the gate images")
     return failures
 
 
@@ -5847,6 +5890,38 @@ def self_test(repo_root: Path) -> int:
                     f"image-build: {runner} builds or pushes an image "
                     f"({line.strip()[:70]!r}); a judgment checks and pulls the image "
                     f"its inputs name, and {gate_image.BUILDER_WORKFLOW} builds it")
+
+    # only-the-builder-writes-packages. The builder of the gate images is the
+    # one workflow whose jobs may write packages, be given an identity token or
+    # write attestations, and it declares all three (docs/adr/0215, D2, D5).
+    # Read from the directory, so a workflow added tomorrow is held by the
+    # commit that adds it. The fixture holds the reader to a lane that writes, a
+    # builder that cannot sign, `write-all` and a comment.
+    cases += 1
+    gi_workflows = {path.name: path.read_text(encoding="utf-8")
+                    for path in sorted((repo_root / ".github" / "workflows").glob("*.y*ml"))}
+    failures.extend(f"builder-only: {f}" for f in write_permission_failures(gi_workflows))
+    gi_builder = gate_image.BUILDER_WORKFLOW.rsplit("/", 1)[1]
+    gi_builds = ("permissions:\n  packages: write\n  id-token: write\n"
+                 "  attestations: write\n")
+    for label, fixture_workflows, refused in (
+            ("the builder alone", {gi_builder: gi_builds,
+                                   "lane.yml": "permissions:\n  packages: read\n"}, False),
+            ("a lane that writes packages", {gi_builder: gi_builds,
+                                             "lane.yml": "      packages: write\n"}, True),
+            ("a lane given write-all", {gi_builder: gi_builds,
+                                        "lane.yml": "    permissions: write-all\n"}, True),
+            ("a lane that signs", {gi_builder: gi_builds,
+                                   "lane.yml": "      id-token: write  # to sign\n"}, True),
+            ("a builder that cannot sign",
+             {gi_builder: "permissions:\n  packages: write\n  attestations: write\n"},
+             True),
+            ("a lane that says so in a comment",
+             {gi_builder: gi_builds, "lane.yml": "# packages: write is the builder's\n"},
+             False)):
+        if bool(write_permission_failures(fixture_workflows)) != refused:
+            failures.append(f"builder-only: {label} was "
+                            f"{'taken' if refused else 'refused'}")
 
     # a-gate-image-is-checked-with-the-pinned-cosign. The runner checks an
     # image with the cosign release scripts/install_cosign.sh pins, where that
