@@ -2894,6 +2894,18 @@ fact for all three namespaces, so it is asked in both positions for all
 three: an unknown member is `expression/unsupported-builtin` whether it
 was read or called.
 
+Each of these rules is asked of a reference that is the namespace. `Math`,
+`JSON` and `Object` are globals a document may replace, as ECMA-262's
+global object lets it, and the Lua runtime installs each as one. A
+document that declares one of the names (`<data id="Math">`, an
+`<assign location>` or a `<foreach item>` of it, a script's `var`), a
+function that takes one as a parameter, and a source that writes one hold
+a variable there: its references are reads of the variable, asked nothing
+of the namespace's vocabulary, and `x instanceof Array` against a
+document's own `Array` is refused as a construct. Name resolution proves
+which references are the namespace, and the emitter reads its answer
+(ADR 0213, step 5e).
+
 `sce_build::ecmascript::builtins` owns the five lists,
 `sce_build::ecmascript::parser` folds the two spellings, and
 `sce-build/tests/ecmascript_property_calls.rs` plus
