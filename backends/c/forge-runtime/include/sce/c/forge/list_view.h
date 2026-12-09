@@ -15,6 +15,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define SCE_FORGE_LIST_VIEW(NAME, T)                                                                                   \
     typedef struct {                                                                                                   \
         const T *data;                                                                                                 \
@@ -34,5 +38,9 @@ SCE_FORGE_LIST_VIEW(double, double)
 SCE_FORGE_LIST_VIEW(bool, bool)
 
 #undef SCE_FORGE_LIST_VIEW
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SCE_C_FORGE_LIST_VIEW_H */

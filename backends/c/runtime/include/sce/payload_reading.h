@@ -28,6 +28,10 @@
 
 #include "sce/types.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* The rungs of §scxml-B-2-8-1, plus the distinction the clause does not draw.
    `SCE_PAYLOAD_TEXT` and `SCE_PAYLOAD_UNDECODABLE` are the SAME rung of the
    clause — both are the space-normalized string — separated by whether the
@@ -73,5 +77,9 @@ SCE_C_UNUSED static inline sce_payload_reading_t sce_payload_reading_of_text(con
     }
     return (*scan == '{' || *scan == '[') ? SCE_PAYLOAD_UNDECODABLE : SCE_PAYLOAD_TEXT;
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif  // SCE_PAYLOAD_READING_H

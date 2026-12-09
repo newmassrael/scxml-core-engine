@@ -39,6 +39,10 @@
 
 #include "sce/c/forge/limits.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Owned bytes container — fixed-cap stack-only buffer, copied by value. */
 typedef struct {
     uint8_t data[SCE_FORGE_BYTES_DEFAULT_MAX];
@@ -52,5 +56,9 @@ typedef struct {
     const uint8_t *data;
     size_t len;
 } sce_forge_bytes_view_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SCE_C_FORGE_BYTES_H */

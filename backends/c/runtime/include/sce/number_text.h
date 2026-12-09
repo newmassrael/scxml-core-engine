@@ -23,6 +23,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Whether the decimal `digits` (`k` of them) times ten to `exponent` — the
  * exponent of the first digit — reads back as `magnitude` in its own format:
  * a binary32 when `binary32`, read by `strtof`, which rounds the decimal once
@@ -187,5 +191,9 @@ static inline size_t sce_number_text(double value, char *buf, size_t cap) {
 static inline size_t sce_number_text_float32(float value, char *buf, size_t cap) {
     return sce_number_text_in((double)value, true, buf, cap);
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SCE_NUMBER_TEXT_H */

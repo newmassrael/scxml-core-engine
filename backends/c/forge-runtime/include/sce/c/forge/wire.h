@@ -31,6 +31,10 @@
 
 #include "sce/c/forge/bytes.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef enum {
     SCE_FORGE_WIRE_BOOL,
     SCE_FORGE_WIRE_INT,
@@ -696,5 +700,9 @@ static inline bool sce_forge_wire_end(sce_forge_wire_t *w) {
     w->buf[w->len] = '\0';
     return true;
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SCE_C_FORGE_WIRE_H */
