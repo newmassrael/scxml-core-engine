@@ -1965,9 +1965,11 @@ pub struct TypeCtx<'a> {
     /// [`TypeCtx::held_lists`] is empty.
     pub list_scope: Option<&'a crate::forge::value_type::TypeScope>,
     /// Each record an algorithm's body holds, by its name: a record parameter
-    /// or local, an optional one, and the item of a `<sce:foreach>` over a list
-    /// of records, with the place its type declares (`record:<alias>`,
-    /// `optional<record:<alias>>`), walked in [`TypeCtx::record_scope`]. What
+    /// or local, an optional one, the item of a `<sce:foreach>` over a list of
+    /// records, and the item of one over a bounded collection, a record of the
+    /// collection's element under the collection's alias, with the place its
+    /// type declares (`record:<alias>`, `optional<record:<alias>>`), walked in
+    /// [`TypeCtx::record_scope`]. What
     /// the bound of a value read from a field of one at any depth is read from
     /// ([`TypeCtx::declared_place`]): the bytes of a text or a byte string,
     /// and the most a list or an optional value holds. A read is still typed by
@@ -1976,7 +1978,8 @@ pub struct TypeCtx<'a> {
     /// Empty everywhere but an algorithm's body.
     pub held_records: HashMap<&'a str, crate::forge::value_path::Place>,
     /// The scope the places of [`TypeCtx::held_records`] name their records
-    /// in: the algorithm's own imports. `None` wherever
+    /// in: the algorithm's own imports, and the element of each collection a
+    /// `<sce:foreach>` walks. `None` wherever
     /// [`TypeCtx::held_records`] is empty.
     pub record_scope: Option<&'a crate::forge::value_type::TypeScope>,
     /// Each list local of [`TypeCtx::held_lists`] the backend lends to another

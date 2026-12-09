@@ -14,7 +14,8 @@
 //! The rules follow the lattice of lengths, whose top is [`TextBound::Unbounded`]:
 //! - a typed place takes the `B` of its `string[B]` (a variable's
 //!   `sce:capacity`, a record's or a payload's field's `sce:max-size`, a loop
-//!   item's field, a field of a record an algorithm holds at any depth), read
+//!   item's field, a field of a record an algorithm holds at any depth or of
+//!   an item of a collection it walks), read
 //!   through the place's declared type ([`TypeCtx::declared_place`]), the
 //!   bound a parameter states, or the bound the data model declares for its
 //!   name;
