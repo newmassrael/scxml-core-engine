@@ -1282,6 +1282,48 @@ pub enum DeployError {
         reason: String,
     },
 
+    /// A machine's `subscribable:` (docs/adr/0152, D1) cannot be kept as
+    /// written: a list that names no value, a value named twice or by no name,
+    /// an audience that names no machine, one twice, one the deployment does
+    /// not declare or one no binding of each side joins to the machine, and
+    /// `audience: viewer` on a machine bound to no open machine. Read off the
+    /// deployment alone, at parse time.
+    #[error("machine '{machine}': {at} in deploy.yaml cannot be kept — {reason}.")]
+    InvalidSubscribable {
+        machine: String,
+        at: SubscribableAt,
+        reason: String,
+    },
+
+    /// An audience of a machine's `subscribable:` names a machine that is not
+    /// open (docs/adr/0152, D1): a subscriber is an instance of an open machine
+    /// (docs/adr/0113), which the server knows only as it arrives, and a machine
+    /// that runs once is no such subscriber. Read off the deployment alone.
+    #[error(
+        "machine '{machine}': `subscribable:` entry '{value}' names '{audience}' in its audience, \
+         which is not an open machine (`instances: open`): a subscriber is an instance of an \
+         open machine, which the server knows only as it arrives (docs/adr/0152, D1)."
+    )]
+    SubscribableAudienceNotOpen {
+        machine: String,
+        value: String,
+        audience: String,
+    },
+
+    /// A machine that declares `subscribable:` and whose sessions no durable
+    /// session store keeps (docs/adr/0152, D9): one that is no keyed pool
+    /// (`sessions:`, docs/adr/0107, D3). A value's changelog is written by the
+    /// write that keeps its session's checkpoint (D2). Whether a pool's store is
+    /// durable is the host's to say when it starts (docs/adr/0107, D6), where the
+    /// server refuses one that is not.
+    #[error(
+        "machine '{machine}': `subscribable:` in deploy.yaml needs the machine's sessions kept \
+         by a durable session store, whose write that keeps a session's checkpoint keeps its \
+         values' changelogs, and the machine declares no `sessions:`, so it is no keyed pool \
+         (docs/adr/0152, D9). Declare `sessions:` on it, or remove `subscribable:`."
+    )]
+    SubscribableNotDurable { machine: String },
+
     /// A machine's `receipt: { window, retry_ms }` block cannot be kept (SCE_MESH.md section
     /// 10.11; docs/adr/0109, D10): a field below 1, or a machine none of whose bindings is
     /// durable, which leaves the block reading nothing. Read off the deployment alone.
@@ -3295,6 +3337,17 @@ impl DeployError {
                 }
                 JournalDeclaration::Stream { stream } => P::root("streams").key(stream),
             },
+            Self::InvalidSubscribable { machine, at, .. } => at.key_path(machine),
+            Self::SubscribableAudienceNotOpen {
+                machine,
+                value,
+                audience,
+            } => SubscribableAt::Audience {
+                value: value.clone(),
+                machine: audience.clone(),
+            }
+            .key_path(machine),
+            Self::SubscribableNotDurable { machine } => SubscribableAt::List.key_path(machine),
             Self::InvalidReceipt { machine, .. } => P::machine(machine).key("receipt"),
             Self::ReceiptWithoutPersistence {
                 machine, target, ..
@@ -4332,6 +4385,24 @@ pub enum CodegenError {
          {reason} (docs/adr/0116, D10)."
     )]
     PrincipalUnproved { machine: String, reason: String },
+
+    /// A machine that publishes values to subscribers (`subscribable:`), or
+    /// one whose instances may subscribe to them (docs/adr/0152, D1), generated
+    /// for a backend whose Mesh core serves no subscription: every backend, until
+    /// the Rust host core's server keeps a value's changelog and its client core
+    /// holds the cursors (D9). Refused by name, after every check of the
+    /// deployment and of the document, rather than emitted as a machine whose
+    /// subscriptions nothing answers.
+    #[error(
+        "machine '{machine}' {role}, which the {backend} Mesh core does not serve: no host core \
+         carries a subscription's server or its client (docs/adr/0152, D9). Remove from \
+         deploy.yaml the `subscribable:` entries that declare or admit it."
+    )]
+    SubscriptionsUnsupported {
+        machine: String,
+        backend: String,
+        role: SubscriptionRole,
+    },
 }
 
 /// Which declaration of the event journal (docs/adr/0114) a
@@ -4388,6 +4459,108 @@ impl std::fmt::Display for JournalDeclaration {
             Self::Journal { machine } => write!(f, "machine '{machine}': `journal: true`"),
             Self::Follows { machine, .. } => write!(f, "machine '{machine}': `follows:`"),
             Self::Stream { stream } => write!(f, "stream '{stream}' of `streams:`"),
+        }
+    }
+}
+
+/// Where in a machine's `subscribable:` (docs/adr/0152, D1) a
+/// [`DeployError::InvalidSubscribable`] stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubscribableAt {
+    /// The key itself.
+    List,
+    /// An entry, by the value it names.
+    Entry { value: String },
+    /// A field of the entry that names `value`.
+    Field { value: String, field: &'static str },
+    /// A machine the audience of the entry that names `value` lists.
+    Audience { value: String, machine: String },
+}
+
+impl SubscribableAt {
+    /// The key of the deployment the refusal stands on, under `machine`'s entry.
+    pub fn key_path(&self, machine: &str) -> DeployKeyPath {
+        let list = DeployKeyPath::machine(machine).key("subscribable");
+        match self {
+            Self::List => list,
+            Self::Entry { value } => list.item("value", value),
+            Self::Field { value, field } => list.item("value", value).key(field),
+            Self::Audience { value, machine } => {
+                list.item("value", value).key("audience").value(machine)
+            }
+        }
+    }
+
+    /// What the refusal stands on, as the deployment writes it (the record's
+    /// `actual`): the value an entry names, or the machine an audience lists;
+    /// none for the key or a field, which stand by their key paths.
+    pub fn actual(&self) -> Option<String> {
+        match self {
+            Self::Entry { value } if !value.is_empty() => Some(value.clone()),
+            Self::Audience { machine, .. } => Some(machine.clone()),
+            Self::List | Self::Entry { .. } | Self::Field { .. } => None,
+        }
+    }
+
+    /// A short tag of the place, which tells two refusals of one machine apart
+    /// in a diagnostic's identity.
+    pub fn tag(&self) -> String {
+        match self {
+            Self::List => "list".to_string(),
+            Self::Entry { value } => format!("entry:{value}"),
+            Self::Field { value, field } => format!("field:{value}:{field}"),
+            Self::Audience { value, machine } => format!("audience:{value}:{machine}"),
+        }
+    }
+}
+
+impl std::fmt::Display for SubscribableAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::List => write!(f, "`subscribable:`"),
+            Self::Entry { value } => write!(f, "`subscribable:` entry '{value}'"),
+            Self::Field { value, field } => {
+                write!(f, "the `{field}` of `subscribable:` entry '{value}'")
+            }
+            Self::Audience { value, machine } => write!(
+                f,
+                "the machine '{machine}' in the audience of `subscribable:` entry '{value}'"
+            ),
+        }
+    }
+}
+
+/// What a machine is to the subscriptions of its deployment (docs/adr/0152,
+/// D1), which a backend that serves none refuses it for
+/// ([`CodegenError::SubscriptionsUnsupported`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubscriptionRole {
+    /// It publishes values to subscribers (`subscribable:`).
+    Publishes,
+    /// Its instances may subscribe to a value of `publisher`, whose audience
+    /// admits it.
+    Subscribes { publisher: String },
+}
+
+impl SubscriptionRole {
+    /// A short tag of the role, for a diagnostic's identity.
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Self::Publishes => "publishes",
+            Self::Subscribes { .. } => "subscribes",
+        }
+    }
+}
+
+impl std::fmt::Display for SubscriptionRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Publishes => write!(f, "publishes values to subscribers (`subscribable:`)"),
+            Self::Subscribes { publisher } => write!(
+                f,
+                "may subscribe to a value machine '{publisher}' publishes, whose audience admits it \
+                 (`subscribable:`)"
+            ),
         }
     }
 }
@@ -4950,6 +5123,45 @@ fn deploy_fields(e: &DeployError) -> DiagnosticPayload {
                 at.subject().to_string(),
                 reason.clone(),
             ],
+        },
+        DeployError::InvalidSubscribable {
+            machine,
+            at,
+            reason,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshDeployInvalidSubscribable,
+            stage: Stage::MeshDeploy,
+            // What the refusal stands on, as the deployment writes it.
+            actual: at.actual(),
+            // The entry written otherwise, or removed: which depends on what
+            // the deployment is for, so nothing is offered.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), at.tag(), reason.clone()],
+        },
+        DeployError::SubscribableAudienceNotOpen {
+            machine,
+            value,
+            audience,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshDeploySubscribableAudienceNotOpen,
+            stage: Stage::MeshDeploy,
+            // The machine the audience names, where it is written.
+            actual: Some(audience.clone()),
+            // Another machine named, or this one made open: the author's.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), value.clone(), audience.clone()],
+        },
+        DeployError::SubscribableNotDurable { machine } => DiagnosticPayload {
+            code: DiagnosticCode::MeshDeploySubscribableNotDurable,
+            stage: Stage::MeshDeploy,
+            // The refusal stands on the `subscribable:` key by its path.
+            actual: None,
+            // `sessions:` declared, or the key removed: the author's.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone()],
         },
         DeployError::InvalidReceipt { machine, reason } => DiagnosticPayload {
             code: DiagnosticCode::MeshDeployInvalidReceipt,
@@ -7224,6 +7436,19 @@ fn codegen_fields(e: &CodegenError) -> DiagnosticPayload {
             expected: None,
             fix: None,
             key_fragments: vec![machine.clone(), reason.clone()],
+        },
+        CodegenError::SubscriptionsUnsupported {
+            machine,
+            backend,
+            role,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::MeshCodegenSubscriptionsUnsupported,
+            stage: Stage::MeshCodegen,
+            actual: Some(machine.clone()),
+            // No backend serves one, so the one repair is the deployment's.
+            expected: None,
+            fix: None,
+            key_fragments: vec![machine.clone(), backend.clone(), role.tag().to_string()],
         },
     }
 }

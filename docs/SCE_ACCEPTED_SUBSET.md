@@ -1956,6 +1956,12 @@ in full (`mesh/external-unresolved-names`).
   their codes (`mesh/deploy-invalid-instances`, `mesh/deploy-invalid-members`,
   `mesh/topology-open-machine-named-literally`,
   `mesh/codegen-open-instances-unsupported`) are in the appendix.
+- Amended by: ADR 0152 (D1 and D9): `subscribable:` on a machine entry, the
+  values clients may subscribe to and their audiences, below; their codes
+  (`mesh/deploy-invalid-subscribable`,
+  `mesh/deploy-subscribable-audience-not-open`,
+  `mesh/deploy-subscribable-not-durable`,
+  `mesh/codegen-subscriptions-unsupported`) are in the appendix.
 - Amended by: ADR 0181 (D2, D8 and D10): an open machine itself is generated
   for C++ as well, an instance under `receipt: transport`; every other machine
   of a deployment that declares one stays Rust's, below. No code is added.
@@ -2152,6 +2158,27 @@ position it took in of each journal in its checkpoint and drops a repeat, so eac
 entry takes effect once (SCE_MESH.md §14.4, "Keyed session pool"). A follower
 and the machines it follows keep their sessions in one store, a session being its
 machine and its key (docs/adr/0114, D2).
+
+What a client may subscribe to is declared on the machine that publishes it
+(docs/adr/0152, D1): `subscribable:`, a list of entries, each `value:`, the id
+of a variable of the machine's document, and `audience:`, either `viewer`,
+any member of a binding of the machine, each given the value of a view with a
+viewer for itself, or a list of open machines whose instances may subscribe,
+each given the same value. A value no entry names is subscribed by no one. Refused,
+as `mesh/deploy-invalid-subscribable`: a list that names no value, an entry with
+no value or a value listed twice, an audience that names no machine, one twice,
+one the deployment does not declare, or one that is not joined to the machine by
+a binding of each side, and `audience: viewer` on a machine bound to no open
+machine; as `mesh/deploy-subscribable-audience-not-open`, an audience that names
+a machine that is not open (`instances: open`), since a subscriber is an
+instance the server knows only as it arrives; and as
+`mesh/deploy-subscribable-not-durable`, `subscribable:` on a machine that is no
+keyed pool (`sessions:`), since a value's changelog is written by the write that
+keeps its session's checkpoint (D2 and D9). Whether a pool's store is durable is
+the host's to say when it starts (docs/adr/0107, D6). No backend's Mesh core
+serves a subscription yet: a machine that publishes values, and one an audience
+admits, are refused by name when they are generated, after every check of the
+deployment and of the document (`mesh/codegen-subscriptions-unsupported`).
 
 #### §2.8.1 `variant_defaults:` (RFC variant-default-overlay Atomic A)
 
@@ -14219,7 +14246,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (729 codes)
+## Appendix — `DiagnosticCode` index (733 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14754,6 +14781,9 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/deploy-invalid-instances` | Mesh Deploy |
 | `mesh/deploy-invalid-members` | Mesh Deploy |
 | `mesh/deploy-invalid-journal` | Mesh Deploy |
+| `mesh/deploy-invalid-subscribable` | Mesh Deploy |
+| `mesh/deploy-subscribable-audience-not-open` | Mesh Deploy |
+| `mesh/deploy-subscribable-not-durable` | Mesh Deploy |
 | `mesh/deploy-sessions-key-not-in-request` | Mesh Deploy |
 | `mesh/deploy-config-missing` | Mesh Deploy |
 | `mesh/deploy-config-unknown` | Mesh Deploy |
@@ -14883,6 +14913,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/codegen-journal-mismatch` | Mesh Codegen |
 | `mesh/codegen-principal-unproved` | Mesh Codegen |
 | `mesh/codegen-journal-read-refused` | Mesh Codegen |
+| `mesh/codegen-subscriptions-unsupported` | Mesh Codegen |
 | `formal/no-translation` | Formal |
 | `formal/property-refused` | Formal |
 | `type-param/kind-not-parametric` | Validation |

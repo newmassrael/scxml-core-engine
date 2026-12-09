@@ -3913,6 +3913,20 @@ pub enum DiagnosticCode {
     /// a machine is.
     #[serde(rename = "mesh/deploy-invalid-journal")]
     MeshDeployInvalidJournal,
+    /// A machine's `subscribable:` (docs/adr/0152, D1) cannot be kept as
+    /// written: a list of no value, a value twice, an audience of no machine,
+    /// of one twice, of one the deployment does not declare or that no binding
+    /// joins to the machine.
+    #[serde(rename = "mesh/deploy-invalid-subscribable")]
+    MeshDeployInvalidSubscribable,
+    /// An audience of a machine's `subscribable:` names a machine that is not
+    /// open (docs/adr/0152, D1).
+    #[serde(rename = "mesh/deploy-subscribable-audience-not-open")]
+    MeshDeploySubscribableAudienceNotOpen,
+    /// A machine declares `subscribable:` and no durable session store keeps
+    /// its sessions: it is no keyed pool (docs/adr/0152, D9).
+    #[serde(rename = "mesh/deploy-subscribable-not-durable")]
+    MeshDeploySubscribableNotDurable,
     /// A machine's `receipt:` block cannot be kept: a field below 1, or no
     /// durable binding on the machine to read it.
     #[serde(rename = "mesh/deploy-invalid-receipt")]
@@ -4557,6 +4571,11 @@ pub enum DiagnosticCode {
     /// `verify:`, or without durable receipt (docs/adr/0116, D10).
     #[serde(rename = "mesh/codegen-principal-unproved")]
     MeshCodegenPrincipalUnproved,
+    /// A machine that publishes values to subscribers, or whose instances may
+    /// subscribe to them (docs/adr/0152, D1), is generated for a backend whose
+    /// Mesh core serves no subscription (D9).
+    #[serde(rename = "mesh/codegen-subscriptions-unsupported")]
+    MeshCodegenSubscriptionsUnsupported,
     // Mesh I/O
     #[serde(rename = "mesh/io")]
     MeshIo,
@@ -5543,6 +5562,10 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployInvalidMembers,
         // ADR 0114, D1, D4 and D6: a journal, a follower or a stream that cannot be kept
         MeshDeployInvalidJournal,
+        // ADR 0152, D1 and D9: what may be subscribed, to whom, and on what machine
+        MeshDeployInvalidSubscribable,
+        MeshDeploySubscribableAudienceNotOpen,
+        MeshDeploySubscribableNotDurable,
         MeshDeploySessionsKeyNotInRequest,
         MeshDeployConfigMissing,
         MeshDeployConfigUnknown,
@@ -5700,6 +5723,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshCodegenJournalReadRefused,
         // ADR 0116, D10: a machine that reads a person, bound where none is proved
         MeshCodegenPrincipalUnproved,
+        // ADR 0152, D9: a subscription on a core that serves none
+        MeshCodegenSubscriptionsUnsupported,
         // Mesh Io
         MeshIo,
         // Forge generated-source drift detection (SCE Protocol-Synthesis RFC §synth-6.2.6)
@@ -6602,6 +6627,14 @@ impl DiagnosticCode {
 
             // ── The event journal (docs/adr/0114, D1, D4 and D6) ──
             MeshDeployInvalidJournal => Some("ADR 0114 D4"),
+
+            // ── A value clients subscribe to (docs/adr/0152, D1 and D9) ──
+            MeshDeployInvalidSubscribable | MeshDeploySubscribableAudienceNotOpen => {
+                Some("ADR 0152 D1")
+            }
+            MeshDeploySubscribableNotDurable | MeshCodegenSubscriptionsUnsupported => {
+                Some("ADR 0152 D9")
+            }
             MeshCodegenJournalMismatch | GenerateJournalFactsInChild => Some("ADR 0114 D1"),
 
             // ── A machine that reads a person (docs/adr/0116, D10) ──
@@ -7595,6 +7628,9 @@ impl DiagnosticCode {
             | MeshDeployInvalidInstances
             | MeshDeployInvalidMembers
             | MeshDeployInvalidJournal
+            | MeshDeployInvalidSubscribable
+            | MeshDeploySubscribableAudienceNotOpen
+            | MeshDeploySubscribableNotDurable
             | MeshDeploySessionsKeyNotInRequest
             | MeshDeployConfigMissing
             | MeshDeployConfigUnknown
@@ -7729,6 +7765,7 @@ impl DiagnosticCode {
             | MeshCodegenJournalMismatch
             | MeshCodegenJournalReadRefused
             | MeshCodegenPrincipalUnproved
+            | MeshCodegenSubscriptionsUnsupported
             | MeshIo
             | ForgeSourceHashMismatch
             | ForgeSourceHashInputUncovered
@@ -8435,6 +8472,9 @@ impl DiagnosticCode {
             MeshDeployInvalidInstances => "mesh/deploy-invalid-instances",
             MeshDeployInvalidMembers => "mesh/deploy-invalid-members",
             MeshDeployInvalidJournal => "mesh/deploy-invalid-journal",
+            MeshDeployInvalidSubscribable => "mesh/deploy-invalid-subscribable",
+            MeshDeploySubscribableAudienceNotOpen => "mesh/deploy-subscribable-audience-not-open",
+            MeshDeploySubscribableNotDurable => "mesh/deploy-subscribable-not-durable",
             MeshDeployInvalidReceipt => "mesh/deploy-invalid-receipt",
             MeshDeployReceiptWithoutPersistence => "mesh/deploy-receipt-without-persistence",
             MeshDeployInvalidStoreBinding => "mesh/deploy-invalid-store-binding",
@@ -8645,6 +8685,7 @@ impl DiagnosticCode {
             MeshCodegenJournalMismatch => "mesh/codegen-journal-mismatch",
             MeshCodegenJournalReadRefused => "mesh/codegen-journal-read-refused",
             MeshCodegenPrincipalUnproved => "mesh/codegen-principal-unproved",
+            MeshCodegenSubscriptionsUnsupported => "mesh/codegen-subscriptions-unsupported",
             MeshIo => "mesh/io",
             ForgeSourceHashMismatch => "forge/source-hash-mismatch",
             ForgeSourceHashInputUncovered => "forge/source-hash-input-uncovered",
@@ -24200,6 +24241,37 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:f528268f2ef08ba9","code":"mesh/deploy-invalid-journal","stage":"mesh-deploy","spec":"ADR 0114 D4","message":"machine 'rooms': `follows:` in deploy.yaml cannot be kept — the machine follows itself, and its own entries were taken in as they were said, so each would take effect twice.","actual":"rooms"}"#,
             ),
             (
+                "mesh/deploy-invalid-subscribable",
+                DeployError::InvalidSubscribable {
+                    machine: "rooms".into(),
+                    at: crate::mesh::error::SubscribableAt::Audience {
+                        value: "board".into(),
+                        machine: "tablet".into(),
+                    },
+                    reason: "no binding of each side joins the two machines: an instance subscribes on the binding it dials, and the server answers on its own".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2184ad5f8a8d433c","code":"mesh/deploy-invalid-subscribable","stage":"mesh-deploy","spec":"ADR 0152 D1","message":"machine 'rooms': the machine 'tablet' in the audience of `subscribable:` entry 'board' in deploy.yaml cannot be kept — no binding of each side joins the two machines: an instance subscribes on the binding it dials, and the server answers on its own.","actual":"tablet"}"#,
+            ),
+            (
+                "mesh/deploy-subscribable-audience-not-open",
+                DeployError::SubscribableAudienceNotOpen {
+                    machine: "rooms".into(),
+                    value: "board".into(),
+                    audience: "clock".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2324e5f55a839c2c","code":"mesh/deploy-subscribable-audience-not-open","stage":"mesh-deploy","spec":"ADR 0152 D1","message":"machine 'rooms': `subscribable:` entry 'board' names 'clock' in its audience, which is not an open machine (`instances: open`): a subscriber is an instance of an open machine, which the server knows only as it arrives (docs/adr/0152, D1).","actual":"clock"}"#,
+            ),
+            (
+                "mesh/deploy-subscribable-not-durable",
+                DeployError::SubscribableNotDurable {
+                    machine: "rooms".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:6ba88002a32740e8","code":"mesh/deploy-subscribable-not-durable","stage":"mesh-deploy","spec":"ADR 0152 D9","message":"machine 'rooms': `subscribable:` in deploy.yaml needs the machine's sessions kept by a durable session store, whose write that keeps a session's checkpoint keeps its values' changelogs, and the machine declares no `sessions:`, so it is no keyed pool (docs/adr/0152, D9). Declare `sessions:` on it, or remove `subscribable:`."}"#,
+            ),
+            (
                 "mesh/deploy-invalid-receipt",
                 DeployError::InvalidReceipt {
                     machine: "calendar".into(),
@@ -25747,6 +25819,16 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:0d1e74bac417be3a","code":"mesh/codegen-principal-unproved","stage":"mesh-codegen","spec":"ADR 0116 D10","message":"machine 'rooms' reads the person an instance acts for (`sce:principal`), and its binding '#phone' is under the `bearer` authenticator, which proves no key a proof of a person is bound to (docs/adr/0116, D10).","actual":"rooms"}"#,
+            ),
+            (
+                "mesh/codegen-subscriptions-unsupported",
+                CodegenError::SubscriptionsUnsupported {
+                    machine: "rooms".into(),
+                    backend: "rust".into(),
+                    role: crate::mesh::error::SubscriptionRole::Publishes,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:148c615074db06f6","code":"mesh/codegen-subscriptions-unsupported","stage":"mesh-codegen","spec":"ADR 0152 D9","message":"machine 'rooms' publishes values to subscribers (`subscribable:`), which the rust Mesh core does not serve: no host core carries a subscription's server or its client (docs/adr/0152, D9). Remove from deploy.yaml the `subscribable:` entries that declare or admit it.","actual":"rooms"}"#,
             ),
             (
                 "mesh/codegen-journal-read-refused",
@@ -27691,6 +27773,9 @@ mod tests {
             | MeshDeployInvalidInstances
             | MeshDeployInvalidMembers
             | MeshDeployInvalidJournal
+            | MeshDeployInvalidSubscribable
+            | MeshDeploySubscribableAudienceNotOpen
+            | MeshDeploySubscribableNotDurable
             | MeshDeploySessionsKeyNotInRequest
             | MeshDeployConfigMissing
             | MeshDeployConfigInvalid
@@ -27838,6 +27923,7 @@ mod tests {
             | MeshCodegenJournalMismatch
             | MeshCodegenJournalReadRefused
             | MeshCodegenPrincipalUnproved
+            | MeshCodegenSubscriptionsUnsupported
             | MeshIo
             // ── §synth-6.2.6 generated-source drift (B9). Repair is the
             //    deterministic `sce-codegen <regen-command>` — no
@@ -28752,6 +28838,9 @@ mod tests {
                 | MeshDeployInvalidInstances
                 | MeshDeployInvalidMembers
                 | MeshDeployInvalidJournal
+                | MeshDeployInvalidSubscribable
+                | MeshDeploySubscribableAudienceNotOpen
+                | MeshDeploySubscribableNotDurable
                 | MeshDeploySessionsKeyNotInRequest
                 | MeshDeployConfigMissing
                 | MeshDeployConfigUnknown
@@ -28876,6 +28965,7 @@ mod tests {
                 | MeshCodegenJournalMismatch
                 | MeshCodegenJournalReadRefused
                 | MeshCodegenPrincipalUnproved
+                | MeshCodegenSubscriptionsUnsupported
                 | MeshIo
                 // B9 §synth-6.2.6 generated-source drift detection
                 | ForgeSourceHashMismatch
@@ -29013,9 +29103,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            729,
+            733,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 729 distinct variants to match the DiagnosticCode \
+             expected 733 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30092,6 +30182,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshDeployInvalidInstances
             | MeshDeployInvalidMembers
             | MeshDeployInvalidJournal
+            | MeshDeployInvalidSubscribable
+            | MeshDeploySubscribableAudienceNotOpen
+            | MeshDeploySubscribableNotDurable
             | MeshDeploySessionsKeyNotInRequest
             | MeshDeployConfigMissing
             | MeshDeployConfigUnknown
@@ -30226,6 +30319,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | MeshCodegenJournalMismatch
             | MeshCodegenJournalReadRefused
             | MeshCodegenPrincipalUnproved
+            | MeshCodegenSubscriptionsUnsupported
             | MeshIo
             | ForgeSourceHashMismatch
             | ForgeSourceHashInputUncovered
