@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A lifetime in seconds: the one asked, or a week where none is asked
+     (0), held to two weeks at most, and to the step of a minute `slack`
+     names at least. Each bound is a constant: two scalars and a table the
+     build folds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="held_values_lifetime"
+       version="1.0">
+  <sce:const name="DEFAULT_S" type="uint32" init="604800"/>
+  <sce:const name="MOST_S" type="uint32" init="1209600"/>
+  <sce:const name="STEPS" type="array&lt;u32, 4&gt;" sce:compute-at="build">
+    <sce:fold range="0..4" as="i" elem-type="uint32">
+      <sce:yield expr="i * 60"/>
+    </sce:fold>
+  </sce:const>
+  <sce:signature>
+    <sce:param name="asked" type="uint32"/>
+    <sce:param name="slack" type="uint8"/>
+    <sce:return type="uint32"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="wanted" type="uint32" init="asked"/>
+    <sce:if cond="wanted === 0">
+      <sce:assign target="wanted" expr="DEFAULT_S"/>
+    </sce:if>
+    <sce:if cond="wanted &gt; MOST_S">
+      <sce:assign target="wanted" expr="MOST_S"/>
+    </sce:if>
+    <sce:if cond="wanted &lt; STEPS[slack &amp; 3]">
+      <sce:return expr="STEPS[slack &amp; 3]"/>
+    </sce:if>
+    <sce:return expr="wanted"/>
+  </sce:body>
+</scxml>

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: a machine whose model holds the values each lane
+     holds. On `go` it asks an algorithm for the larger of two tags, whose
+     text field is written from a parameter's text field; asks another for
+     three lifetimes, each read from the constants the build folds; appends
+     the tag to a list and sends itself the list as the field of an event
+     whose schema imports the tag's document under another alias. `bag`
+     has no value written: it starts as every lane starts it, its list empty.
+     Each value is the one the lanes compute, so `wrong` is never entered. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="held_values" initial="idle">
+  <sce:import kind="event-schema" src="held_values_tag.scxml" as="Tag"/>
+  <sce:import kind="event-schema" src="held_values_bag.scxml" as="Bag"/>
+  <sce:import kind="event-schema" src="held_values_granted.scxml" as="Granted"/>
+  <sce:import kind="algorithm" src="held_values_larger.scxml" as="Larger"/>
+  <sce:import kind="algorithm" src="held_values_lifetime.scxml" as="Lifetime"/>
+  <datamodel>
+    <data id="first" sce:type="record:Tag">
+      <sce:set name="name" expr="'ab'"/>
+      <sce:set name="rank" expr="2"/>
+    </data>
+    <data id="second" sce:type="record:Tag">
+      <sce:set name="name" expr="'cd'"/>
+      <sce:set name="rank" expr="5"/>
+    </data>
+    <data id="best" sce:type="record:Tag">
+      <sce:set name="name" expr="''"/>
+      <sce:set name="rank" expr="0"/>
+    </data>
+    <data id="bag" sce:type="record:Bag"/>
+    <data id="tags" sce:type="list&lt;record:Tag&gt;[4]"/>
+    <data id="week" sce:type="uint32" expr="0"/>
+    <data id="capped" sce:type="uint32" expr="0"/>
+    <data id="least" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="go" target="run"/>
+  </state>
+  <state id="run">
+    <onentry>
+      <assign location="best" expr="Larger(first, second)"/>
+      <sce:append target="tags" expr="best"/>
+      <assign location="week" expr="Lifetime(0, 0)"/>
+      <assign location="capped" expr="Lifetime(2000000, 1)"/>
+      <assign location="least" expr="Lifetime(1, 2)"/>
+      <send event="held_values.granted">
+        <param name="tags" expr="tags"/>
+      </send>
+    </onentry>
+    <transition event="error.execution" target="wrong"/>
+    <transition event="held_values.granted"
+                cond="best.rank === 5 &amp;&amp; week === 604800 &amp;&amp; capped === 1209600 &amp;&amp; least === 120"
+                target="right"/>
+    <transition event="held_values.granted" target="wrong"/>
+  </state>
+  <final id="right"/>
+  <final id="wrong"/>
+</scxml>
