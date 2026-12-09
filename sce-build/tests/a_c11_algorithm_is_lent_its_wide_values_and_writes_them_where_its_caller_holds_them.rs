@@ -250,7 +250,10 @@ fn a_c11_algorithm_that_may_fail_hands_its_place_on_to_the_algorithm_it_returns_
 
 /// A number returned by one that may fail: written through the place, and taken by
 /// the `_take` declared after the function, which hands the arguments on and
-/// answers the number. Pinned by `c11_algorithm_take`.
+/// answers the number, or a zero where the call failed, never what the
+/// algorithm wrote into the place before its failure, which the caller's
+/// expression may read before its statement returns the failure. Pinned by
+/// `c11_algorithm_take`.
 #[test]
 fn a_c11_algorithm_that_may_fail_writes_a_number_through_its_place_and_declares_its_take() {
     let text = c11("page_counted");
@@ -265,7 +268,8 @@ fn a_c11_algorithm_that_may_fail_writes_a_number_through_its_place_and_declares_
         "static inline uint32_t page_counted_take(sce_forge_algorithm_failure_t *sce_failure_, \
          const WidePagePayload_t *page, uint32_t stamp) {\n    \
          uint32_t sce_value_ = (uint32_t)0;\n    \
-         (void)page_counted(page, stamp, &sce_value_, sce_failure_);\n    \
+         if (!page_counted(page, stamp, &sce_value_, sce_failure_)) {\n        \
+         return (uint32_t)0;\n    }\n    \
          return sce_value_;\n}",
     );
 }
