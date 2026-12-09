@@ -671,18 +671,22 @@ tree; step 9 onwards waits where it says.
    `models.json` and `traces.json` and their schemas;
    `the_formal_manifests_discharge_exactly_the_derived_obligations`, with a case that removes an entry and one that
    adds an entry that discharges nothing. Red without it: an obligation with no entry passes.
+   Built in this repository: the amendment of 2026-12-09 on steps 5 to 8, which names what stays owed.
 6. **The grandfather list** (D9): `docs/formal/grandfathered.json`, its schema and row, `formal/grandfather-grew` and
    `formal/grandfather-stale`; `sce-build/tests/the_grandfather_list_only_shrinks.rs`. Red without it: a list with an
    entry added is accepted.
+   Built in this repository: the amendment of 2026-12-09 on steps 5 to 8, which names what stays owed.
 7. **The discharge cache** (D6), in this repository's judge and in bx: the key, the record, the attestation, the
    revocation, the sampling; `sce-build/tests/a_discharge_is_found_by_the_hash_of_what_it_read.rs` (each input class
    moves the key; a record of a revoked tool digest is void; a record of an unknown signer is refused as
    `formal/discharge-unattested`; a timeout is never a record), and `a_bounded_discharge_names_its_bounds` (D15). Red
    without it: a record whose tool pin moved is read as current.
+   Built in this repository: the amendment of 2026-12-09 on steps 5 to 8, which names what stays owed.
 8. **The judge** (D7): the integrator judges the obligation manifest of the merge result; the monotone derivation;
    `gate_registry.py --self-test` refuses an obligation gate marked `ci_only`; a bx integrator test in which a
    candidate with one undischarged obligation is refused naming it, and one whose generator drops an obligation is
    refused as `formal/derivation-narrowed`. Red without it: the candidate lands.
+   Built in this repository: the amendment of 2026-12-09 on steps 5 to 8, which names what stays owed.
 9. **D3's table**: the rows as data, `obligation/property-undeclared`,
    `sce-build/tests/a_construct_requires_its_property.rs` with a case per row. Red without it: a view with an audience
    and no `<sce:noninterference>` generates. A row whose property has no checker yet is a grandfather entry of its
@@ -1178,6 +1182,55 @@ owed:
    `a_waived_budget_is_listed_with_its_reason_and_not_counted` in `sce-build/tests/a_document_lists_what_it_costs.rs`;
    the generic's cases in `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs`.
 
+## Amended 2026-12-09: the manifests both ways, the grandfather list, the attested cache and the judge
+
+Order steps 5 to 8 land in this repository's judge. What each built, and what stays owed:
+
+1. **Both directions** (step 5, D5). An entry of `docs/formal/models.json` (a run), `proofs.json` (a proof) and
+   `traces.json` (a run, an observed run, a door, a link, an event run) names in `discharges` the obligations it
+   discharges, a list of names, each once; the three schemas say so. `sce-codegen formal discharges` holds them to the
+   obligations derived of the documents: an obligation of a kind a person's proof or model discharges (`property`,
+   D3's) that no entry names is refused with the line to write, and an entry that names what the generator does not
+   derive, what the generator's own dischargers take, or that is a run to be refused, is refused too, each as
+   `formal/discharge-mismatch` (`sce-build/src/formal/discharges.rs`).
+2. **The grandfather list** (step 6, D9): `docs/formal/grandfathered.json`, committed empty, a wire surface
+   (`schemas/sce-formal-grandfathered.v1.schema.json`) written in the order of its names. `sce-codegen formal
+   grandfather` refuses an entry its base's list does not have as `formal/grandfather-grew`, but of a kind the base
+   derives no obligation of, which is how the commit that introduces a kind is told; and an entry derived no more or of
+   another kind as `formal/grandfather-stale`, which the judge extends to an entry whose obligation passes now
+   (`sce-build/src/formal/grandfather.rs`).
+3. **The attested cache** (step 7, D6, the settlement of open question 4). The integrator's namespace, `judged`, keeps
+   the judgment of one obligation under the obligation's key: an in-toto statement whose subject is the obligation
+   and whose predicate is the judgment (`schemas/sce-discharge-judgment.v1.schema.json`), in a DSSE envelope signed once
+   with Ed25519, the workspace's one implementation (`sce-rust-crypto`). `docs/formal/executors.json`
+   (`schemas/sce-formal-executors.v1.schema.json`, committed with no key) names the executors' public keys and what is
+   revoked. A record signed by another key is `formal/discharge-unattested`; one of a revoked tool digest, or of an
+   executor from the record its key is revoked from, is void; a run that reached no verdict is never a record; the
+   verdict of TLC, Kani and CBMC names its bounds and holds within them (D15). The sample of one record in 32, and
+   every record of a tool digest not judged before, is drawn by the judgment's seed and the record's key
+   (`sce-build/src/formal/attestation.rs`, the `cli` feature's, since the crypto crate draws the system's randomness).
+4. **The judge** (step 8, D7): `sce-codegen formal judge` over the candidate's documents refuses an obligation with no
+   passing attested record that the grandfather list does not hold as `formal/obligation-undischarged`, naming each
+   with what its key holds; given the manifest the base's generator wrote of the same documents, an obligation the
+   base derives and the candidate does not as `formal/derivation-narrowed`, unless every commit of the range that
+   changes the deriver changes nothing else and gives its reason in a bullet `- Spec: <why>`; and holds the manifests
+   and the list as items 1 and 2 do. Every refusal is a diagnostic of its own, so no red hides another
+   (`sce-build/src/formal/judge.rs`). `gate_registry.py`'s self-test refuses a gate marked
+   `discharges_obligations` and `ci_only` both.
+5. **Owed.** The integrator's half is bx's: the executors that run each discharger in its pulled image and sign what
+   it concludes, their keys, the recomputation of the sample and the revocation a disagreement writes, the discharge
+   started at submission, and the bx integrator test of step 8. No command here runs an obligation's discharger and
+   writes a judgment yet: the generator's inductive and property obligations have dischargers named and none that
+   keeps a record of them. The grandfather list is written by `grandfather::List::of` and no command computes the
+   failing obligations of an introduced kind into it; the first kind introduced after this lands writes it. The
+   judge does not yet report the exemption ledger's count and its change (D4, the amendment above, item 6). Step 1a
+   waits for the C ABI change of the consumer's row stack, and R4 for a lane's measurement.
+6. **Tests.** `sce-build/tests/a_hand_written_manifest_discharges_what_is_derived.rs` and
+   `the_formal_manifests_discharge_exactly_the_derived_obligations` (step 5);
+   `sce-build/tests/the_grandfather_list_only_shrinks.rs` (step 6);
+   `sce-build/tests/a_discharge_is_found_by_the_hash_of_what_it_read.rs`, with `a_bounded_discharge_names_its_bounds`
+   (step 7); `sce-build/tests/the_judge_names_every_undischarged_obligation.rs` (step 8).
+
 ## Amended 2026-12-09: a machine's state with no bound is refused
 
 The `obligation/state-unbounded` part of order step 14 lands. What it built, and what stays owed:
@@ -1284,3 +1337,4 @@ What was checked, and what was not:
 - **Not checked:** the coefficients of any cost term, which step 1's tick table fixes; the cost of the rewrite of
   2026-11-29 under that table; the sources above against their texts beyond the result each is cited for, which is the
   result the literature attributes to it.
+
