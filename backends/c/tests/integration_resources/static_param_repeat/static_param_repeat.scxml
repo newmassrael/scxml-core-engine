@@ -57,7 +57,7 @@
       <param name="n" expr="count + 5"/>
     </invoke>
     <transition event="error.execution" type="internal">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
     <transition event="finish" target="done"/>
   </state>

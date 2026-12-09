@@ -60,7 +60,7 @@
       <raise event="ping"/>
     </transition>
     <transition event="error.execution">
-      <assign location="refused" expr="refused + 1"/>
+      <assign location="refused" expr="saturatingAdd(refused, 1)"/>
     </transition>
     <transition event="enter" sce:principal="required"
                 cond="_x.principal.value.issuer === 'https://id.example'">

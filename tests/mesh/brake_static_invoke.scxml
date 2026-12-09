@@ -49,7 +49,7 @@
     <transition event="done.invoke" target="ok"/>
     <transition event="error.invoke" target="failed"/>
     <transition event="error.execution" type="internal">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
   </state>
   <final id="ok"/>

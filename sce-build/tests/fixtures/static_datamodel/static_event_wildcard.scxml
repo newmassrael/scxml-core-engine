@@ -29,7 +29,7 @@
       <assign location="requests" expr="requests + 1"/>
     </transition>
     <transition event="*" type="internal">
-      <assign location="strays" expr="strays + 1"/>
+      <assign location="strays" expr="saturatingAdd(strays, 1)"/>
     </transition>
   </state>
 </scxml>

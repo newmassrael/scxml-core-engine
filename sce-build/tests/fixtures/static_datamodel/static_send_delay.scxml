@@ -35,7 +35,7 @@
       <assign location="beats" expr="beats + 1"/>
     </transition>
     <transition event="error.execution" type="internal">
-      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
     </transition>
   </state>
 </scxml>

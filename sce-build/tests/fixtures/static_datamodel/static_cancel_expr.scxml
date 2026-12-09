@@ -49,7 +49,7 @@
       <assign location="b_fired" expr="b_fired + 1"/>
     </transition>
     <transition event="error.execution" type="internal">
-      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
     </transition>
   </state>
 </scxml>

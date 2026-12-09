@@ -86,7 +86,7 @@
       <assign location="failed" expr="failed + 1"/>
     </transition>
     <transition event="error.execution">
-      <assign location="unserved" expr="unserved + 1"/>
+      <assign location="unserved" expr="saturatingAdd(unserved, 1)"/>
     </transition>
     <transition event="stop" target="stopped"/>
   </state>

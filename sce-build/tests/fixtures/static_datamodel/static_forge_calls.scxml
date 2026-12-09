@@ -78,7 +78,7 @@
       <assign location="customer" expr="''"/>
     </transition>
     <transition event="error.execution" type="internal">
-      <assign location="misses" expr="misses + 1"/>
+      <assign location="misses" expr="saturatingAdd(misses, 1)"/>
     </transition>
   </state>
 </scxml>

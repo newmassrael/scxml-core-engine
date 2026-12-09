@@ -150,7 +150,7 @@
       <param name="boom" expr="count * 2000000000"/>
     </invoke>
     <transition event="error.execution">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
     <transition event="done.invoke.h" target="done"/>
   </state>

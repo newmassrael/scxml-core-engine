@@ -42,7 +42,7 @@
          field when an expression does, so a write before that read would have
          happened there (docs/SCE_ACCEPTED_SUBSET.md §2.15, "Interpreter"). -->
     <transition event="error.execution" type="internal">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
   </state>
 </scxml>

@@ -41,7 +41,7 @@
   </datamodel>
   <state id="run" initial="first">
     <transition event="error.execution">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
     <state id="first">
       <onentry>
@@ -94,7 +94,7 @@
         <assign location="completed" expr="completed + 1000"/>
       </transition>
       <transition event="error.execution" target="over">
-        <assign location="errors" expr="errors + 1"/>
+        <assign location="errors" expr="saturatingAdd(errors, 1)"/>
       </transition>
     </state>
   </state>

@@ -51,7 +51,7 @@
     <!-- A guard comparing a real with a literal. -->
     <transition event="rise" cond="level &gt; 7" target="high"/>
     <transition event="error.execution" type="internal">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
   </state>
   <state id="high">

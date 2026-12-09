@@ -28,7 +28,7 @@
   </datamodel>
   <state id="waiting">
     <transition event="error.execution" type="internal">
-      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
     </transition>
     <transition event="note.received" cond="_event.data.note === 'sentinel'" target="noted"/>
     <transition event="frame.received" type="internal">

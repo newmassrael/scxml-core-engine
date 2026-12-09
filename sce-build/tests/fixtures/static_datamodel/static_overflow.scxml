@@ -24,7 +24,7 @@
     </transition>
     <transition event="probe" cond="level + 10 &gt; 0" target="probed"/>
     <transition event="error.execution" type="internal">
-      <assign location="refusals" expr="refusals + 1"/>
+      <assign location="refusals" expr="saturatingAdd(refusals, 1)"/>
     </transition>
   </state>
   <final id="probed"/>

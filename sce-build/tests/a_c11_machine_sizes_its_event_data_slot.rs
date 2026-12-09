@@ -552,7 +552,7 @@ fn the_longest_reason_a_machine_raises_is_an_input_of_its_slot() {
   <state id="idle">
     <transition event="add" type="internal"><sce:append target="{list}" expr="1"/></transition>
     <transition event="error.execution" type="internal">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
   </state>
 </scxml>

@@ -55,7 +55,7 @@
       <assign location="held" expr="len(rows[1].tags)"/>
     </transition>
     <transition event="error.execution" type="internal">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
   </state>
 </scxml>

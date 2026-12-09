@@ -38,7 +38,7 @@
       <assign location="followed" expr="followed + 1"/>
     </transition>
     <transition event="error.execution">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
   </state>
 </scxml>

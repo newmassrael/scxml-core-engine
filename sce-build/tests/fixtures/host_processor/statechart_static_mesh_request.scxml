@@ -81,7 +81,7 @@
       <assign location="failed" expr="failed + 1"/>
     </transition>
     <transition event="error.execution" target="done">
-      <assign location="refused" expr="refused + 1"/>
+      <assign location="refused" expr="saturatingAdd(refused, 1)"/>
     </transition>
   </state>
 

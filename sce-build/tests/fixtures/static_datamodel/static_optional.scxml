@@ -141,7 +141,7 @@
       <assign location="echoStatus" expr="_event.data.status"/>
     </transition>
     <transition event="error.execution" type="internal">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
     <transition event="finish" target="done"/>
   </state>

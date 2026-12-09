@@ -98,7 +98,7 @@
       <assign location="cursor" expr="0"/>
     </transition>
     <transition event="error.execution" type="internal">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
   </state>
 </scxml>

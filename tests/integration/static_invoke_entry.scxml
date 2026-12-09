@@ -85,7 +85,7 @@
       </content>
     </invoke>
     <transition event="error.execution">
-      <assign location="errors" expr="errors + 1"/>
+      <assign location="errors" expr="saturatingAdd(errors, 1)"/>
     </transition>
     <transition event="done.invoke.second">
       <assign location="completed" expr="completed + 1"/>

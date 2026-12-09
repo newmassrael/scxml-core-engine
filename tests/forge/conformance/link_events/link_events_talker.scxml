@@ -57,7 +57,7 @@
       <assign location="failed" expr="failed + 1"/>
     </transition>
     <transition event="error.execution">
-      <assign location="failed" expr="failed + 1"/>
+      <assign location="failed" expr="saturatingAdd(failed, 1)"/>
     </transition>
     <transition event="stop" target="stopped"/>
     <state id="talking">
