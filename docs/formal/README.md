@@ -550,7 +550,12 @@ that wherever every `<sce:always>` guarantee of those machines that reads no mor
 crossed its interface holds, and what came of each event to a machine is at most what its one sender sent, the
 guarantee holds; it holds within the bounds those machines were judged alone within, and is not judged where one of
 their guarantees does not hold alone, where a discharge it rests on does not stand, or where the statement does not
-hold. An assumption that an event keeps coming (`<sce:recurs>`, D14) is discharged by the guarantee of each sender a
+hold. An `<sce:recurs>` or an `<sce:leads-to>` of the deployment that reads several machines (D18) is stated, as
+`Joined<n>Through<j>`, through each guarantee of progress of a machine it reads that reads no more than a statement
+ranges over: wherever the premises hold, the member's condition (or its `unless`) implies the guarantee's, and of an
+`<sce:leads-to>` through one of the member, `from` implies the member's `from` and the member's `to` implies `to`;
+it holds through the first that holds and whose guarantee holds alone, which the second line names, and is not judged
+where none does. An assumption that an event keeps coming (`<sce:recurs>`, D14) is discharged by the guarantee of each sender a
 discharge names that an observation whose sends meet a condition keeps coming (an `<sce:recurs>` with no `unless`
 over `sent()` alone) and by the channel between them, the third part of the argument: the module states, as
 `Progress<n>x<k>`, that every set of sends the condition admits holds an event to the receiver the assumption says
@@ -563,7 +568,7 @@ through a discharge of safety is none, since a guarantee of safety rests on no p
 `guard_rung_durable_properties.scxml` discharges the gate's assumption that a check keeps coming by the bell's
 guarantee over the durable wire of `guard_rung_deploy.yaml` (`guard_rung_composed_exploration.scxml`), and
 `guard_rung_properties.scxml`, over `guard_deploy.yaml`, where the wire may drop every check, does not. Refused by
-name: a guarantee of the deployment that reads several machines in another form or reads an integer `<data>` or the
+name: a guarantee of the deployment that reads several machines as an `<sce:step>` or reads an integer `<data>` or the
 data a send carries, an `<sce:possible>`, a discharge of an event that keeps coming on a circle of such discharges, a
 discharging guarantee of another form or one that reads more than what was sent,
 and an event a member sends that its receiver takes by no transition; an event
