@@ -296,7 +296,7 @@ fn resolve_one(
             row: row.0,
             viewer: typed.plan.viewer.is_some(),
             key: query.result.key.clone(),
-            parameters: !typed.plan.parameters.is_empty(),
+            parameters: !query.parameters.is_empty(),
             tables,
         },
         record,
