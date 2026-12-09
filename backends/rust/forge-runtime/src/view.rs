@@ -368,8 +368,12 @@ impl<'a, W: ListWalk<K>, const K: usize> crate::bounded::Entries for NonEmptyLis
 where
     W::Entry<'a>: Clone,
 {
+    /// The first entry and the walk of the rest, held to the count the scan
+    /// found as the walk of a [`ListView`] is.
     type Iter<'s>
-        = core::iter::Chain<core::iter::Once<W::Entry<'a>>, ListIter<'a, W, K>>
+        = crate::bounded::CountedEntries<
+        core::iter::Chain<core::iter::Once<W::Entry<'a>>, ListIter<'a, W, K>>,
+    >
     where
         Self: 's;
 
@@ -378,7 +382,10 @@ where
     }
 
     fn entries(&self) -> Self::Iter<'_> {
-        core::iter::once(self.first.clone()).chain(self.rest.iter())
+        crate::bounded::CountedEntries::of(
+            core::iter::once(self.first.clone()).chain(self.rest.iter()),
+            self.len(),
+        )
     }
 }
 

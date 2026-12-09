@@ -24,7 +24,8 @@
 //!
 //! What a codec's source interface returns is the walk of such a list. It runs
 //! the automaton again as it is walked, and panics where an entry breaks the law,
-//! as [`BoundedIter`] does where the entries are more or fewer than it counted: a
+//! as [`crate::bounded::CountedEntries`] does where the entries are more or fewer
+//! than it counted: a
 //! source whose entries say otherwise on a second read has broken what an
 //! accessor is (docs/adr/0061 §3).
 

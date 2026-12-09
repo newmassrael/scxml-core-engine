@@ -353,7 +353,8 @@ pub use crate::array_sink::{ArraySink, BoundedWrite, QuicVarint, Vle};
 // (docs/adr/0199, D7), spelled from the same path.
 pub use crate::bounded::{
     placed_entries, try_collect_aligned, try_collect_bounded, Aligned, Bounded, BoundedIter,
-    ByteRun, Bytes, Counted, Entries, Fewest, FromEntries, PlacedEntries, RunBytes, Text, Unfilled,
+    ByteRun, Bytes, Counted, CountedEntries, Entries, Fewest, FromEntries, PlacedEntries, RunBytes,
+    Text, Unfilled,
 };
 pub use crate::membership::{
     place_first, place_noted, Chain, ChainNotes, Key, Kinds, NotedKey, NotedKinds, OfKind, Placed,

@@ -294,7 +294,7 @@ impl<L: Entries, H, A, const MAX: usize, const MIN: usize> Chain<L, H, A, MAX, M
     /// fewest stay this type's.
     pub fn iter(&self) -> Chain<BoundedIter<L::Iter<'_>, MAX>, H, A, MAX, MIN> {
         Chain {
-            list: BoundedIter::counted(self.list.entries(), self.list.entry_count()),
+            list: BoundedIter::walking(self.list.entries()),
             kinds: PhantomData,
         }
     }
@@ -308,7 +308,6 @@ impl<L: Entries, H, A, const MAX: usize, const MIN: usize> Chain<L, H, A, MAX, M
             rest: self.list.entries(),
             place: None,
             at: 0,
-            remaining: self.list.entry_count(),
         }
     }
 
@@ -380,7 +379,7 @@ impl<L, H, A, const MAX: usize, const MIN: usize> Chain<L, H, A, MAX, MIN> {
     {
         let entries = self.list.as_slice();
         Chain {
-            list: BoundedIter::counted(entries.iter(), entries.len()),
+            list: BoundedIter::walking(entries.iter()),
             kinds: PhantomData,
         }
     }
@@ -490,7 +489,7 @@ impl<L: Entries, K, const MAX: usize> Placed<L, K, MAX> {
     /// place.
     pub fn iter(&self) -> Placed<BoundedIter<L::Iter<'_>, MAX>, K, MAX> {
         Placed {
-            rest: BoundedIter::counted(self.rest.entries(), self.rest.entry_count()),
+            rest: BoundedIter::walking(self.rest.entries()),
             place: self.place,
             kind: PhantomData,
         }
@@ -502,7 +501,6 @@ impl<L: Entries, K, const MAX: usize> Placed<L, K, MAX> {
             rest: self.rest.entries(),
             place: Some(self.place),
             at: 0,
-            remaining: self.rest.entry_count() + 1,
         }
     }
 
@@ -562,7 +560,7 @@ impl<L, K, const MAX: usize> Placed<L, K, MAX> {
     {
         let entries = self.rest.as_slice();
         Placed {
-            rest: BoundedIter::counted(entries.iter(), entries.len()),
+            rest: BoundedIter::walking(entries.iter()),
             place: self.place,
             kind: PhantomData,
         }
@@ -672,46 +670,53 @@ impl<L: Default + Entries, K, const MAX: usize> Default for Placed<L, K, MAX> {
 
 /// The walk of a chain: each entry, and the named one at its place where the
 /// chain holds one.
+///
+/// Its length is read from its own state: what the walk of the entries has
+/// left, and the named entry while it is still to come. The named entry is
+/// handed at its place, or after the last entry where the entries end before
+/// its place, so the walk hands exactly as many slots as it reports.
 #[derive(Debug, Clone)]
 pub struct Slots<I> {
     rest: I,
     place: Option<usize>,
     at: usize,
-    remaining: usize,
 }
 
 impl<I: Iterator> Iterator for Slots<I> {
     type Item = Slot<I::Item>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        // A list that walks longer or shorter than it counted has broken what an
-        // accessor is (docs/adr/0061 §3), and the walk panics as a bounded walk
-        // does rather than write a chain whose entries disagree with its count.
-        if self.remaining == 0 {
-            if self.rest.next().is_some() {
-                crate::bounded::entries_changed();
-            }
-            return None;
+        if self.place == Some(self.at) {
+            self.place = None;
+            self.at = self.at.wrapping_add(1);
+            return Some(Slot::Named);
         }
-        self.remaining -= 1;
-        let slot = if self.place == Some(self.at) {
-            Slot::Named
-        } else {
-            match self.rest.next() {
-                Some(entry) => Slot::Entry(entry),
-                None => crate::bounded::entries_changed(),
+        match self.rest.next() {
+            Some(entry) => {
+                self.at = self.at.wrapping_add(1);
+                Some(Slot::Entry(entry))
             }
-        };
-        self.at += 1;
-        Some(slot)
+            None => self.place.take().map(|_| Slot::Named),
+        }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.remaining, Some(self.remaining))
+        let named = usize::from(self.place.is_some());
+        let (least, most) = self.rest.size_hint();
+        (
+            least.saturating_add(named),
+            most.and_then(|most| most.checked_add(named)),
+        )
     }
 }
 
-impl<I: Iterator> ExactSizeIterator for Slots<I> {}
+impl<I: ExactSizeIterator> ExactSizeIterator for Slots<I> {
+    fn len(&self) -> usize {
+        self.rest
+            .len()
+            .saturating_add(usize::from(self.place.is_some()))
+    }
+}
 
 /// Install in `group` the arm `install` makes of a chain, and read the chain's
 /// entries into it where the arm holds it (docs/adr/0065 §6 R6b, docs/adr/0077
@@ -991,6 +996,36 @@ impl<I: Iterator> Iterator for SkipAt<I> {
         self.at += 1;
         self.inner.next()
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let (least, most) = self.inner.size_hint();
+        let skipped = most.map_or(0, |most| self.skipped_of(most));
+        (
+            least.saturating_sub(skipped),
+            most.map(|most| most - skipped),
+        )
+    }
+}
+
+impl<I> SkipAt<I> {
+    /// Whether the entry passed over is among the `left` entries the inner
+    /// walk has still to hand: 1 where it is, 0 where it was passed already or
+    /// lies past the end.
+    fn skipped_of(&self, left: usize) -> usize {
+        usize::from(
+            self.skip
+                .is_some_and(|skip| skip >= self.at && skip - self.at < left),
+        )
+    }
+}
+
+/// The inner walk's length less the entry passed over while it is still to
+/// come, read from the walk's own state.
+impl<I: ExactSizeIterator> ExactSizeIterator for SkipAt<I> {
+    fn len(&self) -> usize {
+        let left = self.inner.len();
+        left - self.skipped_of(left)
+    }
 }
 
 #[cfg(test)]
@@ -1191,6 +1226,35 @@ mod tests {
     fn the_default_placed_chain_is_the_named_entry_alone() {
         let alone = Placed::<&[u8], Even, 3>::default();
         assert!(alone.slots().eq([Slot::<&u8>::Named]));
+    }
+
+    /// A chain's walk counts what it has left from its own state, the named
+    /// entry while it is still to come, so its length is what it hands at
+    /// every step, the named entry first, among the others or last; and a list
+    /// read without one entry does the same, whichever entry it passes over.
+    #[test]
+    fn a_chains_walk_reports_what_it_has_left_to_hand() {
+        for place in 0..=2 {
+            let placed = Placed::<&[u8], Even, 4>::new(&[1, 3][..], place).expect("a place");
+            let mut slots = placed.slots();
+            for left in (1..=3).rev() {
+                assert_eq!(slots.len(), left, "place {place}");
+                assert!(slots.next().is_some(), "place {place}");
+            }
+            assert_eq!(slots.len(), 0, "place {place}");
+            assert!(slots.next().is_none(), "place {place}");
+        }
+        let whole: &[u8] = &[1, 2, 3];
+        for skip in 0..3 {
+            let without = Without::skipping(whole, skip).expect("an entry there");
+            let mut walk = without.entries();
+            for left in (1..=2).rev() {
+                assert_eq!(walk.len(), left, "skip {skip}");
+                assert!(walk.next().is_some(), "skip {skip}");
+            }
+            assert_eq!(walk.len(), 0, "skip {skip}");
+            assert!(walk.next().is_none(), "skip {skip}");
+        }
     }
 
     type Entries4 = List<u8, 4>;

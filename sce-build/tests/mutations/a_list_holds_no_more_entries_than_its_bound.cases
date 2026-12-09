@@ -25,6 +25,14 @@ edit("backends/rust/forge-runtime/src/bounded.rs",
         if (MIN..=MAX + 1).contains(&list.entry_count()) {''')
 PY
 
+mutation_case "entries counted by their own walk are not held to the bound" <<'PY'
+edit("backends/rust/forge-runtime/src/bounded.rs",
+     r'''        let count = entries.len();
+        (MIN..=MAX)''',
+     r'''        let count = entries.len();
+        (MIN..=usize::MAX)''')
+PY
+
 mutation_case "entries counted from an iterator are not held to the bound" <<'PY'
 edit("backends/rust/forge-runtime/src/bounded.rs",
      r'''        let count = entries.clone().count();
@@ -33,7 +41,7 @@ edit("backends/rust/forge-runtime/src/bounded.rs",
         if (MIN..=usize::MAX).contains(&count) {''')
 PY
 
-mutation_case "a walk longer than its count is written" <<'PY'
+mutation_case "a counted walk longer than its count is written" <<'PY'
 edit("backends/rust/forge-runtime/src/bounded.rs",
      r'''            if self.iter.next().is_some() {
                 entries_changed();
@@ -41,7 +49,7 @@ edit("backends/rust/forge-runtime/src/bounded.rs",
      r'''            let _ = self.iter.next();''')
 PY
 
-mutation_case "a walk shorter than its count is written" <<'PY'
+mutation_case "a counted walk shorter than its count is written" <<'PY'
 edit("backends/rust/forge-runtime/src/bounded.rs",
      r'''            None => entries_changed(),''',
      r'''            None => None,''')

@@ -38,8 +38,12 @@ use crate::view::{ListIter, ListView, ListWalk};
 
 /// A list a [`Bounded`] can hold: its entries in order, and how many there are.
 pub trait Entries {
-    /// The entries in order. Walking a clone of it gives the same entries again.
-    type Iter<'s>: Iterator + Clone
+    /// The entries in order, as many as [`Self::entry_count`] says, which the
+    /// walk reports as its own length: a codec writes the count it reads from
+    /// the walk it then writes. Walking a clone of it gives the same entries
+    /// again. A list whose walk does not count its entries by construction walks
+    /// them through [`CountedEntries`].
+    type Iter<'s>: ExactSizeIterator + Clone
     where
         Self: 's;
 
@@ -131,9 +135,11 @@ impl<'a> Entries for crate::table::FrameText<'a> {
     }
 }
 
+/// A view's walk reads each entry again from the frame's bytes and ends where a
+/// read is refused, so it is held to the count the view's scan found.
 impl<'a, W: ListWalk<K>, const K: usize> Entries for ListView<'a, W, K> {
     type Iter<'s>
-        = ListIter<'a, W, K>
+        = CountedEntries<ListIter<'a, W, K>>
     where
         Self: 's;
 
@@ -142,7 +148,7 @@ impl<'a, W: ListWalk<K>, const K: usize> Entries for ListView<'a, W, K> {
     }
 
     fn entries(&self) -> Self::Iter<'_> {
-        self.iter()
+        CountedEntries::of(self.iter(), self.len())
     }
 }
 
@@ -184,11 +190,10 @@ impl<L: Entries, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
         }
     }
 
-    /// The entries in order, with their count.
+    /// The entries in order, with their count: the length of their own walk.
     pub fn iter(&self) -> BoundedIter<L::Iter<'_>, MAX, MIN> {
         BoundedIter {
             iter: self.0.entries(),
-            remaining: self.0.entry_count(),
         }
     }
 
@@ -209,15 +214,15 @@ impl<L: Entries, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
     /// [`Self::iter`] over a profile's list `S::List<T, N>` names its entries as
     /// the profile's iterator yields them, which a generic owned form cannot read
     /// as `&T`; this reads them through [`crate::storage::SceList::as_slice`]. The
-    /// count is still the one [`Self::new`] checked, so a list whose slice and
-    /// count disagree is caught by the walk and never written past its bound.
+    /// count is the slice's own length, so the count and the entries a codec
+    /// writes are one slice's; a profile's slice is the list [`Self::new`]
+    /// counted, so the count is the one it held to the bounds.
     pub fn list_iter<T>(&self) -> BoundedIter<core::slice::Iter<'_, T>, MAX, MIN>
     where
         L: crate::storage::SceList<T>,
     {
         BoundedIter {
             iter: self.0.as_slice().iter(),
-            remaining: self.0.entry_count(),
         }
     }
 }
@@ -1077,8 +1082,10 @@ impl ByteRun for crate::table::FrameBytes<'_> {
 /// [`Bounded::new`] refuses a run of more than `MAX` bytes however few slices
 /// hold them.
 impl<'a> Entries for crate::table::FrameRun<'a> {
+    /// A walked run finds each byte by walking the run again, which may hand
+    /// other bytes than its length, so the walk is held to that length.
     type Iter<'s>
-        = RunBytes<'a>
+        = CountedEntries<RunBytes<'a>>
     where
         Self: 's;
 
@@ -1087,7 +1094,7 @@ impl<'a> Entries for crate::table::FrameRun<'a> {
     }
 
     fn entries(&self) -> Self::Iter<'_> {
-        RunBytes::of(*self)
+        CountedEntries::of(RunBytes::of(*self), self.len())
     }
 }
 
@@ -1360,13 +1367,22 @@ impl<T: crate::storage::SceStr, const MAX: usize, const MIN: usize> Bounded<T, M
 ///
 /// A codec reads [`ExactSizeIterator::len`] before the first entry, for the count
 /// it writes or the continuation bit of each entry, and then walks the entries
-/// once. A source whose entries, walked again, are more or fewer than it counted
-/// has broken what an accessor is (a read of a value, docs/adr/0061 §3), and the
-/// walk panics rather than write a frame whose count disagrees with its entries.
+/// once. The walk holds no count of its own: its length is the length the walk
+/// of its entries `I` reports, so the count a codec writes and the entries it
+/// writes are read from one walk and agree by construction. A slice's walk, the
+/// walk of a profile's list read through its slice and every walk mapped from
+/// one are such a walk, and a codec that writes one tests no count and holds no
+/// stop for it.
+///
+/// Entries whose own walk does not count them (any iterator [`Self::counting`]
+/// takes, a view's walk over bytes) are walked through [`CountedEntries`], which
+/// counts them once and stops the program where the walk is then more or fewer
+/// than it counted (docs/adr/0061 §3, docs/adr/0204 §4): their source has broken
+/// what an accessor is, and a frame whose count disagrees with its entries is
+/// never written.
 #[derive(Debug, Clone)]
 pub struct BoundedIter<I, const MAX: usize, const MIN: usize = 0> {
     iter: I,
-    remaining: usize,
 }
 
 impl<'s, T, const N: usize, S: sce_portable_bytes::ListStorage, const MAX: usize>
@@ -1377,10 +1393,8 @@ impl<'s, T, const N: usize, S: sce_portable_bytes::ListStorage, const MAX: usize
     /// checks from its bound: a decoded list, whose bound is the codec's.
     fn from(list: &'s sce_portable_bytes::BoundedList<T, N, S>) -> Self {
         const { assert!(N <= MAX, "the list's capacity is past the list's bound") };
-        let entries = list.as_slice();
         Self {
-            iter: entries.iter(),
-            remaining: entries.len(),
+            iter: list.as_slice().iter(),
         }
     }
 }
@@ -1451,24 +1465,23 @@ impl<K: HeldList, L: HeldList, const MAX: usize, const MIN: usize>
 }
 
 impl<I, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
-    /// `entries` with the count `remaining` that a list already inside the
-    /// bounds was checked to hold: a refined list re-expressed as its walk.
-    pub(crate) fn counted(entries: I, remaining: usize) -> Self {
-        Self {
-            iter: entries,
-            remaining,
-        }
+    /// The walk `entries` of a list already inside the bounds, its count the
+    /// walk's own: a refined list re-expressed as its walk.
+    pub(crate) fn walking(entries: I) -> Self {
+        Self { iter: entries }
     }
 }
 
-impl<I: Iterator + Clone, const MAX: usize, const MIN: usize> Entries for BoundedIter<I, MAX, MIN> {
+impl<I: ExactSizeIterator + Clone, const MAX: usize, const MIN: usize> Entries
+    for BoundedIter<I, MAX, MIN>
+{
     type Iter<'s>
         = Self
     where
         Self: 's;
 
     fn entry_count(&self) -> usize {
-        self.remaining
+        self.iter.len()
     }
 
     fn entries(&self) -> Self::Iter<'_> {
@@ -1476,15 +1489,29 @@ impl<I: Iterator + Clone, const MAX: usize, const MIN: usize> Entries for Bounde
     }
 }
 
-impl<I: Iterator + Clone, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
+impl<I: ExactSizeIterator, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
     /// `entries` as the entries of a list of at most `MAX` and at least `MIN`,
-    /// counted once from a clone, or `None` when there are more or fewer.
+    /// counted by their own walk, or `None` when there are more or fewer.
     pub fn new(entries: I) -> Option<Self> {
+        let count = entries.len();
+        (MIN..=MAX)
+            .contains(&count)
+            .then_some(Self { iter: entries })
+    }
+}
+
+impl<I: Iterator + Clone, const MAX: usize, const MIN: usize>
+    BoundedIter<CountedEntries<I>, MAX, MIN>
+{
+    /// `entries` whose own walk does not count them, as the entries of a list
+    /// of at most `MAX` and at least `MIN`: counted once from a clone, or
+    /// `None` when there are more or fewer. The walk is then held to that count
+    /// ([`CountedEntries`]).
+    pub fn counting(entries: I) -> Option<Self> {
         let count = entries.clone().count();
         if (MIN..=MAX).contains(&count) {
             Some(Self {
-                iter: entries,
-                remaining: count,
+                iter: CountedEntries::of(entries, count),
             })
         } else {
             None
@@ -1495,7 +1522,7 @@ impl<I: Iterator + Clone, const MAX: usize, const MIN: usize> BoundedIter<I, MAX
 impl<I: Iterator, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
     /// Each entry through `f`: as many entries as before, so the same bounds.
     ///
-    /// It stands in for [`Iterator::map`], which would drop the count, so that a
+    /// It stands in for [`Iterator::map`], which would drop the bounds, so that a
     /// source keeping its entries in its own type presents them as the codec's
     /// with the call it would write anyway: `self.list.iter().map(Entry)`.
     pub fn map<B, F: FnMut(I::Item) -> B>(
@@ -1504,21 +1531,18 @@ impl<I: Iterator, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
     ) -> BoundedIter<core::iter::Map<I, F>, MAX, MIN> {
         BoundedIter {
             iter: self.iter.map(f),
-            remaining: self.remaining,
         }
     }
 }
 
-impl<I, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
+impl<I: ExactSizeIterator, const MAX: usize, const MIN: usize> BoundedIter<I, MAX, MIN> {
     /// The same entries as a list that is there, of at least `LEAST`: `None`
     /// where there are none, or fewer than `LEAST`. A chain placed by identity
     /// that a gate decides is there where its parts place an entry
     /// (docs/adr/0199, D7), and this is how its parts present it.
     pub fn present<const LEAST: usize>(self) -> Option<BoundedIter<I, MAX, LEAST>> {
-        (self.remaining != 0 && self.remaining >= LEAST).then_some(BoundedIter {
-            iter: self.iter,
-            remaining: self.remaining,
-        })
+        let count = self.iter.len();
+        (count != 0 && count >= LEAST).then_some(BoundedIter { iter: self.iter })
     }
 }
 
@@ -1550,6 +1574,20 @@ impl<'s, T, const K: usize> Iterator for PlacedEntries<'s, T, K> {
             None => self.forwarded.next(),
         }
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = self.len();
+        (left, Some(left))
+    }
+}
+
+/// The entries left are the places still to walk that hold one and the
+/// forwarded entries still to walk, read from the walk's own state.
+impl<T, const K: usize> ExactSizeIterator for PlacedEntries<'_, T, K> {
+    fn len(&self) -> usize {
+        let known = self.known.as_slice().iter().flatten().count();
+        known.saturating_add(self.forwarded.len())
+    }
 }
 
 /// The entries a chain placed by identity holds (docs/adr/0199, D7): `known`,
@@ -1569,18 +1607,65 @@ pub fn placed_entries<'s, T, const K: usize, const FORWARDED: usize, const MAX: 
             "the places and the forwarded entries hold more than the chain's bound"
         )
     };
-    let forwarded = forwarded.inner().as_slice();
-    let remaining = known.iter().flatten().count() + forwarded.len();
     BoundedIter {
         iter: PlacedEntries {
             known: known.into_iter(),
-            forwarded: forwarded.iter(),
+            forwarded: forwarded.inner().as_slice().iter(),
         },
-        remaining,
     }
 }
 
 impl<I: Iterator, const MAX: usize, const MIN: usize> Iterator for BoundedIter<I, MAX, MIN> {
+    type Item = I::Item;
+
+    #[inline]
+    fn next(&mut self) -> Option<I::Item> {
+        self.iter.next()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.iter.size_hint()
+    }
+}
+
+impl<I: ExactSizeIterator, const MAX: usize, const MIN: usize> ExactSizeIterator
+    for BoundedIter<I, MAX, MIN>
+{
+    #[inline]
+    fn len(&self) -> usize {
+        self.iter.len()
+    }
+}
+
+/// The walk of entries whose own walk does not count them, held to the count
+/// they were found to hold: what [`BoundedIter::counting`] walks, and the walk
+/// of a list whose count is read apart from its entries (a view's list over
+/// bytes, a run of slices).
+///
+/// It reports what is left of that count as its length. A source whose entries,
+/// walked again, are more or fewer than it counted has broken what an accessor is
+/// (a read of a value, docs/adr/0061 §3), and the walk stops the program rather
+/// than write a frame whose count disagrees with its entries: no error can be
+/// carried where a codec writes it, whose error is its sink's own (docs/adr/0204
+/// §4). A walk whose count is its own length never holds this one.
+#[derive(Debug, Clone)]
+pub struct CountedEntries<I> {
+    iter: I,
+    remaining: usize,
+}
+
+impl<I> CountedEntries<I> {
+    /// The walk `entries`, found to hold `count` entries.
+    pub(crate) fn of(entries: I, count: usize) -> Self {
+        Self {
+            iter: entries,
+            remaining: count,
+        }
+    }
+}
+
+impl<I: Iterator> Iterator for CountedEntries<I> {
     type Item = I::Item;
 
     fn next(&mut self) -> Option<I::Item> {
@@ -1602,9 +1687,10 @@ impl<I: Iterator, const MAX: usize, const MIN: usize> Iterator for BoundedIter<I
     }
 }
 
-impl<I: Iterator, const MAX: usize, const MIN: usize> ExactSizeIterator
-    for BoundedIter<I, MAX, MIN>
-{
+impl<I: Iterator> ExactSizeIterator for CountedEntries<I> {
+    fn len(&self) -> usize {
+        self.remaining
+    }
 }
 
 /// A list that knows how many entries it holds: what [`Aligned::new`] compares.
@@ -1787,11 +1873,11 @@ where
     Ok(Aligned { first, second })
 }
 
-/// The one panic of a list walk, shared by every instance so that each costs a
-/// call and not a message of its own.
+/// The one panic of a counted walk ([`CountedEntries`]), shared by every
+/// instance so that each costs a call and not a message of its own.
 #[cold]
 #[inline(never)]
-pub(crate) fn entries_changed() -> ! {
+fn entries_changed() -> ! {
     panic!("a list's entries changed between its count and its walk (docs/adr/0061 §3)")
 }
 
@@ -2023,6 +2109,10 @@ mod tests {
         let counted = BoundedIter::<_, 3>::new(entries.iter()).unwrap();
         assert_eq!(counted.len(), 3);
         assert!(BoundedIter::<_, 2>::new(entries.iter()).is_none());
+        let counting = BoundedIter::<_, 3>::counting(entries.iter()).unwrap();
+        assert_eq!(counting.len(), 3);
+        assert!(counting.copied().eq([1, 2, 3]));
+        assert!(BoundedIter::<_, 2>::counting(entries.iter()).is_none());
     }
 
     #[test]
@@ -2228,26 +2318,98 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "a list's entries changed between its count and its walk")]
-    fn a_walk_longer_than_its_count_panics() {
+    fn a_counted_walk_longer_than_its_count_panics() {
         let walks = core::cell::Cell::new(0);
         let source = Growing {
             walks: &walks,
             left: 0,
             started: false,
         };
-        let entries = BoundedIter::<_, 8>::new(source).unwrap();
+        let entries = BoundedIter::<_, 8>::counting(source).unwrap();
         assert_eq!(entries.len(), 1);
         for _ in entries {}
     }
 
     #[test]
     #[should_panic(expected = "a list's entries changed between its count and its walk")]
-    fn a_walk_shorter_than_its_count_panics() {
-        let entries = BoundedIter::<_, 8> {
-            iter: [1u8].iter(),
-            remaining: 2,
-        };
+    fn a_counted_walk_shorter_than_its_count_panics() {
+        let entries = CountedEntries::of([1u8].iter(), 2);
+        assert_eq!(entries.len(), 2);
         for _ in entries {}
+    }
+
+    /// The length of a walk typed as a slice's own walk: a call of it with any
+    /// other walk, the counted one among them, does not compile.
+    fn slice_walk_len<T, const MAX: usize, const MIN: usize>(
+        walk: &BoundedIter<core::slice::Iter<'_, T>, MAX, MIN>,
+    ) -> usize {
+        walk.len()
+    }
+
+    /// Every walk a source makes of entries held in a slice is the slice's own
+    /// walk, with no count beside it, so a codec that writes one holds no stop
+    /// for a count its entries could disagree with: the types say so here, and
+    /// the walk is no larger than the slice's walk.
+    #[test]
+    fn a_slice_backed_walk_is_the_slices_own_walk_and_holds_no_count() {
+        let entries = [1u8, 2, 3];
+        let held = Bounded::<&[u8], 8>::new(&entries[..]).unwrap();
+        assert_eq!(slice_walk_len(&held.iter()), 3);
+        let framed = Bounded::<crate::table::FrameSlice<'_, u8>, 8>::new(
+            crate::table::FrameSlice::new(&entries),
+        )
+        .unwrap();
+        assert_eq!(slice_walk_len(&framed.iter()), 3);
+        assert_eq!(
+            slice_walk_len(&BoundedIter::<_, 8>::new(entries.iter()).unwrap()),
+            3
+        );
+        let mut list = List::<u8, 4>::new();
+        list.push(4).expect("the list holds four");
+        list.push(5).expect("the list holds four");
+        assert_eq!(slice_walk_len(&BoundedIter::<_, 4>::from(&list)), 2);
+        let owned = Bounded::<List<u8, 4>, 4>::new(list).unwrap();
+        assert_eq!(slice_walk_len(&owned.list_iter::<u8>()), 2);
+        assert_eq!(
+            core::mem::size_of::<BoundedIter<core::slice::Iter<'static, u8>, 8>>(),
+            core::mem::size_of::<core::slice::Iter<'static, u8>>()
+        );
+    }
+
+    /// A walk's length is what its own walk has left, read again after each
+    /// entry: the count a codec reads before the first entry is the number it
+    /// then walks.
+    #[test]
+    fn a_walk_reports_what_it_has_left_to_walk() {
+        let entries = [1u8, 2, 3];
+        let held = Bounded::<&[u8], 8>::new(&entries[..]).unwrap();
+        let mut walk = held.iter().map(|entry| entry + 1);
+        assert_eq!(walk.len(), 3);
+        assert_eq!(walk.next(), Some(2));
+        assert_eq!(walk.len(), 2);
+        assert_eq!(walk.by_ref().count(), 2);
+        assert_eq!(walk.len(), 0);
+        assert_eq!(walk.next(), None);
+    }
+
+    /// The walk of a chain placed by identity counts the places still to walk
+    /// that hold an entry and the forwarded entries still to walk, so its
+    /// length is what it yields at every step.
+    #[test]
+    fn a_placed_walk_counts_what_it_has_left_to_walk() {
+        let (first, second) = (1u8, 2u8);
+        let forwarded = [7u8, 8];
+        let rest = Bounded::<crate::table::FrameSlice<'_, u8>, 2>::new(
+            crate::table::FrameSlice::new(&forwarded),
+        )
+        .unwrap();
+        let mut walk = placed_entries::<u8, 3, 2, 5>([Some(&first), None, Some(&second)], &rest);
+        for (left, entry) in [(4, 1u8), (3, 2), (2, 7), (1, 8)] {
+            assert_eq!(walk.len(), left);
+            assert_eq!(walk.next(), Some(&entry));
+        }
+        assert_eq!(walk.len(), 0);
+        assert_eq!(walk.next(), None);
     }
 
     /// A sink that keeps what it is handed and how many writes handed it.
