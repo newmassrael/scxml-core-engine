@@ -589,9 +589,10 @@ languages. They are three kinds of name, and each is closed by a structure of it
   generated languages are asked first, so a word one of them reserves too is still named for that language. The
   names a statechart's `<foreach>` binds are held by the judge of the static data model, for every lane
   (`static_datamodel`), as its other rules for them are. What a loop of an algorithm binds
-  (`<sce:foreach item key>`) is a row the rule has for no language: each lane answers for it where it generates
-  (Swift refuses a word it reserves there, and the Interpreter's lowering a word ECMAScript reserves,
-  `static_js_algorithm::check_name`), and that row is not added here. `new`, a variable the Rust policy could
+  (`<sce:foreach item key>`) was a row the rule had for no language, each lane answering for it where it
+  generated (Swift refused a word it reserves there, and the Interpreter's lowering a word ECMAScript reserves,
+  `static_js_algorithm::check_name`); step 5d adds it, as a variable of the algorithm's ("Amendment, 2026-12-09:
+  what a loop of an algorithm binds"). `new`, a variable the Rust policy could
   not hold before D2, is such a word and is now refused for every lane.
 - **(iii) The system variables: an id that begins with `_` is no variable's.** SCXML keeps every name that
   begins with `_` for the processor (W3C SCXML 5.10, the system variables), so the grammar of a `sce-static`
@@ -820,6 +821,7 @@ the three namespaces by name, as it did before this step. That is no change, and
 | 5 | The Interpreter: the variables apart from the names the lowering, the library and the engine put in the script's scope, which hold a `$`; the installing `<data>` under an id the document does not write; the two refusals by name removed (D11) | Landed |
 | 5b | The Interpreter: the variables apart from the names ECMAScript and the SCXML processor put in the same scope ("The Interpreter"): (i) the objects of the language and `In` read only as the library was handed them, by a first `<data>`; (ii) ECMAScript the eighth language `validation/reserved-code-identifier` asks; (iii) an id that begins with `_` no variable's | Landed |
 | 5c | The Interpreter: the objects of the language the engine's own script reads while a document runs (`JSON`, `Array`, `Proxy`), taken by QuickJS when a session is created and held under `$SceEngine`; the engine's setups are functions of the objects they read, called with the held ones; `IScriptEngine::heldLanguageObjects` says where an engine holds them, and the dialect's `stringify` and `isArray` read them there ("The Interpreter", "The names the engine reads"); the Lua runtime holds Lua's library, `JSON` and `Object` under `_sce_engine` when a session is created, and the runtime, the emitter and each lane's composed Lua read them there ("The Lua runtime's names") | Landed |
+| 5d | What a loop of an algorithm binds (`<sce:foreach item key>`) is held where the document is read to the code identifier and to the words the eight languages reserve, as a variable of the algorithm is: the row 5b (ii) left open ("Amendment, 2026-12-09: what a loop of an algorithm binds") | Landed |
 | 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
 | 6b | A forge Procedure on C++, Go, Kotlin and C11 holds its data and helpers under the variables' prefix, as Rust does; Python's shift off a list and Swift's refusal by name are replaced by the same member; a procedure's data and helpers are one kind of D9 ("A forge Procedure") | Landed |
 | 6c | The unit of a stateful import a procedure or a validator holds is a member under the variables' prefix on all seven lanes, read through its holder; a host that named it by the alias (Rust, Python, a Go validator) reads it by a reader of that name (D1 form 3); an alias is a member of a procedure for D9; Swift's refusal by name is removed ("A forge Procedure", "A held import") | Landed |
@@ -1055,3 +1057,31 @@ The tests, each of which reads the generator's names from the generator:
   `every_type_name_a_c_output_writes_unqualified_is_held` (`sce-build/tests/reader_names.rs`), which renders
   C11 and C++ machines and holds every type their output writes to the set, so a type an emitter comes to
   write by another path fails by name.
+
+## Amendment, 2026-12-09: what a loop of an algorithm binds (step 5d)
+
+- Requested by: 5b (ii), which left the row open. An algorithm's `<sce:foreach item="debugger" in="xs">` passed
+  the reading of the document every lane shares; the Interpreter's lowering refused it
+  (`static_js_algorithm::check_name`), Swift refused a word Swift reserves when Swift was generated, and the other
+  lanes wrote the name where their function declares a local.
+- What a lane writes: the item, and over a map the key (docs/adr/0108, D5), is a local of the function the
+  algorithm becomes, declared and read through `forge_local_id`, the spelling its `<sce:var>` and `<sce:param>`
+  take, and written as it stands by the lowering for the Interpreter. It is the same kind of name as a variable of
+  the algorithm; only the element that declares it differs.
+- **The row is the variable's.** `<sce:foreach item>` and `<sce:foreach key>` are code identifiers
+  (`SCE_IDENTIFIER_ATTRIBUTES`), refused as `validation/malformed-code-identifier` otherwise, and in an algorithm
+  `spellings_of` asks them as it asks a variable of the algorithm (`ALGORITHM_VAR`: snake_case on Rust, Python
+  and C11, as written on C++, Kotlin, Go, Swift and the Interpreter). A word one of the eight languages reserves,
+  or a type a C backend writes (D14), is refused where the document is read, for every lane, as
+  `validation/reserved-code-identifier` naming that language. No code is added and none changes.
+- Swift's refusal at generation and `static_js_algorithm::check_name` stay, as the guards a variable of the
+  algorithm already had there; no document that is read reaches either.
+- Counted on 2026-12-09: 249 `item` and `key` attributes in the tracked files, 81 names, each a code identifier.
+  The one reserved word among them was the lowering's own test of `check_name`, which now reads the refusal where
+  the document is read. No document changes.
+- Tests: `what_a_loop_of_an_algorithm_binds_is_held_as_its_variables_are` (`scxml_identifier.rs`), and
+  `a_name_a_loop_binds_is_refused_alike_on_every_backend` with two cases of
+  `each_rule_names_the_row_and_column_of_its_attribute`
+  (`sce-build/tests/an_algorithm_rule_is_refused_at_the_attribute_that_breaks_it.rs`): `check` refuses the item
+  `debugger` for ECMAScript and the key `match` for Rust on every lane that generates algorithms, on the
+  attribute's own row.
