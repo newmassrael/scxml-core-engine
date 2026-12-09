@@ -288,7 +288,12 @@ public:
 
     // ── Engine-visible datamodel slots (called by run_procedure) ──
 
-    void setPendingEventData(std::string data) {
+{# The function the runtime hands an event's data to is the generator's, so
+   it is in the generator's space (`sce` and a name whose first word is
+   `sce`, docs/adr/0213 D13): a setter a host calls is `set` and the
+   author's name, and an input `pendingEventData` has its own
+   `setPendingEventData` beside this one (step 6d). #}
+    void sceSetPendingEventData(std::string data) {
         pendingEventData_ = std::move(data);
     }
 

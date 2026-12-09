@@ -93,7 +93,10 @@ pub trait ProcedurePolicy {
     fn final_state_name(state: Self::State) -> &'static str;
 
     /// W3C SCXML 5.10: store _event.data for access in guards/actions.
-    fn set_pending_event_data(&mut self, data: String);
+    ///
+    /// Named in the generator's space (`sce_`), apart from a setter a host
+    /// calls on the generated struct (`set_` and an input's name).
+    fn sce_set_pending_event_data(&mut self, data: String);
     /// Collected `<donedata>` from final states.
     fn done_data(&self) -> &BTreeMap<String, String>;
 
@@ -140,7 +143,7 @@ pub fn run_procedure<P: ProcedurePolicy>(policy: &mut P) -> ProcedureRunResult {
     let (e, data) = policy.execute_entry_actions(current);
     event = e;
     if !data.is_empty() {
-        policy.set_pending_event_data(data);
+        policy.sce_set_pending_event_data(data);
     }
 
     for _ in 0..MAX_ITERATIONS {
@@ -163,7 +166,7 @@ pub fn run_procedure<P: ProcedurePolicy>(policy: &mut P) -> ProcedureRunResult {
         let (e, data) = policy.execute_entry_actions(current);
         event = e;
         if !data.is_empty() {
-            policy.set_pending_event_data(data);
+            policy.sce_set_pending_event_data(data);
         }
     }
 
