@@ -7442,8 +7442,8 @@ states, and the build holds its value at the build's limits to a budget.
   bound it reads and its value in all. The default budget of a call is 2^24 ticks. Make the work smaller, or declare
   the budget it needs in the signature, `<sce:budget ticks="N"/>`, after the parameters, the return and the
   postconditions.
-- The standard algorithms whose work needs more declare their budgets now (`causal_cut`, `sheet_settle`,
-  `acl_granted` among them), so a generated tree's `source-hash` and its `SCE-MAP` lines move; what each returns is
+- The standard algorithms whose work needs more declare their budgets now (`sheet_settle`, `acl_granted` among
+  them), so a generated tree's `source-hash` and its `SCE-MAP` lines move; what each returns is
   unchanged.
 - A `match` over `DiagnosticCode` names `ObligationCostOverBudget`. Rust code that builds an `AlgorithmSignature`
   gives it `budget` (`None` for the default); a `match` over the page's `Word` names `Word::Budget`; code that

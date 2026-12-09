@@ -58,10 +58,6 @@
     <sce:param name="members" type="uint32"/>
     <sce:param name="known" type="list&lt;record:Known&gt;[4096]"/>
     <sce:return type="list&lt;record:Entry&gt;[64]"/>
-    <!-- A call costs at most about |known|^2 * 64 * 16 ticks, 1.7e10 at the
-         bounds its parameters state (docs/adr/0169, D2 item 5): past the
-         default budget of a call, so the budget it needs is declared. -->
-    <sce:budget ticks="34359738368"/>
   </sce:signature>
   <sce:body>
     <sce:var name="holders" type="list&lt;record:Id&gt;[64]"/>
