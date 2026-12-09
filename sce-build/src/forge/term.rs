@@ -479,7 +479,7 @@ fn ordered(poly: &Poly) -> Vec<(&Monomial, u128)> {
     let mut terms: Vec<(&Monomial, u128)> = poly.iter().map(|(m, c)| (m, *c)).collect();
     terms.sort_by(|(a, _), (b, _)| {
         let degree = |m: &Monomial| m.values().sum::<u32>();
-        degree(*b).cmp(&degree(*a)).then_with(|| a.cmp(b))
+        degree(b).cmp(&degree(a)).then_with(|| a.cmp(b))
     });
     terms
 }
