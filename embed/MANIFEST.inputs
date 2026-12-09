@@ -5,7 +5,7 @@
 # `bx --action regen-embed-manifest`. A commit whose inputs differ from these
 # is refused (scripts/gates/embed-manifest-stamp.sh).
 321033662b469ffb7a8c7949a76779d128f8d5b0 backends/cpp/forge-runtime/include/sce/forge/ProcedureServiceTypes.h
-2550dee5a3539462516f445060ce560e87866b68 backends/cpp/forge-runtime/include/sce/forge/ProcedureStateMachine.h
+a409c9d1c60b4128dc5c7d63b1047d9a21e1f2e6 backends/cpp/forge-runtime/include/sce/forge/ProcedureStateMachine.h
 a6e87ffd55102493bd362ee39c85293a35846362 backends/cpp/forge-runtime/include/sce/forge/algorithm.h
 1e1ee298d0f54622c88c06e9efad2a82a134d8cb backends/cpp/forge-runtime/include/sce/forge/bounded.h
 af0a10b9f2ae3cb8206baf2c3768071fd70b9c39 backends/cpp/forge-runtime/include/sce/forge/broadcast_log.h
