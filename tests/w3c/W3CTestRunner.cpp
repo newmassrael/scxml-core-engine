@@ -2,11 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
 #include "W3CTestRunner.h"
-#include "BasicHttpTestEndpoint.h"
+#include "BasicHttpFixtureListener.h"
 #include "ManualVerification.h"
-#ifndef __EMSCRIPTEN__
-#include "W3CHttpTestServer.h"
-#endif
 #include "common/Logger.h"
 #include "core/LogMacros.h"
 #include "events/EventDispatcherImpl.h"
@@ -1305,41 +1302,25 @@ TestReport W3CTestRunner::runInterpreterFixture(const std::string &testDir) {
     if (!requiresHttpServer(testDir)) {
         return runSingleTest(testDir);
     }
-#ifndef __EMSCRIPTEN__
-    // The listener, in process: started for the fixture and stopped after it,
-    // whether the run returns or throws. A listener that cannot start throws,
-    // and the caller reports the fixture as an ERROR (errorReport). It binds
-    // the port SCE_W3C_HTTP_PORT names, or one the kernel assigns, and the
-    // machine is handed what it bound (basic_http_test_endpoint.h).
-    W3CHttpTestServer httpServer(basicHttpInProcessPort(), basicHttpTestPath());
-    httpServer.startOrThrow();
-    SCE_LOG_INFO("W3C Test {}: HTTP server started successfully on {}", testDir, httpServer.accessUri());
-
-    struct StopOnExit {
-        W3CHttpTestServer &server;
-
-        ~StopOnExit() {
-            server.stop();
-        }
-    } stopOnExit{httpServer};
-
-    return runSingleTestWithHttpServer(testDir, &httpServer);
-#else
-    // The listener, the host's: w3c/wasm_polyfill.js starts it before main()
-    // at the same port and path, and it answers each POST with the event it
-    // made, which the engine's HttpEventTarget raises.
-    return runSingleTestWithHttpServer(testDir, nullptr);
-#endif
+    // The listener, started for the fixture and stopped after it, whether the
+    // run returns or throws (natively in process, under WASM the host's). A
+    // listener that cannot start throws, and the caller reports the fixture as
+    // an ERROR (errorReport).
+    BasicHttpFixtureListener listener;
+    SCE_LOG_INFO("W3C Test {}: BasicHTTP listener at {}", testDir, listener.accessUri());
+    return runSingleTestWithHttpServer(testDir, listener);
 }
 
 std::optional<TestReport> W3CTestRunner::tsanSkipReport(const std::string &fixtureId, const std::string &engineType) {
-    if (!SCE::Test::Utils::isThreadSanitizerBuild() || !W3CTestRegistry::needsHttpEndpoint(fixtureId)) {
+    if (!W3CTestRegistry::needsHttpEndpoint(fixtureId)) {
+        return std::nullopt;
+    }
+    const std::optional<std::string> why = BasicHttpFixtureListener::whyThisBuildServesNone();
+    if (!why) {
         return std::nullopt;
     }
 
-    SCE_LOG_WARN("W3C Test {} ({}): Skipping HTTP test under ThreadSanitizer (the listener's threads and "
-                 "getaddrinfo are incompatible with TSAN)",
-                 fixtureId, engineType);
+    SCE_LOG_WARN("W3C Test {} ({}): Skipping HTTP test under ThreadSanitizer ({})", fixtureId, engineType, *why);
 
     TestReport report;
     report.timestamp = std::chrono::system_clock::now();
@@ -1441,7 +1422,8 @@ std::vector<TestReport> W3CTestRunner::runAllMatchingTests(int testId, bool onIn
     return matchingReports;
 }
 
-TestReport W3CTestRunner::runSingleTestWithHttpServer(const std::string &testDirectory, W3CHttpTestServer *httpServer) {
+TestReport W3CTestRunner::runSingleTestWithHttpServer(const std::string &testDirectory,
+                                                      BasicHttpFixtureListener &listener) {
     TestReport report;
     report.timestamp = std::chrono::system_clock::now();
     report.engineType = "interpreter";  // Interpreter engine execution
@@ -1500,31 +1482,11 @@ TestReport W3CTestRunner::runSingleTestWithHttpServer(const std::string &testDir
         try {
             SCE_LOG_DEBUG("StateMachineTestExecutor (HTTP): Starting test execution for test {}", report.metadata.id);
 
-#ifndef __EMSCRIPTEN__
             // §scxml-C-2-3: the location the machine publishes is the
-            // in-process listener's own bound address; with no listener of
-            // its own the run posts to the agreed out-of-process one.
-            const std::string accessUri = (httpServer != nullptr) ? httpServer->accessUri() : basicHttpTestAccessUri();
-
-            // Set up HTTP server eventCallback to use the EventRaiser
-            // W3C SCXML compliance: HTTP events must use EXTERNAL priority (test 510)
-            if (httpServer != nullptr) {
-                httpServer->setEventCallback(
-                    [eventRaiser = resources->eventRaiser](const std::string &eventName, const std::string &eventData) {
-                        SCE_LOG_INFO(
-                            "W3CHttpTestServer: Receiving HTTP event '{}' - raising to SCXML with EXTERNAL priority",
-                            eventName);
-                        // W3C SCXML 5.10: HTTP events must use external queue (test 510 compliance)
-                        eventRaiser->raiseExternalEvent(eventName, eventData);
-                    });
-            }
-#else
-            // The host's listener answers each POST with the event it made,
-            // and the engine's HttpEventTarget raises it. It is out of
-            // process, at the agreed SCE_W3C_HTTP_PORT.
-            (void)httpServer;
-            const std::string accessUri = basicHttpTestAccessUri();
-#endif
+            // listener's own, and what the listener makes of a POST is raised
+            // on the machine's external queue (BasicHttpFixtureListener).
+            const std::string accessUri = listener.accessUri();
+            listener.deliverTo(resources->eventRaiser);
 
             // Build StateMachine with resource injection, then wrap in RAII context
             // §scxml-C-2-3: the harness owns the inbound BasicHTTP listener, so

@@ -85,6 +85,21 @@ public:
     bool initialize();
 
     /**
+     * @brief Publish `accessUri` as the machine's BasicHTTP location
+     *
+     * The `_ioprocessors` entry the W3C fixtures address their BasicHTTP sends
+     * through (StateMachine::setBasicHttpAccessUri). Called before loadSCXML():
+     * a machine with none publishes no BasicHTTP processor.
+     */
+    void setBasicHttpAccessUri(const std::string &accessUri);
+
+    /**
+     * @brief The raiser the machine takes its events from, which a BasicHTTP
+     * listener delivers what it receives to (BasicHttpFixtureListener::deliverTo)
+     */
+    std::shared_ptr<IEventRaiser> getEventRaiser() const;
+
+    /**
      * @brief Execute one microstep (process next event or eventless transition)
      *
      * A microstep processes one event and executes enabled transitions (W3C SCXML 3.13).

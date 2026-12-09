@@ -303,6 +303,7 @@ set(W3C_RUNS_DIR "${CMAKE_CURRENT_BINARY_DIR}/w3c_runs")
 set(W3C_RUNNER_CORE_SOURCES
     w3c/W3CTestCLI.cpp
     w3c/W3CTestRunner.cpp
+    w3c/BasicHttpFixtureListener.cpp  # The BasicHTTP listener of a fixture that posts
     w3c/ManualVerification.cpp  # The verdicts of the manual fixtures
     ${CMAKE_CURRENT_BINARY_DIR}/w3c/W3CTestRegistry.cpp  # Auto-generated test registry
     w3c/impl/TXMLConverter.cpp
@@ -507,14 +508,17 @@ add_executable(comprehensive_interactive_test
     w3c/ComprehensiveInteractiveTest.cpp
     w3c/InteractiveRestoreFidelityTest.cpp
     w3c/InteractiveTestRunner.cpp
+    # The BasicHTTP listener the W3C runner starts for a fixture that posts,
+    # started here for the same fixtures (W3CHttpTestServer, below, natively).
+    w3c/BasicHttpFixtureListener.cpp
     # The manual fixtures' verdicts, which judge a document refused at load
     # (test 301 must be refused) as the W3C runner does.
     w3c/ManualVerification.cpp
     w3c/impl/SnapshotComparator.cpp
     w3c/impl/TXMLConverter.cpp
     w3c/impl/TestMetadataParser.cpp
-    # The registry the W3C runner asks, for the fixtures that need the
-    # BasicHTTP endpoint (left out here: their timing is the network's).
+    # The registry the W3C runner asks: every fixture the suite runs, and the
+    # ones that need the BasicHTTP listener.
     ${CMAKE_CURRENT_BINARY_DIR}/w3c/W3CTestRegistry.cpp
 )
 
@@ -524,6 +528,13 @@ target_link_libraries(comprehensive_interactive_test
         GTest::gtest
         spdlog::spdlog
 )
+
+# Native: the in-process listener BasicHttpFixtureListener starts, as the W3C
+# runner core has it (cpp-httplib is not built under Emscripten, where the
+# host's listener answers instead).
+if(NOT EMSCRIPTEN)
+    target_sources(comprehensive_interactive_test PRIVATE w3c/W3CHttpTestServer.cpp)
+endif()
 
 target_include_directories(comprehensive_interactive_test
     PRIVATE

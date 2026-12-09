@@ -15,10 +15,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <random>
 #include <set>
@@ -26,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "BasicHttpFixtureListener.h"
 #include "InteractiveTestRunner.h"
 #include "ManualVerification.h"
 #include "W3CTestRegistry.h"
@@ -38,10 +41,6 @@ namespace fs = std::filesystem;
 
 namespace SCE::W3C {
 
-// W3C SCXML tests whose run is not the same run twice, beyond the BasicHTTP
-// fixtures, which isNonDeterministic() asks the registry for
-const std::set<int> NON_DETERMINISTIC_TESTS = {579};  // Math.random() usage
-
 /**
  * @brief The W3C test number of a fixture: 403 for "403a", 144 for "144"
  */
@@ -50,29 +49,26 @@ int testNumber(const std::string &fixtureId) {
 }
 
 /**
- * @brief Whether a fixture's run is not the same run twice
+ * @brief Why this build runs no case of a fixture, or nothing
  *
- * A fixture the conformance registry runs under its `http` harness waits on
- * the network, so its timing is not the step order's to decide. Which fixtures
- * those are is the registry's (W3CTestRegistry, generated from
- * tests/w3c/conformance/fixtures.json), not a list kept here.
- */
-bool isNonDeterministic(const std::string &fixtureId) {
-    return NON_DETERMINISTIC_TESTS.count(testNumber(fixtureId)) > 0 || W3CTestRegistry::needsHttpEndpoint(fixtureId);
-}
-
-/**
- * @brief Why a fixture's replay cannot be compared with its run, or nothing
+ * The only reason a case of this suite is not run, and it is the build's: a
+ * fixture the conformance registry runs under its `http` harness needs the
+ * BasicHTTP listener, which a ThreadSanitizer build cannot run
+ * (BasicHttpFixtureListener::whyThisBuildServesNone, which the W3C runner
+ * asks too).
  *
- * The only reason a case of this suite is not run: every scenario compares a
- * replay with the run it replays, which a run that is not the same run twice
- * does not have. A fixture that cannot be loaded or started is no such
- * reason: loadFixture() fails the case, or passes it when the refusal is the
- * fixture's conformant outcome.
+ * Every scenario compares a replay with the run it replays, and every
+ * fixture's run is the same run each time: a delayed send comes due on the
+ * scheduler's logical clock (SchedulerMode::MANUAL, which stepForward()
+ * advances), not the wall clock, and the event a BasicHTTP post makes is in
+ * the queue before the send that posted it returns
+ * (BasicHttpFixtureListener). A fixture that cannot be loaded or started is
+ * no reason either: loadFixture() fails the case, or passes it when the
+ * refusal is the fixture's conformant outcome.
  */
-std::optional<std::string> whyNotReplayable(const std::string &fixtureId) {
-    if (isNonDeterministic(fixtureId)) {
-        return "its run is not the same run twice (Math.random() or HTTP timing), so no replay is compared with it";
+std::optional<std::string> whyThisBuildRunsNone(const std::string &fixtureId) {
+    if (W3CTestRegistry::needsHttpEndpoint(fixtureId)) {
+        return BasicHttpFixtureListener::whyThisBuildServesNone();
     }
     return std::nullopt;
 }
@@ -178,52 +174,6 @@ enum class FixtureLoad {
 };
 
 /**
- * @brief Load a fixture's document into `runner` and enter its initial
- * configuration
- *
- * Every step of this is the subject's: a fixture the registry lists whose
- * document is missing, does not load, or does not start fails the case that
- * asked for it. A skip here would count a fixture the suite never judged as
- * one it chose not to judge.
- *
- * A refusal at load is judged rather than assumed to be a fault. Some
- * fixtures exist to be refused (test 301 names a `<script>` whose src cannot
- * be downloaded, and the platform must reject the document); their verdict
- * is their manual verifier's (manualVerifierFor), the one the W3C runner
- * gives, asked here about a run that was refused at load. When it passes
- * that run, `load` says so and the case has passed; a refusal of any other
- * fixture, or one its verifier does not accept, fails the case.
- */
-::testing::AssertionResult loadFixture(InteractiveTestRunner &runner, const std::string &fixtureId, FixtureLoad &load) {
-    load = FixtureLoad::Started;
-    const std::string path = getTestSCXMLPath(fixtureId);
-    if (path.empty()) {
-        return ::testing::AssertionFailure() << "Test " << fixtureId
-                                             << ": the conformance registry lists it and resources/ holds no document "
-                                                "for it";
-    }
-    if (!runner.loadSCXML(path)) {
-        if (const ManualVerifier *verifier = manualVerifierFor(fixtureId)) {
-            const ValidationResult verdict = verifier->judge(ManualRun{});  // A run refused at load
-            if (verdict.finalResult == TestResult::PASS) {
-                load = FixtureLoad::RefusedAsConformant;
-                ::testing::Test::RecordProperty("refused_at_load", verdict.reason);
-                return ::testing::AssertionSuccess();
-            }
-            return ::testing::AssertionFailure()
-                   << "Test " << fixtureId << ": " << path
-                   << " did not load, and its verifier does not accept the refusal: " << verdict.reason;
-        }
-        return ::testing::AssertionFailure() << "Test " << fixtureId << ": " << path << " did not load";
-    }
-    if (!runner.initialize()) {
-        return ::testing::AssertionFailure()
-               << "Test " << fixtureId << ": " << path << " loaded and did not enter its initial configuration";
-    }
-    return ::testing::AssertionSuccess();
-}
-
-/**
  * @brief Helper to capture current snapshot from InteractiveTestRunner
  *
  * Extracts complete state machine state for comparison.
@@ -288,7 +238,77 @@ protected:
     void TearDown() override {
         // Cleanup
     }
+
+    /**
+     * @brief Load a fixture's document into `runner` and enter its initial
+     * configuration
+     *
+     * Every step of this is the subject's: a fixture the registry lists whose
+     * document is missing, does not load, or does not start fails the case that
+     * asked for it. A skip here would count a fixture the suite never judged as
+     * one it chose not to judge.
+     *
+     * A fixture the registry runs under its `http` harness is served first:
+     * its BasicHTTP listener (httpListener_) is started, the machine publishes
+     * its location, and what it receives is raised on the machine's queue.
+     *
+     * A refusal at load is judged rather than assumed to be a fault. Some
+     * fixtures exist to be refused (test 301 names a `<script>` whose src cannot
+     * be downloaded, and the platform must reject the document); their verdict
+     * is their manual verifier's (manualVerifierFor), the one the W3C runner
+     * gives, asked here about a run that was refused at load. When it passes
+     * that run, `load` says so and the case has passed; a refusal of any other
+     * fixture, or one its verifier does not accept, fails the case.
+     */
+    ::testing::AssertionResult loadFixture(InteractiveTestRunner &runner, const std::string &fixtureId,
+                                           FixtureLoad &load);
+
+private:
+    /// The BasicHTTP listener of a fixture the registry runs under its `http`
+    /// harness, started by loadFixture(). A member of the case, so it outlives
+    /// the runner each scenario declares in its body, whose machine posts to it.
+    std::unique_ptr<BasicHttpFixtureListener> httpListener_;
 };
+
+::testing::AssertionResult ComprehensiveInteractiveTest::loadFixture(InteractiveTestRunner &runner,
+                                                                     const std::string &fixtureId, FixtureLoad &load) {
+    load = FixtureLoad::Started;
+    const std::string path = getTestSCXMLPath(fixtureId);
+    if (path.empty()) {
+        return ::testing::AssertionFailure() << "Test " << fixtureId
+                                             << ": the conformance registry lists it and resources/ holds no document "
+                                                "for it";
+    }
+    if (W3CTestRegistry::needsHttpEndpoint(fixtureId)) {
+        try {
+            httpListener_ = std::make_unique<BasicHttpFixtureListener>();
+        } catch (const std::exception &e) {
+            return ::testing::AssertionFailure()
+                   << "Test " << fixtureId << ": the BasicHTTP listener it posts to did not start: " << e.what();
+        }
+        runner.setBasicHttpAccessUri(httpListener_->accessUri());
+        httpListener_->deliverTo(runner.getEventRaiser());
+    }
+    if (!runner.loadSCXML(path)) {
+        if (const ManualVerifier *verifier = manualVerifierFor(fixtureId)) {
+            const ValidationResult verdict = verifier->judge(ManualRun{});  // A run refused at load
+            if (verdict.finalResult == TestResult::PASS) {
+                load = FixtureLoad::RefusedAsConformant;
+                ::testing::Test::RecordProperty("refused_at_load", verdict.reason);
+                return ::testing::AssertionSuccess();
+            }
+            return ::testing::AssertionFailure()
+                   << "Test " << fixtureId << ": " << path
+                   << " did not load, and its verifier does not accept the refusal: " << verdict.reason;
+        }
+        return ::testing::AssertionFailure() << "Test " << fixtureId << ": " << path << " did not load";
+    }
+    if (!runner.initialize()) {
+        return ::testing::AssertionFailure()
+               << "Test " << fixtureId << ": " << path << " loaded and did not enter its initial configuration";
+    }
+    return ::testing::AssertionSuccess();
+}
 
 /**
  * @brief Scenario 1: Forward-Back-Forward Determinism
@@ -299,7 +319,7 @@ protected:
 TEST_P(ComprehensiveInteractiveTest, ForwardBackwardDeterminism) {
     const std::string testId = GetParam();
 
-    if (const auto why = whyNotReplayable(testId)) {
+    if (const auto why = whyThisBuildRunsNone(testId)) {
         GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
@@ -431,7 +451,7 @@ TEST_P(ComprehensiveInteractiveTest, ForwardBackwardDeterminism) {
 TEST_P(ComprehensiveInteractiveTest, ResetReplayConsistency) {
     const std::string testId = GetParam();
 
-    if (const auto why = whyNotReplayable(testId)) {
+    if (const auto why = whyThisBuildRunsNone(testId)) {
         GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
@@ -513,7 +533,7 @@ TEST_P(ComprehensiveInteractiveTest, ResetReplayConsistency) {
 TEST_P(ComprehensiveInteractiveTest, ComplexNavigationPattern) {
     const std::string testId = GetParam();
 
-    if (const auto why = whyNotReplayable(testId)) {
+    if (const auto why = whyThisBuildRunsNone(testId)) {
         GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
@@ -644,7 +664,7 @@ TEST_P(ComprehensiveInteractiveTest, ComplexNavigationPattern) {
 TEST_P(ComprehensiveInteractiveTest, MultipleResetConsistency) {
     const std::string testId = GetParam();
 
-    if (const auto why = whyNotReplayable(testId)) {
+    if (const auto why = whyThisBuildRunsNone(testId)) {
         GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
@@ -720,7 +740,7 @@ TEST_P(ComprehensiveInteractiveTest, MultipleResetConsistency) {
 TEST_P(ComprehensiveInteractiveTest, RandomNavigationStress) {
     const std::string testId = GetParam();
 
-    if (const auto why = whyNotReplayable(testId)) {
+    if (const auto why = whyThisBuildRunsNone(testId)) {
         GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
