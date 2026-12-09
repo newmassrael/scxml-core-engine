@@ -444,6 +444,8 @@ Pressler, *Verifying Software Traces Against a Formal Specification with TLA+ an
 Loillier and Merz, *Validating Traces of Distributed Programs Against TLA+ Specifications*, SEFM 2024. Abadi and
 Lamport, *The Existence of Refinement Mappings*, Theoretical Computer Science 82(2), 1991. Lamport, *Specifying
 Systems*, 2002 (chapter 14, TLC; section 4.2, instantiation). Yu, Manolios and Lamport, *Model Checking TLA+
-Specifications*, CHARME 1999. TLC 1.7.4 as pinned (`tlc2.output.EC`, the statuses of D3, read from the pinned jar).
+Specifications*, CHARME 1999. TLC 1.7.4 as pinned when this was written (`tlc2.output.EC`, the statuses of D3, read from
+the pinned jar); the commit `932d35ec2b9f` of its 1.8 line, pinned since 2026-12-10, keeps those statuses (its
+`tlc2.output.EC`, read from its source).
 The rest is this repository's own record (ADR 0146; ADR 0115; `sce-build/src/formal/traces.rs` and
 `traces/door.rs` as of 11ee6d3696a).
