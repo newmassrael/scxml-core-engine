@@ -436,7 +436,7 @@ fn no_member_of_a_cpp_or_kotlin_machine_is_named_as_a_typed_completion() {
 fn a_c11_machine_holds_every_name_of_its_typed_interface_once() {
     let ids = invokes_read_off_the_engines(&rust_runtime_functions());
     let model = model_of("c11", &ids);
-    let Ok(interface) = render_c11(&model, MACHINE, "TYPED_NAMES_DATA_LEN") else {
+    let Ok(interface) = render_c11(&model, MACHINE, "TYPED_NAMES_DATA_LEN", &[]) else {
         panic!("the C11 interface is written");
     };
     let types = found(r"(?m)^\} ([A-Za-z_][A-Za-z0-9_]*);", &interface.decls);
