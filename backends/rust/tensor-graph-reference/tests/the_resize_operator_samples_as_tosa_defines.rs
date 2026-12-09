@@ -402,7 +402,7 @@ fn every_element_a_resize_computes_is_within_its_bounds() {
         })
         .collect();
     let shape = [1, 3, 4, 2];
-    let domain = Bounds::within(ty(DType::I8, &shape), intervals.clone()).expect("a domain");
+    let domain = Bounds::within(ty(DType::I8, &shape), intervals).expect("a domain");
     let cases: [([i64; 4], [i64; 2], [i64; 2], ResizeMode, [usize; 4]); 3] = [
         (
             [4, 2, 4, 2],
