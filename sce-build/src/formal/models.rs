@@ -418,7 +418,7 @@ pub fn promise_only(config_text: &str, promise: &str) -> String {
 /// The variable a module of [`possible_module`] carries its predicate in.
 const HOLDS: &str = "sce_holds";
 
-/// The variable a module of [`possible_module_each`] carries the predicate
+/// The variable a module of [`carrying_module_each`] carries the predicate
 /// numbered `number`, from 1, in.
 fn holds_variable(number: usize) -> String {
     format!("{HOLDS}_{number}")
@@ -443,9 +443,10 @@ pub fn possible_module(module: &str, predicate: &str) -> String {
 /// `spec` names: a module of a document's properties (`super::properties`)
 /// carries its own beside the semantics'. The predicate numbered n from 1 is
 /// carried by `sce_holds_n`. Each variable is a function of the state, so the
-/// graph is the module's own however many there are, and `AG EF` of each is
-/// decided over the one graph ([`possible_over_each`]).
-pub fn possible_module_each(
+/// graph is the module's own however many there are, and whether each holds
+/// in every state, or `AG EF` of it, is decided over the one graph
+/// ([`decided_over_graph`]).
+pub fn carrying_module_each(
     name: &str,
     module: &str,
     predicates: &[&str],
@@ -1673,37 +1674,47 @@ pub(crate) fn possible_over(
         beside,
         config_text,
         resources,
-        &[HOLDS.to_string()],
+        &[(HOLDS.to_string(), Over::Possible)],
     )?;
     Ok(decided.map(|each| each[0]))
 }
 
-/// Decide `AG EF` of each of the `count` predicates the module `carried` of
-/// [`possible_module_each`] carries, over the one graph TLC writes of it, as
-/// [`possible_over`] decides one: `Ok(Ok(each))`, in the order of the
-/// predicates, or `Ok(Err(why))` where TLC wrote no graph that can be read.
-pub(crate) fn possible_over_each(
+/// What a run over the graph of every reachable state decides of a
+/// predicate a module carries (docs/adr/0115, D15, "One search for many
+/// checks"). Neither needs a behaviour that breaks it, so the one graph
+/// decides each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    /// That it holds in every reachable state: an invariant.
+    Every,
+    /// That from every reachable state a state where it holds can be
+    /// reached: `AG EF` (docs/adr/0115, D9).
+    Possible,
+}
+
+/// Decide each of the predicates the module `carried` of
+/// [`carrying_module_each`] carries, in their order, as `over` asks of each,
+/// over the one graph TLC writes of it, as [`possible_over`] decides one:
+/// `Ok(Ok(each))`, or `Ok(Err(why))` where TLC wrote no graph that can be
+/// read.
+pub(crate) fn decided_over_graph(
     tools: tlc::Tools<'_>,
     sources: &Path,
     carried: (&str, &str),
     config_text: &str,
     resources: tlc::Resources,
-    count: usize,
+    over: &[Over],
 ) -> Result<Result<Vec<bool>, String>, FormalError> {
-    let variables: Vec<String> = (1..=count).map(holds_variable).collect();
-    decided_over(
-        tools,
-        sources,
-        carried,
-        &[],
-        config_text,
-        resources,
-        &variables,
-    )
+    let asked: Vec<(String, Over)> = over
+        .iter()
+        .enumerate()
+        .map(|(at, over)| (holds_variable(at + 1), *over))
+        .collect();
+    decided_over(tools, sources, carried, &[], config_text, resources, &asked)
 }
 
-/// Decide `AG EF` of the predicate each of `variables` carries in the module
-/// `carried`, over the whole graph TLC writes of it.
+/// Decide what each of `asked` asks of the predicate its variable carries in
+/// the module `carried`, over the whole graph TLC writes of it.
 fn decided_over(
     tools: tlc::Tools<'_>,
     sources: &Path,
@@ -1711,7 +1722,7 @@ fn decided_over(
     beside: &[(String, String)],
     config_text: &str,
     resources: tlc::Resources,
-    variables: &[String],
+    asked: &[(String, Over)],
 ) -> Result<Result<Vec<bool>, String>, FormalError> {
     let mut extra = vec![(format!("{carried}.tla"), text.to_string())];
     extra.extend_from_slice(beside);
@@ -1745,27 +1756,40 @@ fn decided_over(
     let Some(dot) = &answer.graph else {
         return Ok(Err("TLC wrote no graph".to_string()));
     };
-    let (holds, steps) = match graph_of_each(dot, variables) {
+    let variables: Vec<String> = asked.iter().map(|(variable, _)| variable.clone()).collect();
+    let graph = match graph_of_each(dot, &variables) {
         Ok(graph) => graph,
         Err(problem) => return Ok(Err(problem)),
     };
     let count = answer.distinct_states();
-    if count != Some(holds.len() as u64) {
+    if count != Some(graph.0.len() as u64) {
         let found = count.map_or("no".to_string(), |n| n.to_string());
         return Ok(Err(format!(
             "TLC found {found} states and wrote {}",
-            holds.len()
+            graph.0.len()
         )));
     }
-    Ok(Ok((0..variables.len())
-        .map(|at| {
-            let one: BTreeMap<String, bool> = holds
-                .iter()
-                .map(|(state, held)| (state.clone(), held[at]))
-                .collect();
-            always_possible(&one, &steps)
+    let over: Vec<Over> = asked.iter().map(|(_, over)| *over).collect();
+    Ok(Ok(decided_of(&graph, &over)))
+}
+
+/// What `graph` says of each predicate its states carry, in their order, as
+/// `over` asks of each: whether it holds in every state, or whether a state
+/// where it holds can be reached from every state.
+pub fn decided_of((holds, steps): &Graphs, over: &[Over]) -> Vec<bool> {
+    over.iter()
+        .enumerate()
+        .map(|(at, over)| match over {
+            Over::Every => holds.values().all(|held| held[at]),
+            Over::Possible => {
+                let one: BTreeMap<String, bool> = holds
+                    .iter()
+                    .map(|(state, held)| (state.clone(), held[at]))
+                    .collect();
+                always_possible(&one, steps)
+            }
         })
-        .collect()))
+        .collect()
 }
 
 /// What SANY said of the modules a judgement reads, each read alone and no
@@ -3443,7 +3467,7 @@ mod tests {
     /// one of them is read.
     #[test]
     fn several_predicates_are_carried_and_read_over_one_graph() {
-        let module = possible_module_each("MPossible", "M", &["P", "Q"], ("I", "N", "v"));
+        let module = carrying_module_each("MPossible", "M", &["P", "Q"], ("I", "N", "v"));
         assert_eq!(
             module,
             "---- MODULE MPossible ----\nEXTENDS M\nVARIABLE sce_holds_1, sce_holds_2\n\
@@ -3474,6 +3498,41 @@ mod tests {
         assert_eq!(holds, expected);
         assert_eq!(steps.len(), 2);
         assert!(graph_of_each("1 [label=\"sce_holds_1 = TRUE\"];", &variables).is_err());
+    }
+
+    /// docs/adr/0115, D15, "One search for many checks": turns red if a
+    /// predicate asked of every state is said to hold where one state breaks
+    /// it, or not where every state holds it, or if `AG EF` is read of a
+    /// predicate asked of every state or the other way round.
+    #[test]
+    fn each_predicate_is_decided_over_the_graph_as_it_is_asked() {
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let holds: BTreeMap<String, Vec<bool>> = [
+            ("1".to_string(), vec![true, false, true, false]),
+            ("2".to_string(), vec![true, true, false, false]),
+        ]
+        .into_iter()
+        .collect();
+        let graph: Graphs = (holds, vec![pair("1", "2"), pair("2", "1")]);
+        assert_eq!(
+            decided_of(
+                &graph,
+                &[Over::Every, Over::Every, Over::Possible, Over::Possible]
+            ),
+            [true, false, true, false]
+        );
+        assert_eq!(
+            decided_of(
+                &graph,
+                &[Over::Possible, Over::Possible, Over::Every, Over::Every]
+            ),
+            [true, true, false, false]
+        );
+        let one_way: Graphs = (graph.0.clone(), vec![pair("1", "2")]);
+        assert_eq!(
+            decided_of(&one_way, &[Over::Possible, Over::Possible, Over::Possible]),
+            [true, true, false]
+        );
     }
 
     #[test]

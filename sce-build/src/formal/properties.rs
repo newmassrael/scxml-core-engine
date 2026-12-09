@@ -747,7 +747,7 @@ fn together_text(overflow: &str, invariants: &[&str], properties: &[&str]) -> St
 
 /// The initial predicate, the next-state action and the tuple of variables of
 /// a properties module's specification, which a module whose states carry
-/// predicates extends ([`PropertiesModule::possibles_module`]).
+/// predicates extends ([`PropertiesModule::carrying_module`]).
 const SPECIFIED_BY: (&str, &str, &str) = ("PInit", "PNext", "pvars");
 
 /// The properties of one machine as TLA+, and what judges each.
@@ -1387,12 +1387,13 @@ impl PropertiesModule {
     }
 
     /// The module whose states carry whether each of `predicates` holds, for
-    /// the one graph `AG EF` of each is decided over (docs/adr/0115, D9): its
-    /// name and its text.
-    pub fn possibles_module(&self, predicates: &[&str]) -> (String, String) {
+    /// the one graph whether each holds in every state, or `AG EF` of it, is
+    /// decided over (docs/adr/0115, D9 and D15, "One search for many
+    /// checks"): its name and its text.
+    pub fn carrying_module(&self, predicates: &[&str]) -> (String, String) {
         let name = format!("{}Possible", self.module);
         let text =
-            super::models::possible_module_each(&name, &self.module, predicates, SPECIFIED_BY);
+            super::models::carrying_module_each(&name, &self.module, predicates, SPECIFIED_BY);
         (name, text)
     }
 }
@@ -7991,7 +7992,7 @@ mod tests {
                 .iter()
                 .map(|guarantee| guarantee.operator.as_str())
                 .collect();
-            texts.push(module.possibles_module(&operators));
+            texts.push(module.carrying_module(&operators));
             texts.push((
                 "the configuration of every check together".to_string(),
                 module.config(
@@ -8348,7 +8349,7 @@ mod tests {
                 "the machine's module substitutes its tables and operators itself:\n{config}"
             );
         }
-        let (name, possible) = written.possibles_module(&["Guarantee4", "Guarantee4Stronger1"]);
+        let (name, possible) = written.carrying_module(&["Guarantee4", "Guarantee4Stronger1"]);
         assert_eq!(name, "turnstilePropertiesPossible");
         assert!(
             possible.contains("VARIABLE sce_holds_1, sce_holds_2\n"),

@@ -18,9 +18,9 @@
   (`<sce:invariant id cond>`), stated in its properties document and judged with them, apart from D15's guarantees and
   no part of any contract (section D16).
 - Amended 2026-12-10 by the main session under the owner's standing rule, at a consumer's report that six properties
-  took twenty-one runs of TLC and four hours, each run exploring the same state graph again, and gave no verdict: the
-  checks of one specification are made by as few runs as TLC's answers allow (section D15, "One search for many
-  checks").
+  took twenty-one runs of TLC and four hours, each run exploring the same state graph again, and gave no verdict: every
+  check of a document's states, the parts of its guarantees made stronger among them, is decided over the graph of one
+  run, and only a violation or a witness is run again (section D15, "One search for many checks").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -604,26 +604,32 @@ are watched with them. A finite run answers *violated* or *inconclusive*, and *h
 break it (Bauer, Leucker and Schallhart 2011); it is never read as a verdict of the search.
 
 **One search for many checks** (amended 2026-12-10, at a consumer's report that six properties took twenty-one runs of
-TLC, each exploring the same state graph again). A model checker builds a specification's state graph once and checks
-every property asked of it over that graph (Clarke, Grumberg and Peled 1999), so the judge makes every check of one
-specification in one run: the bounds a search may reach, every macrostep ending, each guarantee's invariant or temporal
-property, each part of an invariant made stronger and each witness, listed together as invariants and properties of the
-live specification, whose states are the safe one's. TLC ends a run at the first check it finds broken. An invariant
-it names, and the state it reports is the first of its search that breaks any listed invariant, so the first that
-breaks the one named: that run is read as the answer of that check, with the same account and scenario a run of it
-alone gives, and the checks not yet answered are run again without it. A temporal property it does not name, so a run
-of several properties that breaks one is read as none's, and the properties are then run one at a time beside the
-invariants; any other answer (an evaluation that fails) is read as no check's, and each check is then run alone, as a
-judge that made one check a run did. A part made stronger is asked only while its guarantee holds, and the guarantee is
-vacuous by the first part, in order, that holds, as before. A document none of whose checks is broken is judged by one
-run, and each check broken costs one more. Every `<sce:possible>` and each of its parts made stronger is decided over
-one graph, of a module that carries each predicate in a variable of its own, so its states are the specification's.
-Two runs stay apart: a refinement, judged under a specification of its own, and a part of a temporal guarantee made
-stronger, which a guarantee that holds is expected to break and TLC would not name. TLC's `-continue` is not used: a
-run with it reports every state that breaks an invariant, with the behaviour to each, and of a state that breaks several
-only the first listed, so a bound reached (`WithinMost`) would be reported once for each state at it, and a check
-broken only where another is would never be named. The account of a violation is headed by the run that found it and
-what it broke (`formal: TLC run 4: Guarantee2 (REQ-4) is violated`), as each run's line of progress names it.
+TLC, each exploring the same state graph again, most of them to show a guarantee is not vacuous). A model checker builds
+a specification's state graph once and decides every property asked of it over that graph (Clarke, Grumberg and Peled
+1999); what needs no behaviour to show it is decided over the graph's states alone, by labelling them, as CTL's
+labelling algorithm decides a formula. So the judge asks the states of one run, and of no behaviour, whatever a check of
+them answers: whether each invariant guarantee holds in every reachable state, each part of one made stronger, each
+bound a search may reach (the most events from outside, a queue's capacity, TLC's integers), and whether a state where
+it holds stays reachable from every state, of each \`<sce:possible>\` and each part of one made stronger. The module the
+run explores carries each predicate in a variable of its own, a function of the state, so the graph TLC writes whole is
+the specification's, and each is read off it. A part made stronger breaks in a document none of whose guarantees is
+vacuous, and costs nothing: the guarantee is vacuous by the first part, in order, that holds, as before. Only what a
+verdict shows the run of needs a run of its own, made of that one check alone for the behaviour TLC gives of it: an
+invariant guarantee the graph found broken, a capacity a step passes, and the witness of each \`<sce:possible>\` that
+holds, whose run ends at the first state where it holds. The temporal properties (every macrostep ending, the machine
+settling again, each temporal guarantee) are listed together in one run of the live specification. TLC ends it at the
+first it finds broken and does not say which, so the properties are then run one at a time; any other answer (an
+evaluation that fails) is read as no check's, and each check is then run alone, as a judge that made one check a run
+did. A refinement is judged under a specification of its own, and a part of a temporal guarantee made stronger by a run
+of its own, once the guarantee holds. A document none of whose guarantees is violated is so judged by one run of its
+states and one of its temporal properties, with a run for each witness and for each temporal part made stronger. Where
+the graph is not read (a predicate TLC cannot evaluate), each check of the states is made as a judge with no graph makes
+it, the invariants by as few runs as TLC's answers allow, an invariant TLC names broken read as that one's, so one check
+that cannot be evaluated leaves the others judged. TLC's \`-continue\` is not used for any of it: a run with it reports
+every state that breaks an invariant, with the behaviour to each, and of a state that breaks several only the first
+listed, so a bound reached (\`WithinMost\`) would be reported once for each state at it, and a check broken only where
+another is would never be named. The account of a violation is headed by the run that found it and what it broke
+(\`formal: TLC run 4: Guarantee2 (REQ-4) is violated\`), as each run's line of progress names it.
 
 **Time** is a variable of the model that advances (Abadi and Lamport 1994): to the next moment a delayed send is due, or
 to a moment an event comes before it. The exploration names the moments an event may come at. That time can always go on

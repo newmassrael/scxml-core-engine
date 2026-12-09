@@ -8,9 +8,9 @@
 //! graph.
 //!
 //! What a run that holds is said to show is read as it is of one machine: a
-//! run for each count the search may reach (the most events that arrive at
-//! each member, the most a wire holds, the most entries a journal a member
-//! follows holds) says whether it was reached, the sets of values each
+//! check of the states for each count the search may reach (the most events
+//! that arrive at each member, the most a wire holds, the most entries a
+//! journal a member follows holds) says whether it was reached, the sets of values each
 //! member's exploration names are bounds every run is within, and TLC's
 //! integers are one more where a member's step can be withheld at them. A
 //! guarantee that holds is then judged again with each of its parts made
@@ -27,19 +27,20 @@
 
 use std::path::Path;
 
-use super::together::{self, Outcome, Planned};
+use super::states::{self, Found, StateCheck};
+use super::together::{self, Checked, Outcome, Planned};
 use super::{
-    beyond_tlc, broken_head, classify, decide_possibles, guarantee_checks, overflowed,
-    possible_verdict, push, roots_over, show_violation, stage_module, stage_modules, unanswered,
-    unheld, vacuous, vacuous_by, verdict_of, within_bound, within_integer_range, within_named,
-    GuaranteeChecks, PropertyVerdict, Verdict,
+    beyond_tlc, broken_head, classify, guarantee_checks, overflowed, possible_verdict, push,
+    roots_over, show_violation, stage_module, stage_modules, state_verdict, unheld, vacuous,
+    vacuous_by, verdict_of, within_bound, within_integer_range, within_named, GuaranteeChecks,
+    PropertyVerdict, Verdict,
 };
 use crate::formal::models::{
-    possible_over_each, read_roots, semantics_extend_apalache, Parsed, Report,
+    decided_over_graph, read_roots, semantics_extend_apalache, Over, Parsed, Report,
 };
 use crate::formal::properties::deployment::{self as product, Documents, Product};
 use crate::formal::properties::{
-    Check, Guarantee, Judged, HAND_OFF_BOUND, WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE,
+    Check, Judged, HAND_OFF_BOUND, WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE,
 };
 use crate::formal::{tlc, toolchain, FormalError, WorkDir};
 
@@ -81,9 +82,11 @@ impl Judgement {
 /// Judge every guarantee of `documents`, the properties of a deployment,
 /// over the product of its members with the pinned TLC, `resources` the
 /// processors and memory each run is given, and write what each is said to
-/// be. Every check of the product's state graph is made by as few runs as
-/// TLC's answers allow, as of one machine (docs/adr/0115, D15, "One search
-/// for many checks").
+/// be. The checks are made as of one machine (docs/adr/0115, D15, "One
+/// search for many checks"): every check of the product's states over the
+/// one graph of one run, every temporal property by as few runs as TLC's
+/// answers allow, and an invariant the graph found broken alone, for the
+/// account TLC gives of the run that breaks it.
 pub fn judge(
     documents: &Documents,
     resources: tlc::Resources,
@@ -107,27 +110,11 @@ pub fn judge(
         resources,
     };
 
-    let guarantees: Vec<&Guarantee> = written.guarantees.iter().collect();
-    let decided = decide_possibles(&guarantees, true, |predicates| runner.decide(predicates))?;
-    let mut plan = Vec::new();
-    let counted: Vec<usize> = written
-        .counted
-        .iter()
-        .map(|counted| push(&mut plan, Planned::invariant(&counted.invariant)))
-        .collect();
-    let integer_range = written
-        .cuts
-        .then(|| push(&mut plan, Planned::invariant(WITHIN_INTEGER_RANGE)));
-    let hand_offs = written
-        .children
-        .then(|| push(&mut plan, Planned::invariant(WITHIN_HAND_OFFS)));
-    let checks: Vec<GuaranteeChecks> = written
-        .guarantees
-        .iter()
-        .map(|guarantee| guarantee_checks(&mut plan, guarantee, false))
-        .collect();
-    let found = runner.settle(&plan)?;
-    let holding = runner.holding(&counted, integer_range, hand_offs, &found);
+    let questions = questions(&written);
+    let checks = &questions.guarantees;
+    let found_states = runner.states(&questions.states)?;
+    let found = runner.settle(&questions.properties)?;
+    let holding = runner.holding(&questions, &found_states);
     // docs/adr/0214, D6: a progress guarantee holds of the behaviours that
     // are fair as named here and no others, so the judgement says so before
     // it says what holds.
@@ -144,29 +131,43 @@ pub fn judge(
         ));
         let planned = &checks[at];
         let what = format!("{} ({})", guarantee.operator, guarantee.req);
-        let (verdict, head) = if let Some(place) = planned.own {
-            (
-                runner.said(&found[place], plan[place].checked, &holding),
+        let broken =
+            |run: Option<usize>| run.map(|run| crate::formal::progress::violation_head(run, &what));
+        let (verdict, head) = match (planned.state, planned.property) {
+            (Some(place), _)
+                if guarantee.judged == Judged::Invariant
+                    && found_states[place].held("the property") == Ok(false) =>
+            {
+                let (verdict, run) =
+                    runner.alone(guarantee.judged, &guarantee.operator, &holding)?;
+                (verdict, broken(run))
+            }
+            (Some(place), _) => (
+                state_verdict(&found_states[place], guarantee.judged, &holding),
+                None,
+            ),
+            (None, Some(place)) => (
+                runner.said(
+                    &found[place],
+                    Checked::Property(&guarantee.operator),
+                    &holding,
+                ),
                 broken_head(&found[place], &what),
-            )
-        } else if let Some(decided) = &decided[at] {
-            (possible_verdict(decided.possible.clone(), &holding), None)
-        } else {
-            let (verdict, run) = runner.alone(guarantee.judged, &guarantee.operator, &holding)?;
-            (
-                verdict,
-                run.map(|run| crate::formal::progress::violation_head(run, &what)),
-            )
+            ),
+            (None, None) => {
+                let (verdict, run) =
+                    runner.alone(guarantee.judged, &guarantee.operator, &holding)?;
+                (verdict, broken(run))
+            }
         };
         let mut verdict = vacuous_by(
             verdict,
             &guarantee.strengthened,
             |part, stronger| -> Result<bool, FormalError> {
                 Ok(match guarantee.judged {
-                    Judged::Invariant => found[planned.stronger[part]].holds(),
-                    Judged::Possible => decided[at]
-                        .as_ref()
-                        .is_some_and(|decided| matches!(decided.stronger[part], Ok(true))),
+                    Judged::Invariant | Judged::Possible => {
+                        found_states[planned.stronger[part]].holds()
+                    }
                     Judged::Temporal | Judged::Refinement => runner
                         .alone(guarantee.judged, &stronger.operator, &holding)?
                         .0
@@ -193,10 +194,64 @@ pub fn judge(
     })
 }
 
+/// Where each check a judgement of a product asks is among the checks it is
+/// made by: of the states its search reaches ([`states::decide`]), or of its
+/// behaviours ([`together::settle`]).
+struct Questions<'a> {
+    /// The checks of the states.
+    states: Vec<StateCheck<'a>>,
+    /// The temporal properties.
+    properties: Vec<Planned<'a>>,
+    /// Among the states, that the search reached no count it may reach, one
+    /// for each, in the product's order.
+    counted: Vec<usize>,
+    /// Among the states, that no step was withheld at TLC's integers, where
+    /// one can be.
+    integer_range: Option<usize>,
+    /// Among the states, that no hand-off to a child was withheld, where a
+    /// member has a child (docs/adr/0214, the amendment of 2026-12-09, S25).
+    hand_offs: Option<usize>,
+    /// Each guarantee's checks, in document order.
+    guarantees: Vec<GuaranteeChecks>,
+}
+
+/// Every check a judgement of the product `written` asks: the counts and
+/// the bounds its search may reach, and each guarantee with each part of it
+/// made stronger.
+fn questions(written: &Product) -> Questions<'_> {
+    let mut states = Vec::new();
+    let counted = written
+        .counted
+        .iter()
+        .map(|counted| push(&mut states, StateCheck::every(&counted.invariant)))
+        .collect();
+    let integer_range = written
+        .cuts
+        .then(|| push(&mut states, StateCheck::every(WITHIN_INTEGER_RANGE)));
+    let hand_offs = written
+        .children
+        .then(|| push(&mut states, StateCheck::every(WITHIN_HAND_OFFS)));
+    let mut properties = Vec::new();
+    let guarantees = written
+        .guarantees
+        .iter()
+        .map(|guarantee| guarantee_checks(&mut states, &mut properties, guarantee))
+        .collect();
+    Questions {
+        states,
+        properties,
+        counted,
+        integer_range,
+        hand_offs,
+        guarantees,
+    }
+}
+
 /// Read every module a judgement of `documents`, the properties of a
 /// deployment, reads with SANY alone, and make no run: the modules [`judge`]
 /// writes and stages ([`stage_product`]), each root a run of the product
-/// names ([`roots_over`]) read in a process of its own, judged from SANY's
+/// names ([`roots_over`]), the product module and the module that carries
+/// every check of its states, read in a process of its own, judged from SANY's
 /// report; refused as [`judge`] refuses where a member's model writes a
 /// literal TLC cannot hold.
 pub fn parse(
@@ -213,12 +268,13 @@ pub fn parse(
     let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
     let stage = WorkDir::new("properties")?;
     stage_product(stage.path(), &written)?;
-    let guarantees: Vec<&Guarantee> = written.guarantees.iter().collect();
+    let questions = questions(&written);
+    let carried: Vec<&str> = questions.states.iter().map(|check| check.name).collect();
     let roots = roots_over(
         stage.path(),
         &written.module,
-        &guarantees,
-        |predicates| written.possibles_module(predicates),
+        &carried,
+        |carried| written.carrying_module(carried),
         "",
     );
     read_roots(admitted.tools(), &roots, resources, report_to)
@@ -273,47 +329,70 @@ impl Runner<'_> {
         }
     }
 
-    /// Every check of `plan` made by as few runs of the product as TLC's
-    /// answers allow ([`together::settle`]).
-    fn settle(&self, plan: &[Planned<'_>]) -> Result<Vec<Outcome>, FormalError> {
-        together::settle(plan, |checks| {
-            let (invariants, properties) = together::listed(checks);
-            let _step = crate::formal::progress::step(together::step_of(checks));
-            self.run(Check::Together {
-                invariants: &invariants,
-                properties: &properties,
-            })
+    /// One run of the product checking `checks` together.
+    fn together(&self, checks: &[Checked<'_>]) -> Result<tlc::Answer, FormalError> {
+        let (invariants, properties) = together::listed(checks);
+        let _step = crate::formal::progress::step(together::step_of(checks));
+        self.run(Check::Together {
+            invariants: &invariants,
+            properties: &properties,
         })
     }
 
-    /// What a run that holds is said to show, `found` what the runs answered
-    /// of the checks `counted` (one for each count the search may reach, in
-    /// the product's order), `integer_range` and `hand_offs` are in its
-    /// plan: the whole space, or within the counts the search reached, the
-    /// bounds every run is within, TLC's integers where a step was withheld at
-    /// them, and a hand-off to a child withheld (docs/adr/0214, the amendment
-    /// of 2026-12-09, S25); or nothing where a run did not answer.
-    fn holding(
+    /// Every check of `plan` made by as few runs of the product as TLC's
+    /// answers allow ([`together::settle`]).
+    fn settle(&self, plan: &[Planned<'_>]) -> Result<Vec<Outcome>, FormalError> {
+        together::settle(plan, |checks| self.together(checks))
+    }
+
+    /// Every one of `checks` of the states the product's search reaches,
+    /// over the one graph of a run whose states carry each
+    /// ([`states::decide`]).
+    fn states(&self, checks: &[StateCheck<'_>]) -> Result<Vec<Found>, FormalError> {
+        states::decide(
+            checks,
+            |names, over| self.graph(names, over),
+            |checks| self.together(checks),
+            |name| Ok(self.graph(&[name], &[Over::Possible])?.map(|each| each[0])),
+        )
+    }
+
+    /// What `over` asks of each of `predicates`, decided over the one graph
+    /// of the product whose states carry them all, in order; or why the
+    /// graph was not read.
+    fn graph(
         &self,
-        counted: &[usize],
-        integer_range: Option<usize>,
-        hand_offs: Option<usize>,
-        found: &[Outcome],
-    ) -> Verdict {
+        predicates: &[&str],
+        over: &[Over],
+    ) -> Result<Result<Vec<bool>, String>, FormalError> {
+        let (name, text) = self.product.carrying_module(predicates);
+        let _step = crate::formal::progress::step(together::step_of_names(predicates));
+        decided_over_graph(
+            self.tools,
+            self.sources,
+            (name.as_str(), text.as_str()),
+            &self.product.config(Check::Nothing),
+            self.resources,
+            over,
+        )
+    }
+
+    /// What a run that holds is said to show, `found` what the checks of the
+    /// states found of the bounds `questions` asks: the whole space, or
+    /// within the counts the search reached, the bounds every run is within,
+    /// TLC's integers where a step was withheld at them, and a hand-off to a
+    /// child withheld (docs/adr/0214, the amendment of 2026-12-09, S25); or
+    /// nothing where a check was not answered.
+    fn holding(&self, questions: &Questions<'_>, found: &[Found]) -> Verdict {
         let mut reached = Vec::new();
         let mut unanswered_at = None;
-        for (count, &at) in self.product.counted.iter().zip(counted) {
-            match &found[at] {
-                Outcome::Holds => {}
-                Outcome::Broken(_) => reached.push(count.bound.clone()),
-                other => {
+        for (count, &at) in self.product.counted.iter().zip(&questions.counted) {
+            match found[at].held(&format!("whether the search reached {}", count.bound)) {
+                Ok(true) => {}
+                Ok(false) => reached.push(count.bound.clone()),
+                Err(why) => {
                     if unanswered_at.is_none() {
-                        unanswered_at = Some(Verdict::NotJudged {
-                            why: unanswered(
-                                other,
-                                &format!("whether the search reached {}", count.bound),
-                            ),
-                        });
+                        unanswered_at = Some(Verdict::NotJudged { why });
                     }
                 }
             }
@@ -323,21 +402,19 @@ impl Runner<'_> {
             None if reached.is_empty() => Verdict::HoldsOfTheWholeSpace,
             None => Verdict::HoldsWithin { bounds: reached },
         };
-        let range = match integer_range.map(|at| &found[at]) {
-            None | Some(Outcome::Holds) => Ok(false),
-            Some(Outcome::Broken(_)) => Ok(true),
-            Some(other) => Err(unanswered(
-                other,
-                "whether a step was withheld at TLC's integers",
-            )),
+        let range = match questions
+            .integer_range
+            .map(|at| found[at].held("whether a step was withheld at TLC's integers"))
+        {
+            None => Ok(false),
+            Some(within) => within.map(|within| !within),
         };
-        let handed = match hand_offs.map(|at| &found[at]) {
-            None | Some(Outcome::Holds) => Ok(false),
-            Some(Outcome::Broken(_)) => Ok(true),
-            Some(other) => Err(unanswered(
-                other,
-                "whether a hand-off to a child was withheld",
-            )),
+        let handed = match questions
+            .hand_offs
+            .map(|at| found[at].held("whether a hand-off to a child was withheld"))
+        {
+            None => Ok(false),
+            Some(within) => within.map(|within| !within),
         };
         within_bound(
             within_integer_range(within_named(holding, &self.product.named), range),
@@ -366,28 +443,12 @@ impl Runner<'_> {
     /// What `found` says of `checked` ([`verdict_of`]), with the run of a
     /// violation placed in the documents it is of ([`Runner::placed`]);
     /// `holding` is what a run that holds is said to show.
-    fn said(&self, found: &Outcome, checked: together::Checked<'_>, holding: &Verdict) -> Verdict {
+    fn said(&self, found: &Outcome, checked: Checked<'_>, holding: &Verdict) -> Verdict {
         let verdict = verdict_of(found, checked, holding);
         match found {
             Outcome::Broken(answer) => self.placed(verdict, &answer.output),
             Outcome::Holds | Outcome::Unanswered(_) | Outcome::Unasked => verdict,
         }
-    }
-
-    /// `AG EF` of each of `predicates`, decided over the one graph of the
-    /// product whose states carry them all, in order; or why the graph was
-    /// not read.
-    fn decide(&self, predicates: &[&str]) -> Result<Result<Vec<bool>, String>, FormalError> {
-        let (name, text) = self.product.possibles_module(predicates);
-        let _step = crate::formal::progress::step(together::step_of_names(predicates));
-        possible_over_each(
-            self.tools,
-            self.sources,
-            (name.as_str(), text.as_str()),
-            &self.product.config(Check::Nothing),
-            self.resources,
-            predicates.len(),
-        )
     }
 
     /// What a run of its own says of `operator`, judged as `judged`, and the
@@ -407,7 +468,9 @@ impl Runner<'_> {
             Judged::Invariant => (self.run(Check::Invariant(operator))?, tlc::SAFETY),
             Judged::Temporal => (self.run(Check::Property(operator))?, tlc::LIVENESS),
             Judged::Possible => {
-                let decided = self.decide(&[operator])?.map(|each| each[0]);
+                let decided = self
+                    .graph(&[operator], &[Over::Possible])?
+                    .map(|each| each[0]);
                 return Ok((possible_verdict(decided, holding), None));
             }
             // The properties of a deployment hold no refinement: one is of
