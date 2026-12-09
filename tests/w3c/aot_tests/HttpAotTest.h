@@ -50,10 +50,6 @@ public:
     static constexpr int TEST_ID = TestNum;
 
     bool run() override {
-        // Under ThreadSanitizer the runner does not call this: whether a
-        // BasicHTTP fixture runs there is one decision for both engines, made
-        // on the fixture's full ID (W3CTestRunner::tsanSkipReport), since
-        // getaddrinfo("localhost") and the listener's threads are not TSan-clean.
         using SM = typename Derived::SM;
         using Event = typename SM::Event;
         using Policy = typename SM::PolicyType;

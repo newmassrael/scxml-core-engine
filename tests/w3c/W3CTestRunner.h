@@ -180,26 +180,9 @@ private:
     bool requiresHttpServer(const std::string &testDirectory) const;
 
     /**
-     * @brief The report of a BasicHTTP fixture this build does not run
-     *
-     * Under ThreadSanitizer the fixtures the registry runs under its `http`
-     * harness are run on neither engine: the listener's and the client's
-     * threads, and getaddrinfo("localhost"), are not TSan-clean. The one
-     * decision for both engines, keyed by the fixture's full ID (variant
-     * suffix included, e.g. "403a"), the same ID every other report of the
-     * fixture carries, so a skip names the fixture it skipped.
-     *
-     * @param fixtureId The fixture's full ID, as reports carry it
-     * @param engineType "interpreter" or "aot"
-     * @return The skip report, or std::nullopt when the fixture runs
-     */
-    static std::optional<TestReport> tsanSkipReport(const std::string &fixtureId, const std::string &engineType);
-
-    /**
      * @brief Run one fixture on the Interpreter and report it
      *
-     * The fixture's report under its full ID: the skip report under
-     * ThreadSanitizer (tsanSkipReport), an ERROR when the run throws
+     * The fixture's report under its full ID: an ERROR when the run throws
      * (reportingErrors), or what the run returned.
      */
     TestReport runOnInterpreter(const std::string &testDir);

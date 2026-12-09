@@ -1804,16 +1804,8 @@ processing "event1" which is raised in the final state's on-entry handler. -->
  *
  * This test verifies W3C SCXML 3.13 requirement that the processor returns
  * a 2XX success response after receiving and queuing an HTTP event.
- *
- * Note: This test is skipped under ThreadSanitizer due to thread
- * creation incompatibility with TSAN.
  */
 TEST_F(EventSchedulingTest, W3C_Test513_BasicHTTPEventProcessor_SuccessResponse) {
-    // Skip HTTP tests under ThreadSanitizer
-    if (SCE::Test::Utils::isThreadSanitizerBuild()) {
-        GTEST_SKIP() << "Skipping HTTP test under ThreadSanitizer";
-    }
-
     SCE_LOG_DEBUG("=== W3C SCXML Test 513: BasicHTTPEventProcessor Success Response ===");
 
     // Track if event was received by the event queue
@@ -1895,10 +1887,6 @@ TEST_F(EventSchedulingTest, W3C_Test513_BasicHTTPEventProcessor_SuccessResponse)
  * there is no location to publish, and asking for it is a harness error.
  */
 TEST_F(EventSchedulingTest, W3CHttpTestServer_PortZeroPublishesTheKernelAssignedPort) {
-    if (SCE::Test::Utils::isThreadSanitizerBuild()) {
-        GTEST_SKIP() << "Skipping HTTP test under ThreadSanitizer";
-    }
-
     SCE::W3C::W3CHttpTestServer httpServer(0, "/test");
     EXPECT_EQ(httpServer.getPort(), 0);
     EXPECT_THROW(httpServer.accessUri(), std::logic_error);
