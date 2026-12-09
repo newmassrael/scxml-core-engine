@@ -75,7 +75,7 @@ static bool raise_event(statechart_host_invoker_optional_t *sm, const char *name
 // A machine with the host's typed side registered, driven into `asking`: the
 // lookup has started, and the host holds its token.
 static bool boot_asking(statechart_host_invoker_optional_t *sm,
-                        statechart_host_invoker_optional_x_sce_host_invoker_t *table, lookup_host_t *host) {
+                        statechart_host_invoker_optional_invoker_of_x_sce_host_t *table, lookup_host_t *host) {
     sce_host_invoker_registry_t wiring;
     memset(host, 0, sizeof(*host));
     memset(table, 0, sizeof(*table));
@@ -83,7 +83,7 @@ static bool boot_asking(statechart_host_invoker_optional_t *sm,
     table->start_lookup = lookup_start;
     table->cancel_lookup = lookup_cancel;
     memset(&wiring, 0, sizeof(wiring));
-    (void)statechart_host_invoker_optional_register_x_sce_host_invoker(&wiring, table);
+    (void)statechart_host_invoker_optional_register_invoker_of_x_sce_host(&wiring, table);
     REQUIRE_STARTED(statechart_host_invoker_optional_init_with_host_invokers(sm, &wiring),
                     STATECHART_HOST_INVOKER_OPTIONAL_START_OK);
     if (!raise_event(sm, "ask")) {
@@ -168,7 +168,7 @@ static int expect_answer(const char *what, const statechart_host_invoker_optiona
 static int complete_and_expect(const char *what, const statechart_host_invoker_optional_invoke_lookup_result_t *result,
                                const answer_t *want) {
     static statechart_host_invoker_optional_t sm;
-    statechart_host_invoker_optional_x_sce_host_invoker_t table;
+    statechart_host_invoker_optional_invoker_of_x_sce_host_t table;
     lookup_host_t host;
     if (!boot_asking(&sm, &table, &host)) {
         statechart_host_invoker_optional_destroy(&sm);
@@ -279,7 +279,7 @@ static int the_int64_extremes_arrive_exactly(void) {
 // publishes the very values the typed completion of the same record publishes.
 static int the_wire_text_of_a_64_bit_field_is_its_quoted_digits(void) {
     static statechart_host_invoker_optional_t sm;
-    statechart_host_invoker_optional_x_sce_host_invoker_t table;
+    statechart_host_invoker_optional_invoker_of_x_sce_host_t table;
     lookup_host_t host;
     if (!boot_asking(&sm, &table, &host)) {
         statechart_host_invoker_optional_destroy(&sm);
@@ -306,7 +306,7 @@ static int the_wire_text_of_a_64_bit_field_is_its_quoted_digits(void) {
 // is, and the machine reads no answer.
 static int a_completion_that_leaves_a_key_out_is_refused(void) {
     static statechart_host_invoker_optional_t sm;
-    statechart_host_invoker_optional_x_sce_host_invoker_t table;
+    statechart_host_invoker_optional_invoker_of_x_sce_host_t table;
     lookup_host_t host;
     if (!boot_asking(&sm, &table, &host)) {
         statechart_host_invoker_optional_destroy(&sm);

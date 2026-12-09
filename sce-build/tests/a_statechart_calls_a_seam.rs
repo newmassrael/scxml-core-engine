@@ -827,7 +827,7 @@ fn the_c11_machine_calls_the_operation_through_its_hosts_caller() {
     }
     assert!(
         code.lines()
-            .all(|line| !(line.contains("_invoker_t") && line.contains("seam"))),
+            .all(|line| !(line.contains("_invoker_of_") && line.contains("seam"))),
         "no invoker's table is declared for the type of a call of a seam:\n{code}"
     );
 }
