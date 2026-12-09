@@ -126,8 +126,9 @@ fn a_normal_form_is_written_into_a_text_of_its_operands_bound_times_its_growth()
         format!("::sce_forge_runtime::portable::SceString::<{bound}, SceStorage>::written("),
         "::core::ops::Deref::deref(&".to_string(),
         "::sce_forge_runtime::regexp::nfkc)".to_string(),
-        // A place of the normal form's bound is proven to hold it.
-        format!("SceString::<{bound}, SceStorage>::within::<{bound}>("),
+        // A place of the normal form's bound is proven to hold it, and takes it
+        // where it stands (docs/adr/0175, amendment of 2026-12-09).
+        format!("self.v_out.assign_within::<{bound}>("),
     ] {
         assert!(
             unit.contains(&printed),
@@ -139,7 +140,7 @@ fn a_normal_form_is_written_into_a_text_of_its_operands_bound_times_its_growth()
     for printed in [
         "::sce_forge_runtime::portable::SceString::<96, SceStorage>::written(",
         "::sce_forge_runtime::regexp::nfc)",
-        "SceString::<96, SceStorage>::within::<96>(",
+        "self.v_out.assign_within::<96>(",
     ] {
         assert!(
             unit.contains(printed),

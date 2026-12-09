@@ -12,8 +12,9 @@
 # to name the field and a value that fits to be written back as it was read. The
 # mutants take one decision away each:
 #
-#   a byte string written past a record field's bound is taken as the empty one, and
-#     neither leaves the record as it was nor raises error.execution (the field is a
+#   a byte string written past a record field's bound is let through unrefused: the
+#     field, written where it stands, is left as it was, but no error.execution is
+#     raised (the field is a
 #     `SceBytes<8>`, whose bound is its type's, docs/adr/0086 section 7.4: a write
 #     that skipped the check would not compile, so the refusal is what is left to
 #     take away);
@@ -30,10 +31,12 @@ mutation_targets sce-build/src/forge/static_lowering.rs
 mutation_targets backends/rust/runtime/src/saved_state.rs
 mutation_oracles backends/rust/tests/tests/static_scenarios.rs backends/rust/tests/tests/static_datamodel.rs sce-build/tests/fixtures/static_datamodel/scenarios/static_record_bytes.json
 
+# The field is written where it stands (docs/adr/0175, amendment of
+# 2026-12-09); the mutant swallows the refusal its write answers.
 mutation_case "a byte string past a record field's bound is not refused" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value})?\",",
-     "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value}).unwrap_or_default()\",")
+     "            HeldValue::Bytes { .. } => format!(\"{place}.assign_from_slice(&{value})?;\"),",
+     "            HeldValue::Bytes { .. } => format!(\"let _ = {place}.assign_from_slice(&{value});\"),")
 PY
 
 mutation_case "a saved record's bytes are read back unbounded" <<'PY'

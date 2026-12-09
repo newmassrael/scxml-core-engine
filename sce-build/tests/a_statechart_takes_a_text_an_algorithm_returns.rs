@@ -349,23 +349,24 @@ fn the_interpreter_refuses_a_text_call_by_name() {
 /// What Rust spells for each call of [`CASES`], in order, every space removed:
 /// a text is written into an empty `SceString` of the return's bound in the
 /// machine's storage, which the call hands the algorithm last, its failure
-/// handed on by `?`, and the variable takes it by the store a text proved to
-/// fit takes (the bound is 16 on both sides); a byte string is written into an
-/// empty `SceBytes` by a call that answers nothing, since the algorithm
-/// declares no `may-fail` and every append of it is proven within its bound
-/// (SCE_FORGE.md §4.12), and held to the variable's bound; a byte string
+/// handed on by `?`, and the variable takes it where it stands by the store a
+/// text proved to fit takes (the bound is 16 on both sides); a byte string is
+/// written into an empty `SceBytes` by a call that answers nothing, since the
+/// algorithm declares no `may-fail` and every append of it is proven within
+/// its bound (SCE_FORGE.md §4.12), and held to the variable's bound where it
+/// stands (docs/adr/0175, amendment of 2026-12-09); a byte string
 /// handed over is lent by `&`, which Rust reads as the `&[u8]` the parameter
 /// takes.
 const RUST_SPELLINGS: [&[&str]; 3] = [
     &[
         "letmutsce_out=<SceStorageas::sce_forge_runtime::portable::ListStorage>::empty_text();",
         ",&mutsce_out)?;sce_out}",
-        "SceString::<16,SceStorage>::within::<16>(",
+        "self.v_out.assign_within::<16>(",
     ],
     &[
         "letmutsce_out=<SceStorageas::sce_forge_runtime::portable::ListStorage>::empty_list();",
         ",&mutsce_out);sce_out}",
-        "SceBytes::<16,SceStorage>::from_slice(",
+        "self.v_out.assign_from_slice(",
     ],
     &["&(self.v_frame)"],
 ];

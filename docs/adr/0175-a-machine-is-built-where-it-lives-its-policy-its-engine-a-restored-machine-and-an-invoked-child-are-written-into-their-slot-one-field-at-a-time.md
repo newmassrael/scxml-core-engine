@@ -17,6 +17,8 @@
   `sce_on_exit_<State>`, `sce_transition_content_<n>`), which the hooks call by number.
 - Amended (2026-12-02): D9, a list a generated algorithm returns is taken into a Rust list variable with the list
   held once, in the destination the call writes, and copied into the variable where it stands.
+- Amended (2026-12-09): D10, a text or a byte string stored whole into a bounded place of a Rust machine is written
+  where the place stands, refused whole past the bound, so no value of the place's bound is built beside it.
 - Amends: ADR 0070 (the engine's starting values are constants written where the engine lives), whose
   `Engine::new_in_place` this completes for the policy, a restore and a child session; ADR 0045 (save and restore, a
   child resumed where it stood); ADR 0112 (the keyed session pool restores into its slots).
@@ -167,6 +169,55 @@ it, in a build with debug assertions. It measures the least stack the call alone
 each try a process of its own since an overflow aborts the process it happens in, and holds the statement to
 returning on that stack and a quarter of the list more, where the same assignment with the block written as a value
 overflows it.
+
+### D10. A text or a byte string is written where its place stands (2026-12-09)
+
+A statechart's `<assign location="kept" expr="_event.data.user_data"/>` into a `bytes[262140]` variable was written
+`self.v_kept = SceBytes::<262140, SceStorage>::from_slice(&ev.user_data)?;`: the checked constructor builds a value
+of the variable's bound, its `Result` and the value it unwraps are each a temporary of that bound in the frame of
+the content function, and the value is then moved into the variable. In a machine that keeps its collections in
+place (`Inline`) that is a quarter of a megabyte on the stack for one statement, the defect D2 removes from a
+constructor and D9 from a list a call returns, in the store of every text and byte string. A host on threads with
+small stacks cannot run such a statement at all.
+
+A Rust machine writes a text or a byte string stored whole into a bounded place where the place stands, by the
+portable crate's own replacement of what the place holds: `assign_from_slice` for a byte string and `assign_str` for
+a text, each of which refuses a value past the bound whole, before it writes, and leaves the place as it was, the
+failure received as the constructor's was (the block ends); and, for a text the build proved to fit
+(docs/adr/0133), `SceString::assign_within::<L>`, which judges the proof against the place's bound when the machine
+is compiled and fails nowhere, as `within::<L>` does. No value of the place's bound is built beside it.
+`StaticTarget::write_held` spells the write, `None` for every other target; `HeldValue` is the one classification of
+how a store is held to its bound, which both the write in place and a target's value of the place's type
+(`HeldValue::bounded`) read.
+
+It applies to every store of a whole text or byte string into a bounded place: an `<assign>` to a variable, to a
+field of a record variable, to a field of the present value of an optional record, and to the member a union's case
+leaves; the variable a `<sce:call>` stores its answer in; the variable a `<sce:render>` writes; and the variable an
+`idlocation` takes a generated id into. A value that reads the variable its place is in (`x = x + 'a'`,
+`rec.a = rec.b`) is computed whole first, as an assignment computes it, since the place cannot be written while the
+value still borrows it (`Rewrites::written_apart`). The value itself is lowered borrowed, as the constructor was
+handed it, so a value a call returns is held once, in the call's destination (D9).
+
+What is not changed: a construction still holds its largest field on the stack once (D2), so a machine whose
+variable is of a quarter of a megabyte is built where a stack has room for it and run anywhere; an element appended
+to a list, a value put into a map and a record made whole are built as the value they are, of the element's or the
+field's bound. The C11 lane copies a text and a byte string into the buffer the place is (`memmove`), and the C++,
+Go, Kotlin, Python and Swift lanes hold both on the heap, so none of them builds a value of the bound on the stack,
+and none changes.
+
+Held by tests: `a_string_written_into_a_rust_variable_is_copied_into_its_bounded_type` (the statements), the Rust
+spellings of `a_statechart_takes_a_text_an_algorithm_returns`,
+`an_optional_record_is_held_read_and_written_where_proven`, `a_byte_string_is_written_as_base64url_and_hex_text` and
+`a_text_is_normalised_by_the_pinned_unicode_data`, the portable crate's
+`a_text_proven_to_fit_is_written_where_it_stands`, and
+`a_row_of_its_whole_bound_is_received_on_a_stack_of_half_the_bound` (`backends/rust/forge-conformance`), whose
+machine keeps user data of 262140 bytes in a variable of that bound on a stack of 128 KiB, under a link's drive and
+off it.
+
+Alternatives rejected: boxing the value the constructor builds (the box is made of a value built first on the stack,
+and allocates the bound); writing into a scratch of the place's type and swapping it in (two values of the bound,
+one of them on the stack); and relying on the optimiser to fold the move away (the alternatives below refuse it for
+D7, and an `Inline` statement at the debug build's level keeps it).
 
 ## Alternatives considered
 

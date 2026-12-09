@@ -4028,6 +4028,25 @@ pub trait StaticTarget {
     fn assign_bytes(&self, target: &str, value: &str) -> String {
         self.assign(target, value)
     }
+    /// Whether the target writes a text or a byte string stored whole into a
+    /// bounded place where the place stands ([`Self::write_held`]), rather than
+    /// assigning it a value held to the bound. `false` by default.
+    fn writes_held_in_place(&self) -> bool {
+        false
+    }
+    /// The statement that writes `value`, a text or a byte string lowered as
+    /// [`Self::bounded_string`] and [`Self::bounded_bytes`] are handed one and
+    /// not yet held to a bound, into `place` where the place stands, held to
+    /// the bound `held` says (docs/adr/0175, amendment of 2026-12-09): the place
+    /// takes the value whole, or refuses it whole where it is past the bound and
+    /// is left as it was, a failure received as the checked construction's is;
+    /// a text the build proved to fit is taken with nothing to fail. No value of
+    /// the place's bound is built beside the place. `None` for a target that
+    /// assigns the place a value held to the bound ([`HeldValue::bounded`]),
+    /// which is the default.
+    fn write_held(&self, _place: HeldPlace<'_>, _value: &str, _held: HeldValue) -> Option<String> {
+        None
+    }
     /// `target = value`.
     fn assign(&self, target: &str, value: &str) -> String;
     /// `target = <the list value holds>` for the list variable `target`, `value`
@@ -8122,10 +8141,38 @@ impl StaticTarget for RustTarget {
     fn assign_field_copy(&self, target: &str, field: &str, source: &str) -> Option<String> {
         self.assign_copy(&format!("{target}.{field}"), source)
     }
+    // A text and a byte string are written where the place stands, by the
+    // portable crate's own replacement of what the place holds, which refuses
+    // a value past the bound whole and leaves the place as it was. An
+    // assignment of the value the checked constructor builds would hold that
+    // value, at the place's bound, in the frame of the statement and move it in
+    // (docs/adr/0175, amendment of 2026-12-09). The place is spelled as the
+    // assignment of each kind of place spells it ([`Self::assign`],
+    // [`Self::assign_field`], [`Self::assign_present_field`]).
+    fn writes_held_in_place(&self) -> bool {
+        true
+    }
+    fn write_held(&self, place: HeldPlace<'_>, value: &str, held: HeldValue) -> Option<String> {
+        let place = match place {
+            HeldPlace::Place(place) => place.to_string(),
+            HeldPlace::Field { record, field } => format!("{record}.{field}"),
+            HeldPlace::PresentField { record, field } => {
+                crate::forge::rust_optional::proven_field_place(record, field)
+            }
+        };
+        Some(match held {
+            HeldValue::Text {
+                proven: Some(bound),
+                ..
+            } => format!("{place}.assign_within::<{bound}>(&{value});"),
+            HeldValue::Text { proven: None, .. } => format!("{place}.assign_str(&{value})?;"),
+            HeldValue::Bytes { .. } => format!("{place}.assign_from_slice(&{value})?;"),
+        })
+    }
     // The count is the engine's the action is handed, and the id the engine's
-    // own text, which the variable's `SceString<N>` copies through its checked
-    // constructor ([`StaticTarget::assign_generated_id`]): lent as it is, never
-    // made a `String` only to be borrowed.
+    // own text, which the variable's `SceString<N>` copies where it stands
+    // ([`StaticTarget::assign_generated_id`]): lent as it is, never made a
+    // `String` only to be borrowed.
     fn fresh_send_id(&self) -> String {
         "engine.next_auto_send_id()".to_string()
     }
@@ -8141,17 +8188,13 @@ impl StaticTarget for RustTarget {
         }
     }
     // The id copied into the variable's own `SceString<N>`
-    // ([`Self::string_storage`]) through its checked constructor: an id past
-    // the bound is refused whole, never cut, since an id cut short names
-    // nothing a `<cancel>` could reach, and the expression answers `true` so
-    // the template raises error.execution.
+    // ([`Self::string_storage`]) where the variable stands, as every text
+    // written to a variable is ([`Self::write_held`]): an id past the bound is
+    // refused whole, never cut, since an id cut short names nothing a
+    // `<cancel>` could reach, the variable is left as it was, and the
+    // expression answers `true` so the template raises error.execution.
     fn assign_generated_id(&self, target: &str, id: &str) -> String {
-        format!(
-            "match {}::SceString::from_text(&{id}) {{ Ok(sce_id) => {{ {} false }} \
-             Err(_) => true }}",
-            crate::forge::composed_lowering::RUST_PORTABLE,
-            self.assign(target, "sce_id")
-        )
+        format!("{target}.assign_str(&{id}).is_err()")
     }
     // Debug formatting, as the script-engine arm of the same template logs a
     // value: a record has no `Display`, and one spelling serves every type. An
@@ -11846,6 +11889,141 @@ impl FieldValue {
             Self::Plain
         }
     }
+}
+
+/// How a text or a byte string stored whole into a place is held to the
+/// place's bound ([`Rewrites::held_value`]): what a target that writes it
+/// where the place stands holds it by ([`StaticTarget::write_held`]), and what
+/// one that assigns the place a value builds that value by
+/// ([`HeldValue::bounded`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldValue {
+    /// A text held to `capacity` UTF-8 bytes; `proven` is the bound the build
+    /// proved the text never passes, no more than `capacity` (docs/adr/0133),
+    /// where it proved one: the store then cannot fail.
+    Text { capacity: u32, proven: Option<u64> },
+    /// A byte string held to `capacity` bytes.
+    Bytes { capacity: u32 },
+}
+
+impl HeldValue {
+    /// `value` held to the bound as a value of the place's own type: by
+    /// `target`'s construction of a text proven to fit, which cannot fail
+    /// ([`StaticTarget::fitting_string`]), and by its checked construction
+    /// otherwise ([`StaticTarget::bounded_string`],
+    /// [`StaticTarget::bounded_bytes`]).
+    fn bounded(self, target: &dyn StaticTarget, value: &str) -> String {
+        match self {
+            Self::Text {
+                capacity,
+                proven: Some(bound),
+            } => target.fitting_string(value, bound, capacity),
+            Self::Text {
+                capacity,
+                proven: None,
+            } => target.bounded_string(value, capacity),
+            Self::Bytes { capacity } => target.bounded_bytes(value, capacity),
+        }
+    }
+
+    /// Whether the store of a value whose own computation fails where
+    /// `value_fails` can fail: wherever the bound is not proven, past it.
+    fn can_fail(self, value_fails: bool) -> bool {
+        match self {
+            Self::Text {
+                proven: Some(_), ..
+            } => value_fails,
+            Self::Text { proven: None, .. } | Self::Bytes { .. } => true,
+        }
+    }
+
+    /// `value` held to the bound ([`Self::bounded`]), and whether the store
+    /// can fail ([`Self::can_fail`]).
+    fn hold(self, target: &dyn StaticTarget, value: Receiving) -> Receiving {
+        Receiving {
+            text: self.bounded(target, &value.text),
+            can_fail: self.can_fail(value.can_fail),
+        }
+    }
+
+    /// `value` as a place written where it stands takes it
+    /// ([`StaticTarget::write_held`]): as it is, the store failing where
+    /// [`Self::hold`]'s would.
+    fn in_place(self, value: Receiving) -> Receiving {
+        Receiving {
+            can_fail: self.can_fail(value.can_fail),
+            ..value
+        }
+    }
+
+    /// How [`write_place`] writes the value [`Self::bounded`] makes.
+    fn kind(self) -> FieldValue {
+        match self {
+            Self::Text { .. } => FieldValue::Text,
+            Self::Bytes { .. } => FieldValue::Bytes,
+        }
+    }
+}
+
+/// A place a text or a byte string is written into where it stands
+/// ([`StaticTarget::write_held`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldPlace<'a> {
+    /// A place the walk spelled whole: a variable, as the machine reaches it
+    /// ([`StaticTarget::assign`]), or the member a union's case leaves.
+    Place(&'a str),
+    /// Field `field` ([`StaticTarget::record_field`]) of the record variable
+    /// the machine reaches as `record` ([`StaticTarget::assign_field`]).
+    Field { record: &'a str, field: &'a str },
+    /// Field `field` of the present value of the optional record variable
+    /// `record` ([`StaticTarget::assign_present_field`]).
+    PresentField { record: &'a str, field: &'a str },
+}
+
+/// The statement that writes `value`, a text or a byte string not yet held to
+/// a bound, into `location`, a variable or a field of a record variable, where
+/// the place stands, held to the bound `held` says
+/// ([`StaticTarget::write_held`], docs/adr/0175, amendment of 2026-12-09); on
+/// a target with no such spelling, the value held to the bound
+/// ([`HeldValue::bounded`]) written as [`write_place`] writes it.
+fn write_held_place(
+    rewrites: &Rewrites<'_>,
+    renames: &HashMap<&str, &str>,
+    location: &str,
+    value: &str,
+    held: HeldValue,
+) -> String {
+    let target = rewrites.target;
+    let location = location.trim();
+    let field = field_location(location, rewrites).map(|(var, field)| {
+        (
+            var,
+            renames.get(var).copied().unwrap_or(var),
+            target.record_field(field.trim()),
+        )
+    });
+    let place = match &field {
+        Some((var, record, field)) if rewrites.optional_records.contains_key(*var) => {
+            HeldPlace::PresentField {
+                record: *record,
+                field: field.as_str(),
+            }
+        }
+        Some((_, record, field)) => HeldPlace::Field {
+            record: *record,
+            field: field.as_str(),
+        },
+        None => HeldPlace::Place(renames.get(location).copied().unwrap_or(location)),
+    };
+    target.write_held(place, value, held).unwrap_or_else(|| {
+        write_place(
+            rewrites,
+            renames,
+            location,
+            &held.bounded(target, value),
+            held.kind(),
+        )
+    })
 }
 
 /// The statement that writes `value` into `field` (as [`StaticTarget::record_field`]
@@ -17488,7 +17666,7 @@ impl Rewrites<'_> {
     /// bound the variable declares, whatever the value came from, so past it
     /// the store fails as any other does, writing nothing and ending its block
     /// (§scxml-4.9), and a text the build proves fits stored with nothing to
-    /// fail ([`Self::held_text`]); any other value as it is. The one rule an
+    /// fail ([`Self::held_value`]); any other value as it is. The one rule an
     /// `<assign>` and the location of a `<sce:call>` store by.
     fn held_to_bound(
         &self,
@@ -17497,41 +17675,72 @@ impl Rewrites<'_> {
         ctx: &crate::forge::types::TypeCtx<'_>,
         value: Receiving,
     ) -> Receiving {
-        if let Some(capacity) = self.strings.get(location) {
-            self.held_text(written, ctx, *capacity, value)
-        } else if let Some(capacity) = self.bytes.get(location) {
-            // ... and so is a byte string, in bytes.
-            Receiving {
-                text: self.target.bounded_bytes(&value.text, *capacity),
-                can_fail: true,
-            }
-        } else {
-            value
+        match self.held_value(location, written, ctx) {
+            Some(held) => held.hold(self.target, value),
+            None => value,
         }
     }
 
-    /// `value`, the text the expression `written` computes in `ctx`, held to a
-    /// place of `capacity` bytes (docs/adr/0133): as it is where the build
-    /// proves the text is never longer ([`fitting_text_bound`]), so the store
-    /// cannot fail and only the value's own failures remain; through the
-    /// target's checked construction otherwise, which fails past the bound.
-    /// The one rule every store of a text into a bounded place classifies by.
-    fn held_text(
+    /// How a text or a byte string the expression `written` computes in
+    /// `ctx`, stored whole into the variable `location`, is held to the bound
+    /// the place declares ([`Self::held_to_bound`]): a text proven to fit
+    /// ([`fitting_text_bound`]) with nothing to fail, any other text and a byte
+    /// string checked. `None` for a place of any other value.
+    fn held_value(
         &self,
+        location: &str,
         written: &str,
         ctx: &crate::forge::types::TypeCtx<'_>,
-        capacity: u32,
-        value: Receiving,
-    ) -> Receiving {
-        match fitting_text_bound(written, ctx, capacity) {
-            Some(bound) => Receiving {
-                text: self.target.fitting_string(&value.text, bound, capacity),
-                can_fail: value.can_fail,
-            },
-            None => Receiving {
-                text: self.target.bounded_string(&value.text, capacity),
-                can_fail: true,
-            },
+    ) -> Option<HeldValue> {
+        if let Some(capacity) = self.strings.get(location) {
+            Some(HeldValue::Text {
+                capacity: *capacity,
+                proven: fitting_text_bound(written, ctx, *capacity),
+            })
+        } else {
+            // ... and so is a byte string, in bytes.
+            self.bytes.get(location).map(|capacity| HeldValue::Bytes {
+                capacity: *capacity,
+            })
+        }
+    }
+
+    /// [`Self::held_value`] of a store the target writes where the place
+    /// stands ([`Self::written_apart`]), so it is written by
+    /// [`write_held_place`] with the value as it is ([`HeldValue::in_place`]).
+    /// `None` where the store is held to the bound by a value of the place's
+    /// type ([`Self::held_to_bound`]).
+    fn held_where_it_stands(
+        &self,
+        location: &str,
+        written: &str,
+        ctx: &crate::forge::types::TypeCtx<'_>,
+    ) -> Option<HeldValue> {
+        self.held_value(location, written, ctx)
+            .filter(|_| self.written_apart(location, written))
+    }
+
+    /// Whether the value the expression `written` computes can be written into
+    /// `location` where the place stands (docs/adr/0175, amendment of
+    /// 2026-12-09): the target writes a bounded place so
+    /// ([`StaticTarget::writes_held_in_place`]), and the value reads nothing
+    /// of the variable the place is in. A value that reads the place it
+    /// replaces (`x = x + 'a'`) is computed whole first, as an assignment
+    /// computes it, so the place is never written while the value still reads
+    /// it.
+    fn written_apart(&self, location: &str, written: &str) -> bool {
+        if !self.target.writes_held_in_place() {
+            return false;
+        }
+        let root = location
+            .trim()
+            .split(['.', '['])
+            .next()
+            .unwrap_or_default()
+            .trim();
+        match crate::forge::expr::read_identifiers(written) {
+            Ok(names) => !names.iter().any(|name| name == root),
+            Err(_) => false,
         }
     }
 
@@ -30996,17 +31205,37 @@ fn lower_action(
             {
                 let slot = crate::forge::expr::infer_expr_type(&action.location, ctx)
                     .unwrap_or(InferredType::Unknown);
+                // A member written where it stands takes the value as it is,
+                // held to the member's bound there (docs/adr/0175, amendment of
+                // 2026-12-09).
+                let stands = matches!(
+                    &written,
+                    crate::forge::composed_lowering::UnionMemberWrite::Place(_)
+                ) && rewrites.written_apart(&action.location, &action.expr);
+                let mut held_in_place = None;
+                let mut hold_member = |held: HeldValue, value: Receiving| {
+                    if stands {
+                        held_in_place = Some(held);
+                        held.in_place(value)
+                    } else {
+                        held.hold(target, value)
+                    }
+                };
                 let value = match field.ty {
                     crate::forge::value_type::ValueType::Text { max } => {
                         let value = lower_bounded(&action.expr, slot)?;
-                        rewrites.held_text(&action.expr, ctx, max.max, value)
+                        let proven = fitting_text_bound(&action.expr, ctx, max.max);
+                        hold_member(
+                            HeldValue::Text {
+                                capacity: max.max,
+                                proven,
+                            },
+                            value,
+                        )
                     }
                     crate::forge::value_type::ValueType::Bytes { max } => {
                         let value = lower_bounded(&action.expr, slot)?;
-                        Receiving {
-                            text: target.bounded_bytes(&value.text, max.max),
-                            can_fail: true,
-                        }
+                        hold_member(HeldValue::Bytes { capacity: max.max }, value)
                     }
                     crate::forge::value_type::ValueType::Scalar(_)
                     | crate::forge::value_type::ValueType::Optional { .. }
@@ -31041,7 +31270,12 @@ fn lower_action(
                 }
                 let write = |v: &str| match &written {
                     crate::forge::composed_lowering::UnionMemberWrite::Place(place) => {
-                        target.assign(place, v)
+                        match held_in_place {
+                            Some(held) => target
+                                .write_held(HeldPlace::Place(place), v, held)
+                                .unwrap_or_else(|| target.assign(place, &held.bounded(target, v))),
+                            None => target.assign(place, v),
+                        }
                     }
                     crate::forge::composed_lowering::UnionMemberWrite::Holder { holder, next } => {
                         target.assign(holder, &next(v))
@@ -31175,8 +31409,25 @@ fn lower_action(
                 _ => lower(&action.expr, slot)?,
             };
             // A string variable holds at most what it declared, whatever the
-            // value came from ([`Rewrites::held_to_bound`]).
-            value = rewrites.held_to_bound(location, &action.expr, ctx, value);
+            // value came from ([`Rewrites::held_to_bound`]): written where the
+            // variable stands on a target that writes it so, which then builds
+            // no value of the bound beside it (docs/adr/0175, amendment of
+            // 2026-12-09).
+            let held = rewrites.held_where_it_stands(location, &action.expr, ctx);
+            value = match held {
+                Some(held) => held.in_place(value),
+                None => rewrites.held_to_bound(location, &action.expr, ctx, value),
+            };
+            let store = |v: &str| match held {
+                Some(held) => write_held_place(rewrites, renames, location, v, held),
+                None => write_place(
+                    rewrites,
+                    renames,
+                    location,
+                    v,
+                    FieldValue::of(location, rewrites),
+                ),
+            };
             let construct = format!("<assign location='{location}'>");
             let record_field = field_location(location, rewrites);
             // A target that rewrites the document itself writes a record's
@@ -31196,20 +31447,7 @@ fn lower_action(
             (action.native_code, action.native_fails) = match record_field {
                 // A string field is written as the bound it was held to says,
                 // which a target that holds it in a buffer copies into it.
-                Some(_) => statement(
-                    &value,
-                    slot,
-                    &|v| {
-                        write_place(
-                            rewrites,
-                            renames,
-                            location,
-                            v,
-                            FieldValue::of(location, rewrites),
-                        )
-                    },
-                    construct,
-                ),
+                Some(_) => statement(&value, slot, &store, construct),
                 None => {
                     let name = renames.get(location).copied().unwrap_or(location);
                     // A list variable takes what an imported algorithm returns
@@ -31275,13 +31513,7 @@ fn lower_action(
                         if returned_list.is_some() || state_list.is_some() {
                             target.assign_list(name, v)
                         } else {
-                            write_place(
-                                rewrites,
-                                renames,
-                                location,
-                                v,
-                                FieldValue::of(location, rewrites),
-                            )
+                            store(v)
                         }
                     };
                     // A list a call writes into the storage its machine holds is
@@ -31709,15 +31941,33 @@ fn lower_action(
                 rewrites.note_element(action.spellings.get("template"), &action.native_code);
                 return Ok(reads_payload);
             }
+            // ... written where the variable stands on a target that writes it
+            // so, held to the variable's bound there, where no hole's value
+            // reads the variable (docs/adr/0175, amendment of 2026-12-09).
+            let held = HeldValue::Text {
+                capacity,
+                proven: None,
+            };
+            let stands = target.writes_held_in_place()
+                && action
+                    .render_sets
+                    .iter()
+                    .all(|set| rewrites.written_apart(&location, &set.expr));
             let value = Receiving {
-                text: bounded,
+                text: if stands { rendered } else { bounded },
                 can_fail: true,
             };
             let logged = target
                 .render_log(&rewrites.document, &alias, &location)
                 .unwrap_or_default();
             let write = |v: &str| {
-                let written = target.assign_string(&name, v);
+                let written = if stands {
+                    target
+                        .write_held(HeldPlace::Place(&name), v, held)
+                        .unwrap_or_else(|| target.assign_string(&name, &held.bounded(target, v)))
+                } else {
+                    target.assign_string(&name, v)
+                };
                 if logged.is_empty() {
                     written
                 } else if written.ends_with(';') || written.ends_with('}') {
@@ -31953,8 +32203,13 @@ fn lower_action(
                     ))
                 })?;
             // A text or a byte string is held to the bound of the variable it is
-            // stored into, as an `<assign>` holds it.
-            let value = rewrites.held_to_bound(location, written, &statement_ctx, value);
+            // stored into, as an `<assign>` holds it, where the variable stands
+            // on a target that writes it so.
+            let held = rewrites.held_where_it_stands(location, written, &statement_ctx);
+            let value = match held {
+                Some(held) => held.in_place(value),
+                None => rewrites.held_to_bound(location, written, &statement_ctx, value),
+            };
             // Each map the call writes in place, in the order of the parameters
             // that take it, as the target names it and holds it.
             let mut lent_parts = Vec::new();
@@ -31992,14 +32247,15 @@ fn lower_action(
                 })
                 .collect();
             let name = renames.get(location).copied().unwrap_or(location);
-            let write = |v: &str| {
-                write_place(
+            let write = |v: &str| match held {
+                Some(held) => write_held_place(rewrites, renames, location, v, held),
+                None => write_place(
                     rewrites,
                     renames,
                     location,
                     v,
                     FieldValue::of(location, rewrites),
-                )
+                ),
             };
             let failed = failed(format!("<sce:call expr='{written}'>"));
             let call = InPlaceCall {
@@ -39208,8 +39464,9 @@ mod tests {
         )
     }
 
-    // Pinned by `RustTarget::checked_literal`, `RustTarget::fitting_string`
-    // and `emit_rust_copied` (docs/adr/0086, section 7.4; docs/adr/0133).
+    // Pinned by `RustTarget::checked_literal`, `RustTarget::write_held` and
+    // `emit_rust_copied` (docs/adr/0086, section 7.4; docs/adr/0133;
+    // docs/adr/0175, amendment of 2026-12-09).
     #[test]
     fn a_string_written_into_a_rust_variable_is_copied_into_its_bounded_type() {
         let (inits, statements) = lowered_strings(Language::Rust);
@@ -39222,27 +39479,25 @@ mod tests {
                 "::sce_rust_runtime::portable::sce_text!(16, SceStorage, \"x\")",
             ],
         );
-        // A literal and a read of another variable are lent to the constructor
-        // of the place, which copies them: never made owned first. Each fits the
-        // place's bound by what the build proves of it (a literal of 4 bytes, a
-        // variable of 16), so the constructor is the one that takes the proof and
-        // answers no `Result` (docs/adr/0133).
+        // A literal and a read of another variable are lent to the place,
+        // which copies them where it stands: never made owned first, and no
+        // text of the place's bound built beside it (docs/adr/0175, amendment
+        // of 2026-12-09). Each fits the place's bound by what the build proves
+        // of it (a literal of 4 bytes, a variable of 16), so the write is the
+        // one that takes the proof and answers no `Result` (docs/adr/0133).
         assert_eq!(statements.len(), 2, "{statements:?}");
         assert!(
-            statements[0].contains(
-                "::sce_rust_runtime::portable::SceString::<16, SceStorage>::within::<4>(&\"busy\")"
-            ),
+            statements[0].contains("self.v_label.assign_within::<4>(&\"busy\");"),
             "{statements:?}"
         );
         assert!(
-            statements[1].contains(
-                "::sce_rust_runtime::portable::SceString::<16, SceStorage>::within::<16>(&&self.v_label[..])"
-            ),
+            statements[1].contains("self.v_other.assign_within::<16>(&&self.v_label[..]);"),
             "{statements:?}"
         );
         for statement in &statements {
             assert!(!statement.contains(".to_string()"), "{statements:?}");
             assert!(!statement.contains('?'), "{statements:?}");
+            assert!(!statement.contains("SceString::<16"), "{statements:?}");
         }
     }
 
