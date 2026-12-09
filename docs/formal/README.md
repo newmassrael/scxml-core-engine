@@ -318,8 +318,12 @@ and gives the machine nothing. Where the machine is at rest then, the properties
 that step, the states and the data as they were, no event taken (`ObserveDue`); inside a macrostep the send joins
 those the observation at its end holds. Refused by name, each as a part of the `<send>`: an `eventexpr` that reads
 its name from any other place, a `targetexpr` that may name a peer of a deployment or an instance of an open machine, a
-target that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`), written or among the `sce:targets`,
-and a `<content>` that is an XML document. A `<content>` that is no record a place holds is the one value the event
+session's location (`sce://scxml/<id>`) that decodes to no text, and a `<content>` that is an XML document. A target
+that names a session by its id (`#_scxml_<id>`, `sce://scxml/<id>`), written or among the `sce:targets`, is the
+session itself or nothing (docs/adr/0214, S9 to S12): the model chooses the session's id once as it starts, among the
+ids its targets name and one none of them names (`_x_sessionid`, a field of the model's own), and a send to the empty
+id or to the id chosen is the session's own external queue, a send to any other `error.communication`. There is no
+route by a session's id between the members of a deployment, and a product makes none. A `<content>` that is no record a place holds is the one value the event
 carries, what its expression computes or the text a body spells, of one kind in every send of the event, refused
 where the event is also given in another form (a schema of fields, a raise or a send of no value, the environment,
 the platform, a seam call's answers among them), where an `eventexpr` computes its name, and where the value may be
@@ -810,6 +814,8 @@ lane's trace port wrote: each step the interpreter took (`start`, `eventless`, `
 the event, the rows fired, the states exited and entered in order, and the configuration, and from version 2 of the
 format the variables once the step was over (`datamodel`, in the saved form), the data of the event it took
 (`data`) and the calls of its host it made (`called`), each of which the judge holds the step to (ADR 0156, D17).
+The datamodel is held over the fields the saved form has: a field of the model's own, the session's id, the turn's
+instant or what a lift reads, is no variable a run says, and is left to the model (ADR 0214, S12).
 The judge writes a module that holds the run as a sequence and constrains to it the next-state relation of the module
 `traces.json` names (trace validation), and TLC accepts the run or names the first step no behaviour explains. A
 run TLC accepts is accepted again by Apalache, over the module and the configuration the run's `symbolic` names
