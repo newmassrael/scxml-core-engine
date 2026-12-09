@@ -7573,3 +7573,15 @@ Landing: the commit that adds this section. No generated tree moves.
   one that serializes it sees the field only where it is written.
 - **`SubscribableConfig` gains `tombstones`, `tombstone_retention_ms` and `max_viewers`**, each an `Option`
   that the deployment's reading refuses `None` for where the bound is owed.
+
+## A subscription is signed, its value is the document's, and its cursors fit a body (ADR 0152, D1, D3, D4 and D9)
+
+Landing: the commit that adds this section. No generated tree moves.
+
+- **`DeployError` gains `SubscribableUnsigned { machine, binding, field, publisher, value, reason }`**,
+  `mesh/deploy-subscribable-unsigned`. **`CodegenError` gains `SubscribableMismatch { machine, value, reason }` and
+  `SubscribableCursorsExceedBody { machine, value, audience, binding, reason }`**,
+  `mesh/codegen-subscribable-mismatch` and `mesh/codegen-subscribable-cursors-exceed-body`. A consumer that matches
+  either enum exhaustively adds the arms.
+- **`ResolvedView` gains `key: Vec<String>`**, the columns of a row that key the view's rows. A consumer that builds
+  one by its fields writes the result's key.

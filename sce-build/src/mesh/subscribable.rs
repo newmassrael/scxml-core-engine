@@ -51,8 +51,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use crate::mesh::deploy::{DeployConfig, MachineConfig, MAX_MESH_MILLIS};
-use crate::mesh::error::{DeployError, SubscribableAt, SubscriptionRole};
+use crate::forge::value_type::{cbor_head_len, codec_cbor_max_len, TypeEnv, ValueType};
+use crate::mesh::deploy::{DeployConfig, MachineConfig, MAX_MESH_MILLIS, MAX_SESSION_KEY_BYTES};
+use crate::mesh::error::{CodegenError, DeployError, SubscribableAt, SubscriptionRole};
+use crate::mesh::principal::DEFAULT_AUTHENTICATOR;
+use crate::model::SCXMLModel;
 
 /// The audience word for a view with a viewer.
 const VIEWER: &str = "viewer";
@@ -314,12 +317,18 @@ pub fn validate(cfg: &DeployConfig) -> Result<(), DeployError> {
             }
         }
     }
-    // D8: an open machine's members hold subscriptions to a bound the
-    // deployment writes, exactly when an audience admits the machine.
+    // D3 and D9: the bindings that carry a subscription sign it, and D8: an
+    // open machine's members hold subscriptions to a bound the deployment
+    // writes, exactly when an audience admits the machine.
     let mut admitted: BTreeSet<&str> = BTreeSet::new();
     for (&publisher, &machine) in &machines {
         for entry in machine.subscribable.iter().flatten() {
-            admitted.extend(audience_of(&machines, publisher, entry));
+            for member in audience_of(&machines, publisher, entry) {
+                if let Some(&client) = machines.get(member) {
+                    signed(publisher, machine, member, client, &entry.value)?;
+                }
+                admitted.insert(member);
+            }
         }
     }
     for (&name, &machine) in &machines {
@@ -343,6 +352,73 @@ pub fn validate(cfg: &DeployConfig) -> Result<(), DeployError> {
             field: Some("max_subscriptions"),
             reason: reason.to_string(),
         });
+    }
+    Ok(())
+}
+
+/// Refuse, as [`DeployError::SubscribableUnsigned`], the bindings that join
+/// `publisher`, the machine `server`, to `member`, the machine `client`, when
+/// they do not sign the subscriptions to `value` (docs/adr/0152, D3 and D9):
+/// either under an authenticator other than `key`, under which an instance
+/// signs its requests, the server's without `sign:`, the key its responses
+/// are signed with, or the client's without `verify:`, the key it verifies
+/// them by. The server's binding is judged first.
+fn signed(
+    publisher: &str,
+    server: &MachineConfig,
+    member: &str,
+    client: &MachineConfig,
+    value: &str,
+) -> Result<(), DeployError> {
+    let sides = [
+        (
+            publisher,
+            server,
+            member,
+            "sign",
+            "it names no `sign:`, the key the server signs its responses with",
+        ),
+        (
+            member,
+            client,
+            publisher,
+            "verify",
+            "it names no `verify:`, the key the client verifies the server's responses by",
+        ),
+    ];
+    for (owner, config, peer, key, unwritten) in sides {
+        let Some((target, binding)) = config
+            .bindings
+            .iter()
+            .find(|(target, _)| target.name() == peer)
+        else {
+            continue;
+        };
+        let refuse = |field: &'static str, reason: String| DeployError::SubscribableUnsigned {
+            machine: owner.to_string(),
+            binding: target.as_str().to_string(),
+            field,
+            publisher: publisher.to_string(),
+            value: value.to_string(),
+            reason,
+        };
+        let authenticator = binding
+            .extra
+            .get("authenticator")
+            .and_then(|a| a.as_str())
+            .unwrap_or(DEFAULT_AUTHENTICATOR);
+        if authenticator != "key" {
+            return Err(refuse(
+                "authenticator",
+                format!(
+                    "it is under the `{authenticator}` authenticator, and only under `key` does \
+                     an instance sign its requests"
+                ),
+            ));
+        }
+        if !binding.extra.contains_key(key) {
+            return Err(refuse(key, unwritten.to_string()));
+        }
     }
     Ok(())
 }
@@ -390,11 +466,238 @@ fn bounds(entry: &SubscribableConfig) -> Result<(), (&'static str, String)> {
     }
 }
 
+/// The bytes of a generation (docs/adr/0152, D2): a UUID.
+const GENERATION_BYTES: u64 = 16;
+
+/// The entries of a `ValueSubscribe` record (docs/adr/0152, D4), each keyed by
+/// a one-byte integer.
+const VALUE_SUBSCRIBE_ENTRIES: u64 = 6;
+
+/// The length of the largest deterministic CBOR of a `ValueSubscribe` record
+/// (docs/adr/0152, D3 and D4) that names `value`, whose key `after` is at
+/// most `after` bytes, or `None` past 2^64 - 1: a map of six entries, each
+/// keyed by an integer below 24, of the subscription's number and the version
+/// (each a `uint64`, nine bytes at most), the value's name (a text), the key of
+/// its session (a byte string of at most [`MAX_SESSION_KEY_BYTES`] bytes), its
+/// generation (one of [`GENERATION_BYTES`]) and the key the next page starts
+/// after (a byte string that holds the CBOR array of its columns).
+pub fn value_subscribe_max_len(value: &str, after: u64) -> Option<u64> {
+    let string = |n: u64| cbor_head_len(n).checked_add(n);
+    let uint64 = Some(9);
+    [
+        uint64,
+        string(value.len() as u64),
+        string(u64::from(MAX_SESSION_KEY_BYTES)),
+        string(GENERATION_BYTES),
+        uint64,
+        string(after),
+    ]
+    .into_iter()
+    .try_fold(cbor_head_len(VALUE_SUBSCRIBE_ENTRIES), |total, entry| {
+        total.checked_add(1)?.checked_add(entry?)
+    })
+}
+
+/// The length of the largest deterministic CBOR array of the columns of a
+/// key, each a value of its type in `env` (docs/adr/0152, D3): the `k` a
+/// cursor names, after which the next page of a reset starts. A value of one
+/// row has no column, and its key is the empty array.
+fn key_max_len(columns: &[ValueType], env: &dyn TypeEnv) -> Result<u64, String> {
+    columns
+        .iter()
+        .try_fold(cbor_head_len(columns.len() as u64), |total, column| {
+            let column = codec_cbor_max_len(column, env).map_err(|why| why.to_string())?;
+            total
+                .checked_add(column)
+                .ok_or_else(|| "its size is past 2^64 - 1 bytes".to_string())
+        })
+}
+
+/// The largest key of the value `entry` names in `model`, the document of a
+/// machine that publishes it ([`key_max_len`]), or why it has none: `Err`
+/// where the document does not hold the value as the entry says, the reason
+/// of a [`CodegenError::SubscribableMismatch`]; `Ok(Err)` where its key has
+/// no largest size.
+fn subscribed_key(
+    model: &SCXMLModel,
+    entry: &SubscribableConfig,
+) -> Result<Result<u64, String>, String> {
+    let scope = crate::forge::value_path::statechart_scope(model);
+    if let Some(held) = model.views.iter().find(|held| held.id == entry.value) {
+        let Some(view) = &held.resolved else {
+            return Err(format!(
+                "names a variable that holds the view '{}', which the build has not read with \
+                 the document's imports",
+                held.view
+            ));
+        };
+        match (&entry.audience, view.viewer) {
+            (Audience::Machines(_), true) => {
+                return Err(format!(
+                    "names a variable that holds the view '{}', whose value is one per viewer, \
+                     and lists the machines whose instances are each given the same value: write \
+                     `audience: viewer`",
+                    held.view
+                ))
+            }
+            (Audience::Viewer, false) => {
+                return Err(format!(
+                    "names a variable that holds the view '{}', which has no viewer, and its \
+                     audience is `viewer`, each member given its own value: list the open \
+                     machines whose instances may subscribe",
+                    held.view
+                ))
+            }
+            (Audience::Machines(_), false) | (Audience::Viewer, true) => {}
+        }
+        let Some(row) = scope.records.get(&view.row) else {
+            return Ok(Err(format!(
+                "a row of the view is a record of '{}', which the document's types do not hold",
+                view.row
+            )));
+        };
+        let columns = view
+            .key
+            .iter()
+            .map(|column| {
+                row.fields
+                    .iter()
+                    .find(|(id, _)| id == column)
+                    .map(|(_, ty)| ty.clone())
+                    .ok_or_else(|| format!("a row holds no column '{column}' of its key"))
+            })
+            .collect::<Result<Vec<_>, _>>();
+        return Ok(columns.and_then(|columns| key_max_len(&columns, &row.scope)));
+    }
+    let Some(variable) = model.variables.iter().find(|var| var.id == entry.value) else {
+        return Err("names no variable of the machine's document".to_string());
+    };
+    if !variable.is_published() {
+        return Err(
+            "names a variable the document neither publishes (`sce:direction=\"out\"`) nor \
+             holds a view in"
+                .to_string(),
+        );
+    }
+    if matches!(entry.audience, Audience::Viewer) {
+        return Err(
+            "names a published variable, whose value is the same for every subscriber, and its \
+             audience is `viewer`, each member given its own value of a view with a viewer: \
+             list the open machines whose instances may subscribe"
+                .to_string(),
+        );
+    }
+    let Some(written) = variable.value_type.clone() else {
+        return Err(
+            "names a published variable of no `sce:type`, whose value has no wire form: a \
+             subscriber is given it as the deterministic CBOR of its type"
+                .to_string(),
+        );
+    };
+    Ok(match written.bounded() {
+        Ok(ty) => key_max_len(
+            &ty.map_key().into_iter().cloned().collect::<Vec<_>>(),
+            &scope,
+        ),
+        Err(_) => Err(
+            "the variable's type states no bound, so no key of it has a largest size".to_string(),
+        ),
+    })
+}
+
+/// Refuse what the document of `machine`, `model`, and its deployment `cfg`
+/// say together of the values the machine publishes to subscribers
+/// (docs/adr/0152, D1, D4 and D9), in the order its `subscribable:` lists them:
+///
+/// * a value the document does not hold as the entry says
+///   ([`CodegenError::SubscribableMismatch`]);
+/// * the cursors of the subscriptions an instance of an open machine the
+///   audience admits holds, `max_subscriptions` `ValueSubscribe` records at
+///   their largest, past the `max_body_bytes` of the machine's binding to it,
+///   or of a key of no largest size
+///   ([`CodegenError::SubscribableCursorsExceedBody`]). Only the records'
+///   bytes are counted: what else a request carries is the binding's.
+///
+/// A machine that publishes nothing passes. Asked before
+/// [`crate::mesh::codegen::refuse_subscriptions`], so that what the author
+/// must change in the document or the deployment is said first.
+pub fn check_document(
+    machine: &str,
+    model: &SCXMLModel,
+    cfg: &DeployConfig,
+) -> Result<(), CodegenError> {
+    let machines = by_name(cfg);
+    let Some(&own) = machines.get(machine) else {
+        return Ok(());
+    };
+    for entry in own.subscribable.iter().flatten() {
+        let key =
+            subscribed_key(model, entry).map_err(|reason| CodegenError::SubscribableMismatch {
+                machine: machine.to_string(),
+                value: entry.value.clone(),
+                reason,
+            })?;
+        for member in audience_of(&machines, machine, entry) {
+            let Some(&client) = machines.get(member) else {
+                continue;
+            };
+            let Some(cursors) = client.members.and_then(|members| members.max_subscriptions) else {
+                continue;
+            };
+            let Some((target, binding)) = own
+                .bindings
+                .iter()
+                .find(|(target, _)| target.name() == member)
+            else {
+                continue;
+            };
+            let body = crate::mesh::topology::https_max_body_bytes(&binding.extra);
+            let value = &entry.value;
+            let reason = match &key {
+                Err(why) => Some(format!(
+                    "the cursor of `subscribable:` entry '{value}' names a key of no largest \
+                     size: {why}"
+                )),
+                Ok(after) => {
+                    let one = value_subscribe_max_len(value, *after);
+                    match one.and_then(|one| one.checked_mul(u64::from(cursors))) {
+                        Some(all) if all <= body => None,
+                        Some(all) => Some(format!(
+                            "its `max_subscriptions` ({cursors}) cursors of `subscribable:` \
+                             entry '{value}', each of {} bytes at its largest, are {all} bytes, \
+                             past the binding's `max_body_bytes` ({body}): raise \
+                             `max_body_bytes`, or lower `max_subscriptions`",
+                            one.unwrap_or_default()
+                        )),
+                        None => Some(format!(
+                            "its `max_subscriptions` ({cursors}) cursors of `subscribable:` \
+                             entry '{value}' are past 2^64 - 1 bytes at their largest"
+                        )),
+                    }
+                }
+            };
+            if let Some(reason) = reason {
+                return Err(CodegenError::SubscribableCursorsExceedBody {
+                    machine: machine.to_string(),
+                    value: value.clone(),
+                    audience: member.to_string(),
+                    binding: target.as_str().to_string(),
+                    reason,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::value_type::{ScopedRecord, WrittenType};
+    use crate::forge::view::held::ResolvedView;
     use crate::generator::Language;
     use crate::mesh::deploy::parse_deploy_str;
+    use crate::model::{HeldView, Variable};
 
     /// The `max_subscriptions` of the members of a machine an audience admits.
     const SUBSCRIBES: &str = ", max_subscriptions: 4";
@@ -807,6 +1110,297 @@ topology:
         let (machine, reason) = refusal(&deployment("", SUBSCRIBES));
         assert_eq!(machine, "phone");
         assert!(reason.contains("no audience"), "{reason}");
+    }
+
+    /// `rooms`' bindings, with `old` written as `new`.
+    fn rewritten(entries: &[String], old: &str, new: &str) -> String {
+        let yaml = subscribing(entries);
+        assert!(yaml.contains(old), "{old}");
+        yaml.replace(old, new)
+    }
+
+    /// docs/adr/0152, D3 and D9: the bindings that join a machine to an open
+    /// machine its audience admits sign the subscriptions, both under `key`,
+    /// the machine's naming `sign:` and the open machine's `verify:`; one
+    /// that does not is refused as `mesh/deploy-subscribable-unsigned`, on
+    /// the key it does not write. Red if any is taken.
+    #[test]
+    fn the_bindings_that_carry_a_subscription_sign_it() {
+        let entries = [entry("board", "[phone]")];
+        for (old, new, machine, binding, field, said) in [
+            (
+                ", sign: rooms-key",
+                "",
+                "rooms",
+                "#phone",
+                "sign",
+                "names no `sign:`",
+            ),
+            (
+                ", verify: rooms-trust",
+                "",
+                "phone",
+                "#rooms",
+                "verify",
+                "names no `verify:`",
+            ),
+            (
+                "authenticator: key, fresh_ms: 60000, sign: rooms-key",
+                "authenticator: bearer, sign: rooms-key",
+                "rooms",
+                "#phone",
+                "authenticator",
+                "`bearer` authenticator",
+            ),
+            (
+                ", authenticator: key, verify: rooms-trust",
+                ", verify: rooms-trust",
+                "phone",
+                "#rooms",
+                "authenticator",
+                "`bearer` authenticator",
+            ),
+        ] {
+            match parse_deploy_str(&rewritten(&entries, old, new)) {
+                Err(DeployError::SubscribableUnsigned {
+                    machine: refused,
+                    binding: target,
+                    field: key,
+                    publisher,
+                    value,
+                    reason,
+                }) => {
+                    assert_eq!(refused, machine, "{old}");
+                    assert_eq!(target, binding, "{old}");
+                    assert_eq!(key, field, "{old}");
+                    assert_eq!(publisher, "rooms");
+                    assert_eq!(value, "board");
+                    assert!(reason.contains(said), "{old}: {reason}");
+                }
+                other => panic!("{old}: expected SubscribableUnsigned, got {other:?}"),
+            }
+        }
+
+        // The refusal stands on the binding that does not write the key.
+        let yaml = rewritten(&entries, ", verify: rooms-trust", "");
+        let refused = parse_deploy_str(&yaml).expect_err("refused");
+        let mark = refused.mark_in(&yaml).expect("a key of the deployment");
+        let line = yaml
+            .lines()
+            .position(|line| line.contains("\"#rooms\"") && line.contains("authenticator: key"))
+            .expect("written");
+        assert_eq!(usize::try_from(mark.line).expect("a line"), line + 1);
+    }
+
+    /// docs/adr/0152, D9: a subscription is carried on `https` alone, and a
+    /// binding to an open machine is on `https` already: one on another
+    /// transport is refused as `mesh/deploy-invalid-instances` before
+    /// `subscribable:` is read. Red if a transport but `https` comes to serve
+    /// an open machine, which must then be refused here by its name.
+    #[test]
+    fn a_subscription_is_carried_on_https_alone() {
+        let yaml = rewritten(
+            &[entry("board", "[phone]")],
+            "transport: https, listen: \"127.0.0.1:9443\"",
+            "transport: wss, listen: \"127.0.0.1:9443\"",
+        );
+        match parse_deploy_str(&yaml) {
+            Err(DeployError::InvalidInstances { machine, reason }) => {
+                assert_eq!(machine, "phone");
+                assert!(reason.contains("transport 'wss'"), "{reason}");
+            }
+            other => panic!("expected InvalidInstances, got {other:?}"),
+        }
+    }
+
+    /// docs/adr/0152, D4: a `ValueSubscribe` record at its largest, counted by
+    /// its six entries. Red if an entry is counted otherwise.
+    #[test]
+    fn a_value_subscribe_record_is_counted_at_its_largest() {
+        // The map's head, then each one-byte key and its entry: the number
+        // (9), "board" (1 + 5), a session key (3 + 256), a generation (1 + 16),
+        // the version (9), and an empty key (1 + 1).
+        assert_eq!(
+            value_subscribe_max_len("board", 1),
+            Some(1 + 10 + 7 + 260 + 18 + 10 + 3)
+        );
+        assert_eq!(value_subscribe_max_len("board", u64::MAX), None);
+    }
+
+    /// A variable of the document that publishes it, of the type `ty` as
+    /// written, or of none.
+    fn published(id: &str, ty: Option<&str>) -> Variable {
+        Variable {
+            id: id.to_string(),
+            value_type: ty.map(|ty| WrittenType::read(ty).expect("a type")),
+            direction: Some(crate::forge::model::Direction::Out),
+            ..Variable::default()
+        }
+    }
+
+    /// A document that holds `variables`, and the view `Tasks` in the
+    /// variable `my_tasks`, its rows keyed by `id`, a `string[32]`, one per
+    /// viewer where `viewer`.
+    fn document(variables: Vec<Variable>, viewer: bool) -> SCXMLModel {
+        let mut model = SCXMLModel {
+            variables,
+            views: vec![HeldView {
+                id: "my_tasks".to_string(),
+                view: "Tasks".to_string(),
+                resolved: Some(ResolvedView {
+                    document: "tasks".to_string(),
+                    value: "TasksValue".to_string(),
+                    row: "Task".to_string(),
+                    viewer,
+                    key: vec!["id".to_string()],
+                    tables: Vec::new(),
+                }),
+                ..HeldView::default()
+            }],
+            ..SCXMLModel::default()
+        };
+        let field = |ty: &str| {
+            WrittenType::read(ty)
+                .expect("a type")
+                .bounded()
+                .expect("bounded")
+        };
+        model.imported_type_scope.records.insert(
+            "Task".to_string(),
+            ScopedRecord {
+                fields: vec![
+                    ("title".to_string(), field("string[64]")),
+                    ("id".to_string(), field("string[32]")),
+                ],
+                ..ScopedRecord::default()
+            },
+        );
+        model
+    }
+
+    /// docs/adr/0152, D1: the value an entry names is a variable of the
+    /// document, published and typed or holding a view, and its audience is
+    /// `viewer` exactly for a view with a viewer; otherwise
+    /// `mesh/codegen-subscribable-mismatch`. Red if any mismatch is taken, or
+    /// a value held as written is refused.
+    #[test]
+    fn a_subscribable_value_is_held_by_the_document_as_written() {
+        let board = |audience: &str| {
+            parse_deploy_str(&subscribing(&[entry("board", audience)])).expect("a deployment")
+        };
+        let tasks = |audience: &str| {
+            parse_deploy_str(&subscribing(&[entry("my_tasks", audience)])).expect("a deployment")
+        };
+        let typed = || vec![published("board", Some("map<string[16], uint32>[8]"))];
+        let mut unpublished = published("board", Some("uint32"));
+        unpublished.direction = None;
+        for (cfg, model, said) in [
+            (
+                board("[phone]"),
+                document(Vec::new(), false),
+                "names no variable",
+            ),
+            (
+                board("[phone]"),
+                document(vec![unpublished], false),
+                "neither publishes",
+            ),
+            (
+                board("[phone]"),
+                document(vec![published("board", None)], false),
+                "of no `sce:type`",
+            ),
+            (
+                board("viewer"),
+                document(typed(), false),
+                "names a published variable",
+            ),
+            (
+                tasks("[phone]"),
+                document(Vec::new(), true),
+                "one per viewer",
+            ),
+            (
+                tasks("viewer"),
+                document(Vec::new(), false),
+                "has no viewer",
+            ),
+        ] {
+            match check_document("rooms", &model, &cfg) {
+                Err(CodegenError::SubscribableMismatch {
+                    machine,
+                    value,
+                    reason,
+                }) => {
+                    assert_eq!(machine, "rooms");
+                    assert!(["board", "my_tasks"].contains(&value.as_str()));
+                    assert!(reason.contains(said), "{said}: {reason}");
+                }
+                other => panic!("{said}: expected SubscribableMismatch, got {other:?}"),
+            }
+        }
+        assert!(check_document("rooms", &document(typed(), false), &board("[phone]")).is_ok());
+        assert!(check_document("rooms", &document(Vec::new(), true), &tasks("viewer")).is_ok());
+        assert!(check_document("rooms", &document(Vec::new(), false), &tasks("[phone]")).is_ok());
+        // A machine that publishes nothing has nothing to hold.
+        assert!(check_document("phone", &document(Vec::new(), false), &board("[phone]")).is_ok());
+    }
+
+    /// docs/adr/0152, D4 and D9: `max_subscriptions` cursors at their largest
+    /// fit the `max_body_bytes` of the publisher's binding to the subscriber,
+    /// and a key of no largest size fits nothing; otherwise
+    /// `mesh/codegen-subscribable-cursors-exceed-body`. Red if the bound is
+    /// read one byte off, or a key of no size is taken.
+    #[test]
+    fn the_cursors_of_an_instance_fit_the_body_of_its_request() {
+        // "board", keyed by a `string[16]`: its largest key the array of one
+        // column, 1 + 17 bytes, and a record 1 + 10 + 7 + 260 + 18 + 10 + 20.
+        let one = 326;
+        assert_eq!(value_subscribe_max_len("board", 18), Some(one));
+        let model = document(
+            vec![published("board", Some("map<string[16], uint32>[8]"))],
+            false,
+        );
+        let bounded = |body: u64| {
+            parse_deploy_str(&rewritten(
+                &[entry("board", "[phone]")],
+                "sign: rooms-key }",
+                &format!("sign: rooms-key, max_body_bytes: {body} }}"),
+            ))
+            .expect("a deployment")
+        };
+        assert!(check_document("rooms", &model, &bounded(4 * one)).is_ok());
+        match check_document("rooms", &model, &bounded(4 * one - 1)) {
+            Err(CodegenError::SubscribableCursorsExceedBody {
+                machine,
+                value,
+                audience,
+                binding,
+                reason,
+            }) => {
+                assert_eq!(machine, "rooms");
+                assert_eq!(value, "board");
+                assert_eq!(audience, "phone");
+                assert_eq!(binding, "#phone");
+                assert!(
+                    reason.contains(&format!("each of {one} bytes"))
+                        && reason.contains(&format!("are {} bytes", 4 * one)),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected SubscribableCursorsExceedBody, got {other:?}"),
+        }
+        // The default body, 1 MiB, holds them.
+        let cfg = parse_deploy_str(&subscribing(&[entry("board", "[phone]")])).expect("parse");
+        assert!(check_document("rooms", &model, &cfg).is_ok());
+
+        let unbounded = document(vec![published("board", Some("list<int64>"))], false);
+        match check_document("rooms", &unbounded, &cfg) {
+            Err(CodegenError::SubscribableCursorsExceedBody { reason, .. }) => {
+                assert!(reason.contains("no largest size"), "{reason}");
+            }
+            other => panic!("expected SubscribableCursorsExceedBody, got {other:?}"),
+        }
     }
 
     /// docs/adr/0152, D9: no backend serves a subscription, so every backend
