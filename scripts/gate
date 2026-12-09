@@ -800,6 +800,12 @@ RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUN
 # asks for the user's name refuses to start without one (Bazel: "$USER is not
 # set, and unable to look up name of current user", embed-vendor, 2026-12-02).
 #
+# A gate whose entry asks for more of its image than every gate gets
+# (`container_user_namespaces`, which lifts the seccomp filter so its cases
+# can make their own user and network namespaces) has the image started with
+# the arguments `gate_table.py container-options <slug>` names, and no other
+# gate's image is.
+#
 # Docker missing, or an image that can be neither pulled nor built, is 3, could
 # not run: the machine cannot measure the gate, and a landing unit asks bx for
 # docker so it is placed where it can. Docker's own failures (125, 126, 127)
@@ -809,7 +815,7 @@ RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUN
 gate_in_container() {
     local slug="$1" containerfile="$2" tag rc=0 cache target common security
     local release sysroot wrapper="" name bin rel toolchain cargo_home lock container_env=""
-    local -a user mounts inner wrapper_env=() handed=()
+    local -a user mounts inner wrapper_env=() handed=() options=()
     local user_name
     if ! command -v docker >/dev/null 2>&1; then
         printf '\nERROR gate: %s runs in the image %s builds, and docker is not on PATH here.\n' \
@@ -1019,8 +1025,15 @@ gate_in_container() {
             handed+=(-e "$name")
         fi
     done <<<"$container_env"
-    printf '\ngate: %s runs in %s (%s) on Rust %s from %s: %s\n' \
-        "$slug" "$tag" "${user[*]}" "$release" "$sysroot" "${inner[*]}" >&2
+    local container_options=""
+    container_options="$(python3 -I "$TABLE" container-options "$slug")" || return 2
+    while IFS= read -r name; do
+        if [[ -n "$name" ]]; then
+            options+=("$name")
+        fi
+    done <<<"$container_options"
+    printf '\ngate: %s runs in %s (%s%s) on Rust %s from %s: %s\n' \
+        "$slug" "$tag" "${user[*]}" "${options[*]+ ${options[*]}}" "$release" "$sysroot" "${inner[*]}" >&2
     # The compile cache a CI lane compiles through
     # (.github/actions/compile-cache): sccache, named by RUSTC_WRAPPER for Rust,
     # CMAKE_C_COMPILER_LAUNCHER and CMAKE_CXX_COMPILER_LAUNCHER for CMake's C
@@ -1054,7 +1067,7 @@ gate_in_container() {
     # The commands that reproduce a failure inside come back through the cache
     # directory, and are printed out here, where the step summary is.
     : >"$cache/repro.jsonl"
-    docker run --rm "${user[@]}" "${mounts[@]}" -w "$REPO_ROOT" \
+    docker run --rm "${user[@]}" ${options[@]+"${options[@]}"} "${mounts[@]}" -w "$REPO_ROOT" \
         -e SCE_GATE_CONTAINER="$containerfile" \
         -e SCE_GATE_REPRO_HANDOFF=/sce-cache/repro.jsonl \
         -e HOME=/sce-cache/home -e CARGO_HOME=/sce-cache/cargo \

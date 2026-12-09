@@ -139,6 +139,10 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sourc
 #   9. What Firefox links against beside them, as scripts/install_firefox.sh
 #      lists it for Ubuntu 24.04: wasm32-scenarios runs the browser node's kit
 #      in Firefox as well as in Chrome.
+#  10. What the two-host mesh cases of cpp-suite make their network with
+#      (tests/mesh/run_two_host_fixture.sh): `ip` (iproute2) for the veth pair
+#      and its addresses and routes, `unshare` and `nsenter` (util-linux) for
+#      the user and network namespaces it lies between.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bash ca-certificates curl git xz-utils unzip zstd file lsof psmisc procps tzdata \
@@ -150,6 +154,7 @@ RUN apt-get update \
         qemu-system-arm \
         libnss3 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libxfixes3 libdrm2 libpango-1.0-0 libcairo2 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libatspi2.0-0t64 libgtk-3-0t64 \
         libdbus-glib-1-2 libx11-xcb1 libxtst6 \
+        iproute2 util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 # ── The mesh transport SDKs, built apart ────────────────────────────────
