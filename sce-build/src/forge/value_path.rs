@@ -247,8 +247,8 @@ pub fn union_of<'s>(base: Option<&'s TypeScope>, at: &Place) -> Option<(&'s Scop
 
 /// The alias the statechart's own scope `base` names the enum of `union`'s tag
 /// by, the enum a test of the tag writes a variant of (`ShapeKind.circle`):
-/// the first of its enums of the same variants, numbers and underlying type, as
-/// two enums are one type across documents (docs/adr/0086, section 5.1).
+/// the first of its aliases of the tag enum's document, as an enum is its
+/// document whatever alias names it (docs/adr/0086, section 5.1).
 /// `None` where the statechart imports no such enum, so writes no test of the
 /// tag.
 pub fn tag_enum_alias(base: &TypeScope, union: &ScopedUnion) -> Option<String> {
@@ -260,8 +260,8 @@ pub fn tag_enum_alias(base: &TypeScope, union: &ScopedUnion) -> Option<String> {
 /// (`Color.blue` for `_event.data.lines[i].color`): a field of a record, of an
 /// element of a list or of a union's case at any depth, or a union's tag, each
 /// read in the scope of the document that declares it, and named by the first
-/// of the statechart's enums of the same variants, numbers and underlying type
-/// (docs/adr/0086, section 5.1). `None` for a place that holds no value of an
+/// of the statechart's aliases of the same enum document (docs/adr/0086,
+/// section 5.1). `None` for a place that holds no value of an
 /// enum (an optional one among them: its present value, `<place>.value`, is the
 /// value of the enum), or whose enum the statechart imports no document of.
 pub fn enum_alias(base: &TypeScope, at: &Place) -> Option<String> {
@@ -276,13 +276,13 @@ pub fn enum_alias(base: &TypeScope, at: &Place) -> Option<String> {
     statechart_enum_alias(base, held)
 }
 
-/// The first alias `base` imports an enum equal to `held` under: two enums of
-/// the same variants, numbers and underlying type are one type across
-/// documents (docs/adr/0086, section 5.1).
+/// The first alias `base` imports the enum `held` under: the enum of the same
+/// document, whatever alias names it ([`ScopedEnum::is`], docs/adr/0086,
+/// section 5.1).
 fn statechart_enum_alias(base: &TypeScope, held: &ScopedEnum) -> Option<String> {
     base.enums
         .iter()
-        .find(|(_, imported)| *imported == held)
+        .find(|(_, imported)| imported.is(held))
         .map(|(alias, _)| alias.clone())
 }
 
@@ -949,6 +949,7 @@ mod tests {
     /// declares it.
     fn colors(name: &str, variants: &[&str]) -> crate::forge::value_type::ScopedEnum {
         crate::forge::value_type::ScopedEnum {
+            identity: String::new(),
             name: name.into(),
             variants: variants
                 .iter()

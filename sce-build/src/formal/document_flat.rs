@@ -4033,8 +4033,10 @@ mod tests {
         use super::super::document_model::{Held, HeldCase};
         let held = Held::Union {
             alias: "U".to_string(),
+            identity: "U".to_string(),
             tag: "kind".to_string(),
             tag_enum: "K".to_string(),
+            tag_identity: "K".to_string(),
             cases: vec![
                 HeldCase {
                     variant: "A".to_string(),

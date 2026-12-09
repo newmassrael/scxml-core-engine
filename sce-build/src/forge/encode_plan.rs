@@ -2639,6 +2639,7 @@ mod tests {
         colors.enums.insert(
             "Color".to_string(),
             ScopedEnum {
+                identity: String::new(),
                 name: "paint_color".to_string(),
                 variants: vec![variant("red", 0), variant("green", 1), variant("blue", 2)],
                 underlying: SceType::Uint8,
@@ -2832,6 +2833,7 @@ mod tests {
         own.enums.insert(
             "Level".to_string(),
             ScopedEnum {
+                identity: String::new(),
                 name: "level".to_string(),
                 variants: vec![
                     variant("nominal", 0),

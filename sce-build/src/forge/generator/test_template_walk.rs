@@ -1935,6 +1935,7 @@ mod tests {
         let root = Plain.root();
         for strict in [true, false] {
             let declared = ScopedEnum {
+                identity: String::new(),
                 name: "paint_color".to_string(),
                 variants: vec![ScopedVariant {
                     name: "red".to_string(),
@@ -2077,6 +2078,7 @@ mod tests {
         inner.enums.insert(
             "Paint".to_string(),
             ScopedEnum {
+                identity: String::new(),
                 name: "paint_color".to_string(),
                 variants: vec![ScopedVariant {
                     name: "red".to_string(),

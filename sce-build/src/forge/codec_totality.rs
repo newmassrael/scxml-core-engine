@@ -1363,6 +1363,7 @@ mod tests {
             value,
         };
         let enumeration = |underlying: SceType| ScopedEnum {
+            identity: String::new(),
             name: "e".to_string(),
             variants: vec![
                 variant("low", if underlying.is_signed() { -1 } else { 0 }),

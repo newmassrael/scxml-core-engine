@@ -880,15 +880,18 @@ impl Facts {
             } else {
                 writer.variables.clone()
             },
-            enums: if writer.statics.is_some() {
-                writer
+            enums: match &writer.statics {
+                Some(statics) => writer
                     .model
                     .imported_enums
                     .iter()
-                    .map(|(alias, model)| (alias.clone(), Held::of_enum(alias, model)))
-                    .collect()
-            } else {
-                BTreeMap::new()
+                    .map(|(alias, model)| {
+                        let identity =
+                            static_terms::enum_identity(&statics.scope.type_scope, alias);
+                        (alias.clone(), Held::of_enum(alias, identity, model))
+                    })
+                    .collect(),
+                None => BTreeMap::new(),
             },
             rows: tables
                 .transitions
@@ -1214,9 +1217,13 @@ pub enum Held {
     Boolean,
     /// A value of the enum the import `alias` names, as its variant's name:
     /// each variant by its name and the integer it is carried as, in the
-    /// declared order.
+    /// declared order. `identity` is the enum's document, which every alias
+    /// a document imports it under names alike, as a record's is
+    /// ([`Held::Record`]): two kinds of enum are one kind where they are of
+    /// one document, whatever alias each is read by.
     Enum {
         alias: String,
+        identity: String,
         variants: Vec<(String, i128)>,
     },
     /// A record of the event schema the import `alias` names, as a record of
@@ -1236,11 +1243,16 @@ pub enum Held {
     /// A value of the union the import `alias` names (docs/adr/0092), as the
     /// variant of its case, read only through `VariantTag`, `VariantGetUnsafe`
     /// and `VariantGetOrElse`: the key its tag is written under, the enum its
-    /// tag is a value of, and each case in the enum's declared order.
+    /// tag is a value of (by the alias the union's document names it by, and
+    /// by its document, `tag_identity`), and each case in the enum's declared
+    /// order. `identity` is the union's document, which every alias names
+    /// alike, as a record's is ([`Held::Record`]).
     Union {
         alias: String,
+        identity: String,
         tag: String,
         tag_enum: String,
+        tag_identity: String,
         cases: Vec<HeldCase>,
     },
     /// An optional value (docs/adr/0055): `Absent`, or `Present` of a value of
@@ -1279,16 +1291,18 @@ pub enum Held {
     },
 }
 
-/// The part of a [`Held`] its equality, its order and its hash read: a
-/// record by the document of its schema and its fields, never by the alias a
-/// document imports the schema under ([`Held::Record`]); every other kind by
-/// all it holds.
+/// The part of a [`Held`] its equality, its order and its hash read: an
+/// enum, a record and a union by the document that declares it and what it
+/// holds, never by the alias a document imports it under ([`Held::Record`]),
+/// as every lane's judge holds them
+/// ([`crate::forge::value_type::same_declaration`]); every other kind by all
+/// it holds.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum HeldKey<'a> {
     Integer(Width),
     Boolean,
     Enum {
-        alias: &'a str,
+        identity: &'a str,
         variants: &'a [(String, i128)],
     },
     Record {
@@ -1296,9 +1310,9 @@ enum HeldKey<'a> {
         fields: &'a [(String, Held)],
     },
     Union {
-        alias: &'a str,
+        identity: &'a str,
         tag: &'a str,
-        tag_enum: &'a str,
+        tag_identity: &'a str,
         cases: &'a [HeldCase],
     },
     Optional(&'a Held),
@@ -1329,19 +1343,22 @@ impl Held {
         match self {
             Held::Integer(width) => HeldKey::Integer(*width),
             Held::Boolean => HeldKey::Boolean,
-            Held::Enum { alias, variants } => HeldKey::Enum { alias, variants },
+            Held::Enum {
+                identity, variants, ..
+            } => HeldKey::Enum { identity, variants },
             Held::Record {
                 identity, fields, ..
             } => HeldKey::Record { identity, fields },
             Held::Union {
-                alias,
+                identity,
                 tag,
-                tag_enum,
+                tag_identity,
                 cases,
+                ..
             } => HeldKey::Union {
-                alias,
+                identity,
                 tag,
-                tag_enum,
+                tag_identity,
                 cases,
             },
             Held::Optional(held) => HeldKey::Optional(held),
@@ -1361,7 +1378,9 @@ impl Held {
     }
 }
 
-/// Two kinds are one where they hold the same values ([`HeldKey`]).
+/// Two kinds are one where they hold the same values ([`HeldKey`]): an enum,
+/// a record and a union of one document are one kind whatever alias each is
+/// read by.
 impl PartialEq for Held {
     fn eq(&self, other: &Self) -> bool {
         self.key() == other.key()
@@ -1428,20 +1447,22 @@ impl HeldCase {
     }
 }
 
-/// The type of a record of `fields`, as Snowcat writes it, its fields in the
-/// order of their names: one record type has one spelling, whatever order a
-/// schema declares its fields in.
 /// Whether two kinds of the one value an event carries are of one type
 /// (docs/adr/0214, D2): of one type as Snowcat writes it, and of one
-/// enumeration where they are values of one.
+/// enumeration or one union where they are values of one, by the document
+/// that declares it ([`Held`]'s equality).
 pub(super) fn same_one_value(held: &Held, other: &Held) -> bool {
     held.snowcat() == other.snowcat()
         && match (held, other) {
-            (Held::Enum { alias, .. }, Held::Enum { alias: of, .. }) => alias == of,
+            (Held::Enum { identity, .. }, Held::Enum { identity: of, .. })
+            | (Held::Union { identity, .. }, Held::Union { identity: of, .. }) => identity == of,
             _ => true,
         }
 }
 
+/// The type of a record of `fields`, as Snowcat writes it, its fields in the
+/// order of their names: one record type has one spelling, whatever order a
+/// schema declares its fields in.
 pub(super) fn record_type(fields: &[(String, Held)]) -> String {
     let mut typed: Vec<String> = fields
         .iter()
@@ -1452,11 +1473,13 @@ pub(super) fn record_type(fields: &[(String, Held)]) -> String {
 }
 
 impl Held {
-    /// A value of the enum `model` the import `alias` names: each variant
-    /// by its name and the integer it is carried as, in the declared order.
-    pub fn of_enum(alias: &str, model: &EnumModel) -> Self {
+    /// A value of the enum `model` the import `alias` names, of the document
+    /// `identity` ([`Held::Enum`]): each variant by its name and the integer
+    /// it is carried as, in the declared order.
+    pub fn of_enum(alias: &str, identity: String, model: &EnumModel) -> Self {
         Held::Enum {
             alias: alias.to_string(),
+            identity,
             variants: model
                 .variants
                 .iter()
@@ -1744,9 +1767,13 @@ impl Held {
     pub fn tag(&self) -> Option<Held> {
         match self {
             Held::Union {
-                tag_enum, cases, ..
+                tag_enum,
+                tag_identity,
+                cases,
+                ..
             } => Some(Held::Enum {
                 alias: tag_enum.clone(),
+                identity: tag_identity.clone(),
                 variants: cases
                     .iter()
                     .map(|case| (case.variant.clone(), case.value))
@@ -3279,6 +3306,19 @@ pub(super) fn fitted_value(
         // the kind or as the empty one (docs/adr/0108, D12 rule 4).
         Held::List { .. } | Held::Map { .. } | Held::Set { .. } => {
             (kind == Some(held)).then(|| value.clone())
+        }
+        // A value of an enum or a union is taken from a value of the same
+        // document, whatever alias names it, as every lane's judge takes it
+        // ([`Held`]'s equality); one whose kind is not read (a literal, an
+        // operation) is held to its type alone.
+        Held::Enum { identity, .. } | Held::Union { identity, .. } => {
+            let same_document = match kind {
+                Some(Held::Enum { identity: of, .. } | Held::Union { identity: of, .. }) => {
+                    of == identity
+                }
+                _ => true,
+            };
+            (same_document && ty == held.snowcat()).then(|| value.clone())
         }
         _ => (ty == held.snowcat()).then(|| value.clone()),
     }
@@ -6939,7 +6979,9 @@ impl<'m> Writer<'m> {
                 Json::Bool(false) => Ok("FALSE".to_string()),
                 _ => Err(format!("{value} is no bool")),
             },
-            Held::Enum { alias, variants } => match value {
+            Held::Enum {
+                alias, variants, ..
+            } => match value {
                 Json::String(name) if variants.iter().any(|(variant, _)| variant == name) => {
                     Ok(tla_string(name))
                 }
@@ -7735,6 +7777,7 @@ impl<'m> Writer<'m> {
                         origin,
                         states: &statics.states,
                         enums: &model.imported_enums,
+                        types: &statics.scope.type_scope,
                         algorithms: &statics.algorithms,
                         locals: &self.locals,
                         state: static_terms::StateCalls {
@@ -19332,6 +19375,10 @@ topology:
                 level,
                 Some(Held::Enum {
                     alias: "SignalLevel".to_string(),
+                    identity: crate::forge::stdlib::identity(
+                        &std::path::Path::new(&fixture_path("static_datamodel"))
+                            .with_file_name("enum_signal_level.scxml"),
+                    ),
                     variants: vec![
                         ("low".to_string(), 0),
                         ("high".to_string(), 1),
@@ -19676,6 +19723,123 @@ topology:
         );
         assert_eq!(
             fitted_value(&elsewhere, &sent, Some(&here), &here.snowcat()),
+            None
+        );
+    }
+
+    /// An enum and a union are one kind by the document that declares each,
+    /// as a record is, never by the alias a document imports it under: a
+    /// list of values of one union document fits a place another alias of it
+    /// types, an enum value is one value of an event whatever alias names
+    /// its enum, a union's tag is a value of the enum the union's document
+    /// names, and an enum or a union of the same values declared by another
+    /// document is another kind. Turns red if `Held`'s equality or
+    /// `same_one_value` reads an enum's or a union's alias again, or stops
+    /// reading its document, or `Held::tag` drops the tag enum's document.
+    #[test]
+    fn an_enum_and_a_union_are_one_kind_by_their_document_whatever_alias_names_them() {
+        let kind = |alias: &str, identity: &str| Held::Enum {
+            alias: alias.to_string(),
+            identity: identity.to_string(),
+            variants: vec![("taken".to_string(), 0), ("late".to_string(), 1)],
+        };
+        let result = |alias: &str, identity: &str| Held::Union {
+            alias: alias.to_string(),
+            identity: identity.to_string(),
+            tag: "kind".to_string(),
+            tag_enum: "Kind".to_string(),
+            tag_identity: "/here/kind.scxml".to_string(),
+            cases: vec![
+                HeldCase {
+                    variant: "taken".to_string(),
+                    value: 0,
+                    fields: None,
+                },
+                HeldCase {
+                    variant: "late".to_string(),
+                    value: 1,
+                    fields: None,
+                },
+            ],
+        };
+        assert_eq!(
+            kind("Kind", "/here/kind.scxml"),
+            kind("Mark", "/here/kind.scxml")
+        );
+        assert_ne!(
+            kind("Kind", "/here/kind.scxml"),
+            kind("Kind", "/there/kind.scxml")
+        );
+        assert!(same_one_value(
+            &kind("Kind", "/here/kind.scxml"),
+            &kind("Mark", "/here/kind.scxml")
+        ));
+        assert!(!same_one_value(
+            &kind("Kind", "/here/kind.scxml"),
+            &kind("Kind", "/there/kind.scxml")
+        ));
+        assert_eq!(
+            result("Outcome", "/here/result.scxml"),
+            result("Result", "/here/result.scxml")
+        );
+        assert_ne!(
+            result("Outcome", "/here/result.scxml"),
+            result("Outcome", "/there/result.scxml")
+        );
+        assert!(!same_one_value(
+            &result("Outcome", "/here/result.scxml"),
+            &result("Outcome", "/there/result.scxml")
+        ));
+        assert_eq!(
+            result("Outcome", "/here/result.scxml").tag(),
+            Some(kind("Kind", "/here/kind.scxml"))
+        );
+        assert_ne!(
+            result("Outcome", "/here/result.scxml").tag(),
+            Some(kind("Kind", "/there/kind.scxml"))
+        );
+        let list = |union: Held| Held::List {
+            elem: Box::new(union),
+            bound: 2,
+        };
+        let mark = Computation::Data("mark".to_string());
+        let marked = kind("Kind", "/here/kind.scxml");
+        assert_eq!(
+            fitted_value(
+                &kind("Mark", "/here/kind.scxml"),
+                &mark,
+                Some(&marked),
+                &marked.snowcat()
+            ),
+            Some(mark.clone())
+        );
+        assert_eq!(
+            fitted_value(
+                &kind("Mark", "/there/kind.scxml"),
+                &mark,
+                Some(&marked),
+                &marked.snowcat()
+            ),
+            None
+        );
+        let here = list(result("Outcome", "/here/result.scxml"));
+        let sent = Computation::Data("outcomes".to_string());
+        assert_eq!(
+            fitted_value(
+                &list(result("Result", "/here/result.scxml")),
+                &sent,
+                Some(&here),
+                &here.snowcat()
+            ),
+            Some(sent.clone())
+        );
+        assert_eq!(
+            fitted_value(
+                &list(result("Outcome", "/there/result.scxml")),
+                &sent,
+                Some(&here),
+                &here.snowcat()
+            ),
             None
         );
     }

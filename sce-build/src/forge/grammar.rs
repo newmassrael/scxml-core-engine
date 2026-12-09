@@ -32,7 +32,7 @@ use crate::forge::model::{
 use crate::forge::print::TEXT_CODEC_LANES;
 use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::{
-    ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, TypeScope, ValueType,
+    same_declaration, ScopedEnum, ScopedRecord, ScopedUnion, TypeOf, TypeScope, ValueType,
 };
 
 /// The name of the bound of the states of a point's scanner and of every
@@ -958,16 +958,6 @@ fn shape<'s>(ty: &ValueType, scope: &'s TypeScope) -> Option<Shape<'s>> {
     }
 }
 
-/// Whether two documents are one: by their identities where both were read
-/// from a file, by their names otherwise.
-fn same_document(identity: &str, name: &str, other_identity: &str, other_name: &str) -> bool {
-    if identity.is_empty() || other_identity.is_empty() {
-        name == other_name
-    } else {
-        identity == other_identity
-    }
-}
-
 /// Whether `a`, named in `a_scope`, and `b`, named in `b_scope`, are one
 /// record, union or enum: what a binding is held to here, and the variable a
 /// `<sce:lift codec>` writes is held to where the statechart is judged
@@ -980,14 +970,12 @@ pub(crate) fn same_type(
 ) -> bool {
     match (shape(a, a_scope), shape(b, b_scope)) {
         (Some(Shape::Record(x)), Some(Shape::Record(y))) => {
-            same_document(&x.identity, &x.name, &y.identity, &y.name)
+            same_declaration(&x.identity, &x.name, &y.identity, &y.name)
         }
         (Some(Shape::Union(x)), Some(Shape::Union(y))) => {
-            same_document(&x.identity, &x.name, &y.identity, &y.name)
+            same_declaration(&x.identity, &x.name, &y.identity, &y.name)
         }
-        (Some(Shape::Enum(x)), Some(Shape::Enum(y))) => {
-            x.name == y.name && x.holds_the_values_of(y)
-        }
+        (Some(Shape::Enum(x)), Some(Shape::Enum(y))) => x.is(y),
         _ => false,
     }
 }

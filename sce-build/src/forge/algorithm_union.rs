@@ -285,6 +285,7 @@ mod tests {
     /// value of `K`, `a` holding `R`, `b` and `c` empty.
     fn scope() -> TypeScope {
         let kind = ScopedEnum {
+            identity: String::new(),
             name: "k".into(),
             variants: ["a", "b", "c"]
                 .into_iter()

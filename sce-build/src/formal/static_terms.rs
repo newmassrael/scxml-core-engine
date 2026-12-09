@@ -64,10 +64,41 @@ pub enum Unheld {
 /// that document names alike ([`Held::Record`]'s identity); `alias` where
 /// `scope` reads no document of it (a table of one set of aliases).
 pub fn record_identity(scope: &TypeScope, alias: &str) -> String {
-    scope
-        .records
-        .get(alias)
-        .map(|record| record.identity.as_str())
+    declared(
+        scope
+            .records
+            .get(alias)
+            .map(|record| record.identity.as_str()),
+        alias,
+    )
+}
+
+/// The document an enum `scope` names `alias` is of ([`Held::Enum`]'s
+/// identity), read as [`record_identity`] reads a record's.
+pub fn enum_identity(scope: &TypeScope, alias: &str) -> String {
+    declared(
+        scope
+            .enums
+            .get(alias)
+            .map(|declared| declared.identity.as_str()),
+        alias,
+    )
+}
+
+/// The document a union `scope` names `alias` is of ([`Held::Union`]'s
+/// identity), read as [`record_identity`] reads a record's.
+pub fn union_identity(scope: &TypeScope, alias: &str) -> String {
+    declared(
+        scope.unions.get(alias).map(|union| union.identity.as_str()),
+        alias,
+    )
+}
+
+/// The identity of a declared type, or `alias` where it was read from no
+/// file: one rule for an enum, a record and a union, the rule every lane's
+/// judge holds them to ([`crate::forge::value_type::same_declaration`]).
+fn declared(identity: Option<&str>, alias: &str) -> String {
+    identity
         .filter(|identity| !identity.is_empty())
         .unwrap_or(alias)
         .to_string()
@@ -275,8 +306,10 @@ fn held_union(alias: &str, scope: &TypeScope) -> Result<Held, Unheld> {
         .collect::<Result<Vec<_>, Unheld>>()?;
     Ok(Held::Union {
         alias: alias.to_string(),
+        identity: union_identity(scope, alias),
         tag: union.tag.clone(),
         tag_enum: union.tag_enum.clone(),
+        tag_identity: enum_identity(&union.scope, &union.tag_enum),
         cases,
     })
 }
@@ -293,6 +326,7 @@ fn held_scalar(scalar: &SceType, scope: &TypeScope) -> Result<Held, Unheld> {
         SceType::Enum(reference) => match scope.enums.get(&reference.alias) {
             Some(scoped) => Ok(Held::Enum {
                 alias: reference.alias.clone(),
+                identity: enum_identity(scope, &reference.alias),
                 variants: scoped
                     .variants
                     .iter()
@@ -592,7 +626,7 @@ impl Computation {
             Computation::Variant { alias, .. } => reading
                 .enums
                 .get(alias)
-                .map(|model| Held::of_enum(alias, model)),
+                .map(|model| Held::of_enum(alias, enum_identity(reading.types, alias), model)),
             Computation::Field(record, field) => match record.held(reading)? {
                 Held::Record { fields, .. } => fields
                     .into_iter()
@@ -843,6 +877,10 @@ pub struct Reading<'r> {
     pub states: &'r BTreeSet<String>,
     /// The enums the document imports, by alias.
     pub enums: &'r BTreeMap<String, EnumModel>,
+    /// The types the document imports, by alias, each read in its own
+    /// document's scope: what names the document of an enum a variant is of
+    /// ([`enum_identity`]).
+    pub types: &'r TypeScope,
     /// The algorithms the document imports, by the alias it calls each by:
     /// the operator each is written as, or why it has none.
     pub algorithms: &'r Callees,
@@ -1653,7 +1691,9 @@ fn compare(
     let enumerated = [&l, &r]
         .into_iter()
         .find_map(|side| match side.held(reading) {
-            Some(Held::Enum { alias, variants }) => Some((alias, variants)),
+            Some(Held::Enum {
+                alias, variants, ..
+            }) => Some((alias, variants)),
             _ => None,
         });
     if let Some((alias, variants)) = enumerated {
@@ -2114,6 +2154,7 @@ mod tests {
             },
         )]);
         let (unheld, states, enums) = (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
+        let types = TypeScope::default();
         let algorithms = Callees::from([(
             "Larger".to_string(),
             Ok(Callee {
@@ -2155,6 +2196,7 @@ mod tests {
             origin: None,
             states: &states,
             enums: &enums,
+            types: &types,
             algorithms: &algorithms,
             locals: &locals,
             state: StateCalls {
@@ -2239,6 +2281,7 @@ mod tests {
     fn the_origin_of_the_event_is_read_where_the_events_carry_it() {
         let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
         let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let types = TypeScope::default();
         let reading = Reading {
             variables: &variables,
             unheld: &unheld,
@@ -2247,6 +2290,7 @@ mod tests {
             origin: Some("DocOriginOf(event)"),
             states: &states,
             enums: &enums,
+            types: &types,
             algorithms: &algorithms,
             locals: &NO_LOCALS,
             state: NO_STATE_CALLS,
@@ -2277,6 +2321,7 @@ mod tests {
     fn a_value_that_holds_a_list_a_map_or_a_set_is_not_compared() {
         let (variables, unheld, states) = (BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
         let (enums, algorithms) = (BTreeMap::new(), Callees::new());
+        let types = TypeScope::default();
         let reading = Reading {
             variables: &variables,
             unheld: &unheld,
@@ -2285,6 +2330,7 @@ mod tests {
             origin: None,
             states: &states,
             enums: &enums,
+            types: &types,
             algorithms: &algorithms,
             locals: &NO_LOCALS,
             state: NO_STATE_CALLS,

@@ -1473,23 +1473,59 @@ fn place_enum(ctx: &TypeCtx<'_>, path: &str) -> Option<String> {
     crate::forge::value_path::enum_alias(ctx.value_scope?, &place)
 }
 
-/// The names one statechart gives the records and enums it imports: two are
-/// one type when the statechart names them by one alias, since each alias
-/// names one document (docs/adr/0086, section 5.1).
-struct StatechartNames;
+/// The names one statechart gives the records, enums and unions it imports,
+/// each read in its scope `scope`: two are one type when their aliases name
+/// one document, whatever the aliases are ([`ScopedNames`] of one scope,
+/// docs/adr/0086, section 5.1). Two aliases the scope reads no document of
+/// are one type where they are one alias, since each alias names one
+/// document; `scope` is `None` where the statechart's types are not read.
+struct StatechartNames<'s> {
+    scope: Option<&'s crate::forge::value_type::TypeScope>,
+}
 
-impl crate::forge::value_type::TypeIdentity for StatechartNames {
+impl StatechartNames<'_> {
+    /// [`ScopedNames`] from the statechart's scope to itself.
+    fn names(&self) -> ScopedNames<'_> {
+        ScopedNames {
+            from: self.scope,
+            to: self.scope,
+        }
+    }
+
+    /// Whether the scope reads a document of neither alias, by `read`.
+    fn unread(&self, from: &str, to: &str, read: impl Fn(&str) -> bool) -> bool {
+        self.scope.is_none() || (!read(from) && !read(to))
+    }
+}
+
+impl crate::forge::value_type::TypeIdentity for StatechartNames<'_> {
     fn same_record(&self, from: &str, to: &str) -> bool {
-        from == to
+        let read = |alias: &str| self.scope.is_some_and(|s| s.records.contains_key(alias));
+        if self.unread(from, to, read) {
+            return from == to;
+        }
+        crate::forge::value_type::TypeIdentity::same_record(&self.names(), from, to)
     }
     fn same_enum(&self, from: &str, to: &str) -> bool {
-        from == to
+        let read = |alias: &str| self.scope.is_some_and(|s| s.enums.contains_key(alias));
+        if self.unread(from, to, read) {
+            return from == to;
+        }
+        crate::forge::value_type::TypeIdentity::same_enum(&self.names(), from, to)
     }
     fn same_union(&self, from: &str, to: &str) -> bool {
-        from == to
+        let read = |alias: &str| self.scope.is_some_and(|s| s.unions.contains_key(alias));
+        if self.unread(from, to, read) {
+            return from == to;
+        }
+        crate::forge::value_type::TypeIdentity::same_union(&self.names(), from, to)
     }
     fn same_member(&self, from: &str, to: &str) -> bool {
-        from == to
+        let read = |alias: &str| self.scope.is_some_and(|s| s.members.contains_key(alias));
+        if self.unread(from, to, read) {
+            return from == to;
+        }
+        crate::forge::value_type::TypeIdentity::same_member(&self.names(), from, to)
     }
 }
 
@@ -1497,11 +1533,11 @@ impl crate::forge::value_type::TypeIdentity for StatechartNames {
 /// records and enums it holds, beside the statechart's own (docs/adr/0086,
 /// section 5.1): `from` is the scope the value's aliases are read in
 /// ([`crate::forge::value_path::Place::scope`]), `to` the statechart's. Two
-/// records are one type when their aliases resolve to one record document; two
-/// enums when theirs resolve to enums of the same variants, numbers and
-/// underlying type, or, where neither scope reads the enum, when the aliases
-/// are one. A test template's positions are told apart by the same reading
-/// (`crate::forge::test_template_check`).
+/// records, two enums or two unions are one type when their aliases resolve to
+/// one document ([`crate::forge::value_type::same_declaration`]), whatever
+/// the aliases are; two enums where neither scope reads the enum when the
+/// aliases are one. A test template's positions are told apart by the same
+/// reading (`crate::forge::test_template_check`).
 pub(crate) struct ScopedNames<'s> {
     pub(crate) from: Option<&'s crate::forge::value_type::TypeScope>,
     pub(crate) to: Option<&'s crate::forge::value_type::TypeScope>,
@@ -1519,12 +1555,14 @@ impl crate::forge::value_type::TypeIdentity for ScopedNames<'_> {
             (Some(a), Some(b)) if a == b
         )
     }
+    // Two enums are one type when their aliases resolve to one enum document,
+    // as two records are (docs/adr/0086, section 5.1).
     fn same_enum(&self, from: &str, to: &str) -> bool {
         let held = |scope: Option<&crate::forge::value_type::TypeScope>, alias: &str| {
             scope.and_then(|scope| scope.enums.get(alias)).cloned()
         };
         match (held(self.from, from), held(self.to, to)) {
-            (Some(a), Some(b)) => a.holds_the_values_of(&b),
+            (Some(a), Some(b)) => a.is(&b),
             (None, None) => from == to,
             _ => false,
         }
@@ -2711,7 +2749,10 @@ impl<'a> Judge<'a> {
             )),
             max: crate::forge::value_type::Bound::of(returned.max_size),
         };
-        match list_fits(&returned_ty, list, &StatechartNames) {
+        let names = StatechartNames {
+            scope: Some(&self.scope.type_scope),
+        };
+        match list_fits(&returned_ty, list, &names) {
             Ok(()) => {}
             Err(misfit) if misfit.why == crate::forge::value_type::MisfitReason::OpenUnproved => {
                 let written = action.expr.trim();
@@ -2908,7 +2949,10 @@ impl<'a> Judge<'a> {
                 elem: Box::new(elem),
                 max: crate::forge::value_type::Bound::of(max),
             };
-            if let Err(misfit) = list_fits(&returned, target, &StatechartNames) {
+            let names = StatechartNames {
+                scope: Some(&self.scope.type_scope),
+            };
+            if let Err(misfit) = list_fits(&returned, target, &names) {
                 if misfit.why == crate::forge::value_type::MisfitReason::OpenUnproved {
                     let written = action.expr.trim();
                     return Err(self.open_bound_unproved(
@@ -3312,7 +3356,14 @@ impl<'a> Judge<'a> {
             );
         };
         Some(
-            list_fits(&held.ty, map, &StatechartNames).map_err(|misfit| {
+            list_fits(
+                &held.ty,
+                map,
+                &StatechartNames {
+                    scope: Some(&self.scope.type_scope),
+                },
+            )
+            .map_err(|misfit| {
                 if misfit.why == crate::forge::value_type::MisfitReason::OpenUnproved {
                     self.open_bound_unproved(
                         format!("<assign location=\"{location}\">"),
@@ -9417,7 +9468,7 @@ mod tests {
                             max: held_max.map(Bound::of),
                         };
                         let target = variable(to, "");
-                        let got = list_fits(&returned, &target, &StatechartNames)
+                        let got = list_fits(&returned, &target, &StatechartNames { scope: None })
                             .map_err(|m| (m.why, m.path));
                         let expected = if from_elem != to_elem {
                             Err((MisfitReason::Constructor, "/*".to_string()))
@@ -9434,6 +9485,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// docs/adr/0086, section 5.1: an enum and a union are each their
+    /// document, so a list of one fits a list variable that names its
+    /// document by another of the statechart's aliases, and a list of one of
+    /// another document of the same values does not; two aliases the
+    /// statechart reads no document of are one type where they are one
+    /// alias. Turns red if `StatechartNames` compares the aliases again
+    /// where its scope reads their documents.
+    #[test]
+    fn a_returned_list_fits_by_the_document_its_element_names() {
+        use crate::forge::value_type::{
+            Bound, ScopedEnum, ScopedUnion, ScopedVariant, TypeIdentity, TypeScope, ValueType,
+        };
+        let level = |identity: &str| ScopedEnum {
+            identity: identity.to_string(),
+            name: "level".to_string(),
+            variants: vec![ScopedVariant {
+                name: "low".to_string(),
+                value: 0,
+            }],
+            underlying: SceType::Uint8,
+            strict: true,
+        };
+        let result = |identity: &str| ScopedUnion {
+            identity: identity.to_string(),
+            name: "result".to_string(),
+            ..ScopedUnion::default()
+        };
+        let mut scope = TypeScope::default();
+        scope
+            .enums
+            .insert("Kind".to_string(), level("/here/level.scxml"));
+        scope
+            .enums
+            .insert("Mark".to_string(), level("/here/level.scxml"));
+        scope
+            .enums
+            .insert("Copy".to_string(), level("/there/level.scxml"));
+        scope
+            .unions
+            .insert("Outcome".to_string(), result("/here/result.scxml"));
+        scope
+            .unions
+            .insert("Result".to_string(), result("/here/result.scxml"));
+        scope
+            .unions
+            .insert("Other".to_string(), result("/there/result.scxml"));
+        let names = StatechartNames {
+            scope: Some(&scope),
+        };
+        assert!(names.same_enum("Kind", "Mark"));
+        assert!(!names.same_enum("Kind", "Copy"));
+        assert!(!names.same_enum("Kind", "Unread"));
+        assert!(names.same_union("Outcome", "Result"));
+        assert!(!names.same_union("Outcome", "Other"));
+        let unread = StatechartNames { scope: None };
+        assert!(unread.same_enum("Kind", "Kind"));
+        assert!(!unread.same_enum("Kind", "Mark"));
+        let union = |alias: &str| ValueType::Union {
+            alias: alias.to_string(),
+        };
+        let list = |elem: ValueType| ValueType::List {
+            elem: Box::new(elem),
+            max: Bound::of(2),
+        };
+        let target = variable(
+            AlgorithmValueType::List {
+                elem: Box::new(union("Outcome").written()),
+                max: Some(Bound::of(2)),
+            },
+            "",
+        );
+        assert_eq!(
+            list_fits(&list(union("Result")), &target, &names).map_err(|m| m.why),
+            Ok(())
+        );
+        assert!(list_fits(&list(union("Other")), &target, &names).is_err());
     }
 
     fn optional(elem: AlgorithmValueType) -> AlgorithmValueType {

@@ -1096,6 +1096,7 @@ mod tests {
     /// record and one that holds none.
     fn order() -> (ValueType, TypeScope) {
         let paint = |strict: bool| ScopedEnum {
+            identity: String::new(),
             name: if strict { "paint_color" } else { "paint_code" }.to_string(),
             variants: vec![variant("red", 0)],
             underlying: SceType::Uint8,
