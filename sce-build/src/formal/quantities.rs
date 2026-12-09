@@ -33,9 +33,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value as Json;
 
@@ -298,30 +296,6 @@ pub struct Graph {
     pub initial: BTreeSet<State>,
 }
 
-static DOT_STATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^(-?\d+) \[label="(.*)""#).expect("a valid expression"));
-static DOT_STEP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(-?\d+) -> (-?\d+)").expect("a valid expression"));
-
-/// A label of TLC's graph with its escapes undone: TLC doubles each backslash,
-/// escapes each quote and writes each line break as `\n`.
-fn unescaped(label: &str) -> String {
-    let mut text = String::with_capacity(label.len());
-    let mut chars = label.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            text.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => text.push('\n'),
-            Some(other) => text.push(other),
-            None => text.push('\\'),
-        }
-    }
-    text
-}
-
 /// The field of AppendixD.tla's `told` that holds the calls of the host the
 /// step made (docs/adr/0156, D17).
 const CALLED: &str = "called";
@@ -340,31 +314,32 @@ fn without_calls(mut state: State) -> State {
 }
 
 /// The graph TLC wrote in the dot form (`-dump dot`): each state a line with
-/// its label, the initial ones filled, and each step a line of two states;
-/// each state read [`without_calls`], and the count of the states TLC wrote.
+/// its label (`tlc::DotState`), the initial ones filled, and each step a line
+/// of two states; each state read [`without_calls`], and the count of the
+/// states TLC wrote. The run names no `ALIAS`, so a label is the whole state.
 pub fn tlc_graph(dot: &str) -> Result<(Graph, u64), String> {
     let mut by_id: BTreeMap<String, State> = BTreeMap::new();
     let mut graph = Graph::default();
     let mut written: BTreeSet<State> = BTreeSet::new();
     let mut steps = Vec::new();
     for line in dot.lines() {
-        if let Some(step) = DOT_STEP.captures(line) {
-            steps.push((step[1].to_string(), step[2].to_string()));
+        if let Some((from, to)) = tlc::dot_step(line) {
+            steps.push((from.to_string(), to.to_string()));
             continue;
         }
-        if let Some(found) = DOT_STATE.captures(line) {
-            let whole = parse_state(&unescaped(&found[2])).map_err(|why| {
+        if let Some(found) = tlc::DotState::of(line) {
+            let whole = parse_state(&tlc::dot_unescaped(found.label)).map_err(|why| {
                 format!("TLC wrote a state the judge cannot read ({why}): {line}")
             })?;
             if !written.insert(whole.clone()) {
                 return Err(format!("TLC wrote one state twice: {}", shown(&whole)));
             }
             let state = without_calls(whole);
-            if line.contains("style = filled") {
+            if found.initial() {
                 graph.initial.insert(state.clone());
             }
             graph.states.insert(state.clone());
-            by_id.insert(found[1].to_string(), state);
+            by_id.insert(found.fingerprint.to_string(), state);
         }
     }
     for (from, to) in steps {
@@ -1017,20 +992,23 @@ mod tests {
             .replace('\n', "\\n")
     }
 
-    /// The graph TLC would write of the states and steps given, as its
-    /// DotStateWriter writes one.
+    /// The graph TLC would write of the states and steps given, as the
+    /// pinned TLC's DotStateWriter writes one under no `ALIAS`: each state
+    /// reached its whole state as its label and again as its tooltip.
     fn dot(states: &[State], steps: &[(usize, usize)]) -> String {
-        let mut text =
-            String::from("strict digraph DiskGraph {\nnodesep=0.35;\nsubgraph cluster_graph {\n");
+        let mut text = String::from(
+            "strict digraph DiskGraph {\nnodesep=0.35;\nnode [shape=box,style=rounded]\n\
+             subgraph cluster_graph {\n",
+        );
         text.push_str(&format!(
             "-90 [label=\"{}\",style = filled]\n",
             dot_label(&states[0])
         ));
         for (from, to) in steps {
             text.push_str(&format!("-9{from} -> -9{to};\n"));
+            let label = dot_label(&states[*to]);
             text.push_str(&format!(
-                "-9{to} [label=\"{}\"];\n",
-                dot_label(&states[*to])
+                "-9{to} [label=\"{label}\",tooltip=\"{label}\"];\n"
             ));
         }
         text.push_str("{rank = same; -90;}\n}\n}");
@@ -1141,7 +1119,7 @@ mod tests {
     #[test]
     fn a_label_is_read_with_its_escapes_undone() {
         assert_eq!(
-            unescaped(r#"/\\ s = {\"a\"}\n/\\ x = 1"#),
+            tlc::dot_unescaped(r#"/\\ s = {\"a\"}\n/\\ x = 1"#),
             "/\\ s = {\"a\"}\n/\\ x = 1"
         );
     }

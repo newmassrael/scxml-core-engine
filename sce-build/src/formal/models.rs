@@ -301,10 +301,6 @@ static TRUSTED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(OMITTED|AXIOM)\b").expect("a valid expression"));
 static BLOCK_COMMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)\(\*.*?\*\)").expect("a valid expression"));
-static GRAPH_STEP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(-?\d+) -> (-?\d+)").expect("a valid expression"));
-static GRAPH_STATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^(-?\d+) \[label="(.*)""#).expect("a valid expression"));
 
 /// A line of a configuration without its comment, trimmed.
 fn code_of(line: &str) -> &str {
@@ -592,15 +588,15 @@ pub fn graph_of(dot: &str) -> Result<Graph, String> {
     let mut holds = BTreeMap::new();
     let mut steps = Vec::new();
     for line in dot.lines() {
-        if let Some(step) = GRAPH_STEP.captures(line) {
-            steps.push((step[1].to_string(), step[2].to_string()));
+        if let Some((from, to)) = tlc::dot_step(line) {
+            steps.push((from.to_string(), to.to_string()));
             continue;
         }
-        if let Some(state) = GRAPH_STATE.captures(line) {
-            let Some(value) = reader.captures(&state[2]) else {
+        if let Some(state) = tlc::DotState::of(line) {
+            let Some(value) = reader.captures(state.label) else {
                 return Err(unsaid(line));
             };
-            holds.insert(state[1].to_string(), &value[1] == "TRUE");
+            holds.insert(state.fingerprint.to_string(), &value[1] == "TRUE");
         }
     }
     Ok((holds, steps))
@@ -674,27 +670,27 @@ pub fn labelled(
         let line = std::str::from_utf8(&bytes)
             .map_err(|e| format!("the graph TLC wrote is not read: {e}"))?
             .trim_end_matches(['\r', '\n']);
-        if let Some(step) = GRAPH_STEP.captures(line) {
+        if let Some((from, to)) = tlc::dot_step(line) {
             if shaped {
-                let origin = place(&mut places, &step[1])?;
-                let target = place(&mut places, &step[2])?;
+                let origin = place(&mut places, from)?;
+                let target = place(&mut places, to)?;
                 steps.push((origin, target));
             }
             continue;
         }
-        let Some(state) = GRAPH_STATE.captures(line) else {
+        let Some(state) = tlc::DotState::of(line) else {
             continue;
         };
         states += 1;
         let at = if shaped {
-            let at = place(&mut places, &state[1])?;
+            let at = place(&mut places, state.fingerprint)?;
             written.set(at);
             Some(at)
         } else {
             None
         };
         for (n, reader) in readers.iter().enumerate() {
-            let Some(value) = reader.captures(&state[2]) else {
+            let Some(value) = reader.captures(state.label) else {
                 return Err(unsaid(line));
             };
             let held = &value[1] == "TRUE";
@@ -3915,7 +3911,7 @@ mod tests {
             "mutant": {"breaks": "b", "from": "f", "to": ""}
         }));
         let unspecified = "Error: Successor state is not completely specified by action Tx of \
-                           the next-state relation. The following variable is not assigned: \
+                           the next-state relation. The following variable is not defined: \
                            state.\n";
         assert_eq!(judged(&incomplete, 75, unspecified), None);
         assert!(judged(&incomplete, 0, "8 distinct states found").is_some());

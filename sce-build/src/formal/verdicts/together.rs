@@ -295,8 +295,9 @@ mod tests {
     const HELD: &str = "Model checking completed. No error has been found.\n\
                         40 states generated, 17 distinct states found, 0 states left on queue.\n";
 
-    /// What TLC 1.7.4 prints of a run that breaks the invariant `name`, which
-    /// it names, as the judge's fixtures record it.
+    /// What TLC prints of a run that breaks the invariant `name`, which it
+    /// names, as the judge's fixtures record it: so 1.7.4 printed it, and so
+    /// the pinned commit's `tlc2.output.MP` words it.
     fn broke(name: &str) -> String {
         format!(
             "Error: Invariant {name} is violated.\nError: The behavior up to this point is:\n\
