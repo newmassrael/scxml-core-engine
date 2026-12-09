@@ -100,6 +100,12 @@ on:
       - 'docs/SCE_HOST_FEATURES.md'
       - 'docs/adr/0109-a-server-on-the-public-network-keeps-what-it-owes-bounds-what-its-clients-cost-and-is-upgraded-in-place.md'
       - 'docs/adr/0114-a-keyed-sessions-facts-are-kept-in-a-journal-written-with-its-state-and-a-follower-reads-them-in-an-order-that-misses-nothing.md'
+      # The record of the store binding and the records it amends beside the
+      # ones above, which `mesh::store_documents` holds to one another and to
+      # the sources (docs/adr/0182).
+      - 'docs/adr/0107-a-server-keeps-a-durable-session-per-key-and-a-client-reaches-it-by-mesh-over-http.md'
+      - 'docs/adr/0113-a-machine-of-a-deployment-may-run-as-an-open-set-of-instances-and-a-server-binds-each-as-it-arrives.md'
+      - 'docs/adr/0182-the-machines-of-one-deployment-that-keep-their-sessions-in-one-store-send-to-each-other-through-it.md'
       - 'schemas/**'
       - 'apis/**'
       - 'sce/include/**'
@@ -171,6 +177,12 @@ on:
       - 'docs/SCE_HOST_FEATURES.md'
       - 'docs/adr/0109-a-server-on-the-public-network-keeps-what-it-owes-bounds-what-its-clients-cost-and-is-upgraded-in-place.md'
       - 'docs/adr/0114-a-keyed-sessions-facts-are-kept-in-a-journal-written-with-its-state-and-a-follower-reads-them-in-an-order-that-misses-nothing.md'
+      # The record of the store binding and the records it amends beside the
+      # ones above, which `mesh::store_documents` holds to one another and to
+      # the sources (docs/adr/0182).
+      - 'docs/adr/0107-a-server-keeps-a-durable-session-per-key-and-a-client-reaches-it-by-mesh-over-http.md'
+      - 'docs/adr/0113-a-machine-of-a-deployment-may-run-as-an-open-set-of-instances-and-a-server-binds-each-as-it-arrives.md'
+      - 'docs/adr/0182-the-machines-of-one-deployment-that-keep-their-sessions-in-one-store-send-to-each-other-through-it.md'
       - 'schemas/**'
       - 'apis/**'
       - 'sce/include/**'
