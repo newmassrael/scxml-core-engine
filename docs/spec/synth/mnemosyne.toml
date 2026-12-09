@@ -257,6 +257,14 @@ scan_exclusions = [
     # order step 6). Measured 2026-12-04 over its 4 Rust sources: no citation of any
     # ledger.
     "backends/rust/seam-conformance/",
+    # The build-script client of the sce-codegen program (`sce-codegen-build`, ADR 0111 D6).
+    # Measured 2026-12-09 over its 10 Rust sources: no citation of any ledger.
+    "sce-codegen-build/",
+    # The consumers a test builds through `sce_add_forge` and `sce-codegen-build` (ADR 0111
+    # step 8) and through a seam's build (`tests/seam_consumer/`). Measured 2026-12-09 over
+    # their 10 Rust sources: no citation of any ledger.
+    "tests/codegen_build_consumer/",
+    "tests/seam_consumer/",
 ]
 severity_missing = "reject"
 # Path B curated: all 2590 §synth- citations are bound to a

@@ -236,6 +236,14 @@ scan_exclusions = [
     # outside the workspace that no gate builds. Measured 2026-12-03 over its 1 Rust
     # source: no citation of any ledger.
     "tests/formal/seam_tools/",
+    # The build-script client of the sce-codegen program (`sce-codegen-build`, ADR 0111 D6).
+    # Measured 2026-12-09 over its 10 Rust sources: no citation of any ledger.
+    "sce-codegen-build/",
+    # The consumers a test builds through `sce_add_forge` and `sce-codegen-build` (ADR 0111
+    # step 8) and through a seam's build (`tests/seam_consumer/`). Measured 2026-12-09 over
+    # their 10 Rust sources: no citation of any ledger.
+    "tests/codegen_build_consumer/",
+    "tests/seam_consumer/",
 ]
 severity_missing = "reject"
 # Path B curated: every §bytesguard- cite is bound to a Section.implementations
