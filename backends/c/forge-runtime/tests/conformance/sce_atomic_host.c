@@ -3,7 +3,7 @@
 
 /*
  * The reference implementation of the `sce_atomic_*` symbols the queue runtime
- * uses (sce/forge/atomics.h; SCE Protocol-Synthesis RFC §synth-5-I), for a hosted
+ * uses (sce/c/forge/atomics.h; SCE Protocol-Synthesis RFC §synth-5-I), for a hosted
  * target: each onto the compiler's `__atomic` builtins with the ordering its name
  * states. A bare-metal target supplies its own (`sce_intrinsics_runtime`); this
  * one is what the queue's tests, and ThreadSanitizer, run against.
@@ -16,7 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/atomics.h>
+#include <sce/c/forge/atomics.h>
 
 #define SCE_HOST_ATOMICS(WIDTH, TYPE)                                                                                  \
     TYPE sce_atomic_load_acquire_##WIDTH(const TYPE *p0) {                                                             \
@@ -49,7 +49,7 @@
 SCE_HOST_ATOMICS(u32, uint32_t)
 SCE_HOST_ATOMICS(u64, uint64_t)
 
-/* The intrusive queue's links are u32 node indices (sce/forge/atomics.h): an
+/* The intrusive queue's links are u32 node indices (sce/c/forge/atomics.h): an
  * exchange onto the tail, and relaxed reads and writes of a link. */
 uint32_t sce_atomic_xchg_acq_rel_u32(uint32_t *p0, uint32_t p1) {
     return __atomic_exchange_n(p0, p1, __ATOMIC_ACQ_REL);
@@ -64,7 +64,7 @@ void sce_atomic_store_relaxed_u32(uint32_t *p0, uint32_t p1) {
 }
 
 /* The pointer-sized word of the segmented queues' links and hazard slots
- * (sce/forge/atomics.h). The macro defines a few more orderings than the header
+ * (sce/c/forge/atomics.h). The macro defines a few more orderings than the header
  * declares; they are harmless and keep the width's set whole. */
 SCE_HOST_ATOMICS(usize, size_t)
 
@@ -95,7 +95,7 @@ void sce_atomic_fence_seq_cst(void) {
 #endif
 }
 
-/* The broadcast log's (sce/forge/broadcast_log.h, ADR 0062): a relaxed load and
+/* The broadcast log's (sce/c/forge/broadcast_log.h, ADR 0062): a relaxed load and
  * store of a u64 word of an entry, and the acquire and the release fence that
  * order the words against the stamp of their slot. Under ThreadSanitizer the
  * fences are the same read-modify-write as above, which is stronger than either

@@ -7,7 +7,7 @@
 # the tree the forge-c11 gate keeps).
 #
 # The C11 rings of ADR 0157 D3 run one table, the sequential specification of
-# D1, through the steps of `backends/c/forge-runtime/include/sce/forge/queue_ring.h`;
+# D1, through the steps of `backends/c/forge-runtime/include/sce/c/forge/queue_ring.h`;
 # the locked ring runs each step but the drain inside the deployment's critical
 # section (`queue_locked.h`). The oracle is
 # `backends/c/forge-runtime/tests/conformance/queue_ring_runtime_test.c`, which
@@ -21,7 +21,7 @@
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build_conformance_c -R '^queue_ring_runtime_c$'
-mutation_targets backends/c/forge-runtime/include/sce/forge/queue_ring.h backends/c/forge-runtime/include/sce/forge/queue_locked.h
+mutation_targets backends/c/forge-runtime/include/sce/c/forge/queue_ring.h backends/c/forge-runtime/include/sce/c/forge/queue_locked.h
 mutation_oracles backends/c/forge-runtime/tests/conformance/queue_ring_runtime_test.c backends/c/forge-runtime/tests/conformance/sce_critical_host.c backends/c/forge-runtime/tests/conformance/host_critical.h
 
 # ── The close ──────────────────────────────────────────────────────
@@ -29,7 +29,7 @@ mutation_oracles backends/c/forge-runtime/tests/conformance/queue_ring_runtime_t
 # D1: a closed queue still delivers what it held, and a pop answers CLOSED only
 # once it holds nothing. Killed by "a closed queue still delivers what it held".
 mutation_case "a pop answers closed while the queue still holds an element" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/queue_ring.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/queue_ring.h",
      r'''                                                      size_t element_size, void *out) {
     if (sce_queue_ring_take(q, slots, slot_count, element_size, out)) {''',
      r'''                                                      size_t element_size, void *out) {
@@ -41,7 +41,7 @@ PY
 
 # Killed by "a closed queue refuses a push, full or not".
 mutation_case "a closed queue takes a push" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/queue_ring.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/queue_ring.h",
      r'''    if (q->closed != 0u) {
         return SCE_QUEUE_RING_PUSH_CLOSED;
     }
@@ -53,7 +53,7 @@ PY
 
 # Killed by "the eviction is counted".
 mutation_case "an eviction is not counted as lost" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/queue_ring.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/queue_ring.h",
      r'''        sce_queue_ring_count_loss(q);
         return SCE_QUEUE_RING_PUSH_EVICTED;''',
      r'''        return SCE_QUEUE_RING_PUSH_EVICTED;''')
@@ -61,7 +61,7 @@ PY
 
 # Killed by "each drop is counted".
 mutation_case "a dropped push is not counted as lost" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/queue_ring.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/queue_ring.h",
      r'''        sce_queue_ring_count_loss(q);
         return SCE_QUEUE_RING_PUSH_DROPPED;''',
      r'''        return SCE_QUEUE_RING_PUSH_DROPPED;''')
@@ -71,7 +71,7 @@ PY
 
 # Killed by "a full queue refuses at its capacity, not at its slot count".
 mutation_case "a full queue takes one element past its capacity" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/queue_ring.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/queue_ring.h",
      r'''    if (q->len < sce_queue_ring_capacity(q, slot_count)) {''',
      r'''    if (q->len <= sce_queue_ring_capacity(q, slot_count)) {''')
 PY
@@ -79,7 +79,7 @@ PY
 # An eviction that writes the new element but leaves the start where it was
 # keeps a slot it already handed back. Killed by "pop %u in order".
 mutation_case "an eviction does not move the start past the element it handed back" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/queue_ring.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/queue_ring.h",
      r'''        q->start = sce_queue_ring_after(oldest, slot_count);
         sce_queue_ring_count_loss(q);''',
      r'''        sce_queue_ring_count_loss(q);''')
@@ -91,7 +91,7 @@ PY
 # with the pushes that change it; read outside it, it races the push that
 # counts. Killed by "a read of the loss count takes the section".
 mutation_case "the loss count is read outside the lock" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/queue_locked.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/queue_locked.h",
      r'''    uint64_t lost;
     _sce_critical_enter();
     lost = sce_queue_ring_lost(q);

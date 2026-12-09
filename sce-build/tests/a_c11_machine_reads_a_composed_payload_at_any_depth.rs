@@ -254,7 +254,7 @@ fn the_lift_reads_each_field_by_the_function_of_its_type() {
 /// Pinned by `C11Composed::write_list`, `C11Composed::write_record`,
 /// `C11Composed::write_optional` and `c11_pairs`
 /// (`sce-build/src/forge/composed_lowering/c11.rs`), `sce_forge_wire_pair_key`
-/// and `sce_forge_wire_refuse` (`sce/forge/wire.h`), and the seam
+/// and `sce_forge_wire_refuse` (`sce/c/forge/wire.h`), and the seam
 /// `c11_composed_payload` writes (`sce-build/src/forge/generator.rs`): the seam
 /// writes what a host hands it as its JSON part by part, its keys ascending,
 /// each part held to its type as it is written (docs/adr/0086, section 5.4).
@@ -369,7 +369,7 @@ fn a_send_writes_each_composed_field_where_its_pair_stands() {
 
 /// Pinned by the `native_writes` arm of `send_payload_json` under `host_texts`
 /// (`tools/codegen/templates/c/state_machine.c.jinja2`), `sce_forge_wire_mark`
-/// and `sce_forge_wire_copy_since` (`sce/forge/wire.h`), and the lowering of a
+/// and `sce_forge_wire_copy_since` (`sce/c/forge/wire.h`), and the lowering of a
 /// `<send>`'s params (`sce-build/src/forge/static_lowering.rs`), which refuses
 /// no composed param of a send a host serves: a `<send>` to a Mesh peer, which
 /// a C11 machine hands its host, writes each composed value into the payload
@@ -416,7 +416,7 @@ fn a_send_a_host_serves_hands_it_each_composed_value_as_its_json() {
 /// Pinned by the `native_writes` arm of `send_payload_json` without `json`
 /// (`tools/codegen/templates/c/state_machine.c.jinja2`) and by
 /// `sce_forge_wire_begin_value` and `sce_forge_wire_end_value`
-/// (`sce/forge/wire.h`): a BasicHTTP request carries its pairs as the POST's
+/// (`sce/c/forge/wire.h`): a BasicHTTP request carries its pairs as the POST's
 /// form and no payload, so a composed value's text, its JSON, is
 /// written alone into the row of its pair, and a value that is no text refuses
 /// the send; no object is written for the pairs to be read back from.

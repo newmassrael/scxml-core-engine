@@ -88,7 +88,7 @@
 //     the enum, compared, assigned a variant and appended with the record, and
 //     observed as the name its document declares.
 //   * `static_optional`: a value that may be absent (docs/adr/0055) is the flag and
-//     the value of `sce/forge/optional.h`, held in a variable, a record and a list of
+//     the value of `sce/c/forge/optional.h`, held in a variable, a record and a list of
 //     records; it is tested, read where a test proves it present, read with a default
 //     evaluated only when it is absent, and compared; a payload carries it as a value
 //     or `null` and is refused without its key, and a send and the done data write it.
@@ -294,7 +294,7 @@
 #include "sync_client_sm.h"
 #include "todo_peer_sm.h"
 
-#include <sce/forge/wire.h>
+#include <sce/c/forge/wire.h>
 
 // The scenario driver, the readers of what a machine publishes and the Mesh router
 // the peered machines send through are shared with `test_static_large.c`, and the
@@ -1658,7 +1658,7 @@ STATIC_SCENARIO(static_whole_payload, whole_payload_states, whole_payload_variab
                 whole_payload_records)
 
 // static_optional: values that may be absent (docs/adr/0055), each the struct of a
-// flag and a value `sce/forge/optional.h` declares for its element, held in
+// flag and a value `sce/c/forge/optional.h` declares for its element, held in
 // variables, in a record and in a list of records, and carried by a payload, a send
 // and the done data. A scenario states an absent value as `null` and a present one
 // as its value, which these readers answer once the presence reader has said it is
@@ -1852,7 +1852,7 @@ STATIC_OPTIONAL_SCENARIO(static_optional, optional_states, optional_variables, s
                          static_optional_done, static_optional_presence)
 
 // static_optional_record: a record that may be absent (docs/adr/0055, step 9) is the
-// flag and the whole record `sce/forge/optional.h` declares over the machine's
+// flag and the whole record `sce/c/forge/optional.h` declares over the machine's
 // record type: `pick` and `found` start absent, `pick` takes the item of a payload,
 // a record variable and a list's element, is read and written through `.value`
 // where a test proves it present, and `found` takes what an algorithm answers. A
@@ -1952,7 +1952,7 @@ STATIC_OPTIONAL_SCENARIO(static_optional_record, optional_record_states, optiona
 
 // static_state_algorithm_optional: a statechart hands algorithms values that may be
 // absent (docs/adr/0055) and holds the ones they give back. A goal's day is the
-// struct `sce/forge/optional.h` declares for an int64, in the machine's record, in
+// struct `sce/c/forge/optional.h` declares for an int64, in the machine's record, in
 // the algorithm's and in the optional days the machine holds, read as
 // static_optional's are once the presence reader has said it is there.
 VARIABLE_READER(static_state_algorithm_optional, undated)
@@ -4234,7 +4234,7 @@ static int a_payload_enum_field_is_written_as_the_name_its_enum_declares(void) {
     return bad;
 }
 
-// The maps and sets (docs/adr/0108): a map or a set variable is the type `sce/forge/map.h`
+// The maps and sets (docs/adr/0108): a map or a set variable is the type `sce/c/forge/map.h`
 // declares for its key, its value and its bound, which no reader of this file walks, so each
 // variable a step states is read out of the machine's saved state, the text every backend writes
 // it by its type in: the array of its entries in the order its keys were first put, each
@@ -4252,7 +4252,7 @@ static int a_payload_enum_field_is_written_as_the_name_its_enum_declares(void) {
 //     walk whose body removes each entry walks the map as it was when the walk began.
 //   * `static_map_key_order` (docs/adr/0207): a map and a set whose types name the comparison their
 //     keys are walked in, each an algorithm generated beside the machine, which the type
-//     `sce/forge/map.h` declares for it calls where a key that is absent is put. A put takes its place
+//     `sce/c/forge/map.h` declares for it calls where a key that is absent is put. A put takes its place
 //     by the comparison, at the front, in the middle or at the end, a key put again keeps its place,
 //     one removed and put again takes its place by the comparison, a full map is as it was, and the
 //     saved state, which is what a step's map is read out of, writes the entries in that order.

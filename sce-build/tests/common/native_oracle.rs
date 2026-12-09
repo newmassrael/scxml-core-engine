@@ -44,7 +44,7 @@ pub struct Header {
 }
 
 /// How a C or C++ unit names a sibling: `#include "condition_threshold.h"`, as
-/// opposed to the runtime's (`sce/forge/…`).
+/// opposed to the runtime's (`sce/forge/…`, `sce/c/forge/…`).
 pub const INCLUDE_SIBLING: &str = r#"(?m)^#include "([A-Za-z0-9_]+)\.h""#;
 
 /// The probe line of a C or C++ unit: the include of its header.

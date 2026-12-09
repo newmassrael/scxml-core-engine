@@ -17,14 +17,14 @@
  * `sce_forge_codec_status_t`.
  */
 
-#ifndef SCE_FORGE_CONTENT_LINE_H
-#define SCE_FORGE_CONTENT_LINE_H
+#ifndef SCE_C_FORGE_CONTENT_LINE_H
+#define SCE_C_FORGE_CONTENT_LINE_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/codec.h"
+#include "sce/c/forge/codec.h"
 #include "sce/text.h"
 
 #ifdef __cplusplus
@@ -1319,4 +1319,4 @@ static inline sce_forge_codec_status_t sce_forge_cl_writer_enum_value(sce_forge_
 }
 #endif
 
-#endif /* SCE_FORGE_CONTENT_LINE_H */
+#endif /* SCE_C_FORGE_CONTENT_LINE_H */

@@ -4,7 +4,7 @@
 /*
  * The hosted tests' view of the deployment's critical section, the seams
  * `_sce_critical_enter` and `_sce_critical_exit` that the locked ring of ADR 0157
- * D3 runs under (sce/forge/queue_locked.h). sce_critical_host.c defines them over
+ * D3 runs under (sce/c/forge/queue_locked.h). sce_critical_host.c defines them over
  * one mutex and counts the sections entered, so a test can say that an operation
  * took the section without reading the lock's own state.
  */

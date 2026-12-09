@@ -6719,7 +6719,7 @@ pub(crate) struct MapOutcomes {
     /// The Rust runtime's enum of the answer, whose variants are the declared
     /// names in Pascal case.
     pub rust: &'static str,
-    /// The C11 runtime's type of the answer (`sce/forge/map.h`).
+    /// The C11 runtime's type of the answer (`sce/c/forge/map.h`).
     pub c11: &'static str,
     /// What each C11 constant of the answer begins with, the declared name in
     /// upper case following it.
@@ -23135,7 +23135,7 @@ pub(crate) fn c_bytes_storage_of(capacity: u32) -> String {
 /// machine's variable, a record's field and a part of a composed value alike,
 /// and the unit of an event schema whose field is one, so a program that
 /// includes both declares the type once and a value crosses between them as it
-/// is. The fill function takes the runtime's view (`sce/forge/bytes.h`), which
+/// is. The fill function takes the runtime's view (`sce/c/forge/bytes.h`), which
 /// the header includes, and `size_t` (`<stddef.h>`).
 pub(crate) fn c_bytes_storage_def(capacity: u32) -> String {
     let ty = c_bytes_storage_type(capacity);
@@ -23154,7 +23154,7 @@ pub(crate) fn c_bytes_storage_def(capacity: u32) -> String {
 }
 
 /// The function that reads the buffer of [`c_bytes_storage_type`] at an
-/// address as the runtime's view of its bytes (`sce/forge/bytes.h`): what an
+/// address as the runtime's view of its bytes (`sce/c/forge/bytes.h`): what an
 /// algorithm, which holds a byte string as a view, reads a byte string a map
 /// holds as ([`c_bytes_storage_view_def`]).
 pub(crate) fn c_bytes_storage_view(capacity: u32) -> String {
@@ -23237,7 +23237,7 @@ pub(crate) fn c11_list_def(elem: &str, capacity: u32, what: &str) -> String {
 
 /// The C11 type a map (`value` the C type of its values) or a set (`value`
 /// `None`) of keys of the C type `key`, bounded by `capacity`, is held in
-/// (docs/adr/0108, D8), which `sce/forge/map.h` declares ([`c11_map_type_decl`]):
+/// (docs/adr/0108, D8), which `sce/c/forge/map.h` declares ([`c11_map_type_decl`]):
 /// named by its parts and its bound as a list is ([`c11_list_type`]), so two
 /// variables of one shape hold one type and a map of one is taken whole into
 /// the other. A map walked in the order of a comparison (docs/adr/0207, D1) is
@@ -23281,7 +23281,7 @@ fn c11_map_order_before(order: &str, key: &str) -> String {
 
 /// The declaration of [`c11_map_order_before`], under a guard of its name,
 /// so every header of a program that orders a key of the type by the
-/// comparison declares it once: the function `sce/forge/map.h` calls with
+/// comparison declares it once: the function `sce/c/forge/map.h` calls with
 /// the addresses of two keys as a map holds them, which hands each to the
 /// algorithm `order` as its parameter takes it. A number, a `bool`, a value
 /// of an enum and a record are read by value in the type the map holds them
@@ -23342,7 +23342,7 @@ fn c11_map_order_def(
 /// The function that writes the canonical bytes of a key of the C11 record type
 /// `ty` (docs/adr/0108, D1): each of `fields`, by the name the type gives it and
 /// of its type, in the order its schema declares them, as its type writes them
-/// (`sce/forge/map.h`). Under a guard of its name: the type a map holds a record
+/// (`sce/c/forge/map.h`). Under a guard of its name: the type a map holds a record
 /// key in is the record's unit's (D6 item 4), which every header of a program
 /// that holds such a map, a machine's or an algorithm's, makes a key alike.
 /// `None` for a field no key holds.
@@ -23371,7 +23371,7 @@ pub(crate) fn c11_record_map_key_def(ty: &str, fields: &[(String, &SceType)]) ->
 /// The C11 type a map or a set is lent to an algorithm in (docs/adr/0108, D6
 /// items 1, 2 and 4): the address of its storage, the core every type of
 /// [`c11_map_type`] begins with, which views a map of any bound and is read and
-/// written through the functions of `sce/forge/map.h` by the layout the map
+/// written through the functions of `sce/c/forge/map.h` by the layout the map
 /// was started with. A slot the algorithm only reads views it `const`; one it
 /// writes in place (`written_in_place`) takes the storage itself. One spelling
 /// for the algorithm's parameter and the machine's adapter that hands it on.
@@ -23384,7 +23384,7 @@ pub(crate) fn c11_lent_map_type(written_in_place: bool) -> &'static str {
 }
 
 /// The C expression of the variant of the standard outcome enum `outcomes`
-/// names that `answer`, what `sce/forge/map.h` answered, is: the variant of
+/// names that `answer`, what `sce/c/forge/map.h` answered, is: the variant of
 /// the same name, each spelled by `variant`. One reading for a statechart's
 /// statement and an algorithm's.
 pub(crate) fn c11_outcome_variant(
@@ -23515,7 +23515,7 @@ enum C11KeyHolder {
 
 /// The statement that writes the canonical bytes of the field `value`, of the
 /// type `ty`, of a record key into `sink` (docs/adr/0108, D1;
-/// `sce/forge/map.h`): an integer as the 128-bit integer it is, a `bool` one
+/// `sce/c/forge/map.h`): an integer as the 128-bit integer it is, a `bool` one
 /// byte, a value of an enum the number its constant carries, a text and a byte
 /// string their length and their bytes. `None` for a type no key holds.
 fn c11_key_field_feed(ty: &SceType, value: &str, holder: C11KeyHolder) -> Option<String> {
@@ -23723,7 +23723,7 @@ fn c11_list_saved_def(ty: &str, elem: C11ListElem<'_>, capacity: u32) -> String 
 /// held in the C type its first member names, of values held in the C type
 /// `value` (`None` for a set), bounded by `capacity` (docs/adr/0108, D8), under
 /// a guard of its name: the function that writes its key's canonical bytes and
-/// the runtime's declaration of the type over it (`sce/forge/map.h`). Every
+/// the runtime's declaration of the type over it (`sce/c/forge/map.h`). Every
 /// header that holds a map of the type writes this one text, a machine's
 /// (whose saved unit writes its saved form, [`c11_map_saved_def`]) and an
 /// algorithm's that holds one of its own alike.
@@ -23790,7 +23790,7 @@ pub(crate) fn c11_ordered_map_type_decl(
 /// of the value's type, or a record that holds one (D13 item 2), declared by
 /// `SCE_MAP_HOLDING_DECLARE` over the function that starts the record's maps;
 /// either starts each value where the map holds it under the seed drawn from
-/// the map's (`sce/forge/map.h`). A map of any other value is declared as
+/// the map's (`sce/c/forge/map.h`). A map of any other value is declared as
 /// [`c11_map_type_decl`] declares it, and compiles none of the nested map's
 /// functions. A map walked in the order `order` names (docs/adr/0207, D1) is
 /// declared by the macro of its shape that takes a comparison
@@ -24333,7 +24333,7 @@ impl CTarget {
     /// hands a static child its parent's values between the two steps its
     /// start takes (§scxml-6.4.1). An `<invoke>` the host serves is lowered: its
     /// `<param>`s are written into the request from the machine's own fields
-    /// (`sce/forge/wire.h`), as a final's are.
+    /// (`sce/c/forge/wire.h`), as a final's are.
     fn unlowered_invoke(invokes: &[crate::model::Invoke], lowers_hybrid: bool) -> Option<String> {
         if let Some(other) = unlowered_invoke(invokes, true, lowers_hybrid, false) {
             return Some(other);
@@ -24502,7 +24502,7 @@ impl StaticTarget for CTarget {
                     .unwrap_or_default()
             ),
             // A map is lent by the address of its storage, the core every map
-            // type of `sce/forge/map.h` begins with, which the algorithm's
+            // type of `sce/c/forge/map.h` begins with, which the algorithm's
             // parameter views whatever the map's bound (docs/adr/0108, D6 items
             // 1 and 4): never copied, and written where it stands when the
             // parameter is `inout`.
@@ -25108,7 +25108,7 @@ impl StaticTarget for CTarget {
             if value_type.record_alias().is_some() {
                 return false;
             }
-            // A map or a set is the type `sce/forge/map.h` declares over the
+            // A map or a set is the type `sce/c/forge/map.h` declares over the
             // types its key and its value are held in (docs/adr/0108, D8), each
             // judged where it is declared, a record's schema below.
             if value_type.map_key().is_some() {
@@ -25121,7 +25121,7 @@ impl StaticTarget for CTarget {
             if UnionStart::of_type(value_type).is_some() {
                 return false;
             }
-            // An optional record is the struct `sce/forge/optional.h` declares over
+            // An optional record is the struct `sce/c/forge/optional.h` declares over
             // the machine's record type, whose schema is judged below
             // (docs/adr/0055, step 9).
             if value_type
@@ -25131,7 +25131,7 @@ impl StaticTarget for CTarget {
                 return false;
             }
             // An optional value of what a variable holds is held as the struct
-            // `sce/forge/optional.h` declares over it (docs/adr/0055).
+            // `sce/c/forge/optional.h` declares over it (docs/adr/0055).
             if let Some(elem) = value_type.optional_elem().and_then(|e| e.scalar()) {
                 return !(held_scalar(elem)
                     || matches!(elem, SceType::Enum(_) | SceType::Float32 | SceType::Float64)
@@ -25509,7 +25509,7 @@ impl StaticTarget for CTarget {
     // The runtime's payload readers (`sce/event_payload.h`) read each constructor
     // of a composed payload, through one function of the machine per type that
     // holds a part, and its wire writer writes each part where it stands
-    // (`sce/forge/wire.h`), into the scratch's slot-sized payload (docs/adr/0086,
+    // (`sce/c/forge/wire.h`), into the scratch's slot-sized payload (docs/adr/0086,
     // section 7.1, the C11 row).
     fn composed_spelling<'a>(
         &self,
@@ -26287,7 +26287,7 @@ impl StaticTarget for CTarget {
         format!("{target}.len = 0;")
     }
     // A map is emptied through the runtime's core, which keeps its seed and its
-    // type (`sce/forge/map.h`).
+    // type (`sce/c/forge/map.h`).
     fn map_clear(&self, target: &str) -> String {
         format!("sce_map_clear(&({target}));")
     }
@@ -26690,7 +26690,7 @@ impl StaticTarget for CTarget {
     fn types_maps(&self) -> bool {
         true
     }
-    // The type `sce/forge/map.h` declares for the key, the value, the bound
+    // The type `sce/c/forge/map.h` declares for the key, the value, the bound
     // and the order, named by them as a list's is by its parts
     // ([`c11_map_type`]).
     fn map_type(
@@ -26788,7 +26788,7 @@ impl StaticTarget for CTarget {
         Some(c11_record_maps_start(record_ty))
     }
     // The fields' canonical bytes in the order the schema declares them, each
-    // as its type writes them (`sce/forge/map.h`).
+    // as its type writes them (`sce/c/forge/map.h`).
     fn map_key_record_def(
         &self,
         ty: &str,
@@ -27154,7 +27154,7 @@ impl StaticTarget for CTarget {
     fn payload_guards_the_value(&self) -> bool {
         true
     }
-    // The runtime's typed wire value (`sce/forge/wire.h`), which a pair's JSON
+    // The runtime's typed wire value (`sce/c/forge/wire.h`), which a pair's JSON
     // is written from: a number crosses as the widest of its signedness, which
     // is exact; a 64-bit real is written as ECMAScript spells it
     // (ARCHITECTURE.md, "JSON Number Text"). A 32-bit real is not spelled
@@ -27206,18 +27206,18 @@ impl StaticTarget for CTarget {
     }
     // A byte string is the view of its buffer and length, which the runtime's wire
     // value holds with the length: a string is NUL-terminated and a byte string may
-    // hold a 0x00 (`sce/forge/wire.h`).
+    // hold a 0x00 (`sce/c/forge/wire.h`).
     fn wire_bytes(&self, value: &str) -> Option<String> {
         Some(format!("sce_forge_wire_bytes({value})"))
     }
     // A text is the NUL-terminated buffer of its UTF-8, whose bytes the runtime
     // lends as their view, as a field of bytes written from a text takes them
-    // (`sce/forge/algorithm.h`).
+    // (`sce/c/forge/algorithm.h`).
     fn wire_text_bytes(&self, value: &str) -> Option<String> {
         let function = crate::forge::expr::text_bytes_function(ExprTarget::C)?;
         self.wire_bytes(&format!("{function}({value})"))
     }
-    // The one struct `sce/forge/optional.h` declares for each element
+    // The one struct `sce/c/forge/optional.h` declares for each element
     // (docs/adr/0055, section 5), named by the type the present value is held in.
     fn optional_type(&self, present: &str) -> Option<String> {
         c11_optional_type(present)
@@ -27289,7 +27289,7 @@ impl StaticTarget for CTarget {
         ))
     }
     // C has no closure: the present value is mapped under a test of the flag,
-    // which reads the value twice, as `??` does (`sce/forge/optional.h`).
+    // which reads the value twice, as `??` does (`sce/c/forge/optional.h`).
     fn optional_map(
         &self,
         value: &str,
@@ -27752,7 +27752,7 @@ fn c_log_seam(label: &str, value: &str, ty: InferredType) -> String {
 /// The line a C11 unit that holds an optional value (docs/adr/0055) includes the
 /// runtime's optional type by: the machine's header, whose policy and records hold
 /// one, and its source.
-pub(crate) const C11_OPTIONAL_INCLUDE: &str = "#include <sce/forge/optional.h>";
+pub(crate) const C11_OPTIONAL_INCLUDE: &str = "#include <sce/c/forge/optional.h>";
 
 /// The union of a C11 machine's `scratch` that holds the storage of its calls
 /// (docs/adr/0082).
@@ -27854,7 +27854,7 @@ fn c11_record_list_bound(spec: &AdapterSpec<'_>, alias: &str) -> u32 {
         .max(1)
 }
 
-/// The name `sce/forge/optional.h` declares the optional value whose present
+/// The name `sce/c/forge/optional.h` declares the optional value whose present
 /// value is held in the C type `present` under (`sce_optional_<name>_t`,
 /// docs/adr/0055): the type the document writes for a number or a `bool`
 /// (`int64`, `float64`, `bool`), `string_<N>` and `bytes_<N>` over the buffer of
@@ -27902,7 +27902,7 @@ pub(crate) fn c11_optional_elem(present: &str) -> Option<String> {
 /// in the C type `present` ([`c11_optional_elem`]): the buffer of the bound and the
 /// optional value over it, or the optional value over the enum's type, each under
 /// the guard every unit that holds one shares. `None` for a number or a `bool`,
-/// whose optional value `sce/forge/optional.h` declares, and for a struct type,
+/// whose optional value `sce/c/forge/optional.h` declares, and for a struct type,
 /// whose optional value its holder declares ([`c11_optional_record_declaration`]).
 pub(crate) fn c11_optional_declaration(present: &str) -> Option<String> {
     let name = c11_optional_elem(present)?;
@@ -27998,7 +27998,7 @@ pub(crate) fn c11_optional_type(present: &str) -> Option<String> {
 /// The locals a C11 host call holds its arguments in, in the document's order, and
 /// the arguments it hands the host's member after its `user_data`, each with the
 /// comma before it. Each argument is held in the type the member declares it in:
-/// one that may be absent in the struct `sce/forge/optional.h` declares for its
+/// one that may be absent in the struct `sce/c/forge/optional.h` declares for its
 /// element (docs/adr/0055, step 10), and a byte string in the view of it
 /// (`sce_forge_bytes_view_t`, [`crate::forge::expr::transpile_host_argument`]),
 /// handed as the view's pointer and length, the two parameters the member declares
@@ -37217,7 +37217,7 @@ mod tests {
         assert_eq!(PythonTarget.render_log("m", "Notice", "note"), None);
     }
 
-    /// C11 holds an optional value in the struct `sce/forge/optional.h` declares
+    /// C11 holds an optional value in the struct `sce/c/forge/optional.h` declares
     /// over the type its present value is held in (docs/adr/0055, section 5): one
     /// name per element, the runtime's own for a number or a `bool`, declared
     /// beside the buffer for a text and under the enum for an enum; a whole value
@@ -37254,7 +37254,7 @@ mod tests {
         );
         assert_eq!(
             c.optional_import().as_deref(),
-            Some("#include <sce/forge/optional.h>")
+            Some("#include <sce/c/forge/optional.h>")
         );
         // A number's type is the runtime's; a text's is declared with its buffer,
         // and an enum's after the enum, each under a guard of its own.
@@ -37323,7 +37323,7 @@ mod tests {
         );
     }
 
-    /// An optional record is the struct `sce/forge/optional.h` declares over the
+    /// An optional record is the struct `sce/c/forge/optional.h` declares over the
     /// record's own struct type, named by that type, whichever side holds the type —
     /// the machine's own or the algorithm's — and a field of its present value is
     /// written through `.value` (docs/adr/0055, step 9).

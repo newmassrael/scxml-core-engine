@@ -2353,7 +2353,7 @@ fn the_rust_machine_hands_a_value_that_may_be_absent_over_in_its_own_type() {
 }
 
 /// The amendment for a value that may be absent: the C11 machine holds a
-/// parameter that may be absent in the struct `sce/forge/optional.h` gives
+/// parameter that may be absent in the struct `sce/c/forge/optional.h` gives
 /// its element and passes it as it is, an invocation's as an action's; the
 /// answer is taken in the same struct, the completion's field is that struct
 /// too, and a text's buffer is ended at its bound before the completion takes
@@ -2380,7 +2380,7 @@ fn the_c11_machine_passes_a_value_that_may_be_absent_as_the_struct_it_is() {
         "sce_result.unit.value.data[sizeof(sce_result.unit.value.data) - 1u] = '\\0'; \
          sce_record.unit = sce_result.unit;",
         "sce_record.count = sce_result.count;",
-        "#include <sce/forge/wire.h>",
+        "#include <sce/c/forge/wire.h>",
         "{ const sce_optional_uint32_t sce_arg_0 = ",
         "if (!meter_call_limit_to(sm->actions.meter(sm->actions.user_data), sce_arg_0, \
          &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",

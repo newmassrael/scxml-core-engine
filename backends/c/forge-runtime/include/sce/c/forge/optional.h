@@ -56,14 +56,14 @@
  * Header-only, with no allocator: freestanding `<stdbool.h>`, `<stddef.h>`,
  * `<stdint.h>` and `<string.h>` only, and the runtime's byte view.
  */
-#ifndef SCE_FORGE_OPTIONAL_H
-#define SCE_FORGE_OPTIONAL_H
+#ifndef SCE_C_FORGE_OPTIONAL_H
+#define SCE_C_FORGE_OPTIONAL_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/bytes.h"
+#include "sce/c/forge/bytes.h"
 #include "sce/text.h"
 
 #ifdef __cplusplus
@@ -189,4 +189,4 @@ SCE_OPTIONAL_DECLARE(float64, double, SCE_OPTIONAL_SAME_VALUE)
 }
 #endif
 
-#endif /* SCE_FORGE_OPTIONAL_H */
+#endif /* SCE_C_FORGE_OPTIONAL_H */

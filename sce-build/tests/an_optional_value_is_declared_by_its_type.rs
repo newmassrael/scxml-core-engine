@@ -726,7 +726,7 @@ fn every_backend_holds_an_optional_number_field_in_its_optional_type() {
         (
             "c11",
             vec![
-                "#include \"sce/forge/optional.h\"",
+                "#include \"sce/c/forge/optional.h\"",
                 "sce_optional_int64_t day;",
                 "sce_optional_bool_t done;",
             ],
@@ -792,7 +792,7 @@ fn every_backend_refuses_a_statechart_that_imports_a_schema_with_an_optional_fie
 }
 
 /// C11 holds an optional variable and a payload's optional field in the struct
-/// `sce/forge/optional.h` declares over the present value's type (docs/adr/0055,
+/// `sce/c/forge/optional.h` declares over the present value's type (docs/adr/0055,
 /// section 5) — the runtime's own for a number, declared beside the buffer for a
 /// text and under the enum for an enum — and lifts the payload's field through
 /// the reader that tells a value, `null` and a missing key apart.
@@ -839,7 +839,7 @@ fn a_c11_machine_holds_each_optional_value_in_the_runtime_struct() {
     let header = read("_sm.h");
     let source = read("_sm.c");
     for spelled in [
-        "#include <sce/forge/optional.h>",
+        "#include <sce/c/forge/optional.h>",
         "sce_optional_int64_t v_due;",
         "SCE_OPTIONAL_DECLARE_STRING(16)",
         "sce_optional_string_16_t v_title;",
@@ -900,7 +900,7 @@ fn every_backend_generates_an_algorithm_whose_record_holds_an_optional_text_fiel
 }
 
 /// C11 holds the optional text and the optional value of an enum a schema declares
-/// in the struct `sce/forge/optional.h` declares over each — the text over the
+/// in the struct `sce/c/forge/optional.h` declares over each — the text over the
 /// buffer of its `sce:max-size`, the enum over the type its document declares —
 /// under the guards every unit that holds one shares, so that the algorithm that
 /// reads the record and the machine that holds it declare each once

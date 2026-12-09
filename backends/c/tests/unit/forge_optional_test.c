@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // A value that may be absent (docs/adr/0055) as a `sce-static` machine generated as C
-// holds it: one struct of a flag and a value (`sce/forge/optional.h`), built only by
+// holds it: one struct of a flag and a value (`sce/c/forge/optional.h`), built only by
 // its two constructors, an absent one not present and holding zero, compared as `===` compares two
 // optional values, and read with a default that is evaluated only when the value is
 // absent. On the wire an absent value is JSON `null`, written with its key, and the
@@ -11,9 +11,9 @@
 // Each check names what it holds; the line that breaks it is the one in the header
 // that spells what the check names.
 
+#include <sce/c/forge/optional.h>
+#include <sce/c/forge/wire.h>
 #include <sce/event_payload.h>
-#include <sce/forge/optional.h>
-#include <sce/forge/wire.h>
 
 #include <stdbool.h>
 #include <stdint.h>

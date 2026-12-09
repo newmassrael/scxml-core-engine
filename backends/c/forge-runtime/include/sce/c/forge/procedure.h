@@ -21,15 +21,15 @@
  *     passed explicitly through `<snake>_execute(handler, helpers..., args)`.
  */
 
-#ifndef SCE_FORGE_PROCEDURE_H
-#define SCE_FORGE_PROCEDURE_H
+#ifndef SCE_C_FORGE_PROCEDURE_H
+#define SCE_C_FORGE_PROCEDURE_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include "sce/forge/bytes.h" /* sce_forge_bytes_t (relocated to the shared bytes header) */
-#include "sce/forge/limits.h"
+#include "sce/c/forge/bytes.h" /* sce_forge_bytes_t (relocated to the shared bytes header) */
+#include "sce/c/forge/limits.h"
 
 /* Service request dispatched by `<send sce:service=...>`. */
 typedef struct {
@@ -121,4 +121,4 @@ typedef struct {
     int event;
 } sce_forge_procedure_raise_t;
 
-#endif /* SCE_FORGE_PROCEDURE_H */
+#endif /* SCE_C_FORGE_PROCEDURE_H */

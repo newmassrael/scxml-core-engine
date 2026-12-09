@@ -29,9 +29,9 @@
 #include <string.h>
 
 #include "host_irq.h"
-#include <sce/forge/queue.h>
-#include <sce/forge/queue_irq.h>
-#include <sce/forge/queue_segmented.h>
+#include <sce/c/forge/queue.h>
+#include <sce/c/forge/queue_irq.h>
+#include <sce/c/forge/queue_segmented.h>
 
 /* ---- The harness ---- */
 

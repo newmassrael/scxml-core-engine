@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * sce/forge/content_line.h — the content lines a `sce:encoding="content-line"`
+ * sce/c/forge/content_line.h — the content lines a `sce:encoding="content-line"`
  * codec reads and writes (SCE_FORGE.md §4.6.4). The same properties the Rust
  * runtime's own tests pin (backends/rust/forge-runtime/src/content_line.rs):
  * unfolding wherever the sender cut, names read without regard to case, a
@@ -13,7 +13,7 @@
  * harness's (codec_content_line_event), which this file does not repeat.
  */
 
-#include "sce/forge/content_line.h"
+#include "sce/c/forge/content_line.h"
 
 #include <stdint.h>
 #include <stdio.h>

@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // The expression language's `round(x)` and `floor(x)` as a C11 machine's core
-// and the forge kinds it calls compute them (`sce/forge/algorithm.h`,
+// and the forge kinds it calls compute them (`sce/c/forge/algorithm.h`,
 // docs/adr/0110 D1), held to C99's `llround` and `floor` for every value an
 // `int64_t` holds, and to a saturating conversion where C99 leaves the answer
 // unspecified. The hosted library is the oracle here and nowhere in the core.
 
-#include <sce/forge/algorithm.h>
+#include <sce/c/forge/algorithm.h>
 
 #include <float.h>
 #include <math.h>

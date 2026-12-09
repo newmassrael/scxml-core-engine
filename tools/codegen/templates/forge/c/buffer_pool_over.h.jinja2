@@ -125,7 +125,7 @@ typedef struct {
 /* The book's words, `shared`: the holder of the drive and a driver context
  * (another thread, an interrupt) both move slots, so each transition is a
  * compare-and-swap from the state it leaves, through the `sce_atomic_*`
- * intrinsics the platform supplies (declared as `<sce/forge/atomics.h>`
+ * intrinsics the platform supplies (declared as `<sce/c/forge/atomics.h>`
  * declares them). On a target with no
  * compare-and-swap (ARMv6-M, RISC-V without `A`) it runs inside the
  * deployment's critical section, `_sce_critical_enter` and `_sce_critical_exit`;

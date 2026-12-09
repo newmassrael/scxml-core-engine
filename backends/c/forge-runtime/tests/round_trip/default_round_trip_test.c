@@ -35,7 +35,7 @@
 #include "codec_default_marker_arm_a.h"
 #include "codec_default_marker_arm_b.h"
 #include "codec_variant_default_marker.h"
-#include "sce/forge/codec.h"
+#include "sce/c/forge/codec.h"
 
 static int failures = 0;
 

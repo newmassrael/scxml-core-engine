@@ -3,7 +3,7 @@
 //
 // The state of the loopback lending body of the seam `sce:std/link/link_lend`
 // (link_lend_loopback.c), which the pump of a C11 batching link runs
-// (sce/forge/link_batch.h), and which the harness of the body's proof reads
+// (sce/c/forge/link_batch.h), and which the harness of the body's proof reads
 // beside it.
 
 #ifndef SCE_RUNTIME_SEAMS_LINK_LEND_LOOPBACK_H

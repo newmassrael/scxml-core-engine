@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * sce/forge/algorithm.h — the wrapping and saturating families held to their
+ * sce/c/forge/algorithm.h — the wrapping and saturating families held to their
  * definition (docs/adr/0063, section 1). For a type T of width W that holds
  * [m, M], and e the exact integer result:
  *
@@ -22,7 +22,7 @@
  * repeat.
  */
 
-#include "sce/forge/algorithm.h"
+#include "sce/c/forge/algorithm.h"
 
 #include <inttypes.h>
 #include <stdbool.h>

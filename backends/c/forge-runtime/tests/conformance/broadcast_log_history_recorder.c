@@ -5,7 +5,7 @@
  * The C11 arm's stress runs of the `broadcast-log` kind, written as histories
  * (RFC §synth-5-S; ADR 0062 section 6, layer 3).
  *
- * This program runs the runtime log of sce/forge/broadcast_log.h on real threads,
+ * This program runs the runtime log of sce/c/forge/broadcast_log.h on real threads,
  * records every operation each thread made, and writes one history per run in the
  * JSON form every backend writes
  * (tests/forge/conformance/broadcast_history.schema.json). It judges nothing
@@ -45,7 +45,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#include <sce/forge/broadcast_log.h>
+#include <sce/c/forge/broadcast_log.h>
 
 /* ---- Runs per shape ---- */
 

@@ -3,10 +3,10 @@
 
 /*
  * The rings of ADR 0157 D3 in the C11 runtime, on their own: the table of D1
- * (sce/forge/queue_ring.h) row by row, and the two locks it runs under, the
- * deployment's critical section (sce/forge/queue_locked.h, over the hosted
+ * (sce/c/forge/queue_ring.h) row by row, and the two locks it runs under, the
+ * deployment's critical section (sce/c/forge/queue_locked.h, over the hosted
  * double sce_critical_host.c) and the interrupt-masked section of a target with
- * no read-modify-write atomic (sce/forge/queue_irq.h, over sce_irq_host.c).
+ * no read-modify-write atomic (sce/c/forge/queue_irq.h, over sce_irq_host.c).
  * What a generated header adds is queue_generated_test.c's.
  */
 
@@ -17,9 +17,9 @@
 #include "host_critical.h"
 #include "host_irq.h"
 
-#include <sce/forge/queue_irq.h>
-#include <sce/forge/queue_locked.h>
-#include <sce/forge/queue_ring.h>
+#include <sce/c/forge/queue_irq.h>
+#include <sce/c/forge/queue_locked.h>
+#include <sce/c/forge/queue_ring.h>
 
 static unsigned g_failures = 0;
 static unsigned g_checks = 0;

@@ -1909,7 +1909,7 @@ impl C11Maker<'_> {
 
         // How far the frame was read, a `size_t` held to the record's 32 bits
         // by the function that compares a length of any width
-        // (sce/forge/codec.h), and whether the instance closes: what the
+        // (sce/c/forge/codec.h), and whether the instance closes: what the
         // link's refusal says where it has the member, a link whose stream
         // can lose where its frames start, and that it stays open for the
         // refusal of any other.
@@ -2084,7 +2084,7 @@ impl C11Maker<'_> {
                 made
             }
             // A codec holds a value a flag gates in the optional value of
-            // `sce/forge/optional.h`, a text and a byte string in the buffer of
+            // `sce/c/forge/optional.h`, a text and a byte string in the buffer of
             // their bound with its count (`data`, `len`).
             ValueType::Optional { elem } => {
                 let inner = format!("{pad}    ");

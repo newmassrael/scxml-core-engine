@@ -4,7 +4,7 @@
 /*
  * A hosted stand-in for `sce_irq_save` / `sce_irq_restore` (SCE Protocol-Synthesis
  * RFC §synth-5-I, interrupt control), for the tests of the interrupt-masked queue
- * (sce/forge/queue_irq.h). "Interrupts masked" is "the one lock held": a hosted
+ * (sce/c/forge/queue_irq.h). "Interrupts masked" is "the one lock held": a hosted
  * thread that takes the lock excludes the others exactly as a masked interrupt
  * excludes its handler on the single core the row is supported on. It is a test
  * double and nothing else; a target with interrupts supplies the real pair.

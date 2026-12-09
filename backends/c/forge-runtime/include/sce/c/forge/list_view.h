@@ -5,11 +5,11 @@
  * Borrowed list views — the C11 spelling of a read-only `list<T>` algorithm
  * parameter (SCE_FORGE.md §4.12): a zero-copy `{data, len}` over the
  * caller's elements, one struct per element type a list admits. The field
- * names are the byte view's (`sce/forge/bytes.h`), so a `.data[i]` / `.len`
+ * names are the byte view's (`sce/c/forge/bytes.h`), so a `.data[i]` / `.len`
  * access body lowers identically over either.
  */
-#ifndef SCE_FORGE_LIST_VIEW_H
-#define SCE_FORGE_LIST_VIEW_H
+#ifndef SCE_C_FORGE_LIST_VIEW_H
+#define SCE_C_FORGE_LIST_VIEW_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -35,4 +35,4 @@ SCE_FORGE_LIST_VIEW(bool, bool)
 
 #undef SCE_FORGE_LIST_VIEW
 
-#endif /* SCE_FORGE_LIST_VIEW_H */
+#endif /* SCE_C_FORGE_LIST_VIEW_H */

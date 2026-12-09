@@ -1837,7 +1837,7 @@ impl CNames {
     }
 
     /// The struct a value of `elem` that may be absent is held in, the one
-    /// `sce/forge/optional.h` gives every such value in C11
+    /// `sce/c/forge/optional.h` gives every such value in C11
     /// (`sce_optional_<elem>_t`, docs/adr/0055), and what a header declares
     /// for it first: nothing for a number or a `bool`, the runtime's own; for
     /// an enumeration the struct over its type; and for a byte string or a
@@ -2672,7 +2672,7 @@ fn c_entry_item(
             ),
             // A value that may be absent is held in the struct the operation
             // takes it in, filled member by member: absent, it is not present
-            // and its value zero, as `sce/forge/optional.h` says one is.
+            // and its value zero, as `sce/c/forge/optional.h` says one is.
             (EntryCrossing::Absent(_), _) => {
                 let ty = names.slot(l, &param.sce_type);
                 body.push(format!("{ty} {};", held(ident)));

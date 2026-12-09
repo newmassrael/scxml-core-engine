@@ -12,13 +12,13 @@
 #define {{ guard }}
 
 #include <stdint.h>
-{% if uses_forge_algorithm %}#include "sce/forge/algorithm.h"
+{% if uses_forge_algorithm %}#include "sce/c/forge/algorithm.h"
 {% endif %}#include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 {% if is_l2 %}
-#include "sce/forge/limits.h"
-#include "sce/forge/procedure.h"
+#include "sce/c/forge/limits.h"
+#include "sce/c/forge/procedure.h"
 {% if all_imports %}
 {% for imp in all_imports %}
 {{ imp.include_stmt }}

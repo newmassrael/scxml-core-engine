@@ -8,7 +8,7 @@ and @sce//:mesh_https_winhttp when the repository is fetched on Windows.
 It also provides the header tiers generated C11 includes, each a target of
 its own with the name and the boundary of its CMake target:
 @sce//:sce_c_runtime (the C11 runtime's `sce/*.h`, SCE::sce_c_runtime),
-@sce//:sce_forge_runtime_c (the C forge runtime's `sce/forge/*.h`,
+@sce//:sce_forge_runtime_c (the C forge runtime's `sce/c/forge/*.h`,
 SCE::forge_runtime_c) and @sce//:sce_seam_runtime_c (the standard seams'
 `seams/generated/*.h`, SCE::seam_runtime_c). The C forge runtime's headers
 have the names of the C++ forge runtime's (@sce//forge_runtime:sce_forge_runtime,
@@ -214,7 +214,7 @@ cc_library(
 )
 '''
 
-# The C forge runtime, `sce/forge/*.h` and the table one of them includes
+# The C forge runtime, `sce/c/forge/*.h` and the table one of them includes
 # (`queue_scq_width.inc`), whose headers include the tier above (CMake's
 # sce_forge_runtime_c).
 _FORGE_RUNTIME_C_BUILD = '''\

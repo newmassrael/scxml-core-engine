@@ -17,7 +17,7 @@
 
 /*
  * The GenMC layer of ADR 0157 D5 item 3 for the C11 locked ring (ADR 0157 D3,
- * sce/forge/queue_locked.h): the table of D1 run under the deployment's critical
+ * sce/c/forge/queue_locked.h): the table of D1 run under the deployment's critical
  * section, here a lock built on the hosted atomics, so that the gate's mutants of
  * those atomics weaken the lock.
  *
@@ -75,7 +75,7 @@ void _sce_critical_exit(void) {
     sce_atomic_store_release_u32(&g_section, 0u);
 }
 
-#include <sce/forge/queue_locked.h>
+#include <sce/c/forge/queue_locked.h>
 
 #include <genmc.h>
 

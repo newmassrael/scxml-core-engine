@@ -3,7 +3,7 @@
 
 //! A C11 test-vector sidecar (`<stem>_test.h`) reports a row that does not
 //! hold through the log seam (`sce/log.h`, docs/adr/0110 D2), by the one
-//! report both sidecars write through (`sce/forge/test_vector.h`), so it
+//! report both sidecars write through (`sce/c/forge/test_vector.h`), so it
 //! includes no hosted header and runs wherever its unit does (D1).
 //!
 //! What holds that here is the run: a document of each kind whose rows hold

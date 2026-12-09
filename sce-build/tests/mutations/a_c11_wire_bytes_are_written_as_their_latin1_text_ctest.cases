@@ -18,23 +18,23 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_unit_forge_wire_bytes$'
-mutation_targets backends/c/forge-runtime/include/sce/forge/wire.h
+mutation_targets backends/c/forge-runtime/include/sce/c/forge/wire.h
 mutation_oracles backends/c/tests/unit/forge_wire_bytes_test.c
 
 mutation_case "a byte string holding a 0x00 is written as text" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "            if (c == 0u || needed >= cap - at) {",
      "            if (needed >= cap - at) {")
 PY
 
 mutation_case "the text a request carries is let past the buffer it was given" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "            if (c == 0u || needed >= cap - at) {",
      "            if (c == 0u || needed > cap - at) {")
 PY
 
 mutation_case "a byte above 0x7F is the two bytes of its character with the wrong lead" <<'PY'
-edit("backends/c/forge-runtime/include/sce/forge/wire.h",
+edit("backends/c/forge-runtime/include/sce/c/forge/wire.h",
      "    out[0] = (char)(0xC0u | (byte >> 6));",
      "    out[0] = (char)(0xC0u | (byte >> 5));")
 PY

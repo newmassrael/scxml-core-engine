@@ -1549,7 +1549,7 @@ pub(crate) fn algorithm_optional_spelled(
         // payload class), `None` absent: a number, a `bool`, a text, a byte string,
         // a value of an enum and a record alike.
         Language::Python => true,
-        // C11 spells the struct `sce/forge/optional.h` declares over the element
+        // C11 spells the struct `sce/c/forge/optional.h` declares over the element
         // (docs/adr/0055, step 9): a number or a `bool`, a value of an enum, a
         // record, and a text as the field of a record, over the buffer of its
         // `sce:max-size`. A text in an algorithm's own slot, local or return
@@ -2591,7 +2591,7 @@ pub(crate) fn rust_param_type(ty: &SceType) -> String {
 /// An argument that may be absent (docs/adr/0055, step 10) is the backend's own
 /// optional type over the type a present value is passed as: the one spelling
 /// every other surface of the backend gives the type ([`optional_of`]), and on
-/// C11 the struct `sce/forge/optional.h` declares for the element. A text or a
+/// C11 the struct `sce/c/forge/optional.h` declares for the element. A text or a
 /// byte string a Rust host borrows is borrowed inside the optional too
 /// (`Option<&str>`, `Option<&[u8]>`), as an algorithm's parameter borrows it;
 /// C++ takes the optional by value over the type the machine holds the present
@@ -4645,7 +4645,7 @@ pub(crate) fn enum_number_symbols(
 /// asked, as every call that may fail does in C. Written as one text under a guard
 /// of the document's name, by a machine that holds a value of the enum and by an
 /// algorithm that may fail, so a program that includes both declares it once. It
-/// includes `sce/forge/algorithm.h`, whose failure it records: a machine's header,
+/// includes `sce/c/forge/algorithm.h`, whose failure it records: a machine's header,
 /// where the text stands, includes no runtime header of its own. The result and its
 /// `_take` are the ones a `may-fail` algorithm declares ([`c11_found_reading`]).
 pub(crate) fn c11_enum_from_number(
@@ -4714,7 +4714,7 @@ fn c11_found_reading(name: &str, value: &str, params: &str, about: &str, body: &
     let guard = format!("SCE_FOUND_{}", name.to_uppercase());
     format!(
         "#ifndef {guard}\n#define {guard}\n\
-         #include \"sce/forge/algorithm.h\"\n\n\
+         #include \"sce/c/forge/algorithm.h\"\n\n\
          /* {about} */\n\
          {result}\
          static inline {name}_result_t {name}({params}) {{\n    \
@@ -4938,7 +4938,7 @@ pub(crate) fn template_render_call(
 /// the language's text, an integer as its own width — and puts the literal parts
 /// and the holes in order. Rust, Go, Kotlin, Python, C++ and Swift return the
 /// text; C11 writes into the caller's buffer and answers it, or `NULL` when it
-/// does not fit (`sce/forge/text_template.h`). An enum hole's enum is read from
+/// does not fit (`sce/c/forge/text_template.h`). An enum hole's enum is read from
 /// the template's imports, and one that is not a closed set is refused, since a
 /// value no variant names has no name to put.
 fn render_text_template(
@@ -5565,7 +5565,7 @@ fn render_event_schema(
         serde_json::json!(rust_map_key_fields),
     );
     // A field that may be absent, at any depth of its type, is held in a type
-    // C++'s `<optional>`, C11's `sce/forge/optional.h` and Python's `typing`
+    // C++'s `<optional>`, C11's `sce/c/forge/optional.h` and Python's `typing`
     // declare (docs/adr/0055); Go's runtime package is read off the text by the
     // render.
     ctx.insert("needs_optional".into(), m.holds_optional().into());
@@ -8065,7 +8065,7 @@ pub(crate) fn c11_record_field_decl(f: &EntryField) -> String {
 /// lowering in [`crate::forge::expr`]). RFC §bytesguard-3 B4. Every other field type
 /// is a self-contained scalar via [`LangCtx::type_name`].
 fn c11_payload_field_decl(l: &LangCtx, f: &EntryField) -> String {
-    // An optional field (docs/adr/0055) is the struct `sce/forge/optional.h`
+    // An optional field (docs/adr/0055) is the struct `sce/c/forge/optional.h`
     // declares over its present value's type, which a text holds in the buffer of
     // its bound, so a record taken whole from the payload holds the same type.
     if let EntryType::Optional { elem } = &f.sce_type {
@@ -18584,7 +18584,7 @@ fn render_codec(
                                 .optional_of(&inner)
                                 .expect("these backends wrap the present type"),
                             // C11 holds a gated field in the struct
-                            // `sce/forge/optional.h` declares for its element,
+                            // `sce/c/forge/optional.h` declares for its element,
                             // which a statechart's variable of the same type is
                             // held in too (docs/adr/0055, step 14): a number or
                             // an enum in its own, a byte string or a text in the
@@ -36823,7 +36823,7 @@ fn render_broadcast_log_swift(
 
 /// Render a `<sce:kind="broadcast-log">` document for the C11 backend (ADR
 /// 0062). The generated header names the log type over the runtime's `sce_blog_t`
-/// (`sce/forge/broadcast_log.h`), with its storage laid out statically in the
+/// (`sce/c/forge/broadcast_log.h`), with its storage laid out statically in the
 /// type, sized from the numbers [`resolve_broadcast_log_render_inputs`] reads:
 /// the retention and the element's largest encoded size. It states them and the
 /// contract as macros, and gives typed `publish` and `read` functions over the
@@ -36854,9 +36854,9 @@ fn render_broadcast_log_swift(
 /// **The row** the header is generated over is chosen from the target the deploy
 /// states, as the Rust renderer chooses its own ([`judged_broadcast_log_row`]): a
 /// target whose widest read-modify-write atomic is 64 bits, or a deploy that
-/// states none, gets the 64-bit row (`sce/forge/broadcast_log.h`, 64-bit stamps
+/// states none, gets the 64-bit row (`sce/c/forge/broadcast_log.h`, 64-bit stamps
 /// and words) exactly as it always did, from `broadcast_log.h.jinja2`; a target
-/// below that gets the narrow row (`sce/forge/broadcast_log_narrow.h`, 32-bit
+/// below that gets the narrow row (`sce/c/forge/broadcast_log_narrow.h`, 32-bit
 /// stamps and words) from `broadcast_log_narrow.h.jinja2`, and the log is judged
 /// against the stamp it keeps ([`judge_broadcast_log_stamp`]). The words the
 /// refusals above count are the row's: 64-bit words for the first, 32-bit words
@@ -36951,9 +36951,9 @@ fn render_broadcast_log_c(
         producers => inputs.producers,
         declared_progress => inputs.declared_progress,
         runtime_dep => if narrow {
-            "sce/forge/broadcast_log_narrow.h"
+            "sce/c/forge/broadcast_log_narrow.h"
         } else {
-            "sce/forge/broadcast_log.h"
+            "sce/c/forge/broadcast_log.h"
         },
         context => broadcast_log_context_value(&inputs.element, word_bits, element_printed),
         ownership_only => row == (RustBroadcastLogRow::Narrow { ownership_only: true }),
@@ -38395,14 +38395,14 @@ fn render_bounded_collection_swift(
 /// Render a `<sce:kind="queue">` document for the C11 backend (SCE
 /// Protocol-Synthesis RFC §synth-5-P): a header that lays out the queue's
 /// control block, slots and ring entries statically and wraps the runtime
-/// functions of `sce/forge/queue.h` (or `queue_irq.h`) for the element
+/// functions of `sce/c/forge/queue.h` (or `queue_irq.h`) for the element
 /// document's struct. Which runtime queue it wraps depends on the deploy
 /// (`platform.atomic_rmw_width`, see [`resolve_queue_render_inputs`]): the
 /// Lamport ring for one producer and one consumer, SCQ over 64-bit or 32-bit
 /// entries for any other cardinality, and one ring under an interrupt-masked
 /// critical section where the target has no read-modify-write atomic. A queue
 /// that drops, evicts or closes, or that one context runs, wraps the rings of
-/// ADR 0157 D3 instead (`sce/forge/queue_ring.h`), over its own slots and over
+/// ADR 0157 D3 instead (`sce/c/forge/queue_ring.h`), over its own slots and over
 /// slots its caller lends.
 fn render_queue_c(
     env: &minijinja::Environment<'_>,
@@ -38417,11 +38417,11 @@ fn render_queue_c(
         )))
     })?;
     let snake = filters::to_snake_case(m.name.clone());
-    // A ring of ADR 0157 D3 is the table of `sce/forge/queue_ring.h`, called as
+    // A ring of ADR 0157 D3 is the table of `sce/c/forge/queue_ring.h`, called as
     // it is by the sequential ring and inside its lock by the locked ring: the
-    // deployment's critical section (`sce/forge/queue_locked.h`), or the
+    // deployment's critical section (`sce/c/forge/queue_locked.h`), or the
     // interrupt-masked section of a target with no read-modify-write atomic
-    // (`sce/forge/queue_irq.h`).
+    // (`sce/c/forge/queue_irq.h`).
     let ring_lock = match inputs.runtime_type {
         "sequential" => Some("none"),
         "locked" if inputs.interrupt_masked => Some("irq"),
@@ -38490,11 +38490,11 @@ fn render_queue_c(
             format!("{snake}_push_t")
         },
         runtime_dep => match (ring_lock, inputs.segment) {
-            (Some("critical"), _) => "sce/forge/queue_locked.h",
-            (Some("irq"), _) => "sce/forge/queue_irq.h",
-            (Some(_), _) => "sce/forge/queue_ring.h",
-            (None, Some(_)) => "sce/forge/queue_segmented.h",
-            (None, None) => "sce/forge/queue.h",
+            (Some("critical"), _) => "sce/c/forge/queue_locked.h",
+            (Some("irq"), _) => "sce/c/forge/queue_irq.h",
+            (Some(_), _) => "sce/c/forge/queue_ring.h",
+            (None, Some(_)) => "sce/c/forge/queue_segmented.h",
+            (None, None) => "sce/c/forge/queue.h",
         },
     };
     tmpl.render(ctx).map_err(|e| {
@@ -38947,7 +38947,7 @@ fn render_bounded_collection_python(
 /// Render a `<sce:kind="link">` document for the C11 backend
 /// (SCE Protocol-Synthesis RFC §synth-5-C, item B6). Mirrors `render_link_rust` but
 /// emits a header that composes a `sce_forge_link_t` driver handle
-/// from `backends/c/forge-runtime/include/sce/forge/link.h`. The dispatch
+/// from `backends/c/forge-runtime/include/sce/c/forge/link.h`. The dispatch
 /// shape is the canonical Linux-kernel separate-vtable
 /// pattern (`const sce_forge_link_ops_t *ops` + `void *self`) so the
 /// ops table can live in flash/ROM on MCU targets.
@@ -41399,7 +41399,7 @@ pub fn generate_c11_with_imports_and_externs(
         // RFC §synth-5-C: byte-stream link emit. The template wires the
         // §synth-5-B framer into RX/TX paths through the canonical Linux-
         // kernel separate-vtable shape declared in
-        // `backends/c/forge-runtime/include/sce/forge/link.h`. Item C10
+        // `backends/c/forge-runtime/include/sce/c/forge/link.h`. Item C10
         // threads the orchestrator-resolved listener-pair flag for
         // Sibling EstablishedSession emission.
         ForgeDocument::Link(m) => {
@@ -41435,7 +41435,7 @@ pub fn generate_c11_with_imports_and_externs(
         // Queue kind: see cpp dispatch.
         ForgeDocument::Queue(m) => render_queue_c(&env, m, imports, options)?,
         // ADR 0062: C11's forge runtime has the broadcast-log row
-        // (`sce/forge/broadcast_log.h`), so the document is lowered over it, from
+        // (`sce/c/forge/broadcast_log.h`), so the document is lowered over it, from
         // the resolution the document-set compile made (see the Rust dispatch).
         ForgeDocument::BroadcastLog(m) => render_broadcast_log_c(&env, m, imports, options)?,
         // Text template: see cpp dispatch.
@@ -42559,7 +42559,7 @@ fn render_procedure_c_l2(
 
 /// C type for an L2 datamodel field. `bytes` maps to the
 /// stack-bounded `sce_forge_bytes_t` from
-/// `backends/c/forge-runtime/include/sce/forge/procedure.h`. Other types
+/// `backends/c/forge-runtime/include/sce/c/forge/procedure.h`. Other types
 /// reuse the existing C type mapping — through `l`, so an `enum:<alias>`
 /// field takes its imported `<Pascal>_t` instead of panicking the bare
 /// `c_type` lookup.
@@ -45206,13 +45206,13 @@ pub(crate) struct C11Optional {
     pub(crate) type_name: String,
     /// The declaration the header makes before the struct that holds the member,
     /// under the guard every unit that holds the same element shares. Empty for a
-    /// number or a `bool`, which `sce/forge/optional.h` declares itself.
+    /// number or a `bool`, which `sce/c/forge/optional.h` declares itself.
     pub(crate) declaration: String,
 }
 
 /// The member a C11 codec holds a field in that `sce:present-if` gates and whose
 /// value is a list of at most `max` bodies: an optional value of the shape
-/// `sce/forge/optional.h` gives every one (`present` and `value`), over the bodies
+/// `sce/c/forge/optional.h` gives every one (`present` and `value`), over the bodies
 /// and their count. It is a member of its own and no named type, since the list
 /// is no element a statechart's variable holds, so no two codecs of one program
 /// can disagree about a name.
@@ -45286,7 +45286,7 @@ fn c11_gated_bytes_optional(field: &CodecField, fields: &[CodecField]) -> C11Opt
     )
 }
 
-/// The optional value of a number or a `bool`, which `sce/forge/optional.h`
+/// The optional value of a number or a `bool`, which `sce/c/forge/optional.h`
 /// declares itself ([`LangCtx::c11_codec_optional`] for the other elements): what a
 /// variable-width field is held in, which is always a number.
 fn c11_number_optional(field: &CodecField) -> C11Optional {
@@ -45675,7 +45675,7 @@ impl LangCtx {
     }
 
     /// What a C11 codec names and declares for an entry or parameter that may be
-    /// absent (docs/adr/0055, section 8): the struct `sce/forge/optional.h` declares
+    /// absent (docs/adr/0055, section 8): the struct `sce/c/forge/optional.h` declares
     /// for its element, which a statechart's variable of the same type is held in
     /// too, so a value read from a codec is taken whole by one. `present` is the
     /// type of the present value and `bound` the bytes a text or a byte string is
@@ -46079,9 +46079,10 @@ impl LangCtx {
         // template lists `uses_forge_codec` in its import block.
         //
         // C++ and C11 have the same kind of import in the forge runtime's
-        // integer header (`sce/forge/algorithm.h`): a `may-fail` body names its
-        // checked operations, and ANY body that wraps or saturates names its
-        // wrapping and saturating ones (docs/adr/0063) — the second has nothing
+        // integer header (`sce/forge/algorithm.h` in C++, `sce/c/forge/algorithm.h`
+        // in C11): a `may-fail` body names its checked operations, and ANY body
+        // that wraps or saturates names its wrapping and saturating ones
+        // (docs/adr/0063) — the second has nothing
         // to do with `may-fail`, in an algorithm or in a transform. It is read off
         // the text the same way, and a template lists `uses_forge_algorithm`
         // in its include block.
@@ -46117,8 +46118,13 @@ impl LangCtx {
         let forge_codec = go
             && crate::std_imports::go_uses_codec(&first)
             && !first.contains(crate::std_imports::GO_FORGE_CODEC_PATH);
+        let algorithm_header = if matches!(self.lang, crate::generator::Language::Cpp) {
+            crate::std_imports::FORGE_ALGORITHM_HEADER
+        } else {
+            crate::std_imports::C11_FORGE_ALGORITHM_HEADER
+        };
         let forge_algorithm = c_family
-            && !first.contains(crate::std_imports::FORGE_ALGORITHM_HEADER)
+            && !first.contains(algorithm_header)
             && if matches!(self.lang, crate::generator::Language::Cpp) {
                 crate::std_imports::cpp_uses_forge_algorithm(&first)
             } else {
@@ -46183,7 +46189,7 @@ impl LangCtx {
             ))
             .into());
         }
-        if forge_algorithm && !second.contains(crate::std_imports::FORGE_ALGORITHM_HEADER) {
+        if forge_algorithm && !second.contains(algorithm_header) {
             return Err(GenerateError::TemplateLoad(format!(
                 "the {:?} `{kind}` template emits code that names the forge runtime's integer \
                  operations but does not list `uses_forge_algorithm` in its includes",
@@ -46893,7 +46899,7 @@ fn algorithm_format_param(l: &LangCtx, name: &str, ty: &SceType) -> String {
 /// The type an algorithm holds a value that may be absent in (docs/adr/0055):
 /// a parameter, the return and a local of `optional<T>` alike, by value on
 /// every backend. The backend's one spelling over the type of the present value
-/// ([`optional_of`]), and on C11 the struct `sce/forge/optional.h` declares for
+/// ([`optional_of`]), and on C11 the struct `sce/c/forge/optional.h` declares for
 /// the element ([`crate::forge::static_lowering::c11_optional_type`]): the
 /// types a statechart's variable of the same element is held in, so a call
 /// hands one over as it is. The reader admits every element a statechart's
@@ -47029,7 +47035,7 @@ fn algorithm_optional_slot_parts(
 }
 
 /// The optional value of one element as C11 holds it (docs/adr/0055, section 5):
-/// the struct `sce/forge/optional.h` declares for it, and the declaration the unit
+/// the struct `sce/c/forge/optional.h` declares for it, and the declaration the unit
 /// that holds one makes of it where the runtime declares none.
 struct C11OptionalElem {
     /// `sce_optional_<elem>_t`, the one name a statechart's variable of the same
@@ -49886,7 +49892,7 @@ impl<'a> ListSpelling<'a> {
 
 /// The C11 view of a read-only list of `record_type` — `HlcPayload_t` gives
 /// `HlcPayload_view_t`, beside the struct as the runtime's scalar views sit
-/// beside theirs (`sce/forge/list_view.h`).
+/// beside theirs (`sce/c/forge/list_view.h`).
 fn c11_record_view_type(record_type: &str) -> String {
     format!("{}_view_t", record_type.trim_end_matches("_t"))
 }
@@ -50643,7 +50649,7 @@ fn c11_outcome_import<'i>(
 /// A `<sce:put>`, a `<sce:remove>` or a `<sce:clear>` of a C11 algorithm
 /// (docs/adr/0108, D3, D4 and D6 item 2), which writes the map it is lent in
 /// place where the caller holds it, through the functions of
-/// `sce/forge/map.h`: the key and the value are computed into locals of the
+/// `sce/c/forge/map.h`: the key and the value are computed into locals of the
 /// map's own types, one entry, and handed by their addresses, and what the
 /// statement did is written into its `outcome` as the variant of the same name
 /// of the standard enum ([`crate::forge::static_lowering::c11_outcome_variant`]).
@@ -51420,7 +51426,7 @@ fn lower_algorithm_stmt(
         // A statement of a map or a set the body holds, and a walk over one
         // (docs/adr/0108, D3 to D6), on the lane that holds it: on C11 the
         // caller's storage, written and walked where it stands through the
-        // functions of `sce/forge/map.h`.
+        // functions of `sce/c/forge/map.h`.
         AlgorithmStmt::Foreach { source: held, .. }
         | AlgorithmStmt::Put { target: held, .. }
         | AlgorithmStmt::Remove { target: held, .. }
@@ -58615,7 +58621,7 @@ fn render_algorithm(
     ctx.insert("may_fail".into(), may_fail.into());
     ctx.insert("needs_span".into(), needs_span.into());
     // C11 reads and writes a map it is lent through the functions of
-    // `sce/forge/map.h` (docs/adr/0108, D8), the header the core it is lent by
+    // `sce/c/forge/map.h` (docs/adr/0108, D8), the header the core it is lent by
     // and the seed it derives one from are declared in.
     ctx.insert("needs_map".into(), c11_maps.is_some().into());
     // C11 compares and copies text with the routines of `sce/text.h`: a record's
@@ -58634,7 +58640,7 @@ fn render_algorithm(
     );
     // A value that may be absent (docs/adr/0055) — a parameter, the return, a
     // local or a field of a record the body holds — is C11's struct of the
-    // runtime's `sce/forge/optional.h`, and C++'s `std::optional` read through
+    // runtime's `sce/c/forge/optional.h`, and C++'s `std::optional` read through
     // the runtime's helpers (`otherwise` for `??`): each header is included
     // where the algorithm holds one.
     ctx.insert(
@@ -58691,7 +58697,7 @@ fn render_algorithm(
     ctx.insert("python_needs_optional".into(), declares_optional.into());
     ctx.insert("uses_sce_algorithm".into(), python_uses_runtime.into());
     // C11 declares a read-only `list<T>` parameter as the runtime's view for
-    // its element (`sce/forge/list_view.h`); a list of records' view is
+    // its element (`sce/c/forge/list_view.h`); a list of records' view is
     // declared beside the algorithm, over the `size_t` that header brings.
     let needs_list_view = m
         .signature
@@ -59506,7 +59512,7 @@ fn render_codec_test_vector_sidecar(
         // out of jinja into Rust.
         ctx.insert(
             "max_bytes_macro".into(),
-            format!("{upper}_MAX_BYTES").into(),
+            format!("{}_MAX_BYTES", to_upper_snake(&m.name)).into(),
         );
     }
 
@@ -60219,7 +60225,7 @@ mod tests {
     }
 
     /// A C11 codec holds an entry that may be absent in the struct
-    /// `sce/forge/optional.h` declares for its element, named and declared as a
+    /// `sce/c/forge/optional.h` declares for its element, named and declared as a
     /// statechart's variable of the same type is (docs/adr/0055, section 8): the
     /// `sce-static` lowering and the codec ask one answer, so a value read from a
     /// codec is taken whole by a variable of its type.

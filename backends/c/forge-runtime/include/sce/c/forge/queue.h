@@ -27,10 +27,10 @@
  *   - sce_queue_irq_*       any `bounded` row on a target with no read-modify-write
  *                           atomics at all (`platform.atomic_rmw_width` 0): one
  *                           ring under an interrupt-masked critical section,
- *                           `blocking`. It lives in sce/forge/queue_irq.h, which
+ *                           `blocking`. It lives in sce/c/forge/queue_irq.h, which
  *                           needs a platform-defined `irq_state_t`.
  *
- * The atomics are the RFC §synth-5-I `sce_atomic_*` externs (sce/forge/atomics.h),
+ * The atomics are the RFC §synth-5-I `sce_atomic_*` externs (sce/c/forge/atomics.h),
  * which the platform implements; this header contains no compiler builtin and no
  * <stdatomic.h>, so the same text runs on a hosted target and on a bare-metal one.
  *
@@ -48,13 +48,13 @@
  *     given back with *_release. The Lamport row has one of each.
  */
 
-#ifndef SCE_FORGE_QUEUE_H
-#define SCE_FORGE_QUEUE_H
+#ifndef SCE_C_FORGE_QUEUE_H
+#define SCE_C_FORGE_QUEUE_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#include <sce/forge/atomics.h>
+#include <sce/c/forge/atomics.h>
 #include <sce/text.h>
 
 #ifdef __cplusplus
@@ -267,7 +267,7 @@ static inline int sce_queue_spsc_try_pop(sce_queue_spsc_t *q, unsigned char *slo
 #define SCE_QSCQ_FETCH_SUB sce_atomic_fetch_sub_acq_rel_u64
 #define SCE_QSCQ_FETCH_OR sce_atomic_fetch_or_acq_rel_u64
 #define SCE_QSCQ_CLOSABLE 1
-#include <sce/forge/queue_scq_width.inc>
+#include <sce/c/forge/queue_scq_width.inc>
 
 /* The 32-bit-entry queue: a ring of up to 2^15 slots leaves the cycle 15 bits. */
 #define SCE_QSCQ_WORD uint32_t
@@ -283,7 +283,7 @@ static inline int sce_queue_spsc_try_pop(sce_queue_spsc_t *q, unsigned char *slo
 #define SCE_QSCQ_FETCH_SUB sce_atomic_fetch_sub_acq_rel_u32
 #define SCE_QSCQ_FETCH_OR sce_atomic_fetch_or_acq_rel_u32
 #define SCE_QSCQ_CLOSABLE 0
-#include <sce/forge/queue_scq_width.inc>
+#include <sce/c/forge/queue_scq_width.inc>
 
 /* ------------------------------------------------------------------------ */
 /* The intrusive list: Vyukov's MPSC, over a node array the caller owns.      */
@@ -297,7 +297,7 @@ static inline int sce_queue_spsc_try_pop(sce_queue_spsc_t *q, unsigned char *slo
  * the link, a `uint32_t` at byte `link_offset` that holds the index of the node
  * that follows. The link is the list's and not part of the value: the element
  * declares none, and only the queue reaches it, here through the atomic
- * operations of sce/forge/atomics.h. A node is named by its index in the array,
+ * operations of sce/c/forge/atomics.h. A node is named by its index in the array,
  * and the queue allocates nothing; the runtime stays type-erased over `stride`
  * and `link_offset`, which the generated queue passes as `sizeof` and `offsetof`
  * of its node. One node is set aside as the
@@ -433,4 +433,4 @@ static inline int sce_queue_intrusive_try_pop(sce_queue_intrusive_t *q, uint32_t
 } /* extern "C" */
 #endif
 
-#endif /* SCE_FORGE_QUEUE_H */
+#endif /* SCE_C_FORGE_QUEUE_H */

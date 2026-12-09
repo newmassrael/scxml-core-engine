@@ -3,7 +3,7 @@
 //
 //! A positional codec generated for C11 holds a field that `sce:present-if` gates in
 //! the optional value of its element (docs/adr/0055, step 14), as every other
-//! backend does: a number or an enum in the struct `sce/forge/optional.h` declares for
+//! backend does: a number or an enum in the struct `sce/c/forge/optional.h` declares for
 //! it, a byte string or a text in the one over its bytes and their length, and a list,
 //! a TLV chain or an embedded codec in a member of the same shape (`present` and
 //! `value`) over the entries and their count, or the body.
@@ -106,7 +106,7 @@ fn a_gated_number_is_the_optional_struct_of_its_type() {
         "codec_present_if_basic",
         &text,
         &[
-            "#include \"sce/forge/optional.h\"",
+            "#include \"sce/c/forge/optional.h\"",
             "sce_optional_uint16_t seq;",
             "out->seq = sce_optional_uint16_some(",
             "out->seq = sce_optional_uint16_none();",

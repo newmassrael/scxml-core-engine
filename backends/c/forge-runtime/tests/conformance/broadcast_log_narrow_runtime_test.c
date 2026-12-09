@@ -5,7 +5,7 @@
  * The C11 arm of the broadcast-log kind's narrow row (ADR 0062, "Stamp width"): the
  * unit tests of the Rust lane `Narrow<3>`
  * (backends/rust/forge-runtime/src/broadcast_log_core.rs) run against
- * sce/forge/broadcast_log_narrow.h, with the stamp width as the compile-time
+ * sce/c/forge/broadcast_log_narrow.h, with the stamp width as the compile-time
  * parameter it is.
  *
  * This translation unit sets SCE_BLOGN_STAMP_BITS to 3 before it includes the
@@ -26,7 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <sce/forge/broadcast_log_narrow.h>
+#include <sce/c/forge/broadcast_log_narrow.h>
 
 /* ---- The harness ---- */
 

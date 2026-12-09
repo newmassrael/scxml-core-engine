@@ -107,7 +107,7 @@ static void test_{{ f.name }}(void) {
 {% set sibling_owns_len = (held_fields | selectattr('name', 'equalto', field.name + '_len') | list | length) > 0 %}
 {% set fname = field.name | to_snake_case %}
 {% if field.optional %}
-        {# An entry that may be absent is the struct `sce/forge/optional.h` declares
+        {# An entry that may be absent is the struct `sce/c/forge/optional.h` declares
            for its element (docs/adr/0055, section 8): its value is the `value`
            member, a text the buffer of its bound ended by its terminator and a byte
            string that buffer and its length, and an absent one is every byte zero. #}

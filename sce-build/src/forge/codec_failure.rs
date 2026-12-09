@@ -581,7 +581,7 @@ mod tests {
                 ),
             ],
             Language::C11 => &[include_str!(
-                "../../../backends/c/forge-runtime/include/sce/forge/codec.h"
+                "../../../backends/c/forge-runtime/include/sce/c/forge/codec.h"
             )],
             Language::Swift => &[include_str!(
                 "../../../backends/swift/forge-runtime/Sources/SceForgeRuntime/Codec.swift"

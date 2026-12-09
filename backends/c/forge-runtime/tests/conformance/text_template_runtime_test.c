@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael */
 
 /*
- * sce/forge/text_template.h — the writer a text-template unit renders into
+ * sce/c/forge/text_template.h — the writer a text-template unit renders into
  * (docs/adr/0087, section 3.1). The removal of the fence markers is held to the
  * cases every runtime's removal is held to
  * (backends/rust/forge-runtime/src/text_template.rs); the writer to the digits
@@ -10,7 +10,7 @@
  * rendering that does not fit, which leaves "" and is answered as such.
  */
 
-#include "sce/forge/text_template.h"
+#include "sce/c/forge/text_template.h"
 
 #include <stdint.h>
 #include <stdio.h>

@@ -50,7 +50,7 @@ static void on_show_attempts(void *user_data, uint32_t count, bool exhausted) {
     record((recorder_t *)user_data, text);
 }
 
-// An argument that may be absent is the struct `sce/forge/optional.h` declares for its
+// An argument that may be absent is the struct `sce/c/forge/optional.h` declares for its
 // element (docs/adr/0055, step 10): recorded as `none` when it is not present and as its
 // value when it is, so a present `false` is told from an absent flag.
 static void on_show_due(void *user_data, sce_optional_int32_t day, sce_optional_bool_t urgent) {

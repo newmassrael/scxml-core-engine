@@ -1277,7 +1277,7 @@ fn c11_writes(written: &str, needles: &[&str]) {
     }
 }
 
-/// C11 holds an optional record in the struct `sce/forge/optional.h` declares over
+/// C11 holds an optional record in the struct `sce/c/forge/optional.h` declares over
 /// the machine's own record type, declared beside it, and spells each way the
 /// scenario's machine puts a record into it and reads and writes one through it:
 /// the starting `null`, a payload, a record variable and a list's element taken

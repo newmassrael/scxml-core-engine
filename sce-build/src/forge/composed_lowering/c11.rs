@@ -33,7 +33,7 @@
 //! kept, and nothing is cut.
 //!
 //! **Writers.** A writer is the statements that write a value bare where the
-//! wire writer `sce_wire` (a `sce_forge_wire_t *`, `sce/forge/wire.h`)
+//! wire writer `sce_wire` (a `sce_forge_wire_t *`, `sce/c/forge/wire.h`)
 //! stands, part by part: a scalar is a value, a list and a record a container
 //! of parts. An element and a present value are bound to `sce_item_<depth>`,
 //! a pointer to it, in a block of their own. Every local a writer declares
@@ -83,7 +83,7 @@ pub(crate) const C11_UNION_CASES: &str = "as";
 pub(crate) const C11_WIRE: &str = "sce_wire";
 
 /// The type a C11 machine holds a byte string it is lent in: the runtime's
-/// view of bytes another holder keeps (`sce/forge/bytes.h`), whose `data` and
+/// view of bytes another holder keeps (`sce/c/forge/bytes.h`), whose `data` and
 /// `len` are the members a reader names in the buffer of a bound too
 /// ([`ComposedSpelling::bytes_type`]), so a reader reads either by one
 /// spelling. A record of a row of a link holds a byte string of its own as
@@ -306,7 +306,7 @@ fn copied_as_it_is(elem: &str) -> bool {
 /// What a map or a set field of a record starts at in the record's literal
 /// ([`ComposedSpelling::empty_map`]): the zero storage the machine's memset
 /// made, named member by member so no brace is left to a compiler's reading,
-/// which is no map (`sce/forge/map.h`: `layout` is what a map is) until the
+/// which is no map (`sce/c/forge/map.h`: `layout` is what a map is) until the
 /// record's maps are started ([`ComposedSpelling::record_maps_start`]).
 const C11_UNSTARTED_MAP: &str = "{ .core = { .layout = NULL } }";
 
@@ -734,7 +734,7 @@ impl ComposedSpelling for C11Composed<'_> {
         });
         ty
     }
-    // The one struct of a flag and a value (`sce/forge/optional.h`): the
+    // The one struct of a flag and a value (`sce/c/forge/optional.h`): the
     // runtime's own for a number or a `bool`, and one declared beside its
     // element for a text, a byte string, an enum or a struct.
     fn optional_type(&self, elem: &str) -> String {
@@ -1335,7 +1335,7 @@ impl ComposedSpelling for C11Composed<'_> {
         )
     }
     // The optional value of the place's own element, made present by the
-    // constructor its declaration holds (`sce/forge/optional.h`): a union put
+    // constructor its declaration holds (`sce/c/forge/optional.h`): a union put
     // whole into a variable that may be absent (docs/adr/0092, section 6.1 item
     // 5).
     fn copy_present_into(&self, value: &str, present: &str) -> String {
@@ -1597,7 +1597,7 @@ impl ComposedSpelling for C11Composed<'_> {
     fn empty_list(&self, ty: &str) -> Option<String> {
         Some(format!("({ty}){{ .len = 0u }}"))
     }
-    // The type `sce/forge/map.h` declares for the key, the value and the
+    // The type `sce/c/forge/map.h` declares for the key, the value and the
     // bound, named by them as a map variable's is
     // (`static_lowering::c11_map_type`); the machine declares it where its
     // types are declared, and names the field by the type it declared: the
@@ -2914,7 +2914,7 @@ mod tests {
     }
 
     /// docs/adr/0108, D13 item 2 on C11: a record's map or set field is held
-    /// in the type `sce/forge/map.h` declares for its parts and its bound, the
+    /// in the type `sce/c/forge/map.h` declares for its parts and its bound, the
     /// record's literal leaves it zero storage, which is no map, and one
     /// function of the record's type starts each under a seed drawn by its
     /// field's place in the schema, a record that holds one by that record's
