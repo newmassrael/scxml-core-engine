@@ -55,6 +55,9 @@
             "the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate",
             "every_printed_form_is_the_formula_it_means",
         ],
+        "sce-build/src/formal/verdicts.rs": [
+            "the_graph_of_the_states_decides_each_check_as_tlc_does",
+        ],
         "sce-build/src/formal/verdicts/deployment.rs": [
             "the_run_without_discarding_stale_frames_comes_back_as_document_lines",
         ],
