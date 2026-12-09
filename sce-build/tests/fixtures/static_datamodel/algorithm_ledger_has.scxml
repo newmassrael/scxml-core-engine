@@ -11,7 +11,7 @@
        version="1.0">
   <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
   <sce:signature>
-    <sce:param name="entries" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="entries" type="list&lt;record:Entry&gt;[64]"/>
     <sce:param name="id" type="uint32"/>
     <sce:return type="bool"/>
   </sce:signature>

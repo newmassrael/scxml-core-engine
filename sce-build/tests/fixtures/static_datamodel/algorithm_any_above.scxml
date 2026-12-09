@@ -13,7 +13,7 @@
        name="any_above"
        version="1.0">
   <sce:signature>
-    <sce:param name="m" type="map&lt;uint32, uint64&gt;"/>
+    <sce:param name="m" type="map&lt;uint32, uint64&gt;[64]"/>
     <sce:param name="least" type="uint64"/>
     <sce:return type="bool"/>
   </sce:signature>

@@ -1951,7 +1951,7 @@ mod tests {
     fn a_list_parameter_is_read_by_foreach_len_and_an_index() {
         let function = lowered(
             true,
-            r#"<sce:param name="xs" type="list&lt;int32&gt;"/>"#,
+            r#"<sce:param name="xs" type="list&lt;int32&gt;[64]"/>"#,
             r#"<sce:var name="total" type="uint8" init="0"/>
     <sce:foreach item="x" in="xs">
       <sce:foreach item="y" in="xs">
@@ -2027,7 +2027,7 @@ mod tests {
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe" version="1.0">
   <sce:signature>
-    <sce:param name="m" type="map&lt;uint32, uint32&gt;"/>
+    <sce:param name="m" type="map&lt;uint32, uint32&gt;[64]"/>
     <sce:param name="k" type="uint32"/>
     <sce:return type="bool"/>
   </sce:signature>
@@ -2046,7 +2046,7 @@ mod tests {
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe" version="1.0">
   <sce:signature>
-    <sce:param name="m" type="map&lt;uint32, uint32&gt;" inout="true"/>
+    <sce:param name="m" type="map&lt;uint32, uint32&gt;[64]" inout="true"/>
     <sce:param name="k" type="uint32"/>
     <sce:return type="uint32"/>
   </sce:signature>
@@ -2178,7 +2178,7 @@ mod tests {
     fn what_it_cannot_spell_yet_is_refused_by_name() {
         let bytes = lowered(
             false,
-            r#"<sce:param name="data" type="bytes"/>"#,
+            r#"<sce:param name="data" type="bytes[256]"/>"#,
             r#"<sce:if cond="data === 'abc'"><sce:return expr="1"/></sce:if>
     <sce:return expr="0"/>"#,
         )
@@ -2193,7 +2193,7 @@ mod tests {
         // name are, for every backend, and never reaches the lowering.
         let text = document(
             true,
-            r#"<sce:param name="xs" type="list&lt;int32&gt;"/>"#,
+            r#"<sce:param name="xs" type="list&lt;int32&gt;[64]"/>"#,
             r#"<sce:var name="total" type="uint8" init="0"/>
     <sce:foreach item="debugger" in="xs">
       <sce:assign target="total" expr="total + 1"/>

@@ -12,7 +12,7 @@
   <sce:import kind="event-schema" src="schema_entry.scxml" as="Entry"/>
   <sce:import kind="event-schema" src="schema_total.scxml" as="Total"/>
   <sce:signature>
-    <sce:param name="entries" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="entries" type="list&lt;record:Entry&gt;[64]"/>
     <sce:return type="record:Total" may-fail="true"/>
   </sce:signature>
   <sce:body>

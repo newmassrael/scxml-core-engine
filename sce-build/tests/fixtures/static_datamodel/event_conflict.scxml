@@ -14,7 +14,7 @@
        version="1.0">
   <sce:import kind="event-schema" src="sce:std/merge/mv_value.scxml" as="Value"/>
   <sce:signature>
-    <sce:param name="values" type="list&lt;record:Value&gt;"/>
+    <sce:param name="values" type="list&lt;record:Value&gt;[merge_values=512]"/>
     <sce:param name="id" type="uint64"/>
     <sce:return type="bool"/>
   </sce:signature>

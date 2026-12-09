@@ -4,14 +4,14 @@
      first frame, 2 a consecutive frame, 3 a flow control. An empty frame is
      15, which names no type. A machine that receives frames reads each by it,
      and its model calls the operator this body is written as. The parameter
-     states no bound: it takes a frame of any length, so its first byte is
-     read only where the index of it is below the frame's length, the guard
-     the range analysis proves an index by. -->
+     states the most bytes a frame holds, 8, and a frame may be shorter, so
+     its first byte is read only where the index of it is below the frame's
+     length, the guard the range analysis proves an index by. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="cantp_pci_type" version="1.0">
   <sce:signature>
-    <sce:param name="frame" type="bytes"/>
+    <sce:param name="frame" type="bytes[8]"/>
     <sce:return type="uint8"/>
   </sce:signature>
   <sce:body>

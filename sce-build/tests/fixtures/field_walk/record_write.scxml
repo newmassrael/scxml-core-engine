@@ -39,7 +39,7 @@
           <sce:type-param name="W" of="unsigned"/>
           <sce:var name="wide" type="uint64" init="f"/>
           <sce:var name="shift" type="uint64" init="0"/>
-          <sce:while cond="shift &lt; _x.types.$W.bits">
+          <sce:while cond="shift &lt; _x.types.$W.bits" max-iter="8">
             <sce:var name="part" type="uint8" init="(wide &gt;&gt; shift) &amp; 255"/>
             <sce:append target="out" expr="part"/>
             <sce:assign target="shift" expr="shift + 8"/>
@@ -51,7 +51,7 @@
         </sce:when>
         <sce:when type="string">
           <sce:var name="text_rest" type="uint64" init="len(f)"/>
-          <sce:while cond="text_rest &gt;= 128">
+          <sce:while cond="text_rest &gt;= 128" max-iter="5">
             <sce:var name="text_low" type="uint8" init="(text_rest &amp; 127) | 128"/>
             <sce:append target="out" expr="text_low"/>
             <sce:assign target="text_rest" expr="text_rest &gt;&gt; 7"/>
@@ -69,7 +69,7 @@
             <sce:type-arg name="R" type="$E"/>
           </sce:import>
           <sce:var name="count_rest" type="uint64" init="len(f)"/>
-          <sce:while cond="count_rest &gt;= 128">
+          <sce:while cond="count_rest &gt;= 128" max-iter="5">
             <sce:var name="count_low" type="uint8" init="(count_rest &amp; 127) | 128"/>
             <sce:append target="out" expr="count_low"/>
             <sce:assign target="count_rest" expr="count_rest &gt;&gt; 7"/>
@@ -79,7 +79,7 @@
           <sce:foreach item="e" in="f">
             <sce:var name="size" type="uint64" init="elementSize(e)"/>
             <sce:var name="j" type="uint64" init="0"/>
-            <sce:while cond="j &lt; size">
+            <sce:while cond="j &lt; size" max-iter="$N + 1">
               <sce:var name="element_part" type="uint8" init="elementByte(e, j)"/>
               <sce:append target="out" expr="element_part"/>
               <sce:assign target="j" expr="j + 1"/>

@@ -136,7 +136,7 @@ const UNSIGNED_W: &str = r#"<sce:type-param name="W" of="unsigned"/>"#;
 fn builder(body: &str) -> String {
     algorithm(
         r#"  <sce:type-param name="R" of="product"/>"#,
-        r#"    <sce:param name="data" type="bytes"/>
+        r#"    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="$R" may-fail="true"/>"#,
         &format!("{body}\n    <sce:return expr=\"made\"/>"),
     )
@@ -1197,7 +1197,7 @@ fn an_instance_writes_each_field_by_the_arm_its_type_has_in_the_schemas_order() 
             r#"<sce:assign target="total" expr="total + 8 / 8"/>"#,
             // name: string[16]
             r#"<sce:var name="walk0_0_3_text_rest" type="uint64" init="len(value.name)"/>"#,
-            r#"<sce:while cond="walk0_0_3_text_rest >= 128">"#,
+            r#"<sce:while cond="walk0_0_3_text_rest >= 128" max-iter="5">"#,
             r#"<sce:assign target="walk0_0_3_text_rest" expr="walk0_0_3_text_rest >> 7"/>"#,
             r#"<sce:assign target="total" expr="total + len(value.name)"/>"#,
             // items: list<record:Item>[4]
@@ -1287,10 +1287,10 @@ fn an_instance_builds_the_record_from_what_each_field_is_given() {
         body,
         &[
             // id: uint32
-            r#"<sce:while cond="walk0_0_0_shift &lt; 32">"#,
+            r#"<sce:while cond="walk0_0_0_shift &lt; 32" max-iter="8">"#,
             r#"<sce:var name="walk0_0_0_given0" type="uint32" init="walk0_0_0_wide &amp; 4294967295"/>"#,
             // level: uint8
-            r#"<sce:while cond="walk0_0_1_shift &lt; 8">"#,
+            r#"<sce:while cond="walk0_0_1_shift &lt; 8" max-iter="8">"#,
             r#"<sce:var name="walk0_0_1_given0" type="uint8" init="walk0_0_1_wide &amp; 255"/>"#,
             // flag: bool
             r#"<sce:var name="walk0_0_2_bit" type="uint8" init="data[at]"/>"#,

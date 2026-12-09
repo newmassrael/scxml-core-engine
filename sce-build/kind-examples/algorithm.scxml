@@ -6,13 +6,13 @@
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="byte_checksum" version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="uint32"/>
   </sce:signature>
   <sce:body>
     <sce:var name="sum" type="uint32" init="0"/>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; len(data)">
+    <sce:while cond="i &lt; len(data)" max-iter="256">
       <sce:assign target="sum" expr="(sum + data[i]) % 256"/>
       <sce:assign target="i" expr="i + 1"/>
     </sce:while>

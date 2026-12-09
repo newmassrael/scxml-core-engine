@@ -30,8 +30,8 @@ fn framed(name: &str, body: &str) -> String {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="{name}" version="1.0">
   <sce:signature>
-    <sce:param name="frame" type="bytes"/>
-    <sce:param name="other" type="bytes"/>
+    <sce:param name="frame" type="bytes[256]"/>
+    <sce:param name="other" type="bytes[256]"/>
     <sce:return type="uint8"/>
   </sce:signature>
   <sce:body>

@@ -123,7 +123,7 @@ const CASES: &[Case] = &[
     Case {
         name: "unbounded_bytes",
         body: r#"  <sce:operation name="tx">
-    <sce:param name="frame" type="bytes"/>
+    <sce:param name="frame" type="bytes[256]"/>
   </sce:operation>"#,
         code: "validation/seam-type-unbounded",
         exit: 3,
@@ -1259,14 +1259,14 @@ const ENSURED_ALGORITHM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="ensured_checksum" version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="uint32"/>
     <sce:ensure cond="result &lt; 256"/>
   </sce:signature>
   <sce:body>
     <sce:var name="sum" type="uint32" init="0"/>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; len(data)">
+    <sce:while cond="i &lt; len(data)" max-iter="256">
       <sce:assign target="sum" expr="(sum + data[i]) % 256"/>
       <sce:assign target="i" expr="i + 1"/>
     </sce:while>
@@ -1318,8 +1318,8 @@ fn an_algorithm_postcondition_is_typed_in_its_signatures_scope() {
         (
             "param_named_result",
             ENSURED_ALGORITHM.replace(
-                r#"<sce:param name="data" type="bytes"/>"#,
-                r#"<sce:param name="data" type="bytes"/>
+                r#"<sce:param name="data" type="bytes[256]"/>"#,
+                r#"<sce:param name="data" type="bytes[256]"/>
     <sce:param name="result" type="uint8"/>"#,
             ),
             "validation/attribute-rule-violated",

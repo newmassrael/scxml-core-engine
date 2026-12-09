@@ -80,7 +80,7 @@
   <sce:import kind="algorithm" src="event_selects.scxml" as="selects"/>
   <sce:signature>
     <sce:param name="s" type="record:Schedule"/>
-    <sce:param name="values" type="list&lt;record:Value&gt;"/>
+    <sce:param name="values" type="list&lt;record:Value&gt;[merge_values=512]"/>
     <sce:param name="id" type="uint64"/>
     <sce:param name="windowStart" type="int64"/>
     <sce:param name="windowEnd" type="int64"/>

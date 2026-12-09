@@ -9,7 +9,7 @@
   <sce:import kind="enum" src="shape_kind.scxml" as="ShapeKind"/>
   <sce:import kind="union" src="union_shape_minimal.scxml" as="Shape"/>
   <sce:signature>
-    <sce:param name="shapes" type="list&lt;union:Shape&gt;"/>
+    <sce:param name="shapes" type="list&lt;union:Shape&gt;[64]"/>
     <sce:return type="list&lt;union:Shape&gt;[8]" may-fail="true"/>
   </sce:signature>
   <sce:body>

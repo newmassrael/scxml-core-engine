@@ -102,7 +102,7 @@ const ANSWER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        sce:kind="algorithm" name="answer_hello" version="1.0">
   <sce:import kind="codec" src="hello.scxml" as="Hello"/>
   <sce:signature>
-    <sce:param name="raw" type="bytes"/>
+    <sce:param name="raw" type="bytes[256]"/>
     <sce:return type="bytes[8]" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -156,7 +156,7 @@ fn placed(body: &str) -> String {
   <sce:import kind="codec" src="hello.scxml" as="Hello"/>
   <sce:import kind="codec" src="shared.scxml" as="Shared"/>
   <sce:signature>
-    <sce:param name="raw" type="bytes"/>
+    <sce:param name="raw" type="bytes[256]"/>
     <sce:return type="bytes[8]" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -252,7 +252,7 @@ const COUNT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        sce:kind="algorithm" name="count_hellos" version="1.0">
   <sce:import kind="codec" src="hello.scxml" as="Hello"/>
   <sce:signature>
-    <sce:param name="values" type="list&lt;record:Hello&gt;"/>
+    <sce:param name="values" type="list&lt;record:Hello&gt;[64]"/>
     <sce:return type="uint32"/>
   </sce:signature>
   <sce:body>

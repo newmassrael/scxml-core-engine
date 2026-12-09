@@ -36,7 +36,7 @@ const UNSIGNED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        name="row_crc16"
        version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="uint16"/>
   </sce:signature>
   <sce:body>
@@ -72,7 +72,7 @@ const SIGNED_MAY_FAIL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        name="row_negate"
        version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="int32" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -95,7 +95,7 @@ const BOOLEAN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        name="row_empty"
        version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>

@@ -183,7 +183,7 @@ fn algorithm(name: &str, imports: &str, params: &str, returns: &str, body: &str)
 }
 
 /// The parameter `word`, as a signature declares it.
-const WORD_PARAM: &str = "    <sce:param name=\"word\" type=\"string\"/>\n";
+const WORD_PARAM: &str = "    <sce:param name=\"word\" type=\"string[256]\"/>\n";
 
 /// The four forms of [`FORMS`] against each other: the number of the first
 /// comparison that answers otherwise than [`holds`], or 0.
@@ -238,8 +238,8 @@ const SAME: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_same" version="1.0">
   <sce:signature>
-    <sce:param name="t" type="string"/>
-    <sce:param name="u" type="string"/>
+    <sce:param name="t" type="string[256]"/>
+    <sce:param name="u" type="string[256]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>

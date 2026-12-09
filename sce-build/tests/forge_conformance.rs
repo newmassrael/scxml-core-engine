@@ -11918,7 +11918,7 @@ fn forge_algorithm_test_vector_parses() {
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="crc_oracle">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="uint16"/>
   </sce:signature>
   <sce:body>
@@ -12125,7 +12125,7 @@ fn forge_test_vector_invalid_hex_rejects() {
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="crc_oracle">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="uint16"/>
   </sce:signature>
   <sce:body>
@@ -12161,7 +12161,7 @@ fn forge_test_vector_invalid_value_rejects() {
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="crc_oracle">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="uint16"/>
   </sce:signature>
   <sce:body>
@@ -12240,8 +12240,8 @@ fn forge_algorithm_test_vector_given_binds_each_parameter_by_name() {
     use sce_build::forge::model::{ForgeDocument, TestVectorValue};
     let document = vector_document(
         r#"<sce:param name="now" type="uint32"/>
-    <sce:param name="data" type="bytes"/>
-    <sce:param name="label" type="string"/>
+    <sce:param name="data" type="bytes[256]"/>
+    <sce:param name="label" type="string[256]"/>
     <sce:param name="armed" type="bool"/>"#,
         r#"<sce:return type="bytes[4]"/>"#,
         r#"<sce:var name="out" type="bytes[4]"/>
@@ -12337,7 +12337,7 @@ fn forge_algorithm_test_vector_without_an_argument_is_refused() {
 #[test]
 fn forge_algorithm_test_vector_hex_and_given_together_are_refused() {
     let document = vector_document(
-        r#"<sce:param name="data" type="bytes"/>"#,
+        r#"<sce:param name="data" type="bytes[256]"/>"#,
         r#"<sce:return type="uint8"/>"#,
         r#"<sce:return expr="0"/>"#,
         r#"<sce:test-vector hex="01" value="1"><sce:given param="data" value="01"/></sce:test-vector>"#,
@@ -12366,7 +12366,7 @@ fn forge_algorithm_test_vector_of_a_type_no_literal_writes_is_refused() {
         "{rule}"
     );
     let list = vector_document(
-        r#"<sce:param name="xs" type="list&lt;int32&gt;"/>"#,
+        r#"<sce:param name="xs" type="list&lt;int32&gt;[64]"/>"#,
         ret,
         body,
         r#"<sce:test-vector value="true"><sce:given param="xs" value="1"/></sce:test-vector>"#,
@@ -12426,7 +12426,7 @@ fn forge_algorithm_test_vector_past_its_bound_is_refused() {
 #[test]
 fn forge_algorithm_test_vector_on_an_algorithm_holding_a_map_is_refused() {
     let document = vector_document(
-        r#"<sce:param name="m" type="map&lt;uint32, uint64&gt;"/>
+        r#"<sce:param name="m" type="map&lt;uint32, uint64&gt;[64]"/>
     <sce:param name="least" type="uint64"/>"#,
         r#"<sce:return type="bool"/>"#,
         r#"<sce:var name="found" type="bool" init="false"/>
@@ -14320,8 +14320,8 @@ fn forge_test_vector_non_bytes_signature_rejects() {
         "{rule}"
     );
     let two = vector_document(
-        r#"<sce:param name="a" type="bytes"/>
-    <sce:param name="b" type="bytes"/>"#,
+        r#"<sce:param name="a" type="bytes[256]"/>
+    <sce:param name="b" type="bytes[256]"/>"#,
         r#"<sce:return type="uint16"/>"#,
         r#"<sce:return expr="0"/>"#,
         r#"<sce:test-vector hex="00" value="0"/>"#,
@@ -31824,9 +31824,9 @@ const UNREAD_DOCS: &[(&str, &str)] = &[
        sce:kind="algorithm" name="unread_items">
   <sce:import kind="event-schema" src="unread_row.scxml" as="Row"/>
   <sce:signature>
-    <sce:param name="numbers" type="list&lt;int32&gt;"/>
-    <sce:param name="rows" type="list&lt;record:Row&gt;"/>
-    <sce:param name="octets" type="bytes"/>
+    <sce:param name="numbers" type="list&lt;int32&gt;[64]"/>
+    <sce:param name="rows" type="list&lt;record:Row&gt;[64]"/>
+    <sce:param name="octets" type="bytes[256]"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>

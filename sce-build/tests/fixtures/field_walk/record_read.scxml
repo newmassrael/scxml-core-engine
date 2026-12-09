@@ -20,7 +20,7 @@
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="record_read" version="1.0">
   <sce:type-param name="R" of="product"/>
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="$R" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -31,7 +31,7 @@
           <sce:type-param name="W" of="unsigned"/>
           <sce:var name="wide" type="uint64" init="0"/>
           <sce:var name="shift" type="uint64" init="0"/>
-          <sce:while cond="shift &lt; _x.types.$W.bits">
+          <sce:while cond="shift &lt; _x.types.$W.bits" max-iter="8">
             <sce:require cond="at &lt; len(data)"/>
             <sce:var name="part" type="uint64" init="data[at]"/>
             <sce:assign target="wide" expr="wide | (part &lt;&lt; shift)"/>

@@ -88,7 +88,7 @@ fn status_any() -> String {
     algorithm(
         "status_any",
         STATUS_ONLY,
-        r#"<sce:param name="xs" type="list&lt;enum:Status&gt;"/>
+        r#"<sce:param name="xs" type="list&lt;enum:Status&gt;[64]"/>
     <sce:param name="wanted" type="enum:Status"/>
     <sce:return type="bool"/>"#,
         r#"<sce:var name="seen" type="bool" init="false"/>
@@ -98,7 +98,7 @@ fn status_any() -> String {
       </sce:if>
     </sce:foreach>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; len(xs)">
+    <sce:while cond="i &lt; len(xs)" max-iter="64">
       <sce:if cond="xs[i] === wanted &amp;&amp; xs[i] !== Status.open">
         <sce:assign target="seen" expr="true"/>
       </sce:if>
@@ -113,7 +113,7 @@ fn status_count() -> String {
     algorithm(
         "status_count",
         STATUS_ONLY,
-        r#"<sce:param name="xs" type="list&lt;enum:Status&gt;"/>
+        r#"<sce:param name="xs" type="list&lt;enum:Status&gt;[64]"/>
     <sce:return type="uint32"/>"#,
         r#"<sce:return expr="len(xs)"/>"#,
     )
@@ -127,7 +127,7 @@ fn status_kept() -> String {
     algorithm(
         "status_kept",
         STATUS_ONLY,
-        r#"<sce:param name="xs" type="list&lt;enum:Status&gt;"/>
+        r#"<sce:param name="xs" type="list&lt;enum:Status&gt;[64]"/>
     <sce:param name="wanted" type="enum:Status"/>
     <sce:param name="at" type="uint32"/>
     <sce:return type="list&lt;enum:Status&gt;[8]" may-fail="true"/>"#,
@@ -154,7 +154,7 @@ fn levels_kept() -> String {
     algorithm(
         "levels_kept",
         LEVEL_ONLY,
-        r#"<sce:param name="xs" type="list&lt;enum:Level&gt;"/>
+        r#"<sce:param name="xs" type="list&lt;enum:Level&gt;[64]"/>
     <sce:return type="list&lt;enum:Level&gt;[4]"/>"#,
         r#"<sce:var name="out" type="list&lt;enum:Level&gt;[4]"/>
     <sce:foreach item="l" in="xs">
@@ -363,8 +363,8 @@ fn the_rust_of_a_list_of_enum_values_compiles_under_deny_warnings_and_runs() {
 }
 
 /// The signature the refusals are written in.
-const TAKES_STATUSES: &str = r#"<sce:param name="xs" type="list&lt;enum:Status&gt;"/>
-    <sce:param name="levels" type="list&lt;enum:Level&gt;"/>
+const TAKES_STATUSES: &str = r#"<sce:param name="xs" type="list&lt;enum:Status&gt;[64]"/>
+    <sce:param name="levels" type="list&lt;enum:Level&gt;[64]"/>
     <sce:param name="at" type="uint32"/>
     <sce:return type="bool" may-fail="true"/>"#;
 
@@ -436,7 +436,7 @@ fn an_element_is_a_value_of_its_enum_and_of_nothing_else() {
 /// takes none.
 #[test]
 fn an_element_is_returned_as_its_enum_and_never_as_a_number() {
-    let signature = r#"<sce:param name="xs" type="list&lt;enum:Status&gt;"/>
+    let signature = r#"<sce:param name="xs" type="list&lt;enum:Status&gt;[64]"/>
     <sce:return type="uint8" may-fail="true"/>"#;
     let (code, why) = misuse(signature, r#"<sce:return expr="xs[0]"/>"#);
     assert!(
@@ -447,7 +447,7 @@ fn an_element_is_returned_as_its_enum_and_never_as_a_number() {
         why.contains("a value of the enum `Status` where a number or a bool is expected"),
         "{why}"
     );
-    let of_another = r#"<sce:param name="xs" type="list&lt;enum:Level&gt;"/>
+    let of_another = r#"<sce:param name="xs" type="list&lt;enum:Level&gt;[64]"/>
     <sce:return type="enum:Status" may-fail="true"/>"#;
     let (_, why) = misuse(of_another, r#"<sce:return expr="xs[0]"/>"#);
     assert!(
@@ -496,7 +496,7 @@ fn level_count() -> String {
     algorithm(
         "level_count",
         LEVEL_ONLY,
-        r#"<sce:param name="xs" type="list&lt;enum:Level&gt;"/>
+        r#"<sce:param name="xs" type="list&lt;enum:Level&gt;[64]"/>
     <sce:return type="uint32"/>"#,
         r#"<sce:return expr="len(xs)"/>"#,
     )
@@ -514,7 +514,7 @@ fn status_caller(callee_name: &str, callee: &str) -> (tempfile::TempDir, PathBuf
                 r#"<sce:import kind="enum" src="probe_status.scxml" as="Status"/>
   <sce:import kind="algorithm" src="{callee_name}.scxml" as="Count"/>"#
             ),
-            r#"<sce:param name="xs" type="list&lt;enum:Status&gt;"/>
+            r#"<sce:param name="xs" type="list&lt;enum:Status&gt;[64]"/>
     <sce:return type="uint32"/>"#,
             r#"<sce:return expr="Count(xs)"/>"#,
         ),

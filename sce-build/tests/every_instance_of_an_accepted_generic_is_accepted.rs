@@ -944,14 +944,14 @@ const FORMS: &[Form] = &[
     ),
     Form::algorithm(
         "an element at an index",
-        r#"    <sce:param name="xs" type="list&lt;$T&gt;"/>
+        r#"    <sce:param name="xs" type="list&lt;$T&gt;[64]"/>
     <sce:param name="i" type="uint32"/>
     <sce:return type="$T" may-fail="true"/>"#,
         r#"    <sce:return expr="xs[i]"/>"#,
     ),
     Form::algorithm(
         "the length of a list",
-        r#"    <sce:param name="xs" type="list&lt;$T&gt;"/>
+        r#"    <sce:param name="xs" type="list&lt;$T&gt;[64]"/>
     <sce:return type="bool"/>"#,
         r#"    <sce:return expr="len(xs) &gt; 0"/>"#,
     ),
@@ -988,7 +988,7 @@ const FORMS: &[Form] = &[
     .bounded(1),
     Form::algorithm(
         "a walk of a list",
-        r#"    <sce:param name="xs" type="list&lt;$T&gt;"/>
+        r#"    <sce:param name="xs" type="list&lt;$T&gt;[64]"/>
     <sce:param name="a" type="$T"/>
     <sce:return type="bool"/>"#,
         r#"    <sce:var name="found" type="bool" init="false"/>
@@ -1006,7 +1006,7 @@ const FORMS: &[Form] = &[
     }]),
     Form::algorithm(
         "a bounded loop",
-        r#"    <sce:param name="xs" type="list&lt;$T&gt;"/>
+        r#"    <sce:param name="xs" type="list&lt;$T&gt;[64]"/>
     <sce:param name="a" type="$T"/>
     <sce:return type="bool" may-fail="true"/>"#,
         r#"    <sce:var name="found" type="bool" init="false"/>
@@ -1026,27 +1026,27 @@ const FORMS: &[Form] = &[
     }]),
     Form::algorithm(
         "a map's key tested",
-        r#"    <sce:param name="m" type="map&lt;$T, uint8&gt;"/>
+        r#"    <sce:param name="m" type="map&lt;$T, uint8&gt;[64]"/>
     <sce:param name="a" type="$T"/>
     <sce:return type="bool"/>"#,
         r#"    <sce:return expr="has(m, a)"/>"#,
     ),
     Form::algorithm(
         "a map read at a key",
-        r#"    <sce:param name="m" type="map&lt;$T, uint8&gt;"/>
+        r#"    <sce:param name="m" type="map&lt;$T, uint8&gt;[64]"/>
     <sce:param name="a" type="$T"/>
     <sce:return type="uint8" may-fail="true"/>"#,
         r#"    <sce:return expr="m[a]"/>"#,
     ),
     Form::algorithm(
         "a map's value",
-        r#"    <sce:param name="m" type="map&lt;uint8, $T&gt;"/>
+        r#"    <sce:param name="m" type="map&lt;uint8, $T&gt;[64]"/>
     <sce:return type="$T" may-fail="true"/>"#,
         r#"    <sce:return expr="m[0]"/>"#,
     ),
     Form::algorithm(
         "a walk of a map's keys",
-        r#"    <sce:param name="m" type="map&lt;$T, uint8&gt;"/>
+        r#"    <sce:param name="m" type="map&lt;$T, uint8&gt;[64]"/>
     <sce:param name="a" type="$T"/>
     <sce:return type="bool"/>"#,
         r#"    <sce:var name="found" type="bool" init="false"/>
@@ -1100,7 +1100,7 @@ const FORMS: &[Form] = &[
     .bounded(1),
     Form::algorithm(
         "a set's key tested",
-        r#"    <sce:param name="s" type="set&lt;$T&gt;"/>
+        r#"    <sce:param name="s" type="set&lt;$T&gt;[64]"/>
     <sce:param name="a" type="$T"/>
     <sce:return type="bool"/>"#,
         r#"    <sce:return expr="has(s, a)"/>"#,
@@ -1181,7 +1181,7 @@ const FORMS: &[Form] = &[
     ),
     Form::algorithm(
         "a limit read",
-        r#"    <sce:param name="xs" type="list&lt;$T&gt;"/>
+        r#"    <sce:param name="xs" type="list&lt;$T&gt;[64]"/>
     <sce:return type="bool"/>"#,
         r#"    <sce:return expr="len(xs) &lt;= _x.limits.$N"/>"#,
     )

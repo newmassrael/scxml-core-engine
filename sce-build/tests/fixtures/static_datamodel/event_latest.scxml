@@ -15,7 +15,7 @@
   <sce:import kind="event-schema" src="sce:std/merge/mv_value.scxml" as="Value"/>
   <sce:import kind="algorithm" src="event_later.scxml" as="later"/>
   <sce:signature>
-    <sce:param name="values" type="list&lt;record:Value&gt;"/>
+    <sce:param name="values" type="list&lt;record:Value&gt;[merge_values=512]"/>
     <sce:param name="id" type="uint64"/>
     <sce:param name="field" type="uint64"/>
     <sce:param name="none" type="int64"/>

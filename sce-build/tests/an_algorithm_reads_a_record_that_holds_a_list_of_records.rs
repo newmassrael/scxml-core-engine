@@ -63,7 +63,7 @@ const ANY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        sce:kind="algorithm" name="probe_any" version="1.0">
   <sce:import kind="event-schema" src="probe_permission.scxml" as="Permission"/>
   <sce:signature>
-    <sce:param name="ps" type="list&lt;record:Permission&gt;"/>
+    <sce:param name="ps" type="list&lt;record:Permission&gt;[64]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>

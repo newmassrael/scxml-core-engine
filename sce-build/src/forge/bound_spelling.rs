@@ -697,7 +697,7 @@ mod tests {
     #[test]
     fn an_algorithm_local_and_return_bound_move_into_their_types() {
         let text = algorithm(
-            r#"    <sce:param name="frame" type="bytes"/>
+            r#"    <sce:param name="frame" type="bytes[256]"/>
     <sce:return type="bytes" returns-max-size="64" sce:limit="frame_max"/>"#,
             r#"    <sce:var name="out" type="bytes" capacity="64"/>
     <sce:return expr="out"/>"#,
@@ -728,8 +728,8 @@ mod tests {
             rewritten.contains(r#"<sce:var name="out" type="bytes[64]"/>"#),
             "{rewritten}"
         );
-        // The parameter is a view of its argument and writes no bound.
-        assert!(rewritten.contains(r#"<sce:param name="frame" type="bytes"/>"#));
+        // The parameter's bound is written in its type already, and moves nowhere.
+        assert!(rewritten.contains(r#"<sce:param name="frame" type="bytes[256]"/>"#));
         assert!(rewritten.contains(r#"<sce:return expr="out"/>"#));
     }
 

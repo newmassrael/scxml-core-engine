@@ -177,8 +177,8 @@ fn kotlin_reads_an_optional_element_where_it_is_proven_and_with_a_default() {
   <sce:import kind="enum" src="enum_item_status.scxml" as="Status"/>
   <sce:signature>
     <sce:param name="status" type="optional&lt;enum:Status&gt;"/>
-    <sce:param name="label" type="optional&lt;string&gt;"/>
-    <sce:param name="frame" type="optional&lt;bytes&gt;"/>
+    <sce:param name="label" type="optional&lt;string[256]&gt;"/>
+    <sce:param name="frame" type="optional&lt;bytes[256]&gt;"/>
     <sce:return type="int32"/>
   </sce:signature>
   <sce:body>

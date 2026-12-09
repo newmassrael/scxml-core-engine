@@ -131,7 +131,7 @@ fn algorithm(may_fail: bool, body: &str) -> String {
   <sce:import kind="event-schema" src="{SCHEMA_DATED_FILE}" as="Due"/>
   <sce:signature>
     <sce:param name="item" type="record:Due"/>
-    <sce:param name="items" type="list&lt;record:Due&gt;"/>
+    <sce:param name="items" type="list&lt;record:Due&gt;[64]"/>
     <sce:param name="day" type="optional&lt;int64&gt;"/>
     <sce:return type="int64"{fails}/>
   </sce:signature>

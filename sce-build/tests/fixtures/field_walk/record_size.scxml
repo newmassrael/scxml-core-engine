@@ -33,7 +33,7 @@
         </sce:when>
         <sce:when type="string">
           <sce:var name="text_rest" type="uint64" init="len(f)"/>
-          <sce:while cond="text_rest &gt;= 128">
+          <sce:while cond="text_rest &gt;= 128" max-iter="5">
             <sce:assign target="total" expr="total + 1"/>
             <sce:assign target="text_rest" expr="text_rest &gt;&gt; 7"/>
           </sce:while>
@@ -46,7 +46,7 @@
             <sce:type-arg name="R" type="$E"/>
           </sce:import>
           <sce:var name="count_rest" type="uint64" init="len(f)"/>
-          <sce:while cond="count_rest &gt;= 128">
+          <sce:while cond="count_rest &gt;= 128" max-iter="5">
             <sce:assign target="total" expr="total + 1"/>
             <sce:assign target="count_rest" expr="count_rest &gt;&gt; 7"/>
           </sce:while>

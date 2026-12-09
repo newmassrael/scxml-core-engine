@@ -28,7 +28,7 @@
        sce:kind="algorithm" name="algorithm_fingerprint_input" version="1.0">
   <sce:import kind="event-schema" src="event_schema_device_facts.scxml" as="Facts"/>
   <sce:signature>
-    <sce:param name="machineId" type="bytes"/>
+    <sce:param name="machineId" type="bytes[256]"/>
     <sce:param name="facts" type="record:Facts"/>
     <sce:return type="bytes[473]" may-fail="true"/>
   </sce:signature>

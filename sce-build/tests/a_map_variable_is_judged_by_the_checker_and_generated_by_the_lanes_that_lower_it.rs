@@ -2945,7 +2945,7 @@ fn c11_lends_an_algorithm_its_map_by_address_and_copies_none() {
     let walks = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="any_above" version="1.0">
   <sce:signature>
-    <sce:param name="m" type="map&lt;uint32, uint64&gt;"/>
+    <sce:param name="m" type="map&lt;uint32, uint64&gt;[64]"/>
     <sce:param name="least" type="uint64"/>
     <sce:return type="bool"/>
   </sce:signature>
@@ -2991,7 +2991,7 @@ fn a_c11_walk_that_writes_its_map_walks_a_copy_its_caller_holds() {
     let writes_its_map = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="drop_below" version="1.0">
   <sce:signature>
-    <sce:param name="m" type="map&lt;uint32, uint64&gt;" inout="true"/>
+    <sce:param name="m" type="map&lt;uint32, uint64&gt;[64]" inout="true"/>
     <sce:param name="least" type="uint64"/>
     <sce:return type="bool"/>
   </sce:signature>
@@ -3086,7 +3086,7 @@ fn a_c11_map_local_is_held_in_its_callers_storage_under_a_derived_seed() {
     let counts = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="count_distinct" version="1.0">
   <sce:signature>
-    <sce:param name="ids" type="list&lt;uint32&gt;"/>
+    <sce:param name="ids" type="list&lt;uint32&gt;[64]"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -3133,7 +3133,7 @@ fn a_c11_map_return_is_built_in_the_destination_its_caller_hands_it() {
     let keeps = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="keep_above" version="1.0">
   <sce:signature>
-    <sce:param name="m" type="map&lt;uint32, uint64&gt;"/>
+    <sce:param name="m" type="map&lt;uint32, uint64&gt;[64]"/>
     <sce:param name="least" type="uint64"/>
     <sce:return type="map&lt;uint32, uint64&gt;[8]" may-fail="true"/>
   </sce:signature>
@@ -3597,8 +3597,8 @@ const REFILL_BY_WALKS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        name="refill"
        version="1.0">
   <sce:signature>
-    <sce:param name="b" type="map&lt;uint32, uint64&gt;" inout="true"/>
-    <sce:param name="a" type="map&lt;uint32, uint64&gt;"/>
+    <sce:param name="b" type="map&lt;uint32, uint64&gt;[64]" inout="true"/>
+    <sce:param name="a" type="map&lt;uint32, uint64&gt;[64]"/>
   </sce:signature>
   <sce:body>
     <sce:foreach in="a" item="v" key="k">
@@ -3720,7 +3720,7 @@ const DISTINCT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        name="distinct"
        version="1.0">
   <sce:signature>
-    <sce:param name="m" type="map&lt;uint32, uint64&gt;"/>
+    <sce:param name="m" type="map&lt;uint32, uint64&gt;[64]"/>
     <sce:return type="map&lt;uint32, uint64&gt;[4]" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -3838,8 +3838,8 @@ const KEEP_NAMES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        version="1.0">
   <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>
   <sce:signature>
-    <sce:param name="names" type="map&lt;string[8], uint32&gt;" inout="true"/>
-    <sce:param name="seen" type="map&lt;string[8], uint32&gt;"/>
+    <sce:param name="names" type="map&lt;string[8], uint32&gt;[64]" inout="true"/>
+    <sce:param name="seen" type="map&lt;string[8], uint32&gt;[64]"/>
   </sce:signature>
   <sce:body>
     <sce:var name="stored" type="enum:PutOutcome" init="PutOutcome.inserted"/>
@@ -3954,7 +3954,7 @@ const DISTINCT_COUNT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
        name="distinct_count"
        version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;uint32&gt;"/>
+    <sce:param name="xs" type="list&lt;uint32&gt;[64]"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>

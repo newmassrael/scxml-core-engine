@@ -35,7 +35,7 @@ fn over_items(name: &str, returns: &str, body: &str) -> String {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="{name}" version="1.0">
   <sce:import kind="event-schema" src="probe_item.scxml" as="Item"/>
   <sce:signature>
-    <sce:param name="items" type="list&lt;record:Item&gt;"/>
+    <sce:param name="items" type="list&lt;record:Item&gt;[64]"/>
     <sce:return type="{returns}"/>
   </sce:signature>
   <sce:body>
