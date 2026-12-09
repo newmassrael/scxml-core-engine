@@ -38,7 +38,7 @@ const TEXT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 const GREET: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_greet" version="1.0">
   <sce:signature>
-    <sce:param name="s" type="string"/>
+    <sce:param name="s" type="string[256]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>

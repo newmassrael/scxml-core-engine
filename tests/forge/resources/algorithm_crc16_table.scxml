@@ -24,7 +24,7 @@
        sce:kind="algorithm"
        version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="uint16"/>
   </sce:signature>
   <sce:const name="CRC16_TABLE" type="array&lt;u16, 256&gt;" sce:compute-at="build">

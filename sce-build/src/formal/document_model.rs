@@ -15720,44 +15720,12 @@ topology:
         }
     }
 
-    /// docs/adr/0169, D2: a `<sce:while>` that states no max-iter has no bound
-    /// on its passes, so the algorithm it is in has no operator and a call of
-    /// it is refused where it is written, by why; an algorithm that cannot be
-    /// read is refused by its source. Turns red if a loop of no max-iter is
-    /// written as a fold of some bound of its own choosing
-    /// (`Body::statement`), or an algorithm that cannot be read is left out
-    /// of the refusal (`Translator::imported`).
+    /// An algorithm a call names that cannot be read is refused by its source,
+    /// read from a directory the fixtures are not in. Turns red if an
+    /// algorithm that cannot be read is left out of the refusal
+    /// (`Translator::imported`).
     #[test]
-    fn a_call_of_an_algorithm_whose_body_has_no_translation_is_refused_by_why() {
-        let unbounded = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-                version="1.0" datamodel="sce-static" initial="a">
-            <sce:import kind="algorithm" src="algorithm_totp_counter.scxml" as="TotpCounter"/>
-            <datamodel>
-                <data id="step" sce:type="uint64" expr="1"/>
-                <data id="counter" sce:type="bytes[8]" expr="''"/>
-            </datamodel>
-            <state id="a">
-                <transition event="go" type="internal">
-                    <assign location="counter" expr="TotpCounter(step)"/>
-                </transition>
-            </state>
-        </scxml>"#;
-        let found = match write(
-            &static_fixture(unbounded),
-            &fixture_path("static_datamodel"),
-            Options::default(),
-        ) {
-            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
-            other => panic!("expected the document refused, got {other:?}"),
-        };
-        assert!(
-            found.iter().any(|refusal| refusal.contains(
-                "a call of `TotpCounter`: the algorithm `totp_counter`: the <sce:while \
-                 cond=\"k < 8\"> states no max-iter, so no bound holds its passes \
-                 (docs/adr/0169, D2)"
-            )),
-            "{found:#?}"
-        );
+    fn a_call_of_an_algorithm_that_cannot_be_read_is_refused_by_its_source() {
         // Read from a directory the fixtures are not in, none of them is found.
         let unread = refused(
             &fixture_text("formal_properties", CALLS),

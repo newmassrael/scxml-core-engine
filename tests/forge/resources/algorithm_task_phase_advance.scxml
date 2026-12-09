@@ -18,7 +18,7 @@
   <sce:import kind="event-schema" src="event_schema_task.scxml" as="Task"/>
   <sce:import kind="enum" src="enum_task_phase.scxml" as="Phase"/>
   <sce:signature>
-    <sce:param name="tasks" type="list&lt;record:Task&gt;"/>
+    <sce:param name="tasks" type="list&lt;record:Task&gt;[64]"/>
     <sce:return type="list&lt;record:Task&gt;[4]" may-fail="true"/>
   </sce:signature>
   <sce:body>

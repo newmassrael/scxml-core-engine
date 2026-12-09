@@ -217,7 +217,7 @@ fn a_list_handed_to_an_algorithm_no_statechart_calls_is_refused_by_its_slot() {
        version="1.0">
   <sce:import kind="event-schema" src="schema_line.scxml" as="Line"/>
   <sce:signature>
-    <sce:param name="lines" type="list&lt;record:Line&gt;"/>
+    <sce:param name="lines" type="list&lt;record:Line&gt;[64]"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -419,7 +419,7 @@ fn a_text_an_algorithm_returns_beside_a_list_is_taken_back_on_rust_alone() {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="named_by" version="1.0">
   <sce:signature>
-    <sce:param name="ids" type="list&lt;uint32&gt;"/>
+    <sce:param name="ids" type="list&lt;uint32&gt;[64]"/>
     <sce:return type="string[16]"/>
   </sce:signature>
   <sce:body>

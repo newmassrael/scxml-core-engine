@@ -23,8 +23,8 @@
        name="bytes_equal"
        version="1.0">
   <sce:signature>
-    <sce:param name="a" type="bytes"/>
-    <sce:param name="b" type="bytes"/>
+    <sce:param name="a" type="bytes[256]"/>
+    <sce:param name="b" type="bytes[256]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>

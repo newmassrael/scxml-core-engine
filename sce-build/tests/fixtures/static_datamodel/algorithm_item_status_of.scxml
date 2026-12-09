@@ -14,7 +14,7 @@
   <sce:import kind="event-schema" src="schema_item.scxml" as="Item"/>
   <sce:import kind="enum" src="enum_item_status.scxml" as="Status"/>
   <sce:signature>
-    <sce:param name="items" type="list&lt;record:Item&gt;"/>
+    <sce:param name="items" type="list&lt;record:Item&gt;[64]"/>
     <sce:param name="id" type="uint32"/>
     <sce:return type="enum:Status"/>
   </sce:signature>

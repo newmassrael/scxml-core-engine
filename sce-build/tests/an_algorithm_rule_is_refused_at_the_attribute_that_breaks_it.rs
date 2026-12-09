@@ -243,7 +243,7 @@ const RECORD_LIST_INDEX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_record_list_index" version="1.0">
   <sce:import kind="event-schema" src="probe_schema_hlc.scxml" as="Hlc"/>
   <sce:signature>
-    <sce:param name="xs" type="list&lt;record:Hlc&gt;"/>
+    <sce:param name="xs" type="list&lt;record:Hlc&gt;[64]"/>
     <sce:return type="int64"/>
   </sce:signature>
   <sce:body>
@@ -258,7 +258,7 @@ const RECORD_LIST_INDEX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 const FOREACH_ITEM_ASSIGN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_foreach_item_assign" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[64]"/>
     <sce:return type="int32"/>
   </sce:signature>
   <sce:body>
@@ -277,7 +277,7 @@ const RECORD_LIST_APPEND_VALUE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_record_list_append_value" version="1.0">
   <sce:import kind="event-schema" src="probe_schema_hlc.scxml" as="Hlc"/>
   <sce:signature>
-    <sce:param name="xs" type="list&lt;record:Hlc&gt;"/>
+    <sce:param name="xs" type="list&lt;record:Hlc&gt;[64]"/>
     <sce:return type="list&lt;record:Hlc&gt;" returns-max-size="4"/>
   </sce:signature>
   <sce:body>
@@ -756,7 +756,7 @@ const RETURN_OTHER_BUFFER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 const RETURN_UNBUILT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_return_unbuilt" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int64&gt;"/>
+    <sce:param name="xs" type="list&lt;int64&gt;[64]"/>
     <sce:return type="list&lt;int64&gt;" returns-max-size="4"/>
   </sce:signature>
   <sce:body>
@@ -771,7 +771,7 @@ const RETURN_UNBUILT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 const RETURN_BESIDE_OUTPUT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_return_beside_output" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int64&gt;"/>
+    <sce:param name="xs" type="list&lt;int64&gt;[64]"/>
     <sce:param name="n" type="int64"/>
     <sce:return type="list&lt;int64&gt;" returns-max-size="4"/>
   </sce:signature>
@@ -793,7 +793,7 @@ const RETURN_BESIDE_OUTPUT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 const BUFFER_AS_VALUE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" sce:kind="algorithm" name="probe_buffer_as_value" version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="bytes" returns-max-size="4"/>
   </sce:signature>
   <sce:body>
@@ -865,7 +865,7 @@ const RECORD_TEXT_USED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <sce:signature>
     <sce:param name="t" type="record:Text"/>
     <sce:param name="s" type="record:Short"/>
-    <sce:param name="all" type="list&lt;record:Text&gt;"/>
+    <sce:param name="all" type="list&lt;record:Text&gt;[64]"/>
     <sce:return type="list&lt;record:Text&gt;" returns-max-size="4"/>
   </sce:signature>
   <sce:body>

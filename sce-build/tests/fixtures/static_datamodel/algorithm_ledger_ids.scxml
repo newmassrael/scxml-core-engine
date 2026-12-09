@@ -8,7 +8,7 @@
        name="ledger_ids"
        version="1.0">
   <sce:signature>
-    <sce:param name="ids" type="list&lt;uint32&gt;"/>
+    <sce:param name="ids" type="list&lt;uint32&gt;[64]"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>

@@ -15,7 +15,7 @@
        sce:kind="algorithm" name="frame_copied" version="1.0">
   <sce:signature>
     <sce:param name="b0" type="uint8"/>
-    <sce:param name="msg" type="bytes"/>
+    <sce:param name="msg" type="bytes[256]"/>
     <sce:param name="pad" type="uint8"/>
     <sce:return type="bytes[8]"/>
   </sce:signature>

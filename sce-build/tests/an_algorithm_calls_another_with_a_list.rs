@@ -53,7 +53,7 @@ const SUM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_sum" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;uint16&gt;"/>
+    <sce:param name="xs" type="list&lt;uint16&gt;[64]"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -71,7 +71,7 @@ const TAIL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="probe_tail" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;uint16&gt;"/>
+    <sce:param name="xs" type="list&lt;uint16&gt;[64]"/>
     <sce:return type="list&lt;uint16&gt;[3]" may-fail="true"/>
   </sce:signature>
   <sce:body>
@@ -111,7 +111,7 @@ fn caller(body: &str, may_fail: bool) -> String {
   <sce:import kind="algorithm" src="probe_tail.scxml" as="Tail"/>
   <sce:signature>
     <sce:param name="order" type="record:Order"/>
-    <sce:param name="extra" type="list&lt;uint16&gt;"/>
+    <sce:param name="extra" type="list&lt;uint16&gt;[64]"/>
     <sce:return type="list&lt;uint16&gt;[4]" may-fail="{may_fail}"/>
   </sce:signature>
   <sce:body>

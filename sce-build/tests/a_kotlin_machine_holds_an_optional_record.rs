@@ -252,7 +252,7 @@ fn pick_count(body: &str) -> String {
   <sce:import kind="event-schema" src="schema_item_pick.scxml" as="Item"/>
   <sce:signature>
     <sce:param name="x" type="optional&lt;record:Item&gt;"/>
-    <sce:param name="items" type="list&lt;record:Item&gt;"/>
+    <sce:param name="items" type="list&lt;record:Item&gt;[64]"/>
     <sce:return type="int32"/>
   </sce:signature>
   <sce:body>
@@ -364,7 +364,7 @@ fn kotlin_puts_and_returns_a_record_by_name_as_an_optional_record() {
        sce:kind="algorithm" name="first_item" version="1.0">
   <sce:import kind="event-schema" src="schema_item_pick.scxml" as="Item"/>
   <sce:signature>
-    <sce:param name="items" type="list&lt;record:Item&gt;"/>
+    <sce:param name="items" type="list&lt;record:Item&gt;[64]"/>
     <sce:return type="optional&lt;record:Item&gt;"/>
   </sce:signature>
   <sce:body>

@@ -21,7 +21,7 @@
   <sce:import kind="union" src="union_take_result.scxml" as="TakeResult"/>
   <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>
   <sce:signature>
-    <sce:param name="resets" type="map&lt;record:Zid, uint64&gt;" inout="true"/>
+    <sce:param name="resets" type="map&lt;record:Zid, uint64&gt;[64]" inout="true"/>
     <sce:param name="peer" type="record:Zid"/>
     <sce:param name="generation" type="uint64"/>
     <sce:return type="union:TakeResult"/>

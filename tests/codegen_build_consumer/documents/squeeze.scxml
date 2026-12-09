@@ -11,7 +11,7 @@
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="squeeze" version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="bytes[16]" may-fail="true"/>
   </sce:signature>
   <sce:body>

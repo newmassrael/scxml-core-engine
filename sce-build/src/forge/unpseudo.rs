@@ -5890,7 +5890,7 @@ mod tests {
        sce:kind="algorithm" name="take_count" version="1.0">
   <sce:import kind="enum" src="sce:std/collection/put_outcome.scxml" as="PutOutcome"/>
   <sce:signature>
-    <sce:param name="resets" type="map&lt;uint32, uint64&gt;" inout="true"/>
+    <sce:param name="resets" type="map&lt;uint32, uint64&gt;[64]" inout="true"/>
     <sce:param name="peer" type="uint32"/>
     <sce:param name="generation" type="uint64"/>
     <sce:return type="uint32"/>
@@ -5908,7 +5908,7 @@ mod tests {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="expire_all" version="1.0">
   <sce:signature>
-    <sce:param name="resets" type="map&lt;uint32, uint64&gt;" inout="true"/>
+    <sce:param name="resets" type="map&lt;uint32, uint64&gt;[64]" inout="true"/>
   </sce:signature>
   <sce:body>
     <sce:clear target="resets"/>

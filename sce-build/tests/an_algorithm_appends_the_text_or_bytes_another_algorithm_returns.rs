@@ -135,7 +135,7 @@ fn overfull() -> String {
         r#"    <sce:var name="out" type="bytes[2]"/>
     <sce:var name="mark" type="uint8" init="7"/>
     <sce:var name="i" type="uint32" init="0"/>
-    <sce:while cond="i &lt; count">
+    <sce:while cond="i &lt; count" max-iter="3">
       <sce:append target="out" expr="mark"/>
       <sce:assign target="i" expr="i + 1"/>
     </sce:while>
@@ -1081,7 +1081,7 @@ fn unsigned_bytes() -> String {
     <sce:return type="bytes[8]"/>"#,
         r#"    <sce:var name="out" type="bytes[8]"/>
     <sce:var name="k" type="uint32" init="0"/>
-    <sce:while cond="k &lt; _x.types.$W.bits / 8">
+    <sce:while cond="k &lt; _x.types.$W.bits / 8" max-iter="8">
       <sce:var name="b" type="uint8" init="(value &gt;&gt; (8 * k)) &amp; 255"/>
       <sce:append target="out" expr="b"/>
       <sce:assign target="k" expr="k + 1"/>

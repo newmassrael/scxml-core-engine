@@ -777,7 +777,7 @@ fn algorithm(body: &str) -> String {
   <sce:import kind="event-schema" src="schema_item_pick.scxml" as="Item"/>
   <sce:signature>
     <sce:param name="x" type="optional&lt;record:Item&gt;"/>
-    <sce:param name="items" type="list&lt;record:Item&gt;"/>
+    <sce:param name="items" type="list&lt;record:Item&gt;[64]"/>
     <sce:return type="int32"/>
   </sce:signature>
   <sce:body>
@@ -1088,7 +1088,7 @@ fn rust_holds_an_optional_text_in_an_algorithms_slots() {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="label_of" version="1.0">
   <sce:signature>
-    <sce:param name="label" type="optional&lt;string&gt;"/>
+    <sce:param name="label" type="optional&lt;string[256]&gt;"/>
     <sce:return type="optional&lt;string[16]&gt;"/>
   </sce:signature>
   <sce:body>
@@ -1157,7 +1157,7 @@ fn rust_crosses_an_adapter_with_an_optional_text_and_an_optional_enum_field() {
   <sce:import kind="event-schema" src="schema_due.scxml" as="Due"/>
   <sce:import kind="enum" src="enum_item_status.scxml" as="Status"/>
   <sce:signature>
-    <sce:param name="items" type="list&lt;record:Due&gt;"/>
+    <sce:param name="items" type="list&lt;record:Due&gt;[64]"/>
     <sce:return type="optional&lt;string[16]&gt;"/>
   </sce:signature>
   <sce:body>
@@ -1244,7 +1244,7 @@ fn rust_refuses_an_optional_byte_string_in_an_algorithms_slot_by_name() {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="frame_of" version="1.0">
   <sce:signature>
-    <sce:param name="frame" type="optional&lt;bytes&gt;"/>
+    <sce:param name="frame" type="optional&lt;bytes[256]&gt;"/>
     <sce:return type="uint8"/>
   </sce:signature>
   <sce:body>

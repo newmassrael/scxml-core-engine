@@ -121,7 +121,7 @@ const SIZE_OF: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="size_of" version="1.0">
   <sce:signature>
-    <sce:param name="data" type="bytes"/>
+    <sce:param name="data" type="bytes[256]"/>
     <sce:return type="uint32"/>
   </sce:signature>
   <sce:body>
@@ -589,7 +589,7 @@ fn a_byte_string_call_through_an_adapter_is_refused_by_name() {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="bytes_of" version="1.0">
   <sce:signature>
-    <sce:param name="ids" type="list&lt;uint32&gt;"/>
+    <sce:param name="ids" type="list&lt;uint32&gt;[64]"/>
     <sce:return type="bytes[16]"/>
   </sce:signature>
   <sce:body>

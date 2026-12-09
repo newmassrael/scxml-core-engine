@@ -10,7 +10,7 @@
        name="text_filled"
        version="1.0">
   <sce:signature>
-    <sce:param name="text" type="string"/>
+    <sce:param name="text" type="string[64]"/>
     <sce:return type="bool"/>
   </sce:signature>
   <sce:body>

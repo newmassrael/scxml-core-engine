@@ -456,7 +456,7 @@ fn an_algorithm_names_an_order_by_its_own_import_judged_where_its_slot_is_declar
         &algorithm_of(
             "probe",
             &[],
-            r#"<sce:param name="held" type="set&lt;uint16, order:Before&gt;"/>
+            r#"<sce:param name="held" type="set&lt;uint16, order:Before&gt;[64]"/>
     <sce:return type="bool"/>"#,
             walked,
         ),
@@ -468,7 +468,7 @@ fn an_algorithm_names_an_order_by_its_own_import_judged_where_its_slot_is_declar
         &algorithm_of(
             "probe",
             &[("event-schema", "peer.scxml", "Before")],
-            r#"<sce:param name="held" type="set&lt;uint16, order:Before&gt;"/>
+            r#"<sce:param name="held" type="set&lt;uint16, order:Before&gt;[64]"/>
     <sce:return type="bool"/>"#,
             walked,
         ),

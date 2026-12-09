@@ -125,7 +125,7 @@ mod tests {
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
   sce:kind="algorithm" name="probe" version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[64]"/>
     <sce:param name="a" type="uint32"/>
     <sce:return type="uint32" may-fail="true"/>
   </sce:signature>

@@ -15,7 +15,7 @@
        sce:kind="algorithm"
        version="1.0">
   <sce:signature>
-    <sce:param name="xs" type="list&lt;int32&gt;"/>
+    <sce:param name="xs" type="list&lt;int32&gt;[256]"/>
     <sce:return type="int64" may-fail="true"/>
   </sce:signature>
   <sce:body>

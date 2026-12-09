@@ -21,7 +21,7 @@
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="hotp_truncate" version="1.0">
   <sce:signature>
-    <sce:param name="tag" type="bytes"/>
+    <sce:param name="tag" type="bytes[64]"/>
     <sce:return type="uint32"/>
   </sce:signature>
   <sce:body>
@@ -32,7 +32,7 @@
     </sce:if>
     <sce:var name="number" type="uint32" init="0"/>
     <sce:var name="i" type="uint32" init="offset"/>
-    <sce:while cond="i &lt; offset + 4 &amp;&amp; i &lt; n">
+    <sce:while cond="i &lt; offset + 4 &amp;&amp; i &lt; n" max-iter="4">
       <sce:assign target="number" expr="(number &lt;&lt; 8) | tag[i]"/>
       <sce:assign target="i" expr="i + 1"/>
     </sce:while>

@@ -13,7 +13,7 @@
        version="1.0">
   <sce:import kind="event-schema" src="schema_item_pick.scxml" as="Item"/>
   <sce:signature>
-    <sce:param name="items" type="list&lt;record:Item&gt;"/>
+    <sce:param name="items" type="list&lt;record:Item&gt;[64]"/>
     <sce:param name="least" type="int32"/>
     <sce:return type="optional&lt;record:Item&gt;"/>
   </sce:signature>

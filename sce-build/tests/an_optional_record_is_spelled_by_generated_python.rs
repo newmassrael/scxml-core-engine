@@ -168,7 +168,7 @@ const PICK_COUNT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <sce:import kind="event-schema" src="schema_item_pick.scxml" as="Item"/>
   <sce:signature>
     <sce:param name="x" type="optional&lt;record:Item&gt;"/>
-    <sce:param name="items" type="list&lt;record:Item&gt;"/>
+    <sce:param name="items" type="list&lt;record:Item&gt;[64]"/>
     <sce:return type="int32"/>
   </sce:signature>
   <sce:body>
@@ -313,7 +313,7 @@ fn a_call_crosses_an_optional_enum_field_of_a_record_by_its_declared_name() {
        sce:kind="algorithm" name="due_probe" version="1.0">
   <sce:import kind="event-schema" src="schema_due.scxml" as="Due"/>
   <sce:signature>
-    <sce:param name="dues" type="list&lt;record:Due&gt;"/>
+    <sce:param name="dues" type="list&lt;record:Due&gt;[64]"/>
     <sce:return type="int32"/>
   </sce:signature>
   <sce:body>

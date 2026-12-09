@@ -12,7 +12,7 @@
        name="amounts_above"
        version="1.0">
   <sce:signature>
-    <sce:param name="amounts" type="map&lt;uint32, int32&gt;"/>
+    <sce:param name="amounts" type="map&lt;uint32, int32&gt;[64]"/>
     <sce:param name="least" type="int32"/>
     <sce:return type="map&lt;uint32, int32&gt;[2]" may-fail="true"/>
   </sce:signature>
