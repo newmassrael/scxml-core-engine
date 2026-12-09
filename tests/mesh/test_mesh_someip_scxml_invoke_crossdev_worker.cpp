@@ -4,7 +4,7 @@
 // SCE Mesh §9.6 Session 5b — SOME/IP scxml-invoke two-host roundtrip (worker).
 //
 // Listener half of the §9.6 cross-device fixture. Runs inside the
-// `sce-mesh-worker` netns (172.16.10.2). Hosts a TransportRouter for
+// worker's network namespace (172.16.10.2). Hosts a TransportRouter for
 // scxml_invoke_someip_crossdev_worker, then writes `LISTEN_READY` to
 // stderr so the orchestrator can launch the parent + apply its 500 ms
 // SOME/IP-SD convergence settle. The pump loop drains incoming wire-14
@@ -17,7 +17,7 @@
 //   Worker-side vsomeip.json (vsomeip_scxml_invoke_crossdev_worker.json)
 //   defines its own routing manager identity + unicast 172.16.10.2.
 //   setenv() before init() guarantees vsomeip's app factory picks up the
-//   right config when ctest launches this binary via `ip netns exec`.
+//   right config when the orchestrator launches it via `nsenter --net`.
 
 #include "common/TestScriptEngine.h"
 #include "scxml_invoke_someip_crossdev_worker_sm.h"

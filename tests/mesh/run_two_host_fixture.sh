@@ -1,211 +1,270 @@
 #!/usr/bin/env bash
-# SCE Mesh §9.6 two-host fixture orchestrator (netns + veth boundary).
+# SCE Mesh §9.6 two-host fixture orchestrator: two network namespaces joined
+# by a veth pair, made by this script for the one run, without root.
 #
-# Sister to run_two_process_fixture.sh — same worker-first handshake but
-# launches each binary inside a Linux network namespace via
-# `ip netns exec`. Used by fixtures whose transport (SOME/IP with SD
-# enabled, Zenoh peer-mesh) relies on a real network stack — multicast,
-# distinct IPs, real ARP — that loopback alone cannot exercise.
+# Sister to run_two_process_fixture.sh: the same worker-first handshake, but
+# the two binaries run in two network namespaces, so each has its own address,
+# ARP cache, routing table and multicast domain. Used by fixtures whose
+# transport (SOME/IP with SD enabled, Zenoh peer-mesh) relies on a real
+# network stack that loopback alone cannot exercise: SD multicast to
+# 224.244.224.245 has to cross a link, and each peer needs a routing table of
+# its own.
 #
 # Usage:
-#   run_two_host_fixture.sh <parent_netns> <worker_netns> <worker_bin> <parent_bin>
+#   run_two_host_fixture.sh <worker_bin> <parent_bin>
+#   run_two_host_fixture.sh --probe
+#
+# Privilege. A user namespace (user_namespaces(7)) gives the process that makes
+# it every capability over the namespaces it then makes, and over nothing
+# else: so the script re-executes itself under
+# `unshare --user --map-root-user --net`, where it is root of a new user
+# namespace and of a new network namespace, the parent's side. There it makes
+# the worker's side, a second network namespace held open by a process that
+# only sleeps, and the veth pair that joins the two: one end, 172.16.10.1, on
+# the parent's side, the other, 172.16.10.2, on the worker's, each with the
+# 224.0.0.0/4 route (vsomeip's SD destination falls inside it; without the
+# route the first sendto fails and the routing manager stays without peers).
+# The worker runs on its side through `nsenter --net`, the parent on its own.
+# No mount namespace is made and nothing is mounted, which a container's
+# AppArmor profile would refuse. Every namespace ends with the run: nothing is
+# left on the machine to set up before it or tear down after it.
+#
+# A machine that does not let an unprivileged process make a user namespace
+# (a container under Docker's default seccomp profile, a kernel with
+# unprivileged user namespaces turned off) cannot run the fixture. `--probe`
+# makes the two sides and the link once, exactly as a run makes them, and
+# says why it could not; a run probes first, and when the probe fails it exits
+# 77, which ctest reports as Skipped (the SKIP_RETURN_CODE this fixture is
+# registered with). A Skipped fixture is no pass: the C++ suite's gate reads
+# one as a test it could not run (scripts/gates/cpp-suite.sh).
 #
 # Handshake (worker-first, mirrors run_two_process_fixture.sh):
-#   1. Worker launches inside <worker_netns>. It opens its transport
-#      (vsomeip routing manager + scxml-invoke app, or zenoh peer
-#      session + scxml-invoke endpoint) and writes `LISTEN_READY\n` to
-#      stderr once ready to receive wire-14. Worker then loops its
-#      pumpScxmlInvokeRequests() pump until SIGTERM.
-#   2. The orchestrator polls worker stderr for LISTEN_READY
-#      (default 5 s timeout). On success it sleeps
-#      SCE_TWO_HOST_SETTLE_MS (default 500 ms) — the same convergence
-#      window the 1-process Session 4b/5 fixtures already absorb after
-#      both routers `init()`. SOME/IP-SD needs the multicast Offer to
-#      land on the peer; Zenoh peer-mesh needs the subscriber
-#      declaration to fan out across the gossip-derived link table.
-#   3. Parent launches inside <parent_netns> and runs to natural
-#      completion. The parent's exit code becomes the test result.
-#      Worker is SIGTERM'd after the parent exits.
+#   1. The worker launches on its side. It opens its transport (vsomeip
+#      routing manager + scxml-invoke app, or zenoh peer session +
+#      scxml-invoke endpoint) and writes `LISTEN_READY\n` to stderr once
+#      ready to receive wire-14, then loops its pumpScxmlInvokeRequests() pump
+#      until SIGTERM.
+#   2. The orchestrator polls the worker's stderr for LISTEN_READY
+#      (SCE_TWO_HOST_HANDSHAKE_MS, default 5000 ms). On success it sleeps
+#      SCE_TWO_HOST_SETTLE_MS (default 500 ms), the convergence window the
+#      1-process Session 4b/5 fixtures already absorb after both routers
+#      `init()`: SOME/IP-SD needs the multicast Offer to land on the peer,
+#      Zenoh peer-mesh needs the subscriber declaration to fan out.
+#   3. The parent launches on its side and runs to natural completion. Its
+#      exit code becomes the test result. The worker is SIGTERM'd after the
+#      parent exits.
 #
-# No LISTEN_ENDPOINT line is required. The two transports here use
-# fixed addresses baked into vsomeip.json / deploy.yaml (172.16.10.1/2
-# from setup_crossdev_netns.sh), not kernel-ephemeral ports — there is
+# No LISTEN_ENDPOINT line is required. The two transports here use fixed
+# addresses baked into vsomeip.json / deploy.yaml (172.16.10.1 and
+# 172.16.10.2, the addresses below), not kernel-ephemeral ports: there is
 # nothing to hand from worker to parent at startup.
 #
-# Skip behaviour (exit 77, the ctest SKIP_RETURN_CODE this fixture is
-# registered with): the orchestrator surfaces this when running as
-# non-root or when either netns is missing. That keeps a default `ctest`
-# in a fresh checkout from failing red just because the developer hasn't
-# run setup_crossdev_netns.sh yet.
-#
-# Failure exit codes:
-#   exit 64 — misuse (wrong argv count)
-#   exit 65 — handshake timeout (worker never emitted LISTEN_READY)
-#   exit 77 — skip (no root / netns missing)
-#   exit N  — parent exit code (N != 0 passes through verbatim)
+# Exit codes:
+#   0      the parent passed
+#   N      the parent's own exit code, passed through verbatim
+#   64     misuse (wrong argv)
+#   65     handshake timeout (the worker never emitted LISTEN_READY)
+#   66     the two sides could not be made although the probe made them
+#   77     this machine cannot make the two sides (the probe's reason on stderr)
 
 set -uo pipefail
 
-# Sudoers probe handshake. The orchestrator below probes whether
-# `sudo <self> --probe-sudo` runs without a password prompt; that is the
-# only reliable test for "is THIS script in the user's NOPASSWD list?"
-# (sudo -ln returns 0 for any authorized command, NOPASSWD or not, when
-# the user has `(ALL:ALL) ALL` — which is the common dev-box default —
-# so the simpler probe over-reports passwordless coverage). Reaching
-# this branch under sudo means the entry exists; we exit 0 and the probe
-# falls through to the real `exec sudo` self-elevation.
-if [[ "${1:-}" == "--probe-sudo" ]]; then
-    exit 0
+SELF="$(readlink -f "$0")"
+
+# The two sides' addresses, which deploy_*_crossdev.yaml and the
+# vsomeip_*_crossdev / *_liveness_*.json configurations name.
+PARENT_ADDR=172.16.10.1/24
+WORKER_ADDR=172.16.10.2/24
+MCAST_ROUTE=224.0.0.0/4
+PARENT_LINK=veth-sce-p
+WORKER_LINK=veth-sce-w
+
+# ── Inside the new user and network namespace ─────────────────────────
+
+# The worker's side: a network namespace of its own, held open by a process
+# that only sleeps, and the veth pair between it and this side, addressed and
+# routed. Sets WORKER_SIDE to the holder's pid; returns non-zero with the
+# reason on stderr when any step fails.
+WORKER_SIDE=""
+make_wire() {
+    local ours i said
+    ours="$(readlink "/proc/$/ns/net")" || return 1
+    # The holder writes nothing to this run's output: a probe reads that
+    # output to its end, and a holder still holding it open would keep the
+    # probe waiting. What `unshare` says when it fails goes to a file.
+    said="$(mktemp)" || return 1
+    unshare --net -- sleep infinity </dev/null >/dev/null 2>"$said" &
+    WORKER_SIDE=$!
+    # `unshare` enters the new namespace before it executes `sleep`; until
+    # then the holder is still in this one, and a link moved to it would land
+    # here.
+    for i in $(seq 1 50); do
+        if [[ "$(readlink "/proc/$WORKER_SIDE/ns/net" 2>/dev/null)" != "$ours" ]] \
+           && kill -0 "$WORKER_SIDE" 2>/dev/null; then
+            break
+        fi
+        if ! kill -0 "$WORKER_SIDE" 2>/dev/null; then
+            echo "the worker side's holder exited before it entered a network namespace: $(cat "$said")" >&2
+            rm -f "$said"
+            return 1
+        fi
+        sleep 0.1
+    done
+    rm -f "$said"
+    if [[ "$(readlink "/proc/$WORKER_SIDE/ns/net" 2>/dev/null)" == "$ours" ]]; then
+        echo "the worker side's holder did not enter a network namespace within 5 s" >&2
+        return 1
+    fi
+    ip link set lo up \
+        && ip link add "$PARENT_LINK" type veth peer name "$WORKER_LINK" netns "$WORKER_SIDE" \
+        && ip link set "$PARENT_LINK" up \
+        && ip addr add "$PARENT_ADDR" dev "$PARENT_LINK" \
+        && ip route add "$MCAST_ROUTE" dev "$PARENT_LINK" \
+        && on_worker_side ip link set lo up \
+        && on_worker_side ip link set "$WORKER_LINK" up \
+        && on_worker_side ip addr add "$WORKER_ADDR" dev "$WORKER_LINK" \
+        && on_worker_side ip route add "$MCAST_ROUTE" dev "$WORKER_LINK"
+}
+
+on_worker_side() {
+    nsenter --target "$WORKER_SIDE" --net -- "$@"
+}
+
+end_worker_side() {
+    if [[ -n "$WORKER_SIDE" ]]; then
+        kill -KILL "$WORKER_SIDE" 2>/dev/null || true
+        wait "$WORKER_SIDE" 2>/dev/null || true
+    fi
+}
+
+if [[ "${1:-}" == --inside ]]; then
+    shift
+    SCRATCH=""
+    trap 'end_worker_side; [[ -z "$SCRATCH" ]] || rm -rf "$SCRATCH"' EXIT
+
+    if [[ "${1:-}" == --wire-only ]]; then
+        make_wire
+        exit $?
+    fi
+
+    WORKER_BIN="$1"
+    PARENT_BIN="$2"
+    if ! make_wire; then
+        echo "two_host_fixture: the two sides could not be made, although the probe made them (above)" >&2
+        exit 66
+    fi
+
+    HANDSHAKE_TIMEOUT_MS="${SCE_TWO_HOST_HANDSHAKE_MS:-5000}"
+    HANDSHAKE_POLL_MS=100
+    HANDSHAKE_ITERS=$(( HANDSHAKE_TIMEOUT_MS / HANDSHAKE_POLL_MS ))
+    SETTLE_MS="${SCE_TWO_HOST_SETTLE_MS:-500}"
+
+    SCRATCH="$(mktemp -d)"
+    WORKER_STDERR="$SCRATCH/worker.stderr"
+    PARENT_STDERR="$SCRATCH/parent.stderr"
+
+    # `nsenter` enters a network namespace and executes the worker in place,
+    # so $! is the worker's own pid and the SIGTERM below reaches it.
+    on_worker_side "$WORKER_BIN" 2> "$WORKER_STDERR" &
+    WORKER_PID=$!
+
+    SAW_READY=false
+    for _ in $(seq 1 "$HANDSHAKE_ITERS"); do
+        if [[ -s "$WORKER_STDERR" ]] \
+           && grep -q '^LISTEN_READY$' "$WORKER_STDERR" 2>/dev/null; then
+            SAW_READY=true
+            break
+        fi
+        if ! kill -0 "$WORKER_PID" 2>/dev/null; then
+            break
+        fi
+        sleep 0.1
+    done
+
+    if [[ "$SAW_READY" != "true" ]]; then
+        echo "orchestrator: worker never emitted LISTEN_READY within ${HANDSHAKE_TIMEOUT_MS}ms" >&2
+        echo "orchestrator: worker stderr follows --" >&2
+        cat "$WORKER_STDERR" >&2 || true
+        kill -TERM "$WORKER_PID" 2>/dev/null || true
+        wait "$WORKER_PID" 2>/dev/null || true
+        exit 65
+    fi
+
+    # SD / peer-mesh convergence window. The 1-process Session 4b fixture
+    # uses 500 ms after init() before parent.initialize(); the same
+    # convergence applies across the veth link (the multicast Offer must
+    # reach the peer, subscriber declarations must propagate). Configurable
+    # for slower hardware.
+    sleep "$(awk "BEGIN { printf \"%.3f\", ${SETTLE_MS}/1000 }")"
+
+    "$PARENT_BIN" 2> "$PARENT_STDERR"
+    PARENT_EXIT=$?
+
+    # Drain the kernel buffer for the worker's last receive callback before
+    # SIGTERM lands. The worker is a separate process, so the callback runs
+    # on its own thread: the same race window run_two_process_fixture.sh
+    # covers with this 0.3 s grace.
+    sleep 0.3
+
+    kill -TERM "$WORKER_PID" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+        if ! kill -0 "$WORKER_PID" 2>/dev/null; then
+            break
+        fi
+        sleep 0.1
+    done
+    kill -KILL "$WORKER_PID" 2>/dev/null || true
+    wait "$WORKER_PID" 2>/dev/null || true
+
+    if [[ $PARENT_EXIT -ne 0 ]]; then
+        echo "orchestrator: parent exited $PARENT_EXIT" >&2
+        echo "orchestrator: parent stderr follows --" >&2
+        cat "$PARENT_STDERR" >&2 || true
+        echo "orchestrator: worker stderr follows --" >&2
+        cat "$WORKER_STDERR" >&2 || true
+    fi
+
+    exit $PARENT_EXIT
 fi
 
-# Restore env vars that crossed the sudo boundary as `--preserved-env-*`
-# args. Sudo's default `env_reset` strips most variables; `sudo -E`
-# would preserve them but requires `SETENV:` in the user's NOPASSWD
-# entry, which would force the sudoers line broader than the tc8-harness
-# pattern it mirrors. Forwarding via explicit args keeps the sudoers
-# line minimal — orchestrator owns env preservation policy. Currently
-# only LD_LIBRARY_PATH (vsomeip3 / zenohcxx runtime lib lookup) needs
-# this; future env additions append more `--preserved-env-NAME=value`
-# flags below.
-while [[ "${1:-}" == --preserved-env-* ]]; do
-    pe_var="${1#--preserved-env-}"
-    export "${pe_var%%=*}=${pe_var#*=}"
-    shift
-done
+# ── Outside: probe, then re-execute inside ────────────────────────────
 
-PARENT_NS="${1:-}"
-WORKER_NS="${2:-}"
-WORKER_BIN="${3:-}"
-PARENT_BIN="${4:-}"
-if [[ -z "$PARENT_NS" || -z "$WORKER_NS" || -z "$WORKER_BIN" || -z "$PARENT_BIN" ]]; then
-    echo "usage: $0 <parent_netns> <worker_netns> <worker_bin> <parent_bin>" >&2
+# Whether this machine lets this user make the two sides: the tools first,
+# then the namespaces and the link themselves, made once and thrown away.
+# Prints the reason and returns non-zero when it does not.
+probe() {
+    local tool out
+    for tool in unshare nsenter ip; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "no '$tool' on PATH (unshare and nsenter are util-linux's, ip is iproute2's)"
+            return 1
+        fi
+    done
+    if ! out="$(unshare --user --map-root-user --net -- bash "$SELF" --inside --wire-only 2>&1)"; then
+        echo "this user cannot make a user namespace and the two network namespaces in it: ${out:-no reason given}"
+        return 1
+    fi
+}
+
+if [[ "${1:-}" == --probe ]]; then
+    if reason="$(probe)"; then
+        echo "two_host_fixture: this machine can make the two sides"
+        exit 0
+    fi
+    echo "two_host_fixture: cannot run here: $reason" >&2
+    exit 77
+fi
+
+WORKER_BIN="${1:-}"
+PARENT_BIN="${2:-}"
+if [[ $# -ne 2 || -z "$WORKER_BIN" || -z "$PARENT_BIN" ]]; then
+    echo "usage: $0 <worker_bin> <parent_bin> | $0 --probe" >&2
     exit 64
 fi
 
-if [[ $EUID -ne 0 ]]; then
-    # Self-elevate when passwordless sudo is configured for *this
-    # script*. The probe is `sudo -n <self> --probe-sudo` because:
-    #   * `sudo -n true` requires NOPASSWD: ALL — silently misses the
-    #     narrow path-specific style the tc8-harness sister harness uses
-    #     (NOPASSWD: <list of specific scripts>), the recommended
-    #     least-privilege configuration on a dev box.
-    #   * `sudo -ln <self>` returns 0 for any authorized command when
-    #     the user has `(ALL:ALL) ALL` (the default after `sudo visudo`),
-    #     not just for NOPASSWD-covered ones — so it over-reports
-    #     coverage and the actual `exec sudo` then trips on a password
-    #     prompt at runtime.
-    # The probe handshake at the top of this script returns 0 immediately
-    # for `--probe-sudo`, so reaching it under `sudo -n` means NOPASSWD
-    # is in effect and the real self-exec below will succeed without
-    # prompting.
-    SELF="$(readlink -f "$0")"
-    if sudo -n "$SELF" --probe-sudo >/dev/null 2>&1; then
-        # Drop -E (would require SETENV: in sudoers, broader than the
-        # tc8-harness narrow style we mirror). Forward LD_LIBRARY_PATH
-        # explicitly so vsomeip3 / zenohcxx runtime libs still load
-        # under the elevated process; the receiver loop at the top of
-        # this script re-exports the var before falling through to the
-        # real argument parsing.
-        exec sudo "$SELF" \
-            "--preserved-env-LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" \
-            "$@"
-    fi
-    SCRIPT_DIR="$(dirname "$SELF")"
-    echo "two_host_fixture: skipping — needs root for 'ip netns exec'." >&2
-    echo "two_host_fixture:   Recommended (narrow scope, tc8-harness style):" >&2
-    echo "two_host_fixture:     sudo visudo" >&2
-    echo "two_host_fixture:     # Add (one line):" >&2
-    echo "two_host_fixture:     $USER ALL=(ALL) NOPASSWD: $SCRIPT_DIR/run_two_host_fixture.sh, $SCRIPT_DIR/setup_crossdev_netns.sh, $SCRIPT_DIR/cleanup_crossdev_netns.sh" >&2
-    echo "two_host_fixture:   After that, plain 'ctest' works without sudo." >&2
-    echo "two_host_fixture:   Alternative without sudoers config:" >&2
-    echo "two_host_fixture:     sudo ctest -R mesh_.*_scxml_invoke_crossdev" >&2
+if ! reason="$(probe)"; then
+    echo "two_host_fixture: skipping, this machine cannot run the fixture: $reason" >&2
     exit 77
 fi
 
-# `ip netns list` formats as "<name> (id: N)" or "<name>" depending on
-# version; awk's first field is the bare name on either layout.
-have_netns() {
-    grep -qx -- "$1" <<<"$(ip netns list 2>/dev/null | awk '{print $1}')"
-}
-if ! have_netns "$PARENT_NS"; then
-    echo "two_host_fixture: skipping — netns '$PARENT_NS' missing; "\
-"run tests/mesh/setup_crossdev_netns.sh as root first" >&2
-    exit 77
-fi
-if ! have_netns "$WORKER_NS"; then
-    echo "two_host_fixture: skipping — netns '$WORKER_NS' missing; "\
-"run tests/mesh/setup_crossdev_netns.sh as root first" >&2
-    exit 77
-fi
-
-HANDSHAKE_TIMEOUT_MS="${SCE_TWO_HOST_HANDSHAKE_MS:-5000}"
-HANDSHAKE_POLL_MS=100
-HANDSHAKE_ITERS=$(( HANDSHAKE_TIMEOUT_MS / HANDSHAKE_POLL_MS ))
-SETTLE_MS="${SCE_TWO_HOST_SETTLE_MS:-500}"
-
-TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
-WORKER_STDERR="$TMPDIR/worker.stderr"
-PARENT_STDERR="$TMPDIR/parent.stderr"
-
-ip netns exec "$WORKER_NS" "$WORKER_BIN" 2> "$WORKER_STDERR" &
-WORKER_PID=$!
-
-SAW_READY=false
-for _ in $(seq 1 "$HANDSHAKE_ITERS"); do
-    if [[ -s "$WORKER_STDERR" ]] \
-       && grep -q '^LISTEN_READY$' "$WORKER_STDERR" 2>/dev/null; then
-        SAW_READY=true
-        break
-    fi
-    if ! kill -0 "$WORKER_PID" 2>/dev/null; then
-        break
-    fi
-    sleep 0.1
-done
-
-if [[ "$SAW_READY" != "true" ]]; then
-    echo "orchestrator: worker never emitted LISTEN_READY within ${HANDSHAKE_TIMEOUT_MS}ms" >&2
-    echo "orchestrator: worker stderr follows --" >&2
-    cat "$WORKER_STDERR" >&2 || true
-    kill -TERM "$WORKER_PID" 2>/dev/null || true
-    wait "$WORKER_PID" 2>/dev/null || true
-    exit 65
-fi
-
-# SD / peer-mesh convergence window. The 1-process Session 4b fixture
-# uses 500 ms after init() before parent.initialize(); same convergence
-# physics applies across the veth wire (multicast Offer must reach the
-# peer, subscriber declarations must propagate). Configurable for
-# slower hardware (raspi etc.).
-sleep "$(awk "BEGIN { printf \"%.3f\", ${SETTLE_MS}/1000 }")"
-
-ip netns exec "$PARENT_NS" "$PARENT_BIN" 2> "$PARENT_STDERR"
-PARENT_EXIT=$?
-
-# Drain the kernel buffer for the worker's last receive callback before
-# SIGTERM lands. The 1-process fixtures depend on the in-process callback
-# completing before main() returns; here the worker is in a separate
-# netns so the callback runs on its own thread — the same race window
-# run_two_process_fixture.sh papers over with this 0.3 s grace.
-sleep 0.3
-
-kill -TERM "$WORKER_PID" 2>/dev/null || true
-for _ in $(seq 1 20); do
-    if ! kill -0 "$WORKER_PID" 2>/dev/null; then
-        break
-    fi
-    sleep 0.1
-done
-kill -KILL "$WORKER_PID" 2>/dev/null || true
-wait "$WORKER_PID" 2>/dev/null || true
-
-if [[ $PARENT_EXIT -ne 0 ]]; then
-    echo "orchestrator: parent exited $PARENT_EXIT" >&2
-    echo "orchestrator: parent stderr follows --" >&2
-    cat "$PARENT_STDERR" >&2 || true
-    echo "orchestrator: worker stderr follows --" >&2
-    cat "$WORKER_STDERR" >&2 || true
-fi
-
-exit $PARENT_EXIT
+exec unshare --user --map-root-user --net -- bash "$SELF" --inside "$WORKER_BIN" "$PARENT_BIN"

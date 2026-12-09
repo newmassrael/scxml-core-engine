@@ -5,7 +5,7 @@
 //
 // Companion to test_mesh_someip_scxml_invoke_crossdev_worker. The two
 // halves run inside distinct Linux network namespaces wired by veth
-// (see tests/mesh/setup_crossdev_netns.sh) so the wire-14/15/18
+// (see tests/mesh/run_two_host_fixture.sh) so the wire-14/15/18
 // lifecycle traverses a real network stack — multicast SD, ARP, and
 // IP routing — instead of looping through 127.0.0.1.
 //
@@ -91,7 +91,7 @@ int main() {
     std::fprintf(stderr,
                  "FAIL: parent did not reach State::Pass within 15 s. "
                  "Either SOME/IP-SD on the veth pair never converged "
-                 "(check setup_crossdev_netns.sh multicast route) or the "
+                 "(check run_two_host_fixture.sh multicast route) or the "
                  "worker's wire-15/18 reply did not return. Current parent "
                  "state=%d\n",
                  static_cast<int>(parent.getCurrentState()));

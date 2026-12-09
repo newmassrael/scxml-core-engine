@@ -5,7 +5,7 @@
 //
 // Companion to test_mesh_zenoh_scxml_invoke_crossdev_worker. The two
 // halves run inside distinct Linux network namespaces wired by veth
-// (see tests/mesh/setup_crossdev_netns.sh) so the wire-14/15/18
+// (see tests/mesh/run_two_host_fixture.sh) so the wire-14/15/18
 // lifecycle traverses a real network stack — TCP across
 // 172.16.10.1/.2 — instead of looping through 127.0.0.1.
 //

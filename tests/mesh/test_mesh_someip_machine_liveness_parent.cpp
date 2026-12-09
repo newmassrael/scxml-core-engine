@@ -3,7 +3,7 @@
 //
 // SCE Mesh §16.7 row 8 — machine-level liveness E2E (SOME/IP), parent side.
 //
-// Hosts the `alpha_machine_liveness` SCE binary (sce-mesh-parent netns,
+// Hosts the `alpha_machine_liveness` SCE binary (parent's network namespace,
 // 172.16.10.1). Brings up the consolidated SCE app
 // `alpha_machine_liveness_sce` (RFC F.X-2 single-partition shape — no
 // `_<partition>` infix because alpha has no `partitions:` block) whose
@@ -92,7 +92,7 @@ int main() {
         std::fprintf(stderr, "FAIL: parent did not observe error.communication / "
                              "PEER_PARTITIONED within 8 s of init(). Likely causes:\n"
                              "  1. SOMEIP-SD never converged across the veth pair — check\n"
-                             "     that setup_crossdev_netns.sh added the multicast route\n"
+                             "     that run_two_host_fixture.sh added the multicast route\n"
                              "     (224.0.0.0/4 default) and that worker's vsomeip RM\n"
                              "     emitted the initial Offer for service 0x8281.\n"
                              "  2. Worker did not call shutdown() cleanly — the codegen\n"

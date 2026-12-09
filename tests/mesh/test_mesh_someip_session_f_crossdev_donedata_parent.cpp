@@ -97,7 +97,7 @@ int main() {
     std::fprintf(stderr,
                  "FAIL: parent did not reach State::Pass within 20 s. "
                  "Either SOME/IP-SD on the veth pair never converged "
-                 "(check setup_crossdev_netns.sh multicast route) or "
+                 "(check run_two_host_fixture.sh multicast route) or "
                  "the worker's RM did not publish all three Offers in "
                  "time, or vsomeip mishandled the three-app routing-"
                  "manager-client multiplexing on the worker side. "

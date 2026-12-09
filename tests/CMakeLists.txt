@@ -3966,25 +3966,25 @@ if(SCE_ENABLE_MESH AND NOT EMSCRIPTEN AND SCE_TEST_FAMILY_MESH)
     set(MESH_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/mesh")
     set(MESH_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/mesh_generated")
 
-    # Opt-in for §9.6 two-host fixtures that require Linux network
-    # namespaces + a veth pair (mesh_someip_scxml_invoke_crossdev,
-    # mesh_zenoh_scxml_invoke_crossdev). These exercise SOME/IP-SD
-    # multicast and Zenoh peer-mesh discovery across a real network
-    # stack — loopback alone cannot route multicast, and a single
-    # routing table cannot reproduce the production "two ECUs on one
-    # wire" topology the cross-device classifier targets.
+    # The §9.6 two-host fixtures, which run the parent and the worker in two
+    # Linux network namespaces joined by a veth pair (the SOME/IP and Zenoh
+    # scxml-invoke and donedata crossdev fixtures, and the SOME/IP region and
+    # machine liveness ones). These exercise SOME/IP-SD multicast and Zenoh
+    # peer-mesh discovery across a real network stack — loopback alone
+    # cannot route multicast, and a single routing table cannot reproduce
+    # the production "two ECUs on one wire" topology the cross-device
+    # classifier targets.
     #
-    # When ON, ctest registers the two-host fixtures via the helper in
+    # When ON, ctest registers them via the helper in
     # tests/cmake/two_host_test.cmake. The orchestrator
-    # (tests/mesh/run_two_host_fixture.sh) needs the netns to exist and
-    # the test runner to have CAP_NET_ADMIN — otherwise it skips with
-    # SKIP_RETURN_CODE 77 (Skipped, not Failed).
-    #
-    # One-time setup before turning this option on:
-    #   sudo tests/mesh/setup_crossdev_netns.sh
+    # (tests/mesh/run_two_host_fixture.sh) makes the namespaces itself, for
+    # each run and without root, inside a user namespace; on a machine that
+    # does not let an unprivileged process make one it exits 77, Skipped.
+    # The option is Linux's alone; the main tree's configure in
+    # scripts/gates/lib.sh turns it on, and the C++ suite runs them.
     option(SCE_ENABLE_NETNS_TESTS
-        "Register §9.6 two-host fixtures requiring sce-mesh-{parent,worker} netns; \
-run tests/mesh/setup_crossdev_netns.sh as root before enabling"
+        "Register the §9.6 two-host fixtures, which make their own network \
+namespaces in a user namespace and need no root"
         OFF)
 
     # Every generation of a Mesh fixture is declared from the generator's
@@ -6718,11 +6718,9 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
         # loopback alone does not route multicast or expose distinct
         # routing-manager identities.
         #
-        # Gated on SCE_ENABLE_NETNS_TESTS because the orchestrator
-        # (run_two_host_fixture.sh) needs root + the netns from
-        # setup_crossdev_netns.sh; without those it would fail in a
-        # fresh checkout. Default OFF keeps `cmake .. && ctest` green
-        # for non-root developers.
+        # Registered under SCE_ENABLE_NETNS_TESTS, with the other
+        # two-host fixtures: the orchestrator (run_two_host_fixture.sh)
+        # makes the two sides for each run in a user namespace.
         if(SCE_ENABLE_NETNS_TESTS)
             include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/two_host_test.cmake)
 
@@ -6780,13 +6778,14 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
                 WORKER  mesh_someip_scxml_invoke_crossdev_worker
                 PARENT  mesh_someip_scxml_invoke_crossdev_parent
                 TIMEOUT 60)
-            # vsomeip routing-manager UNIX sockets live in /tmp, which is
-            # shared across netns. Distinct `network` fields per side keep
-            # paths apart, but two parallel runs of *this* fixture would
-            # still race on the same paths — serialise via RESOURCE_LOCK.
+            # No RESOURCE_LOCK. Each run has a link and a multicast domain
+            # of its own, so SD traffic cannot cross between the two-host
+            # fixtures, and vsomeip's routing-manager sockets under /tmp,
+            # the one thing the runs share, are named by each side's
+            # `network` field, which differs in every vsomeip_*.json the
+            # two-host fixtures read.
             set_tests_properties(mesh_someip_scxml_invoke_crossdev PROPERTIES
-                ENVIRONMENT "LD_LIBRARY_PATH=${vsomeip3_DIR}:$ENV{LD_LIBRARY_PATH}"
-                RESOURCE_LOCK sce_mesh_someip_crossdev_netns)
+                ENVIRONMENT "LD_LIBRARY_PATH=${vsomeip3_DIR}:$ENV{LD_LIBRARY_PATH}")
 
             # ── Session 5c: two-host SOME/IP donedata crossdev ───────
             # Sister to mesh_zenoh_session_f_crossdev_donedata (Session
@@ -6864,20 +6863,15 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
                 WORKER  mesh_someip_session_f_crossdev_donedata_worker
                 PARENT  mesh_someip_session_f_crossdev_donedata_parent
                 TIMEOUT 60)
-            # Share RESOURCE_LOCK with mesh_someip_scxml_invoke_crossdev
-            # (5b lifecycle): both fixtures bind their parent RM to the
-            # SAME netns + SAME SD multicast group (224.244.224.245:30490).
-            # Distinct `network` fields keep /tmp UNIX socket paths apart,
-            # but the multicast group is shared by netns design — running
-            # 5b and 5c in parallel under ctest -j cross-pollutes their SD
-            # offer/find traffic and one parent never converges within its
-            # 20 s deadline. Distinct RESOURCE_LOCK names had this exact
-            # symptom in initial validation; sharing the lock serialises
-            # them at ctest level which is the textbook resolution for
-            # multicast-group sharing across fixtures.
+            # No RESOURCE_LOCK with the 5b lifecycle fixture any more. Both
+            # use the SD multicast group 224.244.224.245:30490, and while
+            # every two-host fixture ran in the same two named namespaces,
+            # running them in parallel crossed their SD offer/find traffic
+            # and one parent never converged within its 20 s deadline; a
+            # shared lock serialised them. Each run now makes namespaces of
+            # its own, so each has its own multicast domain.
             set_tests_properties(mesh_someip_session_f_crossdev_donedata PROPERTIES
-                ENVIRONMENT "LD_LIBRARY_PATH=${vsomeip3_DIR}:$ENV{LD_LIBRARY_PATH}"
-                RESOURCE_LOCK sce_mesh_someip_crossdev_netns)
+                ENVIRONMENT "LD_LIBRARY_PATH=${vsomeip3_DIR}:$ENV{LD_LIBRARY_PATH}")
         endif()
 
         # ── §16.4 region-partition liveness (RFC F.X-3 SOMEIP) ───────
@@ -7059,19 +7053,12 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
                 WORKER  mesh_someip_region_liveness_worker
                 PARENT  mesh_someip_region_liveness_parent
                 TIMEOUT 30)
-            # RESOURCE_LOCK shared with mesh_someip_scxml_invoke_crossdev
-            # (5b) and mesh_someip_session_f_crossdev_donedata (5c) per
-            # `feedback_someip_netns_lock_sharing.md`: every SOMEIP netns
-            # fixture binds its RM into the same sce-mesh-{parent,worker}
-            # netns + multicast group (224.244.224.245:30490). Distinct
-            # `network` fields keep /tmp UNIX socket paths apart, but the
-            # multicast group is shared by netns design — running two such
-            # fixtures in parallel under `ctest -j` cross-pollutes their
-            # SD offer/find traffic and one parent never converges within
-            # its deadline. Sharing the lock is the textbook resolution.
+            # No RESOURCE_LOCK: each run makes its own two network
+            # namespaces, so the SD multicast group it shares with the
+            # other SOME/IP two-host fixtures is a group of its own run's
+            # link (see mesh_someip_session_f_crossdev_donedata).
             set_tests_properties(mesh_someip_region_liveness_verification PROPERTIES
-                ENVIRONMENT "LD_LIBRARY_PATH=${vsomeip3_DIR}:$ENV{LD_LIBRARY_PATH}"
-                RESOURCE_LOCK sce_mesh_someip_crossdev_netns)
+                ENVIRONMENT "LD_LIBRARY_PATH=${vsomeip3_DIR}:$ENV{LD_LIBRARY_PATH}")
 
             # ── §16.7 row 8 machine-level liveness (RFC F.X-4) ───────
             # Sister to mesh_someip_region_liveness_verification above.
@@ -7081,9 +7068,8 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
             # and ONLY the F.X-4 machine-level axis emits handlers. The
             # parent driver pins this orthogonality at runtime: a stray
             # row-13 raise on this trace would be a codegen axis-confusion
-            # regression. RESOURCE_LOCK shared with all SOMEIP netns
-            # fixtures (multicast group + sce-mesh-{parent,worker} netns
-            # are shared by netns design).
+            # regression. Its run makes its own namespaces, like every
+            # two-host fixture, and so takes no RESOURCE_LOCK.
             add_executable(mesh_someip_machine_liveness_parent
                 mesh/test_mesh_someip_machine_liveness_parent.cpp
                 ${MESH_SOMEIP_MACHINE_LIVENESS_alpha_HEADERS})
@@ -7120,8 +7106,7 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
                 PARENT  mesh_someip_machine_liveness_parent
                 TIMEOUT 30)
             set_tests_properties(mesh_someip_machine_liveness_verification PROPERTIES
-                ENVIRONMENT "LD_LIBRARY_PATH=${vsomeip3_DIR}:$ENV{LD_LIBRARY_PATH}"
-                RESOURCE_LOCK sce_mesh_someip_crossdev_netns)
+                ENVIRONMENT "LD_LIBRARY_PATH=${vsomeip3_DIR}:$ENV{LD_LIBRARY_PATH}")
         endif()
 
         # ── Session I: engine-driven RPC/FieldRead over SOME/IP ──────
@@ -7545,11 +7530,10 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
         # roundtrip cannot cover because loopback collapses the
         # peer-mesh routing fabric Zenoh's TCP transport relies on.
         #
-        # Distinct port (17449) from the 1-process fixture (17448) +
-        # dedicated RESOURCE_LOCK so parallel ctest runs of the two
-        # zenoh fixtures don't serialise on the same listen socket.
-        # Gated on SCE_ENABLE_NETNS_TESTS (same opt-in as the someip
-        # crossdev) — ctest skips with code 77 in non-root checkouts.
+        # The parent listens on its own side's address, in a network
+        # namespace its run made, so the port cannot meet a listener of
+        # another test and takes no RESOURCE_LOCK. Registered under
+        # SCE_ENABLE_NETNS_TESTS with the other two-host fixtures.
         if(SCE_ENABLE_NETNS_TESTS)
             include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/two_host_test.cmake)
 
@@ -7599,8 +7583,6 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
                 WORKER  mesh_zenoh_scxml_invoke_crossdev_worker
                 PARENT  mesh_zenoh_scxml_invoke_crossdev_parent
                 TIMEOUT 60)
-            set_tests_properties(mesh_zenoh_scxml_invoke_crossdev PROPERTIES
-                RESOURCE_LOCK zenoh_port_17449)  # shared with mesh_zenoh_on_drop
 
             # ── Session 5c: two-host Zenoh donedata crossdev ─────────
             # Sister to mesh_session_f_crossdev_donedata (custom_tcp
@@ -7615,8 +7597,8 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
             # netns + veth + Zenoh TCP round-trip with semantically
             # equivalent decoded `_event.data` to the shm baseline.
             #
-            # Distinct port (17450) + dedicated RESOURCE_LOCK from the
-            # 5b lifecycle (17449) so parallel ctest runs don't race.
+            # Its own port (17450), on its own run's namespaces like the 5b
+            # lifecycle's (17449): no RESOURCE_LOCK.
             set(MESH_ZENOH_CROSSDEV_DONEDATA_OUTPUT_DIR
                 "${CMAKE_CURRENT_BINARY_DIR}/mesh_zenoh_session_f_crossdev_donedata_generated")
 
@@ -7659,8 +7641,6 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
                 WORKER  mesh_zenoh_session_f_crossdev_donedata_worker
                 PARENT  mesh_zenoh_session_f_crossdev_donedata_parent
                 TIMEOUT 60)
-            set_tests_properties(mesh_zenoh_session_f_crossdev_donedata PROPERTIES
-                RESOURCE_LOCK zenoh_invoke_crossdev_donedata_port_17450)
         endif()
 
         # ── Base zenoh EventSubscribe runtime E2E ─────────────────────
@@ -8023,7 +8003,7 @@ with -DSCE_TEST_CROSSDEV_DONEDATA_PORT=N on collision.")
                  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(mesh_zenoh_on_drop_verification PROPERTIES
             TIMEOUT 30
-            RESOURCE_LOCK zenoh_port_17449  # shared with mesh_zenoh_scxml_invoke_crossdev (port 17449)
+            RESOURCE_LOCK zenoh_port_17449
         )
 
         # ── Session Z2: server-side queryable deadline verification ───
