@@ -15512,7 +15512,7 @@ fn map_type_of(
 /// map holds it (docs/adr/0108, D12), and whether it is a record that holds a
 /// map or a set at any depth (D13 item 2), whose maps a target that starts
 /// its maps starts where the map holds the record.
-struct HeldValue {
+struct HeldMapValue {
     held: String,
     elem: Option<String>,
     in_place: bool,
@@ -15535,7 +15535,7 @@ fn map_value_part(
     model: &SCXMLModel,
     records: &BTreeMap<String, EntrySchema>,
     declarations: &mut TypeDeclarations<'_>,
-) -> Result<HeldValue, GenerateError> {
+) -> Result<HeldMapValue, GenerateError> {
     use crate::forge::model::AlgorithmValueType;
     let lang = declarations.target.name();
     let unheld = |why: String| GenerateError::unsupported(format!("{element}: {why}"));
@@ -15547,7 +15547,7 @@ fn map_value_part(
     Ok(match value {
         AlgorithmValueType::Map { max, .. } | AlgorithmValueType::Set { max, .. } => {
             let capacity = bound(max)?;
-            HeldValue {
+            HeldMapValue {
                 held: map_type_of(element, value, capacity, model, records, declarations)?,
                 elem: None,
                 in_place: true,
@@ -15560,7 +15560,7 @@ fn map_value_part(
                 AlgorithmValueType::Scalar(scalar)
                     if AlgorithmValueType::list_elem_admitted(scalar) =>
                 {
-                    HeldValue {
+                    HeldMapValue {
                         held: declarations.scalar_list(scalar, Some(capacity)).ty,
                         elem: None,
                         in_place: true,
@@ -15569,7 +15569,7 @@ fn map_value_part(
                 }
                 AlgorithmValueType::Record { alias } if records.contains_key(alias) => {
                     let record_ty = declarations.record(alias, &records[alias])?;
-                    HeldValue {
+                    HeldMapValue {
                         held: declarations.record_list(&record_ty, Some(capacity)).ty,
                         elem: Some(record_ty),
                         in_place: true,
@@ -15611,7 +15611,7 @@ fn map_value_part(
                 &crate::forge::composed_lowering::StatechartRecords::of(model),
             )
             .map_err(&refused)?;
-            HeldValue {
+            HeldMapValue {
                 held: held_composed_record(declarations, model, alias, &refused)?,
                 elem: None,
                 in_place: true,
@@ -15626,7 +15626,7 @@ fn map_value_part(
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_)
         | AlgorithmValueType::Param { .. }
-        | AlgorithmValueType::Inductive { .. } => HeldValue {
+        | AlgorithmValueType::Inductive { .. } => HeldMapValue {
             held: declarations.map_part(value, false, records, element)?,
             elem: None,
             in_place: false,
