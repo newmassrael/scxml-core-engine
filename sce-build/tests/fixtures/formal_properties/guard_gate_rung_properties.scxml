@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D14: the gate's contract of
+     guard_gate_properties.scxml with one assumption and one guarantee more.
+     It assumes no complaint comes (GATE-ENV-1), which is the post's to keep,
+     and that a check keeps coming (GATE-ENV-2), which is the bell's; under
+     those it never revokes the post (GATE-1) and keeps taking a check
+     (GATE-2), an observation of a macrostep that took `gate.checked`
+     coming again and again. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="guard_gate_rung_properties">
+  <sce:machine src="guard_gate.scxml"/>
+  <sce:assume>
+    <sce:always req="GATE-ENV-1" cond="_event.name != 'gate.complaint'"/>
+    <sce:recurs req="GATE-ENV-2" cond="_event.name == 'gate.checked'"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="GATE-1" cond="!sent('#post', 'post.revoke')"/>
+    <sce:recurs req="GATE-2" cond="_event.name == 'gate.checked'"/>
+  </sce:guarantee>
+</scxml>

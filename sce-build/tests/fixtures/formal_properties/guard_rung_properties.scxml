@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D14: what guard_properties.scxml promises of the
+     yard of guard_deploy.yaml, argued with the progress the gate assumes.
+     The post and the gate discharge each other's assumption of safety, a
+     circle, as there. The gate assumes too that a check keeps coming
+     (GATE-ENV-2), and the bell guarantees it keeps sending one (BELL-1):
+     the third part of that discharge is the wire from the bell to the gate,
+     whose binding here declares no `receipt: durable`, so the wire may drop
+     every check the bell sends and the discharge does not stand, the key
+     the binding lacks named, and neither guarantee of the deployment is
+     judged. guard_rung_durable_properties.scxml argues the same of
+     guard_rung_deploy.yaml, whose binding declares it. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="guard_rung_properties">
+  <sce:deployment src="guard_deploy.yaml"/>
+  <sce:contract machine="post" properties="guard_post_properties.scxml"/>
+  <sce:contract machine="gate" properties="guard_gate_rung_properties.scxml"/>
+  <sce:contract machine="bell" properties="guard_bell_properties.scxml"/>
+  <sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="gate"/>
+  <sce:discharge assume="GATE-ENV-1" of="gate" by="POST-1" from="post"/>
+  <sce:discharge assume="GATE-ENV-2" of="gate" by="BELL-1" from="bell"/>
+  <sce:guarantee>
+    <sce:always req="GUARD-1" cond="!post.In('shut')"/>
+    <sce:always req="GUARD-2" cond="!gate.In('closed')"/>
+  </sce:guarantee>
+</scxml>

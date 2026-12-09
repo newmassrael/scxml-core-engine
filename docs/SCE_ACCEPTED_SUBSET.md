@@ -702,7 +702,13 @@ another follows, is one the receiver's exploration gives (`formal/declaration`),
 that a guarantee of the deployment reads one machine and is no `<sce:possible>`, or reads
 several and is an `<sce:always>`, an assumption discharged is an `<sce:always>`, and a
 guarantee that discharges one is an `<sce:always>` over `sent('<destination>', '<event>')`
-alone (`formal/no-translation`).
+alone (`formal/no-translation`). An assumption that an event keeps coming (`<sce:recurs>`,
+docs/adr/0214, D14) is discharged by an `<sce:recurs>` with no `unless` over `sent()` alone,
+over a channel that delivers what it holds: a wire whose binding declares `receipt:
+durable`, or a journal the receiver follows where its pool takes every entry; over
+another, the discharge does not stand (`formal/verdict`). A discharge of an
+`<sce:recurs>` on a circle of such discharges is refused by name, each of the circle
+named (`formal/no-translation`), and the product judges it.
 Composed, a change a member makes in a causal group whose view names another member is
 refused by name (`formal/no-translation`), which the product judges (docs/adr/0214, D6).
 An assumption may tie what comes to what its machine sent by counts of what crossed the

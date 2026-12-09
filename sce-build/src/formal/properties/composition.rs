@@ -62,6 +62,21 @@
 //!   makes changes in a group whose view names the receiver is read by
 //!   nothing, as one that binds it is.
 //!
+//! - **Each event that keeps coming.** An assumption that an event keeps
+//!   coming (`<sce:recurs>`) is discharged for each sender a discharge
+//!   names by its guarantee that an observation whose sends meet a
+//!   condition keeps coming (`<sce:recurs>` with no `unless`), over what
+//!   it sent alone, and by the channel between them, the third part of the
+//!   argument (docs/adr/0214, D14): the module states that every set of
+//!   sends that condition admits holds an event that comes to the receiver
+//!   and the assumption says keeps coming, and the channel is one that
+//!   delivers what it holds, a wire whose binding declares `receipt:
+//!   durable` or the journal of a machine the receiver follows where its
+//!   pool takes every entry. Over a channel that is owed no delivery the
+//!   discharge does not stand, the key the binding lacks named. A discharge
+//!   of progress on a circle of discharges of progress is refused by name,
+//!   each discharge of the circle named, and the product judges it.
+//!
 //! - **Each count.** An assumption that ties what comes to what its machine
 //!   sent reads counts of what crossed the interface (`cameCount`,
 //!   `sentCount`, docs/adr/0214, D12), and a guarantee that discharges it
@@ -78,14 +93,21 @@
 //! assumption it stands under breaks (Abadi and Lamport 1995): an arrival
 //! changes no observation, so the first event that breaks an assumption was
 //! sent in a macrostep whose observation its sender's guarantee admits. The
-//! judgement holds each machine to ending every macrostep for that reason,
-//! and an assumption of progress (`<sce:recurs>`) is discharged by nothing.
+//! judgement holds each machine to ending every macrostep for that reason.
+//! Progress is not: a guarantee of progress holds under the assumptions of
+//! progress of its machine, so the discharges of progress are taken in an
+//! order, each resting only on those below it, and a circle of them proves
+//! nothing (Abadi and Lamport 1995, the composition theorem's hypothesis
+//! that each assumption follows from the safety of the guarantees). A circle
+//! that passes through a discharge of safety alone is no such circle: a
+//! guarantee of safety holds of every prefix whatever progress its machine
+//! is owed, and whether a macrostep ends rests on no event that comes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, UnaryOp};
-use crate::forge::model::{Property, PropertyForm};
+use crate::forge::model::{Property, PropertyDischarge, PropertyForm};
 use crate::formal::document_model::{
     event_tag, event_value, is_tla_identifier, tla_string, Sent, Ty, TAKEN_MODULE_NAMES,
 };
@@ -121,7 +143,9 @@ pub struct Composed {
 pub enum By {
     /// The guarantee `by` of the sender, as a discharge names it: the
     /// invariant `obligation` of the module states that every set of sends
-    /// the guarantee admits holds no event the assumption excludes.
+    /// the guarantee admits holds no event the assumption excludes, or, of
+    /// an event that keeps coming, holds one the assumption says keeps
+    /// coming.
     Guarantee { by: String, obligation: String },
     /// The sender's document, which no discharge names a guarantee of: the
     /// invariant `obligation` states that it makes no send the assumption
@@ -129,6 +153,11 @@ pub enum By {
     Document { obligation: String },
     /// Nothing, for the reason `why`.
     Nothing { why: String },
+    /// The guarantee `by` of the sender, over a channel that is owed no
+    /// delivery of what it holds, for the reason `why`: that the sender
+    /// keeps sending an event is then not that it keeps coming
+    /// (docs/adr/0214, D14).
+    Unpromised { by: String, why: String },
 }
 
 /// One machine that sends the receiver of an assumption events.
@@ -150,12 +179,18 @@ pub struct Discharged {
     /// The place of the member that assumes it.
     pub of: usize,
     /// Each machine that sends that member events, the members in their
-    /// order and then the machines that are no member.
+    /// order and then the machines that are no member; of an event that
+    /// keeps coming, each member a discharge names, in the order named.
     pub senders: Vec<Sender>,
     /// The invariant that states the assumption excludes no event the
     /// member's exploration gives that no member sends it: where it fails,
-    /// the assumption is still one of what is outside the deployment.
-    pub outside: String,
+    /// the assumption is still one of what is outside the deployment. None
+    /// of an event that keeps coming, which no event excludes.
+    pub outside: Option<String>,
+    /// Whether it is an assumption that an event keeps coming
+    /// (`<sce:recurs>`, docs/adr/0214, D14), rather than a condition each
+    /// event that comes meets (`<sce:always>`).
+    pub progress: bool,
 }
 
 /// One guarantee of the deployment's properties and the member that keeps
@@ -735,6 +770,24 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
     let mut assumptions: Vec<Discharged> = Vec::new();
     let mut statements = String::new();
     let position = |name: &str| names.iter().position(|known| *known == name);
+    // docs/adr/0214, D14: each discharge of an assumption that an event keeps
+    // coming, by the member that assumes it and the member whose guarantee
+    // discharges it.
+    let progress: Vec<(usize, usize, &PropertyDischarge)> = properties
+        .discharges
+        .iter()
+        .filter_map(|named| {
+            let of = position(&named.of)?;
+            let from = position(&named.from)?;
+            composed[of]
+                .written
+                .contract
+                .recurring
+                .iter()
+                .any(|(req, _)| *req == named.assume)
+                .then_some((of, from, named))
+        })
+        .collect();
     for named in &properties.discharges {
         let place = format!(
             "the discharge of `{}` of `{}` by `{}` of `{}`",
@@ -765,21 +818,123 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             .iter()
             .find(|(req, _)| *req == named.assume)
         else {
-            if contract.recurring.contains(&named.assume) {
-                refusals.push(format!(
-                    "{place}: `{}` is an event that keeps coming (<sce:recurs>), which no \
-                     guarantee discharges: progress is discharged in no circle of assumptions, \
-                     and over a wire needs the wire's fairness named (docs/adr/0214, D9)",
-                    named.assume
-                ));
-            } else {
+            let Some((_, recurring)) = contract
+                .recurring
+                .iter()
+                .find(|(req, _)| *req == named.assume)
+            else {
                 problems.push(format!(
                     "{place}: the properties {} of `{}` assume no `{}`",
                     receiver.documents.properties.path.display(),
                     named.of,
                     named.assume
                 ));
+                continue;
+            };
+            // docs/adr/0214, D14: an event that keeps coming, discharged for
+            // each member a discharge names by its guarantee that it keeps
+            // sending one and by the channel between them.
+            let number = assumptions.len() + 1;
+            let target = format!("#{}", names[of]);
+            statements.push_str(&format!(
+                "\\* `{}` of `{}`: the condition an event that keeps coming meets.\n\
+                 Recurring{number}(e) == {recurring}\n\n",
+                named.assume, names[of]
+            ));
+            let mut senders = Vec::new();
+            for other in properties
+                .discharges
+                .iter()
+                .filter(|other| other.assume == named.assume && other.of == named.of)
+            {
+                // A discharge from a machine that is no member is a problem
+                // of its own, named where the loop reads it.
+                let Some(sender) = position(&other.from) else {
+                    continue;
+                };
+                let at = format!(
+                    "the discharge of `{}` of `{}` by `{}` of `{}`",
+                    other.assume, other.of, other.by, other.from
+                );
+                if let Some(around) = circle(&progress, of, sender) {
+                    let named_around: Vec<String> = std::iter::once(other)
+                        .chain(around)
+                        .map(|known| {
+                            format!(
+                                "`{}` of `{}` by `{}` of `{}`",
+                                known.assume, known.of, known.by, known.from
+                            )
+                        })
+                        .collect();
+                    refusals.push(format!(
+                        "{at}: `{}` is an event that keeps coming (<sce:recurs>), and the \
+                         discharges of progress make a circle through it: {}; progress is \
+                         discharged in no circle of assumptions, so this has no translation \
+                         by composition, and the product judges it (docs/adr/0214, D14)",
+                        other.assume,
+                        named_around.join(", then ")
+                    ));
+                    continue;
+                }
+                let followed = follows(of, sender);
+                let mut sends = sent_to(sender, of);
+                sends.extend(said_to(sender, of));
+                if sends.is_empty() {
+                    let journal = if followed {
+                        " and says no fact into its journal"
+                    } else {
+                        ""
+                    };
+                    problems.push(format!(
+                        "{at}: `{}` sends `{}` no event by the SCXML Event I/O \
+                         Processor{journal}, so the guarantee discharges nothing",
+                        other.from, other.of
+                    ));
+                    continue;
+                }
+                let suffix = format!("{number}x{}", sender + 1);
+                let reached = Reached {
+                    target: &target,
+                    followed,
+                    suffix: &suffix,
+                    number,
+                };
+                let by = match kept_sending(&composed[sender], &other.by, &reached) {
+                    Ok((text, read)) => match uncarried(documents, of, sender, &reached, &read) {
+                        Some(why) => By::Unpromised {
+                            by: other.by.clone(),
+                            why,
+                        },
+                        None => {
+                            statements.push_str(&text);
+                            By::Guarantee {
+                                by: other.by.clone(),
+                                obligation: format!("Progress{suffix}"),
+                            }
+                        }
+                    },
+                    Err(Undischarged::Untranslated(why)) => {
+                        refusals.push(format!("{at}: {why}"));
+                        continue;
+                    }
+                    Err(Undischarged::Undeclared(why)) => {
+                        problems.push(format!("{at}: {why}"));
+                        continue;
+                    }
+                };
+                senders.push(Sender {
+                    name: composed[sender].name.clone(),
+                    member: Some(sender),
+                    by,
+                });
             }
+            assumptions.push(Discharged {
+                req: named.assume.clone(),
+                of,
+                senders,
+                outside: None,
+                progress: true,
+            });
             continue;
         };
         let number = assumptions.len() + 1;
@@ -1011,7 +1166,8 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
             req: named.assume.clone(),
             of,
             senders,
-            outside: format!("Outside{number}"),
+            outside: Some(format!("Outside{number}")),
+            progress: false,
         });
     }
 
@@ -1226,8 +1382,8 @@ fn kept_of<'a>(sender: &'a Composed, by: &str) -> Result<&'a str, Undischarged> 
     }
 }
 
-/// The condition of the `<sce:always>` guarantee `by` of `sender` as its
-/// document writes it.
+/// The condition of the guarantee `by` of `sender` as its document writes
+/// it, an `<sce:always>` or an `<sce:recurs>` with no `unless`.
 fn written_condition<'a>(sender: &'a Composed, by: &str) -> &'a str {
     sender
         .documents
@@ -1236,10 +1392,176 @@ fn written_condition<'a>(sender: &'a Composed, by: &str) -> &'a str {
         .guarantees
         .iter()
         .find_map(|known| match &known.form {
-            PropertyForm::Always { cond } if known.req == by => Some(cond.as_str()),
+            PropertyForm::Always { cond } | PropertyForm::Recurs { cond, unless: None }
+                if known.req == by =>
+            {
+                Some(cond.as_str())
+            }
             _ => None,
         })
         .unwrap_or_default()
+}
+
+/// The discharges of progress that lead from the member at `from` back to
+/// the member at `of`, in the order they lead, where some do: with the
+/// discharge of an assumption of `of` by a guarantee of `from` they make a
+/// circle, which is that discharge alone where the two are one member
+/// (docs/adr/0214, D14). Each of `progress` is the member that assumes an
+/// event keeps coming, the member whose guarantee discharges it, and the
+/// discharge: a guarantee of progress holds under what its member assumes
+/// of progress, so a discharge leads from the member that assumes to the
+/// member that guarantees. Searched breadth first, so the circle named is a
+/// shortest one.
+fn circle<'a>(
+    progress: &[(usize, usize, &'a PropertyDischarge)],
+    of: usize,
+    from: usize,
+) -> Option<Vec<&'a PropertyDischarge>> {
+    let mut seen = BTreeSet::from([from]);
+    let mut came_by: BTreeMap<usize, (usize, &'a PropertyDischarge)> = BTreeMap::new();
+    let mut frontier = VecDeque::from([from]);
+    while let Some(at) = frontier.pop_front() {
+        if at == of {
+            let mut around = Vec::new();
+            let mut here = at;
+            while let Some(&(before, discharge)) = came_by.get(&here) {
+                around.push(discharge);
+                here = before;
+            }
+            around.reverse();
+            return Some(around);
+        }
+        for &(assumes, guarantees, discharge) in progress {
+            if assumes == at && seen.insert(guarantees) {
+                came_by.insert(guarantees, (at, discharge));
+                frontier.push_back(guarantees);
+            }
+        }
+    }
+    None
+}
+
+/// The statements of the discharge of progress `reached` numbers, and the
+/// sends its guarantee reads (docs/adr/0214, D14): what `sender` may send,
+/// its guarantee `by` that an observation whose sends meet a condition
+/// keeps coming, over a set of sends, and that every set of sends the
+/// condition admits holds an event that comes to the receiver and the
+/// assumption says keeps coming. An event is read by its name, as an
+/// assumption reads it, so the send stands for its event with whatever data
+/// it carries.
+fn kept_sending(
+    sender: &Composed,
+    by: &str,
+    reached: &Reached<'_>,
+) -> Result<(String, BTreeSet<(String, String)>), Undischarged> {
+    let Reached {
+        target,
+        suffix,
+        number,
+        ..
+    } = *reached;
+    let Some((_, kept)) = sender
+        .written
+        .contract
+        .kept_recurring
+        .iter()
+        .find(|(req, _)| req == by)
+    else {
+        let stated = &sender.documents.properties.model;
+        return Err(
+            match stated.guarantees.iter().find(|known| known.req == by) {
+                Some(other) => {
+                    let written = match &other.form {
+                        PropertyForm::Recurs {
+                            unless: Some(_), ..
+                        } => "<sce:recurs> with an unless".to_string(),
+                        form => format!("<sce:{}>", form.element()),
+                    };
+                    Undischarged::Untranslated(format!(
+                        "`{by}` is written as {written}, and a guarantee that discharges an \
+                         event that keeps coming is an <sce:recurs> with no unless: that an \
+                         observation whose sends meet its condition keeps coming, which no \
+                         other condition lets the machine stop"
+                    ))
+                }
+                None => Undischarged::Undeclared(format!(
+                    "the properties {} of `{}` guarantee no `{by}`",
+                    sender.documents.properties.path.display(),
+                    sender.name
+                )),
+            },
+        );
+    };
+    let cond = written_condition(sender, by);
+    let mut read = BTreeSet::new();
+    let checked = match parse_expression(cond.trim()) {
+        Ok(expr) => sends_alone(&expr, &sender.name, &mut read),
+        Err(refusal) => Err(refusal.to_string()),
+    };
+    if let Err(why) = checked {
+        return Err(Undischarged::Untranslated(format!("`{by}`: {why}")));
+    }
+    let sends = sender.written.machine.tables.sends.iter().filter(|sent| {
+        sent.destination() == target
+            || reached.by(sent)
+            || read.iter().any(|(destination, event)| {
+                sent.destination() == destination && sent.event == *event
+            })
+    });
+    let text = format!(
+        "\\* What `{}` sends that `{by}` reads or that goes to `{target}`, and `{by}`\n\
+         \\* over a set of sends: whatever it admits holds an event that comes to\n\
+         \\* `{target}` and the assumption says keeps coming.\n\
+         Alphabet{suffix} == {}\n\n\
+         Kept{suffix}(obs) == {kept}\n\n\
+         Progress{suffix} ==\n    \
+         \\A p_sent \\in SUBSET Alphabet{suffix} :\n        \
+         Kept{suffix}([sent |-> p_sent]) =>\n            \
+         \\E p_c \\in p_sent : ({}) /\\ Recurring{number}(p_c.event)\n\n",
+        sender.name,
+        alphabet(sends),
+        reached.stated()
+    );
+    Ok((text, read))
+}
+
+/// Why the channel a send of the member at `sender` that `read` names
+/// comes to the member at `of` by is owed no delivery of what it holds, or
+/// none where each is (docs/adr/0214, D14): a wire whose binding declares
+/// `receipt: durable` delivers what it holds, and a member that follows a
+/// journal goes on taking its entries, where its pool takes every entry
+/// (docs/adr/0214, D6). A send by a binding that declares no channel, or by
+/// a causal one, is refused where the deployment is read.
+fn uncarried(
+    documents: &Documents,
+    of: usize,
+    sender: usize,
+    reached: &Reached<'_>,
+    read: &BTreeSet<(String, String)>,
+) -> Option<String> {
+    let members = &documents.members;
+    let (from, to) = (members[sender].name.as_str(), members[of].name.as_str());
+    let reads = |destination: &str| read.iter().any(|(known, _)| known == destination);
+    let lossy = matches!(
+        members[sender].channels.get(to),
+        Some(Channel::Wire(promise)) if !promise.durable
+    );
+    if reads(reached.target) && lossy {
+        return Some(format!(
+            "the binding of `{from}` for `#{to}` declares no `receipt: durable`: a wire \
+             that may drop what it holds is owed no delivery, so that `{from}` keeps sending \
+             an event is not that it keeps coming (docs/adr/0214, D6 and D14)"
+        ));
+    }
+    let journal = reached.followed && reads(crate::forge::journal::SEND_TYPE);
+    match &members[of].keyed_by {
+        Some(field) if journal => Some(format!(
+            "`{to}` follows the journal of `{from}` as a pool whose sessions each take the \
+             entries of their own key (`sessions.key_from: data.{field}`), so a fact `{from}` \
+             keeps saying need not come to any one session (docs/adr/0214, D5 and D14)"
+        )),
+        _ => None,
+    }
 }
 
 /// Why a guarantee discharges no assumption over counts where it bounds the
@@ -2011,7 +2333,7 @@ impl Together<'_> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::super::deployment::CausalView;
+    use super::super::deployment::{CausalView, Promise};
     use super::*;
     use crate::forge::model::{ForgeDocument, PropertiesModel};
     use crate::formal::document_model::Reading;
@@ -2257,7 +2579,8 @@ mod tests {
                         member: Some(1),
                         by: guarantee("GATE-1", "Discharge1x2"),
                     }],
-                    outside: "Outside1".to_string(),
+                    outside: Some("Outside1".to_string()),
+                    progress: false,
                 },
                 Discharged {
                     req: "GATE-ENV-1".to_string(),
@@ -2276,7 +2599,8 @@ mod tests {
                             },
                         },
                     ],
-                    outside: "Outside2".to_string(),
+                    outside: Some("Outside2".to_string()),
+                    progress: false,
                 },
             ]
         );
@@ -2478,10 +2802,10 @@ mod tests {
     /// docs/adr/0214, D9: a discharge names an assumption of the event that
     /// comes and a guarantee over what its machine sent alone, each as the
     /// two contracts state them. Turns red if an event that keeps coming is
-    /// discharged, a guarantee that reads a state or the data a send
-    /// carries, or one of another form, is taken to discharge, a name
-    /// neither contract states is passed over, or a machine that sends the
-    /// receiver nothing is said to discharge.
+    /// discharged by a guarantee of safety, a guarantee that reads a state
+    /// or the data a send carries, or one of another form, is taken to
+    /// discharge, a name neither contract states is passed over, or a
+    /// machine that sends the receiver nothing is said to discharge.
     #[test]
     fn a_discharge_is_of_an_assumption_and_a_guarantee_that_can_be_composed() {
         let of_post = "the discharge of `POST-ENV-1` of `post` by `GATE-1` of `gate`";
@@ -2523,9 +2847,7 @@ mod tests {
         assert_eq!(
             untranslated(&recurring),
             [format!(
-                "{of_post}: `POST-ENV-1` is an event that keeps coming (<sce:recurs>), which no \
-                 guarantee discharges: progress is discharged in no circle of assumptions, and \
-                 over a wire needs the wire's fairness named (docs/adr/0214, D9)"
+                "{of_post}: `GATE-1` is written as <sce:always>, {ONLY_RECURS}"
             )]
         );
 
@@ -2563,6 +2885,376 @@ mod tests {
                 "the discharge of `POST-ENV-1` of `post` by `BELL-1` of `bell`: `bell` sends \
               `post` no event by the SCXML Event I/O Processor, so the guarantee discharges \
               nothing"
+            ]
+        );
+    }
+
+    /// Why a guarantee of another form than an `<sce:recurs>` with no
+    /// `unless` discharges no event that keeps coming.
+    const ONLY_RECURS: &str = "and a guarantee that discharges an event that keeps coming is an \
+         <sce:recurs> with no unless: that an observation whose sends meet its condition keeps \
+         coming, which no other condition lets the machine stop";
+
+    /// The yard of guard_deploy.yaml argued with the progress the gate
+    /// assumes, the bell's contract with the others, judged by composition.
+    fn rung() -> Documents {
+        read(
+            "guard_rung_properties.scxml",
+            "guard_composed_exploration.scxml",
+        )
+    }
+
+    /// `documents` with its properties stating `body`, under their name.
+    fn restated(mut documents: Documents, body: &str) -> Documents {
+        let name = documents.properties.model.name.clone();
+        let (text, model) = properties(&name, body);
+        documents.properties.model = model;
+        documents.properties.text = text;
+        documents
+    }
+
+    /// The assumption `req` a discharge of `written` names.
+    fn assumption<'a>(written: &'a Composition, req: &str) -> &'a Discharged {
+        written
+            .assumptions
+            .iter()
+            .find(|assumption| assumption.req == req)
+            .expect("the assumption a discharge names")
+    }
+
+    /// docs/adr/0214, D14: an event that keeps coming is discharged by the
+    /// guarantee of the member a discharge names that it keeps sending one,
+    /// and by the channel between them: the module states that every set of
+    /// sends the guarantee admits holds an event that comes to the receiver
+    /// and the assumption says keeps coming, over a wire whose binding
+    /// declares `receipt: durable`; over one whose binding does not, the
+    /// discharge does not stand, and the key the binding lacks is named.
+    /// The bell's discharge stands beside the circle of safety between the
+    /// post and the gate. Turns red if a discharge of progress is held to
+    /// every sender, given an assumption of what is outside, stated as an
+    /// implication of what is excluded, read over a wire that may drop, or
+    /// refused for the circle of safety.
+    #[test]
+    fn an_event_that_keeps_coming_is_discharged_over_a_channel_that_delivers_it() {
+        let lossy = write(&rung()).expect("a composition");
+        let kept = assumption(&lossy, "GATE-ENV-2");
+        assert_eq!((kept.of, kept.progress, &kept.outside), (1, true, &None));
+        assert_eq!(
+            kept.senders,
+            [Sender {
+                name: "bell".to_string(),
+                member: Some(2),
+                by: By::Unpromised {
+                    by: "BELL-1".to_string(),
+                    why: "the binding of `bell` for `#gate` declares no `receipt: durable`: a \
+                          wire that may drop what it holds is owed no delivery, so that `bell` \
+                          keeps sending an event is not that it keeps coming (docs/adr/0214, D6 \
+                          and D14)"
+                        .to_string(),
+                },
+            }]
+        );
+        assert!(lossy.text.contains("Recurring3(e) == "), "{}", lossy.text);
+        assert!(!lossy.text.contains("Progress3x3"), "{}", lossy.text);
+        let safety = assumption(&lossy, "GATE-ENV-1");
+        assert_eq!((safety.progress, safety.senders.len()), (false, 2));
+
+        // The control: the bell's binding declares a durable receipt.
+        let mut durable = rung();
+        durable.members[2].channels.insert(
+            "gate".to_string(),
+            Channel::Wire(Promise {
+                ordered: false,
+                durable: true,
+            }),
+        );
+        let written = write(&durable).expect("a composition");
+        let delivered = vec![Sender {
+            name: "bell".to_string(),
+            member: Some(2),
+            by: By::Guarantee {
+                by: "BELL-1".to_string(),
+                obligation: "Progress3x3".to_string(),
+            },
+        }];
+        assert_eq!(assumption(&written, "GATE-ENV-2").senders, delivered);
+        for expected in [
+            "Kept3x3(obs) == ",
+            "Progress3x3 ==\n    \\A p_sent \\in SUBSET Alphabet3x3 :\n        \
+             Kept3x3([sent |-> p_sent]) =>\n            \\E p_c \\in p_sent : \
+             (p_c.to = \"#gate\" /\\ p_c.via = \"\") /\\ Recurring3(p_c.event)\n\n",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "{expected}\n{}",
+                written.text
+            );
+        }
+        let declared = write(&read(
+            "guard_rung_durable_properties.scxml",
+            "guard_rung_composed_exploration.scxml",
+        ))
+        .expect("a composition");
+        assert_eq!(assumption(&declared, "GATE-ENV-2").senders, delivered);
+    }
+
+    /// docs/adr/0214, D14: a member that follows a journal goes on taking its
+    /// entries, so a fact its keeper keeps saying keeps coming to it, where
+    /// its pool takes every entry; a pool whose sessions each take the
+    /// entries of their own key is owed no fact of another key. Turns red if
+    /// the journal is not read as a channel of the discharge, or a keyed pool
+    /// is taken to be given every fact.
+    #[test]
+    fn a_fact_said_again_and_again_keeps_coming_to_its_follower() {
+        let judged = |keyed: Option<&str>| {
+            let mut documents = restated(
+                shelf("shelf_composed_exploration.scxml"),
+                r#"<sce:deployment src="shelf_deploy.yaml"/>
+                <sce:contract machine="stock" properties="shelf_stock_properties.scxml"/>
+                <sce:contract machine="tally" properties="shelf_tally_properties.scxml"/>
+                <sce:discharge assume="TALLY-ENV-1" of="tally" by="STOCK-1" from="stock"/>
+                <sce:discharge assume="STOCK-ENV-1" of="stock" by="TALLY-1" from="tally"/>
+                <sce:discharge assume="TALLY-ENV-2" of="tally" by="STOCK-2" from="stock"/>
+                <sce:guarantee><sce:always req="SHELF-1" cond="!tally.In('condemned')"/>
+                </sce:guarantee>"#,
+            );
+            documents = recontracted(
+                documents,
+                0,
+                "shelf_stock.scxml",
+                r#"<sce:assume>
+                    <sce:always req="STOCK-ENV-1" cond="_event.name != 'stock.recount'"/>
+                </sce:assume>
+                <sce:guarantee>
+                    <sce:always req="STOCK-1" cond="!sent('sce:journal', 'shelf.voided')"/>
+                    <sce:recurs req="STOCK-2" cond="sent('sce:journal', 'shelf.added')"/>
+                </sce:guarantee>"#,
+            );
+            documents = recontracted(
+                documents,
+                1,
+                "shelf_tally.scxml",
+                r#"<sce:assume>
+                    <sce:always req="TALLY-ENV-1" cond="_event.name != 'shelf.voided'"/>
+                    <sce:recurs req="TALLY-ENV-2" cond="_event.name == 'shelf.added'"/>
+                </sce:assume>
+                <sce:guarantee>
+                    <sce:always req="TALLY-1" cond="!sent('#stock', 'stock.recount')"/>
+                </sce:guarantee>"#,
+            );
+            documents.members[1].keyed_by = keyed.map(str::to_string);
+            write(&documents).expect("a composition")
+        };
+        let followed = judged(None);
+        assert_eq!(
+            assumption(&followed, "TALLY-ENV-2").senders,
+            [Sender {
+                name: "stock".to_string(),
+                member: Some(0),
+                by: By::Guarantee {
+                    by: "STOCK-2".to_string(),
+                    obligation: "Progress3x1".to_string(),
+                },
+            }]
+        );
+        let journal = "\\E p_c \\in p_sent : ((p_c.to = \"#tally\" /\\ p_c.via = \"\") \\/ \
+                       (p_c.to = \"\" /\\ p_c.via = \"sce:journal\")) /\\ Recurring3(p_c.event)";
+        assert!(followed.text.contains(journal), "{}", followed.text);
+        let keyed = judged(Some("item"));
+        assert_eq!(
+            assumption(&keyed, "TALLY-ENV-2").senders[0].by,
+            By::Unpromised {
+                by: "STOCK-2".to_string(),
+                why: "`tally` follows the journal of `stock` as a pool whose sessions each take \
+                      the entries of their own key (`sessions.key_from: data.item`), so a fact \
+                      `stock` keeps saying need not come to any one session (docs/adr/0214, D5 \
+                      and D14)"
+                    .to_string(),
+            }
+        );
+    }
+
+    /// docs/adr/0214, D14: a discharge of progress on a circle of discharges
+    /// of progress is refused by name, each discharge of the circle named in
+    /// the order it leads, and the product judges it; a circle one of whose
+    /// discharges is of safety is none. Turns red if a circle of progress is
+    /// discharged, a discharge of it is left unnamed, or a circle through a
+    /// discharge of safety is refused.
+    #[test]
+    fn a_discharge_of_progress_on_a_circle_of_them_is_the_products_to_judge() {
+        let argued_over = |discharges: &str, post: &str, gate: &str| {
+            let documents = restated(
+                rung(),
+                &format!(
+                    r#"<sce:deployment src="guard_deploy.yaml"/>
+                    <sce:contract machine="post" properties="guard_post_properties.scxml"/>
+                    <sce:contract machine="gate" properties="guard_gate_rung_properties.scxml"/>
+                    <sce:contract machine="bell" properties="guard_bell_properties.scxml"/>
+                    {discharges}
+                    <sce:guarantee><sce:always req="GUARD-1" cond="!post.In('shut')"/>
+                    </sce:guarantee>"#
+                ),
+            );
+            let documents = recontracted(documents, 0, "guard_post.scxml", post);
+            recontracted(documents, 1, "guard_gate.scxml", gate)
+        };
+        let circled = argued_over(
+            r#"<sce:discharge assume="POST-ENV-2" of="post" by="GATE-3" from="gate"/>
+            <sce:discharge assume="GATE-ENV-3" of="gate" by="POST-2" from="post"/>"#,
+            r#"<sce:assume><sce:recurs req="POST-ENV-2" cond="_event.name == 'post.revoke'"/>
+            </sce:assume>
+            <sce:guarantee><sce:recurs req="POST-2" cond="sent('#gate', 'gate.complaint')"/>
+            </sce:guarantee>"#,
+            r#"<sce:assume><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
+            </sce:assume>
+            <sce:guarantee><sce:recurs req="GATE-3" cond="sent('#post', 'post.revoke')"/>
+            </sce:guarantee>"#,
+        );
+        let of_post = "`POST-ENV-2` of `post` by `GATE-3` of `gate`";
+        let of_gate = "`GATE-ENV-3` of `gate` by `POST-2` of `post`";
+        let refused = |first: &str, then: &str, req: &str| {
+            format!(
+                "the discharge of {first}: `{req}` is an event that keeps coming \
+                 (<sce:recurs>), and the discharges of progress make a circle through it: \
+                 {first}, then {then}; progress is discharged in no circle of assumptions, so \
+                 this has no translation by composition, and the product judges it \
+                 (docs/adr/0214, D14)"
+            )
+        };
+        assert_eq!(
+            untranslated(&circled),
+            [
+                refused(of_post, of_gate, "POST-ENV-2"),
+                refused(of_gate, of_post, "GATE-ENV-3"),
+            ]
+        );
+
+        // A machine's own guarantee is a circle of one.
+        let own = argued_over(
+            r#"<sce:discharge assume="GATE-ENV-3" of="gate" by="GATE-3" from="gate"/>"#,
+            r#"<sce:guarantee><sce:always req="POST-1" cond="!sent('#gate', 'gate.complaint')"/>
+            </sce:guarantee>"#,
+            r#"<sce:assume><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
+            </sce:assume>
+            <sce:guarantee><sce:recurs req="GATE-3" cond="sent('#post', 'post.revoke')"/>
+            </sce:guarantee>"#,
+        );
+        let of_itself = "`GATE-ENV-3` of `gate` by `GATE-3` of `gate`";
+        assert_eq!(
+            untranslated(&own),
+            [format!(
+                "the discharge of {of_itself}: `GATE-ENV-3` is an event that keeps coming \
+                 (<sce:recurs>), and the discharges of progress make a circle through it: \
+                 {of_itself}; progress is discharged in no circle of assumptions, so this has \
+                 no translation by composition, and the product judges it (docs/adr/0214, D14)"
+            )]
+        );
+
+        // The post's assumption of safety discharged by the gate, and the
+        // gate's of progress by the post: a circle of discharges, one of them
+        // of safety, which a guarantee of progress does not rest on.
+        let mixed = argued_over(
+            r#"<sce:discharge assume="POST-ENV-1" of="post" by="GATE-1" from="gate"/>
+            <sce:discharge assume="GATE-ENV-3" of="gate" by="POST-2" from="post"/>"#,
+            r#"<sce:assume><sce:always req="POST-ENV-1" cond="_event.name != 'post.revoke'"/>
+            </sce:assume>
+            <sce:guarantee><sce:recurs req="POST-2" cond="sent('#gate', 'gate.complaint')"/>
+            </sce:guarantee>"#,
+            r#"<sce:assume><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
+            </sce:assume>
+            <sce:guarantee><sce:always req="GATE-1" cond="!sent('#post', 'post.revoke')"/>
+            </sce:guarantee>"#,
+        );
+        let written = write(&mixed).expect("a composition");
+        assert_eq!(
+            assumption(&written, "GATE-ENV-3").senders[0].by,
+            By::Unpromised {
+                by: "POST-2".to_string(),
+                why: "the binding of `post` for `#gate` declares no `receipt: durable`: a \
+                      wire that may drop what it holds is owed no delivery, so that `post` \
+                      keeps sending an event is not that it keeps coming (docs/adr/0214, D6 \
+                      and D14)"
+                    .to_string(),
+            }
+        );
+    }
+
+    /// docs/adr/0214, D14: a guarantee that discharges an event that keeps
+    /// coming is an `<sce:recurs>` with no `unless` over what its machine
+    /// sent alone, of a member that sends the receiver events. Turns red if
+    /// one with an unless, which lets the machine stop, or one that reads a
+    /// state is taken to discharge, a guarantee the contract does not state
+    /// is passed over, or a machine that sends the receiver nothing is said
+    /// to discharge.
+    #[test]
+    fn what_a_discharge_of_progress_cannot_read_is_refused_by_name() {
+        let post = r#"<sce:assume><sce:recurs req="POST-ENV-1" cond="_event.name == 'post.revoke'"/>
+            </sce:assume>
+            <sce:guarantee><sce:always req="POST-1" cond="!sent('#gate', 'gate.complaint')"/>
+            </sce:guarantee>"#;
+        let gate = |guarantee: &str| {
+            format!(
+                r#"<sce:assume><sce:always req="GATE-ENV-1"
+                    cond="_event.name != 'gate.complaint'"/></sce:assume>
+                <sce:guarantee>{guarantee}</sce:guarantee>"#
+            )
+        };
+        let of_post = "the discharge of `POST-ENV-1` of `post` by `GATE-1` of `gate`";
+        for (guarantee, why) in [
+            (
+                r#"<sce:recurs req="GATE-1" cond="sent('#post', 'post.revoke')"
+                    unless="In('closed')"/>"#,
+                format!("`GATE-1` is written as <sce:recurs> with an unless, {ONLY_RECURS}"),
+            ),
+            (
+                r#"<sce:recurs req="GATE-1" cond="sent('#post', 'post.revoke') || In('open')"/>"#,
+                format!("`GATE-1`: {MORE_THAN_SENT}"),
+            ),
+        ] {
+            let documents = recontracted(
+                contracted(0, "guard_post.scxml", post),
+                1,
+                "guard_gate.scxml",
+                &gate(guarantee),
+            );
+            assert_eq!(untranslated(&documents), [format!("{of_post}: {why}")]);
+        }
+
+        let unknown = undeclared(&recontracted(
+            argued(
+                r#"<sce:discharge assume="POST-ENV-1" of="post" by="GATE-9" from="gate"/>
+                <sce:guarantee><sce:always req="GUARD-1" cond="!post.In('shut')"/>
+                </sce:guarantee>"#,
+            ),
+            0,
+            "guard_post.scxml",
+            post,
+        ));
+        assert_eq!(unknown.len(), 1, "{unknown:?}");
+        assert!(
+            unknown[0].starts_with(
+                "the discharge of `POST-ENV-1` of `post` by `GATE-9` of `gate`: the properties "
+            ) && unknown[0]
+                .ends_with("guard_gate_properties.scxml of `gate` guarantee no `GATE-9`"),
+            "{unknown:?}"
+        );
+        // The bell sends the post nothing.
+        let silent = undeclared(&recontracted(
+            argued(
+                r#"<sce:discharge assume="POST-ENV-1" of="post" by="BELL-1" from="bell"/>
+                <sce:guarantee><sce:always req="GUARD-1" cond="!post.In('shut')"/>
+                </sce:guarantee>"#,
+            ),
+            0,
+            "guard_post.scxml",
+            post,
+        ));
+        assert_eq!(
+            silent,
+            [
+                "the discharge of `POST-ENV-1` of `post` by `BELL-1` of `bell`: `bell` sends \
+                 `post` no event by the SCXML Event I/O Processor, so the guarantee discharges \
+                 nothing"
             ]
         );
     }
@@ -2723,7 +3415,8 @@ mod tests {
                         member: Some(0),
                         by: guarantee("STOCK-1", "Discharge1x1"),
                     }],
-                    outside: "Outside1".to_string(),
+                    outside: Some("Outside1".to_string()),
+                    progress: false,
                 },
                 Discharged {
                     req: "STOCK-ENV-1".to_string(),
@@ -2733,7 +3426,8 @@ mod tests {
                         member: Some(1),
                         by: guarantee("TALLY-1", "Discharge2x2"),
                     }],
-                    outside: "Outside2".to_string(),
+                    outside: Some("Outside2".to_string()),
+                    progress: false,
                 },
             ]
         );
