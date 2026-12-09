@@ -16063,7 +16063,7 @@ topology:
     /// the operator's answer of the record and of the list as the datamodel
     /// holds them, though the algorithm builds a record local or walks the
     /// list. Turns red if a call of such an algorithm is refused where it is
-    /// written (`algorithm_terms`' `Body::built` and `Body::foreach_list`), or
+    /// written (`algorithm_terms`' `Body::built` and `Body::foreach_sequence`), or
     /// a list is handed otherwise than as the `<data>` it is.
     #[test]
     fn a_document_hands_an_algorithm_a_record_and_a_list_it_keeps() {
