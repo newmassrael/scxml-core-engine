@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15; docs/adr/0156, D17: a property reads a field of the
+     record the locker publishes, of the observation and of the one before
+     it, in the form its model holds a record. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="published_values_record_properties">
+  <sce:machine src="published_values.scxml"/>
+  <sce:guarantee>
+    <sce:always req="REC-1" cond="slot.number &lt;= 2"/>
+    <sce:always req="REC-2" cond="!In('held') || slot.open"/>
+    <sce:always req="REC-3" cond="In('held') || !slot.open"/>
+    <sce:step req="REC-4" cond="previous(slot).number &lt;= slot.number"/>
+  </sce:guarantee>
+</scxml>

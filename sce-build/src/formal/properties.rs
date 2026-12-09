@@ -3752,6 +3752,31 @@ fn compared(op: Comparison, l: Typed<Tla>, r: Typed<Tla>) -> Result<Typed<Tla>, 
     written_value(&computation).map(|tla| reads(tla, Ty::Bool))
 }
 
+/// The field `field` of `read`, a record the model holds (docs/adr/0156,
+/// D17), written as the model writes a field of a record of the machine's
+/// own, of the type its kind is read as ([`Ty::of_held`]).
+fn field_of(read: Typed<Tla>, field: &str) -> Result<Typed<Tla>, String> {
+    let Ty::Value(Held::Record { alias, fields }) = &read.ty else {
+        return Err(format!(
+            "`.{field}` of {}, and a property reads a field of a record alone",
+            read.ty.word()
+        ));
+    };
+    let Some((_, kind)) = fields.iter().find(|(name, _)| name == field) else {
+        return Err(format!("`{field}` is no field of the record `{alias}`"));
+    };
+    let ty = Ty::of_held(kind);
+    let record = Computation::Local {
+        term: read.term.written().operand(),
+        held: Held::Record {
+            alias: alias.clone(),
+            fields: fields.clone(),
+        },
+    };
+    written_value(&Computation::Field(Box::new(record), field.to_string()))
+        .map(|tla| reads(tla, ty))
+}
+
 /// `len(v)` of a value a condition reads (docs/adr/0187, D1): the UTF-8
 /// bytes of a text, the bytes of a byte string, and how many a list, a map
 /// or a set holds, written as the model writes the length of a value of the
@@ -3907,12 +3932,19 @@ impl Scope for PropertyScope<'_> {
                 ExprKind::Member { object: inner, .. }
                     if matches!(&inner.kind, ExprKind::Ident(name) if name == "_event")
             );
-            return Err(if of_event {
-                "a member of _event other than its name, which the observation does not hold"
-            } else {
-                "a member of what is neither _event nor an observer, which has no translation"
+            if of_event {
+                return Err(
+                    "a member of _event other than its name, which the observation does not hold"
+                        .to_string(),
+                );
             }
-            .to_string());
+            // A field of a record read through another field, an observer's
+            // `<data>` or `previous()` (`slot.owner.name`).
+            let Some(field) = property else {
+                return Err("a computed member, which has no translation".to_string());
+            };
+            let read = document_model::translate(object, self)?;
+            return field_of(read, field);
         };
         match (name.as_str(), property) {
             ("_event", Some("name")) => match self.reading {
@@ -3939,6 +3971,13 @@ impl Scope for PropertyScope<'_> {
             (id, Some(field)) => {
                 if let Some(variant) = self.variant(id, field) {
                     return variant;
+                }
+                // A field of a record the machine holds (`slot.number`).
+                if self.observer(id).is_none()
+                    && self.world.facts.data.iter().any(|(known, _)| known == id)
+                {
+                    let read = self.ident(id)?;
+                    return field_of(read, field);
                 }
                 if self.of_the_machine(format!("{id}.{field}")) {
                     return Err(OF_THE_MACHINE.to_string());
@@ -5834,6 +5873,56 @@ mod tests {
             "`ENUM-3` (<sce:always>): `Mode.gone` is no variant of the enum",
             "`ENUM-4` (<sce:always>): compares a value of the enum `Mode` with an event name, \
              which are of no one type",
+        ] {
+            assert!(found.contains(expected), "missing {expected:?} in\n{found}");
+        }
+    }
+
+    /// docs/adr/0115, D15; docs/adr/0156, D17: a property reads a field of a
+    /// record the machine publishes as the model reads a field of a record
+    /// of the machine's own, of the type its kind is read as, through the
+    /// record's name and through `previous()` of it. Turns red if a record
+    /// `<data>` is no data a property reads, a member of a `<data>` is read
+    /// as one of an observer, or a field of what is no name is refused.
+    #[test]
+    fn a_property_reads_a_field_of_a_record_the_machine_publishes() {
+        let module = written_of(
+            "published_values_record_properties.scxml",
+            "published_values_exploration.scxml",
+        );
+        for expected in [
+            "obs.data.slot.number <= 2",
+            "obs.data.slot.open",
+            "before.observation.data.slot.number <= obs.data.slot.number",
+        ] {
+            assert!(
+                module.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                module.text
+            );
+        }
+    }
+
+    /// docs/adr/0156, D17: a field is read of a record alone and by a name
+    /// its schema declares, and a record is compared with a record alone.
+    /// Turns red if a field the schema does not declare or a field of a text
+    /// is read, or a record is compared with an integer.
+    #[test]
+    fn a_field_is_read_of_a_record_by_a_name_its_schema_declares() {
+        let body = r#"<sce:guarantee>
+                <sce:always req="REC-1" cond="slot.width === 0"/>
+                <sce:always req="REC-2" cond="holder.size === 0"/>
+                <sce:always req="REC-3" cond="slot === 0"/>
+            </sce:guarantee>"#;
+        let (code, found) = refusals_of(write(&published_values_with(body)));
+        assert_eq!(code, "no-translation", "{found:?}");
+        let found = found.join("\n");
+        for expected in [
+            "`REC-1` (<sce:always>): `width` is no field of the record `Slot`",
+            "`REC-2` (<sce:always>): `.size` of a string[8], and a property reads a field of \
+             a record alone",
+            "`REC-3` (<sce:always>): compares a record `Slot` with an integer, which are of \
+             no one type",
         ] {
             assert!(found.contains(expected), "missing {expected:?} in\n{found}");
         }
