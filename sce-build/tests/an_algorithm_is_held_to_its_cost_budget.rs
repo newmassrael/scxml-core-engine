@@ -271,6 +271,34 @@ fn path_lowered(name: &str) {
         .unwrap_or_else(|e| panic!("the Interpreter refused {name}: {}", e.error));
 }
 
+/// The stable cut of a causal route indexes `known` once, so no walk of it
+/// stands inside another: a call of it is within the default budget of a call
+/// at the bounds its parameters state, and it declares no budget of its own.
+#[test]
+fn the_stable_cut_is_within_the_default_budget_of_a_call() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stdlib/mesh/causal_cut.scxml");
+    let text = std::fs::read_to_string(&path).expect("the stable cut reads");
+    let parsed = parse(&text);
+    let cost = match document_cost(
+        &parsed.document,
+        &parsed.imports,
+        path.parent().expect("the stable cut is in a directory"),
+    ) {
+        Some(ImportCost::Algorithm(cost)) => cost,
+        other => panic!("an algorithm has a cost: {other:?}"),
+    };
+    assert_eq!(cost.budget, None, "the stable cut declares no budget");
+    let value = cost
+        .term
+        .at_build()
+        .unwrap_or_else(|| panic!("the term {} has no value at the build", cost.term));
+    assert!(
+        value <= u128::from(DEFAULT_CALL_BUDGET),
+        "the term {} is {value} ticks, past the default budget of a call",
+        cost.term
+    );
+}
+
 /// A budget is a positive number of ticks: one that is not is refused where the
 /// signature is read, never read as the default.
 #[test]
