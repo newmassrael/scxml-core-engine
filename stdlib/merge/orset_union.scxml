@@ -28,6 +28,10 @@
     <sce:param name="a" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <sce:param name="b" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <sce:return type="list&lt;record:Entry&gt;[merge_entries=1024]" may-fail="true"/>
+    <!-- A call costs at most about |a| * |b| * 28 ticks, 2.8e7 at the bounds
+         its parameters state (docs/adr/0169, D2 item 5): past the default
+         budget of a call, so the budget it needs is declared. -->
+    <sce:budget ticks="67108864"/>
   </sce:signature>
   <sce:body>
     <sce:var name="out" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>

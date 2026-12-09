@@ -37,6 +37,10 @@
   <sce:signature>
     <sce:param name="data" type="bytes[65536]"/>
     <sce:return type="bytes[32]"/>
+    <!-- A call costs at most about 1025 * 64 * 4 * 74 ticks, 1.9e7 at the
+         bounds its parameters state (docs/adr/0169, D2 item 5): past the
+         default budget of a call, so the budget it needs is declared. -->
+    <sce:budget ticks="67108864"/>
   </sce:signature>
   <sce:const name="ROUND_CONSTANTS" type="array&lt;u32, 64&gt;" sce:compute-at="build">
     <sce:fold range="0..64" as="i" elem-type="uint32">
