@@ -3290,6 +3290,53 @@ mod tests {
         );
     }
 
+    /// docs/adr/0214, the amendment of 2026-12-09, S14: an event from outside
+    /// names the origins it may come with, one `<sce:origin>` each, the empty
+    /// origin written `<sce:origin/>`, in document order and beside its
+    /// values. Turns red if an origin is read otherwise than written, an event
+    /// that names none is given an entry, the empty origin is dropped, or an
+    /// origin written twice is taken.
+    #[test]
+    fn an_event_from_outside_names_the_origins_it_may_come_with() {
+        let named = EXPLORATION.replace(
+            r#"<sce:event name="coin"/>"#,
+            r#"<sce:event name="coin">
+                <sce:origin>mesh://phone/1</sce:origin>
+                <sce:value>{}</sce:value>
+                <sce:origin/>
+            </sce:event>"#,
+        );
+        let ForgeDocument::Exploration(explored) = forge(&named, "turnstile_exploration") else {
+            panic!("an exploration document");
+        };
+        let origins: Vec<(&str, Vec<&str>)> = explored
+            .origins
+            .iter()
+            .map(|named| {
+                (
+                    named.name.as_str(),
+                    named.origins.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(origins, [("coin", vec!["mesh://phone/1", ""])]);
+        assert_eq!(explored.payloads.len(), 1, "the values beside the origins");
+        let ForgeDocument::Exploration(unnamed) = forge(EXPLORATION, "turnstile_exploration")
+        else {
+            panic!("an exploration document");
+        };
+        assert!(unnamed.origins.is_empty());
+        let twice = EXPLORATION.replace(
+            r#"<sce:event name="push"/>"#,
+            r#"<sce:event name="push"><sce:origin>a</sce:origin><sce:origin> a </sce:origin></sce:event>"#,
+        );
+        assert!(crate::forge::parser::parse_forge_with_imports(
+            &twice,
+            crate::DocumentLabel::symmetric("turnstile_exploration")
+        )
+        .is_err());
+    }
+
     /// docs/adr/0214, D7 and D8: a properties document and an exploration
     /// may be of a deployment of machines in place of one machine, and an
     /// exploration of one then names the machines of the product, each with
