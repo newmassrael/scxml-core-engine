@@ -1019,6 +1019,13 @@ pub(crate) fn hold_uses(
             if uses == Uses::TypesOnly {
                 continue;
             }
+            // A budget of a generic's bound parameters (docs/adr/0169, D2
+            // item 5) uses each it names.
+            if sce_element && local == "budget" && attr.name() == "ticks" {
+                for name in crate::forge::budget::DeclaredBudget::parameters_in(value) {
+                    met(name, Sort::Bound)?;
+                }
+            }
             if holds_a_bound(local, sce_element, &attr) {
                 if let Ok(bound) = Bound::read(value) {
                     hold_expression(&bound, scope, &place)

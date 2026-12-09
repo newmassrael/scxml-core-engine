@@ -36,6 +36,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::forge::bound_expr::BoundExpr;
+use crate::forge::budget::DeclaredBudget;
 use crate::forge::error::{ForgeError, ValidationError};
 use crate::forge::expr::{parse_to_ast, BinOp, ExprKind, TypedExpr};
 use crate::forge::generator::ImportContext;
@@ -229,6 +231,16 @@ pub fn at_limits(term: &Term) -> String {
 /// (`judge_algorithm_body`), with what each import costs read where the
 /// import is enriched.
 pub fn check(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeError> {
+    // A budget of a generic's bound parameters has no value until an
+    // instance gives each its number: the generic is compared once where it
+    // is read (`check_generic`), and each instance is the document it is.
+    if m.signature
+        .budget
+        .as_ref()
+        .is_some_and(DeclaredBudget::over_parameters)
+    {
+        return Ok(());
+    }
     let known = import_costs(imports);
     let cost = algorithm_cost(m, &known);
     match over_budget(
@@ -239,6 +251,64 @@ pub fn check(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeE
         Some(refusal) => Err(refusal.into()),
         None => Ok(()),
     }
+}
+
+/// The cost of a call of `m`, a generic that imports nothing and declares
+/// only bound parameters, compared once where it is read (docs/adr/0169, D2
+/// item 5): its term, each length a bound parameter bounds read as the
+/// parameter's expression, held to its budget, a term of the same parameters,
+/// coefficient by coefficient. Where every arm of the term is at most the
+/// budget so, the cost of a call is within the budget at every instance, since
+/// every atom is a natural. Where the term and the budget read no parameter,
+/// every instance costs what the generic does and is held to the same budget,
+/// so a term past it is refused here, at the generic's own line, with no
+/// instance. Every other generic is judged on each instance, as the document it
+/// is generated as.
+///
+/// A generic that imports, or takes an algorithm parameter, calls what this
+/// read gives no cost, and a value of a type parameter is a shape whose
+/// operations the term counts as one tick where an instance's argument may be
+/// a text an operation walks: each is judged on its instances alone, and the
+/// caller asks this of none of them.
+pub fn check_generic(m: &AlgorithmModel) -> Result<(), ValidationError> {
+    let cost = algorithm_cost(m, &[]);
+    let declared = m.signature.budget.as_ref();
+    let budget = declared.map_or_else(
+        || BoundExpr::natural(DEFAULT_CALL_BUDGET),
+        DeclaredBudget::form,
+    );
+    if within_at_every_instance(&cost.term, &budget) {
+        return Ok(());
+    }
+    if budget.constant_value().is_none() {
+        return Ok(());
+    }
+    match over_budget(
+        &format!("algorithm '{}'", m.name),
+        &cost.term,
+        Budget::Call(declared.map(|budget| budget.ticks)),
+    ) {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
+
+/// Whether `term`, the cost of a generic, is at most `budget` at every
+/// instance: each of its arms, read as an expression of the bound parameters,
+/// at most `budget` coefficient by coefficient. A length with no bound and no
+/// expression of the parameters leaves the term unread, and so not within.
+pub fn within_at_every_instance(term: &Term, budget: &BoundExpr) -> bool {
+    let arms = term.arms_over(&|atom| match atom {
+        Atom::Limit { value, .. } => Some(BoundExpr::natural(*value)),
+        Atom::Size {
+            over: Some(expr), ..
+        } => Some(expr.clone()),
+        Atom::Size {
+            bound: Some(bound), ..
+        } => Some(BoundExpr::natural(*bound)),
+        Atom::Size { .. } => None,
+    });
+    arms.is_some_and(|arms| arms.iter().all(|arm| arm.at_most(budget)))
 }
 
 /// What a call of `m` costs, with `imports` what each of its imports costs, by
@@ -546,7 +616,22 @@ fn fixed_length(of: &str, bound: Option<&Bound>) -> Term {
             value: u64::from(*max),
         }),
         Some(bound) => Term::constant(u128::from(bound.max)),
-        None => Term::atom(Atom::unbounded(of)),
+        None => Term::atom(over_parameters(of, bound)),
+    }
+}
+
+/// The length of `of`, with no value at this build: the expression of a
+/// generic's bound parameters `bound` is written as kept beside it, where it
+/// is one, so a generic's cost is compared with its budget once
+/// ([`check_generic`]).
+fn over_parameters(of: &str, bound: Option<&Bound>) -> Atom {
+    Atom::Size {
+        of: of.to_string(),
+        bound: None,
+        limit: None,
+        over: bound
+            .filter(|bound| bound.open.is_none())
+            .and_then(|bound| bound.expr.clone()),
     }
 }
 
@@ -558,8 +643,9 @@ fn param_length(name: &str, bound: Option<&Bound>) -> Term {
             of: name.to_string(),
             bound: Some(u64::from(bound.max)),
             limit: bound.limit.clone(),
+            over: None,
         }),
-        None => Term::atom(Atom::unbounded(name)),
+        None => Term::atom(over_parameters(name, bound)),
     }
 }
 
@@ -660,7 +746,9 @@ fn operand(e: &TypedExpr, src: &str) -> String {
 /// callee's term is named after the callee.
 fn substituted(alias: &str, callee: &AlgorithmCost, arguments: &[Shape]) -> Term {
     callee.term.substitute(&|atom: &Atom| match atom {
-        Atom::Size { of, bound, limit } => {
+        Atom::Size {
+            of, bound, limit, ..
+        } => {
             let argument = callee
                 .params
                 .iter()
@@ -669,10 +757,13 @@ fn substituted(alias: &str, callee: &AlgorithmCost, arguments: &[Shape]) -> Term
                 .and_then(length);
             match argument {
                 Some(size) if size.at_build().is_some() || bound.is_none() => Some(size.clone()),
+                // An expression of the callee's own bound parameters is
+                // nothing of the caller's: the length has its bound or none.
                 _ => Some(Term::atom(Atom::Size {
                     of: format!("{alias}.{of}"),
                     bound: *bound,
                     limit: limit.clone(),
+                    over: None,
                 })),
             }
         }

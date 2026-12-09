@@ -28,6 +28,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::forge::bound_expr::BoundExpr;
+
 /// The most polynomials a term keeps before it merges them.
 pub const MAX_ARMS: usize = 32;
 
@@ -44,7 +46,10 @@ pub enum Atom {
     /// The length of the collection `of` names: a parameter, or an expression
     /// whose length the term is written over. `bound` is the most it holds at
     /// this build, `None` where nothing states one; `limit` names the limit
-    /// the bound is, where it is one.
+    /// the bound is, where it is one; `over` the expression of a generic's
+    /// bound parameters the bound is written as (docs/adr/0192, D1), where it
+    /// is one, which has no value until an instance gives each parameter its
+    /// number.
     Size {
         /// What the length is of, as written.
         of: String,
@@ -52,6 +57,8 @@ pub enum Atom {
         bound: Option<u64>,
         /// The limit the bound is, if it names one.
         limit: Option<String>,
+        /// The expression of bound parameters the bound is, if it is one.
+        over: Option<BoundExpr>,
     },
 }
 
@@ -62,6 +69,7 @@ impl Atom {
             of: of.to_string(),
             bound: None,
             limit: None,
+            over: None,
         }
     }
 
@@ -77,7 +85,9 @@ impl Atom {
     fn tree(&self) -> serde_json::Value {
         match self {
             Self::Limit { name, value } => serde_json::json!({ "limit": name, "value": value }),
-            Self::Size { of, bound, limit } => {
+            Self::Size {
+                of, bound, limit, ..
+            } => {
                 let bound = match (bound, limit) {
                     (Some(value), Some(name)) => {
                         serde_json::json!({ "limit": name, "value": value })
@@ -239,6 +249,31 @@ impl Term {
     /// length it reads has no bound.
     pub fn at_build(&self) -> Option<u128> {
         self.value(&Atom::at_build)
+    }
+
+    /// Each polynomial of the term as a bound expression (docs/adr/0192, D2),
+    /// each atom written as `atom` writes it: the arms a generic's cost is
+    /// compared by, coefficient by coefficient, with its budget
+    /// (docs/adr/0169, D2 item 5). `None` where `atom` writes no atom the
+    /// term reads, or a coefficient passes 2^64 - 1.
+    pub fn arms_over(&self, atom: &dyn Fn(&Atom) -> Option<BoundExpr>) -> Option<Vec<BoundExpr>> {
+        self.arms
+            .iter()
+            .map(|arm| {
+                let mut sum = BoundExpr::natural(0);
+                for (monomial, coefficient) in arm {
+                    let mut product = BoundExpr::natural(u64::try_from(*coefficient).ok()?);
+                    for (read, power) in monomial {
+                        let factor = atom(read)?;
+                        for _ in 0..*power {
+                            product = product.times(&factor)?;
+                        }
+                    }
+                    sum = sum.plus(&product)?;
+                }
+                Some(sum)
+            })
+            .collect()
     }
 
     /// Each atom the term reads, once, in order.
@@ -495,6 +530,7 @@ mod tests {
             of: of.to_string(),
             bound: Some(bound),
             limit: None,
+            over: None,
         })
     }
 

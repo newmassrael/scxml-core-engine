@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// One factor of a product of a [`BoundExpr`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BoundAtom {
     /// `$name`, a bound parameter of the document.
     Param(String),
@@ -47,7 +47,7 @@ type Product = Vec<BoundAtom>;
 /// atoms with its coefficient, at least 1, and the natural added to them.
 /// Built only by [`BoundExpr::read`] and the arithmetic below, which keep the
 /// form, so two values are equal exactly where their normal forms are.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BoundExpr {
     terms: BTreeMap<Product, u64>,
     constant: u64,
@@ -201,6 +201,21 @@ impl BoundExpr {
     /// The natural added to the products.
     pub fn constant(&self) -> u64 {
         self.constant
+    }
+
+    /// Whether the expression is at most `other` coefficient by coefficient:
+    /// each of its products of a coefficient at most the one `other` holds
+    /// the product with, and its constant at most `other`'s. Every atom is
+    /// a natural, so it is then at most `other` at every value of the
+    /// parameters (docs/adr/0169, D2 item 5: a generic compared once).
+    pub fn at_most(&self, other: &Self) -> bool {
+        self.constant <= other.constant
+            && self.terms.iter().all(|(product, coefficient)| {
+                other
+                    .terms
+                    .get(product)
+                    .is_some_and(|held| held >= coefficient)
+            })
     }
 
     /// Whether the two hold the same products, each of the same coefficient:

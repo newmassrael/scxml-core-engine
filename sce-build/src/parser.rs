@@ -488,7 +488,7 @@ fn root_budget(
             },
         ));
     }
-    crate::forge::parser::read_budget_ticks(&first, diag_label).map(Some)
+    crate::forge::parser::read_budget_ticks(&first, diag_label, false).map(Some)
 }
 
 /// Whether `name` may name a kind of host handle (docs/adr/0111, D3): an
