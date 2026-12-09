@@ -4540,10 +4540,9 @@ impl<'a> Plan<'a> {
             // The chain of the memberships as the one walk every arm refines
             // (docs/adr/0065 §6 R6a).
             match (holds_chain(group, f), self.child(f)) {
-                (true, Some(child)) => format!(
-                    "{RUNTIME_CODEC}::BoundedIter<impl Iterator<Item = impl {}> + Clone, {}>",
-                    child.trait_path,
-                    super::rust_bound_most(codec_totality::list_bound(f, &self.m().fields))
+                (true, Some(child)) => list_walk_type(
+                    &child.trait_path,
+                    &super::rust_bound_most(codec_totality::list_bound(f, &self.m().fields)),
                 ),
                 _ => self.member_value_type(f),
             }
@@ -4749,10 +4748,9 @@ impl<'a> Plan<'a> {
                 self.name(),
                 &field.id,
                 &law,
-                format!(
-                    "{RUNTIME_CODEC}::BoundedIter<impl Iterator<Item = impl {}> + Clone, {}>",
-                    self.child_of_plan(codec).trait_path,
-                    super::rust_bound_args(bound)
+                list_walk_type(
+                    &self.child_of_plan(codec).trait_path,
+                    &super::rust_bound_args(bound),
                 ),
             ),
             // Within the field's bound (docs/adr/0077 §3), counted in bytes: the
@@ -8815,9 +8813,34 @@ fn shl(value: &str, bit: u32) -> String {
     }
 }
 
+/// The type a source's accessor returns for a list whose entries say
+/// `entry_trait`, within the bound `bound` (its `MAX`, or its `MAX, MIN`): the
+/// runtime's `BoundedIter` over a walk that counts its own entries
+/// (`ExactSizeIterator`), so the count a codec writes before the entries is the
+/// length of the walk it then writes, and the walk holds no count beside it
+/// that the entries could disagree with. A source whose entries are not
+/// counted by their own walk presents them through `BoundedIter::counting`.
+fn list_walk_type(entry_trait: &str, bound: &str) -> String {
+    format!(
+        "{RUNTIME_CODEC}::BoundedIter<impl ExactSizeIterator<Item = impl {entry_trait}> + Clone, {bound}>"
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{domain_runs, mentions};
+    use super::{domain_runs, list_walk_type, mentions};
+
+    /// A list's walk is typed as one that counts its own entries, so the
+    /// length a codec writes before the entries is read from the walk it
+    /// writes: no source can hand a walk whose count stands beside it.
+    #[test]
+    fn a_list_is_presented_as_a_walk_that_counts_its_own_entries() {
+        assert_eq!(
+            list_walk_type("super::entry::EntryForm", "{ usize::MAX }, 1"),
+            "::sce_forge_runtime::codec::BoundedIter<impl ExactSizeIterator<Item = impl \
+             super::entry::EntryForm> + Clone, { usize::MAX }, 1>"
+        );
+    }
 
     /// A local is named where it stands alone, not as a member or a part of
     /// another name.
