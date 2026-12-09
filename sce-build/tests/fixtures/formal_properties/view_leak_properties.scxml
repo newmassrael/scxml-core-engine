@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D7 and D10: what the leak states of what each person
+     reads, as the desk does. LEAK-1, its value for a person, holds as the
+     desk's does; LEAK-2, what it publishes, is broken: on count it publishes
+     how many projects it holds, a filtered table, so a copy without a
+     project a person may not read publishes another count. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="view_leak_properties">
+  <sce:machine src="view_leak.scxml"/>
+  <sce:guarantee>
+    <sce:noninterference req="LEAK-1" view="Desk"/>
+    <sce:noninterference req="LEAK-2"/>
+  </sce:guarantee>
+</scxml>

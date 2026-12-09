@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D7 and D10: what the desk promises of what each person
+     reads. DESK-1, the desk's value for a person is the same whatever is in
+     the tables that person may not read; DESK-2, what the desk publishes and
+     sends is the same whatever is in its filtered tables. Each is judged on
+     the self-composition of the desk's model. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="view_desk_properties">
+  <sce:machine src="view_desk.scxml"/>
+  <sce:guarantee>
+    <sce:noninterference req="DESK-1" view="Desk"/>
+    <sce:noninterference req="DESK-2"/>
+  </sce:guarantee>
+</scxml>

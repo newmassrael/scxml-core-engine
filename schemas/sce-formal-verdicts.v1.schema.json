@@ -101,7 +101,7 @@
             "required": ["req", "form"],
             "properties": {
               "req": { "type": "string", "minLength": 1 },
-              "form": { "enum": ["always", "step", "recurs", "leads-to", "possible", "refines"] },
+              "form": { "enum": ["always", "step", "recurs", "leads-to", "possible", "refines", "noninterference"] },
               "witness": {
                 "description": "For a possibility that holds, a run to a state where its condition holds, as the scenario every lane replays, in the run trace form.",
                 "type": "object",

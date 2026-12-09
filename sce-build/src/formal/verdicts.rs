@@ -1235,6 +1235,17 @@ pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<()
         .iter()
         .flat_map(|refinement| &refinement.modules)
         .map(|(module, text)| (module.as_str(), text.as_str()));
+    // docs/adr/0151, D7 and D10: the self-composed module and the module of
+    // its environment, which the runs of a statement of two runs read.
+    let composed = written.composed.iter().flat_map(|composed| {
+        [
+            (
+                composed.module.module.as_str(),
+                composed.module.text.as_str(),
+            ),
+            (composed.environment.as_str(), composed.text.as_str()),
+        ]
+    });
     for (module, text) in [
         (
             written.machine.module.as_str(),
@@ -1246,6 +1257,7 @@ pub(super) fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<()
     ]
     .into_iter()
     .chain(promise)
+    .chain(composed)
     {
         stage_module(dir, module, text)?;
     }
@@ -1672,6 +1684,42 @@ impl Runner<'_> {
         }
     }
 
+    /// One run of the self-composition checking `invariant`, the invariant
+    /// of a statement of two runs (docs/adr/0151, D7 and D10), over the
+    /// module of its environment; refused where either copy passed a queue's
+    /// capacity, as [`Runner::run_module`] refuses one, and never made where
+    /// the properties state no such statement.
+    fn run_composed(&self, invariant: &str) -> Result<tlc::Answer, FormalError> {
+        let Some(composed) = &self.written.composed else {
+            return Err(FormalError::ToolUnavailable {
+                tool: "TLC".to_string(),
+                detail: format!(
+                    "{invariant} is the invariant of a statement of two runs, and the \
+                     properties module holds no self-composition to check it on"
+                ),
+            });
+        };
+        let module = composed.environment.as_str();
+        if let Some(refused) = beyond_tlc(module, &self.written.machine) {
+            return Err(refused);
+        }
+        let config_name = format!("{module}.cfg");
+        let answer = tlc::run(&tlc::Run {
+            tools: self.tools,
+            sources: self.sources,
+            module,
+            config_name: &config_name,
+            config_text: &self.written.composed_config(invariant),
+            extra: &[],
+            resources: self.resources,
+            write_graph: false,
+        })?;
+        match overflowed_past(module, &answer, &[super::self_composed::NO_OVERFLOW]) {
+            Some(refused) => Err(refused),
+            None => Ok(answer),
+        }
+    }
+
     /// What a run of its own says of `operator`, judged as `judged`, with
     /// the scenario of a violation where `scenario` is asked, and the number
     /// of the run that found the violation it says, where it says one: a
@@ -1706,6 +1754,15 @@ impl Runner<'_> {
                     tlc::LIVENESS
                 };
                 (answer, violated)
+            }
+            // docs/adr/0151, D7 and D10: an invariant of the self-composition,
+            // whose violation is TLC's account of a pair of runs: no lane
+            // replays two runs as one, so it has no scenario.
+            Judged::Noninterference => {
+                let answer = self.run_composed(operator)?;
+                let verdict = classify(&answer, tlc::SAFETY, holding);
+                let run = matches!(verdict, Verdict::Violated { .. }).then_some(answer.run);
+                return Ok((verdict, run));
             }
             Judged::Possible => {
                 let decided = self
@@ -1920,9 +1977,17 @@ fn account(output: &str) -> String {
 /// checked, and no lane could replay its last step. None where TLC found no
 /// such state.
 fn overflowed(module: &str, answer: &tlc::Answer) -> Option<FormalError> {
+    overflowed_past(module, answer, &[NO_OVERFLOW, COPIES_NO_OVERFLOW])
+}
+
+/// [`overflowed`] of a run whose invariants that no queue passes its
+/// capacity are `invariants`: the machine's, and its copies' where it
+/// composes a child (docs/adr/0214, S20); the self-composition's states it
+/// of both copies (docs/adr/0151, D7 and D10).
+fn overflowed_past(module: &str, answer: &tlc::Answer, invariants: &[&str]) -> Option<FormalError> {
     tlc::violated_invariants(&answer.output)
         .iter()
-        .any(|name| name == NO_OVERFLOW || name == COPIES_NO_OVERFLOW)
+        .any(|name| invariants.contains(&name.as_str()))
         .then(|| FormalError::Verdict {
             manifest: module.to_string(),
             runs: 1,
@@ -2413,6 +2478,17 @@ mod tests {
             other => panic!("expected formal/property-refused, got {other:?}"),
         }
         let held = judgement(vec![("REF-1", "refines", Verdict::HoldsOfTheWholeSpace)]);
+        assert_eq!(schema_errors(&held.to_text()), Vec::<String>::new());
+        assert!(held.failure("p.scxml").is_none());
+    }
+
+    /// docs/adr/0151, D7 and D10: a statement of two runs is recorded in its
+    /// own form, held and violated alike. Turns red if the schema refuses the
+    /// form the judge writes for it.
+    #[test]
+    fn a_statement_of_two_runs_is_recorded_in_its_form() {
+        let form = super::super::properties::NONINTERFERENCE_FORM;
+        let held = judgement(vec![("NI-1", form, Verdict::HoldsOfTheWholeSpace)]);
         assert_eq!(schema_errors(&held.to_text()), Vec::<String>::new());
         assert!(held.failure("p.scxml").is_none());
     }

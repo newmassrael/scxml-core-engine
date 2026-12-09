@@ -484,6 +484,18 @@ impl Runner<'_> {
                     None,
                 ))
             }
+            // docs/adr/0151, D7 and D10: a statement of two runs is of one
+            // machine's self-composition.
+            Judged::Noninterference => {
+                return Ok((
+                    Verdict::NotJudged {
+                        why: "a statement of two runs is of one machine's self-composition, and \
+                              is judged of no product"
+                            .to_string(),
+                    },
+                    None,
+                ))
+            }
         };
         let verdict = self.placed(classify(&answer, violated, holding), &answer.output);
         let run = matches!(verdict, Verdict::Violated { .. }).then_some(answer.run);

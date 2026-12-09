@@ -660,6 +660,10 @@ pub enum Judged {
     /// specification the refinement is judged under (docs/adr/0156, D6):
     /// `<sce:refines>`.
     Refinement,
+    /// An invariant of the self-composition of the machine's model, under
+    /// the specification of its statement ([`super::self_composed`];
+    /// docs/adr/0151, D7 and D10): `<sce:noninterference>`.
+    Noninterference,
 }
 
 impl Judged {
@@ -769,11 +773,32 @@ fn together_text(overflow: &str, invariants: &[&str], properties: &[&str]) -> St
 /// predicates extends ([`PropertiesModule::carrying_module`]).
 const SPECIFIED_BY: (&str, &str, &str) = ("PInit", "PNext", "pvars");
 
+/// The form a statement of two runs is reported in.
+pub const NONINTERFERENCE_FORM: &str = "noninterference";
+
+/// What the properties' environment gives the viewers a self-composition
+/// keeps (docs/adr/0151, step 4 of its order).
+const PROP_VIEWERS: &str = "PropViewers";
+
+/// The self-composition a statement of two runs is judged on (docs/adr/0151,
+/// D7 and D10): the self-composed module of the machine, and the module that
+/// extends it with the properties' environment, which every such run checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Composed {
+    pub module: super::self_composed::SelfComposed,
+    /// The name of the module of the environment and its text.
+    pub environment: String,
+    pub text: String,
+}
+
 /// The properties of one machine as TLA+, and what judges each.
 #[derive(Debug, Clone)]
 pub struct PropertiesModule {
     /// The machine's own model, as `sce-codegen model` writes it.
     pub machine: DocumentModel,
+    /// The self-composition the statements of two runs are judged on, where
+    /// the properties state one (docs/adr/0151, D7 and D10).
+    pub composed: Option<Composed>,
     /// The module's name and its text.
     pub module: String,
     pub text: String,
@@ -1352,31 +1377,8 @@ impl PropertiesModule {
 
     /// The configuration of a run of `spec` checking `check`.
     pub fn config(&self, spec: Spec, check: Check<'_>) -> String {
-        // The machine's flat module writes Appendix D's tables, and its module
-        // substitutes each into every instance of the semantics
-        // (docs/adr/0156, D17): a run gives the scxml element, the
-        // environment, and every part of the semantics and of the value
-        // modules in, as the semantics is the recommendation's.
-        let mut text = format!("SPECIFICATION {}\nCONSTANTS\n", spec.name());
-        text.push_str(&format!("    Root = {ROOT}\n"));
-        if self.arrives_settled {
-            // docs/adr/0115, D15: the environment waits for the machine to
-            // settle, and no count of arrivals is named.
-            text.push_str(
-                "    Outside <- PropOutside\n    MaxOutside = 0\n    ArriveSettled = TRUE\n",
-            );
-        } else {
-            text.push_str(
-                "    Outside <- PropOutside\n    MaxOutside <- PropMaxOutside\n    ArriveSettled = FALSE\n",
-            );
-        }
-        for part in PARTS.iter().chain(VALUE_PARTS.iter()) {
-            text.push_str(&format!("    {part} = TRUE\n"));
-        }
-        text.push_str(&format!("    {CUT_TO_TLC} = TRUE\n"));
-        // The machine's flat module holds its queues in as many slots as the
-        // document's capacities, and a run gives it those capacities.
-        text.push_str(&capacity_constants(self.machine.tables.capacities));
+        let mut text = format!("SPECIFICATION {}\n", spec.name());
+        text.push_str(&self.constants());
         // Past its capacity a queue of the machine's flat module is no longer
         // Appendix D's (docs/adr/0156, D17), so every run checks that none is
         // passed, beside what it checks: `super::verdicts` refuses a run that
@@ -1402,6 +1404,58 @@ impl PropertiesModule {
             Check::Nothing => text.push_str(&format!("INVARIANT\n    {overflow}\n")),
         }
         text.push_str("CHECK_DEADLOCK FALSE\n");
+        text
+    }
+
+    /// The configuration of the run that checks `invariant`, the invariant
+    /// of a statement of two runs, on the self-composition (docs/adr/0151,
+    /// D7 and D10): the constants of every run, every part of a view's plan
+    /// in, and the viewers the environment gives, under the specification of
+    /// the statement, with neither copy passing a queue's capacity.
+    pub fn composed_config(&self, invariant: &str) -> String {
+        let mut text = format!(
+            "SPECIFICATION {}\n",
+            super::self_composed::spec_of(invariant)
+        );
+        text.push_str(&self.constants());
+        for part in super::view_model::PARTS {
+            text.push_str(&format!("    {part} = TRUE\n"));
+        }
+        text.push_str(&format!(
+            "    {} <- {PROP_VIEWERS}\nINVARIANTS\n    {invariant}\n    {}\nCHECK_DEADLOCK FALSE\n",
+            super::view_model::VIEWERS,
+            super::self_composed::NO_OVERFLOW
+        ));
+        text
+    }
+
+    /// The CONSTANTS section every run of the machine's module gives.
+    fn constants(&self) -> String {
+        // The machine's flat module writes Appendix D's tables, and its module
+        // substitutes each into every instance of the semantics
+        // (docs/adr/0156, D17): a run gives the scxml element, the
+        // environment, and every part of the semantics and of the value
+        // modules in, as the semantics is the recommendation's.
+        let mut text = "CONSTANTS\n".to_string();
+        text.push_str(&format!("    Root = {ROOT}\n"));
+        if self.arrives_settled {
+            // docs/adr/0115, D15: the environment waits for the machine to
+            // settle, and no count of arrivals is named.
+            text.push_str(
+                "    Outside <- PropOutside\n    MaxOutside = 0\n    ArriveSettled = TRUE\n",
+            );
+        } else {
+            text.push_str(
+                "    Outside <- PropOutside\n    MaxOutside <- PropMaxOutside\n    ArriveSettled = FALSE\n",
+            );
+        }
+        for part in PARTS.iter().chain(VALUE_PARTS.iter()) {
+            text.push_str(&format!("    {part} = TRUE\n"));
+        }
+        text.push_str(&format!("    {CUT_TO_TLC} = TRUE\n"));
+        // The machine's flat module holds its queues in as many slots as the
+        // document's capacities, and a run gives it those capacities.
+        text.push_str(&capacity_constants(self.machine.tables.capacities));
         text
     }
 
@@ -1849,15 +1903,47 @@ fn write_as(
         }
     }
 
-    // docs/adr/0151, D7 and D10: a statement of two runs is judged on the
-    // self-composition of the machine's model, which this module is not.
+    // docs/adr/0151, D7 and D10: a statement of two runs is an invariant of
+    // the self-composition of the machine's model, judged on it alone.
+    let mut self_composed = None;
+    if !properties.noninterference.is_empty() {
+        let document = documents.machine.path.display().to_string();
+        match super::self_composed::write(&machine, &document) {
+            Ok(written) => self_composed = Some(written),
+            Err(FormalError::NoTranslation { refusals, .. }) => {
+                writer.refusals.extend(refusals.into_iter().map(|refusal| {
+                    format!("<sce:noninterference>: the self-composed model: {refusal}")
+                }));
+            }
+            Err(other) => return Err(other),
+        }
+    }
     for statement in &properties.noninterference {
-        writer.refusals.push(format!(
-            "`{}` (<sce:noninterference>): a statement of two runs, judged on the \
-             self-composition of the machine's model, which has no translation here \
-             (docs/adr/0151, order step 4)",
-            statement.req
-        ));
+        let operator = match &statement.view {
+            None => super::self_composed::MACHINE_INVARIANT.to_string(),
+            Some(alias) => match documents.machine.model.views.iter().find(|held| {
+                held.view == *alias && machine.tables.views.iter().any(|(id, _)| *id == held.id)
+            }) {
+                Some(held) => super::self_composed::view_invariant(&held.id),
+                None => {
+                    writer.refused.push(format!(
+                        "`{}` (<sce:noninterference view=\"{alias}\">): the machine holds no \
+                         view with a viewer under the alias `{alias}`, so the statement is of \
+                         nothing the self-composition writes (docs/adr/0151, D7)",
+                        statement.req
+                    ));
+                    continue;
+                }
+            },
+        };
+        guarantees.push(Guarantee {
+            req: statement.req.clone(),
+            form: NONINTERFERENCE_FORM,
+            judged: Judged::Noninterference,
+            operator,
+            strengthened: Vec::new(),
+            witness: None,
+        });
     }
 
     // docs/adr/0156, D6: the refinement, refused by name where it is not
@@ -1962,8 +2048,27 @@ fn write_as(
         counts: &counts,
         orders: !order_counts.is_empty(),
     });
+    // docs/adr/0151, step 4 of its order: the environment of the
+    // self-composition, the properties' events from outside and the viewers.
+    let composed = self_composed.map(|written| {
+        let environment = format!("{module}Composed");
+        let text = composed_environment(&ComposedEnvironment {
+            module: &environment,
+            composed: &written.module,
+            properties: &properties_label,
+            outside: &outside_values(&exploration.outside, &machine.tables.outside),
+            most: (!properties.arrives_settled).then_some(exploration.most.unwrap_or(0)),
+            viewers: &viewers(&exploration.payloads, &machine.tables.literals),
+        });
+        Composed {
+            module: written,
+            environment,
+            text,
+        }
+    });
     Ok(PropertiesModule {
         machine,
+        composed,
         module,
         text,
         guarantees,
@@ -2286,6 +2391,97 @@ fn outside_values(outside: &[String], data: &BTreeMap<String, Vec<String>>) -> V
                 .unwrap_or_else(|| vec![event_value(name)])
         })
         .collect()
+}
+
+/// What the module of the environment of a self-composition is written from.
+struct ComposedEnvironment<'a> {
+    module: &'a str,
+    composed: &'a str,
+    properties: &'a str,
+    outside: &'a [String],
+    /// The most events that come from outside, where they are counted.
+    most: Option<u32>,
+    viewers: &'a [i64],
+}
+
+/// The module that extends the self-composed module with the environment of
+/// the properties (docs/adr/0151, step 4 of its order): the events that may
+/// come from outside, the most that come where they are counted, and the
+/// viewers kept.
+fn composed_environment(parts: &ComposedEnvironment<'_>) -> String {
+    let viewers: Vec<String> = parts.viewers.iter().map(i64::to_string).collect();
+    let most = parts
+        .most
+        .map(|most| format!("PropMaxOutside == {most}\n"))
+        .unwrap_or_default();
+    format!(
+        "---- MODULE {module} ----\n\
+         \\* The environment of the properties {properties} around the self-composition\n\
+         \\* of the machine (docs/adr/0151, D7 and D10), written by `sce-codegen formal\n\
+         \\* properties` for its runs: the events that may come from outside, and the\n\
+         \\* viewers kept, every integer the exploration names in the data of an event\n\
+         \\* or the machine writes as a literal, and one named in neither.\n\
+         EXTENDS {composed}\n\n\
+         PropOutside == {{{outside}}}\n\
+         {most}\
+         {PROP_VIEWERS} == {{{viewers}}}\n\
+         ====\n",
+        module = parts.module,
+        properties = parts.properties,
+        composed = parts.composed,
+        outside = parts.outside.join(", "),
+        viewers = viewers.join(", "),
+    )
+}
+
+/// The viewers a self-composition keeps (docs/adr/0151, step 4 of its order):
+/// every integer the exploration names in the data of an event from outside
+/// and every integer literal of the machine (`literals`), since an identity
+/// enters the machine through the data its events carry or through a literal
+/// it writes, and the least integer from 0 named in neither, which stands for
+/// every identity the machine never meets: a run compares identities for
+/// equality alone, so one it never meets reads as any other it never meets.
+/// In ascending order.
+fn viewers(
+    payloads: &[crate::forge::model::ExploredValues],
+    literals: &BTreeSet<i128>,
+) -> Vec<i64> {
+    fn integers(value: &serde_json::Value, into: &mut BTreeSet<i64>) {
+        match value {
+            serde_json::Value::Number(number) => {
+                if let Some(number) = number.as_i64() {
+                    into.insert(number);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    integers(item, into);
+                }
+            }
+            serde_json::Value::Object(fields) => {
+                for field in fields.values() {
+                    integers(field, into);
+                }
+            }
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::String(_) => {
+            }
+        }
+    }
+    let mut named: BTreeSet<i64> = literals
+        .iter()
+        .filter_map(|literal| i64::try_from(*literal).ok())
+        .collect();
+    for explored in payloads {
+        for written in &explored.values {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(written) {
+                integers(&value, &mut named);
+            }
+        }
+    }
+    if let Some(unnamed) = (0..).find(|identity| !named.contains(identity)) {
+        named.insert(unnamed);
+    }
+    named.into_iter().collect()
 }
 
 /// The text of the properties module.
@@ -5591,6 +5787,184 @@ mod tests {
                 Ok(_) => panic!("{what} must be refused"),
             }
         }
+    }
+
+    /// docs/adr/0151, D7 and D10, step 4 of its order: each statement of two
+    /// runs is an invariant of the self-composition of the desk, a view's of
+    /// the variable that holds it and the machine's of the machine, checked
+    /// under the specification of its statement over the module of the
+    /// properties' environment, with the viewers drawn from the machine's
+    /// literals and one it never meets. Turns red if a statement is judged as
+    /// another form or by another operator, if the self-composition or its
+    /// environment is not written, if the viewers lose a literal or the
+    /// identity no one names, or if the run of a statement reads another
+    /// specification or leaves a part of the plan out.
+    #[test]
+    fn a_statement_of_two_runs_is_judged_on_the_self_composition() {
+        let written = written_of("view_desk_properties.scxml", "view_desk_exploration.scxml");
+        let judged: Vec<(&str, &str, Judged, &str)> = written
+            .guarantees
+            .iter()
+            .map(|guarantee| {
+                (
+                    guarantee.req.as_str(),
+                    guarantee.form,
+                    guarantee.judged,
+                    guarantee.operator.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            judged,
+            [
+                (
+                    "DESK-1",
+                    NONINTERFERENCE_FORM,
+                    Judged::Noninterference,
+                    "ViewNoninterference_desk"
+                ),
+                (
+                    "DESK-2",
+                    NONINTERFERENCE_FORM,
+                    Judged::Noninterference,
+                    "MachineNoninterference"
+                ),
+            ]
+        );
+        let composed = written.composed.as_ref().expect("a self-composition");
+        assert_eq!(
+            composed.module.module,
+            format!("{}SelfComposed", written.machine.module)
+        );
+        assert_eq!(composed.environment, format!("{}Composed", written.module));
+        assert!(
+            composed
+                .text
+                .contains(&format!("\nEXTENDS {}\n", composed.module.module)),
+            "{}",
+            composed.text
+        );
+        assert_eq!(
+            written.machine.tables.literals,
+            BTreeSet::from([1, 2]),
+            "the literals of view_desk.scxml"
+        );
+        assert!(
+            composed.text.contains("\nPropViewers == {0, 1, 2}\n"),
+            "{}",
+            composed.text
+        );
+        assert!(
+            composed
+                .text
+                .contains("\nPropOutside == {Variant(\"Ev_setup\", UNIT)}\nPropMaxOutside == 1\n"),
+            "{}",
+            composed.text
+        );
+        let view = written.composed_config("ViewNoninterference_desk");
+        assert!(
+            view.starts_with("SPECIFICATION ViewSpec_desk\nCONSTANTS\n"),
+            "{view}"
+        );
+        assert!(
+            view.ends_with(
+                "    FilterFirst = TRUE\n    JoinOnViewers = TRUE\n    Viewers <- PropViewers\n\
+                 INVARIANTS\n    ViewNoninterference_desk\n    SelfComposedNoOverflow\n\
+                 CHECK_DEADLOCK FALSE\n"
+            ),
+            "{view}"
+        );
+        let machine = written.composed_config("MachineNoninterference");
+        assert!(
+            machine.starts_with("SPECIFICATION MachineSpec\n"),
+            "{machine}"
+        );
+        // The leak states the same two of its own desk, which TLC is to find
+        // the second of broken (docs/formal/models.json, ViewLeakSelfComposed).
+        let leak = written_of("view_leak_properties.scxml", "view_leak_exploration.scxml");
+        let operators: Vec<&str> = leak
+            .guarantees
+            .iter()
+            .map(|guarantee| guarantee.operator.as_str())
+            .collect();
+        assert_eq!(
+            operators,
+            ["ViewNoninterference_desk", "MachineNoninterference"]
+        );
+        assert!(leak.composed.is_some());
+        assert!(
+            machine.contains("INVARIANTS\n    MachineNoninterference\n"),
+            "{machine}"
+        );
+    }
+
+    /// docs/adr/0151, D7: a statement of a view names it by the alias the
+    /// machine imports it under, and a machine with no view with a viewer has
+    /// no self-composition. Turns red if a statement of an alias the machine
+    /// holds no view under is judged, or if a statement of a machine that
+    /// holds no view with a viewer is judged rather than refused by what its
+    /// self-composition lacks.
+    #[test]
+    fn a_statement_of_two_runs_is_of_a_view_the_machine_holds() {
+        let mut documents = read(
+            &fixture("view_desk_properties.scxml"),
+            &fixture("view_desk_exploration.scxml"),
+            document_model::Reading::default(),
+        )
+        .expect("the documents");
+        let text = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+            xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+            name="view_desk_properties">
+            <sce:machine src="view_desk.scxml"/>
+            <sce:guarantee><sce:noninterference req="DESK-9" view="Elsewhere"/></sce:guarantee>
+            </scxml>"#;
+        let ForgeDocument::Properties(properties) = forge(text, "view_desk_properties") else {
+            panic!("a properties document");
+        };
+        documents.properties.model = properties;
+        documents.properties.text = text.to_string();
+        match write(&documents) {
+            Err(FormalError::PropertyRefused { refusals, .. }) => assert!(
+                refusals.iter().any(|refusal| refusal.contains("`DESK-9`")
+                    && refusal.contains("no view with a viewer under the alias `Elsewhere`")),
+                "{refusals:?}"
+            ),
+            other => panic!("a statement of no view held must be refused: {other:?}"),
+        }
+
+        let viewless =
+            desk_with(r#"<sce:guarantee><sce:noninterference req="NI-1"/></sce:guarantee>"#);
+        match write(&viewless) {
+            Err(FormalError::NoTranslation { refusals, .. }) => assert!(
+                refusals
+                    .iter()
+                    .any(|refusal| refusal.contains("holds no view with a viewer")),
+                "{refusals:?}"
+            ),
+            other => panic!("a machine with no view held must be refused: {other:?}"),
+        }
+    }
+
+    /// docs/adr/0151, step 4 of its order: the viewers of a self-composition
+    /// are every integer the exploration names in an event's data, at any
+    /// depth of it, and every literal of the machine, with the least integer
+    /// from 0 named in neither. Turns red if a nested integer, a literal or
+    /// the identity no one names is lost, or if a text or a boolean is read
+    /// as an identity.
+    #[test]
+    fn the_viewers_are_the_identities_named_and_one_never_met() {
+        let payloads = [crate::forge::model::ExploredValues {
+            name: "grant".to_string(),
+            values: vec![
+                r#"{"seat": 3, "who": [5, {"id": 7}], "name": "9", "on": true}"#.to_string(),
+            ],
+            line: None,
+        }];
+        assert_eq!(
+            viewers(&payloads, &BTreeSet::from([0, 1])),
+            [0, 1, 2, 3, 5, 7]
+        );
+        assert_eq!(viewers(&[], &BTreeSet::new()), [0]);
     }
 
     /// docs/adr/0214, D9: judged alone as a machine of a deployment, a
