@@ -950,7 +950,11 @@ discharge cache finds its record. Of a properties document it lists each `<sce:i
 exploration of its machine the set holds, named `invariant:<document>:/scxml:<id>:<exploration>`, stated as the
 properties module defines it, discharged by TLC as `formal properties` judges it, and keyed by the properties
 module, the machine's modules, the exploration, the semantics, the limits and the pinned TLC and Java; one that states
-an invariant in a set with no exploration of its machine is refused (`formal/declaration`). A document of another
+an invariant in a set with no exploration of its machine is refused (`formal/declaration`). Of a tensor graph it lists
+the `well-formed` obligation of each operator and the
+`total` one of each whose operation function states a `REQUIRE` (docs/adr/0177, order step 6), named
+`<kind>:<document>:/scxml/sce:op[@output='<value>']`, each discharged as the document is read by the operator's check
+or by the interval analysis, which refuse a graph one of them fails. A document of another
 kind is listed with its source hash, and the kinds of obligation the generator does not derive yet are listed apart,
 each with the step that derives it. Every exemption the documents write (`<sce:exempt obligation reason answers>`,
 docs/adr/0169, D4) is listed in `exemptions`, with the obligation it waives, the element it stands on and its reason,

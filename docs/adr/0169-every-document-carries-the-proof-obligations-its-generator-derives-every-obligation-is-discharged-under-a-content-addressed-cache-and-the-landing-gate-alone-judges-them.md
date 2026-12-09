@@ -835,7 +835,11 @@ The obligation manifest (D5, order step 4 in part):
    dischargers are `apalache`, the one-step check, and `tlc`, the exploration within the bounds that takes an
    obligation the one-step check refutes on a state no run reaches. The kinds of D2.1 to D2.5, D3 and D10 are listed
    apart (`underived`), each with the step that derives it, so that a manifest never reads as complete when it is
-   not. A document of another kind is listed with its source hash and derives none yet. (ADR 0214, D15, adds the
+   not. A tensor graph derives D2.1 and D2.2 of each of its operators (ADR 0177, order step 6, built 2026-12-09):
+   `well-formed`, discharged by `operator-check`, and `total`, by `interval-analysis`, each named
+   `<kind>:<document>:<node>` by its `<sce:op>` and keyed by its statement, its node, the document's source hash,
+   the features and the generator's digest; `underived` keeps both kinds for a statechart. A document of another
+   kind is listed with its source hash and derives none yet. (ADR 0214, D15, adds the
    kind `composition`: the properties of a deployment with an exploration that composes it. The amendment of
    2026-12-09 adds the kind `property` of D3, in part: of a deployment, the promise of each connector a binding
    names.)

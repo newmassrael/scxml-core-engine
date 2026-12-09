@@ -18574,7 +18574,11 @@ enum FormalCommand {
     /// as `FALSE` and why (docs/adr/0214, D15). Of a deployment (a `.yaml`
     /// file), the promise of each connector a binding names by
     /// `delivery: causal`, `ordering: required` or `receipt: durable`, at
-    /// each configuration TLC checks it at (docs/adr/0169, D3). Any other
+    /// each configuration TLC checks it at (docs/adr/0169, D3). Of a tensor
+    /// graph, the `well-formed` obligation of each operator and the `total`
+    /// one of each that states a `REQUIRE` (docs/adr/0177, order step 6),
+    /// each discharged as the document is read; a graph its check refuses
+    /// leaves with its own diagnostic. Any other
     /// document of another kind is listed with its source hash, and derives
     /// none yet; the kinds of obligation not derived yet are listed apart. A
     /// person reads one line per obligation; with `--error-format=json` the manifest is one line

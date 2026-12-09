@@ -12,7 +12,8 @@
 - Built 2026-12-09: D7's `<sce:requires>` as per-element intervals, without linear constraints, and the list of
   each operator's obligations that ADR 0169's manifest reads ("Order of work", step 5, "Built since").
 - Built 2026-12-09: step 6, the Rust lowering with D7's check at the function's entry, its fixture in the numerical
-  harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6).
+  harness and the amendments of `SCE_FORGE.md` ("Order of work", step 6); since, the six other lanes and the rows of
+  ADR 0169's manifest ("Order of work", step 6, "Built since").
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -415,15 +416,15 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
      (D8), §8 gains its row, and §10's Axis 1 row and an "Application" entry record the admission (D1).
    - The generator's witness covers `sce-tensor-graph-reference`, whose checks and interval analysis decide which
      graph the generator admits, so a change to them moves the generator's digest.
-   - Not built: the run of the TOSA reference model over the fixture (D9.2) and the Verus proof (D9.3); and the
-     rows of ADR 0169's manifest, which `sce-codegen formal obligations` lists for no document but a statechart.
-     They are, for a tensor graph read at the build's limits, exactly:
+   - Not built: the run of the TOSA reference model over the fixture (D9.2) and the Verus proof (D9.3).
+   - Built since, 2026-12-09: the rows of ADR 0169's manifest. `sce-codegen formal obligations` lists a tensor graph
+     read at the build's limits as follows (`formal::obligations`).
      - Its entry under `documents` is `{document, kind: "tensor-graph", source_hash}`, with no `model`.
      - One obligation for each that `tensor_graph::obligations` returns, in its order (document order, the
        `well-formed` one of an operator before its `total` one): `kind` the `ObligationKind::name`,
        `node` `/scxml/sce:op[@output='<output>']`, which names the operator while the document keeps it since
        a value is defined once, `name` `<kind>:<document>:<node>`, `statement` the `Obligation::statement`,
-       and `dischargers` the one `ObligationKind::discharger` names, `["operator-check"]` or
+       and `dischargers` the list `ObligationKind::dischargers` gives, `["operator-check"]` or
        `["interval-analysis"]`.
      - Its `inputs` are `{document, generator}`: the document's source hash, which holds each CONST file's
        digest, and the generator's digest, since the evaluator that discharges it is the generator's own code. Its
@@ -431,13 +432,14 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        `generator`, in that order; no limit of a statechart's queue and no pinned model checker is an input.
      - `tensor_graph_mlp` has 27: a `well-formed` one for each of its 20 operators, and a `total` one for its
        MATMUL, its two ADDs, its two RESCALEs, its CLAMP and its ARGMAX.
-     - What the manifest gains with them: `schemas/sce-obligations.v1.schema.json` admits the kinds
-       `well-formed` and `total`, the dischargers `operator-check` and `interval-analysis`, and the inputs of a
-       graph's obligation beside a statechart's (pre-release, so the change needs no version); `UNDERIVED` keeps
-       both kinds for a statechart, its reason narrowed to it; and `formal::obligations::listing` counts a graph's
-       obligations by its operators in place of "no obligation is derived yet". Every row is discharged when the
-       document is read, since `tensor_graph::check` refuses a graph one of them fails; the manifest lists it so
-       that a set's account is whole (ADR 0169, D5).
+     - `schemas/sce-obligations.v1.schema.json` admits the kinds `well-formed` and `total`, the dischargers
+       `operator-check` and `interval-analysis`, and the inputs of a graph's obligation beside a statechart's
+       (pre-release, so the change needs no version), and ties each kind to its dischargers and its inputs;
+       `UNDERIVED` keeps both kinds for a statechart, its reason narrowed to it; and
+       `formal::obligations::listing` counts a graph's obligations by its operators in place of "no obligation is
+       derived yet". Every row is discharged when the document is read: the manifest is derived only after
+       `tensor_graph::check` admits the graph, and a graph it refuses leaves with the check's own diagnostic, so
+       a set's account is whole (ADR 0169, D5).
 7. The remaining PRO-INT operators, one at a time, toward D4's end state, which is the release (D4).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
    further backends; composition with a supervising statechart; quantization and its refinement record.

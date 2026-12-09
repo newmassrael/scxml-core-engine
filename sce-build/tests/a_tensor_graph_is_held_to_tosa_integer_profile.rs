@@ -784,10 +784,10 @@ fn each_operator_carries_its_well_formedness_and_each_that_states_a_require_its_
     .map(|(output, operator, kind)| (output.to_string(), operator, kind));
     assert_eq!(listed, expected);
     let total = tensor_graph::ObligationKind::Total;
-    assert_eq!(total.discharger(), "interval-analysis");
+    assert_eq!(total.dischargers(), &["interval-analysis"]);
     assert_eq!(
-        tensor_graph::ObligationKind::WellFormed.discharger(),
-        "operator-check"
+        tensor_graph::ObligationKind::WellFormed.dischargers(),
+        &["operator-check"]
     );
 }
 
