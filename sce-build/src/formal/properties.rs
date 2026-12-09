@@ -5468,6 +5468,39 @@ mod tests {
         }
     }
 
+    /// docs/adr/0156, D17: a machine whose values the lanes hold has its
+    /// model whole. An algorithm's constants are the values the build folds
+    /// them to; a record local's text field is written from a parameter's
+    /// text field and from a literal; a `<data>` of a record whose one field
+    /// is a list starts with the list empty, as every lane starts it; and a
+    /// list of records of one schema is sent as the field of an event whose
+    /// schema imports that document under another alias. The gate judges the
+    /// fixture under TLC too. Turns red if a constant is refused or folded to
+    /// another value (`Translator::constants`), a record's text field read as
+    /// a value is refused again (`Body::text_written`), the bag is refused or
+    /// started otherwise (`Writer::bind`, `FieldStart::of`), or two aliases of
+    /// one schema are two kinds again (`Held`'s equality).
+    #[test]
+    fn a_machine_that_holds_constants_text_fields_and_one_schema_twice_has_its_model() {
+        let module = written_of(
+            "held_values_properties.scxml",
+            "held_values_exploration.scxml",
+        );
+        let model = format!("{}{}", module.machine.text, module.machine.flat);
+        for expected in [
+            " == 604800\n",
+            " == 1209600\n",
+            " == <<0, 60, 120, 180>>\n",
+            " EXCEPT !.vars.out = [name |-> ",
+            ".vars.a.name, rank |-> ",
+            " EXCEPT !.vars.out.name = ",
+            ".vars.b.name])",
+            "bag |-> [ranks |-> <<>>]",
+        ] {
+            assert!(model.contains(expected), "missing {expected:?} in\n{model}");
+        }
+    }
+
     /// The desk of the fixture read with its exploration, judged by the
     /// properties whose guarantees and assumptions are `body`.
     fn desk_with(body: &str) -> Documents {
