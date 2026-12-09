@@ -875,12 +875,18 @@ pub enum ToldCalls {
     /// The host's calls and the sends out of the session, which a run
     /// trace does not say.
     WithSends,
+    /// The host's calls, the sends out of the session and the sends to an
+    /// instance of an open machine (docs/adr/0214, the amendment of
+    /// 2026-12-09, S17), neither of which a run trace says.
+    WithInstanceSends,
 }
 
 impl ToldCalls {
     /// What the calls of a model of `types` are.
     pub fn of(types: &observed::ModelTypes) -> Self {
-        if types.tells_sends() {
+        if types.tells_instance_sends() {
+            Self::WithInstanceSends
+        } else if types.tells_sends() {
             Self::WithSends
         } else {
             Self::Host
@@ -926,9 +932,17 @@ pub fn trace_module_to(
     // docs/adr/0214, D11: a run says the calls of the host a step made and
     // not the sends out of the session, so a step of a model that tells its
     // sends among its calls is held to the host's among them, in order.
+    let sent = match told {
+        ToldCalls::WithInstanceSends => format!(
+            "\\in {{{}, {}}}",
+            tla_string(document_model::SEND_TAG),
+            tla_string(document_model::SEND_INSTANCE_TAG)
+        ),
+        _ => format!("= {}", tla_string(document_model::SEND_TAG)),
+    };
     let (host_calls, host_calls_said) = match told {
         ToldCalls::Host => (String::new(), "told'.called"),
-        ToldCalls::WithSends => (
+        ToldCalls::WithSends | ToldCalls::WithInstanceSends => (
             format!(
                 r#"\* The calls of the host among the calls a step told, in order: a send out
 \* of the session it told is no call a run says (docs/adr/0214, D11).
@@ -936,11 +950,10 @@ pub fn trace_module_to(
 TraceHostCalls(traceCalls) ==
     LET \* @type: (Seq($call), $call) => Seq($call);
         TraceKeptHost(traceKept, traceCall) ==
-            IF VariantTag(traceCall) = {send} THEN traceKept ELSE Append(traceKept, traceCall)
+            IF VariantTag(traceCall) {sent} THEN traceKept ELSE Append(traceKept, traceCall)
     IN ApaFoldSeqLeft(TraceKeptHost, <<>>, traceCalls)
 
-"#,
-                send = tla_string(document_model::SEND_TAG)
+"#
             ),
             "TraceHostCalls(told'.called)",
         ),
@@ -2967,7 +2980,9 @@ fn check_observed(
     let model =
         observed_model(dir, &decl.module, &decl.config, &config_text).map_err(declaration)?;
     let values = observed::values(&run, &model.types).map_err(declaration)?;
-    let written = |module: &str| observed::observed_module(module, &run, &values, model.tick);
+    let instances = model.types.tells_instance_sends();
+    let written =
+        |module: &str| observed::observed_module(module, &run, &values, model.tick, instances);
     let judging = decl.judging(&written, observed::receives(&run));
     let (verdict, output) =
         judge_assumed(&config_text, &mut |text| judge_run(checkers, judging, text))?;
@@ -3026,7 +3041,7 @@ fn check_observed(
         let altered_observed = observed::altered_run(&run_text, altered).map_err(declaration)?;
         let values = observed::values(&altered_observed, &model.types).map_err(declaration)?;
         let written = |module: &str| {
-            observed::observed_module(module, &altered_observed, &values, model.tick)
+            observed::observed_module(module, &altered_observed, &values, model.tick, instances)
         };
         let judging = decl.judging(&written, observed::receives(&altered_observed));
         let (verdict, output) =
@@ -3820,6 +3835,40 @@ mod tests {
         };
         assert_eq!(ToldCalls::of(&types), ToldCalls::WithSends);
         assert_eq!(ToldCalls::of(&saved_model().types), ToldCalls::Host);
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09, S17: a send to an
+    /// instance of an open machine is no call a run says either, so a step of
+    /// a model that tells one is held to the host's calls without it. Turns
+    /// red if a send to an instance is kept among the host's calls, or a model
+    /// that tells one is read as telling none.
+    #[test]
+    fn a_step_of_a_model_that_sends_to_an_instance_is_held_to_the_host_calls() {
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        let module = trace_module(
+            "M",
+            &trace,
+            &values_of(&trace),
+            &[],
+            ToldCalls::WithInstanceSends,
+        );
+        assert!(
+            module.contains(
+                "IF VariantTag(traceCall) \\in {\"Send\", \"SendInstance\"} THEN traceKept ELSE \
+                 Append(traceKept, traceCall)"
+            ),
+            "{module}"
+        );
+        let types = observed::ModelTypes {
+            call: snowcat::parse_type(&format!(
+                "{}(UNIT) | {}({{machine: Str, instance: Seq(Int), event: $event}})",
+                document_model::call_tag("log"),
+                document_model::SEND_INSTANCE_TAG
+            ))
+            .expect("a type"),
+            event: Snowcat::Str,
+        };
+        assert_eq!(ToldCalls::of(&types), ToldCalls::WithInstanceSends);
     }
 
     /// The types a saved model's tests give their datamodel, their events and
