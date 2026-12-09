@@ -1106,6 +1106,156 @@ pub fn ordering_suffix_completions(base_name: &str) -> Option<Vec<&'static str>>
     }
 }
 
+// ── The cost contract of each built-in operation ─────────────────────────
+//
+// docs/adr/0169, D2 item 5: an algorithm's cost, and a macrostep's, is counted
+// in ticks, one per statement executed and one per operator or read of an
+// expression. An operation the language names but no document writes out (a
+// comparison of two texts, a key looked up in a map, a `<send>` put among the
+// pending ones) costs more than one tick on a lane: what it costs at most is a
+// term of its operand's bound, declared here as part of its contract, the
+// worst case over the lanes, which every lane must meet (D8). The cost
+// analysis (`crate::forge::cost_term`) reads a contract only through
+// [`operation_cost`], so a contract is stated once.
+
+/// A built-in operation whose cost is more than the one tick of its operator
+/// (docs/adr/0169, D2 item 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Operation {
+    /// An equality or an ordering of two texts or two byte strings: a walk
+    /// of the shorter, one tick a byte.
+    TextComparison,
+    /// `a + b` of two texts: the text the two make, written a byte a tick.
+    TextJoin,
+    /// A text or a byte string stored whole in a place: copied a byte a tick.
+    TextStore,
+    /// A text or a byte string appended to a buffer, a byte a tick.
+    Append,
+    /// `has(m, k)`, `m[k]`, a put or a remove of a map or a set: a search
+    /// of its entries, the worst case of a lane that keeps them in a list.
+    KeyedAccess,
+    /// A clear of a map or a set: each entry let go.
+    KeyedClear,
+    /// A codec's decode or encode called from a body: its frame read or
+    /// written a byte a tick.
+    CodecCall,
+    /// A `<send>`: its event put among the pending delayed sends, in the
+    /// order they come due, a search of them in the worst case.
+    Send,
+    /// A `<cancel>`: a search of the pending delayed sends for its id.
+    Cancel,
+    /// A `<raise>`, or a `<send>` to the session's own internal queue: one
+    /// event put at the queue's end.
+    Raise,
+    /// A `<log>`: its text handed to the host's log a byte a tick.
+    Log,
+    /// An `<sce:action>`: the call of the host. What the host does in it is
+    /// the host's, outside the ticks of the machine, an assumption every
+    /// judgment of a macrostep names; its arguments are expressions, counted
+    /// as every expression is.
+    HostAction,
+}
+
+/// What one built-in operation costs at most: `base` ticks, and `per_unit`
+/// more for each unit of what it is measured by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OperationCost {
+    /// The operation the contract is of.
+    pub operation: Operation,
+    /// The ticks it costs whatever its operand holds.
+    pub base: u64,
+    /// The ticks it costs for each unit of [`Self::per`].
+    pub per_unit: u64,
+    /// What the cost grows with, as a reader of a refusal reads it; empty
+    /// for an operation of constant cost.
+    pub per: &'static str,
+}
+
+/// The cost contract of every built-in operation, one entry each, in the
+/// order [`Operation`] declares them.
+pub const OPERATION_COSTS: &[OperationCost] = &[
+    OperationCost {
+        operation: Operation::TextComparison,
+        base: 1,
+        per_unit: 1,
+        per: "byte of the shorter operand",
+    },
+    OperationCost {
+        operation: Operation::TextJoin,
+        base: 1,
+        per_unit: 1,
+        per: "byte of the two operands",
+    },
+    OperationCost {
+        operation: Operation::TextStore,
+        base: 1,
+        per_unit: 1,
+        per: "byte of the value stored",
+    },
+    OperationCost {
+        operation: Operation::Append,
+        base: 1,
+        per_unit: 1,
+        per: "byte or element appended",
+    },
+    OperationCost {
+        operation: Operation::KeyedAccess,
+        base: 1,
+        per_unit: 1,
+        per: "entry of the map or the set",
+    },
+    OperationCost {
+        operation: Operation::KeyedClear,
+        base: 1,
+        per_unit: 1,
+        per: "entry of the map or the set",
+    },
+    OperationCost {
+        operation: Operation::CodecCall,
+        base: 1,
+        per_unit: 1,
+        per: "byte of the frame",
+    },
+    OperationCost {
+        operation: Operation::Send,
+        base: 1,
+        per_unit: 1,
+        per: "pending delayed send",
+    },
+    OperationCost {
+        operation: Operation::Cancel,
+        base: 1,
+        per_unit: 1,
+        per: "pending delayed send",
+    },
+    OperationCost {
+        operation: Operation::Raise,
+        base: 1,
+        per_unit: 0,
+        per: "",
+    },
+    OperationCost {
+        operation: Operation::Log,
+        base: 1,
+        per_unit: 1,
+        per: "byte of the text logged",
+    },
+    OperationCost {
+        operation: Operation::HostAction,
+        base: 1,
+        per_unit: 0,
+        per: "",
+    },
+];
+
+/// The cost contract of `operation` ([`OPERATION_COSTS`]).
+pub fn operation_cost(operation: Operation) -> &'static OperationCost {
+    OPERATION_COSTS
+        .iter()
+        .find(|cost| cost.operation == operation)
+        .expect("OPERATION_COSTS holds a contract for every operation")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1180,6 +1330,34 @@ mod tests {
         assert!(ordering_suffix_completions("sce_dcache_clean_by_addr").is_none());
         assert!(ordering_suffix_completions("sce_irq_save").is_none());
         assert!(ordering_suffix_completions("not_a_base").is_none());
+    }
+
+    /// Every operation has one contract, in the order the operations are
+    /// declared, so a new operation is costed before any analysis reads it.
+    #[test]
+    fn every_operation_has_one_cost_contract() {
+        let operations: Vec<Operation> = OPERATION_COSTS.iter().map(|c| c.operation).collect();
+        let mut sorted = operations.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(
+            operations, sorted,
+            "one contract each, in declaration order"
+        );
+        assert_eq!(operations.len(), 12, "a contract for every operation");
+        for cost in OPERATION_COSTS {
+            assert!(
+                cost.base >= 1,
+                "{:?} costs less than its operator",
+                cost.operation
+            );
+            assert_eq!(
+                cost.per_unit == 0,
+                cost.per.is_empty(),
+                "{:?} names what it grows with exactly when it grows",
+                cost.operation
+            );
+        }
     }
 
     #[test]
