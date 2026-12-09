@@ -6155,13 +6155,18 @@ impl SCXMLParser {
         }
         // §scxml-6.2.4 + §scxml-C-1: a `targetexpr` whose processor may be
         // the SCXML one can evaluate to `#_parent` as the literal can, so the
-        // document may address its parent either way.
+        // document may address its parent either way. A written target that
+        // names a session by its id may name the parent too: every lane reads
+        // it as the same value computed (docs/adr/0214, the amendment of
+        // 2026-12-09), and the parent is one of the sessions it reaches.
+        let scxml_processor = action.send_type.is_empty()
+            || action.send_type == crate::host_processor_analyzer::SCXML_EVENT_PROCESSOR_TYPE;
         if action.target == "#_parent"
-            || (!action.targetexpr.is_empty()
-                && (!action.typeexpr.is_empty()
-                    || action.send_type.is_empty()
-                    || action.send_type
-                        == crate::host_processor_analyzer::SCXML_EVENT_PROCESSOR_TYPE))
+            || (!action.targetexpr.is_empty() && (!action.typeexpr.is_empty() || scxml_processor))
+            || (action.targetexpr.is_empty()
+                && action.typeexpr.is_empty()
+                && scxml_processor
+                && static_target_may_name_another_session(&action.target))
         {
             model.may_address_parent = true;
         }
@@ -9041,11 +9046,29 @@ impl SCXMLParser {
 /// target that cannot be reached. With the event absent from the model the
 /// generated engines had nothing to raise, and dropped the send without a
 /// word.
+///
+/// A published location, `sce://scxml/<id>`, is the other spelling of a
+/// session's address, and misses as `#_scxml_<id>` does; one whose id is empty
+/// or is not UTF-8 names no session at all.
 fn static_target_may_be_unreachable(target: &str) -> bool {
+    if target.starts_with("sce://scxml/") {
+        return true;
+    }
     let Some(name) = target.strip_prefix("#_") else {
         return false;
     };
     !matches!(name, "internal" | "scxml_")
+}
+
+/// Whether a static `<send target>` names a session by its id that may be one
+/// other than the sender, as `static_target_may_be_unreachable` reads it:
+/// `#_scxml_<id>` with an id, or a published location. The bare `#_scxml_`
+/// names the sender alone.
+fn static_target_may_name_another_session(target: &str) -> bool {
+    target.starts_with("sce://scxml/")
+        || target
+            .strip_prefix("#_scxml_")
+            .is_some_and(|id| !id.is_empty())
 }
 
 /// Recursively check if any if/elseif conditions within actions reference _event.*.
@@ -15809,5 +15832,31 @@ mod tests {
                 records[0].message
             );
         }
+    }
+
+    /// A written target that names a session by its id may name
+    /// the parent and may miss, as the same value computed does (docs/adr/0214,
+    /// the amendment of 2026-12-09): the document may address its parent and
+    /// declares error.communication. The bare `#_scxml_` names the sender alone.
+    /// Red if a written location or `#_scxml_<id>` leaves either out.
+    #[test]
+    fn a_written_session_target_may_name_the_parent_and_may_miss() {
+        let document = |target: &str| {
+            format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="s"><state id="s"><onentry><send event="e" target="{target}"/></onentry></state></scxml>"#
+            )
+        };
+        for target in ["#_scxml_other", "sce://scxml/other", "sce://scxml/"] {
+            let model = SCXMLParser::new()
+                .parse_string(&document(target), "test")
+                .unwrap();
+            assert!(model.may_address_parent, "{target}");
+            assert!(model.events.contains("error.communication"), "{target}");
+        }
+        let model = SCXMLParser::new()
+            .parse_string(&document("#_scxml_"), "test")
+            .unwrap();
+        assert!(!model.may_address_parent);
+        assert!(!model.events.contains("error.communication"));
     }
 }

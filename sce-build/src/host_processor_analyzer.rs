@@ -118,7 +118,11 @@ pub fn is_supported_send_type(send_type: &str) -> bool {
 /// of another scheme, an http(s) URL included, which only a BasicHTTP send
 /// reaches and a generated machine registers no other processor for (the
 /// Interpreter's target factory is where schemes are registered) — is the
-/// error. An empty target is the absent attribute and is not judged here.
+/// error. An empty target is the absent attribute and is not judged here. A
+/// location is the processor's own address whatever it holds: one whose id is
+/// empty, or is not UTF-8, names no session, which every lane reads as a
+/// target it cannot dispatch to (error.communication, §scxml-C-1), not as one
+/// it does not support (docs/adr/0214, the amendment of 2026-12-09).
 pub fn is_unsupported_scxml_target(target: &str) -> bool {
     const LOCATION_PREFIX: &str = "sce://scxml/";
     if target.is_empty() {
@@ -132,7 +136,7 @@ pub fn is_unsupported_scxml_target(target: &str) -> bool {
     // and refused by name on every other backend when the document is generated.
     let addressed = target.starts_with("#_")
         || (target.len() >= 2 && target.starts_with('#'))
-        || (target.len() > LOCATION_PREFIX.len() && target.starts_with(LOCATION_PREFIX))
+        || target.starts_with(LOCATION_PREFIX)
         || instance_origin(target).is_some();
     !addressed
 }
@@ -1391,6 +1395,24 @@ mod tests {
         assert!(!is_unsupported_scxml_target("mesh://phone/a1"));
         assert!(is_unsupported_scxml_target("mesh://phone"));
         assert!(is_unsupported_scxml_target("mesh://phone/{instance}"));
+    }
+
+    /// docs/adr/0214, the amendment of 2026-12-09: a location is the SCXML
+    /// processor's own address, so one that names no session, its id empty or
+    /// not UTF-8, is a target the processor cannot dispatch to and not one it
+    /// does not support. Red if the bare prefix is refused as unaddressable.
+    #[test]
+    fn a_location_naming_no_session_is_still_an_address() {
+        for target in [
+            "sce://scxml/",
+            "sce://scxml/%FF",
+            "sce://scxml/other",
+            "#_scxml_",
+            "#_scxml_x",
+        ] {
+            assert!(!is_unsupported_scxml_target(target), "{target}");
+        }
+        assert!(is_unsupported_scxml_target("sce://other/x"));
     }
 
     /// docs/adr/0113, D2: a literal `<send target="mesh://<machine>/<instance>">`
