@@ -599,7 +599,7 @@ fn agenda_by_the_earlier_body(
                         let mut keep = true;
                         if has_sp {
                             keep = (rank <= 62 && ((s.sp_pos >> rank) & 1) == 1)
-                                || (n - rank + 1 <= 62 && ((s.sp_neg >> (n - rank + 1)) & 1) == 1);
+                                || (n - rank < 62 && ((s.sp_neg >> (n - rank + 1)) & 1) == 1);
                         }
                         if keep && dd >= start_day {
                             let occ_start = dd * DAY + time_of_day;
