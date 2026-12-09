@@ -457,10 +457,10 @@ the exploration is read by nothing, and the assumption then does not stand. An `
 assumption is discharged as D14 says (the amendment of 2026-12-09). Refused by name: a discharge of an
 `<sce:recurs>` on a circle of discharges of progress (D14), a guarantee of another form than `<sce:always>` (an
 `<sce:step>` says nothing of the first observation), one that reads a state, a `<data>`, `_event` or the data a
-send carries, and a change a member makes in a causal group whose view names another member, which no machine judged
-alone is given in the order the group keeps: the product judges it (D6). A send by a causal binding is no event to
-the machine its route names, and a machine of the deployment that is no member and makes changes in a group whose
-view names the receiver is read by nothing.
+send carries. A change a member makes in a causal group whose view names another member comes to that member as an
+event of the group, discharged over the group's promise as D17 says (the amendment of 2026-12-09). A send by a causal
+binding is no event to the machine its route names but where the group's view names it, and a machine of the
+deployment that is no member and makes changes in a group whose view names the receiver is read by nothing.
 
 *The wire between a guarantee and an assumption.* The guarantee is of what was sent and the assumption of what
 comes, and the wire's promise (D6) stands between them. An assumption of this kind says each event that comes is
@@ -471,7 +471,8 @@ fact its session said. An assumption of the order in which events come
 compares what came of two events before the one now coming, and is discharged over a channel that keeps the order
 sent and loses nothing, by the sender's guarantee of the order it sends in, read at each send (D16, the amendment of
 2026-12-09): a wire whose binding declares `ordering: required` and `receipt: durable`, or the journal of a
-machine the receiver follows where its pool takes every entry. One that an event keeps coming needs
+machine the receiver follows where its pool takes every entry, or a route of a causal group (D17). One that an event
+keeps coming needs
 `receipt: durable` and the wire's fairness: over a wire that may
 drop, *may not come* is part of what the receiver assumes, and D14 (the amendment of 2026-12-09) discharges it over
 the channel's promise.
@@ -494,9 +495,9 @@ that does not stand fails the judgement whether or not a guarantee rests on it.
 assumption that reads what the machine sent, which a reply to a question needs, is built by counts of what crossed
 the interface: D12; an `<sce:always>` over several machines by what their guarantees say of those counts: D13;
 an assumption that an event keeps coming, over the channel's promise: D14; an assumption of the order events come
-in, over a channel that keeps it: D16; amendments of 2026-12-09.) The discharge as an obligation of the manifest of
-ADR 0169 D3 (`composition`), keyed by the two documents and the binding, is built: D15, the amendment of
-2026-12-09.
+in, over a channel that keeps it: D16; a change in a causal group, over the group's promise and after its past: D17;
+amendments of 2026-12-09.) The discharge as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by
+the two documents and the binding, is built: D15, the amendment of 2026-12-09.
 
 **(b) The product at a named cutoff, the cross-check.** D6 to D8. It needs no contract, so it is the first thing to
 run on a pair of machines and the thing that shows a contract wrong. It proves nothing past its cutoff and does not
@@ -619,15 +620,16 @@ of it, refused at that observation with why (ADR 0190, D4).
    event keeps coming, discharged by the sender's guarantee that it keeps sending one and by the channel's promise,
    in no circle of discharges of progress (D14). *(landed)* An assumption of the order events come in, discharged by
    the sender's guarantee of the order it sends in, read at each send, over a channel that keeps the order sent and
-   loses nothing (D16). *(landed)* Left of it: a guarantee of several machines in another form (an assumption that
-   reads what the machine sent is D12, step 11); an order discharged over a causal group (D16). The obligation as a
-   kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding (D15). *(landed)*
+   loses nothing (D16). *(landed)* The same over a causal group, after the past of each change (D17). *(landed)*
+   Left of it: a guarantee of several machines in another form (an assumption that reads what the machine sent is
+   D12, step 11). The obligation as a kind of ADR 0169 D3 (`composition`), keyed by the two documents and the
+   binding (D15). *(landed)*
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
    deployment (`<sce:step>`, `<sce:recurs>`, `<sce:leads-to>`, `<sce:possible>`). *(landed)* The journal's
    model (`JournalService.tla`) *(landed: the journal of a member another member follows, D5)* and the causal
    group's as members of a product (D6) *(landed: `CausalGroup.tla`, refined by `CausalLayer.tla`, the group a
-   member reads a change of another in, `<sce:group most>`)*. Left of it: a causal group by composition (D9),
-   whose order D16 writes the premises of (the changes of one maker in the order made, and the past of a change).
+   member reads a change of another in, `<sce:group most>`)*. A causal group by composition (D17), whose order
+   D16 wrote the premises of (the changes of one maker in the order made, and the past of a change). *(landed)*
    The link's model (`LinkChannel.tla`) *(landed: the receive side of a link a member imports, the amendment of
    2026-12-09)*.
 7. A delayed output: one pending list for every delayed send, whose due step tells the output where the send was
@@ -1165,7 +1167,8 @@ said by TLC's account alone, which names actions and variables and no line of a 
     taking its entries (`JournalService.tla`, D5) where its pool takes every entry; a pool whose sessions each take
     the entries of their own key (`sessions.key_from: data.<field>`) is owed no fact of another key, and the
     discharge does not stand, the key named. The order the channel keeps is not read: an event that keeps coming
-    comes whatever order the others come in. A causal group stays refused by composition, as D9 says.
+    comes whatever order the others come in. A route of a causal group whose view names the receiver delivers each
+    change to it, which the group's retention and repair promise (D6, D17).
   - The senders. Each member a discharge names is held to it, and no other: another machine's sends exclude no
     event that keeps coming, so the assumption is held to no sender no discharge names and is assumed of nothing
     outside the deployment.
@@ -1189,7 +1192,7 @@ said by TLC's account alone, which names actions and variables and no line of a 
   assumption keeps coming to `R`. A guarantee that rests on such a discharge holds within the bounds the machines
   it rests on were judged within, which its verdict names (D9).
 - Left: an assumption of the order events come in, which needs a guarantee read at each send, a change of D4's
-  observation (D16 builds it). A causal group by composition (step 6) rests on it. The obligation as a kind of
+  observation (D16 builds it). A causal group by composition rests on it (D17 builds it). The obligation as a kind of
   ADR 0169 D3 (`composition`) is left as D9 leaves it: the binding's promise read here is the one D3's row names,
   and whether the connector keeps it is that row's obligation, not this judgement's.
 - Tests: `an_event_that_keeps_coming_is_discharged_over_a_channel_that_delivers_it`,
@@ -1340,11 +1343,10 @@ said by TLC's account alone, which names actions and variables and no line of a 
     macrostep that made the change began, its past being delivered first; the sender's guarantee bounds what it made
     by what had come to it (D12). That is how an answer is discharged as coming after its question, and it rests on
     nothing D16 does not give: a count read at each send, the equality over the changes of one maker, and the past.
-    It is left: composition still refuses a change in a group whose view names another member, and the product
-    judges it (D6, D9).
-  - Left: the discharge of an order over a causal group, with the premise of the past above; a guarantee of the order
-    of sends of several machines (D13 reads an order of sends of no member: it is read at each send of one machine,
-    and at no moment of another); and an order of sends read together with what came.
+    D17 (the amendment of 2026-12-09) builds it; before it composition refused a change in a group whose view names
+    another member, and the product judged it (D6, D9).
+  - Left: a guarantee of the order of sends of several machines (D13 reads an order of sends of no member: it is read
+    at each send of one machine, and at no moment of another); and an order of sends read together with what came.
 - Tests: `an_order_of_sends_is_read_at_each_send_it_tells` and
   `an_order_is_compared_where_its_moment_reads_both_counts` (`formal/properties.rs`),
   `an_order_of_events_is_discharged_over_a_channel_that_keeps_it` and
@@ -1357,3 +1359,76 @@ said by TLC's account alone, which names actions and variables and no line of a 
   receiver keeps its guarantee over the ordered wire and breaks it over the other.
 - Migration: none. A comparison of two counts of one side was refused before. A properties document that compares
   none is written as it was, and the module of one that reads no order of sends is the text it was.
+
+## Amendment, 2026-12-09: a change in a causal group, discharged after its past (D17)
+
+- Requested by: order step 6, and what D14 and D16 left. D9 refused a change a member makes in a causal group whose
+  view names another member, since no machine judged alone is given the order the group keeps, and D16 wrote the
+  premises an order over a group rests on: a count read at each send, the equality over the changes of one maker,
+  and the past of a change. The number D17 is this record's own.
+- **D17. A change a member makes in a causal group comes to each other member of the group's view as an event of
+  the group. The group forges and repeats nothing, gives the changes of one maker in the order made with none
+  passed, and gives a change after every change its maker had delivered, and a discharge reads each of those.**
+  - What comes to whom. A send of a member by the SCXML Event I/O Processor to a route its binding declares
+    `delivery: causal` for is a change in the binding's group (D6), and comes by that route to each member of the
+    group's view other than its maker; it is no event to the machine the route names unless the view names that
+    machine. So a member's sends come to another by the other's name where its binding for it is no causal one, and
+    by each route of a causal binding whose group's view names the other. Judged alone, a member is given the changes
+    of a group it reads by its own exploration, as it is given what a wire brings it: one its exploration gives none
+    of is a problem of the declaration, named as a change in the group, and one it takes by no transition is refused.
+  - Safety (D9). A group gives each change once and makes none, so the implication over what was sent carries to
+    what comes over it, as over a wire that forges nothing.
+  - Progress (D14). A member of a group goes on taking the changes the others make, which the group's retention and
+    repair promise (D6; `CausalLayer.tla`, `Delivered` under `LiveSpec`): a route of a group whose view names the
+    receiver is a channel owed the delivery of what it holds.
+  - The order (D16). A route of a group gives a member the changes of one maker in the order made, each once, none
+    passed (`CausalGroup.tla`): it is a channel that keeps the order sent and loses nothing, and a guarantee of the
+    order of sends over one route of a group discharges an assumption of the order events come in as it does over a
+    wire whose binding declares `ordering: required` and `receipt: durable`. A route is a way of its own, as a wire
+    is: an order of sends that compares sends to two routes is refused as one over two ways is.
+  - Counts and the past (D12). Where a discharge names a guarantee that bounds what the sender sent by what had come
+    to it, or names none, the events that come by a route of a group are stated at the sender's counts where it made
+    the change, as D16 states an order. `Counted<n>x<k>` holds for them the premises:
+    - `came + [the event] = sent` for each event the receiver counts that the sender alone sends it by that route,
+      since what came of the maker's changes before one of them is what it had made before it;
+    - `<=` for each event the receiver counts that another member sends it, as D12 says, and nothing for what the
+      sender sends it by another way, since no order holds between two ways;
+    - the sender's guarantee over its counts, and what came to the sender at most what its one sender sent, as D12
+      says: a bound of what was sent by what had come holds at every moment once it holds where the macrostep ends,
+      the moment the change was made among them;
+    - and the past: for each event the receiver counts that another member makes in the same group, by the one route
+      by which it comes to the receiver and to the sender, what came of it to the receiver is at least what had come
+      of it to the sender when the macrostep that made the change began (`p_r >= p_s`), where the sender's guarantee
+      reads that count.
+    An event that comes by no route of a group is stated as D12 states it, and one that comes by a route of a group
+    under a guarantee of the order of sends as D16 states it.
+  - Why it is sound: D10, D12 and D16, with the group's promise read. Take the first arrival at a member `R` that
+    breaks an assumption over counts every discharge of which stands, of a change `e` a member `S` made in a group
+    `G` by the route `r`. Up to it every arrival met the discharged assumptions, so the prefix of each member is a
+    behaviour of it alone (D10), and the guarantee of `S` holds at each moment of it, the moment `S` made `e`
+    among them. `G` gives `R` the changes `S` made by `r` in the order made, each once and none passed, so what came
+    to `R` of an event `S` alone sends it by `r`, before `e`, is what `S` had made of it before `e`. What came to
+    `R` of an event another member `M` alone sends it is at most what `M` sent, since no group and no wire forges
+    or repeats (D12). Where `M` makes that event in `G` by a route by which it comes to `S` as well, each such
+    change `S` had delivered when the macrostep that made `e` began is in the past of `e`, and `G` gives `R` the
+    past of a change before the change: what came of it to `R` before `e` is at least what had come of it to `S`.
+    The counts at that moment meet the premises of `Counted<n>x<k>`, so the assumption lets `e` come: no first such
+    arrival exists. Each comparison and each equality is of two counts, or of a count and one more than another, so
+    values from 0 to the number of counts still find every order of them (D16). The past is read of one group: a
+    change of another group, or one that comes to the sender by another route than to the receiver, is in no past
+    the group keeps for `e`, and no premise names it.
+  - A machine of the deployment that is no member and makes changes in a group whose view names the receiver is read
+    by nothing, as D9 says, and the assumption does not stand discharged for it.
+- Left: a guarantee of the order of sends of several machines, and an order of sends read together with what came
+  (D16).
+- Tests: `a_change_in_a_causal_group_is_discharged_after_its_past` and
+  `an_order_of_events_is_discharged_over_a_causal_group` (`formal/properties/composition.rs`), with
+  `an_event_a_member_sends_is_one_its_receiver_is_judged_alone_with` and
+  `an_event_that_keeps_coming_is_discharged_over_a_channel_that_delivers_it` extended to a causal binding; and the
+  deployment of `talk_properties.scxml` in the formal models gate, judged by composition
+  (`talk_composed_exploration.scxml`), where the reader's assumption that an answer comes only after more questions
+  than answers came is discharged by the answerer's guarantee that it answers no more than the questions that came
+  to it, and with the answerer built with `eager` (`talk_composed_eager_exploration.scxml`), which breaks that
+  guarantee alone, so the discharge does not stand and TALK-ORDER-1 is not judged.
+- Migration: none. A change in a causal group whose view names another member was refused by composition before;
+  the module of the discharges of a deployment with no such change is the text it was.
