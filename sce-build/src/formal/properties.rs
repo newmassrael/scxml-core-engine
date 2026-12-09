@@ -716,8 +716,39 @@ impl Spec {
 pub enum Check<'a> {
     Invariant(&'a str),
     Property(&'a str),
+    /// Every invariant and every temporal property named, over the one state
+    /// graph a run explores (docs/adr/0115, D15, "One search for many
+    /// checks").
+    Together {
+        invariants: &'a [&'a str],
+        properties: &'a [&'a str],
+    },
     Nothing,
 }
+
+/// What a run that checks `invariants` and `properties` together lists:
+/// each invariant, and `overflow` beside them, what every run checks of the
+/// queues it holds (`NoOverflow`, and a copy's where the machine has
+/// children), and each property, where there is one.
+fn together_text(overflow: &str, invariants: &[&str], properties: &[&str]) -> String {
+    let mut text = String::from("INVARIANTS\n");
+    for name in invariants {
+        text.push_str(&format!("    {name}\n"));
+    }
+    text.push_str(&format!("    {overflow}\n"));
+    if !properties.is_empty() {
+        text.push_str("PROPERTIES\n");
+        for name in properties {
+            text.push_str(&format!("    {name}\n"));
+        }
+    }
+    text
+}
+
+/// The initial predicate, the next-state action and the tuple of variables of
+/// a properties module's specification, which a module whose states carry
+/// predicates extends ([`PropertiesModule::possibles_module`]).
+const SPECIFIED_BY: (&str, &str, &str) = ("PInit", "PNext", "pvars");
 
 /// The properties of one machine as TLA+, and what judges each.
 #[derive(Debug, Clone)]
@@ -1345,22 +1376,23 @@ impl PropertiesModule {
             Check::Property(name) => text.push_str(&format!(
                 "INVARIANT\n    {overflow}\nPROPERTY\n    {name}\n"
             )),
+            Check::Together {
+                invariants,
+                properties,
+            } => text.push_str(&together_text(&overflow, invariants, properties)),
             Check::Nothing => text.push_str(&format!("INVARIANT\n    {overflow}\n")),
         }
         text.push_str("CHECK_DEADLOCK FALSE\n");
         text
     }
 
-    /// The module whose states carry whether `predicate` holds, for the graph
-    /// `AG EF` is decided over (docs/adr/0115, D9): its name and its text.
-    pub fn possible_module(&self, predicate: &str) -> (String, String) {
+    /// The module whose states carry whether each of `predicates` holds, for
+    /// the one graph `AG EF` of each is decided over (docs/adr/0115, D9): its
+    /// name and its text.
+    pub fn possibles_module(&self, predicates: &[&str]) -> (String, String) {
         let name = format!("{}Possible", self.module);
-        let text = super::models::possible_module_of(
-            &name,
-            &self.module,
-            predicate,
-            ("PInit", "PNext", "pvars"),
-        );
+        let text =
+            super::models::possible_module_each(&name, &self.module, predicates, SPECIFIED_BY);
         (name, text)
     }
 }
@@ -7954,9 +7986,22 @@ mod tests {
             .into_iter()
             .map(|(what, text)| (what.to_string(), text.clone()))
             .collect();
-            for guarantee in &module.guarantees {
-                texts.push(module.possible_module(&guarantee.operator));
-            }
+            let operators: Vec<&str> = module
+                .guarantees
+                .iter()
+                .map(|guarantee| guarantee.operator.as_str())
+                .collect();
+            texts.push(module.possibles_module(&operators));
+            texts.push((
+                "the configuration of every check together".to_string(),
+                module.config(
+                    Spec::Live,
+                    Check::Together {
+                        invariants: &operators,
+                        properties: &[MACROSTEPS_END],
+                    },
+                ),
+            ));
             for (name, text) in module
                 .refinement
                 .iter()
@@ -8303,15 +8348,50 @@ mod tests {
                 "the machine's module substitutes its tables and operators itself:\n{config}"
             );
         }
-        let (name, possible) = written.possible_module("Guarantee4");
+        let (name, possible) = written.possibles_module(&["Guarantee4", "Guarantee4Stronger1"]);
         assert_eq!(name, "turnstilePropertiesPossible");
         assert!(
-            possible.contains("PossibleInit == PInit /\\ sce_holds = (Guarantee4)"),
+            possible.contains("VARIABLE sce_holds_1, sce_holds_2\n"),
             "{possible}"
         );
         assert!(
-            possible.contains("[][PossibleNext]_<<pvars, sce_holds>>"),
+            possible.contains(
+                "PossibleInit == PInit /\\ sce_holds_1 = (Guarantee4) /\\ sce_holds_2 = \
+                 (Guarantee4Stronger1)\n"
+            ),
             "{possible}"
+        );
+        assert!(
+            possible.contains("[][PossibleNext]_<<pvars, sce_holds_1, sce_holds_2>>"),
+            "{possible}"
+        );
+        let together = written.config(
+            Spec::Live,
+            Check::Together {
+                invariants: &["WithinMost", "Guarantee1", "Guarantee1Stronger1"],
+                properties: &[MACROSTEPS_END, "Guarantee3"],
+            },
+        );
+        assert!(
+            together.starts_with("SPECIFICATION PLiveSpec\n")
+                && together.ends_with(
+                    "INVARIANTS\n    WithinMost\n    Guarantee1\n    Guarantee1Stronger1\n    \
+                     NoOverflow\nPROPERTIES\n    MacrostepsEnd\n    Guarantee3\n\
+                     CHECK_DEADLOCK FALSE\n"
+                ),
+            "{together}"
+        );
+        let invariants = written.config(
+            Spec::Safe,
+            Check::Together {
+                invariants: &["WithinMost"],
+                properties: &[],
+            },
+        );
+        assert!(
+            invariants
+                .ends_with("INVARIANTS\n    WithinMost\n    NoOverflow\nCHECK_DEADLOCK FALSE\n"),
+            "{invariants}"
         );
     }
 

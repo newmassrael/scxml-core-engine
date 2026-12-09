@@ -104,6 +104,9 @@ pub const THREAD_STACK_MB: u64 = 16;
 /// What one run of TLC answered.
 #[derive(Debug, Clone)]
 pub struct Answer {
+    /// The run's number among the runs this process started, as its line of
+    /// progress names it (`super::progress`).
+    pub run: usize,
     /// TLC's exit status.
     pub status: i32,
     /// What TLC printed, its standard output then its standard error.
@@ -654,6 +657,7 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
         String::from_utf8_lossy(&ran.stderr)
     );
     answer(
+        number,
         ran.status.code().unwrap_or(ENDED_BY_SIGNAL),
         output,
         graph,
@@ -661,11 +665,13 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     )
 }
 
-/// What a run that ended with `status`, printed `output` and wrote `graph`
-/// answered, given `memory`: a run whose virtual machine ran out of memory is
-/// no answer, whatever its status: it ended before its search did, so a
-/// verdict read of its status would be read of a search that never finished.
+/// What the run numbered `number` that ended with `status`, printed `output`
+/// and wrote `graph` answered, given `memory`: a run whose virtual machine
+/// ran out of memory is no answer, whatever its status: it ended before its
+/// search did, so a verdict read of its status would be read of a search that
+/// never finished.
 fn answer(
+    number: usize,
     status: i32,
     output: String,
     graph: Option<String>,
@@ -681,6 +687,7 @@ fn answer(
         });
     }
     Ok(Answer {
+        run: number,
         status,
         output,
         graph,
@@ -1404,7 +1411,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
         let memory = Memory::of_total(4096);
         let liveness = "Checking temporal properties for the current state space\n\
                         Error: Java ran out of memory during liveness checking.\n";
-        let refused = match answer(LIVENESS, liveness.to_string(), None, memory) {
+        let refused = match answer(1, LIVENESS, liveness.to_string(), None, memory) {
             Err(refused) => refused,
             Ok(answered) => panic!("an answer of status {}", answered.status),
         };
@@ -1426,17 +1433,18 @@ Finished in 00s at (2026-12-05 02:30:00)";
         assert!(shown.contains("--memory"), "{shown}");
         let thrown = "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space";
         assert!(matches!(
-            answer(-1, thrown.to_string(), None, memory),
+            answer(2, -1, thrown.to_string(), None, memory),
             Err(FormalError::OutOfMemory { .. })
         ));
         let held = answer(
+            3,
             HOLDS,
             "Model checking completed. No error has been found.".to_string(),
             None,
             memory,
         )
         .expect("a run that ended is an answer");
-        assert_eq!(held.status, HOLDS);
+        assert_eq!((held.run, held.status), (3, HOLDS));
     }
 
     #[test]
@@ -1656,6 +1664,7 @@ Finished in 00s at (2026-12-05 02:30:00)";
         );
         assert_eq!(search_depth("nothing"), None);
         let answer = Answer {
+            run: 1,
             status: HOLDS,
             output: held.to_string(),
             graph: None,

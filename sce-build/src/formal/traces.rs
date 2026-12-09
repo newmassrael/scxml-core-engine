@@ -4334,6 +4334,7 @@ mod tests {
 
     fn answer(status: i32, output: &str, graph: Option<&str>) -> tlc::Answer {
         tlc::Answer {
+            run: 1,
             status,
             output: output.to_string(),
             graph: graph.map(str::to_string),
