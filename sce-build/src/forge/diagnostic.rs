@@ -1438,6 +1438,11 @@ pub enum DiagnosticCode {
     ObligationExemptionMatchesNothing,
     #[serde(rename = "obligation/exemption-not-exemptible")]
     ObligationExemptionNotExemptible,
+    // ── A budget a document declares holds a cost with a value at the
+    //    build (docs/adr/0169, D2 item 5): over one with none it binds
+    //    nothing. ──────────────────────────────────────────────────────
+    #[serde(rename = "obligation/budget-over-unbounded-cost")]
+    ObligationBudgetOverUnboundedCost,
     // ── A codec's statement of its encode's totality (SCE_FORGE.md §4.6,
     //    docs/adr/0065): the statement disagrees with the refusals the
     //    build finds. ───────────────────────────────────────────────────
@@ -5056,6 +5061,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ObligationExemptionWithoutReason,
         ObligationExemptionMatchesNothing,
         ObligationExemptionNotExemptible,
+        // A declared budget over a cost with a value (docs/adr/0169, D2 item 5)
+        ObligationBudgetOverUnboundedCost,
         // A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065)
         CodecUndeclaredEncodeRefusal,
         CodecEncodeMayFailWithoutRefusal,
@@ -6325,6 +6332,8 @@ impl DiagnosticCode {
             ObligationExemptionWithoutReason
             | ObligationExemptionMatchesNothing
             | ObligationExemptionNotExemptible => Some("ADR 0169 D4"),
+            // ── A declared budget over a cost with a value (docs/adr/0169, D2) ──
+            ObligationBudgetOverUnboundedCost => Some("ADR 0169 D2"),
 
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ──
             CodecCapacityInvalid => Some("ADR 0077 §7"),
@@ -7242,6 +7251,7 @@ impl DiagnosticCode {
             | ObligationExemptionWithoutReason
             | ObligationExemptionMatchesNothing
             | ObligationExemptionNotExemptible
+            | ObligationBudgetOverUnboundedCost
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -7971,6 +7981,7 @@ impl DiagnosticCode {
             ObligationExemptionWithoutReason => "obligation/exemption-without-reason",
             ObligationExemptionMatchesNothing => "obligation/exemption-matches-nothing",
             ObligationExemptionNotExemptible => "obligation/exemption-not-exemptible",
+            ObligationBudgetOverUnboundedCost => "obligation/budget-over-unbounded-cost",
             CodecUndeclaredEncodeRefusal => "codec/undeclared-encode-refusal",
             CodecEncodeMayFailWithoutRefusal => "codec/encode-may-fail-without-refusal",
             CodecCapacityInvalid => "codec/capacity-invalid",
@@ -12225,6 +12236,24 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 key_fragments: vec![obligation.clone()],
             }
         }
+        ValidationError::ObligationBudgetOverUnboundedCost {
+            subject,
+            what,
+            written,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ObligationBudgetOverUnboundedCost,
+            // The document alone declares the budget and states the bounds
+            // its cost reads.
+            stage: Stage::Validation,
+            expected: None,
+            // The budget as the document writes it.
+            actual: Some(written.clone()),
+            // Two repairs are right — a cost the build bounds, or no budget —
+            // and the record names neither.
+            fix: None,
+            key_fragments: vec![subject.clone(), what.clone()],
+        },
         ValidationError::CodecVariantArmUnreachable {
             codec,
             tag_field,
@@ -22568,6 +22597,23 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:1b61fbd78e6a56bc","code":"obligation/exemption-not-exemptible","stage":"validation","spec":"ADR 0169 D4","message":"<sce:exempt obligation=\"bounded\">: a bound (ADR 0169 D2.4) is never exempted, since the generated code relies on it — only a cost budget (`cost`) and a property a construct requires (docs/adr/0169, D3) may be (docs/adr/0169, D4)","actual":"bounded"}"#,
             ),
+            // A budget a document declares over a cost with no value at the
+            // build binds nothing (docs/adr/0169, D2 item 5).
+            (
+                "forge/obligation-budget-over-unbounded-cost",
+                ValidationError::ObligationBudgetOverUnboundedCost {
+                    subject: "machine 'relay'".into(),
+                    what: "a macrostep".into(),
+                    budget: "the budget it declares, 4096".into(),
+                    why: "a macrostep has no length: an internal event `error.execution` starts a \
+                          microstep that raises more, and what that raises leads back to it, so \
+                          the internal events of one macrostep are not bounded"
+                        .into(),
+                    written: "4096".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:8a5acb1e173ccaf7","code":"obligation/budget-over-unbounded-cost","stage":"validation","spec":"ADR 0169 D2","message":"machine 'relay': the cost of a macrostep has no value at this build, so the budget it declares, 4096, holds nothing: a macrostep has no length: an internal event `error.execution` starts a microstep that raises more, and what that raises leads back to it, so the internal events of one macrostep are not bounded — bound the cost, or remove the <sce:budget> (docs/adr/0169, D2)","actual":"4096"}"#,
+            ),
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ─
             (
                 "forge/codec-undeclared-encode-refusal",
@@ -27006,6 +27052,7 @@ mod tests {
             | ObligationExemptionWithoutReason
             | ObligationExemptionMatchesNothing
             | ObligationExemptionNotExemptible
+            | ObligationBudgetOverUnboundedCost
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid
@@ -28387,6 +28434,7 @@ mod tests {
                 | ObligationExemptionWithoutReason
                 | ObligationExemptionMatchesNothing
                 | ObligationExemptionNotExemptible
+                | ObligationBudgetOverUnboundedCost
                 | CodecUndeclaredEncodeRefusal
                 | CodecEncodeMayFailWithoutRefusal
                 | CodecCapacityInvalid
@@ -28919,9 +28967,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            726,
+            727,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 726 distinct variants to match the DiagnosticCode \
+             expected 727 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -29665,6 +29713,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ObligationExemptionWithoutReason
             | ObligationExemptionMatchesNothing
             | ObligationExemptionNotExemptible
+            | ObligationBudgetOverUnboundedCost
             | CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecCapacityInvalid

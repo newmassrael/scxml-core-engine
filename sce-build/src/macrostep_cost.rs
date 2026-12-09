@@ -29,12 +29,14 @@
 //! rule reads (a script, the start of an `<invoke>`, a lift, a statement over a
 //! graph) is a length with no value at the build, and so is the length of a
 //! macrostep the queue's bound does not bound: a cost with no value is not
-//! judged, and the listing says why.
+//! judged, and the listing says why; a budget the document declares over one
+//! is refused, since it would bind nothing.
 
 use std::path::Path;
 
 use crate::forge::cost_term::{
-    contract, held, imports_cost, length, over_budget, Budget, ContentCost, Shape,
+    contract, held, imports_cost, length, over_budget, unbounded_under_budget, Budget, ContentCost,
+    Shape,
 };
 use crate::forge::error::ValidationError;
 use crate::forge::exemption;
@@ -166,15 +168,35 @@ impl MacrostepCost {
     /// The refusal of a macrostep of `model` past the budget its document
     /// declares, or the default of a macrostep, unless a `cost` exemption of
     /// its root waives it, or past the budget of a reaction its deployment
-    /// declares, which no exemption of the document waives; `None` where it
-    /// holds both. An exemption is refused where the macrostep is within the
-    /// budget it names, or its cost has no value at the build, since it then
-    /// waives nothing (docs/adr/0169, D4).
+    /// declares, which no exemption of the document waives; and of a budget its
+    /// document declares over a cost with no value at the build, which that
+    /// budget would not bind ([`unbounded_under_budget`]). `None` where it holds
+    /// both. An exemption is refused where the macrostep is within the budget
+    /// it names, or its cost has no value at the build, since it then waives
+    /// nothing (docs/adr/0169, D4).
     pub fn refusal(&self, model: &SCXMLModel) -> Option<ValidationError> {
         let subject = format!("machine '{}'", model.name);
         let own = Budget::Macrostep(model.budget.as_ref().map(|budget| budget.ticks));
-        let exempt = exemption::of(&model.exemptions, exemption::COST);
+        let written = model
+            .budget
+            .as_ref()
+            .map(|budget| budget.written())
+            .unwrap_or_default();
         let term = self.term();
+        let unbounded = match &term {
+            Some(term) => unbounded_under_budget(&subject, Ok(term), own, &written),
+            None => {
+                let why = match &self.length {
+                    Err(why) => format!("a macrostep has no length: {why}"),
+                    Ok(_) => String::new(),
+                };
+                unbounded_under_budget(&subject, Err(&why), own, &written)
+            }
+        };
+        if unbounded.is_some() {
+            return unbounded;
+        }
+        let exempt = exemption::of(&model.exemptions, exemption::COST);
         if let Err(refused) = held(&subject, term.as_ref(), own, exempt) {
             return Some(refused);
         }
