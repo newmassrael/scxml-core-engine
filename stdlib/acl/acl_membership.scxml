@@ -25,7 +25,7 @@
        sce:kind="algorithm" name="acl_membership" version="1.0">
   <sce:import kind="event-schema" src="acl_edge.scxml" as="Edge"/>
   <sce:signature>
-    <sce:param name="edges" type="list&lt;record:Edge&gt;"/>
+    <sce:param name="edges" type="list&lt;record:Edge&gt;[256]"/>
     <sce:param name="user" type="uint32"/>
     <sce:return type="list&lt;uint32&gt;[256]" may-fail="true"/>
   </sce:signature>

@@ -26,8 +26,8 @@
        xmlns:sce="http://sce.dev/ext"
        sce:kind="algorithm" name="utc_offset_at" version="1.0">
   <sce:signature>
-    <sce:param name="starts" type="list&lt;int64&gt;"/>
-    <sce:param name="offsets" type="list&lt;int32&gt;"/>
+    <sce:param name="starts" type="list&lt;int64&gt;[256]"/>
+    <sce:param name="offsets" type="list&lt;int32&gt;[256]"/>
     <sce:param name="t" type="int64"/>
     <sce:return type="int32" may-fail="true"/>
   </sce:signature>

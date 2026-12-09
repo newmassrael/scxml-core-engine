@@ -33,8 +33,8 @@
        sce:kind="algorithm" name="orset_live" version="1.0">
   <sce:import kind="event-schema" src="orset_entry.scxml" as="Entry"/>
   <sce:signature>
-    <sce:param name="adds" type="list&lt;record:Entry&gt;"/>
-    <sce:param name="tombstones" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="adds" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
+    <sce:param name="tombstones" type="list&lt;record:Entry&gt;[merge_entries=1024]"/>
     <sce:return type="list&lt;record:Entry&gt;[merge_entries=1024]" may-fail="true"/>
   </sce:signature>
   <sce:body>

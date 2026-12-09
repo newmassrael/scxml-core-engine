@@ -27,7 +27,7 @@
   <sce:import kind="event-schema" src="hlc_timestamp.scxml" as="Hlc"/>
   <sce:import kind="algorithm" src="hlc_compare.scxml" as="order"/>
   <sce:signature>
-    <sce:param name="logged" type="list&lt;record:Hlc&gt;"/>
+    <sce:param name="logged" type="list&lt;record:Hlc&gt;[256]"/>
     <sce:param name="msg" type="record:Hlc"/>
     <sce:return type="uint8"/>
   </sce:signature>

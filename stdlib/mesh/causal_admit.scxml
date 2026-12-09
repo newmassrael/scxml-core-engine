@@ -28,9 +28,9 @@
   <sce:import kind="event-schema" src="causal_entry.scxml" as="Entry"/>
   <sce:import kind="enum" src="causal_admission.scxml" as="Admission"/>
   <sce:signature>
-    <sce:param name="delivered" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="delivered" type="list&lt;record:Entry&gt;[64]"/>
     <sce:param name="dot" type="record:Entry"/>
-    <sce:param name="context" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="context" type="list&lt;record:Entry&gt;[64]"/>
     <sce:return type="enum:Admission" may-fail="true"/>
   </sce:signature>
   <sce:body>

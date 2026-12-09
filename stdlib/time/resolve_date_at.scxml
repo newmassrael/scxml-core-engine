@@ -29,7 +29,7 @@
   <sce:import kind="algorithm" src="resolve_date.scxml" as="resolve"/>
   <sce:signature>
     <sce:param name="today" type="int64"/>
-    <sce:param name="expressions" type="list&lt;union:DateExpression&gt;"/>
+    <sce:param name="expressions" type="list&lt;union:DateExpression&gt;[256]"/>
     <sce:param name="at" type="uint32"/>
     <sce:return type="optional&lt;int64&gt;" may-fail="true"/>
   </sce:signature>

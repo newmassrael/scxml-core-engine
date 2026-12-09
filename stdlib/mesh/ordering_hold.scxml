@@ -18,7 +18,7 @@
        sce:kind="algorithm" name="ordering_hold" version="1.0">
   <sce:import kind="event-schema" src="ordering_slot.scxml" as="Slot"/>
   <sce:signature>
-    <sce:param name="pending" type="list&lt;record:Slot&gt;"/>
+    <sce:param name="pending" type="list&lt;record:Slot&gt;[256]"/>
     <sce:param name="seq" type="uint64"/>
     <sce:param name="now" type="int64"/>
     <sce:return type="list&lt;record:Slot&gt;[256]"/>

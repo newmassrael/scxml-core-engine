@@ -17,7 +17,7 @@
        sce:kind="algorithm" name="dedup_holds" version="1.0">
   <sce:import kind="event-schema" src="envelope_id.scxml" as="Id"/>
   <sce:signature>
-    <sce:param name="window" type="list&lt;record:Id&gt;"/>
+    <sce:param name="window" type="list&lt;record:Id&gt;[256]"/>
     <sce:param name="id" type="record:Id"/>
     <sce:return type="bool"/>
   </sce:signature>

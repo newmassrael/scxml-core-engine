@@ -25,8 +25,8 @@
   <sce:bound-param name="merge_entries"/>
   <sce:import kind="event-schema" src="orset_entry.scxml" as="Entry"><sce:type-arg name="E" type="$E"/></sce:import>
   <sce:signature>
-    <sce:param name="a" type="list&lt;record:Entry&gt;"/>
-    <sce:param name="b" type="list&lt;record:Entry&gt;"/>
+    <sce:param name="a" type="list&lt;record:Entry&gt;[$merge_entries]"/>
+    <sce:param name="b" type="list&lt;record:Entry&gt;[$merge_entries]"/>
     <sce:return type="list&lt;record:Entry&gt;[$merge_entries]" may-fail="true"/>
   </sce:signature>
   <sce:body>

@@ -11,9 +11,10 @@
   same first value and the same ordinals (record_register, record_value).
 
   Dots are unique: a write is known by its dot, and a copy holds one value for each
-  (merge/mv_value_keep). Each pass takes the earliest dot after the one taken before, so a
-  register of k values is read in k passes over `values` and one more that finds nothing.
-  The result holds at most 512 values, the bound of `values` itself (`merge_values`).
+  (merge/mv_value_keep). The register's values are counted first, and each pass takes the
+  earliest dot after the one taken before, so a register of k values is read in k passes
+  over `values`, at most the bound of `values` itself (`merge_values`), which is also
+  the most values the result holds.
 
   values {(1,1)@(100,0,7), (1,2)@(90,0,7), (1,1)@(100,0,3), (1,1)@(99,4,9)}, id 1,
   field 1 → {(1,1)@(99,4,9), (1,1)@(100,0,3), (1,1)@(100,0,7)} · field 3 → {}.
@@ -25,7 +26,7 @@
        version="1.0">
   <sce:import kind="event-schema" src="sce:std/merge/mv_value.scxml" as="Value"/>
   <sce:signature>
-    <sce:param name="values" type="list&lt;record:Value&gt;"/>
+    <sce:param name="values" type="list&lt;record:Value&gt;[merge_values=512]"/>
     <sce:param name="id" type="uint64"/>
     <sce:param name="field" type="uint64"/>
     <sce:return type="list&lt;record:Value&gt;[merge_values=512]" may-fail="true"/>
@@ -36,8 +37,14 @@
     <sce:var name="lastWall" type="int64" init="0"/>
     <sce:var name="lastCounter" type="uint32" init="0"/>
     <sce:var name="lastNode" type="uint64" init="0"/>
-    <sce:var name="more" type="bool" init="true"/>
-    <sce:while cond="more">
+    <sce:var name="remaining" type="uint32" init="0"/>
+    <sce:foreach item="v" in="values">
+      <sce:if cond="v.id === id &amp;&amp; v.field === field">
+        <sce:assign target="remaining" expr="remaining + 1"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:while cond="remaining &gt; 0" max-iter="merge_values=512">
+      <sce:assign target="remaining" expr="remaining - 1"/>
       <sce:var name="chosen" type="bool" init="false"/>
       <sce:var name="bestWall" type="int64" init="0"/>
       <sce:var name="bestCounter" type="uint32" init="0"/>
@@ -61,7 +68,7 @@
         <sce:assign target="lastCounter" expr="bestCounter"/>
         <sce:assign target="lastNode" expr="bestNode"/>
         <sce:else>
-          <sce:assign target="more" expr="false"/>
+          <sce:assign target="remaining" expr="0"/>
         </sce:else>
       </sce:if>
     </sce:while>

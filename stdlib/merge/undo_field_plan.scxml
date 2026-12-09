@@ -54,7 +54,7 @@
   <sce:import kind="event-schema" src="undo_step.scxml" as="Step"/>
   <sce:import kind="algorithm" src="field_version_compare.scxml" as="order"/>
   <sce:signature>
-    <sce:param name="versions" type="list&lt;record:Version&gt;"/>
+    <sce:param name="versions" type="list&lt;record:Version&gt;[1024]"/>
     <sce:param name="batch" type="uint64"/>
     <sce:param name="floor" type="uint64"/>
     <sce:return type="list&lt;record:Step&gt;[256]" may-fail="true"/>
