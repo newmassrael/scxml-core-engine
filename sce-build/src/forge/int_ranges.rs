@@ -774,14 +774,27 @@ impl Analysis<'_, '_> {
             }
             // The call is judged like any expression (its arguments may
             // compute); what it returns is another algorithm's, which no
-            // guard here bounds, so every field holds its declared range.
+            // guard here bounds, so every field holds its declared range. A
+            // record local copied whole from the element of a list of its
+            // record at an index (SCE_FORGE.md §4.12) reads the element as an
+            // index reads one, the index judged as any index read is, and the
+            // element is the list's, whose fields no guard here bounds either.
             AlgorithmStmt::RecordFromCall {
                 name,
                 init,
                 init_spelling,
                 ..
             } => {
-                self.stored(init, init_spelling.as_ref(), env, None);
+                if crate::forge::expr::reads_an_element_whole(init) {
+                    match crate::forge::expr::resolve_element_copy(init, self.ctx) {
+                        Ok(tree) => {
+                            self.eval(&tree, init, init_spelling.as_ref(), env);
+                        }
+                        Err(_) => self.untyped.set(true),
+                    }
+                } else {
+                    self.stored(init, init_spelling.as_ref(), env, None);
+                }
                 let prefix = format!("{name}.");
                 let fields: Vec<String> = self
                     .ctx

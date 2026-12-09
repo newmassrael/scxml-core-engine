@@ -52372,14 +52372,46 @@ fn lower_algorithm_stmt(
                 out.push_str(&format!("{pad}{ty} {local};\n{call}"));
                 return Ok(());
             }
-            let value = expr::transpile_into(
-                init,
-                l.expr_target(),
-                type_ctx,
-                renames,
-                InferredType::Record(record.id),
-            )
-            .map_err(|refusal| site.place(refusal))?;
+            // SCE_FORGE.md §4.12: or copied whole from the element of a list of
+            // its record at an index, `init="xs[i]"`, bound before it is read as
+            // a union local is (docs/adr/0099, section 5.2). The element is read
+            // by the backend's checked read of its index, so an index outside
+            // the list fails `out-of-range` before the local holds anything, in a
+            // body that declares `may-fail` alone; the copy is the backend's
+            // copy of a record: Rust's clone of the element its read lends, the
+            // runtime's `copied` of Python's payload object, which a field write
+            // would otherwise write through into the list, and the value itself
+            // on every other backend, which holds a record by value (C11, C++,
+            // Go, Swift) or as an immutable one (Kotlin).
+            let value = if expr::reads_an_element_whole(init) {
+                let same_record = |listed: &str| {
+                    resolve_record(imports, listed, None, &element)
+                        .is_ok_and(|held| held.id == record.id)
+                };
+                expr::judge_record_element_copy(init, alias, type_ctx, &same_record)
+                    .map_err(|refusal| site.place(refusal))?;
+                let read =
+                    expr::transpile_record_element_copy(init, l.expr_target(), type_ctx, renames)
+                        .map_err(|refusal| site.place(refusal))?;
+                match lang {
+                    Language::Python => format!("sce_algorithm.copied({read})"),
+                    Language::Rust
+                    | Language::C11
+                    | Language::Cpp
+                    | Language::Go
+                    | Language::Kotlin
+                    | Language::Swift => read,
+                }
+            } else {
+                expr::transpile_into(
+                    init,
+                    l.expr_target(),
+                    type_ctx,
+                    renames,
+                    InferredType::Record(record.id),
+                )
+                .map_err(|refusal| site.place(refusal))?
+            };
             let line = match lang {
                 Language::Rust => {
                     let rust_mut = if assigned.contains(name.as_str()) {
