@@ -192,11 +192,10 @@ func percentDecode(_ value: [UInt8]) -> String? {
         decoded.append(value[i])
         i += 1
     }
-    // The decoder replaces each sequence that is not UTF-8 (a lone or truncated
-    // byte, an overlong form, a surrogate) with U+FFFD, so the text is the octets
-    // exactly when they are UTF-8, and only then.
-    let text = String(decoding: decoded, as: UTF8.self)
-    return text.utf8.elementsEqual(decoded) ? text : nil
+    // The text of the octets when they are UTF-8, and none when a sequence is
+    // not (a lone or truncated byte, an overlong form, a surrogate): the one
+    // test of UTF-8 the Swift lane reads octets with.
+    return String(validating: decoded, as: UTF8.self)
 }
 
 private func hexNibble(_ c: UInt8) -> UInt8? {
