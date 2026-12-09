@@ -292,7 +292,9 @@ a buffer and a map are written into the caller's destination as before, and decl
 fail answers `bool` and records its failure in the caller's `sce_forge_algorithm_failure_t *`, last; one that
 cannot answers `void` where it writes through `sce_out_`. Its `_result_t` is gone. A caller writes the value
 where a statement names a place, the local it declares, the place it assigns or its own `sce_out_` where it
-returns the call whole, and an expression reads a narrow value of one that may fail through `<symbol>_take`,
+returns the call whole; a call made for nothing but its failure hands `NULL` for a record, a union or an optional
+record, which the algorithm then writes nowhere, so no frame holds a value the caller keeps none of; and an
+expression reads a narrow value of one that may fail through `<symbol>_take`,
 declared after the function. A call of one that writes a wide value inside an expression, and a wide argument no
 place holds, are refused by name. A statechart's adapter makes the algorithm's record where it holds it and lends
 it by its address, and writes what the algorithm writes into a local of its own.
