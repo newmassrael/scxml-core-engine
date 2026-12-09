@@ -1376,6 +1376,7 @@ references against a real document and drift silently.
 | `mesh/codegen-persistence-without-saved-state` | `mesh-codegen` | no | SCE Mesh §10.11 |
 | `mesh/codegen-pool-with-rpc-client-unsupported` | `mesh-codegen` | no |  |
 | `mesh/codegen-principal-unproved` | `mesh-codegen` | no | ADR 0116 D10 |
+| `mesh/codegen-subscriptions-unsupported` | `mesh-codegen` | no | ADR 0152 D9 |
 | `mesh/codegen-template-read` | `mesh-codegen` | no |  |
 | `mesh/codegen-template-render` | `mesh-codegen` | no |  |
 | `mesh/codegen-unsupported-language` | `mesh-codegen` | `replace_one_of` | SCE Mesh §7 |
@@ -1411,6 +1412,7 @@ references against a real document and drift silently.
 | `mesh/deploy-invalid-server-response-deadline` | `mesh-deploy` | no | SCE Mesh §9.5 |
 | `mesh/deploy-invalid-sessions` | `mesh-deploy` | no | SCE Mesh §14.4 |
 | `mesh/deploy-invalid-store-binding` | `mesh-deploy` | no | ADR 0182 D1 |
+| `mesh/deploy-invalid-subscribable` | `mesh-deploy` | no | ADR 0152 D1 |
 | `mesh/deploy-parse` | `mesh-deploy` | no | SCE Mesh §14 |
 | `mesh/deploy-partition-barrier-timeout-invalid` | `mesh-deploy` | no | SCE Mesh §14 |
 | `mesh/deploy-partition-duplicate-name` | `mesh-deploy` | no | SCE Mesh §14 |
@@ -1449,6 +1451,8 @@ references against a real document and drift silently.
 | `mesh/deploy-stage-pool-not-declared` | `mesh-deploy` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.E |
 | `mesh/deploy-stage-pool-transport-mismatch` | `mesh-deploy` | `remove_fields` | SCE Protocol-Synthesis RFC §5.E |
 | `mesh/deploy-stage-pool-wrong-kind` | `mesh-deploy` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.E |
+| `mesh/deploy-subscribable-audience-not-open` | `mesh-deploy` | no | ADR 0152 D1 |
+| `mesh/deploy-subscribable-not-durable` | `mesh-deploy` | no | ADR 0152 D9 |
 | `mesh/deploy-unknown-binding-field` | `mesh-deploy` | `replace_one_of` | SCE Mesh §14 |
 | `mesh/deploy-unsupported-version` | `mesh-deploy` | `replace_one_of` | SCE Mesh §14 |
 | `mesh/distributability-r1-shared-write` | `mesh-deploy` | no | SCE Mesh §16.3 |

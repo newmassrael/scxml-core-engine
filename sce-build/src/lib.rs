@@ -15060,6 +15060,15 @@ pub fn compile_mesh_transport(
     // `SCE_MACHINE_LIVENESS_SERVICE_PEER_<peer_machine>`).
     let someip_machine_liveness_service_ids =
         mesh::deploy::assign_someip_machine_liveness_service_ids(&deploy_cfg)?;
+    // docs/adr/0152, D9: a machine that publishes values to subscribers, or
+    // whose instances may subscribe to them, is refused by every backend whose
+    // Mesh core serves no subscription, once every check of its deployment and
+    // of its document has passed.
+    mesh::codegen::refuse_subscriptions(
+        &effective_machine_name,
+        mesh::subscribable::role(&deploy_cfg, &effective_machine_name),
+        language,
+    )?;
     let mut output = mesh::codegen::generate_mesh(
         mesh::codegen::MeshCodegenInputs {
             machine_name: &model.name,

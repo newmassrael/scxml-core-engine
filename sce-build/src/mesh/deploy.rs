@@ -3240,6 +3240,13 @@ pub struct MachineConfig {
     /// [`validate_journal`].
     #[serde(default)]
     pub follows: Vec<String>,
+    /// The values of the machine's document that clients may subscribe to
+    /// (docs/adr/0152, D1), each with its audience, as
+    /// [`crate::mesh::subscribable`] reads them; `None` where the key is not
+    /// written. Checked against the deployment at parse time by
+    /// [`crate::mesh::subscribable::validate`].
+    #[serde(default)]
+    pub subscribable: Option<Vec<crate::mesh::subscribable::SubscribableConfig>>,
     /// The values the machine's deployment supplies (docs/adr/0109, D12), by
     /// the id of the `<data sce:from="deployment">` that declares each in the
     /// machine's document. Checked against the document's declarations when
@@ -4302,6 +4309,7 @@ pub fn parse_deploy_str(content: &str) -> Result<DeployConfig, DeployError> {
     validate_instances(&cfg)?;
     validate_store_bindings(&cfg)?;
     validate_journal(&cfg)?;
+    crate::mesh::subscribable::validate(&cfg)?;
     validate_machine_config_sources(&cfg)?;
     validate_receipt(&cfg)?;
     validate_retry_policy(&cfg)?;

@@ -1348,6 +1348,46 @@ fn serves_keyed_pool(language: Language) -> bool {
     }
 }
 
+/// The backends whose Mesh core serves a subscription to a published value
+/// (docs/adr/0152, D9): a server that keeps each value's changelog and owes a
+/// subscriber the change since the cursor it names, and a client core that
+/// holds the cursors. None carries both: the Rust host core's arm turns when
+/// its server and its client core do.
+fn serves_subscriptions(language: Language) -> bool {
+    match language {
+        Language::Rust
+        | Language::Cpp
+        | Language::Kotlin
+        | Language::Swift
+        | Language::Go
+        | Language::Python
+        | Language::C11 => false,
+    }
+}
+
+/// Refuse `machine`, generated for `language`, as
+/// [`CodegenError::SubscriptionsUnsupported`] when it takes a `role` in the
+/// subscriptions of its deployment ([`super::subscribable::role`]) and the
+/// backend's Mesh core serves none (docs/adr/0152, D9). Asked after every check
+/// of the deployment and of the document, so that what the author must change
+/// in either is said first.
+pub fn refuse_subscriptions(
+    machine: &str,
+    role: Option<super::error::SubscriptionRole>,
+    language: Language,
+) -> Result<(), CodegenError> {
+    match role {
+        Some(role) if !serves_subscriptions(language) => {
+            Err(CodegenError::SubscriptionsUnsupported {
+                machine: machine.to_string(),
+                backend: language.canonical_name().to_string(),
+                role,
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn generate_mesh(
     inputs: MeshCodegenInputs<'_>,
     language: Language,
