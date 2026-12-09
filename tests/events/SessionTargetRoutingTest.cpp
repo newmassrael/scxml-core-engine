@@ -14,7 +14,11 @@
 // The routing itself is not new machinery: `createExternalTarget` already
 // resolves a session id to that session's `IEventRaiser` through
 // `EventRaiserService`. What this fixture pins is that the id resolved is
-// the one the URI NAMES rather than the one doing the sending.
+// the one the URI NAMES rather than the one doing the sending, and that the
+// session it names is one this session reaches: its parent or a running
+// child it invoked, as on every generated engine (docs/adr/0214, the
+// amendment of 2026-12-09). Another session the process happens to run is
+// not one of them.
 
 #include "common/IOProcessorHelper.h"
 #include "core/EventMetadata.h"
@@ -26,6 +30,7 @@
 #include "runtime/EventRaiserImpl.h"
 #include "runtime/StateSnapshot.h"
 #include "scripting/ScriptEngineProvider.h"
+#include "scripting/SessionRegistry.h"
 #include <gtest/gtest.h>
 #include <memory>
 #include <string>
@@ -38,14 +43,17 @@ using SCE::EventRaiserService;
 using SCE::EventTargetFactoryImpl;
 using SCE::Test::MockEventRaiser;
 
-/// Two co-resident sessions, each with its own raiser, plus the factory's
-/// own fallback raiser so "fell back" is distinguishable from "routed".
+/// Three co-resident sessions, each with its own raiser — the sender, a child
+/// it invoked (the peer), and a session it has no relation to — plus the
+/// factory's own fallback raiser so "fell back" is distinguishable from
+/// "routed".
 class SessionTargetRouting : public ::testing::Test {
 protected:
     void SetUp() override {
         fallback_ = std::make_shared<MockEventRaiser>();
         senderRaiser_ = std::make_shared<MockEventRaiser>();
         peerRaiser_ = std::make_shared<MockEventRaiser>();
+        strangerRaiser_ = std::make_shared<MockEventRaiser>();
 
         // `EventRaiserService::registerEventRaiser` refuses a session the
         // script engine does not know — registration is DEFERRED, not
@@ -56,21 +64,29 @@ protected:
         auto &engine = SCE::ScriptEngineProvider::getScriptEngine();
         ASSERT_TRUE(engine.createSession(kSender)) << "the sending session must exist";
         ASSERT_TRUE(engine.createSession(kPeer)) << "the peer session must exist";
+        ASSERT_TRUE(engine.createSession(kStranger)) << "the unrelated session must exist";
 
         auto &service = EventRaiserService::getInstance();
         ASSERT_TRUE(service.registerEventRaiser(kSender, senderRaiser_));
         ASSERT_TRUE(service.registerEventRaiser(kPeer, peerRaiser_));
+        ASSERT_TRUE(service.registerEventRaiser(kStranger, strangerRaiser_));
+        // The peer is a child the sender invoked, which is what makes it a
+        // session the sender reaches by its id (§scxml-C-1).
+        SCE::SessionRegistry::instance().registerParentChild(kPeer, kSender);
 
         factory_ = std::make_shared<EventTargetFactoryImpl>(fallback_);
     }
 
     void TearDown() override {
+        SCE::SessionRegistry::instance().unregisterParentChild(kPeer);
         auto &service = EventRaiserService::getInstance();
         service.unregisterEventRaiser(kSender);
         service.unregisterEventRaiser(kPeer);
+        service.unregisterEventRaiser(kStranger);
         auto &engine = SCE::ScriptEngineProvider::getScriptEngine();
         engine.destroySession(kSender);
         engine.destroySession(kPeer);
+        engine.destroySession(kStranger);
     }
 
     /// Send one event through the target the factory builds for `targetUri`,
@@ -84,10 +100,12 @@ protected:
 
     static constexpr const char *kSender = "session-sender";
     static constexpr const char *kPeer = "session-peer";
+    static constexpr const char *kStranger = "session-stranger";
 
     std::shared_ptr<MockEventRaiser> fallback_;
     std::shared_ptr<MockEventRaiser> senderRaiser_;
     std::shared_ptr<MockEventRaiser> peerRaiser_;
+    std::shared_ptr<MockEventRaiser> strangerRaiser_;
     std::shared_ptr<EventTargetFactoryImpl> factory_;
 };
 
@@ -110,6 +128,32 @@ TEST_F(SessionTargetRouting, AnEventAddressedToAPeerSessionReachesThatPeer) {
     EXPECT_TRUE(senderRaiser_->getRaisedEvents().empty()) << "the sending session is not the addressee";
     EXPECT_TRUE(fallback_->getRaisedEvents().empty())
         << "a resolvable session must not fall back to the factory's default raiser";
+}
+
+/// §scxml-C-1: a session the sender neither was invoked by nor invoked is
+/// not one its processor dispatches to, whatever registry holds it. Red if
+/// the factory reaches every session of the process, as it once did: an
+/// Interpreter session then answered a target no generated engine reaches.
+TEST_F(SessionTargetRouting, AnEventAddressedToAnUnrelatedSessionIsNotDelivered) {
+    for (const std::string &targetUri :
+         {std::string("#_scxml_") + kStranger, SCE::IOProcessorHelper::scxmlLocation(kStranger)}) {
+        auto target = factory_->createTarget(targetUri, kSender);
+        EXPECT_EQ(target, nullptr) << targetUri << " names a session the sender does not reach";
+        EXPECT_FALSE(EventTargetFactoryImpl::reachesSession(kStranger, kSender));
+    }
+    EXPECT_TRUE(EventTargetFactoryImpl::reachesSession(kPeer, kSender)) << "a running child is reached";
+    EXPECT_TRUE(strangerRaiser_->getRaisedEvents().empty());
+    EXPECT_TRUE(senderRaiser_->getRaisedEvents().empty());
+    EXPECT_TRUE(fallback_->getRaisedEvents().empty());
+}
+
+/// docs/adr/0214, the amendment of 2026-12-09: a location whose id is not
+/// UTF-8 names no session, so no target is made for it.
+TEST_F(SessionTargetRouting, ALocationWhoseIdIsNotUtf8NamesNoSession) {
+    EXPECT_EQ(factory_->createTarget("sce://scxml/%FF", kSender), nullptr);
+    EXPECT_EQ(factory_->createTarget("sce://scxml/", kSender), nullptr);
+    EXPECT_TRUE(fallback_->getRaisedEvents().empty());
+    EXPECT_TRUE(senderRaiser_->getRaisedEvents().empty());
 }
 
 /// The case the W3C corpus DOES cover (tests 190/350): a session naming its

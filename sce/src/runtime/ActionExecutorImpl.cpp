@@ -32,6 +32,7 @@
 #include "events/EventDescriptor.h"
 #include "events/EventDispatcherImpl.h"
 #include "events/EventRaiserService.h"
+#include "events/EventTargetFactoryImpl.h"
 #include "events/HeldUntilItsTurnTarget.h"
 #include "events/UndeliveredSendReport.h"
 #include "runtime/EventRaiserImpl.h"
@@ -448,12 +449,14 @@ void ActionExecutorImpl::setEventDispatcher(std::shared_ptr<IEventDispatcher> ev
 }
 
 bool ActionExecutorImpl::isAddressedSessionReachable(const std::string &target) const {
-    // ARCHITECTURE.md Zero Duplication: the spellings are SendHelper's; this
-    // asks only whether what they name is running now.
-    if (SendHelper::isSessionTarget(target)) {
-        const std::string addressed = SendHelper::extractSessionId(target);
-        return addressed.empty() || addressed == sessionId_ ||
-               EventRaiserService::getInstance().getEventRaiser(addressed) != nullptr;
+    // ARCHITECTURE.md Zero Duplication: the spellings are SendHelper's, read
+    // by the one reading every engine shares (docs/adr/0214, the amendment of
+    // 2026-12-09); this asks only whether what they name is reached now: this
+    // session, its parent, or a running child (§scxml-C-1).
+    if (const std::optional<SendHelper::SendTarget> session = SendHelper::classifySessionTarget(target, sessionId_)) {
+        return session->kind == SendHelper::SendTarget::Kind::SelfExternal ||
+               (session->kind == SendHelper::SendTarget::Kind::Session &&
+                EventTargetFactoryImpl::reachesSession(session->id, sessionId_));
     }
     if (SendHelper::isChildInvokeTarget(target)) {
         return !SessionRegistry::instance().getInvokeSessionId(sessionId_, SendHelper::extractInvokeId(target)).empty();

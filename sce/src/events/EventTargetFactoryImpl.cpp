@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 
 #include "events/EventTargetFactoryImpl.h"
-#include "common/IOProcessorHelper.h"
 #include "common/LogToLogger.h"
 #include "common/SendHelper.h"
 #include "common/StringUtils.h"
@@ -11,7 +10,9 @@
 #include "events/InvokeEventTarget.h"
 #include "events/ParentEventTarget.h"
 #include "runtime/IEventRaiser.h"
+#include "scripting/SessionRegistry.h"
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 
 #ifdef SCE_ENABLE_HTTP
@@ -81,28 +82,29 @@ std::shared_ptr<IEventTarget> EventTargetFactoryImpl::createTarget(const std::st
         return createParentTarget(targetUri, sessionId);
     }
 
-    // §scxml-C-1 (test 190, 350): #_scxml_<sessionid> addresses the session
-    // with that id. The id is what decides the destination — routing every
-    // such URI to the SENDING session made tests 190 and 350 pass (both name
-    // the session they already are) while silently misdelivering every event
-    // addressed to a peer, which is the case `_event.origin` exists for.
-    // ARCHITECTURE.md Zero Duplication: uses SendHelper (Single Source of Truth).
-    if (SendHelper::isSessionTarget(targetUri)) {
-        const std::string targetSessionId = SendHelper::extractSessionId(targetUri);
-        SCE_LOG_DEBUG("EventTargetFactoryImpl::createTarget() - session target '{}' → session '{}'", targetUri,
-                      targetSessionId.empty() ? "<own external queue>" : targetSessionId);
-        return createSessionTarget(targetSessionId, sessionId);
-    }
-
-    // §scxml-C-1: the location a session publishes in `_ioprocessors` — and
-    // therefore the value `_event.origin` carries — must work as a target,
-    // or the receiver cannot answer the sender. `#_scxml_<id>` above is the
-    // authored spelling of the same address; this is the published one.
-    if (const std::string locatedSession = IOProcessorHelper::sessionIdFromScxmlLocation(targetUri);
-        !locatedSession.empty()) {
-        SCE_LOG_DEBUG("EventTargetFactoryImpl::createTarget() - processor location '{}' → session '{}'", targetUri,
-                      locatedSession);
-        return createSessionTarget(locatedSession, sessionId);
+    // §scxml-C-1 (test 190, 350): `#_scxml_<sessionid>` addresses the session
+    // with that id, and the location a session publishes in `_ioprocessors`
+    // — the value `_event.origin` carries — is the other spelling of the same
+    // address, or the receiver could not answer the sender. Both are read by
+    // the one reading every engine shares (SendHelper::classifySessionTarget,
+    // docs/adr/0214, the amendment of 2026-12-09): the sender's own id is its
+    // own external queue, a location naming no session reaches no one, and
+    // any other id is reached only when it is the sender's parent or a
+    // running child of the sender (createSessionTarget).
+    if (const std::optional<SendHelper::SendTarget> session = SendHelper::classifySessionTarget(targetUri, sessionId)) {
+        switch (session->kind) {
+        case SendHelper::SendTarget::Kind::SelfExternal:
+            SCE_LOG_DEBUG("EventTargetFactoryImpl::createTarget() - session target '{}' → own external queue",
+                          targetUri);
+            return createExternalTarget(sessionId);
+        case SendHelper::SendTarget::Kind::Session:
+            SCE_LOG_DEBUG("EventTargetFactoryImpl::createTarget() - session target '{}' → session '{}'", targetUri,
+                          session->id);
+            return createSessionTarget(session->id, sessionId);
+        default:
+            SCE_LOG_ERROR("EventTargetFactoryImpl: '{}' names no session", targetUri);
+            return nullptr;
+        }
     }
 
     // §scxml-6.4 (test192): Handle child invoke target (#_<invokeid>)
@@ -349,15 +351,47 @@ std::shared_ptr<SCE::IEventTarget> SCE::EventTargetFactoryImpl::createParentTarg
     }
 }
 
+bool SCE::EventTargetFactoryImpl::isParentSession(const std::string &targetSessionId,
+                                                  const std::string &senderSessionId) {
+    if (targetSessionId.empty() || senderSessionId.empty()) {
+        return false;
+    }
+    return SessionRegistry::instance().getParentSessionId(senderSessionId) == targetSessionId;
+}
+
+bool SCE::EventTargetFactoryImpl::isRunningChildSession(const std::string &targetSessionId,
+                                                        const std::string &senderSessionId) {
+    if (targetSessionId.empty() || senderSessionId.empty()) {
+        return false;
+    }
+    return SessionRegistry::instance().getParentSessionId(targetSessionId) == senderSessionId &&
+           EventRaiserService::getInstance().getEventRaiser(targetSessionId) != nullptr;
+}
+
+bool SCE::EventTargetFactoryImpl::reachesSession(const std::string &targetSessionId,
+                                                 const std::string &senderSessionId) {
+    return isParentSession(targetSessionId, senderSessionId) || isRunningChildSession(targetSessionId, senderSessionId);
+}
+
 std::shared_ptr<SCE::IEventTarget>
 SCE::EventTargetFactoryImpl::createSessionTarget(const std::string &targetSessionId,
                                                  const std::string &originSessionId) {
-    // §scxml-C-1: a URI naming no session ("#_scxml_") is the sending
-    // session's own external queue — what W3C test 190 asserts. That case is
-    // exactly createExternalTarget, where lookup and origin are the same
-    // session, so it delegates rather than restating the construction.
-    if (targetSessionId.empty()) {
-        return createExternalTarget(originSessionId);
+    // §scxml-C-1: the session that invoked this one is reached by its id as
+    // it is by `#_parent`, the address a reply to an event the parent sent
+    // goes to (docs/adr/0090): one delivery, so the event the parent receives
+    // is the same whichever spelling the child wrote.
+    if (isParentSession(targetSessionId, originSessionId)) {
+        return createParentTarget("#_parent", originSessionId);
+    }
+
+    // §scxml-C-1: any other session is reached only when it is a running
+    // child of the sender, as every generated engine reaches it. A session of
+    // the process that is neither is not one this session's processor can
+    // dispatch to, whatever registry happens to hold it.
+    if (!isRunningChildSession(targetSessionId, originSessionId)) {
+        SCE_LOG_ERROR("EventTargetFactoryImpl: session '{}' is neither the parent nor a running child of '{}'",
+                      targetSessionId, originSessionId);
+        return nullptr;
     }
 
     // The two session ids play DIFFERENT roles and must not be conflated:

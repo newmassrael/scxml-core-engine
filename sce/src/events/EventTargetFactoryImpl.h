@@ -79,7 +79,26 @@ public:
     forChildSession(std::shared_ptr<IEventRaiser> childRaiser,
                     std::function<std::shared_ptr<IEventTarget>(const std::string &)> meshTargets) const;
 
+    /**
+     * @brief Whether a session the sender names by its id is one it reaches
+     *
+     * The sessions a session's SCXML processor dispatches to by id, besides
+     * its own: the session that invoked it, and a running child it invoked.
+     * Read when a send is made (ActionExecutorImpl) and when its target is
+     * created (createSessionTarget), so the two cannot disagree.
+     *
+     * @param targetSessionId The session the target names
+     * @param senderSessionId The sending session
+     */
+    static bool reachesSession(const std::string &targetSessionId, const std::string &senderSessionId);
+
 private:
+    /// Whether `targetSessionId` is the session that invoked `senderSessionId`.
+    static bool isParentSession(const std::string &targetSessionId, const std::string &senderSessionId);
+
+    /// Whether `targetSessionId` is a child `senderSessionId` invoked that is running now.
+    static bool isRunningChildSession(const std::string &targetSessionId, const std::string &senderSessionId);
+
     /**
      * @brief Extract scheme from target URI
      *
@@ -126,13 +145,13 @@ private:
      * The clause this realizes is cited on the definition; a declaration
      * describes the shape, not the requirement.
      *
-     * @param targetSessionId Session the URI names; empty means the sender's
-     *                        own external queue (W3C test 190 sends the bare
-     *                        `#_scxml_` prefix)
+     * @param targetSessionId Session the target names, not the sender's own
+     *                        (SendHelper::classifySessionTarget reads that one
+     *                        as the sender's external queue)
      * @param originSessionId Session doing the sending — reported to the
      *                        receiver as the event's origin
-     * @return Target for the addressed session, or nullptr when no session is
-     *         registered under `targetSessionId`
+     * @return Target for the addressed session, or nullptr when it is neither
+     *         the sender's parent nor a running child of the sender
      */
     std::shared_ptr<IEventTarget> createSessionTarget(const std::string &targetSessionId,
                                                       const std::string &originSessionId);

@@ -394,6 +394,15 @@ TEST_F(ActionExecutorImplTest, SCXMLComplianceTargetValidation) {
     // processor runs is not reachable — the send fails, and so ends its block.
     sendAction.setTarget("#_scxml_no_such_session");
     EXPECT_FALSE(executor->executeSendAction(sendAction)) << "a session nobody runs was reported reachable";
+
+    // docs/adr/0214, the amendment of 2026-12-09: a location naming no
+    // session — nothing after the prefix, or escapes whose octets are not
+    // UTF-8 — is the SCXML processor's own address that reaches no one, so
+    // the send fails at once rather than being left to a target factory.
+    for (const std::string target : {"sce://scxml/", "sce://scxml/%FF", "sce://scxml/a%C3"}) {
+        sendAction.setTarget(target);
+        EXPECT_FALSE(executor->executeSendAction(sendAction)) << "a location naming no session was reached: " << target;
+    }
 }
 
 TEST_F(ActionExecutorImplTest, SCXMLComplianceFireAndForgetSemantics) {

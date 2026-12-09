@@ -1747,6 +1747,39 @@ apply_sce_test_policies(mesh_target_test)
 add_test(NAME MeshTarget COMMAND mesh_target_test)
 
 # ============================================================================
+# Where a <send target> that names a session by its id goes:
+# SendHelper::classifyTarget held to tests/send_target/session_target_cases.json,
+# the table every lane's classifier reads (docs/adr/0214, the amendment of
+# 2026-12-09).
+# ============================================================================
+add_executable(session_target_test
+    common/SessionTargetTest.cpp
+)
+
+target_include_directories(session_target_test
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}
+        ${CMAKE_SOURCE_DIR}/sce/include
+        ${CMAKE_SOURCE_DIR}/tests
+)
+
+target_link_libraries(session_target_test
+    PRIVATE
+        sce_runtime
+        GTest::gtest_main
+        pthread
+)
+
+target_compile_definitions(session_target_test
+    PRIVATE
+        SCE_SESSION_TARGET_TABLE="${CMAKE_SOURCE_DIR}/tests/send_target/session_target_cases.json"
+)
+
+apply_sce_test_policies(session_target_test)
+
+add_test(NAME SessionTarget COMMAND session_target_test)
+
+# ============================================================================
 # Which entry point a host must drive a machine with (§scxml-6.2)
 #
 # `step()` never consults the delayed-send scheduler, so a host that only ever
