@@ -3904,9 +3904,11 @@ mod tests {
             ]
         );
 
-        // A machine's own guarantee is a circle of one.
-        let own = argued_over(
-            r#"<sce:discharge assume="GATE-ENV-3" of="gate" by="GATE-3" from="gate"/>"#,
+        // A machine's own guarantee is a circle of one. The parser refuses a
+        // discharge of a machine's assumption by its own guarantee first, so
+        // the discharge is made here on a parsed document.
+        let mut own = argued_over(
+            "",
             r#"<sce:guarantee><sce:always req="POST-1" cond="!sent('#gate', 'gate.complaint')"/>
             </sce:guarantee>"#,
             r#"<sce:assume><sce:recurs req="GATE-ENV-3" cond="_event.name == 'gate.complaint'"/>
@@ -3914,6 +3916,16 @@ mod tests {
             <sce:guarantee><sce:recurs req="GATE-3" cond="sent('#post', 'post.revoke')"/>
             </sce:guarantee>"#,
         );
+        own.properties
+            .model
+            .discharges
+            .push(crate::forge::model::PropertyDischarge {
+                assume: "GATE-ENV-3".to_string(),
+                of: "gate".to_string(),
+                by: "GATE-3".to_string(),
+                from: "gate".to_string(),
+                line: None,
+            });
         let of_itself = "`GATE-ENV-3` of `gate` by `GATE-3` of `gate`";
         assert_eq!(
             untranslated(&own),
@@ -4013,10 +4025,12 @@ mod tests {
                 .ends_with("guard_gate_properties.scxml of `gate` guarantee no `GATE-9`"),
             "{unknown:?}"
         );
-        // The bell sends the post nothing.
+        // The bell sends the post nothing. A discharge reads the properties
+        // of the machine it names, so the bell is given a contract.
         let silent = undeclared(&recontracted(
             argued(
-                r#"<sce:discharge assume="POST-ENV-1" of="post" by="BELL-1" from="bell"/>
+                r#"<sce:contract machine="bell" properties="guard_bell_properties.scxml"/>
+                <sce:discharge assume="POST-ENV-1" of="post" by="BELL-1" from="bell"/>
                 <sce:guarantee><sce:always req="GUARD-1" cond="!post.In('shut')"/>
                 </sce:guarantee>"#,
             ),
