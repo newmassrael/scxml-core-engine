@@ -89,7 +89,8 @@ jobs:
         with:
           path: |
             ~/.cache/sce-gate-containers/formal-theorems/home/.cache/sce-formal
-            ~/.cache/sce-gate-containers/formal-theorems/home/.local/jre
+            ~/.cache/sce-gate-containers/formal-theorems/home/.local/jdk
+            ~/.cache/sce-gate-containers/formal-theorems/home/.local/tlc
             ~/.cache/sce-gate-containers/formal-theorems/home/.local/tlaps
           key: tlc-tlaps-${{ hashFiles('sce-build/src/formal/toolchain.json', 'sce-build/src/formal/install_tool.sh', 'sce-build/src/formal/tlapm-switch.export') }}
 

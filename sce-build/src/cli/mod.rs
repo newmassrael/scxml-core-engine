@@ -19211,8 +19211,8 @@ fn cmd_formal(judge: FormalCommand) {
                 }
             }
             if matches!(tool, FormalTool::All | FormalTool::Tlc) {
-                let place = toolchain::tlc_place(&pins.tlc).unwrap_or_else(|err| leave(err));
-                match toolchain::install_tlc(&pins.tlc, &place) {
+                let place = toolchain::tlc_home(&pins.tlc).unwrap_or_else(|err| leave(err));
+                match toolchain::install_tlc(&pins.tlc_build(), &place) {
                     Ok(installed) => said(&format!("TLC {}", pins.tlc.version), installed),
                     Err(err) => leave(err),
                 }

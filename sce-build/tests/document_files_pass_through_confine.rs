@@ -430,6 +430,8 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[
             ("sha256_of", 1),
             ("admitted_tlc", 1),
+            // The record of the digest the build of the pinned TLC gave its jar.
+            ("admit_tlc", 1),
             ("admitted_verus", 2),
             ("admitted_apalache", 1),
             ("admitted_java", 1),

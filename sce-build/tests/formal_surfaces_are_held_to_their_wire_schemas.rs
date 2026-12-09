@@ -663,6 +663,16 @@ fn the_toolchain_schema_rejects_what_the_judge_refuses() {
     refused("TLC naming a commit", &|v| {
         v["tlc"]["commit"] = serde_json::json!("a".repeat(40))
     });
+    refused(
+        "TLC named by a release, not the commit of its source",
+        &|v| v["tlc"]["version"] = serde_json::json!("1.8.0"),
+    );
+    refused("no Ant for TLC's build", &|v| {
+        v.as_object_mut().expect("an object").remove("ant");
+    });
+    refused("the Ant given a Rust release", &|v| {
+        v["ant"]["toolchain"] = serde_json::json!("1.99.1")
+    });
     refused("no opam for TLAPS's build", &|v| {
         v.as_object_mut().expect("an object").remove("opam");
     });
