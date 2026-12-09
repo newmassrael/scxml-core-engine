@@ -2447,10 +2447,27 @@ pub(crate) fn judge_list_argument_written(
     param: &crate::forge::types::ListParam,
     ctx: &TypeCtx<'_>,
 ) -> Result<(), Refusal> {
+    lent_list_argument(written, callee, param, ctx).map(|_| ())
+}
+
+/// The argument written `written`, handed whole to the parameter of `callee`
+/// that takes the list `param`, typed where `ctx` holds and judged as an
+/// expression's argument is ([`judge_list_argument`]): the tree of the place
+/// it lends, and that place's path. A list is handed by the place that holds
+/// it, a list local the body builds among them, so it is typed as the place it
+/// is and never judged as a value standing alone. Every lane that lends one
+/// and the model of the body read the argument through this one judgment.
+pub(crate) fn lent_list_argument(
+    written: &str,
+    callee: &str,
+    param: &crate::forge::types::ListParam,
+    ctx: &TypeCtx<'_>,
+) -> Result<(TypedExpr, String), Refusal> {
     let written = written.trim();
     let mut ast = parse_to_ast(written)?;
     infer_types(&mut ast, ctx);
-    judge_list_argument(&ast, callee, param, ctx, written).map(|_| ())
+    let path = judge_list_argument(&ast, callee, param, ctx, written)?;
+    Ok((ast, path))
 }
 
 /// The argument written `written`, as a `<sce:call args>` lists it, handed to
@@ -2465,10 +2482,7 @@ pub(crate) fn transpile_list_argument(
     callee: &str,
     param: &crate::forge::types::ListParam,
 ) -> Result<String, Refusal> {
-    let written = written.trim();
-    let mut ast = parse_to_ast(written)?;
-    infer_types(&mut ast, ctx);
-    let path = judge_list_argument(&ast, callee, param, ctx, written)?;
+    let (ast, path) = lent_list_argument(written, callee, param, ctx)?;
     Ok(handed_list(target, &path, ast.ty, renames, ctx))
 }
 
