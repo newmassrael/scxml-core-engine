@@ -33,7 +33,7 @@ use crate::forge::error::{ForgeError, Located, ValidationError};
 use crate::forge::expr::{tokenize_spanned, LexMode, Token};
 use crate::forge::field_walk::{self, is_sce, ReadArm};
 use crate::forge::import_source::{label_of, ImportSource};
-use crate::forge::model::{ForgeImport, ForgeKind, SCE_NAMESPACE};
+use crate::forge::model::{ForgeImport, SCE_NAMESPACE};
 use crate::forge::stdlib;
 use crate::forge::type_param::{
     is_arm, is_declaration, line_of, type_aliases, Arguments, TypeClass,
@@ -713,7 +713,6 @@ impl<'e> Expansion<'e> {
         let typing = form
             .and_then(|form| self.typings.get(form))
             .and_then(Option::as_ref);
-        let kind = self.generic.parsed.document.kind();
         let local = node.tag_name().name();
         if local == "give" {
             let Some(expr) = node
@@ -722,7 +721,7 @@ impl<'e> Expansion<'e> {
             else {
                 return Ok(());
             };
-            let written = self.value(kind, node, &expr, at, typing)?;
+            let written = self.value(node, &expr, at, typing)?;
             out.push_str(&format!(
                 "<{}var name=\"{}\" type=\"{}\" init=\"{}\"/>",
                 self.ns,
@@ -736,7 +735,7 @@ impl<'e> Expansion<'e> {
         out.push_str(self.ns);
         out.push_str(local);
         for attr in node.attributes() {
-            let written = self.value(kind, node, &attr, at, typing)?;
+            let written = self.value(node, &attr, at, typing)?;
             let plain = attr.namespace().is_none();
             let written = if plain && declares(local, attr.name()) {
                 copy.names
@@ -772,14 +771,13 @@ impl<'e> Expansion<'e> {
     /// says writes it ([`At::attribute`]), in the generic's names.
     fn value(
         &self,
-        kind: ForgeKind,
         node: &roxmltree::Node,
         attr: &roxmltree::Attribute,
         at: &At,
         typing: Option<&BodyTyping<'_>>,
     ) -> Result<String, NotWritten> {
         let written = at
-            .attribute(kind, node, attr, typing)
+            .attribute(node, attr, typing)
             .map_err(|past| NotWritten::PastRange(past.placed(node, attr)))?;
         Ok(written.unwrap_or_else(|| attr.value().to_string()))
     }
