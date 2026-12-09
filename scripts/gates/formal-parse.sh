@@ -144,12 +144,18 @@ parse_properties turnstile_coverage_properties.scxml turnstile_exploration.scxml
 
 # Every pair formal-models runs the properties judge on is read above: a pair
 # added there alone would be judged only after landing, as the modules were
-# before this gate.
+# before this gate. The pairs are counted, since a pattern that matches no line
+# of formal-models.sh, its call renamed or the file moved, would hold every one
+# of no pairs and pass.
+JUDGED_PAIRS=0
 while read -r judged; do
+    JUDGED_PAIRS=$((JUDGED_PAIRS + 1))
     [[ -n "${READ_PAIRS[$judged]:-}" ]] \
         || sce_gate_fail "formal-models judges $judged, which this gate does not read: add it to scripts/gates/formal-parse.sh"
 done < <(sed -nE 's/^[[:space:]]*judge_properties ([^[:space:]]+) ([^[:space:]]+) .*/\1 \2/p' \
     scripts/gates/formal-models.sh)
+(( JUDGED_PAIRS > 0 )) \
+    || sce_gate_fail "no line of scripts/gates/formal-models.sh is a judge_properties call this gate reads, so no pair formal-models judges was held to being read here"
 
 # A test the Rust lanes cannot run, since it needs the pinned tools, run here,
 # where they were installed above, by its name (scripts/lib/ignored_tests.sh):
