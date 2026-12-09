@@ -111,6 +111,23 @@
           }
         ]
       }
+    },
+    "invariants": {
+      "description": "Each verdict of an invariant of the machine's own state (docs/adr/0115, D16), by its id, in document order: apart from the guarantees, since none is a promise of the machine. Absent where the properties state none.",
+      "type": "array",
+      "items": {
+        "allOf": [
+          { "$ref": "#/definitions/verdict" },
+          {
+            "type": "object",
+            "required": ["req", "form"],
+            "properties": {
+              "req": { "type": "string", "minLength": 1 },
+              "form": { "const": "invariant" }
+            }
+          }
+        ]
+      }
     }
   }
 }

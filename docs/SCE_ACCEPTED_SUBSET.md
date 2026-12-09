@@ -633,10 +633,14 @@ evaluator's by the numerical harness. Generating one is refused by name on every
 `sce-codegen formal properties`. A `properties` document holds one `<sce:machine src>`,
 the statechart it is of; any number of `<sce:observer id src>`, each a statechart that
 takes every observation of the machine as its event, `id` an identifier a condition
-reads it by; at most one `<sce:assume>`; and one `<sce:guarantee>` of at least one
-property. Each block holds properties in five forms, each named by the `sce:req` token
-it states in `req`, unique in the document: `<sce:always cond>`, `<sce:step cond>`,
-`<sce:recurs cond unless>`, `<sce:leads-to from to>` and `<sce:possible cond>`.
+reads it by; at most one `<sce:assume>`; one `<sce:guarantee>` of at least one
+property; and any number of `<sce:invariant id cond>` (docs/adr/0115, D16), each an
+invariant of the machine's own state that reads every `<data>` it holds, `id` an
+identifier no `req` of the document takes. A document that states an invariant, or
+declares a refinement, may leave `<sce:guarantee>` out. Each block holds properties in
+five forms, each named by the `sce:req` token it states in `req`, unique in the
+document: `<sce:always cond>`, `<sce:step cond>`, `<sce:recurs cond unless>`,
+`<sce:leads-to from to>` and `<sce:possible cond>`.
 `<sce:assume>` may also hold one `<sce:arrival when="settled"/>`, a form of its own
 written nowhere else: the host gives the machine its next event from outside only when
 it is settled (running, its macrostep ended and its external queue empty), and the
@@ -656,8 +660,8 @@ event no session sent, each written once (docs/adr/0214, the amendment of 2026-1
 S14), which a model whose document reads `_event.origin` requires; an exploration
 of properties that assume `<sce:arrival when="settled"/>` leaves `most` out, and every
 other that names an event writes it, which the judge holds. A missing attribute or
-element, an empty value other than of `features`, a name or `req` written twice, a
-second `<sce:machine>`,
+element, an empty value other than of `features`, a name, `req` or invariant `id` written
+twice, an invariant `id` that is no identifier, a second `<sce:machine>`,
 `<sce:assume>`, `<sce:guarantee>`, `<sce:outside>` or `<sce:arrival>`, a `when` other
 than `settled`, a `most` that is no count, a feature written twice or outside the
 grammar of a feature name, a host processor written twice or under `sce:`, and

@@ -1076,6 +1076,7 @@ mod tests {
                 settles: None,
                 capacities: None,
                 not_discharged: Vec::new(),
+                invariants: Vec::new(),
                 verdicts: verdicts
                     .into_iter()
                     .map(|(req, verdict)| PropertyVerdict {

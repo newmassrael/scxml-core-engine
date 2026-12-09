@@ -81,7 +81,7 @@ use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, UnaryOp};
 use crate::forge::error::{ForgeError, Located};
 use crate::forge::model::{
-    ExplorationModel, ForgeDocument, JudgedSubject, PropertiesModel, PropertyForm,
+    ExplorationModel, ForgeDocument, JudgedSubject, PropertiesModel, Property, PropertyForm,
 };
 use crate::model::SCXMLModel;
 use crate::run_trace::Fired;
@@ -698,6 +698,10 @@ pub struct PropertiesModule {
     pub module: String,
     pub text: String,
     pub guarantees: Vec<Guarantee>,
+    /// The invariants of the machine's own state, each by its id and judged
+    /// as an `<sce:always>` is (docs/adr/0115, D16): no guarantee, and no
+    /// part of what composition reads.
+    pub invariants: Vec<Guarantee>,
     /// The assumptions, by the `sce:req` token each states. None is
     /// discharged by another machine here, so every verdict lists them.
     pub assumptions: Vec<String>,
@@ -1621,6 +1625,17 @@ fn write_as(
         || children
             .iter()
             .any(|child| child.model.tables.typed.is_some());
+    // docs/adr/0115, D15: a bound is not an assumption, and a behaviour
+    // that ends at a bound is neither proof nor violation of a progress
+    // property. A progress guarantee is written so that such a behaviour
+    // cannot break it (`BoundReached`), whatever the assumptions say, and
+    // one that holds so holds within the bound, which the run of
+    // `WithinMost` names; a lasso in which no bound refuses a step still
+    // breaks it. With no event from outside no bound cuts anything. A
+    // behaviour that ends where a step is withheld, since what it would
+    // compute leaves TLC's integers, judges nothing either
+    // (docs/adr/0156, D17).
+    let bounded = exploration.most.is_some_and(|most| most > 0) || cuts || !children.is_empty();
     let mut guarantees = Vec::new();
     let mut statements = String::new();
     // docs/adr/0214, D16: the counts each guarantee of the order of sends
@@ -1642,39 +1657,14 @@ fn write_as(
             }
         };
         // docs/adr/0214, D16: a guarantee of the order of sends reads the
-        // counts at each send.
+        // counts at each send, and is read where none of the counts it
+        // compares is held.
         let read = if order { &at_send } else { &world };
-        let Some(slots) = writer.slots(read, &place, &property.form) else {
-            continue;
-        };
-        let parts: usize = slots.iter().map(|slot| slot.atoms.len()).sum();
-        if parts == 0 {
-            writer.refused.push(format!(
-                "{place}: its condition reads nothing of the machine, so it passes for nothing"
-            ));
-            continue;
-        }
-        let judged = Judged::of(&property.form);
-        // docs/adr/0115, D15: a bound is not an assumption, and a behaviour
-        // that ends at a bound is neither proof nor violation of a progress
-        // property. A progress guarantee is written so that such a behaviour
-        // cannot break it (`BoundReached`), whatever the assumptions say, and
-        // one that holds so holds within the bound, which the run of
-        // `WithinMost` names; a lasso in which no bound refuses a step still
-        // breaks it. With no event from outside no bound cuts anything. A
-        // behaviour that ends where a step is withheld, since what it would
-        // compute leaves TLC's integers, judges nothing either
-        // (docs/adr/0156, D17).
-        let bounded = exploration.most.is_some_and(|most| most > 0) || cuts || !children.is_empty();
-        let escape = bounded && judged == Judged::Temporal;
-        let texts: Vec<String> = slots.iter().map(|slot| slot.text.clone()).collect();
-        // docs/adr/0214, D16: the counts a guarantee of the order of sends
-        // compares, which it is read where none of is held.
-        let mut unheld = Vec::new();
-        if order {
+        let mut unheld_of = |first: &Expr| {
             let mut compared = Vec::new();
-            sent_counts_read(&slots[0].expr, &mut compared);
+            sent_counts_read(first, &mut compared);
             let numbered = counted.borrow();
+            let mut unheld = Vec::new();
             for (destination, event) in &compared {
                 if let Some(at) = numbered
                     .sent
@@ -1688,7 +1678,18 @@ fn write_as(
                     }
                 }
             }
-        }
+            unheld
+        };
+        let how = How {
+            whose: Whose::Guarantee,
+            bounded,
+            order: order.then_some(&mut unheld_of as UnheldOf<'_>),
+        };
+        let Some((guarantee, texts)) =
+            writer.stated(read, &mut statements, property, operator, how)
+        else {
+            continue;
+        };
         match &property.form {
             PropertyForm::Always { .. } if order => {
                 contract
@@ -1728,58 +1729,29 @@ fn write_as(
             }
             _ => {}
         }
-        // Each condition of one machine's guarantee is of its observation.
-        let made = vec!["obs.made".to_string(); texts.len()];
-        let over = Over {
-            made: &made,
-            before: "before.observation.made",
-            bound: escape.then_some("BoundReached"),
+        guarantees.push(guarantee);
+    }
+    // docs/adr/0115, D16: each invariant of the machine's own state, stated
+    // as an <sce:always> is and judged as one, apart from the guarantees and
+    // no part of what composition reads (`contract`).
+    let mut invariants = Vec::new();
+    for (at, invariant) in properties.invariants.iter().enumerate() {
+        let always = Property {
+            req: invariant.id.clone(),
+            form: PropertyForm::Always {
+                cond: invariant.cond.clone(),
+            },
+            line: invariant.line,
         };
-        let stated = |texts: &[String]| {
-            if order {
-                at_each_send(&texts[0], &unheld)
-            } else {
-                formula(&property.form, texts, &over)
-            }
+        let how = How {
+            whose: Whose::Invariant,
+            bounded,
+            order: None,
         };
-        statements.push_str(&format!(
-            "\\* {}\n{operator} ==\n    {}\n\n",
-            property.req,
-            stated(&texts)
-        ));
-        let witness = (judged == Judged::Possible).then(|| {
-            let name = format!("{operator}Unseen");
-            statements.push_str(&format!("{name} == ~{operator}\n\n"));
-            name
-        });
-        let mut strengthened = Vec::new();
-        let mut number = 0usize;
-        for (index, slot) in slots.iter().enumerate() {
-            for (atom_at, atom) in slot.atoms.iter().enumerate() {
-                number += 1;
-                let stronger = strengthen(&slot.expr, atom_at, slot.positive);
-                let Some(text) = writer.observation(read, &place, &stronger, slot.previous) else {
-                    continue;
-                };
-                let mut replaced = texts.clone();
-                replaced[index] = text;
-                let name = format!("{operator}Stronger{number}");
-                statements.push_str(&format!("{name} ==\n    {}\n\n", stated(&replaced)));
-                strengthened.push(Strengthened {
-                    part: atom.part.clone(),
-                    by: !atom.positive,
-                    operator: name,
-                });
-            }
+        let operator = format!("Invariant{}", at + 1);
+        if let Some((written, _)) = writer.stated(&world, &mut statements, &always, operator, how) {
+            invariants.push(written);
         }
-        guarantees.push(Guarantee {
-            req: property.req.clone(),
-            form: property.form.element(),
-            judged,
-            operator,
-            strengthened,
-            witness,
-        });
     }
 
     // docs/adr/0156, D6: the refinement, refused by name where it is not
@@ -1889,6 +1861,7 @@ fn write_as(
         module,
         text,
         guarantees,
+        invariants,
         // The element states no `sce:req`, and is named as it is written.
         assumptions: properties
             .arrives_settled
@@ -3283,10 +3256,148 @@ struct Writer {
     integers: bool,
 }
 
+/// Whose a condition is: a guarantee's, of what the machine's user sees
+/// (docs/adr/0115, D15), or an invariant's, of the machine's own state (D16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    Guarantee,
+    Invariant,
+}
+
+impl Whose {
+    /// What a condition of it is read over; `previous`: whether a
+    /// guarantee's may read the observation before (`<sce:step>`).
+    fn reading(self, previous: bool) -> Reading {
+        match self {
+            Whose::Guarantee => Reading::Observation {
+                previous_allowed: previous,
+                inside_previous: false,
+            },
+            Whose::Invariant => Reading::Invariant,
+        }
+    }
+
+    /// The element it is written as, `form` a guarantee's.
+    fn element(self, form: &PropertyForm) -> &'static str {
+        match self {
+            Whose::Guarantee => form.element(),
+            Whose::Invariant => "invariant",
+        }
+    }
+}
+
+/// What a guarantee of the order of sends compares that is held nowhere it
+/// is read, from its first condition (docs/adr/0214, D16).
+type UnheldOf<'h> = &'h mut dyn FnMut(&Expr) -> Vec<String>;
+
+/// How a property is stated ([`Writer::stated`]): whose it is; whether its
+/// search has a bound, so that a progress guarantee is written such that a
+/// behaviour that ends at the bound cannot break it; and, for a guarantee of
+/// the order of sends, what of its counts it is read where none is held.
+struct How<'h> {
+    whose: Whose,
+    bounded: bool,
+    order: Option<UnheldOf<'h>>,
+}
+
 impl Writer {
-    /// The conditions of a guarantee in `form`, each translated, in the order
-    /// [`formula`] reads them, or `None` with each refusal recorded.
-    fn slots(&mut self, world: &World<'_>, place: &str, form: &PropertyForm) -> Option<Vec<Slot>> {
+    /// `property` stated as the operator `operator` in `statements`, with
+    /// each part of it made stronger in turn, and its conditions as written;
+    /// or `None` with its refusal recorded. `how` says whose it is and how
+    /// it is stated.
+    fn stated(
+        &mut self,
+        world: &World<'_>,
+        statements: &mut String,
+        property: &Property,
+        operator: String,
+        how: How<'_>,
+    ) -> Option<(Guarantee, Vec<String>)> {
+        let How {
+            whose,
+            bounded,
+            order,
+        } = how;
+        let form = &property.form;
+        let place = format!("`{}` (<sce:{}>)", property.req, whose.element(form));
+        let slots = self.slots(world, &place, form, whose)?;
+        let parts: usize = slots.iter().map(|slot| slot.atoms.len()).sum();
+        if parts == 0 {
+            self.refused.push(format!(
+                "{place}: its condition reads nothing of the machine, so it passes for nothing"
+            ));
+            return None;
+        }
+        let judged = Judged::of(form);
+        let escape = bounded && judged == Judged::Temporal;
+        let texts: Vec<String> = slots.iter().map(|slot| slot.text.clone()).collect();
+        // docs/adr/0214, D16: the counts a guarantee of the order of sends
+        // compares that are held nowhere it is read.
+        let unheld = order.map(|unheld_of| unheld_of(&slots[0].expr));
+        // Each condition of one machine's property is of its observation.
+        let made = vec!["obs.made".to_string(); texts.len()];
+        let over = Over {
+            made: &made,
+            before: "before.observation.made",
+            bound: escape.then_some("BoundReached"),
+        };
+        let written = |texts: &[String]| match &unheld {
+            Some(unheld) => at_each_send(&texts[0], unheld),
+            None => formula(form, texts, &over),
+        };
+        statements.push_str(&format!(
+            "\\* {}\n{operator} ==\n    {}\n\n",
+            property.req,
+            written(&texts)
+        ));
+        let witness = (judged == Judged::Possible).then(|| {
+            let name = format!("{operator}Unseen");
+            statements.push_str(&format!("{name} == ~{operator}\n\n"));
+            name
+        });
+        let mut strengthened = Vec::new();
+        let mut number = 0usize;
+        for (index, slot) in slots.iter().enumerate() {
+            for (atom_at, atom) in slot.atoms.iter().enumerate() {
+                number += 1;
+                let stronger = strengthen(&slot.expr, atom_at, slot.positive);
+                let reading = whose.reading(slot.previous);
+                let Some(text) = self.condition(world, &place, &stronger, reading) else {
+                    continue;
+                };
+                let mut replaced = texts.clone();
+                replaced[index] = text;
+                let name = format!("{operator}Stronger{number}");
+                statements.push_str(&format!("{name} ==\n    {}\n\n", written(&replaced)));
+                strengthened.push(Strengthened {
+                    part: atom.part.clone(),
+                    by: !atom.positive,
+                    operator: name,
+                });
+            }
+        }
+        Some((
+            Guarantee {
+                req: property.req.clone(),
+                form: whose.element(form),
+                judged,
+                operator,
+                strengthened,
+                witness,
+            },
+            texts,
+        ))
+    }
+
+    /// The conditions of a property in `form`, each translated, in the
+    /// order [`formula`] reads them, or `None` with each refusal recorded.
+    fn slots(
+        &mut self,
+        world: &World<'_>,
+        place: &str,
+        form: &PropertyForm,
+        whose: Whose,
+    ) -> Option<Vec<Slot>> {
         let written = conditions(form);
         let mut slots = Vec::with_capacity(written.len());
         let mut whole = true;
@@ -3301,7 +3412,7 @@ impl Writer {
                     continue;
                 }
             };
-            let Some(text) = self.observation(world, place, &expr, previous) else {
+            let Some(text) = self.condition(world, place, &expr, whose.reading(previous)) else {
                 whole = false;
                 continue;
             };
@@ -3318,22 +3429,18 @@ impl Writer {
         whole.then_some(slots)
     }
 
-    /// `expr`, a condition of a guarantee, over the observation, or `None`
-    /// with its refusal recorded. `previous`: whether it may read the
-    /// observation before (`<sce:step>`).
-    fn observation(
+    /// `expr`, a condition of a property, read as `reading` says, or `None`
+    /// with its refusal recorded.
+    fn condition(
         &mut self,
         world: &World<'_>,
         place: &str,
         expr: &Expr,
-        previous: bool,
+        reading: Reading,
     ) -> Option<String> {
         let mut scope = PropertyScope {
             world,
-            reading: Reading::Observation {
-                previous_allowed: previous,
-                inside_previous: false,
-            },
+            reading,
             about_machine: Vec::new(),
             integers: false,
             prophecies: None,
@@ -3416,6 +3523,11 @@ enum Reading {
     /// The map of a constant of a promise, which reads nothing of the
     /// machine.
     Constant,
+    /// An invariant of the machine's own state (docs/adr/0115, D16): the
+    /// last observation's states and every `<data>` of the machine, whether
+    /// it publishes it or not, and nothing of its event, its sends, the
+    /// observation before or an observer.
+    Invariant,
 }
 
 /// A property's condition, as [`document_model::translate`] reads it.
@@ -3448,6 +3560,14 @@ const PREVIOUS_INSIDE_PREVIOUS: &str = "previous() inside previous(), which has 
 /// Why `previous()` is refused with no argument, or with several.
 const PREVIOUS_TAKES_ONE: &str = "previous() takes one expression";
 
+/// Why an invariant reads none of `what` (docs/adr/0115, D16).
+fn beyond_a_state(what: &str) -> String {
+    format!(
+        "{what} in an invariant, which reads the machine's states and its <data> alone: what \
+         came before or around a state is a guarantee's to read"
+    )
+}
+
 /// What a refusal of a condition says where an assumption reads the machine:
 /// the assumption is then refused as one about the machine itself, which
 /// names what it read, and this text is not shown.
@@ -3462,6 +3582,16 @@ impl<'a> PropertyScope<'a> {
                 ..
             } => ("before.observation", "before.observers"),
             _ => ("obs", "observers"),
+        }
+    }
+
+    /// Whether an invariant is read, which reads nothing but the machine's
+    /// states and its `<data>` (docs/adr/0115, D16): `what` is then
+    /// refused.
+    fn of_a_state_alone(&self, what: &str) -> Result<(), String> {
+        match self.reading {
+            Reading::Invariant => Err(beyond_a_state(what)),
+            _ => Ok(()),
         }
     }
 
@@ -3531,6 +3661,7 @@ impl<'a> PropertyScope<'a> {
     /// D4): whether the macrostep the observation ends told such a send out
     /// of the session ([`Observed::sent`]).
     fn sent(&mut self, args: &[Expr]) -> Result<Typed<Tla>, String> {
+        self.of_a_state_alone("sent()")?;
         let arguments = sent_arguments(args)?;
         let (destination, event, _) = arguments;
         if self.of_the_machine(format!("sent('{destination}', '{event}')")) {
@@ -3850,7 +3981,7 @@ impl Scope for PropertyScope<'_> {
         if self.of_the_machine(format!("`{name}`")) {
             return Err(OF_THE_MACHINE.to_string());
         }
-        let unpublished = matches!(self.reading, Reading::Mapping);
+        let unpublished = matches!(self.reading, Reading::Mapping | Reading::Invariant);
         self.observed().data(name, unpublished)
     }
 
@@ -3884,6 +4015,7 @@ impl Scope for PropertyScope<'_> {
                                     an observer holds what came before it"
                             .to_string())
                     }
+                    Reading::Invariant => return Err(beyond_a_state("previous()")),
                 };
                 if !previous_allowed {
                     return Err(PREVIOUS_OF_A_STEP.to_string());
@@ -3909,6 +4041,7 @@ impl Scope for PropertyScope<'_> {
                 let ExprKind::Ident(id) = &object.kind else {
                     return Err("a call of In() on what is no observer".to_string());
                 };
+                self.of_a_state_alone("an observer's In()")?;
                 let state = state_argument(args)?;
                 if self.of_the_machine(format!("{id}.In('{state}')")) {
                     return Err(OF_THE_MACHINE.to_string());
@@ -3996,6 +4129,7 @@ impl Scope for PropertyScope<'_> {
                         Ty::Name,
                     ))
                 }
+                Reading::Invariant => Err(beyond_a_state("_event.name")),
             },
             ("_event", _) => Err(
                 "a member of _event other than its name, which the observation does not hold"
@@ -4017,6 +4151,9 @@ impl Scope for PropertyScope<'_> {
                 }
                 if self.of_the_machine(format!("{id}.{field}")) {
                     return Err(OF_THE_MACHINE.to_string());
+                }
+                if self.observer(id).is_some() {
+                    self.of_a_state_alone("an observer's <data>")?;
                 }
                 let Some((number, facts)) = self.observer(id) else {
                     return Err(format!("`{id}` is no observer of the properties"));
@@ -4281,6 +4418,79 @@ mod tests {
             {body}
             </scxml>"#
         )
+    }
+
+    /// docs/adr/0115, D16: an invariant is read apart from the guarantees,
+    /// by its id and its condition as written, and a document that states
+    /// one may guarantee nothing. Turns red if an invariant is dropped, read
+    /// into the guarantees, or read with no id, an id that is no identifier,
+    /// or an id a guarantee takes; or if a document of invariants alone is
+    /// refused for guaranteeing nothing.
+    #[test]
+    fn an_invariant_is_read_apart_from_the_guarantees() {
+        let invariant = r#"<sce:invariant id="paid_while_open" cond="coins >= 0"/>"#;
+        let ForgeDocument::Properties(read) = forge(
+            &properties_text(&format!(
+                r#"<sce:guarantee><sce:always req="T-1" cond="In('locked')"/></sce:guarantee>
+                {invariant}"#
+            )),
+            "turnstile_properties",
+        ) else {
+            panic!("a properties document");
+        };
+        let invariants: Vec<(&str, &str)> = read
+            .invariants
+            .iter()
+            .map(|invariant| (invariant.id.as_str(), invariant.cond.as_str()))
+            .collect();
+        assert_eq!(invariants, [("paid_while_open", "coins >= 0")]);
+        assert_eq!(read.guarantees.len(), 1);
+        let ForgeDocument::Properties(alone) =
+            forge(&properties_text(invariant), "turnstile_properties")
+        else {
+            panic!("a properties document");
+        };
+        assert!(alone.guarantees.is_empty());
+        assert_eq!(alone.invariants.len(), 1);
+        for (body, what, named) in [
+            (
+                r#"<sce:invariant cond="coins >= 0"/>"#.to_string(),
+                "an invariant with no id",
+                "<sce:invariant>",
+            ),
+            (
+                r#"<sce:invariant id="paid-while-open" cond="coins >= 0"/>"#.to_string(),
+                "an id that is no identifier",
+                "an identifier a verdict names the invariant by",
+            ),
+            (
+                format!(
+                    r#"<sce:guarantee><sce:always req="paid_while_open" cond="In('locked')"/>
+                    </sce:guarantee>{invariant}"#
+                ),
+                "an id a guarantee takes",
+                "DuplicateId",
+            ),
+            (
+                r#"<sce:invariant id="paid_while_open"/>"#.to_string(),
+                "an invariant with no condition",
+                "<sce:invariant>",
+            ),
+        ] {
+            match crate::forge::parser::parse_forge_with_imports(
+                &properties_text(&body),
+                crate::DocumentLabel::symmetric("turnstile_properties"),
+            ) {
+                Err(refused) => {
+                    let refused = format!("{refused:?}");
+                    assert!(
+                        refused.contains(named),
+                        "{what} is refused for another reason: {refused}"
+                    );
+                }
+                Ok(_) => panic!("{what} must be refused"),
+            }
+        }
     }
 
     /// docs/adr/0156, D6: a refinement is read with its promise, its
@@ -6022,6 +6232,90 @@ mod tests {
             "`OPT-4` (<sce:always>): null or undefined, which the model's data do not hold",
         ] {
             assert!(found.contains(expected), "missing {expected:?} in\n{found}");
+        }
+    }
+
+    /// docs/adr/0115, D16: an invariant reads every <data> of the machine,
+    /// published or not, is stated as an <sce:always> is with each part made
+    /// stronger, and is written apart from the guarantees and from what
+    /// composition reads. Turns red if an invariant is dropped, read only
+    /// through the published data, listed among the guarantees or the
+    /// contract's kept guarantees, or written with no stronger parts.
+    #[test]
+    fn an_invariant_reads_every_data_of_the_machine() {
+        let module = written_of(
+            "published_values_invariant_properties.scxml",
+            "published_values_exploration.scxml",
+        );
+        let guarantees: Vec<&str> = module.guarantees.iter().map(|g| g.req.as_str()).collect();
+        assert_eq!(guarantees, ["HELD-1"]);
+        let invariants: Vec<(&str, &str, &str)> = module
+            .invariants
+            .iter()
+            .map(|invariant| {
+                (
+                    invariant.req.as_str(),
+                    invariant.form,
+                    invariant.operator.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            invariants,
+            [
+                ("takes_counted", "invariant", "Invariant1"),
+                ("taken_where_held", "invariant", "Invariant2"),
+            ]
+        );
+        for invariant in &module.invariants {
+            assert_eq!(invariant.judged, Judged::Invariant);
+            assert!(!invariant.strengthened.is_empty(), "{invariant:?}");
+        }
+        assert!(
+            module
+                .text
+                .contains("\\* takes_counted\nInvariant1 ==\n    obs.made => ("),
+            "{}",
+            module.text
+        );
+        assert!(module.text.contains("obs.data.takes"), "{}", module.text);
+        let kept: Vec<&str> = module
+            .contract
+            .kept
+            .iter()
+            .map(|(req, _)| req.as_str())
+            .collect();
+        assert_eq!(kept, ["HELD-1"]);
+    }
+
+    /// docs/adr/0115, D16: a guarantee reads no <data> the machine does not
+    /// publish, and an invariant reads nothing but the machine's states and
+    /// its <data>: the event, the sends and the observation before are each
+    /// refused by name. Turns red if a guarantee reads an unpublished
+    /// <data>, or an invariant reads `_event`, `sent()` or `previous()`.
+    #[test]
+    fn an_invariant_reads_a_state_alone() {
+        let body = r#"<sce:guarantee>
+                <sce:always req="HELD-1" cond="takes &lt;= 3"/>
+            </sce:guarantee>
+            <sce:invariant id="by_event" cond="_event.name !== 'take' || takes &gt;= 1"/>
+            <sce:invariant id="by_sends" cond="!sent('#peer', 'x')"/>
+            <sce:invariant id="by_previous" cond="takes &gt;= previous(takes)"/>"#;
+        let (code, found) = refusals_of(write(&published_values_with(body)));
+        assert_eq!(code, "no-translation", "{found:?}");
+        let found = found.join("\n");
+        let alone = "in an invariant, which reads the machine's states and its <data> alone: \
+                     what came before or around a state is a guarantee's to read";
+        for expected in [
+            "`HELD-1` (<sce:always>): `takes` is a <data> the machine does not publish".to_string(),
+            format!("`by_event` (<sce:invariant>): _event.name {alone}"),
+            format!("`by_sends` (<sce:invariant>): sent() {alone}"),
+            format!("`by_previous` (<sce:invariant>): previous() {alone}"),
+        ] {
+            assert!(
+                found.contains(&expected),
+                "missing {expected:?} in\n{found}"
+            );
         }
     }
 

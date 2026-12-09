@@ -6,7 +6,9 @@
      and keeps the count as `since`; `give` clears the name, marks it idle,
      shuts the slot and clears `since`. So the name is empty, the locker
      idle, the slot shut and `since` absent exactly where it is free, and
-     where it is held `since` is the count. -->
+     where it is held `since` is the count. It keeps to itself how many
+     times it was taken (`takes`, published by no direction), which counts
+     each take as the slot does. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" datamodel="sce-static" name="published_values" initial="free">
   <sce:import kind="enum" src="published_values_mode.scxml" as="Mode"/>
@@ -19,6 +21,7 @@
       <sce:set name="open" expr="false"/>
     </data>
     <data id="since" sce:type="optional&lt;uint8&gt;" expr="null" sce:direction="out"/>
+    <data id="takes" sce:type="uint8" expr="0"/>
   </datamodel>
   <state id="free">
     <transition event="take" target="held">
@@ -27,6 +30,7 @@
       <assign location="slot.number" expr="slot.number + 1"/>
       <assign location="slot.open" expr="true"/>
       <assign location="since" expr="slot.number"/>
+      <assign location="takes" expr="takes + 1"/>
     </transition>
   </state>
   <state id="held">

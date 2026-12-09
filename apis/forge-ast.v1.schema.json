@@ -5510,6 +5510,13 @@
               },
               "type": "array"
             },
+            "invariants": {
+              "description": "The `<sce:invariant>` elements in document order (docs/adr/0115, D16): what the machine keeps true of its own state, judged with its properties and no part of what it guarantees.",
+              "items": {
+                "$ref": "#/definitions/PropertyInvariant"
+              },
+              "type": "array"
+            },
             "kind": {
               "enum": [
                 "properties"
@@ -9330,6 +9337,32 @@
         "by",
         "from",
         "of"
+      ],
+      "type": "object"
+    },
+    "PropertyInvariant": {
+      "description": "One `<sce:invariant id cond>` of a [`PropertiesModel`] (docs/adr/0115, D16): a condition of the machine's states and of every `<data>` it holds, whether it publishes it or not, that holds of every observation.",
+      "properties": {
+        "cond": {
+          "description": "The condition, as the document writes it.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The identifier that names it, taken by no `sce:req` of the document.",
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cond",
+        "id"
       ],
       "type": "object"
     },

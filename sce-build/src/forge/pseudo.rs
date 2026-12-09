@@ -2618,6 +2618,15 @@ fn render_properties(m: &PropertiesModel) -> Vec<Node> {
                 }
             });
         }
+        // docs/adr/0115, D16: each invariant of the machine's own state,
+        // apart from the guarantees, its condition the last value of its line.
+        for invariant in &m.invariants {
+            out.line(&format!(
+                "invariant {} {}",
+                text(&invariant.id),
+                text(&invariant.cond)
+            ));
+        }
         if let Some(refinement) = &m.refinement {
             render_refinement(out, refinement);
         }
@@ -6242,6 +6251,30 @@ mod block_heads_carry_their_words_tests {
                 "{line:?} is not on the page:\n{page}"
             );
         }
+    }
+
+    /// docs/adr/0115, D16: an invariant is a line of its own, by its id and
+    /// with its condition last, after the guarantees. Turns red if
+    /// `render_properties` writes no invariant.
+    #[test]
+    fn an_invariant_is_a_line_of_its_own() {
+        let nodes = nodes_of(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="turnstile_properties">
+  <sce:machine src="turnstile.scxml"/>
+  <sce:invariant id="paid_while_open" cond="coins >= 0"/>
+</scxml>"#,
+            "turnstile_properties",
+        );
+        assert_every_block_is_closable(&nodes);
+        let page = canonical(&nodes);
+        assert!(
+            page.lines()
+                .any(|l| l == "  invariant paid_while_open coins >= 0"),
+            "the invariant is not on the page:\n{page}"
+        );
     }
 
     const GRAMMAR_CODEC: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D16: invariants of the locker's own state. The locker
+     counts each take in `takes`, which it publishes to no one, as it counts
+     it in the slot it publishes, and has been taken at least once wherever it
+     is held. Each invariant reads a <data> no guarantee may, and each part of
+     each matters: either made stronger fails at some observation. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="published_values_invariant_properties">
+  <sce:machine src="published_values.scxml"/>
+  <sce:guarantee>
+    <sce:always req="HELD-1" cond="In('held') || holder === ''"/>
+  </sce:guarantee>
+  <sce:invariant id="takes_counted" cond="takes === slot.number"/>
+  <sce:invariant id="taken_where_held" cond="!In('held') || takes &gt;= 1"/>
+</scxml>

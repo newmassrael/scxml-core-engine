@@ -305,6 +305,11 @@ pub struct Judgement {
     pub not_discharged: Vec<String>,
     /// Each guarantee's verdict, in document order.
     pub verdicts: Vec<PropertyVerdict>,
+    /// Each invariant's verdict of the machine's own state, by its id, in
+    /// document order (docs/adr/0115, D16): apart from the guarantees, since
+    /// none is a promise of the machine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invariants: Vec<PropertyVerdict>,
     /// The machine altered in each way of the closed list, and the guarantees
     /// that notice each alteration, where the judgement was asked for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -379,24 +384,28 @@ impl Judgement {
             }
         }
         failures.extend(unheld(&self.verdicts));
+        failures.extend(unheld(&self.invariants));
         if !failures.is_empty() {
             return Some(FormalError::Verdict {
                 manifest: document.to_string(),
-                runs: self.verdicts.len() + 1 + self.machine_verdicts().count(),
+                runs: self.verdicts.len()
+                    + self.invariants.len()
+                    + 1
+                    + self.machine_verdicts().count(),
                 failures,
             });
         }
         let mut refused = vacuous(&self.verdicts);
+        refused.extend(vacuous(&self.invariants));
         if let Some(coverage) = &self.coverage {
-            let held = self
-                .verdicts
-                .iter()
+            // docs/adr/0115, D16: an invariant no alteration breaks holds
+            // for nothing, as a guarantee does.
+            let judged = || self.verdicts.iter().chain(&self.invariants);
+            let held = judged()
                 .filter(|verdict| verdict.verdict.holds())
                 .map(|verdict| verdict.req.as_str());
             for req in coverage.unbroken(held) {
-                let form = self
-                    .verdicts
-                    .iter()
+                let form = judged()
                     .find(|verdict| verdict.req == req)
                     .map_or("", |verdict| verdict.form.as_str());
                 refused.push(format!("`{req}` (<sce:{form}>): {UNBROKEN}"));
@@ -441,7 +450,9 @@ impl Judgement {
                 found.push((format!("{name}.scenario.json"), &**run));
             }
         }
-        for verdict in &self.verdicts {
+        // docs/adr/0115, D16: a violation of an invariant is a run every
+        // lane replays, as a guarantee's is.
+        for verdict in self.verdicts.iter().chain(&self.invariants) {
             let run = match (&verdict.verdict, &verdict.witness) {
                 (
                     Verdict::Violated {
@@ -541,7 +552,7 @@ const CAPACITIES_LINE: &str = "the queues stay within their declared capacities"
 
 /// Write what `judgement` says, one line for every macrostep ending, one for
 /// each verdict of the machine the environment that waits brings, one for the
-/// assumptions not discharged, and one per guarantee.
+/// assumptions not discharged, and one per guarantee and per invariant.
 pub fn report(judgement: &Judgement, report: &mut Report<'_>) {
     (report.out)(&format!("{MACROSTEPS_LINE}: {}", judgement.macrosteps));
     for (line, verdict) in judgement.machine_verdicts() {
@@ -556,7 +567,7 @@ pub fn report(judgement: &Judgement, report: &mut Report<'_>) {
             judgement.not_discharged.join(", ")
         ));
     }
-    for verdict in &judgement.verdicts {
+    for verdict in judgement.verdicts.iter().chain(&judgement.invariants) {
         (report.out)(&verdict.to_string());
         if let Verdict::Violated { run, .. } = &verdict.verdict {
             (report.detail)(run);
@@ -661,43 +672,18 @@ fn judge_written(
 
     let mut verdicts = Vec::with_capacity(written.guarantees.len());
     for guarantee in &written.guarantees {
-        let mut verdict = runner.verdict(guarantee.judged, &guarantee.operator, &holding)?;
-        if verdict.holds() {
-            for stronger in &guarantee.strengthened {
-                if runner
-                    .judged(guarantee.judged, &stronger.operator, &holding)?
-                    .holds()
-                {
-                    verdict = Verdict::Vacuous {
-                        part: stronger.part.clone(),
-                        by: stronger.by,
-                    };
-                    break;
-                }
-            }
-        }
-        let mut witness = None;
-        if let (true, Some(unseen)) = (verdict.holds(), &guarantee.witness) {
-            match runner.witness(unseen)? {
-                Ok(run) => witness = Some(Box::new(run)),
-                Err(why) => verdict = Verdict::NotJudged { why },
-            }
-        }
-        let judged = PropertyVerdict {
-            req: guarantee.req.clone(),
-            form: guarantee.form.to_string(),
-            verdict,
-            witness,
-        };
-        (report_to.out)(&judged.to_string());
-        if let Verdict::Violated { run, .. } = &judged.verdict {
-            (report_to.detail)(run);
-        }
-        verdicts.push(judged);
+        verdicts.push(runner.property(guarantee, &holding, report_to)?);
+    }
+    // docs/adr/0115, D16: each invariant of the machine's own state, judged
+    // as a guarantee in the same form is, and recorded apart.
+    let mut invariants = Vec::with_capacity(written.invariants.len());
+    for invariant in &written.invariants {
+        invariants.push(runner.property(invariant, &holding, report_to)?);
     }
 
     let coverage = if asked.coverage {
-        let coverage = judge_coverage(documents, written, &verdicts, tools, resources)?;
+        let judged: Vec<PropertyVerdict> = verdicts.iter().chain(&invariants).cloned().collect();
+        let coverage = judge_coverage(documents, written, &judged, tools, resources)?;
         report_coverage(&coverage, report_to);
         Some(coverage)
     } else {
@@ -714,6 +700,7 @@ fn judge_written(
         capacities,
         not_discharged: written.assumptions.clone(),
         verdicts,
+        invariants,
         coverage,
     })
 }
@@ -828,6 +815,7 @@ fn judge_coverage(
     let held: Vec<&super::properties::Guarantee> = written
         .guarantees
         .iter()
+        .chain(&written.invariants)
         .filter(|guarantee| {
             verdicts
                 .iter()
@@ -950,6 +938,51 @@ pub(super) struct Runner<'a> {
 }
 
 impl Runner<'_> {
+    /// The verdict of `property`, a guarantee or an invariant (docs/adr/0115,
+    /// D15 and D16): vacuous where it still holds with a part made stronger,
+    /// and with its witness where it is a possibility that holds; reported
+    /// to `report_to` as it is judged.
+    fn property(
+        &self,
+        property: &super::properties::Guarantee,
+        holding: &Verdict,
+        report_to: &mut Report<'_>,
+    ) -> Result<PropertyVerdict, FormalError> {
+        let mut verdict = self.verdict(property.judged, &property.operator, holding)?;
+        if verdict.holds() {
+            for stronger in &property.strengthened {
+                if self
+                    .judged(property.judged, &stronger.operator, holding)?
+                    .holds()
+                {
+                    verdict = Verdict::Vacuous {
+                        part: stronger.part.clone(),
+                        by: stronger.by,
+                    };
+                    break;
+                }
+            }
+        }
+        let mut witness = None;
+        if let (true, Some(unseen)) = (verdict.holds(), &property.witness) {
+            match self.witness(unseen)? {
+                Ok(run) => witness = Some(Box::new(run)),
+                Err(why) => verdict = Verdict::NotJudged { why },
+            }
+        }
+        let judged = PropertyVerdict {
+            req: property.req.clone(),
+            form: property.form.to_string(),
+            verdict,
+            witness,
+        };
+        (report_to.out)(&judged.to_string());
+        if let Verdict::Violated { run, .. } = &judged.verdict {
+            (report_to.detail)(run);
+        }
+        Ok(judged)
+    }
+
     /// What a run that holds is said to show, and, where the environment
     /// waits for the machine to settle, whether no step passes a capacity the
     /// document declares (docs/adr/0115, D15). There no count of arrivals
@@ -1565,6 +1598,7 @@ mod tests {
             settles: None,
             capacities: None,
             not_discharged: vec!["ENV-1".to_string()],
+            invariants: Vec::new(),
             verdicts: verdicts
                 .into_iter()
                 .map(|(req, form, verdict)| PropertyVerdict {
@@ -1575,6 +1609,75 @@ mod tests {
                 })
                 .collect(),
             coverage: None,
+        }
+    }
+
+    /// docs/adr/0115, D16: an invariant's verdict is recorded apart from the
+    /// guarantees', and an invariant that is violated, vacuous or broken by
+    /// no alteration fails the judgement as a guarantee does; its violation
+    /// is a scenario, and a record reads it back. Turns red if `failure`,
+    /// `scenarios` or the coverage reads the guarantees alone, or the record
+    /// drops the invariants.
+    #[test]
+    fn an_invariant_fails_a_judgement_as_a_guarantee_does() {
+        let held = judgement(vec![("R1", "always", Verdict::HoldsOfTheWholeSpace)]);
+        let invariant = |verdict| PropertyVerdict {
+            req: "kept".to_string(),
+            form: "invariant".to_string(),
+            verdict,
+            witness: None,
+        };
+        let broken = Judgement {
+            invariants: vec![invariant(Verdict::Violated {
+                run: "Error: Invariant Invariant1 is violated.".to_string(),
+                scenario: Some(scenario()),
+            })],
+            ..held.clone()
+        };
+        assert!(matches!(
+            broken.failure("p.scxml"),
+            Some(FormalError::Verdict { failures, .. })
+                if failures == ["kept (<sce:invariant>): violated"]
+        ));
+        let named: Vec<String> = broken
+            .scenarios()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(named, ["kept.scenario.json"]);
+        let text = broken.to_text();
+        let read: Judgement = serde_json::from_str(&text).expect("the record reads back");
+        assert_eq!(read.invariants, broken.invariants);
+        assert_eq!(read.verdicts, broken.verdicts);
+
+        let vacuous = Judgement {
+            invariants: vec![invariant(Verdict::Vacuous {
+                part: "takes".to_string(),
+                by: true,
+            })],
+            ..held.clone()
+        };
+        assert!(matches!(
+            vacuous.failure("p.scxml"),
+            Some(FormalError::PropertyRefused { .. })
+        ));
+
+        let unbroken = Judgement {
+            invariants: vec![invariant(Verdict::HoldsOfTheWholeSpace)],
+            coverage: Some(Coverage {
+                alterations: vec![AlterationVerdict {
+                    alteration: "the transition out of free taken out".to_string(),
+                    noticed_by: vec!["R1".to_string()],
+                    not_judged: None,
+                }],
+            }),
+            ..held
+        };
+        match unbroken.failure("p.scxml") {
+            Some(FormalError::PropertyRefused { refusals, .. }) => {
+                assert_eq!(refusals, [format!("`kept` (<sce:invariant>): {UNBROKEN}")]);
+            }
+            other => panic!("expected formal/property-refused, got {other:?}"),
         }
     }
 
