@@ -49,6 +49,18 @@
 # each `apt-get update` and install, is removed so that they stay in the
 # cache; it kept them out of the image, which the mount does.
 #
+# ## A cache of the package archives
+#
+# A build may be given the address of a cache of the package archives as the
+# secret `apt-cache` (scripts/gate hands it the one bx gives a unit as
+# BX_APT_CACHE; no build argument carries it, since the image's history keeps
+# those). Every instruction that runs apt-get then fetches through it, by
+# apt_through_cache.sh beside this file, which says how; without it apt
+# fetches the snapshot directly, and the image is the same bytes either way
+# (docs/adr/0215). Those instructions mount /var/log as well: apt and dpkg
+# log there the time of the build and the command they ran, which would make
+# two builds of one context two images.
+#
 # Moving a version is an edit of this directory: a new digest, a new image, and
 # a change every gate that runs here judges.
 #
@@ -103,7 +115,12 @@ RUN [[ "$(dpkg --print-architecture)" == amd64 ]] \
 # not end, and the certificate authorities.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list \
+    --mount=type=tmpfs,target=/var/log \
+    --mount=type=tmpfs,target=/run/sce-apt \
+    --mount=type=bind,source=apt_through_cache.sh,target=/run/sce-apt/apt_through_cache.sh \
+    --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
+    source /run/sce-apt/apt_through_cache.sh \
+    && rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list \
         /etc/apt/apt.conf.d/docker-clean \
     && printf '%s\n' \
         'Acquire::Retries "10";' \
@@ -119,6 +136,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         'Components: main universe restricted multiverse' \
         'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
         >/etc/apt/sources.list.d/snapshot.sources \
+    && sce_apt_through_cache \
     && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update \
     && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false \
         install -y --no-install-recommends ca-certificates
@@ -180,7 +198,13 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 #      the user and network namespaces it lies between.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get update \
+    --mount=type=tmpfs,target=/var/log \
+    --mount=type=tmpfs,target=/run/sce-apt \
+    --mount=type=bind,source=apt_through_cache.sh,target=/run/sce-apt/apt_through_cache.sh \
+    --mount=type=secret,id=apt-cache,target=/run/sce-apt/cache \
+    source /run/sce-apt/apt_through_cache.sh \
+    && sce_apt_through_cache \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
         bash ca-certificates curl git xz-utils unzip zstd file lsof psmisc procps tzdata \
         build-essential g++ g++-14 cmake ninja-build meson lld pkg-config binutils \
