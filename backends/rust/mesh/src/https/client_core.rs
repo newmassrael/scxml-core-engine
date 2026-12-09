@@ -139,6 +139,13 @@ pub(super) struct CoreSettings {
 /// docs/formal/BrowserNode.tla, the variables `sinc` and `sjn`): the incarnation it took, and the
 /// nonce of the join it waits on while it holds none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "browser"),
+    allow(
+        dead_code,
+        reason = "only the browser shell keeps a membership in its store (docs/adr/0117, D5)"
+    )
+)]
 pub(super) struct Kept {
     pub(super) incarnation: Option<u64>,
     pub(super) nonce: Option<String>,
@@ -147,6 +154,13 @@ pub(super) struct Kept {
 /// A change of an instance's membership that the shell makes in one transaction of its store
 /// (docs/adr/0117, D5), which answers what the store holds after it: [`Input::Kept`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "browser"),
+    allow(
+        dead_code,
+        reason = "only the browser shell keeps a membership in its store (docs/adr/0117, D5)"
+    )
+)]
 pub(super) enum Keep {
     /// Keep `nonce`, drawn for a join, where the store holds neither an incarnation nor the nonce
     /// of a join (`PNonce`).
@@ -186,6 +200,13 @@ pub(super) enum Input {
     /// [`Task::Wake`] is done: the moment the lane waited for has come.
     Woken(Lane),
     /// [`Task::Keep`] is done: what the store holds of the membership after it.
+    #[cfg_attr(
+        not(feature = "browser"),
+        allow(
+            dead_code,
+            reason = "only the browser shell keeps a membership in its store (docs/adr/0117, D5)"
+        )
+    )]
     Kept(Lane, Kept),
     /// The host reported what a durable checkpoint of its own holds (docs/adr/0109, D10).
     Held(Received),
