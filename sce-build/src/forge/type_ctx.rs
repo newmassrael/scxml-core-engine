@@ -2021,14 +2021,9 @@ impl StaticScope {
                 )),
                 None => Err(format!("`{name}` is not a list variable")),
             },
-            (StaticSlot::RecordList(alias), ArgShape::Name(name)) => match list_of(name) {
-                Some(AlgorithmValueType::Record { alias: held }) if held == alias => Ok('v'),
-                Some(AlgorithmValueType::Record { alias: held }) => Err(format!(
-                    "`{name}` is a list of `{held}`, and the algorithm takes a list of `{alias}`"
-                )),
-                Some(_) => Err(format!("`{name}` is a list of numbers, not of records")),
-                None => Err(format!("`{name}` is not a list variable")),
-            },
+            (StaticSlot::RecordList(alias), ArgShape::Name(name)) => {
+                self.record_list_argument(alias, name).map(|()| 'v')
+            }
             // A union is handed over by the name of the variable that holds it, of
             // the same union document (docs/adr/0092, section 6.1 item 7); the
             // present value of an optional one is put into a union variable first.
@@ -2415,6 +2410,31 @@ impl StaticScope {
                 held.as_attr(),
                 slot.ty.as_attr()
             ))
+        }
+    }
+
+    /// Whether `name` is a variable the slot of a list of the records `alias`
+    /// takes: a list variable of those records, whatever bound it states, among
+    /// every variable of the scope, a value the deployment supplies with them
+    /// (docs/adr/0109, D12), which is read as a list of the machine's own is. An
+    /// input is never a list (docs/adr/0172, D1). The one rule both the call's
+    /// judge and the storage a target copies a lent list into are read from, so
+    /// the storage holds every list a call can lend. `Err` says why not, as a
+    /// refusal of the call words it.
+    pub fn record_list_argument(&self, alias: &str, name: &str) -> Result<(), String> {
+        let held = self
+            .variables
+            .iter()
+            .find(|v| v.id == name)
+            .and_then(|v| v.value_type.as_ref())
+            .and_then(AlgorithmValueType::list_elem);
+        match held {
+            Some(AlgorithmValueType::Record { alias: held }) if held == alias => Ok(()),
+            Some(AlgorithmValueType::Record { alias: held }) => Err(format!(
+                "`{name}` is a list of `{held}`, and the algorithm takes a list of `{alias}`"
+            )),
+            Some(_) => Err(format!("`{name}` is a list of numbers, not of records")),
+            None => Err(format!("`{name}` is not a list variable")),
         }
     }
 
