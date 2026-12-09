@@ -50,8 +50,8 @@
     <sce:var name="lastCounter" type="uint32" init="0"/>
     <sce:var name="lastNode" type="uint64" init="0"/>
     <sce:var name="remaining" type="uint32" init="0"/>
-    <sce:foreach item="v" in="values">
-      <sce:if cond="v.id === id &amp;&amp; v.field === field">
+    <sce:foreach item="counted" in="values">
+      <sce:if cond="counted.id === id &amp;&amp; counted.field === field">
         <sce:assign target="remaining" expr="remaining + 1"/>
       </sce:if>
     </sce:foreach>
