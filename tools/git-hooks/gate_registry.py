@@ -80,6 +80,7 @@ def _gate_table() -> types.ModuleType:
 
 gate_table = _gate_table()
 trigger_globs = gate_table.sibling("trigger_globs")
+gate_image = gate_table.sibling("gate_image")
 
 from gate_table import (  # noqa: E402  (loaded by path, above)
     INPUTS_ARE_READS,
@@ -1319,6 +1320,14 @@ UNMIRRORED_WORKFLOWS: dict[str, str] = {
     # (`clang-format`, docs/adr/0145); the commit hook still runs it on the
     # staged files.
     "fmt-check.yml": "commit-hook: cargo fmt --all -- --check",
+    # The builder of the gate images and its weekly rebuild
+    # (tools/git-hooks/gate_image.py): a publication run by hand on main and a
+    # check of what was published, with no verdict on a change to reach
+    # before a push. What a reader of an image relies on of them is held by
+    # this file's cases on an image's address, its provenance and its check.
+    "gate-images.yml": "publication: builds, signs and attests the gate images",
+    "gate-images-reproduce.yml": "publication: rebuilds the published gate images "
+                                 "every week and opens an issue on a difference",
     # `release.yml` was one too, a publication with no verdict to reproduce,
     # until its work moved into the `release` gate, which runs it in the host
     # image (ADR 0145): a workflow installs no package, so what it runs with an
@@ -4982,6 +4991,339 @@ def self_test(repo_root: Path) -> int:
     for containerfile in sorted(set(IMAGES_NOT_YET_PINNED) - set(image_files)):
         failures.append(f"image-pinned: IMAGES_NOT_YET_PINNED names {containerfile}, "
                         f"which no gate runs in")
+
+    # a-gate-image-is-addressed-by-its-inputs. An image's address is the
+    # digest of its build context in its family's repository
+    # (tools/git-hooks/gate_image.py), so the tree names the image a gate runs
+    # in and nothing beside the tree does. The fixture computes the digest as
+    # the header of gate_image.py states it and holds the reader to it: an
+    # edit of a file, of a file's execute bit, a new file and an edit one
+    # directory down each move the address, and a link does not. The table's
+    # images are one a family, since a family is a repository.
+    cases += 1
+    import base64
+    import hashlib
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as scratch:
+        gi_root = Path(scratch)
+        gi_context = gi_root / "images" / "fam"
+        (gi_context / "sub").mkdir(parents=True)
+        gi_file = "images/fam/Containerfile"
+        gi_files = {"Containerfile": b"FROM scratch\n", "a.txt": b"a\n",
+                    "sub/b.txt": b"b\n"}
+        for gi_name, gi_content in gi_files.items():
+            (gi_context / gi_name).write_bytes(gi_content)
+            (gi_context / gi_name).chmod(0o644)
+        gi_listing = "".join(
+            f"{hashlib.sha256(gi_files[gi_name]).hexdigest()} - {gi_name}\n"
+            for gi_name in sorted(gi_files, key=lambda name: name.encode("utf-8")))
+        gi_expected = (f"{gate_image.REGISTRY}/sce-gate-fam:{gate_image.ADDRESS_PREFIX}"
+                       f"{hashlib.sha256(gi_listing.encode('utf-8')).hexdigest()}")
+        gi_addressed = gate_image.address(gi_root, gi_file)
+        if gi_addressed != gi_expected:
+            failures.append(f"image-address: the fixture's context is addressed as "
+                            f"{gi_addressed}, not {gi_expected}")
+        if gate_image.input_digest(gi_file, gi_addressed) \
+                != gi_expected.rpartition(gate_image.ADDRESS_PREFIX)[2]:
+            failures.append(f"image-address: {gi_addressed} was not read back as the "
+                            f"digest of its context")
+        for gi_other in (gi_addressed.replace("sce-gate-fam", "sce-gate-other"),
+                         gi_addressed.replace(gate_image.ADDRESS_PREFIX, ""),
+                         gi_addressed[:-1]):
+            if gate_image.input_digest(gi_file, gi_other) is not None:
+                failures.append(f"image-address: {gi_other} was read as an address "
+                                f"of the image of {gi_file}")
+        gi_unmoved = []
+
+        def gi_moves(label, undo):
+            if gate_image.address(gi_root, gi_file) == gi_addressed:
+                gi_unmoved.append(label)
+            undo()
+
+        (gi_context / "a.txt").write_bytes(b"c\n")
+        gi_moves("an edited file", lambda: (gi_context / "a.txt").write_bytes(b"a\n"))
+        (gi_context / "a.txt").chmod(0o755)
+        gi_moves("a file made executable", lambda: (gi_context / "a.txt").chmod(0o644))
+        (gi_context / "new.txt").write_bytes(b"n\n")
+        gi_moves("a new file", (gi_context / "new.txt").unlink)
+        (gi_context / "sub" / "b.txt").write_bytes(b"d\n")
+        gi_moves("an edit one directory down",
+                 lambda: (gi_context / "sub" / "b.txt").write_bytes(b"b\n"))
+        for label in gi_unmoved:
+            failures.append(f"image-address: {label} left the address where it was, "
+                            f"so two contexts would name one image")
+        (gi_context / "link").symlink_to("a.txt")
+        if gate_image.address(gi_root, gi_file) != gi_addressed:
+            failures.append("image-address: a link moved the address; a build does "
+                            "not read it as a file of the context")
+    try:
+        gi_images = gate_image.images(GATES)
+    except ValueError as error:
+        failures.append(f"image-address: {error}")
+        gi_images = []
+    if sorted(containerfile for _, containerfile in gi_images) != image_files:
+        failures.append(f"image-address: the images listed for the builder are "
+                        f"{gi_images}, and the gates run in {image_files}")
+    try:
+        gate_image.images({"a": {"container": "x/fam/Containerfile"},
+                           "b": {"container": "y/fam/Containerfile"}})
+        failures.append("image-address: two Containerfiles of one family were "
+                        "listed, and they would share one repository")
+    except ValueError:
+        pass
+
+    # a-provenance-names-the-inputs-of-its-image. The builder attests a SLSA
+    # v1 provenance whose dependencies name the commit and the context by the
+    # digest its address carries (`predicate` in gate_image.py), and a reader
+    # takes an image only when such a provenance is of that image
+    # (`provenance`). The fixture holds the reader to what the builder
+    # writes, as an envelope and as a bare statement, and to a refusal of each
+    # part that would let another image or other inputs through.
+    cases += 1
+    gi_file = "images/fam/Containerfile"
+    gi_address = (f"{gate_image.REGISTRY}/sce-gate-fam:{gate_image.ADDRESS_PREFIX}"
+                  f"{'1' * 64}")
+    gi_digest = "sha256:" + "2" * 64
+    gi_commit = "3" * 40
+
+    def gi_attested(predicate, subject=gi_digest, kind=gate_image.PROVENANCE_TYPE,
+                    envelope=True):
+        statement = {"_type": "https://in-toto.io/Statement/v1",
+                     "subject": [{"name": f"{gate_image.REGISTRY}/sce-gate-fam",
+                                  "digest": {"sha256": subject.removeprefix("sha256:")}}],
+                     "predicateType": kind, "predicate": predicate}
+        if not envelope:
+            return json.dumps(statement)
+        return json.dumps({"payloadType": "application/vnd.in-toto+json",
+                           "payload": base64.b64encode(
+                               json.dumps(statement).encode("utf-8")).decode("ascii"),
+                           "signatures": []})
+
+    gi_built = gate_image.predicate(gi_file, gi_address, gi_commit, "1700000000",
+                                    "https://builder.invalid", "https://run.invalid")
+
+    def gi_altered(change):
+        altered = json.loads(json.dumps(gi_built))
+        change(altered["buildDefinition"])
+        return altered
+
+    for label, text in (("an envelope", gi_attested(gi_built)),
+                        ("a bare statement", gi_attested(gi_built, envelope=False))):
+        found, why = gate_image.provenance(text, gi_file, gi_address, gi_digest)
+        if found != {"commit": gi_commit, "source_date_epoch": "1700000000",
+                     "build_jobs": str(gate_image.BUILD_JOBS),
+                     "buildkit": gate_image.BUILDKIT_IMAGE}:
+            failures.append(f"image-provenance: the builder's provenance as {label} "
+                            f"was read as {found} ({why})")
+    for label, text in (
+            ("of another image", gi_attested(gi_built, subject="sha256:" + "5" * 64)),
+            ("of another predicate type",
+             gi_attested(gi_built, kind="https://slsa.dev/provenance/v0.2")),
+            ("of another build type", gi_attested(gi_altered(
+                lambda d: d.__setitem__("buildType", "https://builder.invalid/other")))),
+            ("naming the context at another digest", gi_attested(gi_altered(
+                lambda d: d["resolvedDependencies"][1]["digest"].__setitem__(
+                    "sha256", "4" * 64)))),
+            ("naming another context", gi_attested(gi_altered(
+                lambda d: d["resolvedDependencies"][1].__setitem__(
+                    "name", "images/other")))),
+            ("naming no commit", gi_attested(gi_altered(
+                lambda d: d["resolvedDependencies"].pop(0)))),
+            ("naming a BuildKit by tag", gi_attested(gi_altered(
+                lambda d: d["internalParameters"].__setitem__(
+                    "buildkit", "moby/buildkit:latest")))),
+            ("of nothing", "")):
+        found, _ = gate_image.provenance(text, gi_file, gi_address, gi_digest)
+        if found is not None:
+            failures.append(f"image-provenance: a provenance {label} was taken")
+    for label, arguments in (
+            ("an address of another family",
+             (gi_file, gi_address.replace("sce-gate-fam", "sce-gate-other"),
+              gi_commit, "1")),
+            ("a commit by a short id", (gi_file, gi_address, gi_commit[:12], "1")),
+            ("a time that is no number", (gi_file, gi_address, gi_commit, "now"))):
+        try:
+            gate_image.predicate(*arguments, "b", "i")
+            failures.append(f"image-provenance: a predicate was written for {label}")
+        except ValueError:
+            pass
+
+    # a-registry-answer-is-held-to-its-bytes. A reader asks the registry what
+    # an address holds and names the image by the digest of the bytes it was
+    # sent (`resolve`), so a registry that answered with a header it chose
+    # could not name another image; an index is read only as the bytes of its
+    # digest (`platform_manifest`). Nothing at the address, or nothing shown
+    # here, is `Absent`, and a registry that does not answer after every try
+    # is `Unreachable`: the two the reader ends 3 for.
+    cases += 1
+    gi_index = json.dumps({
+        "schemaVersion": 2, "mediaType": gate_image.INDEX_TYPES[0],
+        "manifests": [
+            {"digest": "sha256:" + "6" * 64,
+             "platform": {"os": "linux", "architecture": "amd64"}},
+            {"digest": "sha256:" + "7" * 64,
+             "platform": {"os": "unknown", "architecture": "unknown"},
+             "annotations": {"vnd.docker.reference.type": "attestation-manifest"}}],
+    }).encode("utf-8")
+    gi_image = (f"{gate_image.REGISTRY}/sce-gate-fam@sha256:"
+                f"{hashlib.sha256(gi_index).hexdigest()}")
+    gi_asked: list[str] = []
+
+    def gi_registry(answers):
+        answers = list(answers)
+
+        def fetch(url, _headers):
+            gi_asked.append(url)
+            if "/token?" in url:
+                return 200, b'{"token": "t"}'
+            answer = answers.pop(0) if answers else (500, b"")
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return fetch
+
+    def gi_no_wait(_seconds):
+        return None
+
+    def gi_answer(ask, *arguments):
+        try:
+            return ask(*arguments, gi_no_wait)
+        except (gate_image.Absent, gate_image.Unreachable, ValueError) as error:
+            return f"{type(error).__name__}: {error}"
+
+    gi_got = gi_answer(gate_image.resolve, gi_address, gi_registry([(200, gi_index)]))
+    if gi_got != gi_image:
+        failures.append(f"image-registry: the image at an address was read as "
+                        f"{gi_got}, not by the digest of the bytes the registry sent")
+    gi_got = gi_answer(gate_image.resolve, gi_address,
+                       gi_registry([(503, b""), (200, gi_index)]))
+    if gi_got != gi_image:
+        failures.append(f"image-registry: a registry that answered on the second try "
+                        f"was read as {gi_got}; it was not asked again")
+    gi_got = gi_answer(gate_image.platform_manifest, gi_image,
+                       gi_registry([(200, gi_index)]))
+    if gi_got != "sha256:" + "6" * 64:
+        failures.append(f"image-registry: the linux/amd64 image of an index was read "
+                        f"as {gi_got}, not the one it lists")
+    try:
+        gate_image.platform_manifest(gi_image, gi_registry([(200, gi_index + b" ")]),
+                                     gi_no_wait)
+        failures.append("image-registry: an index sent as bytes of another digest "
+                        "was read")
+    except ValueError:
+        pass
+    for label, answers, raised in (
+            ("a 404", [(404, b"")], gate_image.Absent),
+            ("a 403", [(403, b"")], gate_image.Absent),
+            ("three 503s", [(503, b"")] * gate_image.TRIES, gate_image.Unreachable),
+            ("no answer", [gate_image.Unreachable("down")] * gate_image.TRIES,
+             gate_image.Unreachable)):
+        gi_asked.clear()
+        try:
+            gate_image.resolve(gi_address, gi_registry(answers), gi_no_wait)
+            failures.append(f"image-registry: {label} was read as an image")
+        except raised:
+            pass
+        except (gate_image.Absent, gate_image.Unreachable) as error:
+            failures.append(f"image-registry: {label} was read as "
+                            f"{type(error).__name__}, not {raised.__name__}")
+        asked_manifest = [url for url in gi_asked if "/manifests/" in url]
+        if raised is gate_image.Unreachable and len(asked_manifest) != gate_image.TRIES:
+            failures.append(f"image-registry: {label} was asked {len(asked_manifest)} "
+                            f"time(s), not {gate_image.TRIES}")
+
+    # a-reader-refuses-what-does-not-verify-and-cannot-run-on-what-is-absent.
+    # `verified` in gate_image.py is the whole check a reader makes before
+    # running anything in an image: 0 with the image by its digest when the
+    # signature and the provenance are the builder's and of these inputs, 1
+    # when either does not hold, and 3 when the registry holds nothing at the
+    # address or nothing could be asked. Each scenario stands in for the
+    # registry and for cosign, and every cosign call is held to the image by
+    # its digest (never the tag, which can move after the check) and to the
+    # builder's identity on main.
+    cases += 1
+    with tempfile.TemporaryDirectory() as scratch:
+        gi_root = Path(scratch)
+        (gi_root / "images" / "fam").mkdir(parents=True)
+        (gi_root / gi_file).write_text("FROM scratch\n", encoding="utf-8")
+        (gi_root / "scripts").mkdir()
+        gi_pin = gi_root / gate_image.COSIGN_INSTALL
+        gi_pin.write_text("COSIGN_VERSION=9.9.9\n", encoding="utf-8")
+        gi_cosign_program = gate_image.cosign_program(gi_root)
+        gi_address = gate_image.address(gi_root, gi_file)
+        gi_body = b'{"schemaVersion": 2}'
+        gi_image = (f"{gate_image.REGISTRY}/sce-gate-fam@sha256:"
+                    f"{hashlib.sha256(gi_body).hexdigest()}")
+        gi_good = gi_attested(gate_image.predicate(gi_file, gi_address, gi_commit,
+                                                   "1700000000", "b", "i"),
+                              subject=gi_image.partition("@")[2])
+        gi_other = gi_attested(gate_image.predicate(
+            gi_file, f"{gi_address[:-64]}{'8' * 64}", gi_commit, "1700000000", "b", "i"),
+            subject=gi_image.partition("@")[2])
+        gi_calls: list[list[str]] = []
+
+        def gi_cosign(verify, attest):
+            def run(argv):
+                gi_calls.append(argv)
+                return verify if argv[1] == "verify" else attest
+            return run
+
+        gi_signed = (0, "[]", "")
+        gi_attests = (0, gi_good, "")
+        for label, answers, run, want in (
+                ("a verified image", [(200, gi_body)], gi_cosign(gi_signed, gi_attests), 0),
+                ("an address the registry holds nothing at", [(404, b"")],
+                 gi_cosign(gi_signed, gi_attests), 3),
+                ("a registry that does not answer", [(503, b"")] * gate_image.TRIES,
+                 gi_cosign(gi_signed, gi_attests), 3),
+                ("an image signed by another identity", [(200, gi_body)],
+                 gi_cosign((1, "", "Error: no matching signatures: none of the expected "
+                                   "identities matched what was in the certificate"),
+                           gi_attests), 1),
+                ("an image with no signature", [(200, gi_body)],
+                 gi_cosign((1, "", "Error: no signatures found"), gi_attests), 1),
+                ("an image whose provenance is not the builder's", [(200, gi_body)],
+                 gi_cosign(gi_signed, (1, "", "Error: no matching attestations: none of "
+                                             "the expected identities matched")), 1),
+                ("an image whose provenance names other inputs", [(200, gi_body)],
+                 gi_cosign(gi_signed, (0, gi_other, "")), 1),
+                ("a transparency log that does not answer", [(200, gi_body)],
+                 gi_cosign((1, "", "Error: fetching trusted root: dial tcp: i/o timeout"),
+                           gi_attests), 3),
+                ("no cosign", [(200, gi_body)],
+                 gi_cosign((127, "", "cosign: not found"), gi_attests), 3),
+                ("a tree that pins no cosign", [(200, gi_body)],
+                 gi_cosign(gi_signed, gi_attests), 3)):
+            gi_calls.clear()
+            if label == "a tree that pins no cosign":
+                gi_pin.write_text("COSIGN_VERSION=9.9.9\nCOSIGN_VERSION=9.9.8\n",
+                                  encoding="utf-8")
+            status, answer = gate_image.verified(gi_root, gi_file, gi_registry(answers),
+                                                 run, gi_no_wait)
+            if status != want:
+                failures.append(f"image-verify: {label} ended {status} ({answer}), "
+                                f"not {want}")
+            elif want == 0 and (answer.get("image") != gi_image
+                                or answer.get("commit") != gi_commit):
+                failures.append(f"image-verify: {label} was answered as {answer}; a run "
+                                f"takes {gi_image}, built from {gi_commit}")
+            for argv in gi_calls:
+                if argv[0] != gi_cosign_program or argv[-1] != gi_image \
+                        or gate_image.BUILDER_IDENTITY not in argv \
+                        or gate_image.BUILDER_ISSUER not in argv:
+                    failures.append(f"image-verify: {label} asked cosign {argv}, not of "
+                                    f"{gi_image} by the builder's identity")
+    if gi_cosign_program != str(Path.home() / ".local/share/cosign/9.9.9/bin/cosign"):
+        failures.append(f"image-verify: the cosign a check runs was {gi_cosign_program}, "
+                        f"not the release {gate_image.COSIGN_INSTALL} pins where it "
+                        f"installs it")
+    if gate_image.BUILDER_IDENTITY != (f"{gate_image.REPOSITORY_URL}/"
+                                       f"{gate_image.BUILDER_WORKFLOW}@refs/heads/main") \
+            or not (repo_root / gate_image.BUILDER_WORKFLOW).is_file():
+        failures.append(f"image-verify: a signature is taken from "
+                        f"{gate_image.BUILDER_IDENTITY}, which is not "
+                        f"{gate_image.BUILDER_WORKFLOW} of this tree on main")
 
     # an-image-installs-the-releases-the-tree-pins. A release a script or
     # bx.toml pins is written in an image's Containerfile again, since nothing

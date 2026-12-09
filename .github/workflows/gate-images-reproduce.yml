@@ -1,0 +1,180 @@
+name: Gate Images Reproduce
+
+# Rebuilds, once a week, each image the gates on main run in, from what its
+# provenance says it was built with, and compares the bytes with the image the
+# registry holds (tools/git-hooks/gate_image.py; .github/workflows/gate-images.yml
+# is the builder).
+#
+# A gate image is a build output every verdict of a gate in it rests on, and a
+# reader takes it on the builder's signature. That the same inputs give the
+# same image is the claim that lets anyone check the builder rather than trust
+# it, and this is where the claim is checked: the published image is first
+# checked as a reader checks it, then its context on main (the same files, as
+# the address is their digest) is built again with the BuildKit, the jobs and
+# the SOURCE_DATE_EPOCH its provenance names, and the linux/amd64 image's
+# digest is compared. An image that does not verify, or that does not
+# reproduce, opens an issue; one the registry does not hold is reported and
+# not compared. This workflow judges no change and gates nothing.
+#
+# Its row in sce-build/tests/ci_supersession_policy.rs is a stand-in of
+# 45.0 min median, against a 17.6 min median gap between pushes to `main`; no
+# push starts this workflow, so the comparison decides nothing here.
+
+on:
+  # Tuesday 19:23 UTC (04:23 in Korea), off the hour GitHub schedules cluster on.
+  schedule:
+    - cron: '23 19 * * 2'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+
+jobs:
+  plan:
+    name: Name the images main's gates run in
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.images.outputs.images }}
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        persist-credentials: false
+
+    - name: Name the images
+      id: images
+      run: |
+        listed="$(python3 -I tools/git-hooks/gate_image.py images)"
+        echo "$listed"
+        fields='{family: .[0], containerfile: .[1], address: .[2]}'
+        images="$(jq -R -s -c "split(\"\\n\") | map(select(length > 0) | split(\" \") | $fields)" <<<"$listed")"
+        if [[ "$images" == '[]' ]]; then
+          echo "::error title=gate-images::no gate runs in an image, so there is nothing to rebuild"
+          exit 1
+        fi
+        echo "images=$images" >>"$GITHUB_OUTPUT"
+
+  reproduce:
+    name: Rebuild ${{ matrix.image.family }} and compare
+    needs: plan
+    runs-on: ubuntu-24.04
+    # As long as the builder's own build of the image (gate-images.yml).
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        image: ${{ fromJSON(needs.plan.outputs.images) }}
+    env:
+      FAMILY: ${{ matrix.image.family }}
+      CONTAINERFILE: ${{ matrix.image.containerfile }}
+      ADDRESS: ${{ matrix.image.address }}
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        persist-credentials: false
+
+    - name: Install cosign
+      run: scripts/install_cosign.sh
+
+    # 0: the image and its parameters; 1: it does not verify; 3: the registry
+    # holds nothing at the address, or could not be asked.
+    - name: Check the published image as a reader checks it
+      id: published
+      run: |
+        status=0
+        python3 -I tools/git-hooks/gate_image.py verified "$CONTAINERFILE" \
+          >"$RUNNER_TEMP/verified" 2>"$RUNNER_TEMP/why" || status=$?
+        cat "$RUNNER_TEMP/why"
+        echo "status=$status" >>"$GITHUB_OUTPUT"
+        case "$status" in
+          0)
+            cat "$RUNNER_TEMP/verified"
+            cat "$RUNNER_TEMP/verified" >>"$GITHUB_OUTPUT"
+            ;;
+          3)
+            echo "::warning title=gate-images::$ADDRESS could not be read, so nothing was compared: $(cat "$RUNNER_TEMP/why")"
+            ;;
+          *)
+            echo "::error title=gate-images::$ADDRESS does not verify: $(cat "$RUNNER_TEMP/why")"
+            ;;
+        esac
+
+    - name: Rebuild the image as its provenance says it was built
+      id: rebuilt
+      if: steps.published.outputs.status == '0'
+      env:
+        BUILDKIT: ${{ steps.published.outputs.buildkit }}
+        BUILD_JOBS: ${{ steps.published.outputs.build_jobs }}
+        EPOCH: ${{ steps.published.outputs.source_date_epoch }}
+      run: |
+        docker buildx create --name reproduce --driver docker-container \
+          --driver-opt "image=$BUILDKIT" --bootstrap
+        SOURCE_DATE_EPOCH="$EPOCH" docker buildx build --builder reproduce \
+          --file "$CONTAINERFILE" \
+          --build-arg "BUILD_JOBS=$BUILD_JOBS" \
+          --provenance=false --sbom=false \
+          --output "type=image,name=sce-gate-reproduce,push=false,oci-mediatypes=true,rewrite-timestamp=true" \
+          --metadata-file "$RUNNER_TEMP/metadata.json" \
+          "$(dirname "$CONTAINERFILE")"
+        digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/metadata.json")"
+        if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "::error title=gate-images::the rebuild named no digest ($digest)"
+          exit 1
+        fi
+        echo "digest=$digest" >>"$GITHUB_OUTPUT"
+
+    - name: Compare the rebuilt image with the published one
+      id: compare
+      if: steps.published.outputs.status == '0'
+      env:
+        IMAGE: ${{ steps.published.outputs.image }}
+        REBUILT: ${{ steps.rebuilt.outputs.digest }}
+      run: |
+        published="$(python3 -I tools/git-hooks/gate_image.py platform-manifest "$IMAGE")"
+        echo "published $published, rebuilt $REBUILT"
+        echo "published=$published" >>"$GITHUB_OUTPUT"
+        if [[ "$published" == "$REBUILT" ]]; then
+          echo "same=true" >>"$GITHUB_OUTPUT"
+        else
+          echo "same=false" >>"$GITHUB_OUTPUT"
+        fi
+
+    - name: Open an issue for an image that does not hold
+      if: steps.published.outputs.status == '1' || steps.compare.outputs.same == 'false'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        IMAGE: ${{ steps.published.outputs.image }}
+        PUBLISHED: ${{ steps.compare.outputs.published }}
+        REBUILT: ${{ steps.rebuilt.outputs.digest }}
+        RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        if [[ -n "$REBUILT" ]]; then
+          title="Gate image $FAMILY does not reproduce"
+          body="The image at $ADDRESS ($IMAGE) holds the linux/amd64 image $PUBLISHED, and a rebuild of its context as its provenance names gave $REBUILT. Run: $RUN"
+        else
+          title="Gate image $FAMILY does not verify"
+          body="The image at $ADDRESS does not verify as a reader checks it: $(cat "$RUNNER_TEMP/why") Run: $RUN"
+        fi
+        open="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+          --search "\"$title\" in:title" --json number --jq 'length')"
+        if [[ "$open" == 0 ]]; then
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+        else
+          echo "an open issue says so already: $title"
+        fi
+        exit 1

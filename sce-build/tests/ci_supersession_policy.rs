@@ -348,6 +348,14 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // so the cost of being wrong is a row filed under the wrong population, not a missing guard.
     // Replace it after 25 runs of its own and delete this paragraph.
     ("generated-diff.yml", 13.9, 0, 0, 0),
+    // ⚠ STAND-IN, 2026-12-09, for two lanes of no history that no push starts: the builder of the
+    // gate images, run by hand on main, and its weekly rebuild. Each builds an image from its
+    // context on a hosted runner, and the host image compiles its transports from source, so a
+    // cold build is put at about three quarters of an hour; neither has been timed. Both declare
+    // `false` like every other lane and state the figure in their own workflow. Replace them after
+    // 25 runs of their own and delete this paragraph.
+    ("gate-images.yml", 45.0, 0, 0, 0),
+    ("gate-images-reproduce.yml", 45.0, 0, 0, 0),
     // ⚠ STAND-IN, borrowed 2026-11-17 for a lane of no history: it builds `sce-codegen` and
     // materializes the consumer packages' trees, a subset of what `regen-reproduces.yml` does
     // (13.9), then packs and publishes them. It runs only on a release tag, so its population is
