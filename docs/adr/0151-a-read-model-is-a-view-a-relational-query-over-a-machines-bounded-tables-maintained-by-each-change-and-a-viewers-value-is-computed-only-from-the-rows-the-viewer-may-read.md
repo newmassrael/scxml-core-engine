@@ -675,14 +675,15 @@ Step 5 (2026-12-05), on the Rust lane:
     value per kept viewer, which needs the table of viewers and its holds (D9), and a viewer that is a person needs
     ADR 0116 step 4; so the lane refuses a view with a viewer, and a document of relations read alone, as
     `generate/unsupported-feature` with the view's name, and every other backend keeps `view/backend-unsupported`
-    (`VIEW_BACKENDS` is Rust alone).
+    (`VIEW_BACKENDS` is Rust alone). Replaced by step 8 (items 45 and 46): the lane prints both.
 15. **The kit's sizes are chosen for the reference.** `forge_view.rs` holds `open_board`, the board of D1 with public
     tables and no viewer, cut at three, at 10 000 tasks over six projects and four people: the reference evaluates a
     join as a nested loop, so few projects keep it affordable after every change while the circuit carries the
     tasks. D4's test changes one task of a project of four at 10 000 and at 20 000 tasks. The test of D7's bytes on a
     circuit, `a_change_outside_a_viewers_relations_publishes_the_same_bytes`, waits for a circuit with a viewer; until
     then D7 is held on the reference alone
-    (`sce-build/tests/a_change_outside_a_viewers_relations_leaves_its_value_byte_identical.rs`).
+    (`sce-build/tests/a_change_outside_a_viewers_relations_leaves_its_value_byte_identical.rs`). Step 8 writes it
+    (item 51).
 
 Step 6 (2026-12-05), a machine that holds a view:
 
@@ -717,7 +718,8 @@ Step 6 (2026-12-05), a machine that holds a view:
     refused by name as `generate/unsupported-feature`, never converted entry by entry.
 21. **Only the Rust lane holds a view, and a viewer is refused there too.** Every other lane, and the Interpreter's
     lowering, refuses the variable as `view/backend-unsupported`; on Rust a view with a viewer is refused as item 14
-    says, until the holds and `max_viewers` land with a person who can be one.
+    says, until the holds and `max_viewers` land with a person who can be one. Replaced by step 8 (item 48): on Rust a
+    view with a viewer is kept for the viewers a host holds, at most `max_viewers`.
 22. **The formal model refuses it as `Construct::View`.** `sce-codegen model` of a machine that holds a view names
     the variable and refuses it until step 4 writes the translation; the replay of `view.rs` against the model waits
     on that step, and the scenarios run native alone until then.
@@ -841,7 +843,8 @@ Step 7 (2026-12-09), the certification:
     that ends its block and the events two transitions share. `sce-build/tests/mutations/a_machine_certifies_the_flows_of_its_guards.cases`
     drops a guard's flow into whether its transition is enabled. The kit's check by self-composition,
     `a_change_of_a_filtered_row_moves_nothing_that_leaves_the_machine` in `backends/rust/scenarios/tests/view.rs`,
-    waits for a lane that keeps a view with a viewer (ADR 0116 step 4).
+    waits for a lane that keeps a view with a viewer (ADR 0116 step 4). Step 8 builds that lane (item 48); the check
+    is not written yet.
 42. **The statement of the machine is an obligation of the machine** (ADR 0169 D3, its row of a machine that
     publishes a value computed from a filtered table, amended 2026-12-09). Every machine that binds a filtered table
     publishes a value computed from it, the view's value for a viewer (D9), and the certification is the theorem for
@@ -859,6 +862,62 @@ Step 9 (2026-12-09), the documents named in "Amends":
     evaluator and the Rust lane's circuit, and its row of the kind summary their state. `sce-build/src/forge/view/documents.rs`
     holds every document "Amends" names to its line, as `forge::journal::documents` holds ADR 0114's, and
     `.github/workflows/doc-content-gate.yml` starts the library's tests for each of them.
+
+Step 8 (2026-12-09), relations and a view with a viewer on the Rust lane:
+
+44. **A document of relations is evaluated by strata and maintained by DRed.** `vm::Relations` of the forge runtime
+    holds each relation's rules (D5's rewrites) and the strata the plan orders them in, and derives each stratum's
+    pairs as the least fixed point of its rules over the tuples and the strata before it. A tuple put propagates
+    what it derives; a tuple taken out over-deletes what it may have derived and derives again what other tuples
+    still give, stratum by stratum, so the work of a change is what it reaches (`ViewWork`). Each change of a pair
+    is told as a `PairChange`, which a filter of a kept viewer reads as a grant or a revocation of an object.
+45. **A view with a viewer is printed as its circuit lifted over its viewers.** The circuit keeps the viewers it
+    computes for (`vm::KeptViewers`), each kept and let go by its machine (`keep`, `release`); each filter that is
+    not public is a `vm::Filter` keyed by the relation and the object a row is, and a public table's rows pass to
+    every viewer kept; every row after a filter carries the viewer first (D6), a join meets equal viewers
+    (`vm::Join::lifted`), and a group, an order and a cut are keyed by the viewer first. `value(&viewer)` reads one
+    viewer's rows; `viewer_atom` makes the atom of a viewer's identity, whose type, a tuple's `subject_id`, the unit
+    names `<Circuit>Viewer`.
+46. **A document of relations is a unit of its own.** It is printed by the template `view_relations.rs.jinja2`: its
+    rules, its strata and the names of its relations as constants, and the method that takes a change of its table
+    of tuples; a circuit that reads it holds it, as a circuit holds a view it reads (item 13). A filter whose
+    visibility names `at` gets a `follow_<alias>(position)` method on the circuit, but a machine's
+    `<sce:bind follows>` stays `view/binding-mismatch`: a machine holds no position of a stream it follows yet.
+47. **`max_viewers` is a bound the build gives, with no default** (D8; ADR 0152 D8). It is read as the limit of that
+    name (`--limit max_viewers=N`), so it moves the `source-hash` of the files written as every limit does. A Rust
+    machine that holds a view with a viewer and is given none is refused by name (`generate/unsupported-feature`
+    naming `max_viewers`), as is one whose view reads no document of relations, which gives a viewer's identity
+    its type.
+48. **The value of a view with a viewer is no variable of the machine** (D9). The Rust lowering takes the variable
+    out of those it lowers, so no field, no snapshot and no saved state holds it; the circuit is fed by each put and
+    remove of a bound table and built again by every other write, and a rebuild keeps again each viewer held. The
+    machine's observer, `<Machine>Observe`, gains `hold_<name>(&viewer)`, which keeps the viewer on its first hold
+    (one evaluation of what it may read) and is refused with `ViewersFull` where the viewer is not kept and
+    `max_viewers` are, no viewer kept evicted; `view_<name>(&hold)`, the viewer's value as the tables are now; and
+    `release_<name>(hold)`, which lets the viewer go where no other hold keeps it. The table of viewers is a field
+    of the policy and never saved: a hold is the host's. The runtime's `Engine` gains `policy_mut`, the one way an
+    extension trait changes what the policy keeps for a host with no step run. Which person a viewer's identity
+    is stays the host's (ADR 0116).
+49. **A read of the value is refused by its flow.** The certification of D10 (`forge::view::flows::certify`) runs
+    for a machine that holds a view with a viewer even where it binds no filtered table, and refuses the variable
+    where any flow leaves its point, naming where it flows, on every lane and before the lane's refusal of the view.
+50. **T1 is carried over the strata.** `backends/rust/formal-spec/view.rs` states the least fixed point of each
+    stratum over the tuples (`rounds`, `strata`) and the visibility it derives (`derived_visible`), and
+    `lemma_t1_over_strata` gives T1 under that visibility: T1 holds for every visibility a content derives, and the
+    strata derive one of the content's tuples alone (`lemma_strata_read_the_tuples_alone`).
+51. **Tests.** `backends/rust/forge-conformance/tests/forge_view.rs` holds the lifted board, which reads a document
+    of relations, to the reference for each viewer kept across random changes of its tables and its tuples
+    (`a_maintained_view_with_a_viewer_equals_its_reference_for_each_viewer`), writes
+    `a_change_outside_a_viewers_relations_publishes_the_same_bytes`, and holds the work of one deleted membership
+    to none outside what it reaches beside 10 000 tuples it does not reach
+    (`a_deleted_relation_tuple_costs_no_work_outside_what_it_reaches`).
+    `sce-build/tests/a_view_is_printed_as_its_circuit_on_rust.rs` prints the lifted board and a document of
+    relations. `backends/rust/scenarios/tests/view.rs` holds
+    `sce-build/tests/fixtures/view_machine/held_desk.scxml`, generated with `max_viewers` 2 into
+    `static_datamodel_large`, to
+    `a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted`.
+    `sce-build/tests/a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table.rs` holds the desk kept on
+    Rust where `max_viewers` is given and refused by its name where it is not, and a read of the value refused.
 
 ## Not in scope
 

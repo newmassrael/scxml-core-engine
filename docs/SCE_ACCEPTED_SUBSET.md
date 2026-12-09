@@ -838,11 +838,11 @@ a view that reads itself (`view/cycle`), a relation that depends on its own excl
 (`view/viewer-mismatch`), an expression it does not prove total, by the rule of
 docs/adr/0133 (`view/expression-may-fail`), and a count, an integer sum or a nest's
 `total` its field's type may not hold (`view/aggregate-may-overflow`). Rust is the lane
-(D11): it prints a view with no viewer as the circuit that maintains it, over the
-operators of `sce_forge_runtime::view_maintenance` (the runtime's `view-maintenance`
-feature, which turns on `alloc`), and refuses a view with a viewer by name
-(`generate/unsupported-feature`) until a person may be one; every other backend and the
-Interpreter refuse a valid view by name (`view/backend-unsupported`).
+(D11): it prints a view as the circuit that maintains it, over the operators of
+`sce_forge_runtime::view_maintenance` (the runtime's `view-maintenance` feature, which
+turns on `alloc`), a view with a viewer lifted over the viewers it keeps and a document
+of relations as a unit of its own, evaluated by strata (ADR 0151, step 8); every other
+backend and the Interpreter refuse a valid view by name (`view/backend-unsupported`).
 
 A view may declare the values a read supplies (docs/adr/0194; amended by its D1 to D5,
 D9 and D11, steps 2 and 3 of its order of work): after its imports and its viewer and
@@ -876,7 +876,7 @@ evaluator answers it, and `sce-codegen view eval --param NAME=JSON --after JSON
 (`generate/unsupported-feature`) until its arrangement is printed (ADR 0194, D5).
 
 A `sce-static` statechart holds a view's value in a variable (docs/adr/0151, D9).
-Amended by: ADR 0151 (D9 and D10, steps 6 and 7 of its order of work):
+Amended by: ADR 0151 (D8, D9 and D10, steps 6, 7 and 8 of its order of work):
 `<data id sce:view="Alias">` names the view the document imports under `Alias`, and one
 `<sce:bind table expr>` per table the view declares names the map or set variable of
 that table's type it reads. The variable is of the record `<Alias>Value`, `rows` a list
@@ -890,7 +890,14 @@ under which nothing is imported, is `view/binding-mismatch`. The variable takes 
 `view/assigned`. Rust keeps the value by the view's circuit, fed by each put and remove
 of a bound variable and built again after any other write of one, where the machine is
 built, after its parameters and after a restore; every other backend and the
-Interpreter refuse the variable by name (`view/backend-unsupported`). A view with a
+Interpreter refuse the variable by name (`view/backend-unsupported`). The value of a
+view with a viewer is one per viewer and no variable of the machine: no expression reads
+it (`generate/unsupported-feature`, naming where it flows), and neither the snapshot nor
+a saved state holds it. A Rust host holds a viewer through the machine's observer,
+`hold_<name>(&viewer)`, reads its value by `view_<name>(&hold)` and lets it go by
+`release_<name>(hold)`; at most `max_viewers` viewers are kept, a bound the build gives
+with no default (`--limit max_viewers=N`, a machine given none refused by that name),
+and a viewer past it is refused with no viewer kept evicted. A view with a
 viewer has rows with an audience, and its construct requires its property
 (docs/adr/0169, D3): `sce-codegen formal obligations` refuses a statechart that holds
 one where no `properties` document of the statechart among the documents it is given
