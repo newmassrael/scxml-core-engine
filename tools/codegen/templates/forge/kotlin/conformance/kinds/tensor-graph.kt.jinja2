@@ -1,0 +1,55 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# Tensor graph kind (docs/adr/0177, D9): one exact integer function, held
+   bit for bit to the oracle. A case gives each graph input's elements in
+   row-major order and either each graph output's, compared as 64-bit
+   integers, or the failure the function reports for an input outside its
+   domain. Every element is written as the integer TOSA reads it, a bool_t as
+   0 or 1. The unit is named fully qualified, so this fragment needs no import
+   of its own. #}
+{% set g = f.signature %}
+{% set unit = f.name | kotlin_forge_package %}
+{% macro tg_array(held) %}{{ {"bool": "BooleanArray", "i8": "ByteArray", "i16": "ShortArray", "i32": "IntArray", "i64": "LongArray"}[held] }}{% endmacro %}
+{% macro tg_from_long(held) %}{{ {"bool": " != 0L", "i8": ".toByte()", "i16": ".toShort()", "i32": ".toInt()", "i64": ""}[held] }}{% endmacro %}
+        val cases = ref["{{ f.ref_section }}"]!!.jsonObject["{{ f.name }}"]!!.jsonObject["cases"]!!.jsonArray
+        assertTrue(cases.isNotEmpty(), "{{ f.name }}: the oracle states no case")
+        for ((at, case) in cases.withIndex()) {
+            val given = case.jsonObject["inputs"]!!.jsonObject
+{% for p in g.inputs %}
+            val given{{ loop.index0 }} = given["{{ p.name }}"]!!.jsonArray
+            assertEquals(
+                {{ p.size }},
+                given{{ loop.index0 }}.size,
+                "{{ f.name }} case $at: the input {{ p.name }} is given as many elements as its shape holds",
+            )
+            val input{{ loop.index0 }} = {{ tg_array(p.element) }}({{ p.size }}) { given{{ loop.index0 }}[it].jsonPrimitive.long{{ tg_from_long(p.element) }} }
+{% endfor %}
+            val fails = case.jsonObject["fails"]?.jsonPrimitive?.content
+            val outcome = {{ unit }}.{{ g.function }}({% for p in g.inputs %}input{{ loop.index0 }}{% if not loop.last %}, {% endif %}{% endfor %})
+{% if g.fails %}
+            val outputs = when (outcome) {
+                is com.sce.forge.runtime.AlgorithmResult.Ok -> outcome.value
+                is com.sce.forge.runtime.AlgorithmResult.Failed -> {
+                    assertEquals(fails, outcome.error.contractName, "{{ f.name }} case $at: the failure")
+                    continue
+                }
+            }
+            assertEquals(null, fails, "{{ f.name }} case $at: computed outputs where the oracle states a failure")
+{% else %}
+            assertEquals(null, fails, "{{ f.name }} case $at: the function checks no input, so no case fails")
+            val outputs = outcome
+{% endif %}
+            val expected = case.jsonObject["outputs"]!!.jsonObject
+{% for p in g.outputs %}
+            assertEquals(
+                expected["{{ p.name }}"]!!.jsonArray.map { it.jsonPrimitive.long },
+{% if p.element == "bool" %}
+                outputs.{{ p.ident }}.map { if (it) 1L else 0L },
+{% else %}
+                outputs.{{ p.ident }}.map { it.toLong() },
+{% endif %}
+                "{{ f.name }} case $at: the output {{ p.name }}",
+            )
+{% endfor %}
+        }
