@@ -918,6 +918,18 @@ Step 8 (2026-12-09), relations and a view with a viewer on the Rust lane:
     `a_viewer_past_max_viewers_is_refused_and_no_kept_viewer_is_evicted`.
     `sce-build/tests/a_value_that_leaves_a_machine_does_not_depend_on_a_filtered_table.rs` holds the desk kept on
     Rust where `max_viewers` is given and refused by its name where it is not, and a read of the value refused.
+52. **A hold is answered only by the table that gave it** (D9; the review of step 8). A hold is a capability bound
+    to its issuer: `vm::ViewHold` names its view by its type and carries the identity of the `vm::Viewers` that gave
+    it, an allocation the table and its holds share and compare by address, so no other table holds it while either
+    lives and the runtime keeps no global state to number its tables by. `Viewers::viewer_of` and
+    `Viewers::release` refuse a hold another table gave as `vm::ForeignHold`, the table as it was, and `release`
+    hands the hold back (`into_hold`). So `view_<name>(&hold)` answers a `Result` whose error is `ForeignHold`,
+    and `release_<name>(hold)` one whose error is the hold handed back: a hold another machine of the same document
+    gave, or this machine gave before a restore, which builds its table again, is refused, where before it was read
+    as a hold of this machine and let go a viewer another hold of this machine keeps. The table is not `Clone`, since
+    a copy would share its identity. The runtime holds two tables to
+    `a_hold_another_table_gave_is_refused_and_counts_nothing_there`, and `backends/rust/scenarios/tests/view.rs` two
+    machines of `held_desk` to `a_hold_another_machine_gave_is_refused_and_its_own_machine_takes_it`.
 
 ## Not in scope
 
