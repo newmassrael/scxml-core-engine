@@ -40,9 +40,9 @@ use sce_rust_session_store::{Failure, Queue, QueueEntry, QueueStore};
 
 use super::reader::{Item, Open, Reader, Stream};
 use super::{hold, sync, Input, Pool, Receipt, SessionFactory};
-use crate::checkpoint::{Checkpoint, EndpointSection};
+use crate::checkpoint::{Append, Checkpoint, EndpointSection};
 use crate::endpoint::{Environment, Transport};
-use crate::peers::{store_session_of, PeerLink};
+use crate::peers::PeerLink;
 use crate::queues::Queues;
 
 /// The most envelopes one call of [`Pool::read_queues`] reads from each queue.
@@ -137,16 +137,6 @@ impl Stream for Rows<'_> {
     }
 }
 
-/// An envelope a checkpoint holds for a session of a peer bound over the store, which the write
-/// that keeps it appends to their queue (D2).
-pub(super) struct Outgoing {
-    /// The peer: the queue's receiving end.
-    pub(super) receiver: String,
-    /// The key of its session the envelope is for.
-    pub(super) key: String,
-    pub(super) envelope: Vec<u8>,
-}
-
 impl<F, T, E> Pool<F, T, E>
 where
     F: SessionFactory<T, E>,
@@ -206,36 +196,21 @@ where
     /// they hold for the sessions of peers bound over the store (D2): the write appends each to
     /// the queue of this machine and its peer, so the checkpoint holds nothing of it, and its
     /// restore releases nothing of it again.
-    pub(super) fn outgoing(&self, sections: &mut [EndpointSection]) -> Vec<Outgoing> {
+    pub(super) fn outgoing(&self, sections: &mut [EndpointSection]) -> Vec<Append> {
         if self.queue_side.is_none() {
             return Vec::new();
         }
         let peers: Vec<&str> = self.store_peers().collect();
-        let mut outgoing = Vec::new();
-        for section in sections {
-            let mut kept = Vec::new();
-            for unreleased in core::mem::take(&mut section.router.unreleased) {
-                let session = store_session_of(&unreleased.peer)
-                    .filter(|(receiver, _)| peers.contains(receiver))
-                    .map(|(receiver, key)| (receiver.to_string(), key));
-                match session {
-                    Some((receiver, key)) => outgoing.push(Outgoing {
-                        receiver,
-                        key,
-                        envelope: unreleased.envelope,
-                    }),
-                    None => kept.push(unreleased),
-                }
-            }
-            section.router.unreleased = kept;
-        }
-        outgoing
+        sections
+            .iter_mut()
+            .flat_map(|section| section.take_appends(|receiver| peers.contains(&receiver)))
+            .collect()
     }
 
     /// A durable write appended `outgoing` (D6, D7): each queue holds what was appended to it, the
     /// places those envelopes took at admit are given back, and each receiving machine's watcher is
     /// told.
-    pub(super) fn appended(&self, outgoing: &[Outgoing]) {
+    pub(super) fn appended(&self, outgoing: &[Append]) {
         if let Some(side) = self.queue_side.as_ref() {
             for (receiver, envelopes) in by_receiver(outgoing) {
                 let queue = Queue {
@@ -249,7 +224,7 @@ where
 
     /// No write will append `outgoing`: the session that sent it was dropped, and the places it
     /// took are given back (D6).
-    pub(super) fn unreserve_outgoing(&self, outgoing: &[Outgoing]) {
+    pub(super) fn unreserve_outgoing(&self, outgoing: &[Append]) {
         if let Some(side) = self.queue_side.as_ref() {
             for (receiver, envelopes) in by_receiver(outgoing) {
                 let queue = Queue {
@@ -278,7 +253,7 @@ where
 }
 
 /// How many of `outgoing` each receiving machine is sent.
-fn by_receiver(outgoing: &[Outgoing]) -> BTreeMap<&str, usize> {
+fn by_receiver(outgoing: &[Append]) -> BTreeMap<&str, usize> {
     let mut counted: BTreeMap<&str, usize> = BTreeMap::new();
     for envelope in outgoing {
         *counted.entry(envelope.receiver.as_str()).or_default() += 1;

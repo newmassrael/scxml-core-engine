@@ -3621,7 +3621,7 @@ fn position_in(text: &str, field: &str) -> Result<Option<u64>, String> {
 }
 
 /// The appends to queues `outgoing` makes (docs/adr/0182, D2), in its order.
-fn enqueues_of(outgoing: &[queue::Outgoing]) -> Vec<Enqueue<'_>> {
+fn enqueues_of(outgoing: &[checkpoint::Append]) -> Vec<Enqueue<'_>> {
     outgoing
         .iter()
         .map(|outgoing| Enqueue {

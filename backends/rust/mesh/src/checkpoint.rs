@@ -67,6 +67,7 @@ use sce_rust_runtime::saved_state::{SavedState, StateRefusal};
 use sce_rust_session_store::{Failure, SessionStore, WriteError, LATEST_MOMENT};
 
 use crate::endpoint::Told;
+use crate::peers::store_session_of;
 use crate::router::RouterError;
 
 /// The format of the checkpoint this core writes and reads.
@@ -619,6 +620,43 @@ impl EndpointSection {
         }
         self.retries.iter().map(|retry| retry.due).min()
     }
+
+    /// Take out of this section, sealed for a checkpoint about to be written, what it holds for
+    /// the sessions of the machines bound over the store that `bound` names (docs/adr/0182, D2),
+    /// in the order the machine sent it: the write that keeps the checkpoint appends each to the
+    /// queue of the two machines, so the checkpoint holds nothing of it, and its restore releases
+    /// nothing of it again. What it holds for any other peer stays.
+    pub fn take_appends(&mut self, bound: impl Fn(&str) -> bool) -> Vec<Append> {
+        let mut appends = Vec::new();
+        let mut kept = Vec::new();
+        for unreleased in core::mem::take(&mut self.router.unreleased) {
+            let session = store_session_of(&unreleased.peer)
+                .filter(|(receiver, _)| bound(*receiver))
+                .map(|(receiver, key)| (receiver.to_string(), key));
+            match session {
+                Some((receiver, key)) => appends.push(Append {
+                    receiver,
+                    key,
+                    envelope: unreleased.envelope,
+                }),
+                None => kept.push(unreleased),
+            }
+        }
+        self.router.unreleased = kept;
+        appends
+    }
+}
+
+/// An envelope a checkpoint held for a session of a machine bound over the store, which the write
+/// that keeps the checkpoint appends to the queue of the two machines (docs/adr/0182, D2;
+/// [`EndpointSection::take_appends`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Append {
+    /// The machine bound over the store: the queue's receiving end.
+    pub receiver: String,
+    /// The key of its session the envelope is for.
+    pub key: String,
+    pub envelope: Vec<u8>,
 }
 
 // ── The document ────────────────────────────────────────────────────────
