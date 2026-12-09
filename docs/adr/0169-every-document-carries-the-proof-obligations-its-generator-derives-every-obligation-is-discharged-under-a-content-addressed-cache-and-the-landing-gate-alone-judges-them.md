@@ -683,9 +683,20 @@ tree; step 9 onwards waits where it says.
    and no `<sce:noninterference>` generates. A row whose property has no checker yet is a grandfather entry of its
    kind (step 6). *(Built: `9f2dc081a27` and `925cce6c495`, the amendment of 2026-12-09: the table, the rows whose
    construct names its property, and the refusal of a promise the generator does not hold; the row of a lease or a
-   fence, item 9.
-   `obligation/property-undeclared` and the test of a view with an audience land with ADR 0151 order step 4, item 5
-   of that amendment.)*
+   fence, item 9, `51562584fdb`.)* Each row that waits derives once what it waits for is built, first:
+   - a view with an audience, and a value of a filtered table: `<sce:noninterference>` read in a properties
+     document and its self-composed model (ADR 0151 order step 4); with it `obligation/property-undeclared` and the
+     test of a view with an audience (item 5 of that amendment).
+   - a published value: `subscribable:` read in a deployment (ADR 0152 D1); `Subscriptions.tla` refining
+     `ValueService.tla` and its configurations are in the tree.
+   - a protocol: a form in which a deployment says that a machine serves another under a promise (ADR 0156 D6).
+   - replicated state: a generator of the model of a document's replicated state; `SharedListConvergence.tla` is a
+     pattern, not a connector's refinement.
+   - a shared queue: ADR 0157 D5's level 2, a TLA+ refinement of D1's table by a ring; `StoreQueue.tla` is ADR
+     0182's store binding, not that.
+   - a blob held by grants: the blob and its grants read (ADR 0153's order of work).
+   - an outbound exchange: the exchange read (ADR 0150) and a module of its retry refining `AtMostOnceService.tla`.
+   - a seam: order step 10.
 10. **A seam is the environment** (D10), after ADR 0156 D17's step 2b and with ADR 0156 D7's contract form: a seam's
     result a choice over its contract, `obligation/seam-contract-missing`; `sce-build/src/formal/document_model.rs`'s
     test in which a property that holds only for results in `0..10` of a seam whose contract admits `0..100` must be
