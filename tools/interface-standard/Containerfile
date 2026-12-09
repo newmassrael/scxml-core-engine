@@ -64,14 +64,13 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && rm -f /etc/apt/apt.conf.d/docker-clean \
     && printf '%s\n' \
         'Acquire::Retries "10";' \
-        'Acquire::Retries::Delay "true";' \
-        'Acquire::Retries::Delay::Maximum "120";' \
+        'Acquire::Retries::Delay "false";' \
         'Acquire::http::Timeout "120";' \
         'Acquire::https::Timeout "120";' \
         >/etc/apt/apt.conf.d/80-retries \
     && sce_apt_through_cache \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
+    && sce_apt update \
+    && sce_apt install -y --no-install-recommends \
         cmake \
         ninja-build \
         python3 \

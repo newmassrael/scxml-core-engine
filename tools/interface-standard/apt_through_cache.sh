@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 # shellcheck shell=bash
 #
-# Sourced by every instruction of this image that runs apt-get, which then
-# calls `sce_apt_through_cache` before its first apt-get (docs/adr/0215, "A
-# cache of the package archives"). The same file stands beside every
-# Containerfile that runs apt-get, since a build reads its own directory
-# alone; the registry's self-test holds the copies to one another
-# (`a-gate-image-fetches-its-packages-through-a-cache-it-may-be-given`).
+# Sourced by every instruction of this image that runs apt, which then calls
+# `sce_apt_through_cache` and runs apt-get only through `sce_apt`
+# (docs/adr/0215, D6). The same file stands beside every Containerfile that
+# runs apt, since a build reads its own directory alone; the registry's
+# self-test holds the copies to one another and to what they do
+# (`a-gate-image-fetches-its-packages-through-failures-and-a-cache`).
 #
 # The instruction mounts this file, a tmpfs at /run/sce-apt and at /var/log,
 # and the build's secret `apt-cache` at /run/sce-apt/cache. A build is given
@@ -69,4 +69,115 @@ sce_apt_through_cache() {
         'Acquire::http::Proxy-Auto-Detect "/run/sce-apt/detect";' \
         >/run/sce-apt/apt.conf
     export APT_CONFIG=/run/sce-apt/apt.conf
+}
+
+# ── A watch over every apt-get ─────────────────────────────────────────
+#
+# apt 2.x waits forever when one of several index files it fetches from one
+# server fails with a transient answer (a 5xx) after the others arrived: the
+# item is queued again to be fetched after a delay, and the queue, ordered by
+# that time, is never handed to the method (LP#2003851; fixed in apt 3.1.3, not
+# in the apt of Ubuntu 24.04 or of the snapshot these images read). Measured
+# on the first `apt-get update` of a build through the cache: noble-security's
+# InRelease answered 500 after the other pockets had arrived, and apt-get ran
+# on, every method idle and its http socket in CLOSE-WAIT, for 26 minutes
+# until it was stopped. Two answers, one beside the other:
+#
+#   - Acquire::Retries::Delay "false" in /etc/apt/apt.conf.d/80-retries: apt
+#     tries a failed fetch again at once, which does not reach the defect
+#     (comment 12 of the report: `Acquire::Retries::Delay=false` or
+#     `Acquire::Retries=0` avoids it). The waiting between tries is this
+#     watch's.
+#   - `sce_apt` below runs every apt-get a build runs under `timeout`, so a
+#     run that stops making progress for any reason is ended, and runs it
+#     again after a wait that doubles. Only what fetches is watched: an
+#     install fetches its packages first (`--download-only`, watched), then
+#     installs them from the packages fetched (`--no-download`, not watched),
+#     so the watch never ends dpkg half way through an install. A fetch that
+#     is ended keeps what it fetched in the cache mounts of the package lists
+#     and of /var/cache/apt, so the next try fetches the rest.
+#
+# How long one try is given, from what it fetches and the slowest rate taken
+# for progress, 0.5 MB/s (the snapshot of 2026-11-26, measured 2026-12-10):
+#
+#   update    the signed indexes of the three pockets with their four
+#             components, about 35 MB (Packages.xz 26.4 MB, Translation-en.xz
+#             8.7 MB): 70 s at that rate, and `SCE_APT_UPDATE_SECONDS` gives
+#             300.
+#   download  the host image's packages with what they depend on beside the
+#             base image, about 530 MB (389 packages; the Swift image's,
+#             about 206 MB): 1,060 s at that rate, and
+#             `SCE_APT_DOWNLOAD_SECONDS` gives 1,800.
+#
+# A try that is ended keeps what it fetched, so a bound short of the whole
+# costs a try and not the build. Five tries with waits of 60, 120, 240 and
+# 480 s are at most 2.75 hours for the host image's packages, inside the 330
+# minutes the builder's job is given.
+#
+# The watch is taken away when the apt the images run carries the fix of
+# LP#2003851 (3.1.3, or an update of the release's apt with it): then
+# Acquire::Retries::Delay goes back to its default and apt-get is run as it
+# is (docs/adr/0215, D6).
+SCE_APT_TRIES="${SCE_APT_TRIES:-5}"
+SCE_APT_UPDATE_SECONDS="${SCE_APT_UPDATE_SECONDS:-300}"
+SCE_APT_DOWNLOAD_SECONDS="${SCE_APT_DOWNLOAD_SECONDS:-1800}"
+SCE_APT_BACKOFF_SECONDS="${SCE_APT_BACKOFF_SECONDS:-60}"
+
+# sce_apt <the arguments of apt-get>: `update`, watched; or `install`, its
+# packages fetched watched and then installed from what was fetched, with no
+# fetch and no watch. Any other command is refused (2): it is not known to be
+# one a watch may end and run again.
+sce_apt() {
+    local -a args=("$@")
+    local command="" i=0
+    while (( i < ${#args[@]} )); do
+        case "${args[i]}" in
+            -o | -c | -t | --option | --config-file | --target-release)
+                i=$(( i + 2 ))
+                ;;
+            -*)
+                i=$(( i + 1 ))
+                ;;
+            *)
+                command="${args[i]}"
+                break
+                ;;
+        esac
+    done
+    case "$command" in
+        update)
+            sce_apt_watched "$SCE_APT_UPDATE_SECONDS" "${args[@]}"
+            ;;
+        install)
+            sce_apt_watched "$SCE_APT_DOWNLOAD_SECONDS" "${args[@]}" --download-only || return
+            apt-get "${args[@]}" --no-download
+            ;;
+        *)
+            printf 'sce_apt: apt-get %s is neither update nor install\n' "${command:-with no command}" >&2
+            return 2
+            ;;
+    esac
+}
+
+# sce_apt_watched <seconds> <the arguments of apt-get>: apt-get, ended when it
+# runs past <seconds>, and run again after a wait that doubles, up to
+# `SCE_APT_TRIES` tries; the status of the last.
+sce_apt_watched() {
+    local seconds="$1" try status=0 wait="$SCE_APT_BACKOFF_SECONDS"
+    shift
+    for (( try = 1; try <= SCE_APT_TRIES; try++ )); do
+        if timeout --kill-after=60 "$seconds" apt-get "$@"; then
+            return 0
+        else
+            status=$?
+        fi
+        if (( try < SCE_APT_TRIES )); then
+            printf 'apt: apt-get %s ended %d (124: still running after %d s); try %d in %d s\n' \
+                "$*" "$status" "$seconds" "$(( try + 1 ))" "$wait" >&2
+            sleep "$wait"
+            wait=$(( wait * 2 ))
+        fi
+    done
+    printf 'apt: apt-get %s ended %d on each of %d tries\n' "$*" "$status" "$SCE_APT_TRIES" >&2
+    return "$status"
 }
