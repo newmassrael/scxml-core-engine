@@ -555,7 +555,10 @@ hold. An `<sce:recurs>` or an `<sce:leads-to>` of the deployment that reads seve
 ranges over: wherever the premises hold, the member's condition (or its `unless`) implies the guarantee's, and of an
 `<sce:leads-to>` through one of the member, `from` implies the member's `from` and the member's `to` implies `to`;
 it holds through the first that holds and whose guarantee holds alone, which the second line names, and is not judged
-where none does. An assumption that an event keeps coming (`<sce:recurs>`, D14) is discharged by the guarantee of each sender a
+where none does. An `<sce:step>` of the deployment that reads several machines (D19) is stated as an `<sce:always>`
+is, over each machine's observation before its last too: there each `<sce:always>` guarantee of the machine that
+reads no count holds, and each `<sce:step>` guarantee of the machine holds of the two. An assumption that an event
+keeps coming (`<sce:recurs>`, D14) is discharged by the guarantee of each sender a
 discharge names that an observation whose sends meet a condition keeps coming (an `<sce:recurs>` with no `unless`
 over `sent()` alone) and by the channel between them, the third part of the argument: the module states, as
 `Progress<n>x<k>`, that every set of sends the condition admits holds an event to the receiver the assumption says
