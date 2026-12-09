@@ -2566,7 +2566,8 @@ fn subject_text(name: &str, subject: Option<JudgedSubject<'_>>) -> String {
 /// A properties document (docs/adr/0115, D15): the machine it is of, or the
 /// deployment (docs/adr/0214, D8) with each contract and each discharge it
 /// names (D9), each observer, then the assumptions and the guarantees, one
-/// property per line with its form and its name. A
+/// property per line with its form and its name, a statement of two runs
+/// (docs/adr/0151, D7 and D10) after the guarantee's properties. A
 /// condition is free text, so each is the last value of a line of its own: a
 /// form with one condition writes it after the name, and a form with two
 /// writes each under it.
@@ -2605,7 +2606,13 @@ fn render_properties(m: &PropertiesModel) -> Vec<Node> {
             (Word::Guarantee, &m.guarantees),
         ] {
             let arrival = block == Word::Assume && m.arrives_settled;
-            if properties.is_empty() && !arrival {
+            // docs/adr/0151, D7 and D10: a statement of two runs is guaranteed.
+            let statements: &[_] = if block == Word::Guarantee {
+                &m.noninterference
+            } else {
+                &[]
+            };
+            if properties.is_empty() && !arrival && statements.is_empty() {
                 continue;
             }
             out.line_of(vec![Part::Word(block)]);
@@ -2615,6 +2622,16 @@ fn render_properties(m: &PropertiesModel) -> Vec<Node> {
                 }
                 for property in properties {
                     render_property(out, property);
+                }
+                for statement in statements {
+                    match &statement.view {
+                        Some(view) => out.line(&format!(
+                            "noninterference {} view {}",
+                            text(&statement.req),
+                            text(view)
+                        )),
+                        None => out.line(&format!("noninterference {}", text(&statement.req))),
+                    }
                 }
             });
         }

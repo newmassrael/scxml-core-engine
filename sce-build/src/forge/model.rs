@@ -9507,13 +9507,19 @@ pub struct PropertiesModel {
     pub arrives_settled: bool,
     /// The properties of `<sce:guarantee>` in document order: what the machine
     /// guarantees while its assumptions hold. Empty only where the document
-    /// declares a refinement, which is then all it guarantees.
+    /// declares a refinement or a statement of two runs, which is then all it
+    /// guarantees.
     pub guarantees: Vec<Property>,
     /// The `<sce:invariant>` elements in document order (docs/adr/0115, D16):
     /// what the machine keeps true of its own state, judged with its
     /// properties and no part of what it guarantees.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invariants: Vec<PropertyInvariant>,
+    /// The `<sce:noninterference>` statements of `<sce:guarantee>`, in
+    /// document order (docs/adr/0151, D7 and D10): properties of two runs of
+    /// the machine, judged on its self-composition.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub noninterference: Vec<PropertyNoninterference>,
     /// `<sce:refines>`: the promise module the machine refines, and the map
     /// of each of its constants and variables (docs/adr/0156, D6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9591,6 +9597,25 @@ pub struct PropertyDischarge {
     pub by: String,
     /// The machine that keeps the guarantee, by its name in the deployment.
     pub from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// One `<sce:noninterference req view>` of the guarantee of a
+/// [`PropertiesModel`] (docs/adr/0151, D7 and D10), a property of two runs of
+/// the machine: with `view`, what each viewer is shown of the view the
+/// machine imports under that alias is the same in two runs whose rows that
+/// viewer may read are the same (D7); without it, what leaves the machine is
+/// the same in two runs that differ only in its filtered tables (D10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PropertyNoninterference {
+    /// The `sce:req` token the statement states, which names it.
+    pub req: String,
+    /// The alias the machine imports the view under, as `sce:view` names it;
+    /// none for the statement of the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
 }

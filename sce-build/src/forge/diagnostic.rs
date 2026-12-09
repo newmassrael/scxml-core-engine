@@ -2212,6 +2212,15 @@ pub enum DiagnosticCode {
     #[serde(rename = "view/assigned")]
     ViewAssigned,
 
+    // ── docs/adr/0169, D3: a construct requires the property that makes it
+    //    correct. Decided by the documents a judgement is given together.
+    /// A construct of D3's table used where no document of the set judged
+    /// declares the property the table names for it (docs/adr/0169, D3).
+    /// `actual` is absent: what is missing is a declaration, written in
+    /// another document.
+    #[serde(rename = "obligation/property-undeclared")]
+    ObligationPropertyUndeclared,
+
     // ── docs/adr/0165, D1, D3 and D6: a graph a statechart declares over two
     //    of its tables, and the statements that read it. Each is decided where
     //    the document is read, before anything is generated.
@@ -5393,6 +5402,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ViewBackendUnsupported,
         ViewBindingMismatch,
         ViewAssigned,
+        ObligationPropertyUndeclared,
         GraphTableNotMap,
         GraphEndpointTypeMismatch,
         GraphWeightNotUnsignedInteger,
@@ -6062,6 +6072,7 @@ impl DiagnosticCode {
             ViewTableWithoutVisibility | ViewViewerMismatch => Some("ADR 0151 D6"),
             ViewBackendUnsupported => Some("ADR 0151 D11"),
             ViewBindingMismatch | ViewAssigned => Some("ADR 0151 D9"),
+            ObligationPropertyUndeclared => Some("ADR 0169 D3"),
             GraphTableNotMap
             | GraphEndpointTypeMismatch
             | GraphWeightNotUnsignedInteger
@@ -7982,6 +7993,8 @@ impl DiagnosticCode {
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            // docs/adr/0169, D3: the property is the author's to declare.
+            | ObligationPropertyUndeclared
             | GraphTableNotMap
             | GraphEndpointTypeMismatch
             | GraphWeightNotUnsignedInteger
@@ -8517,6 +8530,7 @@ impl DiagnosticCode {
             ViewBackendUnsupported => "view/backend-unsupported",
             ViewBindingMismatch => "view/binding-mismatch",
             ViewAssigned => "view/assigned",
+            ObligationPropertyUndeclared => "obligation/property-undeclared",
             GraphTableNotMap => "graph/table-not-map",
             GraphEndpointTypeMismatch => "graph/endpoint-type-mismatch",
             GraphWeightNotUnsignedInteger => "graph/weight-not-unsigned-integer",
@@ -11476,6 +11490,21 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: None,
             fix: None,
             key_fragments: vec![graph.clone(), what.clone()],
+        },
+        // docs/adr/0169, D3: what is missing is a declaration in another
+        // document, so no token of this one is `actual`.
+        ValidationError::ObligationPropertyUndeclared {
+            subject,
+            construct: _,
+            property: _,
+            declaration,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ObligationPropertyUndeclared,
+            stage: Stage::Validation,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![subject.clone(), declaration.clone()],
         },
         // docs/adr/0108, D1: the type as written is `actual`; which key a
         // table is found by is the author's choice, so neither `expected` nor
@@ -22422,6 +22451,21 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:6006866522573204","code":"view/assigned","stage":"validation","spec":"ADR 0151 D9","message":"<assign> location=\"board.total\" in the <onentry> of state 's': writes 'board', a variable that holds a view, whose value is the query of the tables it binds wherever it is read (docs/adr/0151, D9): write the tables","actual":"board.total"}"#,
             ),
             (
+                // A view with a viewer held by a machine that no properties
+                // document of the set declares noninterference of
+                // (docs/adr/0169, D3): what is missing is in another document,
+                // so no `actual`.
+                "forge/obligation-property-undeclared",
+                ValidationError::ObligationPropertyUndeclared {
+                    subject: "<data id=\"board\" sce:view=\"Board\">".into(),
+                    construct: "a view whose rows have an audience (who may read, ADR 0151 D5)".into(),
+                    property: "`<sce:noninterference view=\"...\"/>`: what a viewer sees depends only on rows the viewer may read".into(),
+                    declaration: "<sce:noninterference req=\"...\" view=\"Board\"/> in the <sce:guarantee> of a properties document of the machine".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:c8b4df9e6f90b159","code":"obligation/property-undeclared","stage":"validation","spec":"ADR 0169 D3","message":"<data id=\"board\" sce:view=\"Board\">: a view whose rows have an audience (who may read, ADR 0151 D5) requires `<sce:noninterference view=\"...\"/>`: what a viewer sees depends only on rows the viewer may read, and no document judged with it declares it: write <sce:noninterference req=\"...\" view=\"Board\"/> in the <sce:guarantee> of a properties document of the machine (docs/adr/0169, D3)"}"#,
+            ),
+            (
                 // A table of a graph that is no map or set (docs/adr/0165, D1): what the
                 // attribute names is `actual`.
                 "forge/graph-table-not-map",
@@ -29569,6 +29613,8 @@ mod tests {
                 | ViewBackendUnsupported
                 | ViewBindingMismatch
                 | ViewAssigned
+                // docs/adr/0169, D3: the property is the author's to declare.
+                | ObligationPropertyUndeclared
                 | GraphTableNotMap
                 | GraphEndpointTypeMismatch
                 | GraphWeightNotUnsignedInteger
@@ -29616,9 +29662,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            753,
+            754,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 753 distinct variants to match the DiagnosticCode \
+             expected 754 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30959,6 +31005,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            // docs/adr/0169, D3: the property is the author's to declare.
+            | ObligationPropertyUndeclared
             | GraphTableNotMap
             | GraphEndpointTypeMismatch
             | GraphWeightNotUnsignedInteger

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0169, D3, the row of docs/adr/0151, D7: a machine that holds a
+     view whose rows have an audience. task_projects has a viewer, a person,
+     and filters the projects by the relations of its Access; the machine binds
+     the view's tables and its relations' tuples to variables of its own. A set
+     of documents that holds the machine and no properties document of it that
+     states noninterference of the view is refused
+     (obligation/property-undeclared). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="projects_desk">
+  <sce:import kind="event-schema" src="../view/task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="../view/project.scxml" as="Project"/>
+  <sce:import kind="event-schema" src="../view/tuple.scxml" as="Tuple"/>
+  <sce:import kind="event-schema" src="../view/task_project.scxml" as="TaskProject"/>
+  <sce:import kind="view" src="../view/task_projects.scxml" as="TaskProjects"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint64, record:Task&gt;[tasks_max=10000]"/>
+    <data id="projects" sce:type="map&lt;uint64, record:Project&gt;[projects_max=500]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[tuples_max=4000]"/>
+    <data id="desk" sce:view="TaskProjects">
+      <sce:bind table="tasks" expr="tasks"/>
+      <sce:bind table="projects" expr="projects"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="open"/>
+</scxml>

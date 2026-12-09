@@ -642,6 +642,13 @@ declares a refinement, may leave `<sce:guarantee>` out. Each block holds propert
 five forms, each named by the `sce:req` token it states in `req`, unique in the
 document: `<sce:always cond>`, `<sce:step cond>`, `<sce:recurs cond unless>`,
 `<sce:leads-to from to>` and `<sce:possible cond>`.
+`<sce:guarantee>` may also hold, or hold alone, statements of two runs
+(docs/adr/0151, D7 and D10), each named by its `req` as a property is:
+`<sce:noninterference req view>`, two runs whose relations give a viewer the same rows
+of a table give it the same value of the view the machine holds under the alias
+`view`, and `<sce:noninterference req>` without `view`, the same of what leaves
+the machine. One statement of each view and one of the machine; a second, and a
+statement in the properties of a deployment, are refused by the parser.
 `<sce:assume>` may also hold one `<sce:arrival when="settled"/>`, a form of its own
 written nowhere else: the host gives the machine its next event from outside only when
 it is settled (running, its macrostep ended and its external queue empty), and the
@@ -882,7 +889,12 @@ under which nothing is imported, is `view/binding-mismatch`. The variable takes 
 `view/assigned`. Rust keeps the value by the view's circuit, fed by each put and remove
 of a bound variable and built again after any other write of one, where the machine is
 built, after its parameters and after a restore; every other backend and the
-Interpreter refuse the variable by name (`view/backend-unsupported`).
+Interpreter refuse the variable by name (`view/backend-unsupported`). A view with a
+viewer has rows with an audience, and its construct requires its property
+(docs/adr/0169, D3): `sce-codegen formal obligations` refuses a statechart that holds
+one where no `properties` document of the statechart among the documents it is given
+states `<sce:noninterference view>` of the alias, `obligation/property-undeclared`
+at the variable.
 
 The six `test-` kinds are the test profile (docs/adr/0091; their forms are
 `docs/SCE_TEST_PROFILE.md` §11). Five are declarations read by the forge parser:
@@ -14363,6 +14375,7 @@ and its decode refuses a frame whose gate selects the other.
 
 ## Appendix — `DiagnosticCode` index (745 codes)
 ## Appendix — `DiagnosticCode` index (747 codes)
+## Appendix — `DiagnosticCode` index (748 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14735,6 +14748,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `view/backend-unsupported` | Generate |
 | `view/binding-mismatch` | Validation |
 | `view/assigned` | Validation |
+| `obligation/property-undeclared` | Validation |
 | `graph/table-not-map` | Validation |
 | `graph/endpoint-type-mismatch` | Validation |
 | `graph/weight-not-unsigned-integer` | Validation |

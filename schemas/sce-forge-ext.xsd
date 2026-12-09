@@ -1246,10 +1246,21 @@
     </xs:complexType>
   </xs:element>
 
+  <!-- A guarantee holds the forms and the statements of two runs
+       (docs/adr/0151, D7 and D10): `noninterference` names its view by the
+       alias the machine imports it under, or no view for the statement of the
+       machine. Which views it may name and how many of each are the parser's
+       and the judge's rules. -->
   <xs:element name="guarantee">
     <xs:complexType>
       <xs:choice minOccurs="0" maxOccurs="unbounded">
         <xs:group ref="sce:propertyForms"/>
+        <xs:element name="noninterference">
+          <xs:complexType>
+            <xs:attribute name="req" type="xs:string"/>
+            <xs:attribute name="view" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
       </xs:choice>
     </xs:complexType>
   </xs:element>

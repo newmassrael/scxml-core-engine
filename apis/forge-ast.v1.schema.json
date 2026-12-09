@@ -5504,7 +5504,7 @@
               "type": "array"
             },
             "guarantees": {
-              "description": "The properties of `<sce:guarantee>` in document order: what the machine guarantees while its assumptions hold. Empty only where the document declares a refinement, which is then all it guarantees.",
+              "description": "The properties of `<sce:guarantee>` in document order: what the machine guarantees while its assumptions hold. Empty only where the document declares a refinement or a statement of two runs, which is then all it guarantees.",
               "items": {
                 "$ref": "#/definitions/Property"
               },
@@ -5532,6 +5532,13 @@
             },
             "name": {
               "type": "string"
+            },
+            "noninterference": {
+              "description": "The `<sce:noninterference>` statements of `<sce:guarantee>`, in document order (docs/adr/0151, D7 and D10): properties of two runs of the machine, judged on its self-composition.",
+              "items": {
+                "$ref": "#/definitions/PropertyNoninterference"
+              },
+              "type": "array"
             },
             "observers": {
               "description": "The `<sce:observer>` elements in document order.",
@@ -9370,6 +9377,34 @@
       "required": [
         "cond",
         "id"
+      ],
+      "type": "object"
+    },
+    "PropertyNoninterference": {
+      "description": "One `<sce:noninterference req view>` of the guarantee of a [`PropertiesModel`] (docs/adr/0151, D7 and D10), a property of two runs of the machine: with `view`, what each viewer is shown of the view the machine imports under that alias is the same in two runs whose rows that viewer may read are the same (D7); without it, what leaves the machine is the same in two runs that differ only in its filtered tables (D10).",
+      "properties": {
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "req": {
+          "description": "The `sce:req` token the statement states, which names it.",
+          "type": "string"
+        },
+        "view": {
+          "description": "The alias the machine imports the view under, as `sce:view` names it; none for the statement of the machine.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "req"
       ],
       "type": "object"
     },

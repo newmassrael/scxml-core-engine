@@ -4302,10 +4302,12 @@ fn parse_properties(
     // docs/adr/0156, D6: a document that declares a refinement guarantees
     // that, and may guarantee nothing more; docs/adr/0115, D16: one that
     // states an invariant may guarantee nothing.
-    let guarantees = match guarantee_blocks.first() {
+    let (guarantees, noninterference) = match guarantee_blocks.first() {
         Some(block) => {
             let guarantees = read_properties_of(block, label, &mut seen)?;
-            if guarantees.is_empty() {
+            let noninterference =
+                read_noninterference(block, doc, &mut seen, deployment.is_some())?;
+            if guarantees.is_empty() && noninterference.is_empty() {
                 return Err(located(
                     block,
                     doc,
@@ -4319,9 +4321,9 @@ fn parse_properties(
                     },
                 ));
             }
-            guarantees
+            (guarantees, noninterference)
         }
-        None if declares_refinement || !invariants.is_empty() => Vec::new(),
+        None if declares_refinement || !invariants.is_empty() => (Vec::new(), Vec::new()),
         None => {
             return Err(located(
                 root,
@@ -4346,6 +4348,7 @@ fn parse_properties(
         arrives_settled,
         guarantees,
         invariants,
+        noninterference,
         refinement,
         source_location: forge_source_location_of(root, doc),
     })
@@ -4397,6 +4400,89 @@ fn read_invariants(
         });
     }
     Ok(invariants)
+}
+
+/// Read the `<sce:noninterference req view>` statements of one
+/// `<sce:guarantee>` (docs/adr/0151, D7 and D10), each named by its `req`,
+/// which no other property of the document shares (`seen`): at most one of
+/// each view, by the alias the machine imports it under, and at most one of
+/// the machine, which names no view. Each is a property of two runs of one
+/// machine, judged on the self-composition of its model, so the properties
+/// of a deployment (`of_deployment`) state none. Whether the machine holds
+/// the view named is the properties judge's to hold, which reads the machine.
+fn read_noninterference(
+    block: &roxmltree::Node,
+    doc: &str,
+    seen: &mut std::collections::BTreeSet<String>,
+    of_deployment: bool,
+) -> Result<Vec<PropertyNoninterference>, Located<ForgeError>> {
+    let element = "<sce:noninterference>";
+    let mut statements: Vec<PropertyNoninterference> = Vec::new();
+    for node in sce_children(block, "noninterference") {
+        if of_deployment {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: element.into(),
+                    attr: "(element)".into(),
+                    value: String::new(),
+                    rule: "written in the properties of one machine (<sce:machine>) alone: a \
+                           statement of two runs is judged on the self-composition of one \
+                           machine's model"
+                        .into(),
+                },
+            ));
+        }
+        let req = required_text(&node, element, "req", doc)?;
+        if req.chars().any(char::is_whitespace) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: element.into(),
+                    attr: "req".into(),
+                    value: req,
+                    rule: "one sce:req token, which names the statement: no whitespace".into(),
+                },
+            ));
+        }
+        if !seen.insert(req.clone()) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind: ForgeKind::Properties,
+                    what: "property".into(),
+                    id: req,
+                },
+            ));
+        }
+        let view = match node.attribute("view") {
+            Some(_) => Some(required_text(&node, element, "view", doc)?),
+            None => None,
+        };
+        if statements.iter().any(|known| known.view == view) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: element.into(),
+                    attr: "view".into(),
+                    value: view.unwrap_or_default(),
+                    rule: "one statement of each view and one of the machine: a second states \
+                           the first again"
+                        .into(),
+                },
+            ));
+        }
+        statements.push(PropertyNoninterference {
+            req,
+            view,
+            line: Some(row_of(&node)),
+        });
+    }
+    Ok(statements)
 }
 
 /// The contracts and the discharges of the properties of a deployment

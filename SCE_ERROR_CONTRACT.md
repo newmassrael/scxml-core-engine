@@ -973,6 +973,7 @@ references against a real document and drift silently.
 | `obligation/exemption-matches-nothing` | `validation` | no | ADR 0169 D4 |
 | `obligation/exemption-not-exemptible` | `validation` | no | ADR 0169 D4 |
 | `obligation/exemption-without-reason` | `validation` | no | ADR 0169 D4 |
+| `obligation/property-undeclared` | `validation` | no | ADR 0169 D3 |
 | `obligation/state-unbounded` | `validation` | no | ADR 0169 D2 |
 | `pool/cache-maintenance-misplaced` | `validation` | no | SCE Protocol-Synthesis RFC §5.E |
 | `pool/cache-pre-arm-invalidate-missing-on-speculative-core` | `validation` | no | SCE Protocol-Synthesis RFC §5.E |

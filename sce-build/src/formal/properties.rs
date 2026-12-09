@@ -82,6 +82,7 @@ use crate::ecmascript::{BinOp, Expr, ExprKind, UnaryOp};
 use crate::forge::error::{ForgeError, Located};
 use crate::forge::model::{
     ExplorationModel, ForgeDocument, JudgedSubject, PropertiesModel, Property, PropertyForm,
+    PropertyNoninterference,
 };
 use crate::model::SCXMLModel;
 use crate::run_trace::Fired;
@@ -489,9 +490,27 @@ fn beside(document: &Path, src: &str) -> PathBuf {
         .join(src)
 }
 
+/// The statements of two runs (docs/adr/0151, D7 and D10) the properties
+/// document at `properties` declares, with the machine they are of, as the
+/// file its `src` names beside the document; none where the document is of a
+/// deployment, which declares none. A document that is no properties, or that
+/// cannot be read, is refused as [`read_subject`] refuses it.
+pub fn declared_noninterference(
+    properties: &Path,
+) -> Result<Option<(PathBuf, Vec<PropertyNoninterference>)>, Unread> {
+    let (_, model) = read_forge(properties, |document| match document {
+        ForgeDocument::Properties(model) => Ok(model),
+        other => Err(other.kind().as_attr()),
+    })?;
+    Ok(match Named::by(properties, model.subject()) {
+        Some(Named::Machine(machine)) => Some((machine, model.noninterference)),
+        Some(Named::Deployment(_)) | None => None,
+    })
+}
+
 /// Whether two paths name one file: by their canonical forms where both have
 /// one, else as written.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
@@ -1828,6 +1847,17 @@ fn write_as(
         if let Some((written, _)) = writer.stated(&world, &mut statements, &always, operator, how) {
             invariants.push(written);
         }
+    }
+
+    // docs/adr/0151, D7 and D10: a statement of two runs is judged on the
+    // self-composition of the machine's model, which this module is not.
+    for statement in &properties.noninterference {
+        writer.refusals.push(format!(
+            "`{}` (<sce:noninterference>): a statement of two runs, judged on the \
+             self-composition of the machine's model, which has no translation here \
+             (docs/adr/0151, order step 4)",
+            statement.req
+        ));
     }
 
     // docs/adr/0156, D6: the refinement, refused by name where it is not
@@ -5449,6 +5479,102 @@ mod tests {
                 "yard_exploration",
                 "a composition beside a causal group's most",
                 "written with no <sce:group>",
+            ),
+        ] {
+            match crate::forge::parser::parse_forge_with_imports(
+                &text,
+                crate::DocumentLabel::symmetric(label),
+            ) {
+                Err(refused) => {
+                    let refused = format!("{refused:?}");
+                    assert!(
+                        refused.contains(named),
+                        "{what} is refused for another reason: {refused}"
+                    );
+                }
+                Ok(_) => panic!("{what} must be refused"),
+            }
+        }
+    }
+
+    /// docs/adr/0151, D7 and D10: a guarantee states noninterference of a
+    /// view, by the alias the machine imports it under, and of the machine,
+    /// each named by its `sce:req`, and may state nothing else. Turns red if a
+    /// statement is read otherwise than written, if a guarantee of statements
+    /// alone is refused, or if a statement in the properties of a deployment,
+    /// a second of one view, a second of the machine, one that shares its name
+    /// with a property, or one of an empty view is taken.
+    #[test]
+    fn a_guarantee_states_noninterference_of_a_view_and_of_the_machine() {
+        let ni = |req: &str, view: Option<&str>| match view {
+            Some(view) => format!(r#"<sce:noninterference req="{req}" view="{view}"/>"#),
+            None => format!(r#"<sce:noninterference req="{req}"/>"#),
+        };
+        let guarantee =
+            |body: String| properties_text(&format!("<sce:guarantee>{body}</sce:guarantee>"));
+        let both = format!("{}{}", ni("NI-1", Some("Board")), ni("NI-2", None));
+        let ForgeDocument::Properties(stated) = forge(&guarantee(both), "turnstile_properties")
+        else {
+            panic!("a properties document");
+        };
+        assert!(stated.guarantees.is_empty());
+        let read: Vec<(&str, Option<&str>)> = stated
+            .noninterference
+            .iter()
+            .map(|statement| (statement.req.as_str(), statement.view.as_deref()))
+            .collect();
+        assert_eq!(read, [("NI-1", Some("Board")), ("NI-2", None)]);
+        assert!(stated
+            .noninterference
+            .iter()
+            .all(|statement| statement.line.is_some()));
+
+        let of_deployment = format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="yard_properties">
+            <sce:deployment src="yard.yaml"/>
+            <sce:guarantee>{}</sce:guarantee>
+            </scxml>"#,
+            ni("NI-1", None)
+        );
+        for (text, label, what, named) in [
+            (
+                of_deployment,
+                "yard_properties",
+                "a statement in the properties of a deployment",
+                "written in the properties of one machine",
+            ),
+            (
+                guarantee(format!(
+                    "{}{}",
+                    ni("NI-1", Some("Board")),
+                    ni("NI-3", Some("Board"))
+                )),
+                "turnstile_properties",
+                "a second statement of one view",
+                "one statement of each view and one of the machine",
+            ),
+            (
+                guarantee(format!("{}{}", ni("NI-1", None), ni("NI-3", None))),
+                "turnstile_properties",
+                "a second statement of the machine",
+                "one statement of each view and one of the machine",
+            ),
+            (
+                guarantee(format!(
+                    r#"<sce:always req="NI-1" cond="In('locked')"/>{}"#,
+                    ni("NI-1", None)
+                )),
+                "turnstile_properties",
+                "a statement named as a property is",
+                "DuplicateId",
+            ),
+            (
+                guarantee(ni("NI-1", Some(""))),
+                "turnstile_properties",
+                "a statement of an empty view",
+                "EmptyValue",
             ),
         ] {
             match crate::forge::parser::parse_forge_with_imports(

@@ -52,7 +52,11 @@
 //! and two names: the name says which construct relies on the promise, the
 //! key what its discharge reads. Any other document of another kind than a
 //! statechart or a deployment derives nothing yet, and is listed with its
-//! source hash.
+//! source hash. A statechart of the set that holds a view whose rows have an
+//! audience, a view with a viewer, is refused where no properties document of
+//! it in the set declares `<sce:noninterference>` of that view
+//! (`obligation/property-undeclared`): the construct is used without the
+//! declaration of the property its row names.
 //!
 //! The exemption ledger (docs/adr/0169, D4) is a part of it: every
 //! `<sce:exempt>` of the set, the obligation it waives, the element it stands
@@ -76,13 +80,14 @@ use super::document_flat::obligation_constants;
 use super::document_model::{self, DocumentModel, Options, Slots, SEMANTICS_MODULES};
 use super::properties::composition::{self, By, Kept, SPEC};
 use super::properties::deployment::{self, Member};
-use super::properties::{self, read_composition, Unread};
+use super::properties::{self, declared_noninterference, read_composition, same_file, Unread};
 use super::requires::{self, Connector, Row};
 use super::theorems::Action;
 use super::toolchain;
 use super::FormalError;
 use crate::forge::drift::{ClosureOptions, DriftHeader, InputClosure};
-use crate::forge::model::{ForgeDocument, ForgeKind};
+use crate::forge::error::{Located, ValidationError};
+use crate::forge::model::{ForgeDocument, ForgeKind, PropertyNoninterference};
 use crate::internal_queue_bound::{InternalQueueBound, Unproven};
 use crate::manifest::DocumentKind;
 use crate::mesh::deploy::{
@@ -589,6 +594,7 @@ pub fn derive_written(
         tools: &tools[1..],
         reading,
     };
+    let stated = stated_noninterference(documents)?;
     for path in documents {
         let shown = path.to_string_lossy().into_owned();
         if is_deployment(path) {
@@ -659,6 +665,7 @@ pub fn derive_written(
             continue;
         }
         let model = document_model::read_document(&shown, reading.with_features(limits.features))?;
+        views_declared(&model, path, &shown, &stated)?;
         manifest.exemptions.extend(
             model
                 .exemptions
@@ -789,6 +796,90 @@ pub fn derive_written(
 /// case [`INITIAL`] or an action of `Next`) of the machine of `document`.
 pub fn inductive_name(document: &str, candidate: &str, case: &str) -> String {
     format!("{INDUCTIVE}:{document}:{ROOT_NODE}:{candidate}:{case}")
+}
+
+/// The record of the row of docs/adr/0169, D3 whose construct is a view
+/// whose rows have an audience.
+const VIEW_WITH_AN_AUDIENCE: &str = "ADR 0151 D7";
+
+/// The statements of two runs the properties documents of `documents`
+/// declare (docs/adr/0151, D7 and D10), each with the machine it is of: what
+/// a machine of the set that holds a view with an audience is held to
+/// ([`views_declared`]). A properties document of a deployment declares
+/// none.
+fn stated_noninterference(
+    documents: &[PathBuf],
+) -> Result<Vec<(PathBuf, Vec<PropertyNoninterference>)>, Unread> {
+    let mut stated = Vec::new();
+    for path in documents {
+        if is_deployment(path) {
+            continue;
+        }
+        // A document that cannot be read is refused where the set is read in
+        // order, with the others.
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        if DocumentKind::of(&text).is_some_and(|kind| kind.name == "properties") {
+            stated.extend(declared_noninterference(path)?);
+        }
+    }
+    Ok(stated)
+}
+
+/// Refuse the statechart `model`, read from `path` and given as `shown`, where
+/// it holds a view whose rows have an audience, a view with a viewer
+/// (docs/adr/0151, D6), and no properties document of it among `stated`
+/// declares `<sce:noninterference>` of that view, by the alias the statechart
+/// imports it under (docs/adr/0169, D3): the construct is used without the
+/// declaration of its property, refused at the `<data>` that holds the view
+/// with the row of the table it is.
+fn views_declared(
+    model: &SCXMLModel,
+    path: &Path,
+    shown: &str,
+    stated: &[(PathBuf, Vec<PropertyNoninterference>)],
+) -> Result<(), Unread> {
+    let row = requires::ROWS
+        .iter()
+        .find(|row| row.record == VIEW_WITH_AN_AUDIENCE)
+        .expect("D3's table holds the row of a view whose rows have an audience");
+    for held in &model.views {
+        let viewer = held
+            .resolved
+            .as_ref()
+            .expect("a statechart read from its file resolves every view it holds")
+            .viewer;
+        if !viewer {
+            continue;
+        }
+        let declared = stated
+            .iter()
+            .filter(|(machine, _)| same_file(machine, path))
+            .flat_map(|(_, statements)| statements)
+            .any(|statement| statement.view.as_deref() == Some(held.view.as_str()));
+        if declared {
+            continue;
+        }
+        let at = held.source_location.as_ref();
+        return Err(Unread::Document(Box::new(Located::new(
+            ValidationError::ObligationPropertyUndeclared {
+                subject: format!("<data id=\"{}\" sce:view=\"{}\">", held.id, held.view),
+                construct: row.construct.to_string(),
+                property: row.property.to_string(),
+                declaration: format!(
+                    "<sce:noninterference req=\"...\" view=\"{}\"/> in the <sce:guarantee> of a \
+                     properties document of the machine",
+                    held.view
+                ),
+            }
+            .into(),
+            shown,
+            at.and_then(|at| at.line),
+            at.and_then(|at| at.col),
+        ))));
+    }
+    Ok(())
 }
 
 /// Whether the document at `path` is a deployment: a `.yaml` or `.yml`

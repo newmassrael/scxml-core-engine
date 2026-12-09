@@ -599,6 +599,7 @@ pub(super) fn read(
                         arrives_settled: false,
                         guarantees: Vec::new(),
                         invariants: Vec::new(),
+                        noninterference: Vec::new(),
                         refinement: None,
                         source_location: None,
                     },

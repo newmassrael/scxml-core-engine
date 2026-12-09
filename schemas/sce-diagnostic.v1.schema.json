@@ -356,6 +356,7 @@
         "view/backend-unsupported",
         "view/binding-mismatch",
         "view/assigned",
+        "obligation/property-undeclared",
         "graph/table-not-map",
         "graph/endpoint-type-mismatch",
         "graph/weight-not-unsigned-integer",

@@ -2230,6 +2230,26 @@ pub enum ValidationError {
         site: String,
     },
 
+    /// docs/adr/0169, D3: a document of the set judged uses a construct of
+    /// D3's table (`crate::formal::requires::ROWS`), and no document of the
+    /// set declares the property the table names for it. `subject` is the
+    /// construct as the document writes it, `construct` and `property` the
+    /// row of the table, and `declaration` the declaration that is missing and
+    /// where it is written. No fix: the property is the author's to state and
+    /// the obligation it derives the judge's to discharge.
+    ///
+    /// Wire code: `obligation/property-undeclared`.
+    #[error(
+        "{subject}: {construct} requires {property}, and no document judged with it declares \
+         it: write {declaration} (docs/adr/0169, D3)"
+    )]
+    ObligationPropertyUndeclared {
+        subject: String,
+        construct: String,
+        property: String,
+        declaration: String,
+    },
+
     /// docs/adr/0165, D1: `nodes` or `edges` of a graph names no map or set
     /// variable of the document. `attr` is the attribute, `name` what it
     /// names (the record's `actual`), and `found` what that is: no variable,

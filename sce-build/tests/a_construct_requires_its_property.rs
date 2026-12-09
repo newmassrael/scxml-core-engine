@@ -216,6 +216,47 @@ fn a_binding_that_declares_no_promise_derives_nothing() {
     );
 }
 
+/// The row of a view whose rows have an audience (docs/adr/0151, D7): a
+/// machine that holds a view with a viewer, given with no properties document
+/// that states noninterference of the view, is refused under
+/// `obligation/property-undeclared`, at the variable that holds the view and
+/// naming the declaration to write, with nothing on stdout. Turns red if
+/// `obligations::views_declared` passes over a view with a viewer, or the
+/// refusal leaves under another code or status.
+#[test]
+fn a_view_with_an_audience_is_refused_without_its_declaration() {
+    let machine = fixture("projects_desk.scxml");
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--error-format=json")
+        .args(["formal", "obligations", shown(&machine)])
+        .output()
+        .expect("sce-codegen runs");
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(3), "{stderr}");
+    assert!(
+        ran.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&ran.stdout)
+    );
+    let record: Value = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|value| value.get("code").is_some())
+        .expect("a diagnostic record");
+    assert_eq!(record["code"], "obligation/property-undeclared", "{record}");
+    assert_eq!(record["stage"], "validation");
+    assert_eq!(record["spec"], "ADR 0169 D3");
+    let message = record["message"].as_str().expect("a message");
+    assert!(
+        message.contains(r#"<data id="desk" sce:view="TaskProjects">"#),
+        "{message}"
+    );
+    assert!(
+        message.contains(r#"<sce:noninterference req="..." view="TaskProjects"/>"#),
+        "{message}"
+    );
+}
+
 /// Every row the generator does not derive says what it waits for, and the
 /// rows it derives are the three whose construct names its property. Turns
 /// red if a row is derived with no case above, or waits for nothing.
