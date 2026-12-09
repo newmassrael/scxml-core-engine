@@ -1293,6 +1293,21 @@
       }
     },
     {
+      "name": "algorithm_text_order",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "algorithm_text_order",
+      "args": [
+        "string",
+        "string",
+        "u8"
+      ],
+      "output": {
+        "type": "bool",
+        "compare": "equality"
+      }
+    },
+    {
       "name": "algorithm_tick_until_due",
       "kind": "algorithm",
       "ref_section": "pure_functions",

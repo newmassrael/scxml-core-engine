@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The order of two texts (docs/adr/0151, D2): by their code points, the first
+  that differs deciding, and a text that is a prefix of another before it. It
+  is the order of the texts' UTF-8 bytes, and every backend answers it so,
+  whatever its strings are made of. One comparison per `op`:
+
+    op 0  a < b
+    op 1  a <= b
+    op 2  a > b
+    op 3  a >= b
+    op 4  a === b
+    op 5  a !== b
+    any other op: false
+
+  The cases are where a lane that compares something else parts from it. A
+  string of UTF-16 units orders U+10000, a surrogate pair, before U+E000, a
+  unit above the pair's first; a string compared after normalization holds
+  "e" followed by U+0301 and U+00E9 the same text. Neither is: U+E000 is
+  before U+10000, and the two spellings of the accented letter are two texts,
+  the decomposed one first.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="a" type="string[16]"/>
+    <sce:param name="b" type="string[16]"/>
+    <sce:param name="op" type="uint8"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="r" type="bool" init="false"/>
+    <sce:if cond="op === 0">
+      <sce:assign target="r" expr="a &lt; b"/>
+    </sce:if>
+    <sce:if cond="op === 1">
+      <sce:assign target="r" expr="a &lt;= b"/>
+    </sce:if>
+    <sce:if cond="op === 2">
+      <sce:assign target="r" expr="a &gt; b"/>
+    </sce:if>
+    <sce:if cond="op === 3">
+      <sce:assign target="r" expr="a &gt;= b"/>
+    </sce:if>
+    <sce:if cond="op === 4">
+      <sce:assign target="r" expr="a === b"/>
+    </sce:if>
+    <sce:if cond="op === 5">
+      <sce:assign target="r" expr="a !== b"/>
+    </sce:if>
+    <sce:return expr="r"/>
+  </sce:body>
+</scxml>
