@@ -10547,6 +10547,10 @@ fn validate_and_enrich_imports(
                 // algorithm's body is judged by, where the call stands
                 // (`forge::buffer_call`).
                 ctx.returned_buffer = forge::buffer_call::ReturnedBuffer::of(&am.signature);
+                // docs/adr/0082, section 7: whether its C11 function takes the
+                // struct of its working storage after its destination, which a
+                // C11 caller that takes its list whole holds for it.
+                ctx.holds_work = am.holds_work();
                 // docs/adr/0184, D1: a Rust algorithm writes such a value into
                 // a destination its caller holds. An algorithm's body hands it
                 // the room of a buffer it declares (docs/adr/0210, D8); a
@@ -12457,9 +12461,9 @@ fn validate_worker_inbox_queue(
 /// scalar signature carries. `Err` names the first slot another algorithm
 /// cannot fill, in the words of [`discover_stateless_signature`]'s host-only
 /// reason ("takes `list<int64>` `xs`", "returns union:Shape"), which then
-/// refuses its call: a list slot on a backend that hands no list from one
-/// algorithm to another ([`forge::codegen_matrix::ALGORITHM_LIST_CALL_BACKENDS`]),
-/// where only a host fills it; a union return,
+/// refuses its call: a list slot on a backend not in
+/// [`forge::codegen_matrix::ALGORITHM_LIST_CALL_BACKENDS`], where only a host
+/// would fill it; a union return,
 /// which no place of an algorithm takes whole; and a record or a union whose
 /// document the callee cannot resolve (the callee's own compilation reports
 /// that).

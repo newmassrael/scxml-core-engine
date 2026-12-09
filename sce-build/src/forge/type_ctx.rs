@@ -176,9 +176,9 @@ pub struct StaticCallee {
     /// ([`crate::forge::static_lowering::StaticTarget::algorithm_seed`]).
     pub takes_map_seed: bool,
     /// It builds working lists beside the list or the byte string it returns
-    /// (SCE_FORGE.md §4.12, v2,
-    /// [`crate::forge::model::AlgorithmModel::working_buffers`]). A C11 call of
-    /// it hands the `<symbol>_work_t` the machine holds for them in its scratch
+    /// (SCE_FORGE.md §4.12, v2), or takes a list whole from a call
+    /// ([`crate::forge::model::AlgorithmModel::holds_work`]). A C11 call of it
+    /// hands the `<symbol>_work_t` the machine holds for them in its scratch
     /// after the destination (docs/adr/0082, section 7).
     pub holds_work: bool,
     /// The `<sce:import>` element's row, for a refusal of the import itself.
