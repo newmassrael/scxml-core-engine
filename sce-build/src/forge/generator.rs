@@ -56721,6 +56721,33 @@ fn reject_may_fail_in_unsupported_lang(
     .into())
 }
 
+/// A field of the element of a list of records an algorithm reads at an index,
+/// `xs[i].f` (SCE_FORGE.md §4.12): a number or a `bool`, which every backend
+/// reads out of the element it indexes as it reads a loop item's field.
+struct IndexedField {
+    /// `<list>[].<field>`, the path the read is typed and renamed by.
+    path: String,
+    /// The field's id in its schema.
+    id: String,
+    /// The field's type in its schema.
+    ty: EntryType,
+}
+
+impl IndexedField {
+    /// Whether a field of `ty` is read at an index: a number or a `bool`. A
+    /// text, a byte string, a value of an enum and a field that may be absent
+    /// are read through a `<sce:foreach>` item, and refused at an index
+    /// (`expr::reject_unreadable_element_fields`).
+    fn reads(ty: &EntryType) -> bool {
+        matches!(
+            crate::forge::types::InferredType::of_field(ty),
+            crate::forge::types::InferredType::Int { .. }
+                | crate::forge::types::InferredType::Float { .. }
+                | crate::forge::types::InferredType::Bool
+        )
+    }
+}
+
 /// Every name an algorithm body's expressions are typed against, and its
 /// type — what [`AlgorithmTypes::type_ctx`] assembles into the one
 /// [`TypeCtx`](crate::forge::types::TypeCtx) the renderer lowers with and the
@@ -56754,10 +56781,17 @@ pub(crate) struct AlgorithmTypes<'a> {
     /// by `<sce:append>` and may read back by `len(xs)` and `xs[i]`, e.g. a
     /// breadth-first walk's queue (SCE_FORGE.md §4.12) — with its element.
     list_buffers: Vec<(String, SceType)>,
-    /// Every `list<record:…>` local — a buffer read back by `len(xs)` and a
-    /// `<sce:foreach>` item, never by index (SCE_FORGE.md §4.12, v2) — with
-    /// its element.
+    /// Every `list<record:…>` local — a buffer read back by `len(xs)`, a
+    /// `<sce:foreach>` item and a field of its element at an index
+    /// ([`Self::indexed_fields`], SCE_FORGE.md §4.12, v2) — with its element.
     record_list_buffers: Vec<(String, AlgorithmValueType)>,
+    /// Every list parameter and list local of records: a list an element of
+    /// which is read at an index, by a field ([`Self::indexed_fields`]).
+    indexed_lists: Vec<String>,
+    /// Each field of a number or a `bool` of the element of a list of
+    /// [`Self::indexed_lists`], read at an index as `xs[i].f` (SCE_FORGE.md
+    /// §4.12).
+    indexed_fields: Vec<IndexedField>,
     /// Every `bytes` local — the one output buffer a byte-buffer-build body
     /// builds, read back by `len(out)` and `out[i]` (SCE_FORGE.md §4.12).
     bytes_buffers: Vec<String>,
@@ -57521,6 +57555,43 @@ impl<'a> AlgorithmTypes<'a> {
         {
             refuse_unheld_union(&scope, alias)?;
         }
+        // SCE_FORGE.md §4.12: an element of a list of records, a parameter or a
+        // local, is read at an index by its fields of a number or a `bool`,
+        // typed as the schema types them, under `<list>[].<field>`. A schema
+        // the build did not read leaves the list unread at an index, refused at
+        // `xs[i]` as before.
+        let mut indexed_lists = Vec::new();
+        let mut indexed_fields = Vec::new();
+        let record_lists_held = list_params
+            .iter()
+            .chain(record_list_buffers.iter())
+            .filter_map(|(name, elem)| match elem {
+                AlgorithmValueType::Record { alias } => Some((name, alias)),
+                _ => None,
+            });
+        for (name, alias) in record_lists_held {
+            let Some(record) = imports
+                .iter()
+                .find(|imp| imp.alias == *alias)
+                .and_then(|imp| imp.record.as_ref())
+            else {
+                continue;
+            };
+            indexed_lists.push(name.clone());
+            for field in &record.fields {
+                if IndexedField::reads(&field.ty) {
+                    indexed_fields.push(IndexedField {
+                        path: format!(
+                            "{name}{}{}",
+                            crate::forge::type_ctx::INDEXED_ELEMENT,
+                            field.id
+                        ),
+                        id: field.id.clone(),
+                        ty: field.ty.clone(),
+                    });
+                }
+            }
+        }
 
         Ok(Self {
             env,
@@ -57531,6 +57602,8 @@ impl<'a> AlgorithmTypes<'a> {
             record_lists,
             list_buffers,
             record_list_buffers,
+            indexed_lists,
+            indexed_fields,
             bytes_buffers,
             text_buffers,
             record_items,
@@ -57749,8 +57822,9 @@ impl<'a> AlgorithmTypes<'a> {
         }
         // A list parameter is a list as a value (`len(xs)`, a foreach source)
         // and its element under an index (`xs[i]`).
-        // A list of records has no operand element: `xs[i]` is refused, and
-        // an element is read through a foreach item.
+        // A list of records has no operand element: `xs[i]` alone is refused,
+        // and an element is read through a foreach item or by a field at an
+        // index (`xs[i].f`, registered below).
         for (name, elem) in &self.list_params {
             if let Some(list_elem) = crate::forge::types::ListElem::of_list(elem) {
                 type_ctx.insert_var(name.as_str(), InferredType::List(list_elem));
@@ -57777,6 +57851,16 @@ impl<'a> AlgorithmTypes<'a> {
             if let Some(list_elem) = crate::forge::types::ListElem::of_list(elem) {
                 type_ctx.insert_var(name.as_str(), InferredType::ListBuffer(list_elem));
             }
+        }
+        // SCE_FORGE.md §4.12: an element of a list of records, a parameter's
+        // or a buffer's, is read at an index by a field of a number or a
+        // `bool`, `xs[i].f`, typed under `<list>[].<field>` whatever the
+        // index is, as a static statechart reads one.
+        for name in &self.indexed_lists {
+            type_ctx.indexed_records.insert(name.as_str());
+        }
+        for field in &self.indexed_fields {
+            type_ctx.insert_var(field.path.as_str(), InferredType::of_field(&field.ty));
         }
         for name in &self.bytes_buffers {
             type_ctx.insert_var(name.as_str(), InferredType::BytesBuffer);
@@ -58265,6 +58349,16 @@ fn render_algorithm(
                 },
             ));
         }
+    }
+    // A field of the element of a list of records read at an index, `xs[i].f`
+    // (SCE_FORGE.md §4.12), is the field the payload struct was emitted with on
+    // this backend: the element is read as the backend reads any element of
+    // the list, and only the field is renamed (`expr::rename_identifiers`).
+    for field in &types.indexed_fields {
+        record_renames.push((
+            field.path.clone(),
+            event_schema_field_ident(&field.id, lang),
+        ));
     }
     // A field of a collection element the C++ or the Go backend prints from
     // its plan is presented through the element's accessor (docs/adr/0081

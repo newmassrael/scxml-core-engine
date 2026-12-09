@@ -2404,7 +2404,8 @@ fn lower_list_arguments(
 /// element's schema does not declare: the place `<list>[].<field>` is typed by
 /// walking the list's type ([`TypeCtx::value_of`]), at any depth, so a field the
 /// schema does not have is no place, and would reach every backend as an
-/// operand of no type.
+/// operand of no type. An algorithm types only the fields of a number or a
+/// `bool` there ([`TypeCtx::indexed_records`]), and refuses any other by name.
 fn reject_unreadable_element_fields(
     expr: &TypedExpr,
     ctx: &TypeCtx<'_>,
@@ -2422,8 +2423,10 @@ fn reject_unreadable_element_fields(
         };
         let indexed = match &object.kind {
             ExprKind::Index { object: list, .. }
-                if matches!(list.ty, InferredType::List(elem) if elem.is_record())
-                    || record_value(list) =>
+                if matches!(
+                    list.ty,
+                    InferredType::List(elem) | InferredType::ListBuffer(elem) if elem.is_record()
+                ) || record_value(list) =>
             {
                 place_path(list)
             }
@@ -2435,11 +2438,23 @@ fn reject_unreadable_element_fields(
                 crate::forge::type_ctx::INDEXED_ELEMENT
             );
             if expr.ty == InferredType::Unknown && !ctx.declares(&path) {
-                return Err(ExprError::UnsupportedConstruct {
-                    construct: format!(
+                // An algorithm reads an element of a list of records at an index
+                // by a field of a number or a `bool` alone (SCE_FORGE.md §4.12).
+                let construct = if ctx.indexed_records.contains(list.as_str()) {
+                    format!(
+                        "`{list}[…].{property}`, no field of a number or a `bool` the \
+                         element's schema declares (an element of a list of records is read at \
+                         an index by such a field; a text, a byte string, a value of an enum or \
+                         a field that may be absent through a <sce:foreach> item)"
+                    )
+                } else {
+                    format!(
                         "`{list}[…].{property}`, a field the element's schema does not declare \
                          (a field the schema does not declare is read nowhere)"
-                    ),
+                    )
+                };
+                return Err(ExprError::UnsupportedConstruct {
+                    construct,
                     observed: expr
                         .span
                         .clone()
@@ -2948,7 +2963,9 @@ fn reject_unnamed_record_elements(
     // index: the field is typed through `<xs>[].<f>`, and the element itself is
     // never a value. Its index and its list are walked as any expression is. It is
     // a way only where the scope types those fields (a static statechart's does,
-    // an algorithm's does not): elsewhere the element is refused here, at `xs[i]`.
+    // and an algorithm's for each list of records its body holds,
+    // `TypeCtx::indexed_records`): elsewhere the element is refused here, at
+    // `xs[i]`.
     if let ExprKind::Member { object, .. } = &expr.kind {
         if let ExprKind::Index {
             object: list,
@@ -2962,9 +2979,9 @@ fn reject_unnamed_record_elements(
             }
         }
     }
-    // A list buffer of records an algorithm builds holds its elements the same
-    // way (SCE_FORGE.md §4.12, v2): it is walked by a `<sce:foreach>`, never
-    // indexed.
+    // A list of records an algorithm holds is read the same way (SCE_FORGE.md
+    // §4.12, v2): walked by a `<sce:foreach>`, or read at an index by a field,
+    // never as the element whole.
     if let ExprKind::Index { object, .. } = &expr.kind {
         if matches!(
             object.ty,
@@ -8203,7 +8220,11 @@ fn indexed_list_name(expr: &TypedExpr) -> Option<&str> {
             op: CheckedOp::Index,
             left: object,
             ..
-        } if matches!(object.ty, InferredType::List(elem) if elem.is_record()) => {
+        } if matches!(
+            object.ty,
+            InferredType::List(elem) | InferredType::ListBuffer(elem) if elem.is_record()
+        ) =>
+        {
             match &object.kind {
                 ExprKind::Ident(name) => Some(name.as_str()),
                 _ => None,
@@ -12893,9 +12914,8 @@ pub(crate) fn kotlin_buffer_reader(
         InferredType::Float { .. } => "getDouble",
         InferredType::Bool => "getBoolean",
         // A buffer holds a fixed-width number or `bool` in its 64-bit slot; a
-        // buffer of records is an `ArrayList` whose element is never read by
-        // index (refused where the index is judged), and no other element is
-        // held by one.
+        // buffer of records is an `ArrayList`, which an index reads without a
+        // reader (`kotlin_emit_node`), and no other element is held by one.
         _ => {
             return Err(ExprError::UnsupportedConstruct {
                 construct: format!("an index into a list of {}", elem.value()),
@@ -13322,9 +13342,15 @@ fn kotlin_emit_node(expr: &TypedExpr) -> Result<KotlinExpr, ExprError> {
                 _ => position,
             };
             // A list buffer is a `SceListBuf`, read by the element's own
-            // typed reader; a bytes buffer a `SceByteBuf`, read as a byte.
+            // typed reader; a bytes buffer a `SceByteBuf`, read as a byte. A
+            // buffer of records or unions is an `ArrayList`, indexed as a list
+            // parameter is (SCE_FORGE.md §4.12).
             let reader = match object.ty {
-                InferredType::ListBuffer(elem) => Some(kotlin_buffer_reader(elem)?),
+                InferredType::ListBuffer(elem)
+                    if elem.union_alias().is_none() && !elem.is_record() =>
+                {
+                    Some(kotlin_buffer_reader(elem)?)
+                }
                 InferredType::BytesBuffer => Some("getUByte"),
                 _ => None,
             };
@@ -13431,8 +13457,12 @@ fn kotlin_emit_node(expr: &TypedExpr) -> Result<KotlinExpr, ExprError> {
             // its reader.
             // A buffer of unions is the `ArrayList` a record buffer is, read by
             // the overload of any `List` below (docs/adr/0099, section 5.2).
+            // A buffer of records is that `ArrayList` too, read at an index by a
+            // field of its element (SCE_FORGE.md §4.12).
             let reader = match left.ty {
-                InferredType::ListBuffer(elem) if elem.union_alias().is_none() => {
+                InferredType::ListBuffer(elem)
+                    if elem.union_alias().is_none() && !elem.is_record() =>
+                {
                     Some(kotlin_buffer_reader(elem)?)
                 }
                 InferredType::BytesBuffer => Some("getUByte"),
