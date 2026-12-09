@@ -854,6 +854,14 @@ name = "no_std_doc_preservation"
 path = "tests/no_std_doc_preservation.rs"
 required-features = ["cli"]
 
+# Spawns sce-codegen to generate the standard shared list for bare metal, which
+# it refuses for its internal queue (docs/adr/0076, the amendment of 2026-12-09,
+# sixth).
+[[test]]
+name = "a_bare_metal_build_of_the_shared_list_is_refused"
+path = "tests/a_bare_metal_build_of_the_shared_list_is_refused.rs"
+required-features = ["cli"]
+
 # SCE Protocol-Synthesis RFC §5.O — full sourcemap + symbol mangling
 # + addr2sce contract test. Asserts (i) sourcemap JSON shape, (ii)
 # byte-identity across backends, (iii) source_hash byte-equal to drift

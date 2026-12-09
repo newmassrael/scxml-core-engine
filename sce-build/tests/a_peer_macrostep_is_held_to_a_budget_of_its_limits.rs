@@ -149,7 +149,8 @@ fn a_peers_macrostep_that_reads_no_limit_is_held_to_a_number() {
 /// can send the parent one message for each of the 512 values of each of 64 registers,
 /// each a send that can fail onto the internal queue, past the 65535 events a queue
 /// counts. Turns red when the cycle comes back, and when the list's queue is bounded:
-/// hold it to a budget beside the peers then.
+/// hold it to a budget beside the peers then, and generate it for bare metal, which is
+/// refused for this queue (`a_bare_metal_build_of_the_shared_list_is_refused.rs`).
 #[test]
 fn the_shared_lists_refusal_leads_back_to_nothing_and_its_queue_is_past_a_queues_count() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stdlib/shared/record_list.scxml");
