@@ -136,6 +136,7 @@ pub mod stdlib;
 pub mod symbol_mangling;
 pub mod target_plugin;
 pub mod tensor_graph;
+pub mod term;
 pub mod test_profile;
 pub mod test_profile_assembly;
 pub mod test_template_check;
