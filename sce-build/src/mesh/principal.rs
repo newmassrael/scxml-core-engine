@@ -34,7 +34,7 @@ use crate::mesh::target::TargetId;
 use crate::model::SCXMLModel;
 
 /// The authenticator a binding names when it names none (SCE_MESH.md section 22.5).
-const DEFAULT_AUTHENTICATOR: &str = "bearer";
+pub(crate) const DEFAULT_AUTHENTICATOR: &str = "bearer";
 
 /// Refuse `machine`, whose document is `model`, as [`CodegenError::PrincipalUnproved`] when
 /// it reads the person an instance acts for and `deploy` does not prove one to it
