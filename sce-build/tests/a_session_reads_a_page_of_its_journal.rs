@@ -679,7 +679,7 @@ fn main() {
         Ok::<_, std::convert::Infallible>(view::ViewPolicy::new_in_place(slot))
     })
     .unwrap_or_else(|never| match never {});
-    engine.register_sce_host_journal_read_invoker(Reads(Arc::clone(&starts)));
+    engine.register_invoker_of_sce_host_journal_read(Reads(Arc::clone(&starts)));
     let Ok(()) = engine.initialize();
     engine.raise_external_by_name("go", "");
     engine.step();

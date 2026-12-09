@@ -990,7 +990,7 @@ static void perm_cancel(void *user_data, uint64_t token) {
 
 // A machine driven into `typed` with `host` registered through the generated
 // adapter, and the untyped invokes of the same type served by `running_invoker`.
-static void boot_typed(statechart_host_invoker_t *sm, statechart_host_invoker_x_sce_host_invoker_t *table,
+static void boot_typed(statechart_host_invoker_t *sm, statechart_host_invoker_invoker_of_x_sce_host_t *table,
                        perm_host_t *host, running_t *run) {
     sce_host_invoker_registry_t wiring;
     memset(host, 0, sizeof(*host));
@@ -1002,7 +1002,7 @@ static void boot_typed(statechart_host_invoker_t *sm, statechart_host_invoker_x_
     table->fallback = running_invoker;
     table->fallback_user_data = run;
     memset(&wiring, 0, sizeof(wiring));
-    (void)statechart_host_invoker_register_x_sce_host_invoker(&wiring, table);
+    (void)statechart_host_invoker_register_invoker_of_x_sce_host(&wiring, table);
     REQUIRE_STARTED(statechart_host_invoker_init_with_host_invokers(sm, &wiring), STATECHART_HOST_INVOKER_START_OK);
     deliver(sm, STATECHART_HOST_INVOKER_EVENT_TYPE);
 }
@@ -1013,7 +1013,7 @@ static void boot_typed(statechart_host_invoker_t *sm, statechart_host_invoker_x_
 // document reads as that record. An invoke of the same type the document does
 // not type still reaches the host, through the fallback.
 static int a_typed_request_reaches_its_invoker_as_its_record(void) {
-    statechart_host_invoker_x_sce_host_invoker_t table;
+    statechart_host_invoker_invoker_of_x_sce_host_t table;
     perm_host_t host;
     running_t run;
     statechart_host_invoker_t sm;
@@ -1045,7 +1045,7 @@ static int a_typed_request_reaches_its_invoker_as_its_record(void) {
 // `level` to a text and re-enters `typed`: the running start is cancelled, and
 // the new one raises error.execution and is never handed to the host.
 static int a_request_that_does_not_fit_its_record_starts_nothing(void) {
-    statechart_host_invoker_x_sce_host_invoker_t table;
+    statechart_host_invoker_invoker_of_x_sce_host_t table;
     perm_host_t host;
     running_t run;
     statechart_host_invoker_t sm;

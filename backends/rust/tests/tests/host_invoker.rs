@@ -1037,8 +1037,10 @@ fn typed_host() -> TypedHost {
     let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let starts: Starts = Arc::default();
     let (mut engine, script_engine) = started();
-    engine
-        .register_x_sce_host_invoker(PermHost(Arc::clone(&calls)), running_invoker(&log, &starts));
+    engine.register_invoker_of_x_sce_host(
+        PermHost(Arc::clone(&calls)),
+        running_invoker(&log, &starts),
+    );
     engine
         .initialize()
         .expect("the machine's script session is established");

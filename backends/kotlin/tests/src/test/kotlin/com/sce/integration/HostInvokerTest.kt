@@ -909,7 +909,7 @@ class HostInvokerTest {
         val sm = machine()
         val host = PermHost()
         val log = mutableListOf<String>()
-        sm.registerXSceHostInvoker(host, runningInvoker(log, mutableListOf()))
+        sm.registerInvokerOfXSceHost(host, runningInvoker(log, mutableListOf()))
         sm.initialize()
         try {
             deliver(sm, StatechartHostInvokerEvent.Type)

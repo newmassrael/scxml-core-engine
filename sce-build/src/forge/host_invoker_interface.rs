@@ -80,6 +80,61 @@ pub const COMPLETION_HALF_CAMEL: &str = "completeInvoke";
 /// another thread behind ([`COMPLETION_HALF`]).
 pub const POSTED_COMPLETION_HALF: &str = "postCompleteInvoke";
 
+/// The half a host registers a typed invoker behind where the registration
+/// stands among the engine's own functions: a function of the Rust engine
+/// (through `<Machine>HostInvokers`) and of the C11 machine, and in camelCase
+/// ([`REGISTRATION_HALF_CAMEL`]) a member of the Kotlin machine, which extends
+/// its engine. The type stands last ([`type_identifier`]).
+///
+/// Written `register_<type>_invoker`, the type stood between a half and a tail
+/// the engine's own registration of a mesh request has
+/// (`register_mesh_rpc_invoker`), so an `<invoke type="mesh-rpc">` the host
+/// serves was given the engine's function on those three lanes. No function
+/// of an engine begins `register_invoker_of_` (docs/adr/0213, step 8c). C++
+/// and Python keep `register<Type>Invoker` and `register_<type>_invoker`: the
+/// static engine of C++ and a Python module hold no name of that shape, and
+/// Go and Swift name the machine in theirs.
+pub const REGISTRATION_HALF: &str = "register_invoker_of_";
+
+/// [`REGISTRATION_HALF`] as the Kotlin machine spells a member.
+pub const REGISTRATION_HALF_CAMEL: &str = "registerInvokerOf";
+
+/// The half C11 writes the names built from an invoke's `type` behind: the
+/// invoker table `<machine>_invoker_of_<type>_t` (its tag `_s`) and the adapter
+/// `<machine>_invoker_of_<type>_adapter` ([`c11_invoker_stem`]).
+///
+/// Written `<machine>_<type>_invoker_adapter`, the type came first in the one
+/// namespace C11 has, so a type a typed completion goes on as
+/// (`complete-invoke-q`) spelled the completion of another invoke
+/// (`<invoke id="q_invoker_adapter">`'s `<machine>_complete_invoke_q_invoker_adapter`),
+/// and the registration of a type a link's names go on as (`link-sender-x`)
+/// spelled the registration of a link (`x_invoker`'s
+/// `<machine>_register_link_sender_x_invoker`). No other name C11 builds from
+/// a document name, and no name it fixes, begins `invoker_of_`.
+pub const C11_INVOKER_HALF: &str = "invoker_of_";
+
+/// The identifier the names built from `invoke_type` are spelled from, in
+/// snake case: [`crate::model::invoke_type_identifier`], which gives distinct
+/// types distinct identifiers. A fold of the type (`to_snake_case`) gave
+/// `camera.v1`, `camera_v1` and `camera-v1` one name.
+pub fn type_identifier(invoke_type: &str) -> String {
+    crate::model::invoke_type_identifier(invoke_type)
+}
+
+/// [`type_identifier`] in Pascal case, as a type or a camelCase member is
+/// written from it.
+fn type_pascal_identifier(invoke_type: &str) -> String {
+    filters::to_pascal_case(type_identifier(invoke_type))
+}
+
+/// What C11 writes the invoker table and the adapter of `invoke_type` from, in
+/// the machine whose symbol stem is `sm`: the table is the stem and `_t`, its
+/// tag the stem and `_s`, the adapter the stem and `_adapter`
+/// ([`C11_INVOKER_HALF`]).
+pub fn c11_invoker_stem(sm: &str, invoke_type: &str) -> String {
+    format!("{sm}_{C11_INVOKER_HALF}{}", type_identifier(invoke_type))
+}
+
 /// What C11 declares for the record `what` (`Request` or `Result`) of the
 /// typed invocation whose identifier is `field_suffix`, in the machine whose
 /// symbol stem is `sm`, without its last part: the type is the stem and `_t`,
@@ -389,8 +444,8 @@ pub fn render_rust(
         **invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE
             && **invoke_type != crate::forge::link_dial::LINK_DIAL_TYPE
     }) {
-        let type_pascal = filters::to_pascal_case(invoke_type.to_string());
-        let type_snake = filters::to_snake_case(invoke_type.to_string());
+        let type_pascal = type_pascal_identifier(invoke_type);
+        let register = format!("{REGISTRATION_HALF}{}", type_identifier(invoke_type));
         let trait_name = format!("{machine_name}{type_pascal}Invoker");
         let fallback = has_untyped_invoke_of(model, invoke_type);
         let mut methods = String::new();
@@ -480,7 +535,7 @@ self.complete_host_invoke(\"{invoke_type}\", \"{id}\", token, &result.wire())\n 
         interfaces.push_str(&format!(
             "/// The host side of this document's typed `<invoke type=\"{invoke_type}\">`s\n\
 /// (SCE Accepted Subset \u{a7}2.12). Register it with\n\
-/// `register_{type_snake}_invoker`.\n\
+/// `{register}`.\n\
 pub trait {trait_name}: Send + 'static {{\n{methods}}}\n\n"
         ));
         // An invoke of this type the document does not type still needs a
@@ -506,7 +561,7 @@ pub trait {trait_name}: Send + 'static {{\n{methods}}}\n\n"
             ""
         };
         let signature = format!(
-            "fn register_{type_snake}_invoker<I{fallback_generic}>(&mut self, invoker: I{fallback_param})\n    \
+            "fn {register}<I{fallback_generic}>(&mut self, invoker: I{fallback_param})\n    \
 where\n        I: {trait_name},{fallback_where}"
         );
         ext_methods.push_str(&format!(
@@ -665,7 +720,7 @@ func (r {name}) Wire() string {{\n\treturn sce.PayloadJSON({items})\n}}\n\n",
     for (invoke_type, invokes) in &by_type(&typed) {
         let interface = format!(
             "{machine_name}{}Invoker",
-            filters::to_pascal_case(invoke_type.to_string())
+            type_pascal_identifier(invoke_type)
         );
         let fallback = has_untyped_invoke_of(model, invoke_type);
         let mut methods = String::new();
@@ -825,7 +880,10 @@ pub fn render_swift(model: &SCXMLModel, machine_name: &str) -> String {
         }
     }
     for (invoke_type, invokes) in &by_type(&typed) {
-        let interface = format!("{machine_name}{}Invoker", pascal(invoke_type));
+        let interface = format!(
+            "{machine_name}{}Invoker",
+            type_pascal_identifier(invoke_type)
+        );
         let fallback = has_untyped_invoke_of(model, invoke_type);
         let mut methods = String::new();
         let mut start_cases = String::new();
@@ -1022,8 +1080,8 @@ Subset \u{a7}2.12).\"\"\"\n\n{fields}{wire}\n\n",
         }
     }
     for (invoke_type, invokes) in &by_type(&typed) {
-        let type_pascal = filters::to_pascal_case(invoke_type.to_string());
-        let type_snake = filters::to_snake_case(invoke_type.to_string());
+        let type_pascal = type_pascal_identifier(invoke_type);
+        let type_snake = type_identifier(invoke_type);
         let protocol = format!("{type_pascal}Invoker");
         let fallback = has_untyped_invoke_of(model, invoke_type);
         let mut methods = String::new();
@@ -1213,7 +1271,8 @@ data class {machine_name}{pascal}{what}(\n{}){body}\n\n",
         }
     }
     for (invoke_type, invokes) in &by_type(&typed) {
-        let type_pascal = filters::to_pascal_case(invoke_type.to_string());
+        let type_pascal = type_pascal_identifier(invoke_type);
+        let register = format!("{REGISTRATION_HALF_CAMEL}{type_pascal}");
         let interface = format!("{machine_name}{type_pascal}Invoker");
         let fallback = has_untyped_invoke_of(model, invoke_type);
         let mut methods = String::new();
@@ -1323,12 +1382,12 @@ data = result.wire(),\n            \
         };
         defs.push_str(&format!(
             "/**\n * The host side of this document's typed `<invoke type=\"{invoke_type}\">`s\n \
-* (SCE Accepted Subset \u{a7}2.12). Register it with `register{type_pascal}Invoker`.\n */\n\
+* (SCE Accepted Subset \u{a7}2.12). Register it with `{register}`.\n */\n\
 interface {interface} {{\n{methods}}}\n\n"
         ));
         members.push_str(&format!(
             "\n    /**\n     * Register [invoker] as the handler for `type=\"{invoke_type}\"`.{fallback_doc}\n     */\n    \
-fun register{type_pascal}Invoker(invoker: {interface}{fallback_param}) {{\n        \
+fun {register}(invoker: {interface}{fallback_param}) {{\n        \
 registerInvoker(\"{invoke_type}\") {{ event ->\n            \
 val start = event.start\n            \
 val cancel = event.cancel\n            \
@@ -1474,7 +1533,7 @@ struct {record_type} {{\n{fields}{wire}\n{comparison}}};\n\n",
         .iter()
         .filter(|(invoke_type, _)| **invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE)
     {
-        let type_pascal = filters::to_pascal_case(invoke_type.to_string());
+        let type_pascal = type_pascal_identifier(invoke_type);
         let interface = format!("{type_pascal}Invoker");
         let fallback = has_untyped_invoke_of(model, invoke_type);
         let mut methods = String::new();
@@ -1905,8 +1964,9 @@ static bool {stem}_wire(const {name} *result, char *out, size_t cap) {{\n\
         .iter()
         .filter(|(invoke_type, _)| **invoke_type != crate::forge::seam_call::SEAM_INVOKE_TYPE)
     {
-        let type_snake = filters::to_snake_case(invoke_type.to_string());
-        let table = format!("{sm}_{type_snake}_invoker_t");
+        let stem = c11_invoker_stem(sm, invoke_type);
+        let table = format!("{stem}_t");
+        let register = format!("{sm}_{REGISTRATION_HALF}{}", type_identifier(invoke_type));
         let fallback = has_untyped_invoke_of(model, invoke_type);
         let mut members = String::new();
         let mut start_arms = String::new();
@@ -2026,22 +2086,22 @@ sce_host_invoke_handler_fn fallback;\n    void *fallback_user_data;\n",
         };
         decls.push_str(&format!(
             "/* The host side of this document's typed `<invoke type=\"{invoke_type}\">`s (SCE\n   \
-Accepted Subset \u{a7}2.12). Register it with `{sm}_register_{type_snake}_invoker`. */\n\
-typedef struct {sm}_{type_snake}_invoker_s {{\n    \
+Accepted Subset \u{a7}2.12). Register it with `{register}`. */\n\
+typedef struct {stem}_s {{\n    \
 /* Handed back unchanged to every function below. */\n    void *user_data;\n{members}{fallback_members}}} {table};\n\n\
 /* Register `invoker` as the handler for `type=\"{invoke_type}\"` in `registry`. The\n   \
 table is borrowed, and must outlive the registry. False when the registry\n   \
 refuses it. */\n\
-bool {sm}_register_{type_snake}_invoker(sce_host_invoker_registry_t *registry, const {table} *invoker);\n\n"
+bool {register}(sce_host_invoker_registry_t *registry, const {table} *invoker);\n\n"
         ));
         defs.push_str(&format!(
-            "static void {sm}_{type_snake}_invoker_adapter(void *user_data, const sce_host_invoke_event_t *event,\n        \
+            "static void {stem}_adapter(void *user_data, const sce_host_invoke_event_t *event,\n        \
 sce_host_invoke_response_t *out) {{\n    \
 const {table} *invoker = (const {table} *)user_data;\n    \
 if (event->phase == SCE_HOST_INVOKE_START) {{\n{start_arms}    }} else {{\n{cancel_arms}    }}\n{rest}}}\n\n\
-bool {sm}_register_{type_snake}_invoker(sce_host_invoker_registry_t *registry, const {table} *invoker) {{\n    \
+bool {register}(sce_host_invoker_registry_t *registry, const {table} *invoker) {{\n    \
 if (invoker == NULL) {{\n        return false;\n    }}\n    \
-return sce_host_invoker_register(registry, \"{invoke_type}\", {sm}_{type_snake}_invoker_adapter, (void *)invoker);\n}}\n\n"
+return sce_host_invoker_register(registry, \"{invoke_type}\", {stem}_adapter, (void *)invoker);\n}}\n\n"
         ));
     }
     Ok(C11HostInvokerInterface {

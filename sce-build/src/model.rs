@@ -2764,16 +2764,28 @@ pub fn invoke_identifier(invoke_id: &str, id_generated: bool) -> String {
     if id_generated {
         return invoke_id.trim_start_matches('_').to_string();
     }
-    let lower_snake = !invoke_id.is_empty()
-        && invoke_id.split('_').all(|word| {
-            let digits = word.trim_start_matches(|c: char| c.is_ascii_lowercase());
-            digits.len() < word.len() && digits.chars().all(|c| c.is_ascii_digit())
-        });
-    if lower_snake {
+    if !invoke_id.is_empty() && invoke_id.split('_').all(is_lower_word) {
         return invoke_id.to_string();
     }
-    let mut escaped = String::from(ESCAPED_INVOKE_IDENTIFIER_PREFIX);
-    for c in invoke_id.chars() {
+    escaped_identifier(ESCAPED_INVOKE_IDENTIFIER_PREFIX, invoke_id)
+}
+
+/// Whether `word` is a word of an identifier written in lower snake or
+/// kebab case: lowercase ASCII letters followed by any digits.
+fn is_lower_word(word: &str) -> bool {
+    let digits = word.trim_start_matches(|c: char| c.is_ascii_lowercase());
+    digits.len() < word.len() && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+/// `text` behind `prefix`, each character written as [`invoke_identifier`]
+/// says: a lowercase letter but `j` and `z`, or a digit, as itself; `z` as
+/// `zz`; an uppercase letter as `zu` and the letter in lower case; any other
+/// character as `z`, its code point in lowercase hexadecimal, and `z`. The
+/// characters are read back one by one (a `z` is followed by `z`, `u` or a
+/// hexadecimal digit, never two of them), so distinct texts are distinct here.
+fn escaped_identifier(prefix: &str, text: &str) -> String {
+    let mut escaped = String::from(prefix);
+    for c in text.chars() {
         match c {
             'z' => escaped.push_str("zz"),
             'a'..='i' | 'k'..='y' | '0'..='9' => escaped.push(c),
@@ -2785,6 +2797,39 @@ pub fn invoke_identifier(invoke_id: &str, id_generated: bool) -> String {
         }
     }
     escaped
+}
+
+/// What an escaped [`invoke_type_identifier`] begins with: a letter, a digit
+/// and a letter. No word of a type in lower kebab case holds a digit followed
+/// by a letter (its words end in their digits), so an escaped identifier is
+/// never a plain one, and it begins with a letter, as a lane that writes the
+/// type first needs (`<Type>Invoker`).
+pub const ESCAPED_INVOKE_TYPE_PREFIX: &str = "z0z";
+
+/// The identifier every name built from an `<invoke>`'s `type` is spelled
+/// from: the invoker a host implements, its registration, and on C11 the
+/// table and the adapter (docs/adr/0213, step 8c).
+///
+/// - A type in lower kebab case, words of lowercase ASCII letters followed by
+///   any digits joined by single hyphens (`x-app-host`, `sce-host-clock-now`),
+///   gives its words joined by underscores, the spelling it always had.
+/// - Any other type (`camera_v1`, `camera.v1`, `cameraV1`) gives
+///   [`ESCAPED_INVOKE_TYPE_PREFIX`] followed by its characters, escaped as
+///   [`invoke_identifier`] escapes an id's.
+///
+/// Distinct types give distinct identifiers, and stay distinct in every case a
+/// backend writes them in: before, `camera.v1`, `camera_v1` and `camera-v1`
+/// were one snake_case name, and two types of one document gave two invokers
+/// and two registrations of one name. A plain word ends in its digits, so in
+/// snake case no plain identifier holds a digit followed by a letter and in
+/// Pascal case no plain one holds a digit followed by a lowercase letter; the
+/// escaped one holds both. The host registers the type as written, which the
+/// identifier is never in place of.
+pub fn invoke_type_identifier(invoke_type: &str) -> String {
+    if !invoke_type.is_empty() && invoke_type.split('-').all(is_lower_word) {
+        return invoke_type.replace('-', "_");
+    }
+    escaped_identifier(ESCAPED_INVOKE_TYPE_PREFIX, invoke_type)
 }
 
 /// The word [`invoke_candidate_identifier`] puts between an invoke's
@@ -8572,7 +8617,7 @@ mod child_duties {
 /// backend writes one in.
 #[cfg(test)]
 mod invoke_identifiers {
-    use super::{invoke_candidate_identifier, invoke_identifier};
+    use super::{invoke_candidate_identifier, invoke_identifier, invoke_type_identifier};
     use crate::filters;
 
     /// Ids that the trimming, the case filters or both used to make one:
@@ -8689,6 +8734,72 @@ mod invoke_identifiers {
                     }
                 }
             }
+        }
+    }
+
+    /// The types the tests of [`invoke_type_identifier`] ask about: the kebab
+    /// spelling every type of the tree has, and the spellings a fold made one
+    /// with it or with each other.
+    const WRITTEN_TYPES: &[&str] = &[
+        "x-app-host",
+        "sce-host-clock-now",
+        "camera-v1",
+        "camera_v1",
+        "camera.v1",
+        "cameraV1",
+        "CameraV1",
+        "camera--v1",
+        "-camera",
+        "z0zcamera",
+        "camera-1v",
+        "x-0",
+        "",
+    ];
+
+    #[test]
+    fn a_type_in_kebab_case_keeps_its_spelling() {
+        assert_eq!(invoke_type_identifier("x-app-host"), "x_app_host");
+        assert_eq!(
+            invoke_type_identifier("sce-host-clock-now"),
+            "sce_host_clock_now"
+        );
+        assert_eq!(invoke_type_identifier("camera-v1"), "camera_v1");
+        assert_eq!(invoke_type_identifier("camera_v1"), "z0zcameraz5fzv1");
+        assert_eq!(invoke_type_identifier("camera.v1"), "z0zcameraz2ezv1");
+        assert_eq!(invoke_type_identifier("cameraV1"), "z0zcamerazuv1");
+    }
+
+    /// docs/adr/0213, step 8c: no two types share a spelling in any case a
+    /// backend writes a name built from one in, written first (`<Type>Invoker`)
+    /// or behind a half (`register_invoker_of_<type>`). Turns red where the
+    /// identifier is a fold of the type, as `to_snake_case` was: `camera.v1`,
+    /// `camera_v1` and `camera-v1` were one name.
+    #[test]
+    fn distinct_types_have_distinct_identifiers_in_every_case() {
+        for prefix in ["", "register_invoker_of_"] {
+            for (case, spell) in SPELLINGS {
+                let mut seen = std::collections::BTreeMap::new();
+                for invoke_type in WRITTEN_TYPES {
+                    let spelled = spell(format!("{prefix}{}", invoke_type_identifier(invoke_type)));
+                    if let Some(other) = seen.insert(spelled.clone(), invoke_type) {
+                        panic!(
+                            "{case}: `{other}` and `{invoke_type}` are both spelled `{spelled}`"
+                        );
+                    }
+                }
+            }
+        }
+        for invoke_type in WRITTEN_TYPES {
+            let identifier = invoke_type_identifier(invoke_type);
+            assert!(
+                identifier.starts_with(|c: char| c.is_ascii_lowercase())
+                    && identifier
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && !identifier.ends_with('_')
+                    && !identifier.contains("__"),
+                "`{identifier}` (from `{invoke_type}`) is no name a lane may write first"
+            );
         }
     }
 
