@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine whose one transition calls xor_all over the 16 bytes it keeps: the
+  call costs 5*|frame| + 6 = 86 ticks, and a macrostep a few more, within the
+  default budget of a macrostep. A deployment that declares a budget of a
+  reaction below that refuses it (docs/adr/0169, D2 item 5).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="macrostep_xor">
+  <sce:import kind="algorithm" src="xor_all.scxml" as="Xor"/>
+  <datamodel>
+    <data id="frame" sce:type="bytes[16]" expr="''"/>
+    <data id="sum" sce:type="uint8" expr="0"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="fold" type="internal">
+      <assign location="sum" expr="Xor(frame)"/>
+    </transition>
+  </state>
+</scxml>

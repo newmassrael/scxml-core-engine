@@ -464,6 +464,30 @@ fn root_capacity(
     }
 }
 
+/// The budget of a macrostep the `<sce:budget>` under `root` declares, `None`
+/// where none is; a second is refused, as a signature's second is.
+fn root_budget(
+    root: &roxmltree::Node<'_, '_>,
+    diag_label: &str,
+) -> Result<Option<u64>, crate::forge::error::Located<crate::forge::error::ForgeError>> {
+    let mut declared = crate::forge::parser::sce_children(root, "budget");
+    let Some(first) = declared.next() else {
+        return Ok(None);
+    };
+    if let Some(second) = declared.next() {
+        return Err(crate::forge::parser::located(
+            &second,
+            diag_label,
+            crate::forge::error::ValidationError::DuplicateId {
+                kind: crate::forge::model::ForgeKind::Statechart,
+                what: "budget declaration".into(),
+                id: "sce:budget".into(),
+            },
+        ));
+    }
+    crate::forge::parser::read_budget_ticks(&first, diag_label).map(Some)
+}
+
 /// Whether `name` may name a kind of host handle (docs/adr/0111, D3): an
 /// ASCII letter, then ASCII letters, digits or `_`, the one spelling every
 /// backend's identifiers take as written.
@@ -4034,6 +4058,11 @@ impl SCXMLParser {
         // bare-metal build of a document whose capacity the generator proves no
         // bound for is sized by. Read by the same rule as `sce:capacity`.
         let scheduler_capacity = root_capacity(&root, "scheduler-capacity", diag_label)?;
+        // docs/adr/0169, D2 item 5: `<sce:budget ticks="N"/>` under the root
+        // declares the most ticks one macrostep may cost, in place of the
+        // default of a macrostep, read by the reader an algorithm's signature
+        // reads its own with.
+        let budget = root_budget(&root, diag_label)?;
 
         // SCE Accepted Subset §2.16: `<scxml sce:interface="closed">`
         // declares that every event crossing the statechart's boundary is
@@ -4181,6 +4210,7 @@ impl SCXMLParser {
                 .map_err(|e| crate::forge::error::Located::new(e.into(), diag_label, None, None))?,
             event_queue_capacity,
             scheduler_capacity,
+            budget,
             interface_closed,
             transition_table_declared,
             transition_function_declared,

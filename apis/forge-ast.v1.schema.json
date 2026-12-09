@@ -3122,6 +3122,15 @@
             "binding": {
               "type": "string"
             },
+            "budget": {
+              "description": "`<sce:budget ticks=\"N\"/>`, a child of `<scxml>`: the most ticks one macrostep of the machine may cost (docs/adr/0169, D2 item 5), in place of the default of a macrostep, 2^26. `None` where the document declares none.",
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "c11_section_attribute_class": {
               "description": "Section attribute payload for the C11 backend's `SCE_SM_FN` macro emission. Set by [`crate::compile_scxml_lang_typed_with_section`] when `deploy.yaml`'s `platform.c11_section_attribute.class` is present; `None` everywhere else (the parser never touches this field, the SCXML document does not encode the section choice).\n\nWhen `Some(\"<name>\")`, every C11 statechart function definition receives a `SCE_SM_FN` prefix that the emitted macro expands to `__attribute__((section(\"<name>\")))`. When `None`, the macro expands to nothing — function definitions stay textually `SCE_SM_FN <ret> name(...)` so a downstream sce-rust-runtime linker change can later swap the macro definition without re-emitting the per-function source.\n\nNon-C11 backends ignore this field (the section-attribute reject `mcu/section-attribute-on-non-mcu-target` fires at the orchestrator pass before any non-C11 codegen runs).",
               "type": [

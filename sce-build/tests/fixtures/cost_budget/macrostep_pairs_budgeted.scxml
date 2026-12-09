@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The machine of macrostep_pairs.scxml, which declares the budget a macrostep
+  of it needs: 2^28 ticks, more than the call of pairs_budgeted its transition
+  makes, 117452806, and the few ticks around it (docs/adr/0169, D2 item 5).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="macrostep_pairs_budgeted">
+  <sce:import kind="algorithm" src="pairs_budgeted.scxml" as="Pairs"/>
+  <sce:budget ticks="268435456"/>
+  <datamodel>
+    <data id="frame" sce:type="bytes[4096]" expr="''"/>
+    <data id="repeated" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="check" type="internal">
+      <assign location="repeated" expr="Pairs(frame)"/>
+    </transition>
+  </state>
+</scxml>
