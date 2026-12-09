@@ -1260,7 +1260,9 @@ pub enum DeployError {
     /// A machine's `members: { lease_ms, provisional_ms, max_instances }`
     /// (docs/adr/0113, D4 and D6) cannot be kept: a field below 1, a
     /// provisional lease longer than the lease, or the section on a machine
-    /// that runs once. Read off the deployment alone, at parse time.
+    /// that runs once; and its `max_subscriptions` (docs/adr/0152, D8) not
+    /// written on a machine an audience admits, or written on one none does.
+    /// Read off the deployment alone, at parse time.
     ///
     /// `field` is the field of the section at fault, when one is: the refusal
     /// stands on it, and on the section's key otherwise.

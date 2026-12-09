@@ -12,9 +12,17 @@
 //!     subscribable:
 //!       - value: board          # a published variable, or a variable that holds a view
 //!         audience: [phone]     # the open machines whose instances may subscribe
+//!         tombstones: 1024      # the removal markers its changelog keeps
+//!         tombstone_retention_ms: 600000
 //!       - value: my_tasks
 //!         audience: viewer      # a view with a viewer: each member is given its own value
+//!         tombstones: 64
+//!         tombstone_retention_ms: 600000
+//!         max_viewers: 10000    # the viewers whose values are kept at once
 //! ```
+//!
+//! An open machine an audience admits writes `max_subscriptions` in its
+//! `members:`, the subscriptions one member holds at once.
 //!
 //! A value no entry names is subscribed by no one. The deployment names
 //! machines and never a client: a subscriber is an instance of an open machine
@@ -28,7 +36,12 @@
 //!   (`mesh/deploy-subscribable-audience-not-open` for one that is not open);
 //! * the machine is a keyed pool (`sessions:`), whose sessions a durable session
 //!   store keeps, and with them a value's changelog
-//!   (`mesh/deploy-subscribable-not-durable`).
+//!   (`mesh/deploy-subscribable-not-durable`);
+//! * each bound of D8 is written, none has a default, and each is 1 at least:
+//!   an entry's `tombstones` and `tombstone_retention_ms`, its `max_viewers`
+//!   exactly when its audience is `viewer`, and the `max_subscriptions` of the
+//!   `members:` of exactly the open machines an audience admits
+//!   (`mesh/deploy-invalid-members` for the last).
 //!
 //! No backend's Mesh core serves a subscription: a machine that publishes values,
 //! and one whose instances may subscribe to them ([`role`]), are refused by name
@@ -38,7 +51,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use crate::mesh::deploy::{DeployConfig, MachineConfig};
+use crate::mesh::deploy::{DeployConfig, MachineConfig, MAX_MESH_MILLIS};
 use crate::mesh::error::{DeployError, SubscribableAt, SubscriptionRole};
 
 /// The audience word for a view with a viewer.
@@ -55,6 +68,19 @@ pub struct SubscribableConfig {
     pub value: String,
     /// Who may subscribe to it.
     pub audience: Audience,
+    /// How many removal markers the value's changelog keeps (docs/adr/0152,
+    /// D8). Written, at least 1; `None` where it is not, which is refused.
+    #[serde(default)]
+    pub tombstones: Option<u32>,
+    /// How long a removal marker is kept unless `tombstones` drops it first, in
+    /// milliseconds: how long a client has to finish a reset (D2 and D8).
+    /// Written, at least 1; `None` where it is not, which is refused.
+    #[serde(default)]
+    pub tombstone_retention_ms: Option<u64>,
+    /// How many viewers of the value are kept at once (D8): written exactly
+    /// when the audience is `viewer`, at least 1.
+    #[serde(default)]
+    pub max_viewers: Option<u32>,
 }
 
 /// Who may subscribe to a value (docs/adr/0152, D1).
@@ -226,6 +252,15 @@ pub fn validate(cfg: &DeployConfig) -> Result<(), DeployError> {
                 value: value.to_string(),
                 field: "audience",
             };
+            bounds(entry).map_err(|(field, reason)| {
+                invalid(
+                    SubscribableAt::Field {
+                        value: value.to_string(),
+                        field,
+                    },
+                    reason.as_str(),
+                )
+            })?;
             let listed = match &entry.audience {
                 Audience::Viewer => {
                     if audience_of(&machines, name, entry).is_empty() {
@@ -279,7 +314,80 @@ pub fn validate(cfg: &DeployConfig) -> Result<(), DeployError> {
             }
         }
     }
+    // D8: an open machine's members hold subscriptions to a bound the
+    // deployment writes, exactly when an audience admits the machine.
+    let mut admitted: BTreeSet<&str> = BTreeSet::new();
+    for (&publisher, &machine) in &machines {
+        for entry in machine.subscribable.iter().flatten() {
+            admitted.extend(audience_of(&machines, publisher, entry));
+        }
+    }
+    for (&name, &machine) in &machines {
+        let Some(members) = machine.members else {
+            continue;
+        };
+        let reason = match (admitted.contains(name), members.max_subscriptions) {
+            (true, None) => {
+                "an audience of a `subscribable:` admits the machine, and it writes no \
+                 `max_subscriptions`, the subscriptions one member holds at once, which has no \
+                 default"
+            }
+            (false, Some(_)) => {
+                "`max_subscriptions` is written, and no audience of a `subscribable:` admits the \
+                 machine, so its members hold no subscription"
+            }
+            (true, Some(_)) | (false, None) => continue,
+        };
+        return Err(DeployError::InvalidMembers {
+            machine: name.to_string(),
+            field: Some("max_subscriptions"),
+            reason: reason.to_string(),
+        });
+    }
     Ok(())
+}
+
+/// Why the bounds of `entry` (docs/adr/0152, D8) cannot be kept, if they
+/// cannot, with the field at fault: a bound not written, since none has a
+/// default, a bound of 0, a retention no Mesh core counts to, and
+/// `max_viewers` written beside an audience of machines, or not beside
+/// `viewer`.
+fn bounds(entry: &SubscribableConfig) -> Result<(), (&'static str, String)> {
+    let written = |field: &'static str, bound: Option<u64>| match bound {
+        None => Err((
+            field,
+            format!("the entry writes no `{field}`, which has no default"),
+        )),
+        Some(0) => Err((
+            field,
+            format!("`{field}` is 0, and the bound is 1 at least"),
+        )),
+        Some(_) => Ok(()),
+    };
+    written("tombstones", entry.tombstones.map(u64::from))?;
+    written("tombstone_retention_ms", entry.tombstone_retention_ms)?;
+    if let Some(ms) = entry
+        .tombstone_retention_ms
+        .filter(|ms| *ms > MAX_MESH_MILLIS)
+    {
+        return Err((
+            "tombstone_retention_ms",
+            format!(
+                "`tombstone_retention_ms` ({ms}) exceeds {MAX_MESH_MILLIS}, which no Mesh core \
+                 can count to"
+            ),
+        ));
+    }
+    match (&entry.audience, entry.max_viewers) {
+        (Audience::Viewer, viewers) => written("max_viewers", viewers.map(u64::from)),
+        (Audience::Machines(_), None) => Ok(()),
+        (Audience::Machines(_), Some(_)) => Err((
+            "max_viewers",
+            "the audience is a list of machines, each given the same value, and only a view \
+             with a viewer keeps a value for each of its viewers"
+                .to_string(),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -288,11 +396,15 @@ mod tests {
     use crate::generator::Language;
     use crate::mesh::deploy::parse_deploy_str;
 
+    /// The `max_subscriptions` of the members of a machine an audience admits.
+    const SUBSCRIBES: &str = ", max_subscriptions: 4";
+
     /// The keyed pool `rooms`, the open machine `phone` bound to it both ways
     /// under the `key` authenticator, the machine `clock` that runs once and is
     /// bound to `rooms` both ways, and the open machine `tablet`, bound to
-    /// nothing. `rooms_lines` follow `rooms`' `sessions:`.
-    fn deployment(rooms_lines: &str) -> String {
+    /// nothing. `rooms_lines` follow `rooms`' `sessions:`, and `phone_terms`
+    /// close `phone`'s `members:`.
+    fn deployment(rooms_lines: &str, phone_terms: &str) -> String {
         format!(
             r##"
 version: "1.0"
@@ -314,7 +426,7 @@ topology:
       phone:
         source: phone.scxml
         instances: open
-        members: {{ lease_ms: 60000, provisional_ms: 1000, max_instances: 4 }}
+        members: {{ lease_ms: 60000, provisional_ms: 1000, max_instances: 4{phone_terms} }}
         bindings:
           "#rooms": {{ transport: https, url: "https://rooms.example", authenticator: key, verify: rooms-trust }}
       tablet:
@@ -325,13 +437,33 @@ topology:
         )
     }
 
-    /// `deployment` whose `rooms` lists `entries`, each a flow mapping.
-    fn subscribing(entries: &[&str]) -> String {
+    /// An entry for `value` with `audience` as written, and the bounds of D8 it
+    /// writes: `max_viewers` beside `viewer` alone.
+    fn entry(value: &str, audience: &str) -> String {
+        let viewers = if audience == VIEWER {
+            ", max_viewers: 8"
+        } else {
+            ""
+        };
+        format!(
+            "{{ value: {value}, audience: {audience}, tombstones: 64, \
+             tombstone_retention_ms: 600000{viewers} }}"
+        )
+    }
+
+    /// `rooms`' `subscribable:`, listing `entries`, each a flow mapping.
+    fn listing(entries: &[String]) -> String {
         let mut lines = String::from("        subscribable:\n");
         for entry in entries {
             lines.push_str(&format!("          - {entry}\n"));
         }
-        deployment(&lines)
+        lines
+    }
+
+    /// `deployment` whose `rooms` lists `entries`, and whose `phone` holds
+    /// subscriptions to a bound.
+    fn subscribing(entries: &[String]) -> String {
+        deployment(&listing(entries), SUBSCRIBES)
     }
 
     /// docs/adr/0152, D1: each entry is read as written, an audience of
@@ -342,8 +474,8 @@ topology:
     #[test]
     fn a_machines_subscribable_values_are_read_with_their_audiences() {
         let cfg = parse_deploy_str(&subscribing(&[
-            "{ value: board, audience: [phone] }",
-            "{ value: my_tasks, audience: viewer }",
+            entry("board", "[phone]"),
+            entry("my_tasks", "viewer"),
         ]))
         .expect("a deployment that lists two values");
         let entries = cfg.topology["cloud"].machines["rooms"]
@@ -356,10 +488,16 @@ topology:
                 SubscribableConfig {
                     value: "board".to_string(),
                     audience: Audience::Machines(vec!["phone".to_string()]),
+                    tombstones: Some(64),
+                    tombstone_retention_ms: Some(600_000),
+                    max_viewers: None,
                 },
                 SubscribableConfig {
                     value: "my_tasks".to_string(),
                     audience: Audience::Viewer,
+                    tombstones: Some(64),
+                    tombstone_retention_ms: Some(600_000),
+                    max_viewers: Some(8),
                 },
             ]
         );
@@ -383,7 +521,7 @@ topology:
         );
 
         // `viewer` alone admits `phone`, the one open machine joined to `rooms`.
-        let viewer = parse_deploy_str(&subscribing(&["{ value: my_tasks, audience: viewer }"]))
+        let viewer = parse_deploy_str(&subscribing(&[entry("my_tasks", "viewer")]))
             .expect("a view with a viewer");
         assert_eq!(
             role(&viewer, "phone"),
@@ -393,7 +531,7 @@ topology:
         );
         assert_eq!(role(&viewer, "tablet"), None);
 
-        let none = parse_deploy_str(&deployment("")).expect("no key");
+        let none = parse_deploy_str(&deployment("", "")).expect("no key");
         assert_eq!(none.topology["cloud"].machines["rooms"].subscribable, None);
         assert_eq!(role(&none, "rooms"), None);
         assert_eq!(role(&none, "phone"), None);
@@ -405,13 +543,14 @@ topology:
     #[test]
     fn an_audience_is_viewer_or_a_list_of_machines() {
         for audience in ["viewers", "phone", "1", "{ machine: phone }"] {
-            let yaml = subscribing(&[&format!("{{ value: board, audience: {audience} }}")]);
+            let yaml = subscribing(&[entry("board", audience)]);
             assert!(
                 matches!(parse_deploy_str(&yaml), Err(DeployError::Yaml { .. })),
                 "`audience: {audience}`"
             );
         }
-        let unknown_key = subscribing(&["{ value: board, audience: [phone], to: [phone] }"]);
+        let unknown_key =
+            subscribing(&[entry("board", "[phone]").replace(" }", ", to: [phone] }")]);
         assert!(matches!(
             parse_deploy_str(&unknown_key),
             Err(DeployError::Yaml { .. })
@@ -444,39 +583,36 @@ topology:
         };
         for (entries, at, said) in [
             (
-                vec![
-                    "{ value: board, audience: [phone] }",
-                    "{ value: board, audience: viewer }",
-                ],
+                vec![entry("board", "[phone]"), entry("board", "viewer")],
                 SubscribableAt::Entry {
                     value: "board".to_string(),
                 },
                 "listed twice",
             ),
             (
-                vec!["{ value: \"\", audience: [phone] }"],
+                vec![entry("\"\"", "[phone]")],
                 SubscribableAt::Entry {
                     value: String::new(),
                 },
                 "names no value",
             ),
             (
-                vec!["{ value: board, audience: [] }"],
+                vec![entry("board", "[]")],
                 field.clone(),
                 "names no machine",
             ),
             (
-                vec!["{ value: board, audience: [phone, phone] }"],
+                vec![entry("board", "[phone, phone]")],
                 audience("phone"),
                 "names the machine twice",
             ),
             (
-                vec!["{ value: board, audience: [watch] }"],
+                vec![entry("board", "[watch]")],
                 audience("watch"),
                 "declares no machine",
             ),
             (
-                vec!["{ value: board, audience: [tablet] }"],
+                vec![entry("board", "[tablet]")],
                 audience("tablet"),
                 "no binding of each side",
             ),
@@ -485,13 +621,13 @@ topology:
             assert_eq!(refused_at, at, "{entries:?}");
             assert!(reason.contains(said), "{entries:?}: {reason}");
         }
-        let (at, reason) = refusal(&deployment("        subscribable: []\n"));
+        let (at, reason) = refusal(&deployment("        subscribable: []\n", ""));
         assert_eq!(at, SubscribableAt::List);
         assert!(reason.contains("lists no value"), "{reason}");
 
         // `viewer` on a machine no open machine is joined to: `phone` dials
         // `rooms` and `rooms` names no binding of it.
-        let unjoined = subscribing(&["{ value: board, audience: viewer }"]).replace(
+        let unjoined = subscribing(&[entry("board", "viewer")]).replace(
             "          \"#phone\": { transport: https, listen: \"127.0.0.1:9443\", authenticator: key, fresh_ms: 60000, sign: rooms-key }\n",
             "",
         );
@@ -500,7 +636,7 @@ topology:
         assert!(reason.contains("bound to no open machine"), "{reason}");
 
         // The refusal stands on the machine its audience names.
-        let yaml = subscribing(&["{ value: board, audience: [tablet] }"]);
+        let yaml = subscribing(&[entry("board", "[tablet]")]);
         let refused = parse_deploy_str(&yaml).expect_err("refused");
         let mark = refused.mark_in(&yaml).expect("a key of the deployment");
         let line = yaml
@@ -516,7 +652,7 @@ topology:
     #[test]
     fn an_audience_names_open_machines_alone() {
         for machine in ["clock", "rooms"] {
-            let yaml = subscribing(&[&format!("{{ value: board, audience: [{machine}] }}")]);
+            let yaml = subscribing(&[entry("board", &format!("[{machine}]"))]);
             match parse_deploy_str(&yaml) {
                 Err(DeployError::SubscribableAudienceNotOpen {
                     machine: publisher,
@@ -537,7 +673,7 @@ topology:
     /// machine that is no keyed pool is taken.
     #[test]
     fn a_value_is_subscribable_on_a_keyed_pool_alone() {
-        let yaml = subscribing(&["{ value: board, audience: [phone] }"]).replace(
+        let yaml = subscribing(&[entry("board", "[phone]")]).replace(
             "        sessions: { key_from: data.room, idle_ms: 60000 }\n",
             "",
         );
@@ -545,6 +681,132 @@ topology:
             Err(DeployError::SubscribableNotDurable { machine }) => assert_eq!(machine, "rooms"),
             other => panic!("expected SubscribableNotDurable, got {other:?}"),
         }
+    }
+
+    /// docs/adr/0152, D8: the bounds are read as written, none defaulted: an
+    /// entry's, and the `max_subscriptions` of the members of a machine an
+    /// audience admits. Red if a bound is not read.
+    #[test]
+    fn the_bounds_of_a_subscription_are_read_as_written() {
+        let cfg = parse_deploy_str(&subscribing(&[entry("my_tasks", "viewer")]))
+            .expect("every bound written");
+        let entries = cfg.topology["cloud"].machines["rooms"]
+            .subscribable
+            .clone()
+            .expect("the key is written");
+        assert_eq!(entries[0].tombstones, Some(64));
+        assert_eq!(entries[0].tombstone_retention_ms, Some(600_000));
+        assert_eq!(entries[0].max_viewers, Some(8));
+        assert_eq!(
+            cfg.topology["handset"].machines["phone"]
+                .members
+                .map(|members| members.max_subscriptions),
+            Some(Some(4))
+        );
+    }
+
+    /// docs/adr/0152, D8: an entry's bound not written, since none has a
+    /// default, of 0, or past what a Mesh core counts to, and `max_viewers`
+    /// beside an audience of machines, are refused at the field as
+    /// `mesh/deploy-invalid-subscribable`. Red if any of them is taken.
+    #[test]
+    fn the_bounds_of_an_entry_that_cannot_be_kept_are_refused() {
+        let past = MAX_MESH_MILLIS + 1;
+        for (written, field, said) in [
+            (
+                "{ value: board, audience: [phone], tombstone_retention_ms: 600000 }".to_string(),
+                "tombstones",
+                "writes no `tombstones`",
+            ),
+            (
+                "{ value: board, audience: [phone], tombstones: 0, tombstone_retention_ms: 600000 }"
+                    .to_string(),
+                "tombstones",
+                "`tombstones` is 0",
+            ),
+            (
+                "{ value: board, audience: [phone], tombstones: 64 }".to_string(),
+                "tombstone_retention_ms",
+                "writes no `tombstone_retention_ms`",
+            ),
+            (
+                "{ value: board, audience: [phone], tombstones: 64, tombstone_retention_ms: 0 }"
+                    .to_string(),
+                "tombstone_retention_ms",
+                "`tombstone_retention_ms` is 0",
+            ),
+            (
+                format!(
+                    "{{ value: board, audience: [phone], tombstones: 64, \
+                     tombstone_retention_ms: {past} }}"
+                ),
+                "tombstone_retention_ms",
+                "exceeds",
+            ),
+            (
+                entry("board", "viewer").replace(", max_viewers: 8", ""),
+                "max_viewers",
+                "writes no `max_viewers`",
+            ),
+            (
+                entry("board", "viewer").replace("max_viewers: 8", "max_viewers: 0"),
+                "max_viewers",
+                "`max_viewers` is 0",
+            ),
+            (
+                entry("board", "[phone]").replace(" }", ", max_viewers: 8 }"),
+                "max_viewers",
+                "only a view with a viewer",
+            ),
+        ] {
+            match parse_deploy_str(&subscribing(&[written.clone()])) {
+                Err(DeployError::InvalidSubscribable {
+                    machine,
+                    at,
+                    reason,
+                }) => {
+                    assert_eq!(machine, "rooms");
+                    assert_eq!(
+                        at,
+                        SubscribableAt::Field {
+                            value: "board".to_string(),
+                            field,
+                        },
+                        "{written}"
+                    );
+                    assert!(reason.contains(said), "{written}: {reason}");
+                }
+                other => panic!("{written}: expected InvalidSubscribable, got {other:?}"),
+            }
+        }
+    }
+
+    /// docs/adr/0152, D8: `max_subscriptions` is written on the members of
+    /// exactly the open machines an audience admits, `viewer` admitting every
+    /// open machine joined to the publisher, and refused as
+    /// `mesh/deploy-invalid-members` where it is missing or stray. Red if
+    /// either is taken.
+    #[test]
+    fn max_subscriptions_is_written_on_exactly_the_machines_an_audience_admits() {
+        let refusal = |yaml: &str| match parse_deploy_str(yaml) {
+            Err(DeployError::InvalidMembers {
+                machine,
+                field,
+                reason,
+            }) => {
+                assert_eq!(field, Some("max_subscriptions"));
+                (machine, reason)
+            }
+            other => panic!("{yaml}: expected InvalidMembers, got {other:?}"),
+        };
+        for audience in ["[phone]", "viewer"] {
+            let (machine, reason) = refusal(&deployment(&listing(&[entry("board", audience)]), ""));
+            assert_eq!(machine, "phone", "{audience}");
+            assert!(reason.contains("writes no `max_subscriptions`"), "{reason}");
+        }
+        let (machine, reason) = refusal(&deployment("", SUBSCRIBES));
+        assert_eq!(machine, "phone");
+        assert!(reason.contains("no audience"), "{reason}");
     }
 
     /// docs/adr/0152, D9: no backend serves a subscription, so every backend

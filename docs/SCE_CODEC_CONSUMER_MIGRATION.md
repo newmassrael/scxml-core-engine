@@ -7563,3 +7563,13 @@ before; no generated tree moves.
   role: SubscriptionRole }`**, `mesh/codegen-subscriptions-unsupported`, which every backend answers for a
   machine that publishes a value or one an audience admits. A consumer that matches either enum exhaustively adds
   the arms.
+
+## A subscription's bounds are the deployment's (ADR 0152, D8)
+
+Landing: the commit that adds this section. No generated tree moves.
+
+- **`MembersConfig` gains `max_subscriptions: Option<u32>`**, written exactly on an open machine an audience of a
+  `subscribable:` admits. A consumer that builds a `MembersConfig` by its fields writes `max_subscriptions: None`;
+  one that serializes it sees the field only where it is written.
+- **`SubscribableConfig` gains `tombstones`, `tombstone_retention_ms` and `max_viewers`**, each an `Option`
+  that the deployment's reading refuses `None` for where the bound is owed.

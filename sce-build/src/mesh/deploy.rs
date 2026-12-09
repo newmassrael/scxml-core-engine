@@ -3512,14 +3512,16 @@ impl MachineConfig {
 
 /// The `members:` of an open machine (docs/adr/0113, D4 and D6): how long a
 /// server keeps an instance a member past its last exchange, and how many it
-/// keeps at once. No field has a default; each is the deployment's, as a
-/// lease's length is.
+/// keeps at once; and, for one whose instances may subscribe to a value, how
+/// many subscriptions each holds (docs/adr/0152, D8). No field has a default;
+/// each is the deployment's, as a lease's length is.
 ///
 /// ```yaml
 /// members:
 ///   lease_ms: 2592000000      # a member a session kept a message of
 ///   provisional_ms: 60000     # a member no session kept yet, and an offer
 ///   max_instances: 100000     # the members that stand at once
+///   max_subscriptions: 16     # the subscriptions one member holds at once
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -3534,6 +3536,12 @@ pub struct MembersConfig {
     /// The most members that stand at once: past it a new one is shed and none
     /// that stands is put out. At least 1.
     pub max_instances: u32,
+    /// The most subscriptions one member holds at once (docs/adr/0152, D8):
+    /// past it a new one is refused and none that stands is put out. At least
+    /// 1; written exactly when an audience of a `subscribable:` admits the
+    /// machine ([`crate::mesh::subscribable::validate`]), and with no default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_subscriptions: Option<u32>,
 }
 
 /// A machine's `instances:` (docs/adr/0113, D1). Absent, the machine is one,
@@ -8166,6 +8174,7 @@ fn members_refusal(members: &MembersConfig) -> Option<(&'static str, String)> {
         ("lease_ms", members.lease_ms == 0),
         ("provisional_ms", members.provisional_ms == 0),
         ("max_instances", members.max_instances == 0),
+        ("max_subscriptions", members.max_subscriptions == Some(0)),
     ];
     if let Some((field, _)) = below.into_iter().find(|(_, zero)| *zero) {
         return Some((
@@ -10810,6 +10819,7 @@ topology:
             lease_ms: 60_000,
             provisional_ms: 1_000,
             max_instances: 4,
+            max_subscriptions: None,
         };
         assert_eq!(
             cfg.topology["handset"].machines["phone"].members,
@@ -10864,6 +10874,11 @@ topology:
                 "lease_ms: 9, provisional_ms: 1, max_instances: 0",
                 "max_instances",
                 "`max_instances` is 0",
+            ),
+            (
+                "lease_ms: 9, provisional_ms: 1, max_instances: 4, max_subscriptions: 0",
+                "max_subscriptions",
+                "`max_subscriptions` is 0",
             ),
             (
                 "lease_ms: 60000, provisional_ms: 90000, max_instances: 4",

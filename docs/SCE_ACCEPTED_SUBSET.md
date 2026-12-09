@@ -1956,8 +1956,9 @@ in full (`mesh/external-unresolved-names`).
   their codes (`mesh/deploy-invalid-instances`, `mesh/deploy-invalid-members`,
   `mesh/topology-open-machine-named-literally`,
   `mesh/codegen-open-instances-unsupported`) are in the appendix.
-- Amended by: ADR 0152 (D1 and D9): `subscribable:` on a machine entry, the
-  values clients may subscribe to and their audiences, below; their codes
+- Amended by: ADR 0152 (D1, D8 and D9): `subscribable:` on a machine entry, the
+  values clients may subscribe to, their audiences and bounds, and
+  `members.max_subscriptions`, below; their codes
   (`mesh/deploy-invalid-subscribable`,
   `mesh/deploy-subscribable-audience-not-open`,
   `mesh/deploy-subscribable-not-durable`,
@@ -2175,7 +2176,16 @@ instance the server knows only as it arrives; and as
 `mesh/deploy-subscribable-not-durable`, `subscribable:` on a machine that is no
 keyed pool (`sessions:`), since a value's changelog is written by the write that
 keeps its session's checkpoint (D2 and D9). Whether a pool's store is durable is
-the host's to say when it starts (docs/adr/0107, D6). No backend's Mesh core
+the host's to say when it starts (docs/adr/0107, D6). Each entry writes its
+bounds (D8), none of which has a default: `tombstones`, how many removal markers
+the value's changelog keeps, `tombstone_retention_ms`, how long one is kept, and,
+beside `viewer` alone, `max_viewers`, how many viewers' values are kept at once;
+one not written, of 0, a retention no Mesh core counts to, and `max_viewers`
+beside an audience of machines are refused as `mesh/deploy-invalid-subscribable`.
+An open machine an audience admits writes `max_subscriptions` in its `members:`,
+how many subscriptions one member holds at once; the field missing there, written
+on an open machine no audience admits, or 0, is refused as
+`mesh/deploy-invalid-members`. No backend's Mesh core
 serves a subscription yet: a machine that publishes values, and one an audience
 admits, are refused by name when they are generated, after every check of the
 deployment and of the document (`mesh/codegen-subscriptions-unsupported`).
