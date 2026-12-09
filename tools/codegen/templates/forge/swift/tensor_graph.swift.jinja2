@@ -34,7 +34,11 @@
    element's. #}
 {% macro wide(r) %}Int64({{ at(r) }}){% endmacro %}
 {% macro to(held, v) %}{{ swtype(held) }}(truncatingIfNeeded: {{ v }}){% endmacro %}
-{% macro pick(c) %}{% if c.one is not none %}{{ lit64(c.one) }}{% else %}([{% for v in c.each %}{{ lit64(v) }}{% if not loop.last %}, {% endif %}{% endfor %}] as [Int64])[sce_channel]{% endif %}{% endmacro %}
+{% macro pick_at(c, i) %}{% if c.one is not none %}{{ lit64(c.one) }}{% else %}([{% for v in c.each %}{{ lit64(v) }}{% if not loop.last %}, {% endif %}{% endfor %}] as [Int64])[{{ i }}]{% endif %}{% endmacro %}
+{% macro pick(c) %}{{ pick_at(c, "sce_channel") }}{% endmacro %}
+{% macro inside(sp, v) %}{% if sp.least is not none %}{{ v }} >= {{ sp.least }}{% if sp.below is not none %} && {% endif %}{% endif %}{% if sp.below is not none %}{{ v }} < {{ sp.below }}{% endif %}{% endmacro %}
+{% macro in_input(p) %}{{ inside(p.rows, "sce_y") }}{% if (p.rows.least is not none or p.rows.below is not none) and (p.columns.least is not none or p.columns.below is not none) %} && {% endif %}{{ inside(p.columns, "sce_x") }}{% endmacro %}
+{% macro start(sp) %}{% if sp.start %}{{ part(sp.start) }}{% else %}0{% endif %}{% endmacro %}
 {% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
 {% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
 {% macro operand(o, acc) %}({{ swtype(acc) }}({{ at(o.read) }}){{ minus(o.zero_point) }}){% endmacro %}
@@ -237,6 +241,46 @@ public enum {{ struct_name }} {
                     break
                 }
             }
+{% elif c.kind == "pool" %}
+{# A pool (docs/adr/0177, step 7): the elements of the window at `sce_y`
+   and `sce_x` of the padded input that are of the input, folded into the
+   greatest, or summed less the input's zero point and scaled by the
+   multiplier, rounding term and shift that divide by their number, picked
+   by the window's place where windows hold different numbers. #}
+{% set p = c.pool %}
+{% set f = p.fold %}
+            let sce_top = {{ start(p.rows) }}
+            let sce_left = {{ start(p.columns) }}
+            var sce_acc: Int64 = {{ lit64(f.least) if f.kind == "max" else 0 }}
+            for sce_y in sce_top..<(sce_top + {{ p.rows.kernel }}) {
+                for sce_x in sce_left..<(sce_left + {{ p.columns.kernel }}) {
+{% if p.rows.least is not none or p.rows.below is not none or p.columns.least is not none or p.columns.below is not none %}
+                    if {{ in_input(p) }} {
+{% else %}
+                    do {
+{% endif %}
+                        let sce_value = {{ wide(p.input) }}
+{% if f.kind == "max" %}
+                        if sce_value > sce_acc {
+                            sce_acc = sce_value
+                        }
+{% else %}
+                        sce_acc += sce_value{{ minus(f.input_zp) }}
+{% endif %}
+                    }
+                }
+            }
+{% if f.kind == "max" %}
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_acc") }}
+{% else %}
+{% if f.position %}
+            let sce_position = {{ part(f.position) }}
+{% endif %}
+            let sce_scaled: Int64 = sce_acc * {{ pick_at(f.multiplier, "sce_position") }} + {{ pick_at(f.round, "sce_position") }}
+            let sce_result: Int64 = (sce_scaled >> {{ pick_at(f.shift, "sce_position") }}){{ plus(f.output_zp) }}
+            let sce_clipped: Int64 = {{ clip("sce_result", f.least, f.most) }}
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_clipped") }}
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
             let sce_value: Int64 = {% if r.mask is not none %}({{ wide(r.input) }} & {{ lit64(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp) }}

@@ -33,7 +33,11 @@
    dimension is of the input (`within`), and writes its `pad` elsewhere;
    CONCAT reads the input whose coordinates along the axis hold the
    element's. #}
-{% macro pick(c) %}{% if c.one is not none %}{{ c.one }}{% else %}({{ c.each | join(", ") }})[sce_channel]{% endif %}{% endmacro %}
+{% macro pick_at(c, i) %}{% if c.one is not none %}{{ c.one }}{% else %}({{ c.each | join(", ") }})[{{ i }}]{% endif %}{% endmacro %}
+{% macro pick(c) %}{{ pick_at(c, "sce_channel") }}{% endmacro %}
+{% macro inside(sp, v) %}{% if sp.least is not none %}{{ v }} >= {{ sp.least }}{% if sp.below is not none %} and {% endif %}{% endif %}{% if sp.below is not none %}{{ v }} < {{ sp.below }}{% endif %}{% endmacro %}
+{% macro in_input(p) %}{{ inside(p.rows, "sce_y") }}{% if (p.rows.least is not none or p.rows.below is not none) and (p.columns.least is not none or p.columns.below is not none) %} and {% endif %}{{ inside(p.columns, "sce_x") }}{% endmacro %}
+{% macro start(sp) %}{% if sp.start %}{{ part(sp.start) }}{% else %}0{% endif %}{% endmacro %}
 {% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
 {% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
 {% macro operand(o) %}{% if o.zero_point == 0 %}{{ at(o.read) }}{% else %}({{ at(o.read) }}{{ minus(o.zero_point) }}){% endif %}{% endmacro %}
@@ -219,6 +223,46 @@ def {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: Sequence[{{ pyt
             if {{ at(c.index) }}{% if c.row %} + {{ part(c.row) }}{% endif %} == {{ part(c.at) }}:
                 {{ s.ident }}[sce_o] = {{ at(c.input) }}
                 break
+{% elif c.kind == "pool" %}
+{# A pool (docs/adr/0177, step 7): the elements of the window at `sce_y`
+   and `sce_x` of the padded input that are of the input, folded into the
+   greatest, or summed less the input's zero point and scaled by the
+   multiplier, rounding term and shift that divide by their number, picked
+   by the window's place where windows hold different numbers. #}
+{% set p = c.pool %}
+{% set f = p.fold %}
+        sce_top = {{ start(p.rows) }}
+        sce_left = {{ start(p.columns) }}
+        sce_acc = {{ f.least if f.kind == "max" else 0 }}
+        for sce_y in range(sce_top, sce_top + {{ p.rows.kernel }}):
+            for sce_x in range(sce_left, sce_left + {{ p.columns.kernel }}):
+{% if p.rows.least is not none or p.rows.below is not none or p.columns.least is not none or p.columns.below is not none %}
+                if {{ in_input(p) }}:
+                    sce_value = {{ at(p.input) }}
+{% if f.kind == "max" %}
+                    if sce_value > sce_acc:
+                        sce_acc = sce_value
+{% else %}
+                    sce_acc += sce_value{{ minus(f.input_zp) }}
+{% endif %}
+{% else %}
+                sce_value = {{ at(p.input) }}
+{% if f.kind == "max" %}
+                if sce_value > sce_acc:
+                    sce_acc = sce_value
+{% else %}
+                sce_acc += sce_value{{ minus(f.input_zp) }}
+{% endif %}
+{% endif %}
+{% if f.kind == "max" %}
+        {{ s.ident }}[sce_o] = sce_acc
+{% else %}
+{% if f.position %}
+        sce_position = {{ part(f.position) }}
+{% endif %}
+        sce_result = ((sce_acc * {{ pick_at(f.multiplier, "sce_position") }} + {{ pick_at(f.round, "sce_position") }}) >> {{ pick_at(f.shift, "sce_position") }}){{ plus(f.output_zp) }}
+        {{ s.ident }}[sce_o] = {{ clip("sce_result", f.least, f.most) }}
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         sce_value = {% if r.mask is not none %}({{ at(r.input) }} & {{ r.mask }}){% else %}{{ at(r.input) }}{% endif %}{{ minus(r.input_zp) }}

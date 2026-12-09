@@ -41,8 +41,9 @@ pub enum Admission<T> {
 /// refusal names them: the first set, then the elementwise operators in the
 /// order the specification states them, then the reductions, CAST, TABLE,
 /// REVERSE and TRANSPOSE, then CONST_SHAPE and the data layout operators
-/// that read a `shape_t` or a list of inputs, then GATHER and SCATTER.
-pub const ADMITTED_OPERATORS: [Operator; 47] = [
+/// that read a `shape_t` or a list of inputs, then GATHER and SCATTER, then
+/// the pooling operators.
+pub const ADMITTED_OPERATORS: [Operator; 49] = [
     Operator::Const,
     Operator::Identity,
     Operator::Reshape,
@@ -90,6 +91,8 @@ pub const ADMITTED_OPERATORS: [Operator; 47] = [
     Operator::Tile,
     Operator::Gather,
     Operator::Scatter,
+    Operator::AvgPool2d,
+    Operator::MaxPool2d,
 ];
 
 /// The data types of PRO-INT and its Complete extensions, in the order a
@@ -173,13 +176,11 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 24] = [
 
 /// Every other operator the specification defines, which the accepted set
 /// grows to hold one at a time (docs/adr/0177, D4).
-const OTHER_OPERATORS: [&str; 23] = [
-    "AVG_POOL2D",
+const OTHER_OPERATORS: [&str; 21] = [
     "CONV2D",
     "CONV3D",
     "DEPTHWISE_CONV2D",
     "FFT2D",
-    "MAX_POOL2D",
     "RFFT2D",
     "TRANSPOSE_CONV2D",
     "ERF",
@@ -292,7 +293,9 @@ pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'stat
             | Operator::Clamp
             | Operator::Matmul
             | Operator::Argmax
-            | Operator::Table => Some("EXT-INT16"),
+            | Operator::Table
+            | Operator::AvgPool2d
+            | Operator::MaxPool2d => Some("EXT-INT16"),
             Operator::Const
             | Operator::Identity
             | Operator::Reshape
@@ -504,6 +507,20 @@ const SCATTER_ARGUMENTS: [Argument; 4] = [
     input("input"),
     optional(constant_input("row_count")),
 ];
+const AVG_POOL2D_ARGUMENTS: [Argument; 6] = [
+    input("input"),
+    constant_input("input_zp"),
+    constant_input("output_zp"),
+    attribute("kernel", AttributeType::I32List),
+    attribute("stride", AttributeType::I32List),
+    attribute("pad", AttributeType::I32List),
+];
+const MAX_POOL2D_ARGUMENTS: [Argument; 4] = [
+    input("input"),
+    attribute("kernel", AttributeType::I32List),
+    attribute("stride", AttributeType::I32List),
+    attribute("pad", AttributeType::I32List),
+];
 const CAST_ARGUMENTS: [Argument; 2] = [
     input("input"),
     attribute("input_unsigned", AttributeType::Bool),
@@ -514,8 +531,10 @@ impl Operator {
     /// argument table states them. The `values` of CONST and of CONST_SHAPE
     /// are their attribute; RESHAPE's
     /// `shape`, a `shape_t` compile time constant, is its output's shape; the
-    /// `nan_mode` of CLAMP, ARGMAX, MAXIMUM, MINIMUM, REDUCE_MAX and
-    /// REDUCE_MIN, which no integer type reads, is not one. GATHER's and
+    /// `nan_mode` of CLAMP, ARGMAX, MAXIMUM, MINIMUM, REDUCE_MAX, REDUCE_MIN
+    /// and MAX_POOL2D, which no integer type reads, is not one, nor is
+    /// AVG_POOL2D's `acc_type`, which every mode of an integer type must
+    /// write as INT32, the `acc_t` its table gives it. GATHER's and
     /// SCATTER's `row_count` is optional, 1 where it is left out.
     pub const fn arguments(self) -> &'static [Argument] {
         match self {
@@ -565,6 +584,8 @@ impl Operator {
             Operator::Tile => &TILE_ARGUMENTS,
             Operator::Gather => &GATHER_ARGUMENTS,
             Operator::Scatter => &SCATTER_ARGUMENTS,
+            Operator::AvgPool2d => &AVG_POOL2D_ARGUMENTS,
+            Operator::MaxPool2d => &MAX_POOL2D_ARGUMENTS,
         }
     }
 }

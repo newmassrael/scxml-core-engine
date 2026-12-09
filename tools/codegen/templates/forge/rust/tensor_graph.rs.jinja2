@@ -24,7 +24,12 @@
 {% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% else %}{{ v }}{% endif %}{% endmacro %}
 {% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
 {% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
-{% macro pick(c) %}{% if c.one is not none %}{{ c.one }}{% else %}[{{ c.each | join(", ") }}][sce_channel]{% endif %}{% endmacro %}
+{% macro pick_at(c, i) %}{% if c.one is not none %}{{ c.one }}{% else %}[{{ c.each | join(", ") }}][{{ i }}]{% endif %}{% endmacro %}
+{% macro pick(c) %}{{ pick_at(c, "sce_channel") }}{% endmacro %}
+{% macro inside(sp, v) %}{% if sp.least is not none and sp.below is not none %}({{ sp.least }}..{{ sp.below }}).contains(&{{ v }}){% elif sp.least is not none %}{{ v }} >= {{ sp.least }}{% elif sp.below is not none %}{{ v }} < {{ sp.below }}{% endif %}{% endmacro %}
+{% macro in_input(p) %}{{ inside(p.rows, "sce_y") }}{% if (p.rows.least is not none or p.rows.below is not none) and (p.columns.least is not none or p.columns.below is not none) %} && {% endif %}{{ inside(p.columns, "sce_x") }}{% endmacro %}
+{% macro start(sp) %}{% if sp.start %}{{ part(sp.start) }}{% else %}0{% endif %}{% endmacro %}
+{% macro take(f, r) %}{% if f.kind == "max" %}sce_acc = sce_acc.max(i64::from({{ at(r) }})){% else %}sce_acc += i64::from({{ at(r) }}){{ minus(f.input_zp) }}{% endif %}{% endmacro %}
 {% macro from_fn(reads) %}::core::array::from_fn(|{% if reads %}sce_o{% else %}_{% endif %}|{% endmacro %}
 {% macro operand(o, acc) %}{% if o.zero_point == 0 %}{{ acc }}::from({{ at(o.read) }}){% else %}({{ acc }}::from({{ at(o.read) }}){{ minus(o.zero_point) }}){% endif %}{% endmacro %}
 {% macro widened(r) %}{% if r.held == "i64" %}{{ at(r) }}{% else %}i64::from({{ at(r) }}){% endif %}{% endmacro %}
@@ -224,6 +229,43 @@ pub fn {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: &[{{ p.held 
         (0..{{ c.length }})
             .find(|&sce_i| {{ at(c.index) }} as usize{% if c.row %} + {{ part(c.row) }}{% endif %} == {{ part(c.at) }})
             .map_or({{ at(c.from) }}, |sce_i| {{ at(c.input) }})
+    });
+{% elif c.kind == "pool" %}
+{# A pool (docs/adr/0177, step 7): the elements of the window at `sce_y`
+   and `sce_x` of the padded input that are of the input, folded into the
+   greatest, or summed less the input's zero point and scaled by the
+   multiplier, rounding term and shift that divide by their number, picked
+   by the window's place where windows hold different numbers. #}
+{% set p = c.pool %}
+{% set f = p.fold %}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
+        let sce_top = {{ start(p.rows) }};
+        let sce_left = {{ start(p.columns) }};
+        let mut sce_acc: i64 = {{ f.least if f.kind == "max" else 0 }};
+        for sce_y in sce_top..sce_top + {{ p.rows.kernel }} {
+            for sce_x in sce_left..sce_left + {{ p.columns.kernel }} {
+{% if p.rows.least is not none or p.rows.below is not none or p.columns.least is not none or p.columns.below is not none %}
+                if {{ in_input(p) }} {
+                    {{ take(f, p.input) }};
+                }
+{% else %}
+                {{ take(f, p.input) }};
+{% endif %}
+            }
+        }
+{% if f.kind == "max" %}
+        sce_acc as {{ s.held }}
+{% else %}
+{% if f.position %}
+        let sce_position = {{ part(f.position) }};
+{% endif %}
+        let sce_scaled = (sce_acc * {{ pick_at(f.multiplier, "sce_position") }} + {{ pick_at(f.round, "sce_position") }}) >> {{ pick_at(f.shift, "sce_position") }};
+{% if f.output_zp == 0 %}
+        sce_scaled.clamp({{ f.least }}, {{ f.most }}) as {{ s.held }}
+{% else %}
+        (sce_scaled{{ plus(f.output_zp) }}).clamp({{ f.least }}, {{ f.most }}) as {{ s.held }}
+{% endif %}
+{% endif %}
     });
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}

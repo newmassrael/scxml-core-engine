@@ -45,6 +45,7 @@ use crate::ops::{
     check_clamp, check_reshape, plan_argmax, plan_matmul, plan_rescale, MatmulPlan, Rescale,
     RescalePlan, RoundingMode,
 };
+use crate::pool::{averaged, plan_avg_pool2d, plan_max_pool2d, AvgPlan, Pooling, Window};
 use crate::reduce::{plan_reduce, Reduction};
 use crate::scatter_gather::{
     gathered_row, plan_gather, plan_scatter, scattered_row, written_twice, Rows,
@@ -1310,4 +1311,105 @@ pub fn scatter(
             Ok(found)
         },
     )
+}
+
+/// The dimensions along which the bounds of a pooling operator's output
+/// vary: its batches and its channels where the input's vary along them,
+/// and each of its spatial coordinates, whose windows hold fewer elements at
+/// the input's edges.
+fn pooled_extents(input: &Bounds, pooling: Pooling) -> Vec<usize> {
+    vec![
+        if input.varies_along(4, 0) {
+            pooling.n
+        } else {
+            1
+        },
+        pooling.output[0],
+        pooling.output[1],
+        if input.varies_along(4, 3) {
+            pooling.c
+        } else {
+            1
+        },
+    ]
+}
+
+/// MAX_POOL2D's bounds: the greatest element of a window is at least the
+/// greatest of its elements' least values and at most the greatest of their
+/// most values.
+pub fn max_pool2d(input: &Bounds, window: Window<'_>, shape: &[usize]) -> Result<Bounds, Invalid> {
+    let in_out_t = input.dtype;
+    let pooling = plan_max_pool2d(
+        input.tensor_type(),
+        window,
+        TensorType {
+            dtype: in_out_t,
+            shape,
+        },
+    )?;
+    let extents = pooled_extents(input, pooling);
+    tabulate(Operator::MaxPool2d, in_out_t, shape, extents, |index| {
+        let (rows, columns) = (pooling.span(0, index[1]), pooling.span(1, index[2]));
+        let mut acc = Interval::exactly(in_out_t.minimum_s());
+        for y in rows.0..rows.1 {
+            for x in columns.0..columns.1 {
+                let value = input.at(&[index[0], y, x, index[3]]);
+                acc = Interval {
+                    least: acc.least.max(value.least),
+                    most: acc.most.max(value.most),
+                };
+            }
+        }
+        Ok(acc)
+    })
+}
+
+/// AVG_POOL2D's bounds: each element of a window less the input's zero point,
+/// summed in `i32_t`, where `apply_sub_s` and `apply_add_s` require each
+/// difference and each partial sum to stay in it, then divided by the number
+/// of the window's elements, plus the output's zero point and clipped, a
+/// division nondecreasing in the sum whose `REQUIRE`s hold on an interval
+/// where they hold at its ends.
+pub fn avg_pool2d(
+    input: &Bounds,
+    input_zp: &Tensor,
+    output_zp: &Tensor,
+    window: Window<'_>,
+    shape: &[usize],
+) -> Result<Bounds, Invalid> {
+    let operator = Operator::AvgPool2d;
+    let in_out_t = input.dtype;
+    let AvgPlan {
+        pooling,
+        input_zp,
+        output_zp,
+    } = plan_avg_pool2d(
+        input.tensor_type(),
+        input_zp,
+        output_zp,
+        window,
+        TensorType {
+            dtype: in_out_t,
+            shape,
+        },
+    )?;
+    let extents = pooled_extents(input, pooling);
+    tabulate(operator, in_out_t, shape, extents, |index| {
+        let (oy, ox) = (index[1], index[2]);
+        let (rows, columns) = (pooling.span(0, oy), pooling.span(1, ox));
+        let mut acc = Interval::exactly(0);
+        for y in rows.0..rows.1 {
+            for x in columns.0..columns.1 {
+                let value = monotone(input.at(&[index[0], y, x, index[3]]), |value| {
+                    apply_sub_s(operator, DType::I32, value, input_zp)
+                })?;
+                acc = Interval {
+                    least: apply_add_s(operator, DType::I32, acc.least, value.least)?,
+                    most: apply_add_s(operator, DType::I32, acc.most, value.most)?,
+                };
+            }
+        }
+        let count = pooling.count(oy, ox);
+        monotone(acc, |acc| averaged(acc, count, output_zp, in_out_t))
+    })
 }

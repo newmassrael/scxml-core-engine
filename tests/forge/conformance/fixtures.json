@@ -4855,6 +4855,11 @@
       "name": "tensor_graph_gather",
       "kind": "tensor-graph",
       "ref_section": "tensor_graphs"
+    },
+    {
+      "name": "tensor_graph_pool",
+      "kind": "tensor-graph",
+      "ref_section": "tensor_graphs"
     }
   ]
 }

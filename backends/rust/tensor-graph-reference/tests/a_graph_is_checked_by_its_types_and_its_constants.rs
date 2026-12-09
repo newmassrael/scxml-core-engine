@@ -455,6 +455,15 @@ fn an_attribute_is_of_the_type_its_argument_table_states() {
     assert_eq!(of(Operator::Concat, "input1"), Some(Role::InputList));
     assert_eq!(of(Operator::Gather, "indices"), Some(Role::Input));
     assert_eq!(
+        of(Operator::AvgPool2d, "input_zp"),
+        Some(Role::ConstantInput)
+    );
+    assert_eq!(
+        of(Operator::MaxPool2d, "pad"),
+        Some(Role::Attribute(AttributeType::I32List))
+    );
+    assert_eq!(of(Operator::MaxPool2d, "input_zp"), None);
+    assert_eq!(
         of(Operator::Scatter, "row_count"),
         Some(Role::ConstantInput)
     );

@@ -58,6 +58,7 @@ const TABLE: &str = "tensor_graph_table";
 const LAYOUT: &str = "tensor_graph_layout";
 const SHAPE: &str = "tensor_graph_shape";
 const GATHER: &str = "tensor_graph_gather";
+const POOL: &str = "tensor_graph_pool";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -399,6 +400,8 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
                     "TILE",
                     "GATHER",
                     "SCATTER",
+                    "AVG_POOL2D",
+                    "MAX_POOL2D",
                 ]
             );
         }
@@ -2117,6 +2120,161 @@ fn a_gather_or_a_scatter_is_admitted_only_where_no_index_leaves_its_rows() {
     }
 }
 
+/// Every lane reads a pooled element at the window's coordinates `sce_y` and
+/// `sce_x` of the padded input, moved back by the padding before it and
+/// kept where they are of the input; an average whose windows hold different
+/// numbers of elements picks its scale by the window's place.
+#[test]
+fn every_lane_spells_a_pool() {
+    let path = resource_dir().join(format!("{POOL}.scxml"));
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    for &language in Language::ALL {
+        let unit = sce_build::compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers the graph: {e}"))
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit");
+        let (div, and) = match language {
+            Language::Python => ("//", "and"),
+            _ => ("/", "&&"),
+        };
+        let mut lines = vec![
+            // AVG_POOL2D of [1, 5, 5, 2] by a kernel of 3, a stride of 2 and
+            // a padding of 1 around: the windows begin at twice the row and
+            // the column, and the scale is picked by the window's place.
+            "[sce_o % 2 + sce_y * 10 + sce_x * 2 - 12]".to_string(),
+            format!("sce_o {div} 6 * 2"),
+            format!("sce_o {div} 2 % 3 * 2"),
+            format!("sce_o {div} 2"),
+            "1908874355".to_string(),
+            // MAX_POOL2D of the same input padded after it alone.
+            "[sce_o % 2 + sce_y * 10 + sce_x * 2]".to_string(),
+            "sce_y < 5".to_string(),
+            // AVG_POOL2D of [2, 4, 4, 1] by whole windows of 4 elements:
+            // one scale.
+            format!("[sce_o {div} 4 * 16 + sce_y * 4 + sce_x]"),
+            "1073741825".to_string(),
+            // MAX_POOL2D of the same input padded around.
+            format!("[sce_o {div} 16 * 16 + sce_y * 4 + sce_x - 5]"),
+        ];
+        lines.push(if language == Language::Rust {
+            "if (1..6).contains(&sce_y) && (1..6).contains(&sce_x)".to_string()
+        } else {
+            format!("sce_y >= 1 {and} sce_y < 6 {and} sce_x >= 1 {and} sce_x < 6")
+        });
+        for line in lines {
+            assert!(
+                unit.contains(&line),
+                "{language:?} spells {line:?}:\n{unit}"
+            );
+        }
+    }
+}
+
+/// A pooling operator is held to its check, and AVG_POOL2D's sum to
+/// `i32_t` over the graph's domain: a window of 257 by 257 `i16_t`
+/// elements may sum past it, and the input at its least shows it.
+#[test]
+fn a_pool_is_admitted_only_where_its_window_and_its_sum_hold() {
+    let pooled = |dtype: &str, shape: &str, zero: &str, window: &str, output: &str| {
+        graph_of(
+            "PRO-INT",
+            &[
+                port("x", "in", dtype, shape),
+                port("y", "out", dtype, output),
+            ]
+            .join("\n"),
+            &format!(
+                r#"  <sce:op operator="CONST" output="zp" dtype="{dtype}" shape="[1]">{zero}</sce:op>
+  <sce:op operator="AVG_POOL2D" output="y" dtype="{dtype}" shape="{output}" input="x" input_zp="zp" output_zp="zp" {window}/>"#
+            ),
+        )
+    };
+    let fits = r#"kernel="[2, 2]" stride="[2, 2]" pad="[0, 0, 0, 0]""#;
+    let read = parsed(&pooled("i16_t", "[1, 4, 4, 1]", "0", fits, "[1, 2, 2, 1]"));
+    assert_eq!(model(&read).extensions, ["EXT-INT16"]);
+    assert_eq!(
+        model(&read).ops[1].argument("kernel"),
+        Some(&TensorArgumentValue::Integers(vec![2, 2]))
+    );
+    checked(&pooled("i16_t", "[1, 4, 4, 1]", "0", fits, "[1, 2, 2, 1]"))
+        .expect("an average of four i16_t elements holds");
+    match validation(
+        checked(&pooled("i16_t", "[1, 4, 4, 1]", "1", fits, "[1, 2, 2, 1]"))
+            .expect_err("an i16_t zero point is 0")
+            .error,
+    ) {
+        ValidationError::TensorGraphShapeMismatch { element, condition } => {
+            assert_eq!(element, "<sce:op output=\"y\">");
+            assert_eq!(
+                condition,
+                "AVG_POOL2D: ERROR_IF: !is_same<in_out_t,i8_t>() && input_zp != 0"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    match validation(
+        checked(&pooled(
+            "i8_t",
+            "[1, 4, 4, 1]",
+            "0",
+            r#"kernel="[2, 2]" stride="[2, 2]" pad="[2, 0, 0, 0]""#,
+            "[1, 3, 2, 1]",
+        ))
+        .expect_err("a padding of the kernel holds no element of the input")
+        .error,
+    ) {
+        ValidationError::TensorGraphShapeMismatch { condition, .. } => {
+            assert_eq!(
+                condition,
+                "AVG_POOL2D: ERROR_IF: pad_top >= kernel_y || pad_bottom >= kernel_y"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let wide = pooled(
+        "i16_t",
+        "[1, 257, 257, 1]",
+        "0",
+        r#"kernel="[257, 257]" stride="[1, 1]" pad="[0, 0, 0, 0]""#,
+        "[1, 1, 1, 1]",
+    );
+    let refusal = checked(&wide).expect_err("the sum of the window may leave i32_t");
+    assert_eq!(
+        code_of(&refusal.error),
+        DiagnosticCode::TensorGraphUnpredictableReachable
+    );
+    match validation(refusal.error) {
+        ValidationError::TensorGraphUnpredictableReachable {
+            condition, witness, ..
+        } => {
+            assert_eq!(
+                condition,
+                "AVG_POOL2D: REQUIRE: apply_add_s: a + b is a value of in_t"
+            );
+            assert_eq!(witness.as_deref(), Some("x at -32768 in every element"));
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let greatest = graph_of(
+        "PRO-INT",
+        &[
+            port("x", "in", "i16_t", "[1, 257, 257, 1]"),
+            port("y", "out", "i16_t", "[1, 1, 1, 1]"),
+        ]
+        .join("\n"),
+        r#"  <sce:op operator="MAX_POOL2D" output="y" dtype="i16_t" shape="[1, 1, 1, 1]" input="x" kernel="[257, 257]" stride="[1, 1]" pad="[0, 0, 0, 0]"/>"#,
+    );
+    checked(&greatest).expect("the greatest element of a window needs no sum");
+}
+
 /// The oracle of the numerical harness (`tensor_graphs` of
 /// tests/forge/conformance/numerical_reference.json), which every lane that
 /// lowers a tensor graph is held to bit for bit, is the reference evaluator's
@@ -2140,6 +2298,7 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
         (LAYOUT, 5, 2),
         (SHAPE, 5, 2),
         (GATHER, 5, 2),
+        (POOL, 5, 0),
     ];
     let mut graphs: Vec<&str> = oracle["tensor_graphs"]
         .as_object()
