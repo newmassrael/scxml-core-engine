@@ -268,6 +268,48 @@ fn every_lane_but_rust_refuses_a_view_held_by_name() {
     );
 }
 
+/// docs/adr/0151, D7 and D10: `sce-codegen model --self-composed` writes the
+/// self-composition of a machine that holds a view with a viewer, and refuses it
+/// beside another module's flag, since stdout holds one module. Red if the flag
+/// writes another module, or is taken together with `--flat`.
+#[test]
+fn the_self_composition_is_written_by_its_flag() {
+    let desk = repo_root().join("sce-build/tests/fixtures/formal_properties/view_desk.scxml");
+    let model = |extra: &[&str]| {
+        Command::new(sce_codegen_bin())
+            .arg("model")
+            .arg(&desk)
+            .args([
+                "--outside",
+                "setup",
+                "--queue-slots",
+                "1",
+                "--delayed-slots",
+                "1",
+            ])
+            .args(extra)
+            .output()
+            .expect("invoke sce-codegen")
+    };
+    let written = model(&["--module", "ViewDesk", "--self-composed"]);
+    let text = String::from_utf8_lossy(&written.stdout);
+    assert!(
+        written.status.success(),
+        "the desk is composed:\n{}",
+        String::from_utf8_lossy(&written.stderr)
+    );
+    assert!(
+        text.starts_with("---- MODULE ViewDeskSelfComposed ----\n"),
+        "the self-composed module:\n{text}"
+    );
+    assert!(text.contains("\nEXTENDS ViewDesk, View\n"), "{text}");
+    let both = model(&["--self-composed", "--flat"]);
+    assert!(
+        !both.status.success(),
+        "--self-composed and --flat are refused together"
+    );
+}
+
 /// docs/adr/0151, D9: a view with no viewer is a field every expression reads,
 /// which the model does not compute, so it refuses the variable as that construct
 /// (step 4 of the ADR's order, item 28). Red if the model writes `board` as a

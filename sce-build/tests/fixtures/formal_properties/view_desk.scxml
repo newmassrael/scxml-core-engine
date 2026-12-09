@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, step 4 of its order, item 32: a desk that holds the view
+     view_desk_tasks for each person. setup writes two projects, person 1 the
+     viewer of the first and person 2 of the second, and one task of the second
+     project. Person 1 may not read the second project, so the task is in its
+     value with no project; the self-composition removes the second project from
+     one copy and finds the value the same (ViewDeskSelfComposed of
+     docs/formal/models.json), and finds it changed when either part of the
+     plan's rule is taken out. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="view_desk">
+  <sce:import kind="event-schema" src="view_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="view_desk_project.scxml" as="Project"/>
+  <sce:import kind="event-schema" src="view_desk_tuple.scxml" as="Tuple"/>
+  <sce:import kind="event-schema" src="view_desk_row.scxml" as="Row"/>
+  <sce:import kind="view" src="view_desk_tasks.scxml" as="Desk"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint8, record:Task&gt;[desk_tasks=1]"/>
+    <data id="projects" sce:type="map&lt;uint8, record:Project&gt;[desk_projects=2]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[desk_tuples=2]"/>
+    <data id="task" sce:type="record:Task">
+      <sce:set name="project" expr="2"/>
+    </data>
+    <data id="project" sce:type="record:Project">
+      <sce:set name="title" expr="'p'"/>
+    </data>
+    <data id="first" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="1"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="1"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="second" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="2"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="2"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="desk" sce:view="Desk">
+      <sce:bind table="tasks" expr="tasks"/>
+      <sce:bind table="projects" expr="projects"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="open">
+    <transition event="setup" type="internal">
+      <sce:put target="projects" key="1" expr="project"/>
+      <sce:put target="projects" key="2" expr="project"/>
+      <sce:put target="tuples" key="first"/>
+      <sce:put target="tuples" key="second"/>
+      <sce:put target="tasks" key="1" expr="task"/>
+    </transition>
+  </state>
+</scxml>

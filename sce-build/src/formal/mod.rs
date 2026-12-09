@@ -181,6 +181,7 @@ pub mod seam_rule;
 pub mod seam_rule_c11;
 pub mod seam_verus;
 pub mod seams;
+pub mod self_composed;
 pub mod shards;
 pub mod signals;
 pub mod snowcat;

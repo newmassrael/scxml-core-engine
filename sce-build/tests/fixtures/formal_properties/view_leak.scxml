@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D10, step 4 of its order, item 32: the desk of
+     view_desk.scxml that, on count, publishes how many projects it holds in
+     seen, a variable it declares out. The projects are a filtered table, so a
+     copy without a project a viewer may not read publishes another count:
+     MachineNoninterference of ViewLeakSelfComposed is broken. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="view_leak">
+  <sce:import kind="event-schema" src="view_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="view_desk_project.scxml" as="Project"/>
+  <sce:import kind="event-schema" src="view_desk_tuple.scxml" as="Tuple"/>
+  <sce:import kind="event-schema" src="view_desk_row.scxml" as="Row"/>
+  <sce:import kind="view" src="view_desk_tasks.scxml" as="Desk"/>
+  <datamodel>
+    <data id="tasks" sce:type="map&lt;uint8, record:Task&gt;[desk_tasks=1]"/>
+    <data id="projects" sce:type="map&lt;uint8, record:Project&gt;[desk_projects=2]"/>
+    <data id="tuples" sce:type="set&lt;record:Tuple&gt;[desk_tuples=2]"/>
+    <data id="task" sce:type="record:Task">
+      <sce:set name="project" expr="2"/>
+    </data>
+    <data id="project" sce:type="record:Project">
+      <sce:set name="title" expr="'p'"/>
+    </data>
+    <data id="first" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="1"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="1"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="second" sce:type="record:Tuple">
+      <sce:set name="object_type" expr="'project'"/>
+      <sce:set name="object_id" expr="2"/>
+      <sce:set name="relation" expr="'viewer'"/>
+      <sce:set name="subject_type" expr="'person'"/>
+      <sce:set name="subject_id" expr="2"/>
+      <sce:set name="subject_relation" expr="''"/>
+    </data>
+    <data id="seen" sce:type="uint8" expr="0" sce:direction="out"/>
+    <data id="desk" sce:view="Desk">
+      <sce:bind table="tasks" expr="tasks"/>
+      <sce:bind table="projects" expr="projects"/>
+      <sce:bind view="Access" table="tuples" expr="tuples"/>
+    </data>
+  </datamodel>
+  <state id="open">
+    <transition event="setup" type="internal">
+      <sce:put target="projects" key="1" expr="project"/>
+      <sce:put target="projects" key="2" expr="project"/>
+      <sce:put target="tuples" key="first"/>
+      <sce:put target="tuples" key="second"/>
+      <sce:put target="tasks" key="1" expr="task"/>
+    </transition>
+    <transition event="count" type="internal">
+      <assign location="seen" expr="0"/>
+      <foreach array="projects" item="each" sce:key="at">
+        <assign location="seen" expr="seen + 1"/>
+      </foreach>
+    </transition>
+  </state>
+</scxml>

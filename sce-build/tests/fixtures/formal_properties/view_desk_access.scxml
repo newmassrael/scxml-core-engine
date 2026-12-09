@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The relations of the desk of docs/adr/0151, D5: who may view a project
+     is who the tuples name its viewer. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="view_desk_access">
+  <sce:import kind="event-schema" src="view_desk_tuple.scxml" as="Tuple"/>
+  <sce:table name="tuples" type="set&lt;record:Tuple&gt;[desk_tuples=2]"/>
+  <sce:relation name="viewer" object="project">
+    <sce:direct/>
+  </sce:relation>
+</scxml>

@@ -4696,6 +4696,16 @@ enum Commands {
         /// candidate too.
         #[arg(long, conflicts_with_all = ["jani", "flat", "timed", "assumptions"])]
         houdini: bool,
+        /// Write the document's self-composed module instead (docs/adr/0151,
+        /// D7 and D10): two copies of the module that take the same events
+        /// from outside and whose data differ by what a viewer may not read,
+        /// with the specification and the invariant of each statement of two
+        /// runs. A machine that holds no view with a viewer is refused.
+        #[arg(
+            long,
+            conflicts_with_all = ["jani", "flat", "timed", "assumptions", "houdini"]
+        )]
+        self_composed: bool,
         /// An event that may come from outside, one flag per event: the
         /// module's table of names holds it, so a manifest's `outside` may
         /// name it (docs/adr/0156, D17), and with `--jani` the configuration's
@@ -5639,6 +5649,7 @@ pub fn main() {
             timed,
             assumptions,
             houdini,
+            self_composed,
             outside,
             max_outside,
             features,
@@ -5661,6 +5672,7 @@ pub fn main() {
                 None if timed => ModelText::Timed,
                 None if assumptions => ModelText::Assumptions,
                 None if houdini => ModelText::Houdini,
+                None if self_composed => ModelText::SelfComposed,
                 None => ModelText::Module,
             };
             let slots = crate::formal::document_model::Slots {
@@ -20138,6 +20150,9 @@ enum ModelText<'a> {
     Assumptions,
     /// The Houdini entry of the flat module, as JSON (`--houdini`).
     Houdini,
+    /// The self-composed module, which extends the module
+    /// (`--self-composed`).
+    SelfComposed,
     /// The second encoding, in the environment given (`--jani`).
     Jani(&'a crate::formal::document_jani::Environment),
 }
@@ -20175,6 +20190,9 @@ fn cmd_model(
                 })
             }
             ModelText::Module => crate::formal::document_model::write(model, scxml, options)
+                .map(|written| written.text),
+            ModelText::SelfComposed => crate::formal::document_model::write(&model, scxml, options)
+                .and_then(|written| crate::formal::self_composed::write(&written, scxml))
                 .map(|written| written.text),
         };
     match written {

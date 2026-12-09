@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, step 4 of its order, item 32: every task of the desk,
+     each with the title of its project where the viewer may read the project,
+     and absent where it may not. The tasks are public and the projects are
+     filtered, so the first join is a left join of a filtered table, as
+     task_projects of sce-build/tests/fixtures/view is: a filter that read
+     the projects after the join (FilterFirst out), or a join that met every
+     viewer's projects (JoinOnViewers out), tells the viewer of a project it
+     may not read. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="view_desk_tasks">
+  <sce:import kind="event-schema" src="view_desk_task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="view_desk_project.scxml" as="Project"/>
+  <sce:import kind="event-schema" src="view_desk_row.scxml" as="Row"/>
+  <sce:import kind="view" src="view_desk_access.scxml" as="Access"/>
+  <sce:viewer of="person"/>
+  <sce:table name="tasks" type="map&lt;uint8, record:Task&gt;[desk_tasks=1]" public="true"/>
+  <sce:table name="projects" type="map&lt;uint8, record:Project&gt;[desk_projects=2]">
+    <sce:visible relations="Access" relation="viewer" object="key"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:join table="projects" as="p" on="p.key === t.row.project" kind="left"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="project" expr="p.row.title"/>
+    </sce:select>
+    <sce:order by="task asc"/>
+  </sce:query>
+  <sce:result type="record:Row" key="task" bound="desk_rows=1"/>
+</scxml>

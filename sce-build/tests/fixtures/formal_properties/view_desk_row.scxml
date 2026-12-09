@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A row of the desk of docs/adr/0151, step 4 of its order: a task by its
+     key, and the title of its project, absent where the viewer may read no
+     project of it (a left join). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="view_desk_row"
+       sce:event-name="desk.row">
+  <datamodel>
+    <data id="task" sce:type="uint8" sce:direction="in"/>
+    <data id="project" sce:type="optional&lt;string[4]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

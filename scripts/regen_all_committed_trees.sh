@@ -490,6 +490,19 @@ FORMAL_STATIC_MODELS=(
     "StaticHostCall sce-build/tests/fixtures/static_datamodel/static_host_call.scxml 2 1 retry plan escalate unplan"
 )
 
+# The documents that hold a view with a viewer (docs/adr/0151, step 4 of its
+# order, item 32), each written as FORMAL_STATIC_MODELS's are and as its
+# self-composition, `sce-codegen model --self-composed`, which extends the
+# module and docs/formal/View.tla. docs/formal/models.json declares the runs of
+# each self-composition: the desk's value for a viewer holds against a removal
+# of what the viewer may not read and breaks with either part of the plan's
+# rule out, and the leak publishes a count of a filtered table. One event from
+# outside arrives at a time at both copies, so the external queue holds one.
+FORMAL_VIEW_MODELS=(
+    "ViewDesk sce-build/tests/fixtures/formal_properties/view_desk.scxml 1 1 setup"
+    "ViewLeak sce-build/tests/fixtures/formal_properties/view_leak.scxml 1 1 setup count"
+)
+
 # The second encoding of one of them, the JANI model Storm reads, written by
 # `sce-codegen model --jani` from the same tables (docs/adr/0119, D2), in the
 # environment its configuration gives the module (nothing from outside, as
@@ -537,9 +550,13 @@ write_formal_module() {
     local suffix="$1" module="$2" document="$3" queue_slots="$4" delayed_slots="$5"
     shift 5
     local flag="" written
-    if [ -n "$suffix" ]; then
-        flag="--$(printf '%s' "$suffix" | tr '[:upper:]' '[:lower:]')"
-    fi
+    case "$suffix" in
+        "") ;;
+        # The self-composition of a document that holds a view with a viewer
+        # (docs/adr/0151, D7 and D10), whose flag is two words.
+        SelfComposed) flag="--self-composed" ;;
+        *) flag="--$(printf '%s' "$suffix" | tr '[:upper:]' '[:lower:]')" ;;
+    esac
     written="$(mktemp)"
     if ! "$CODEGEN" model "$document" --module "$module" "$@" ${flag:+"$flag"} \
         --queue-slots "$queue_slots" --delayed-slots "$delayed_slots" >"$written"; then
@@ -592,6 +609,19 @@ step_formal_models() {
         done
         write_formal_model "$module" "$document" "$queue_slots" "$delayed_slots" \
             "${flags[@]}" || return 1
+    done
+
+    stage "Models of the documents that hold a view with a viewer, and their self-compositions"
+    for entry in "${FORMAL_VIEW_MODELS[@]}"; do
+        read -r module document queue_slots delayed_slots outside <<<"$entry"
+        flags=()
+        for event in $outside; do
+            flags+=(--outside "$event")
+        done
+        write_formal_model "$module" "$document" "$queue_slots" "$delayed_slots" \
+            "${flags[@]}" || return 1
+        write_formal_module SelfComposed "$module" "$document" "$queue_slots" \
+            "$delayed_slots" "${flags[@]}" || return 1
     done
 
     stage "The contract modules of seams"
