@@ -432,7 +432,7 @@
       }
     },
     "property_inputs": {
-      "description": "What an obligation of a property reads, each by its sha256: the source hash of the deployment whose binding names the connector, the module of the connector's mechanism, the promise module it refines, and the configuration TLC runs it under.",
+      "description": "What an obligation of a property reads, each by its sha256: the source hash of the deployment whose binding or keyed pool names the connector, the module of the connector's mechanism, the promise module it refines, the configuration TLC runs it under, and each other module the run reads by its name (absent where it reads none).",
       "type": "object",
       "required": [
         "document",
@@ -457,6 +457,17 @@
         "config": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        },
+        "reads": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
         }
       }
     },

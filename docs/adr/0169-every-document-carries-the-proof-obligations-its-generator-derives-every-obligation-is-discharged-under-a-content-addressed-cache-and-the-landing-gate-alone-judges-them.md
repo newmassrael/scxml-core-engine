@@ -682,7 +682,8 @@ tree; step 9 onwards waits where it says.
    `sce-build/tests/a_construct_requires_its_property.rs` with a case per row. Red without it: a view with an audience
    and no `<sce:noninterference>` generates. A row whose property has no checker yet is a grandfather entry of its
    kind (step 6). *(Built: `9f2dc081a27` and `925cce6c495`, the amendment of 2026-12-09: the table, the rows whose
-   construct names its property, and the refusal of a promise the generator does not hold.
+   construct names its property, and the refusal of a promise the generator does not hold; the row of a lease or a
+   fence, item 9.
    `obligation/property-undeclared` and the test of a view with an audience land with ADR 0151 order step 4, item 5
    of that amendment.)*
 10. **A seam is the environment** (D10), after ADR 0156 D17's step 2b and with ADR 0156 D7's contract form: a seam's
@@ -903,8 +904,7 @@ rows that wait owe, `obligation/property-undeclared` among it (item 5), lands wh
    rows of a view and of a filtered table (ADR 0151 order step 4); `subscribable:` in a deployment (ADR 0152 D1); a
    form in which a deployment says that a machine serves another under a promise, for a protocol; a model of a
    document's replicated state; a model of a queue's rows under its full policy (ADR 0157 D5); the blob and its
-   grants (ADR 0153); the outbound exchange (ADR 0150); a reading of which machine of a deployment writes under a
-   lease; and order step 10, for a seam. The manifest lists the kind `property` among the kinds not derived, as
+   grants (ADR 0153); the outbound exchange (ADR 0150); and order step 10, for a seam. The manifest lists the kind `property` among the kinds not derived, as
    derived in part.
 5. **`obligation/property-undeclared` is not added yet.** No row derived here can be used without its declaration,
    since its construct is the declaration, and D16 adds a code in the step that first emits it: the first row whose
@@ -928,6 +928,24 @@ rows that wait owe, `obligation/property-undeclared` among it (item 5), lands wh
    or none by a decision, not by being passed over. Tests: in `sce-build/src/formal/requires.rs`, a connector broken
    each way refused with its reason and a declaration no row holds refused; in `sce-build/src/formal/obligations.rs`,
    a deployment refused over a table without the row of a binding and over a row whose promise module is not held.
+9. **The row of a lease or a fence.** What the row waited for, a reading of which machine of a deployment writes
+   under a lease, is the deployment's own: a machine that declares `sessions:` is a keyed pool, whose every session
+   runs in a transaction of the process that holds its key's lease and is written under the lease's fence (ADR 0107;
+   the refusal of `sessions:` beside `instances: open` names that lease and fence). Its connector is the pool's
+   write, `CheckpointWrite.tla` refining `CheckpointService.tla` (ADR 0115 D12), checked by TLC at the three
+   configurations `docs/formal/models.json` holds to hold: one request with a takeover, two requests with a stop, and
+   the live run. Of each such machine the deployment derives one obligation per configuration, of the node
+   `/topology/<device>/machines/<machine>/sessions`, before those of its bindings. A machine that declares
+   `persistence: checkpoint` and no `sessions:` is not read as one: the tree names no lease of it. The write's runs
+   read four modules beside its own two (`OpenInstances`, `EventJournal`, `AtMostOnceService`,
+   `JournalService`), so a connector holds every module its runs read, the key and the inputs name each, and
+   `requires::kept` refuses a connector whose modules instantiate or extend a module it does not hold, beside the
+   modules TLC holds itself. A keyed pool over a table with no row of a lease is refused as a binding's declaration
+   is (`requires::pooled`). Tests: in `sce-build/tests/a_construct_requires_its_property.rs`, the shelf's two pools
+   to their six obligations through the command; in `sce-build/src/formal/obligations.rs`, the same with their keys
+   shared and the modules read in the inputs, a pool over a table with no row of a lease, and a write whose read
+   module is not held; in `sce-build/src/formal/requires.rs`, a write with no modules read and one holding a module
+   under another name.
 
 ## Sources
 
