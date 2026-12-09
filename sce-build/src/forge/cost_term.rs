@@ -239,6 +239,47 @@ pub fn held(
     }
 }
 
+/// The refusal of a budget a document declares over a cost with no value at
+/// the build's limits: `cost` is the cost's term, or why it has none, and
+/// `written` the budget as the document writes it
+/// ([`crate::forge::budget::DeclaredBudget::written`]). A cost with no value
+/// is never compared with a budget ([`over_budget`]), so a budget declared over
+/// one would read as a bound and bind nothing. `None` for a cost with a value,
+/// and for a budget no document declares: its kind's default, or the reaction
+/// budget of a deployment.
+pub fn unbounded_under_budget(
+    subject: &str,
+    cost: Result<&Term, &str>,
+    budget: Budget,
+    written: &str,
+) -> Option<ValidationError> {
+    if !matches!(budget, Budget::Call(Some(_)) | Budget::Macrostep(Some(_))) {
+        return None;
+    }
+    let why = match cost {
+        Ok(term) if term.at_build().is_some() => return None,
+        Ok(term) => {
+            let unbounded: Vec<String> = term
+                .unbounded_atoms()
+                .into_iter()
+                .map(|atom| format!("`{atom}`"))
+                .collect();
+            format!(
+                "its term `{term}` reads {}, which no bound states",
+                unbounded.join(", ")
+            )
+        }
+        Err(why) => why.to_string(),
+    };
+    Some(ValidationError::ObligationBudgetOverUnboundedCost {
+        subject: subject.to_string(),
+        what: budget.what().to_string(),
+        budget: budget.phrase(),
+        why,
+        written: written.to_string(),
+    })
+}
+
 /// Each bound `term` reads, at its value at this build, as a refusal prints
 /// them: `, `|known|` = 4096 at this build's limits`; empty for a term that reads
 /// none.
