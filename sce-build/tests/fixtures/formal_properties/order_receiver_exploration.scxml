@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D7 and D15: the receiver of order_deploy.yaml, searched with
+     at most two events arriving, a first or a second at any moment. Judged
+     alone each is an event from outside like any other; in a product with
+     the sender it comes off the sender's wire. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="order_receiver_exploration">
+  <sce:machine src="order_receiver.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="receiver.first"/>
+    <sce:event name="receiver.second"/>
+  </sce:outside>
+</scxml>

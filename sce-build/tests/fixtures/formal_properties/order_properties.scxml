@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D15: what the line of order_deploy.yaml promises:
+     the receiver never breaks (ORDER-1). By composition the receiver keeps it
+     under its assumption of the order it is given, which the sender's
+     guarantee of the order it sends in discharges, read where it sent the
+     event that comes, over the wire that keeps the order sent and loses
+     nothing. order_loose_properties.scxml argues the same of
+     order_loose_deploy.yaml, whose binding promises neither. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="order_properties">
+  <sce:deployment src="order_deploy.yaml"/>
+  <sce:contract machine="sender" properties="order_sender_properties.scxml"/>
+  <sce:contract machine="receiver" properties="order_receiver_properties.scxml"/>
+  <sce:discharge assume="RECEIVER-ENV-1" of="receiver" by="SENDER-1" from="sender"/>
+  <sce:guarantee>
+    <sce:always req="ORDER-1" cond="!receiver.In('broken')"/>
+  </sce:guarantee>
+</scxml>
