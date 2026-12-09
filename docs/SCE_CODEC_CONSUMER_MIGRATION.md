@@ -7431,3 +7431,21 @@ the build knows.
   `max_iter` on every `while` statement.
 - A generated tree changes only where a standard algorithm's loop was rewritten (`register_values` counts its values
   first, `merkle_diff` walks a node's children by digit); what each returns is unchanged.
+
+## A call of an algorithm is held to a budget of ticks (ADR 0169, D2 item 5)
+
+Landing: the commits that add this section. What a call of an algorithm costs is now a term of the bounds its document
+states, and the build holds its value at the build's limits to a budget.
+
+- An algorithm whose cost passes its budget is refused before any backend renders it, with the new code
+  `obligation/cost-over-budget`; the message prints the term (`7*|known|^2 + 3*|known| + 6`), the value of each
+  bound it reads and its value in all. The default budget of a call is 2^24 ticks. Make the work smaller, or declare
+  the budget it needs in the signature, `<sce:budget ticks="N"/>`, after the parameters, the return and the
+  postconditions.
+- The standard algorithms whose work needs more declare their budgets now (`causal_cut`, `sheet_settle`,
+  `acl_granted` among them), so a generated tree's `source-hash` and its `SCE-MAP` lines move; what each returns is
+  unchanged.
+- A `match` over `DiagnosticCode` names `ObligationCostOverBudget`. Rust code that builds an `AlgorithmSignature`
+  gives it `budget` (`None` for the default); a `match` over the page's `Word` names `Word::Budget`; code that
+  builds an `ImportContext` gives it `cost` (`None` where nothing reads it). The forge-AST carries `budget` on a
+  signature that declares one, and a pseudo page writes it as `budget N`.
