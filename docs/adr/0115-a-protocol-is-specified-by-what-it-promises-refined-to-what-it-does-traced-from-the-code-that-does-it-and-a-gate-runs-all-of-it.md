@@ -615,26 +615,27 @@ run explores carries each predicate in a variable of its own, a function of the 
 the specification's, and each is read off it. The graph is read a line at a time as TLC writes it: of a predicate asked
 of every state nothing is kept but whether a state broke it, and only where `AG EF` is asked are the steps kept, as the
 numbers of the states they join, with one bit for each such predicate of each state; where it is asked of none, no step
-is read. TLC writes each state whole into the graph, every variable of the machine as it prints it beside the
-predicates, and a line for every step: the pinned TLC (1.7.4) applies no `ALIAS` to the graph, and a `VIEW` is the
-state's fingerprint as well as its label, so a graph of the predicates alone would be a graph of fewer states. So the
-graph never reaches the disk: TLC writes it into a pipe in the run's directory, which the judge reads on a thread of its
-own while TLC searches (on Linux; elsewhere it is a file, read once TLC has ended and removed with the run's directory).
-Written to a file, one consumer's graph took 21 GB of disk in 16 minutes. A part made stronger breaks in a document none
-of whose guarantees is vacuous, and costs nothing: the guarantee is vacuous by the first part, in order, that holds, as
-before. Only what a verdict shows the run of needs a run of its own, made of that one check alone for the behaviour TLC
-gives of it: an invariant guarantee the graph found broken, a capacity a step passes, and the witness of each
-\`<sce:possible>\` that holds, whose run ends at the first state where it holds. The temporal properties (every
-macrostep ending, the machine settling again, each temporal guarantee) are listed together in one run of the live
-specification. TLC ends it at the first it finds broken and does not say which, so the properties are then run one at a
-time; any other answer (an evaluation that fails) is read as no check's, and each check is then run alone, as a judge
-that made one check a run did. A refinement is judged under a specification of its own, and a part of a temporal
-guarantee made stronger by a run of its own, once the guarantee holds. A document none of whose guarantees is violated
-is so judged by one run of its states and one of its temporal properties, with a run for each witness and for each
-temporal part made stronger. Where the graph is not read (a predicate TLC cannot evaluate), each check of the states is
-made as a judge with no graph makes it, the invariants by as few runs as TLC's answers allow, an invariant TLC names
-broken read as that one's, so one check that cannot be evaluated leaves the others judged. TLC's \`-continue\` is not
-used for any of it: a run with it reports every state that breaks an invariant, with the behaviour to each, and of a
+is read, and a line that is neither a state nor a step (TLC ends the graph with one for each level of its search, naming
+every state of the level) is passed over and never held. TLC writes each state whole into the graph, every variable of
+the machine as it prints it beside the predicates, and a line for every step: the pinned TLC (1.7.4) applies no `ALIAS`
+to the graph, and a `VIEW` is the state's fingerprint as well as its label, so a graph of the predicates alone would be
+a graph of fewer states. So the graph never reaches the disk: TLC writes it into a pipe in the run's directory, which
+the judge reads on a thread of its own while TLC searches (on Linux; elsewhere it is a file, read once TLC has ended and
+removed with the run's directory). Written to a file, one consumer's graph took 21 GB of disk in 16 minutes. A part made
+stronger breaks in a document none of whose guarantees is vacuous, and costs nothing: the guarantee is vacuous by the
+first part, in order, that holds, as before. Only what a verdict shows the run of needs a run of its own, made of that
+one check alone for the behaviour TLC gives of it: an invariant guarantee the graph found broken, a capacity a step
+passes, and the witness of each \`<sce:possible>\` that holds, whose run ends at the first state where it holds. The
+temporal properties (every macrostep ending, the machine settling again, each temporal guarantee) are listed together in
+one run of the live specification. TLC ends it at the first it finds broken and does not say which, so the properties
+are then run one at a time; any other answer (an evaluation that fails) is read as no check's, and each check is then
+run alone, as a judge that made one check a run did. A refinement is judged under a specification of its own, and a part
+of a temporal guarantee made stronger by a run of its own, once the guarantee holds. A document none of whose guarantees
+is violated is so judged by one run of its states and one of its temporal properties, with a run for each witness and
+for each temporal part made stronger. Where the graph is not read (a predicate TLC cannot evaluate), each check of the
+states is made as a judge with no graph makes it, the invariants by as few runs as TLC's answers allow, an invariant TLC
+names broken read as that one's, so one check that cannot be evaluated leaves the others judged. TLC's \`-continue\` is
+not used for any of it: a run with it reports every state that breaks an invariant, with the behaviour to each, and of a
 state that breaks several only the first listed, so a bound reached (\`WithinMost\`) would be reported once for each
 state at it, and a check broken only where another is would never be named. The account of a violation is headed by the
 run that found it and what it broke (\`formal: TLC run 4: Guarantee2 (REQ-4) is violated\`), as each run's line of
