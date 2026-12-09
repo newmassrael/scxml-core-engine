@@ -1990,10 +1990,12 @@ def event_values(body: list[str], key: str) -> "list[str] | None":
 def events_after_landing(text: str) -> list[str]:
     """The events by which a workflow of the text `text` starts on main with
     nobody asking: `push`, where its `push:` names main among its branches,
-    or names no branch and no tag and ignores no branch main is; and
-    `schedule`, where it names a clock. A push filtered to tags alone starts
-    on no branch, and a pull request and a dispatch are asked for."""
-    on_block = re.search(r"^on:\n(.*?)(?=^\S)", text, re.S | re.M)
+    or ignores branches main is not among, or filters neither branches nor
+    tags; and `schedule`, where it names a clock. A push filtered by tags
+    alone, named or ignored, starts on no branch, and a pull request and a
+    dispatch are asked for. The `on:` block runs to the next key at the
+    margin or to the end of the text: a comment at the margin is no key."""
+    on_block = re.search(r"^on:\n(.*?)(?=^[^\s#]|\Z)", text, re.S | re.M)
     if not on_block:
         return []
     events: dict[str, list[str]] = {}
@@ -2015,7 +2017,8 @@ def events_after_landing(text: str) -> list[str]:
         elif ignored is not None:
             on_main = not any(glob_to_regex(branch).match("main") for branch in ignored)
         else:
-            on_main = event_values(push, "tags") is None
+            on_main = (event_values(push, "tags") is None
+                       and event_values(push, "tags-ignore") is None)
         if on_main:
             started.append("push")
     if any("cron:" in line for line in events.get("schedule", [])):
@@ -7249,6 +7252,8 @@ def self_test(repo_root: Path) -> int:
          "on:\n  push:\n    branches: [ develop ]\n\njobs:\n", []),
         ("every branch but main",
          "on:\n  push:\n    branches-ignore: [ main ]\n\njobs:\n", []),
+        ("tags but a release's, and no branch",
+         "on:\n  push:\n    tags-ignore: [ 'v*' ]\n\njobs:\n", []),
         ("main, narrowed by paths",
          "on:\n  push:\n    branches: [ main, develop ]\n    paths:\n"
          "      - 'docs/**'\n  workflow_dispatch:\n\njobs:\n", ["push"]),
@@ -7263,6 +7268,11 @@ def self_test(repo_root: Path) -> int:
         ("main and a clock",
          "on:\n  push:\n    branches: [ main ]\n  schedule:\n"
          "    - cron: '17 17 * * *'\n\njobs:\n", ["push", "schedule"]),
+        ("a clock after a comment at the margin",
+         "on:\n  pull_request:\n# the daily run\n  schedule:\n"
+         "    - cron: '29 16 * * *'\n\njobs:\n", ["schedule"]),
+        ("main, the last key of the text",
+         "name: x\non:\n  push:\n    branches: [ main ]\n", ["push"]),
     ]
     for label, text, want in shapes:
         got = events_after_landing(text)
