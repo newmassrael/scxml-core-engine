@@ -122,8 +122,9 @@
 (* any moment after it is made, since time is D15's, unless a <cancel> of  *)
 (* its id removes it first, onto the queue it was sent to (one sent to the *)
 (* internal queue only between macrosteps, as the processor takes it in    *)
-(* before the next macrostep, after the calls the macrostep left to make), *)
-(* and each send pending is owed its coming due on its own (the mark       *)
+(* before the next macrostep, after the calls the macrostep left to make)  *)
+(* or, made out of the session, told as the output it is (docs/adr/0214,   *)
+(* D2), and each send pending is owed its coming due on its own (the mark  *)
 (* FreeMark gives it in Effects.tla, which a fairness of the properties    *)
 (* reads); an event from outside is any of Outside, at most MaxOutside of  *)
 (* them; or, where ArriveSettled holds, any number of them, each given     *)
@@ -302,7 +303,8 @@ VARIABLES
     \* @type: Seq($event);
     externalQueue,
     \* the delayed sends not yet due, in the order made, each with its id, its
-    \* mark and the queue it comes due onto (Effects.tla's Timed)
+    \* mark and the queue it comes due onto or the output it tells
+    \* (Effects.tla's Timed)
     \* @type: Seq($pending);
     delayed,
     \* datamodel["_event"]: the event being processed
@@ -1029,18 +1031,20 @@ DueReady(i) ==
     /\ delayed[i].internal => (MacrostepDone(Machine) /\ invoking = {})
 
 \* The environment: the i-th delayed send comes due, its event onto the
-\* internal queue where the send was made to it, else onto the external
-\* queue; to a settled machine it opens a turn (TurnOpened).
+\* internal queue where the send was made to it, onto the external queue
+\* where it was made to the session itself, and to a settled machine it
+\* opens a turn (TurnOpened); one made out of the session is told as the
+\* output it is (docs/adr/0214, D2), and leaves the machine as it is.
 \* @type: Int => Bool;
 Due(i) ==
     /\ DueReady(i)
     /\ internalQueue' = IF delayed[i].internal THEN Append(internalQueue, delayed[i].event)
                         ELSE internalQueue
-    /\ externalQueue' = IF delayed[i].internal THEN externalQueue
+    /\ externalQueue' = IF delayed[i].internal \/ delayed[i].out # <<>> THEN externalQueue
                         ELSE Append(externalQueue, delayed[i].event)
     /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
-    /\ datamodel' \in TurnOpened
-    /\ told' = NoTold
+    /\ datamodel' \in IF delayed[i].out = <<>> THEN TurnOpened ELSE {datamodel}
+    /\ told' = [NoTold EXCEPT !.called = delayed[i].out]
     /\ UNCHANGED <<configuration, historyValue, currentEvent,
                    phase, arrived, outcome, invoking, services>>
 

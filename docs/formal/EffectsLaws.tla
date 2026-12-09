@@ -69,11 +69,15 @@ IdB == <<98>>
 
 \* A send pending of the event ev, the id id and the mark n, due onto the
 \* external queue.
-PendingOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n, internal |-> FALSE]
+PendingOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n, internal |-> FALSE, out |-> <<>>]
 
 \* A send pending of the event ev, the id id and the mark n, due onto the
 \* internal queue.
-InternalOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n, internal |-> TRUE]
+InternalOf(ev, id, n) == [event |-> ev, id |-> Present(id), mark |-> n, internal |-> TRUE, out |-> <<>>]
+
+\* A send pending of the event ev, the id id and the mark n, made out of the
+\* session: when due it tells the output c.
+PendingOut(ev, c, id, n) == [event |-> ev, id |-> Present(id), mark |-> n, internal |-> FALSE, out |-> <<c>>]
 
 \* The delays "1s" and "3s", as code points.
 OneSecond == <<49, 115>>
@@ -98,7 +102,9 @@ MadeOf(n, t) == [mark |-> n, delay |-> t]
 \* given, one cancelled in the same block among them; a send to the
 \* internal queue is pending, cancelled, counted, made and given an id as
 \* one to the external queue is, and is told apart by the queue it comes
-\* due onto; and a delay is read
+\* due onto; a send out of the session is pending, cancelled, counted and
+\* made as one to a queue is, in the one list of the sends pending, and is
+\* told apart by the output it tells when due; and a delay is read
 \* as a whole number of units no more than a horizon, of seconds and of
 \* milliseconds, its case, its spaces and the digits of a fraction past
 \* the third as every lane reads them, and as none past the horizon; the
@@ -117,7 +123,7 @@ TimerContract ==
        /\ Timed(three, <<Variant("Cancel", IdA)>>, three) = <<PendingOf("f", IdB, 2)>>
        /\ Timed(once, cancelledThenSent.timers, once) = <<PendingOf("e", IdA, 2)>>
        /\ Timed(<<>>, SentLater(d, "e", Absent, OneSecond).timers, <<>>)
-              = <<[event |-> "e", id |-> Absent, mark |-> 1, internal |-> FALSE]>>
+              = <<[event |-> "e", id |-> Absent, mark |-> 1, internal |-> FALSE, out |-> <<>>]>>
        /\ Timed(<<>>, RaisedLater(d, "e", Present(IdA), OneSecond).timers, <<>>)
               = <<InternalOf("e", IdA, 1)>>
        /\ Timed(once, RaisedLater(d, "f", Present(IdB), OneSecond).timers, once)
@@ -125,6 +131,14 @@ TimerContract ==
        /\ Timed(<<InternalOf("e", IdA, 1), PendingOf("f", IdB, 2)>>, <<Variant("Cancel", IdA)>>,
                 <<InternalOf("e", IdA, 1), PendingOf("f", IdB, 2)>>)
               = <<PendingOf("f", IdB, 2)>>
+       /\ Timed(once, CalledLater(d, "f", "tell", Present(IdB), OneSecond).timers, once)
+              = <<PendingOf("e", IdA, 1), PendingOut("f", "tell", IdB, 2)>>
+       /\ Timed(<<PendingOut("e", "tell", IdA, 1), PendingOf("f", IdB, 2)>>, <<Variant("Cancel", IdA)>>,
+                <<PendingOut("e", "tell", IdA, 1), PendingOf("f", IdB, 2)>>)
+              = <<PendingOf("f", IdB, 2)>>
+       /\ TimedMade(<<>>, CalledLater(d, "e", "tell", Absent, ThreeSeconds).timers, <<>>)
+              = <<MadeOf(1, ThreeSeconds)>>
+       /\ CalledLater(d, "e", "tell", Absent, OneSecond).call = <<>>
        /\ TimedPeak(<<>>, Then(SentLater(d, "e", Absent, OneSecond),
                                 LAMBDA e : RaisedLater(e, "f", Absent, OneSecond)).timers,
                      <<>>) = 2
