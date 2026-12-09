@@ -89,6 +89,7 @@ fn an_algorithm_renders_every_form_it_can_carry() {
             }),
             may_fail: false,
             ensures: Vec::new(),
+            budget: None,
         },
         consts: vec![
             AlgorithmConst {
@@ -365,6 +366,7 @@ fn a_newline_in_an_expression_does_not_become_a_line() {
             return_type: None,
             may_fail: false,
             ensures: Vec::new(),
+            budget: None,
         },
         consts: Vec::new(),
         body: vec![AlgorithmStmt::Assign {
@@ -686,6 +688,7 @@ fn two_renderings_of_one_model_agree() {
             return_type: Some(AlgorithmValueType::Scalar(SceType::Uint8)),
             may_fail: false,
             ensures: Vec::new(),
+            budget: None,
         },
         consts: Vec::new(),
         body: vec![AlgorithmStmt::Return {

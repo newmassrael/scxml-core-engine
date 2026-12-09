@@ -589,6 +589,15 @@
     "AlgorithmSignature": {
       "description": "Algorithm signature — parameters and return type. `return_type = None` denotes void (no `<sce:return type=...>`); a body without a terminal `<sce:return>` raises `algorithm/return-missing` only when `return_type` is Some.",
       "properties": {
+        "budget": {
+          "description": "`<sce:budget ticks>` inside `<sce:signature>` (docs/adr/0169, D2 item 5): the most ticks a call of the algorithm may cost, which its cost term at the build's limits is held to ([`crate::forge::cost_term::check`]). `None` where the document declares none, and the default budget of a call holds.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "ensures": {
           "description": "`<sce:ensure cond>` inside `<sce:signature>`, after the parameters and the return (docs/adr/0170, D1 and its amendment of order step 2, item 8): what the algorithm promises when it returns, over its parameters, `result` (the return) and `old(e)`. A contract the generated code does not execute (docs/adr/0115, D10): typed where the document is read ([`crate::forge::contract::check_algorithm`]) and judged by the checks that read contracts. The one form a seam's contract is written in.",
           "items": {
