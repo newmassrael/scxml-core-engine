@@ -2467,6 +2467,28 @@ impl Invoke {
             Invoke::MeshRpc(_) | Invoke::Unsupported(_) => false,
         }
     }
+
+    /// Clear what the parse and the host's declaration write onto this
+    /// invoke for the generators alone ([`SCXMLModel::clear_codegen_fields`]):
+    /// what its child is, per candidate for a hybrid invoke, and the record a
+    /// host-served invoke crosses as CBOR.
+    pub fn clear_codegen_fields(&mut self) {
+        match self {
+            Invoke::Scxml(info) => info.common.clear_codegen_fields(),
+            Invoke::Hybrid(info) => {
+                info.common.clear_codegen_fields();
+                for candidate in &mut info.candidates {
+                    candidate.clear_codegen_fields();
+                }
+            }
+            Invoke::MeshRpc(_) => {}
+            Invoke::Unsupported(info) => {
+                info.payload_result.clear();
+                info.payload_param.clear();
+                info.payload_cbor.clear();
+            }
+        }
+    }
 }
 
 /// Visit the positions an `<invoke>` carries, for
@@ -3102,6 +3124,21 @@ pub struct InvokeSessionCommon {
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
     pub child_receives: Option<ChildReceives>,
+}
+
+impl InvokeSessionCommon {
+    /// Clear what the parse derives from the child for the generators alone,
+    /// the serialized fields outside the IR contract it writes
+    /// (`populate_child_metadata_from_model`), for
+    /// [`SCXMLModel::clear_codegen_fields`].
+    pub fn clear_codegen_fields(&mut self) {
+        self.child_is_static = false;
+        self.child_ends_with_done_data = false;
+        self.child_declares_host_acts = false;
+        self.child_declares_host_duties = false;
+        self.child_takes_map_seed = false;
+        self.child_judges_saved_maps = false;
+    }
 }
 
 /// What a `datamodel="sce-static"` child reads of the events it is sent: the
@@ -3956,6 +3993,22 @@ impl InvokeCandidate {
             stem,
             ..Default::default()
         })
+    }
+
+    /// Clear what the parse derives from this candidate for the generators
+    /// alone, as [`InvokeSessionCommon::clear_codegen_fields`] does for a
+    /// child named once. Two of them, whether the child may address its parent
+    /// and whether it arms delayed sends, are inside the IR contract on the
+    /// invoke and outside it on a candidate.
+    pub fn clear_codegen_fields(&mut self) {
+        self.child_is_static = false;
+        self.child_has_send_to_parent = false;
+        self.child_ends_with_done_data = false;
+        self.child_needs_event_scheduler = false;
+        self.child_declares_host_acts = false;
+        self.child_declares_host_duties = false;
+        self.child_takes_map_seed = false;
+        self.child_judges_saved_maps = false;
     }
 }
 
@@ -7425,6 +7478,37 @@ impl SCXMLModel {
         };
         self.for_each_source_location_mut(&mut |location| {
             *location = positions.artifact_location(location);
+        });
+    }
+
+    /// Clear the fields the IR contract leaves out (`schemars(skip)`) that are
+    /// written before the forge-AST export reads the model: the templates
+    /// read them through the serialized model, so a model that holds them
+    /// serializes them, and the export would carry what its schema does not
+    /// name. For the copy the export writes
+    /// ([`crate::forge::ast_export::statechart_parsed_forge`]).
+    ///
+    /// Written before the export are what the analyzer counts (whether the
+    /// machine generates send ids), what the parse derives from each child
+    /// and candidate, the entry each journal send is made by, and the record a
+    /// host-served invoke crosses as CBOR, which the host's declaration
+    /// writes. Every other field outside the contract is written only on the
+    /// copy a generator renders from, after the export.
+    pub fn clear_codegen_fields(&mut self) {
+        self.needs_auto_send_id = false;
+        for state in self.states.values_mut() {
+            for invoke in &mut state.invokes {
+                invoke.clear_codegen_fields();
+            }
+        }
+        for invoke in &mut self.invokes {
+            invoke.clear_codegen_fields();
+        }
+        // The walk `crate::forge::journal::resolve` writes the entries by.
+        crate::host_processor_analyzer::visit_actions_mut(self, &mut |action| {
+            action.journal_record.clear();
+            action.journal_revision = None;
+            action.journal_valid_time.clear();
         });
     }
 
