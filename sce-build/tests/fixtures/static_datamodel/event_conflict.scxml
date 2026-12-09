@@ -17,7 +17,7 @@
     <sce:param name="values" type="list&lt;record:Value&gt;[merge_values=512]"/>
     <sce:param name="id" type="uint64"/>
     <sce:return type="bool"/>
-    <!-- A call costs at most about 33 * |values|^2 ticks, 8.7e6 at the bounds
+    <!-- A call costs at most about 32 * |values|^2 ticks, 8.4e6 at the bounds
          its parameters state (docs/adr/0169, D2 item 5): each value of a field
          that can hold a conflict is compared with every value. Whether two
          values share a register with other dots is a question of pairs that
