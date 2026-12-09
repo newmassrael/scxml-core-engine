@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-tensor-graph-reference"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The reference evaluator of a tensor graph (docs/adr/0177, D9): the operators of TOSA's integer profile computed as its pseudocode defines them, each condition that makes a graph invalid or its result unpredictable refused by name"
+publish = false
+
+# The function a tensor graph means (docs/adr/0177, D2), written once from TOSA
+# 1.1.0's pseudocode, operator by operator, and cited to the sections of the
+# `tosa` ledger it implements (docs/spec/tosa). Every backend that lowers the
+# kind is held to it, so it depends on nothing: `no_std` with `alloc`, since a
+# tensor's length is a value of the graph.
+
+[lib]
+name = "sce_tensor_graph_reference"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

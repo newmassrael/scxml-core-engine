@@ -229,6 +229,11 @@ scan_exclusions = [
     # Recommendation. Measured 2026-12-02 over its 9 Rust sources: not one carries a `§`
     # citation, so excluding them swallows no section from this gate.
     "backends/rust/view-reference/",
+    # The reference evaluator of a tensor graph (`sce-tensor-graph-reference`, ADR 0177 D9):
+    # TOSA's integer operators as its pseudocode defines them. A tensor graph is no statechart,
+    # so the crate implements no clause of the Recommendation; its `§` citations are the TOSA
+    # ledger's (docs/spec/tosa), which enrols its sources.
+    "backends/rust/tensor-graph-reference/",
     # The Verus specifications the crates above and the Forge runtime are proved against
     # (ADR 0115 D11): specification functions and lemmas a proved file includes by path
     # under `cfg(verus_only)`, nothing that runs and no crate of their own. Measured
