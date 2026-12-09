@@ -147,7 +147,11 @@ impl<'a> Elementwise<'a> {
             | Operator::Gather
             | Operator::Scatter
             | Operator::AvgPool2d
-            | Operator::MaxPool2d => return None,
+            | Operator::MaxPool2d
+            | Operator::Conv2d
+            | Operator::Conv3d
+            | Operator::DepthwiseConv2d
+            | Operator::TransposeConv2d => return None,
         })
     }
 

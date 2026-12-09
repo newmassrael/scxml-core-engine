@@ -39,6 +39,9 @@
 {% macro inside(sp, v) %}{% if sp.least is not none %}{{ v }} >= {{ sp.least }}{% if sp.below is not none %} && {% endif %}{% endif %}{% if sp.below is not none %}{{ v }} < {{ sp.below }}{% endif %}{% endmacro %}
 {% macro in_input(p) %}{{ inside(p.rows, "sce_y") }}{% if (p.rows.least is not none or p.rows.below is not none) and (p.columns.least is not none or p.columns.below is not none) %} && {% endif %}{{ inside(p.columns, "sce_x") }}{% endmacro %}
 {% macro start(sp) %}{% if sp.start %}{{ part(sp.start) }}{% else %}0{% endif %}{% endmacro %}
+{% macro coordinate(r) %}{% set lead = r.start is not none or r.shift %}{% if r.start %}{{ part(r.start) }}{% endif %}{% if r.shift %}{% if r.start %} + {% endif %}{{ r.shift }}{% endif %}{% if r.tap %}{% if lead %}{{ " - " if r.descending else " + " }}{% endif %}{{ part(r.tap) }}{% endif %}{% if not lead and not r.tap %}0{% endif %}{% endmacro %}
+{% macro reach_in(r) %}{{ inside(r, "sce_" ~ r.name) }}{% if r.every %}{% if r.least is not none or r.below is not none %} && {% endif %}sce_{{ r.name }} % {{ r.every }} == 0{% endif %}{% endmacro %}
+{% macro conv_in_input(v) %}{% for r in v.reaches if r.guarded %}{{ reach_in(r) }}{% if not loop.last %} && {% endif %}{% endfor %}{% endmacro %}
 {% macro minus(v) %}{% if v > 0 %} - {{ v }}{% elif v < 0 %} + {{ -v }}{% endif %}{% endmacro %}
 {% macro plus(v) %}{% if v > 0 %} + {{ v }}{% elif v < 0 %} - {{ -v }}{% endif %}{% endmacro %}
 {% macro operand(o, acc) %}({{ swtype(acc) }}({{ at(o.read) }}){{ minus(o.zero_point) }}){% endmacro %}
@@ -281,6 +284,26 @@ public enum {{ struct_name }} {
             let sce_clipped: Int64 = {{ clip("sce_result", f.least, f.most) }}
             {{ s.ident }}[sce_o] = {{ to(s.held, "sce_clipped") }}
 {% endif %}
+{% elif c.kind == "conv" %}
+{# A convolution (docs/adr/0177, step 7): over the taps `sce_t` of the
+   element's window, the input's element at each tap's coordinates, where
+   they are of the input, less its zero point, times the weight's less its
+   zero point, summed in the accumulator; then plus the bias. #}
+{% set v = c.conv %}
+            var sce_sum: {{ swtype(v.accumulator) }} = 0
+            for sce_t in 0..<{{ v.taps }} {
+{% for r in v.reaches %}
+                let sce_{{ r.name }} = {{ coordinate(r) }}
+{% endfor %}
+{% if v.guarded %}
+                if {{ conv_in_input(v) }} {
+                    sce_sum += {{ operand(v.input, v.accumulator) }} * {{ operand(v.weight, v.accumulator) }}
+                }
+{% else %}
+                sce_sum += {{ operand(v.input, v.accumulator) }} * {{ operand(v.weight, v.accumulator) }}
+{% endif %}
+            }
+            {{ s.ident }}[sce_o] = sce_sum + {{ at(v.bias) }}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
             let sce_value: Int64 = {% if r.mask is not none %}({{ wide(r.input) }} & {{ lit64(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp) }}

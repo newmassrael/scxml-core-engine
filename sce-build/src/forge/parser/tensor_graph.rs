@@ -580,6 +580,8 @@ fn read_op(
                 }
                 if argument.role == Role::Input && mode.is_none() {
                     mode = Some(read.dtype);
+                } else if admission::mode_arguments(operator).contains(&argument.name) {
+                    extensions.extend(admission::extension_of_mode(operator, read.dtype));
                 }
                 TensorArgumentValue::Value(name)
             }

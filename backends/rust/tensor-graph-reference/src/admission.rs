@@ -42,8 +42,8 @@ pub enum Admission<T> {
 /// order the specification states them, then the reductions, CAST, TABLE,
 /// REVERSE and TRANSPOSE, then CONST_SHAPE and the data layout operators
 /// that read a `shape_t` or a list of inputs, then GATHER and SCATTER, then
-/// the pooling operators.
-pub const ADMITTED_OPERATORS: [Operator; 49] = [
+/// the pooling operators, then the convolutions.
+pub const ADMITTED_OPERATORS: [Operator; 53] = [
     Operator::Const,
     Operator::Identity,
     Operator::Reshape,
@@ -93,6 +93,10 @@ pub const ADMITTED_OPERATORS: [Operator; 49] = [
     Operator::Scatter,
     Operator::AvgPool2d,
     Operator::MaxPool2d,
+    Operator::Conv2d,
+    Operator::Conv3d,
+    Operator::DepthwiseConv2d,
+    Operator::TransposeConv2d,
 ];
 
 /// The data types of PRO-INT and its Complete extensions, in the order a
@@ -176,13 +180,9 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 24] = [
 
 /// Every other operator the specification defines, which the accepted set
 /// grows to hold one at a time (docs/adr/0177, D4).
-const OTHER_OPERATORS: [&str; 21] = [
-    "CONV2D",
-    "CONV3D",
-    "DEPTHWISE_CONV2D",
+const OTHER_OPERATORS: [&str; 17] = [
     "FFT2D",
     "RFFT2D",
-    "TRANSPOSE_CONV2D",
     "ERF",
     "SIGMOID",
     "TANH",
@@ -278,7 +278,9 @@ pub fn extension(name: &str) -> Admission<&'static str> {
 /// list), the type of the output of CONST and of CONST_SHAPE:
 /// the type its Supported Data Types table names the mode by, `out_t`,
 /// `A_t`, `in_t` or `in_out_t`, except SELECT's, whose `bool_t` selector
-/// names none. CONST, IDENTITY, RESHAPE, RESCALE, every elementwise
+/// names none; a convolution's mode is named by `in_t` and `weight_t`, and
+/// the weight's type is read as a mode of its own ([`mode_arguments`]).
+/// CONST, IDENTITY, RESHAPE, RESCALE, every elementwise
 /// operator but ADD, the reductions, CAST, the data layout operators, GATHER
 /// and SCATTER hold their 16-bit modes in PRO-INT; CONST_SHAPE's `shape_t` is PRO-INT's own;
 /// every other mode of a type an extension introduces requires the
@@ -295,7 +297,11 @@ pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'stat
             | Operator::Argmax
             | Operator::Table
             | Operator::AvgPool2d
-            | Operator::MaxPool2d => Some("EXT-INT16"),
+            | Operator::MaxPool2d
+            | Operator::Conv2d
+            | Operator::Conv3d
+            | Operator::DepthwiseConv2d
+            | Operator::TransposeConv2d => Some("EXT-INT16"),
             Operator::Const
             | Operator::Identity
             | Operator::Reshape
@@ -340,6 +346,19 @@ pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'stat
             | Operator::Scatter => None,
         },
         DType::Bool | DType::I8 | DType::I32 | DType::Shape => None,
+    }
+}
+
+/// The arguments of `operator` other than its first input whose type names
+/// its mode as well, each read by [`extension_of_mode`] as the first input's
+/// is: a convolution's `weight`, whose `i4_t` is EXT-INT4's mode.
+pub const fn mode_arguments(operator: Operator) -> &'static [&'static str] {
+    match operator {
+        Operator::Conv2d
+        | Operator::Conv3d
+        | Operator::DepthwiseConv2d
+        | Operator::TransposeConv2d => &["weight"],
+        _ => &[],
     }
 }
 
@@ -521,6 +540,25 @@ const MAX_POOL2D_ARGUMENTS: [Argument; 4] = [
     attribute("stride", AttributeType::I32List),
     attribute("pad", AttributeType::I32List),
 ];
+const CONVOLUTION_ARGUMENTS: [Argument; 8] = [
+    input("input"),
+    input("weight"),
+    input("bias"),
+    constant_input("input_zp"),
+    constant_input("weight_zp"),
+    attribute("pad", AttributeType::I32List),
+    attribute("stride", AttributeType::I32List),
+    attribute("dilation", AttributeType::I32List),
+];
+const TRANSPOSE_CONV2D_ARGUMENTS: [Argument; 7] = [
+    input("input"),
+    input("weight"),
+    input("bias"),
+    constant_input("input_zp"),
+    constant_input("weight_zp"),
+    attribute("out_pad", AttributeType::I32List),
+    attribute("stride", AttributeType::I32List),
+];
 const CAST_ARGUMENTS: [Argument; 2] = [
     input("input"),
     attribute("input_unsigned", AttributeType::Bool),
@@ -534,8 +572,10 @@ impl Operator {
     /// `nan_mode` of CLAMP, ARGMAX, MAXIMUM, MINIMUM, REDUCE_MAX, REDUCE_MIN
     /// and MAX_POOL2D, which no integer type reads, is not one, nor is
     /// AVG_POOL2D's `acc_type`, which every mode of an integer type must
-    /// write as INT32, the `acc_t` its table gives it. GATHER's and
-    /// SCATTER's `row_count` is optional, 1 where it is left out.
+    /// write as INT32, the `acc_t` its table gives it, nor a convolution's
+    /// `acc_type`, its mode's `acc_t`, or its `local_bound`, which bounds
+    /// a floating-point error alone. GATHER's and SCATTER's `row_count` is
+    /// optional, 1 where it is left out.
     pub const fn arguments(self) -> &'static [Argument] {
         match self {
             Operator::Const | Operator::ConstShape => &CONST_ARGUMENTS,
@@ -586,6 +626,10 @@ impl Operator {
             Operator::Scatter => &SCATTER_ARGUMENTS,
             Operator::AvgPool2d => &AVG_POOL2D_ARGUMENTS,
             Operator::MaxPool2d => &MAX_POOL2D_ARGUMENTS,
+            Operator::Conv2d | Operator::Conv3d | Operator::DepthwiseConv2d => {
+                &CONVOLUTION_ARGUMENTS
+            }
+            Operator::TransposeConv2d => &TRANSPOSE_CONV2D_ARGUMENTS,
         }
     }
 }

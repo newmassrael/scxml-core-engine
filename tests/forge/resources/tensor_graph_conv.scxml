@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0177, step 7: CONV2D, CONV3D, DEPTHWISE_CONV2D and
+     TRANSPOSE_CONV2D of PRO-INT, held bit for bit to the oracle of the
+     numerical harness in every lane. A CONV2D of 3 by 3 is padded around
+     the input with zero points 1 and -1; a CONV2D of 2 by 2 steps by 2 with
+     its taps 2 apart, padded before the input alone, and broadcasts one bias;
+     a DEPTHWISE_CONV2D gives each input channel two output channels of their
+     own; a TRANSPOSE_CONV2D spreads the input 2 apart with an out_pad below
+     0 before it; and a CONV3D is padded before the depth and after the rows. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="tensor-graph" name="tensor_graph_conv"
+       sce:tosa-profile="PRO-INT">
+  <datamodel>
+    <data id="a" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 4, 4, 2]"/>
+    <data id="c" sce:direction="in" sce:type="tensor" sce:dtype="i8_t" sce:shape="[1, 3, 3, 3, 1]"/>
+    <data id="convolved" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4, 4, 3]"/>
+    <data id="strided" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 2, 2, 2]"/>
+    <data id="depthwise" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 4, 4, 4]"/>
+    <data id="spread" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 8, 8, 2]"/>
+    <data id="volume" sce:direction="out" sce:type="tensor" sce:dtype="i32_t" sce:shape="[1, 3, 3, 2, 2]"/>
+  </datamodel>
+  <sce:op operator="CONST" output="one" dtype="i8_t" shape="[1]">1</sce:op>
+  <sce:op operator="CONST" output="minus_one" dtype="i8_t" shape="[1]">-1</sce:op>
+  <sce:op operator="CONST" output="zero" dtype="i8_t" shape="[1]">0</sce:op>
+  <sce:op operator="CONST" output="w1" dtype="i8_t" shape="[3, 3, 3, 2]">-5 2 -2 5 1 -3 4 0 -4 3 -1 -5 2 -2 5 1 -3 4 0 -4 3 -1 -5 2 -2 5 1 -3 4 0 -4 3 -1 -5 2 -2 5 1 -3 4 0 -4 3 -1 -5 2 -2 5 1 -3 4 0 -4 3</sce:op>
+  <sce:op operator="CONST" output="b1" dtype="i32_t" shape="[3]">100 -50 7</sce:op>
+  <sce:op operator="CONST" output="w2" dtype="i8_t" shape="[2, 2, 2, 2]">-4 1 -3 2 -2 3 -1 4 0 -4 1 -3 2 -2 3 -1</sce:op>
+  <sce:op operator="CONST" output="b2" dtype="i32_t" shape="[1]">-3</sce:op>
+  <sce:op operator="CONST" output="w3" dtype="i8_t" shape="[3, 3, 2, 2]">-3 0 3 -1 2 -2 1 -3 0 3 -1 2 -2 1 -3 0 3 -1 2 -2 1 -3 0 3 -1 2 -2 1 -3 0 3 -1 2 -2 1 -3</sce:op>
+  <sce:op operator="CONST" output="b3" dtype="i32_t" shape="[4]">1 2 -3 4</sce:op>
+  <sce:op operator="CONST" output="w4" dtype="i8_t" shape="[2, 3, 3, 2]">-6 -1 4 -4 1 6 -2 3 -5 0 5 -3 2 -6 -1 4 -4 1 6 -2 3 -5 0 5 -3 2 -6 -1 4 -4 1 6 -2 3 -5 0</sce:op>
+  <sce:op operator="CONST" output="b4" dtype="i32_t" shape="[2]">10 -10</sce:op>
+  <sce:op operator="CONST" output="w5" dtype="i8_t" shape="[2, 2, 2, 2, 1]">-2 1 -1 2 0 -2 1 -1 2 0 -2 1 -1 2 0 -2</sce:op>
+  <sce:op operator="CONST" output="b5" dtype="i32_t" shape="[2]">0 1</sce:op>
+  <sce:op operator="CONV2D" output="convolved" dtype="i32_t" shape="[1, 4, 4, 3]" input="a" weight="w1" bias="b1" input_zp="one" weight_zp="minus_one" pad="[1, 1, 1, 1]" stride="[1, 1]" dilation="[1, 1]"/>
+  <sce:op operator="CONV2D" output="strided" dtype="i32_t" shape="[1, 2, 2, 2]" input="a" weight="w2" bias="b2" input_zp="zero" weight_zp="zero" pad="[1, 0, 1, 0]" stride="[2, 2]" dilation="[2, 2]"/>
+  <sce:op operator="DEPTHWISE_CONV2D" output="depthwise" dtype="i32_t" shape="[1, 4, 4, 4]" input="a" weight="w3" bias="b3" input_zp="one" weight_zp="zero" pad="[1, 1, 1, 1]" stride="[1, 1]" dilation="[1, 1]"/>
+  <sce:op operator="TRANSPOSE_CONV2D" output="spread" dtype="i32_t" shape="[1, 8, 8, 2]" input="a" weight="w4" bias="b4" input_zp="zero" weight_zp="zero" out_pad="[-1, 0, -1, 0]" stride="[2, 2]"/>
+  <sce:op operator="CONV3D" output="volume" dtype="i32_t" shape="[1, 3, 3, 2, 2]" input="c" weight="w5" bias="b5" input_zp="zero" weight_zp="zero" pad="[1, 0, 0, 1, 0, 0]" stride="[1, 1, 1]" dilation="[1, 1, 1]"/>
+</scxml>

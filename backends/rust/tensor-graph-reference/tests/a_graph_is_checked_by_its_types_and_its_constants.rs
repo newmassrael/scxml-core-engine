@@ -284,7 +284,11 @@ fn a_name_of_the_specification_is_admitted_floating_point_experimental_or_unknow
         admission::data_type("shape_t"),
         Admission::Admitted(DType::Shape)
     );
-    assert_eq!(admission::operator("CONV2D"), Admission::NotYetAdmitted);
+    assert_eq!(
+        admission::operator("CONV2D"),
+        Admission::Admitted(Operator::Conv2d)
+    );
+    assert_eq!(admission::operator("FFT2D"), Admission::NotYetAdmitted);
     assert_eq!(admission::operator("matmul"), Admission::Unknown);
     for operator in admission::ADMITTED_OPERATORS {
         assert_eq!(
@@ -463,6 +467,19 @@ fn an_attribute_is_of_the_type_its_argument_table_states() {
         Some(Role::Attribute(AttributeType::I32List))
     );
     assert_eq!(of(Operator::MaxPool2d, "input_zp"), None);
+    assert_eq!(of(Operator::Conv2d, "weight"), Some(Role::Input));
+    assert_eq!(of(Operator::Conv3d, "weight_zp"), Some(Role::ConstantInput));
+    assert_eq!(
+        of(Operator::TransposeConv2d, "out_pad"),
+        Some(Role::Attribute(AttributeType::I32List))
+    );
+    assert_eq!(of(Operator::TransposeConv2d, "dilation"), None);
+    // A convolution's mode is its input's type and its weight's.
+    assert_eq!(
+        admission::mode_arguments(Operator::DepthwiseConv2d),
+        ["weight"]
+    );
+    assert!(admission::mode_arguments(Operator::Matmul).is_empty());
     assert_eq!(
         of(Operator::Scatter, "row_count"),
         Some(Role::ConstantInput)

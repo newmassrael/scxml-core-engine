@@ -34,10 +34,11 @@ use sce_tensor_graph_reference::admission::{self, Admission, Role};
 use sce_tensor_graph_reference::bounds::{self, Bounds, Interval};
 use sce_tensor_graph_reference::{
     check_argmax, check_avg_pool2d, check_cast, check_clamp, check_concat, check_const_shape,
-    check_constant, check_elementwise, check_gather, check_identity, check_matmul,
-    check_max_pool2d, check_pad, check_reduce, check_rescale, check_reshape, check_reverse,
-    check_scatter, check_slice, check_table, check_tile, check_transpose, tensor_size, DType,
-    Elementwise, Invalid, Operator, Reduction, Rescale, RoundingMode, Tensor, TensorType, Window,
+    check_constant, check_convolution, check_elementwise, check_gather, check_identity,
+    check_matmul, check_max_pool2d, check_pad, check_reduce, check_rescale, check_reshape,
+    check_reverse, check_scatter, check_slice, check_table, check_tile, check_transpose,
+    tensor_size, Convolve, DType, Elementwise, Invalid, Operator, Reduction, Rescale, RoundingMode,
+    Tensor, TensorType, Window,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -369,7 +370,11 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::Table
         | Operator::Gather
         | Operator::Scatter
-        | Operator::AvgPool2d => true,
+        | Operator::AvgPool2d
+        | Operator::Conv2d
+        | Operator::Conv3d
+        | Operator::DepthwiseConv2d
+        | Operator::TransposeConv2d => true,
     }
 }
 
@@ -468,6 +473,19 @@ fn check_graph<'a>(
             Operator::MaxPool2d => {
                 check_max_pool2d(input("input"), PoolWindow::of(op).window(), output)
             }
+            Operator::Conv2d
+            | Operator::Conv3d
+            | Operator::DepthwiseConv2d
+            | Operator::TransposeConv2d => check_convolution(
+                operator,
+                input("input"),
+                input("weight"),
+                input("bias"),
+                constant(op, &constants, "input_zp"),
+                constant(op, &constants, "weight_zp"),
+                ConvWindow::of(op, operator).convolve(),
+                output,
+            ),
             Operator::Identity => check_identity(input("input1"), output),
             Operator::Reshape => check_reshape(input("input1"), output),
             Operator::Clamp => check_clamp(
@@ -588,6 +606,19 @@ fn bounds_of(
         Operator::MaxPool2d => {
             bounds::max_pool2d(input("input"), PoolWindow::of(op).window(), &op.shape)
         }
+        Operator::Conv2d
+        | Operator::Conv3d
+        | Operator::DepthwiseConv2d
+        | Operator::TransposeConv2d => bounds::convolution(
+            operator,
+            input("input"),
+            input("weight"),
+            input("bias"),
+            constant(op, constants, "input_zp"),
+            constant(op, constants, "weight_zp"),
+            ConvWindow::of(op, operator).convolve(),
+            &op.shape,
+        ),
         Operator::Identity => Ok(bounds::identity(input("input1"))),
         Operator::Reshape => bounds::reshape(input("input1"), &op.shape),
         Operator::Clamp => bounds::clamp(
@@ -812,6 +843,19 @@ fn evaluate<'a>(
             Operator::MaxPool2d => {
                 reference::max_pool2d(value("input"), PoolWindow::of(op).window(), &op.shape)?
             }
+            operator @ (Operator::Conv2d
+            | Operator::Conv3d
+            | Operator::DepthwiseConv2d
+            | Operator::TransposeConv2d) => reference::convolution(
+                operator,
+                value("input"),
+                value("weight"),
+                value("bias"),
+                value("input_zp"),
+                value("weight_zp"),
+                ConvWindow::of(op, operator).convolve(),
+                &op.shape,
+            )?,
             Operator::Identity => reference::identity(value("input1")),
             Operator::Reshape => reference::reshape(value("input1"), &op.shape)?,
             Operator::Clamp => reference::clamp(
@@ -1094,6 +1138,39 @@ impl PoolWindow {
             kernel: &self.kernel,
             stride: &self.stride,
             pad: &self.pad,
+        }
+    }
+}
+
+/// The window of a convolution: its attributes `pad` (TRANSPOSE_CONV2D's
+/// `out_pad`), `stride` and `dilation`, which TRANSPOSE_CONV2D has none
+/// of.
+struct ConvWindow {
+    pad: Vec<i32>,
+    stride: Vec<i32>,
+    dilation: Vec<i32>,
+}
+
+impl ConvWindow {
+    fn of(op: &TensorOp, operator: Operator) -> ConvWindow {
+        let transposed = operator == Operator::TransposeConv2d;
+        ConvWindow {
+            pad: i32_list(op, if transposed { "out_pad" } else { "pad" }),
+            stride: i32_list(op, "stride"),
+            dilation: if transposed {
+                Vec::new()
+            } else {
+                i32_list(op, "dilation")
+            },
+        }
+    }
+
+    /// The window as the reference evaluator reads it.
+    fn convolve(&self) -> Convolve<'_> {
+        Convolve {
+            pad: &self.pad,
+            stride: &self.stride,
+            dilation: &self.dilation,
         }
     }
 }

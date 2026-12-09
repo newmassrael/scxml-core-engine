@@ -42,7 +42,7 @@ use serde::Serialize;
 
 use super::{
     axis, boolean, checked_elements, checks_its_domain, dtype_of, held_in, integer, operator_of,
-    perms, rounding_of, value_named, values_named, Constants, PoolWindow,
+    perms, rounding_of, value_named, values_named, Constants, ConvWindow, PoolWindow,
 };
 use crate::filters;
 use crate::forge::error::{ForgeError, GenerateError};
@@ -725,6 +725,8 @@ pub(crate) enum Compute {
     },
     /// AVG_POOL2D or MAX_POOL2D ([`Pool`]).
     Pool { pool: Box<Pool>, reads_offset: bool },
+    /// CONV2D, CONV3D, DEPTHWISE_CONV2D or TRANSPOSE_CONV2D ([`Conv`]).
+    Conv { conv: Box<Conv>, reads_offset: bool },
 }
 
 /// A spatial dimension of the window of a pooling step: the window's first
@@ -777,6 +779,47 @@ pub(crate) struct Pool {
     pub rows: Span,
     pub columns: Span,
     pub fold: PoolFold,
+}
+
+/// A spatial dimension of the window of a convolution's step, the tap's
+/// coordinate `name` (`d`, `y` or `x`) of the input moved by an
+/// origin: `start`, the output's coordinate times the stride, plus `shift`,
+/// plus `tap`, the weight's coordinate of the tap `t` times the dilation,
+/// or less it where the window is turned around (`descending`,
+/// TRANSPOSE_CONV2D). The coordinate is of the input where it is at least
+/// `least` and below `below`, each given where a window reaches past it,
+/// and a multiple of `every`, TRANSPOSE_CONV2D's stride, where it is
+/// above 1; each term is left out where it is 0.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Reach {
+    pub name: &'static str,
+    pub start: Option<Part>,
+    pub shift: usize,
+    pub tap: Option<Part>,
+    pub descending: bool,
+    pub least: Option<usize>,
+    pub below: Option<usize>,
+    pub every: Option<usize>,
+    /// Whether any of `least`, `below` and `every` is given.
+    pub guarded: bool,
+}
+
+/// A convolution's step: each element the sum, in `accumulator`, over the
+/// `taps` of its window `sce_t` whose coordinates along `reaches` are of
+/// the input, of the input's element less its zero point times the weight's
+/// less its zero point, plus the bias of its channel. The check proved every
+/// partial sum and the result values of `out_t`, which `accumulator`
+/// holds.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Conv {
+    pub input: Operand,
+    pub weight: Operand,
+    pub bias: Read,
+    pub reaches: Vec<Reach>,
+    /// Whether a reach keeps a tap off the input.
+    pub guarded: bool,
+    pub taps: usize,
+    pub accumulator: &'static str,
 }
 
 /// How a reduction folds an element into its accumulator: AND, OR, the
@@ -1263,6 +1306,16 @@ fn lower<'m>(
         Operator::AvgPool2d | Operator::MaxPool2d => {
             pool(op, operator, named("input"), size, constants)
         }
+        Operator::Conv2d
+        | Operator::Conv3d
+        | Operator::DepthwiseConv2d
+        | Operator::TransposeConv2d => convolution(
+            op,
+            operator,
+            [named("input"), named("weight"), named("bias")],
+            size,
+            constants,
+        ),
         Operator::Scatter => scatter(
             op,
             [named("values_in"), named("indices"), named("input")],
@@ -1883,6 +1936,219 @@ fn pool<'m>(
 /// A reduction: each element the fold of the elements of the input along
 /// its axis, the input read at the element's index with the axis at `i`; the
 /// value the accumulator starts at where the axis has no element.
+/// The convolution `operator` of `input` by `weight` plus `bias`, one
+/// loop over the taps of each element's window: the weight's spatial
+/// coordinates and then, but for DEPTHWISE_CONV2D, its input channel, in the
+/// order the weight holds them, so the tap `t` of the output channel `oc`
+/// is the weight's element `oc * taps + t` (DEPTHWISE_CONV2D's
+/// `t * C * M + oc`). Each spatial coordinate is read on the padded input,
+/// where no coordinate is below 0: a convolution's is the window's start plus
+/// the tap's reach, of the input from the padding before it; a transposed
+/// one's is moved by an origin, a multiple of the stride at least the reach
+/// of the window and the padding before the input, and is of the input on a
+/// multiple of the stride from the origin.
+fn convolution<'m>(
+    op: &'m TensorOp,
+    operator: Operator,
+    [(read, input), (weights, weight), (biases, bias)]: [(&'m str, &Value<'_>); 3],
+    size: usize,
+    constants: &Constants,
+) -> Result<Lowered<'m>, String> {
+    let shape = op.shape.as_slice();
+    let rank = shape.len();
+    let axes = rank - 2;
+    let window = ConvWindow::of(op, operator);
+    let (transposed, depthwise) = (
+        operator == Operator::TransposeConv2d,
+        operator == Operator::DepthwiseConv2d,
+    );
+    let extents = |values: &[i32], name: &str| -> Result<Vec<usize>, String> {
+        values
+            .iter()
+            .map(|&value| {
+                usize::try_from(value)
+                    .map_err(|_| format!("{name} of <sce:op output=\"{}\"> is below 0", op.output))
+            })
+            .collect()
+    };
+    let stride = extents(&window.stride, "stride")?;
+    let dilation = if transposed {
+        vec![1; axes]
+    } else {
+        extents(&window.dilation, "dilation")?
+    };
+    let pad: Vec<i64> = window.pad.iter().map(|&value| i64::from(value)).collect();
+    let accumulator = match input.dtype {
+        DType::I8 => "i32",
+        DType::I16 => "i64",
+        other => return Err(format!("{} reads no {}", operator.name(), other.name())),
+    };
+    let (n, channels) = (input.shape[0], input.shape[rank - 1]);
+    let kernel = if depthwise {
+        &weight.shape[..axes]
+    } else {
+        &weight.shape[1..=axes]
+    };
+    let multiplier = if depthwise { weight.shape[rank - 1] } else { 1 };
+    let out_channels = shape[rank - 1];
+    let per_tap = if depthwise { 1 } else { channels };
+    let taps = kernel.iter().product::<usize>() * per_tap;
+    let input_strides = strides(input.shape);
+    let mut batch = vec![Dimension {
+        stride: strides(shape)[0],
+        extent: n,
+        step: input_strides[0],
+    }];
+    if depthwise {
+        batch.push(Dimension {
+            stride: multiplier,
+            extent: channels,
+            step: 1,
+        });
+    }
+    let mut at = offset(size, batch, &[]);
+    let wide = |value: usize| i64::try_from(value).map_err(|_| "an extent outside i64".to_string());
+    // The coordinates of the spatial dimensions, CONV3D's depth first.
+    const NAMES: [&str; 3] = ["d", "y", "x"];
+    let mut reaches = Vec::with_capacity(axes);
+    let mut origins = Vec::with_capacity(axes);
+    for axis in 0..axes {
+        let name = NAMES[NAMES.len() - axes + axis];
+        let (extent, k) = (input.shape[axis + 1], kernel[axis]);
+        let (before, after) = (pad[2 * axis], pad[2 * axis + 1]);
+        let s = stride[axis];
+        let start = (shape[axis + 1] > 1).then(|| Part {
+            step: if transposed { 1 } else { s },
+            ..coordinate(shape, size, axis + 1)
+        });
+        let divisor = kernel[axis + 1..].iter().product::<usize>() * per_tap;
+        let tap = (k > 1).then_some(Part {
+            variable: "t",
+            divisor,
+            modulus: (divisor * k < taps).then_some(k),
+            step: dilation[axis],
+            reversed: false,
+        });
+        let mut reach = if transposed {
+            // The origin: the least multiple of the stride that is at least
+            // the window's reach past the padding before the input.
+            let reach = (before + wide(k)? - 1).max(0);
+            let origin = (reach + wide(s)? - 1) / wide(s)? * wide(s)?;
+            let shift = origin - before;
+            let (least, most) = (shift - (wide(k)? - 1), wide(shape[axis + 1])? - 1 + shift);
+            let end = origin + wide(extent * s)?;
+            origins.push((origin, s));
+            Reach {
+                name,
+                start,
+                shift: shift as usize,
+                tap,
+                descending: true,
+                least: (least < origin).then_some(origin as usize),
+                below: (most >= end).then_some(end as usize),
+                every: (s > 1).then_some(s),
+                guarded: false,
+            }
+        } else {
+            origins.push((before, 1));
+            Reach {
+                name,
+                start,
+                shift: 0,
+                tap,
+                descending: false,
+                least: (before > 0).then_some(before as usize),
+                below: (after > 0).then_some(before as usize + extent),
+                every: None,
+                guarded: false,
+            }
+        };
+        reach.guarded = reach.least.is_some() || reach.below.is_some() || reach.every.is_some();
+        at.parts.push(Part {
+            variable: name,
+            divisor: reach.every.unwrap_or(1),
+            modulus: None,
+            step: input_strides[axis + 1],
+            reversed: false,
+        });
+        reaches.push(reach);
+    }
+    if !depthwise && channels > 1 {
+        at.parts.push(Part {
+            variable: "t",
+            divisor: 1,
+            modulus: (channels < taps).then_some(channels),
+            step: 1,
+            reversed: false,
+        });
+    }
+    let base = signed_offset(
+        origins
+            .iter()
+            .zip(&input_strides[1..=axes])
+            .map(|(&(origin, every), &step)| (-(origin / every as i64), step)),
+    )?;
+    let weight_at = if depthwise {
+        offset(
+            size,
+            vec![Dimension {
+                stride: 1,
+                extent: out_channels,
+                step: 1,
+            }],
+            &[("t", out_channels)],
+        )
+    } else {
+        offset(
+            size,
+            vec![Dimension {
+                stride: 1,
+                extent: out_channels,
+                step: taps,
+            }],
+            &[("t", 1)],
+        )
+    };
+    let bias_at = offset(
+        size,
+        if bias.shape[0] == 1 {
+            Vec::new()
+        } else {
+            vec![Dimension {
+                stride: 1,
+                extent: out_channels,
+                step: 1,
+            }]
+        },
+        &[],
+    );
+    let reads_offset = at.reads_offset
+        || weight_at.reads_offset
+        || bias_at.reads_offset
+        || reaches.iter().any(|reach| reach.start.is_some());
+    Ok((
+        Compute::Conv {
+            conv: Box::new(Conv {
+                input: Operand {
+                    read: input.read_from(&at, base),
+                    zero_point: scalar(constants, op, "input_zp")?,
+                },
+                weight: Operand {
+                    read: weight.read(&weight_at),
+                    zero_point: scalar(constants, op, "weight_zp")?,
+                },
+                bias: bias.read(&bias_at),
+                guarded: reaches.iter().any(|reach| reach.guarded),
+                reaches,
+                taps,
+                accumulator,
+            }),
+            reads_offset,
+        },
+        BTreeSet::from([read, weights, biases]),
+    ))
+}
+
 fn reduce<'m>(
     op: &'m TensorOp,
     operator: Operator,
@@ -2463,6 +2729,7 @@ mod tests {
             graph("tensor_graph_shape"),
             graph("tensor_graph_gather"),
             graph("tensor_graph_pool"),
+            graph("tensor_graph_conv"),
         ] {
             let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
             for &language in Language::ALL {
@@ -2876,6 +3143,126 @@ mod tests {
     /// that hold 4, 6 and 9 of the input's elements each divide by their own
     /// number, picked by the window's place, and whole windows of 4 by one
     /// scale.
+    #[test]
+    fn a_convolution_step_sums_its_taps_where_they_are_of_the_input() {
+        let (model, constants) = graph("tensor_graph_conv");
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let compute = |name: &str| {
+            let step = unit
+                .steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("a step {name}"));
+            serde_json::to_value(&step.compute).expect("serializes")
+        };
+        let part = |variable: &str, divisor: usize, modulus: Option<usize>, step: usize| {
+            serde_json::json!({
+                "variable": variable, "divisor": divisor, "modulus": modulus, "step": step
+            })
+        };
+
+        // A CONV2D of 3 by 3 padded by 1 around: the tap `t` is the row of
+        // the window by 6, its column by 2 and the input channel; a
+        // coordinate is of the input from 1 to 4 of the padded input.
+        let convolved = compute("convolved");
+        assert_eq!(convolved["kind"], "conv");
+        let conv = &convolved["conv"];
+        assert_eq!(conv["taps"], 18);
+        assert_eq!(conv["accumulator"], "i32");
+        assert_eq!(conv["guarded"], true);
+        assert_eq!(
+            conv["input"]["read"]["offset"],
+            serde_json::json!([
+                part("y", 1, None, 8),
+                part("x", 1, None, 2),
+                part("t", 1, Some(2), 1)
+            ])
+        );
+        assert_eq!(conv["input"]["read"]["base"], -10);
+        assert_eq!(conv["input"]["zero_point"], 1);
+        assert_eq!(conv["weight"]["zero_point"], -1);
+        assert_eq!(
+            conv["weight"]["read"]["offset"],
+            serde_json::json!([part("o", 1, Some(3), 18), part("t", 1, None, 1)])
+        );
+        assert_eq!(
+            conv["bias"]["offset"],
+            serde_json::json!([part("o", 1, Some(3), 1)])
+        );
+        assert_eq!(
+            conv["reaches"][0],
+            serde_json::json!({
+                "name": "y", "start": part("o", 12, None, 1), "shift": 0,
+                "tap": part("t", 6, None, 1), "descending": false,
+                "least": 1, "below": 5, "every": null, "guarded": true
+            })
+        );
+        assert_eq!(conv["reaches"][1]["start"], part("o", 3, Some(4), 1));
+        assert_eq!(conv["reaches"][1]["tap"], part("t", 2, Some(3), 1));
+
+        // By a stride of 2 with the taps 2 apart, padded before the input
+        // alone: no coordinate reaches past the input's end.
+        let strided = compute("strided")["conv"].clone();
+        assert_eq!(strided["reaches"][0]["start"], part("o", 4, None, 2));
+        assert_eq!(strided["reaches"][0]["tap"], part("t", 4, None, 2));
+        assert_eq!(strided["reaches"][0]["below"], serde_json::Value::Null);
+        assert_eq!(strided["bias"]["offset"], serde_json::json!([]));
+
+        // DEPTHWISE_CONV2D: the input channel is the output's by the
+        // multiplier 2, the tap the window's place alone.
+        let depthwise = compute("depthwise")["conv"].clone();
+        assert_eq!(depthwise["taps"], 9);
+        assert_eq!(
+            depthwise["input"]["read"]["offset"],
+            serde_json::json!([
+                part("o", 2, Some(2), 1),
+                part("y", 1, None, 8),
+                part("x", 1, None, 2)
+            ])
+        );
+        assert_eq!(
+            depthwise["weight"]["read"]["offset"],
+            serde_json::json!([part("o", 1, Some(4), 1), part("t", 1, None, 4)])
+        );
+
+        // TRANSPOSE_CONV2D by a stride of 2 with an out_pad of -1: the origin
+        // is 2, so a coordinate is the output's plus 3 less the tap's, of the
+        // input from 2 below 10 on every second one.
+        let spread = compute("spread")["conv"].clone();
+        assert_eq!(
+            spread["reaches"][0],
+            serde_json::json!({
+                "name": "y", "start": part("o", 16, None, 1), "shift": 3,
+                "tap": part("t", 6, None, 1), "descending": true,
+                "least": 2, "below": 10, "every": 2, "guarded": true
+            })
+        );
+        assert_eq!(
+            spread["input"]["read"]["offset"],
+            serde_json::json!([
+                part("y", 2, None, 8),
+                part("x", 2, None, 2),
+                part("t", 1, Some(2), 1)
+            ])
+        );
+        assert_eq!(spread["input"]["read"]["base"], -10);
+
+        // CONV3D: the depth is `d`, padded before the input; the rows after.
+        let volume = compute("volume")["conv"].clone();
+        let names: Vec<&str> = volume["reaches"]
+            .as_array()
+            .expect("reaches")
+            .iter()
+            .map(|reach| reach["name"].as_str().expect("a name"))
+            .collect();
+        assert_eq!(names, ["d", "y", "x"]);
+        assert_eq!(volume["reaches"][0]["least"], 1);
+        assert_eq!(volume["reaches"][0]["below"], serde_json::Value::Null);
+        assert_eq!(volume["reaches"][1]["least"], serde_json::Value::Null);
+        assert_eq!(volume["reaches"][1]["below"], 3);
+        assert_eq!(volume["reaches"][2]["guarded"], false);
+    }
+
     #[test]
     fn a_pooling_step_reads_its_window_and_divides_by_what_it_holds() {
         let (model, constants) = graph("tensor_graph_pool");
