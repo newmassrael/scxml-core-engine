@@ -19,6 +19,12 @@
 //                            emits an envelope whose top-level keys are a
 //                            subset of the schema's, and whose `ast.document.kind`
 //                            sits in the closed enum.
+//   - closed world:          Every document of the corpus exports only fields
+//                            its schema declares, and each type schema written
+//                            by hand names exactly the shapes its serializer
+//                            writes. (`schema_drift` in `ast_export.rs` holds
+//                            the file to what the types generate; these hold
+//                            what is serialized to the file.)
 //
 // The point is to fail loudly the next time a developer renames a
 // `ForgeKind` variant, drops the `generator` stamp, or adds a new
@@ -36,11 +42,14 @@ use sce_build::forge::ast_export::{
 // the two stay in lockstep when the const flips pre-release → stable.
 use sce_build::forge::model::ForgeKind;
 use sce_build::forge::parser::parse_forge_with_imports;
+use sce_build::forge::value_type::{
+    Bound, DecimalType, MemberSort, TypeOf, ValueType, WrittenType,
+};
 use sce_build::DocumentLabel;
 
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -939,4 +948,482 @@ fn object_with<'v>(value: &'v Value, key: &str) -> Option<&'v Value> {
         Value::Array(items) => items.iter().find_map(|inner| object_with(inner, key)),
         _ => None,
     }
+}
+
+/// The schema `schema` stands for, its `$ref`s followed.
+fn resolve<'s>(root: &'s Value, mut schema: &'s Value) -> &'s Value {
+    while let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        let pointer = reference
+            .strip_prefix('#')
+            .unwrap_or_else(|| panic!("a reference outside the schema: {reference}"));
+        schema = root
+            .pointer(pointer)
+            .unwrap_or_else(|| panic!("a reference to nothing: {reference}"));
+    }
+    schema
+}
+
+/// Whether a `type` keyword admits `instance`.
+fn admits_type(ty: &Value, instance: &Value) -> bool {
+    let admits = |name: &str| match name {
+        "null" => instance.is_null(),
+        "boolean" => instance.is_boolean(),
+        "object" => instance.is_object(),
+        "array" => instance.is_array(),
+        "string" => instance.is_string(),
+        "number" => instance.is_number(),
+        "integer" => instance.is_i64() || instance.is_u64(),
+        _ => true,
+    };
+    match ty {
+        Value::String(name) => admits(name),
+        Value::Array(names) => names.iter().filter_map(Value::as_str).any(admits),
+        _ => true,
+    }
+}
+
+/// Whether `instance` has the shape of `schema`: a type it admits, the keys it
+/// requires, and the value each pinned key (a `const`, an `enum`) is pinned
+/// to. Enough to tell the arm of a tagged or keyed union an instance is, which
+/// is all the closed-world walk asks; whether the instance is valid is the
+/// validator's question.
+fn shaped<'s>(root: &'s Value, schema: &'s Value, instance: &Value) -> bool {
+    let schema = resolve(root, schema);
+    if let Some(admitted) = schema.as_bool() {
+        return admitted;
+    }
+    if schema
+        .get("type")
+        .is_some_and(|ty| !admits_type(ty, instance))
+    {
+        return false;
+    }
+    if schema.get("const").is_some_and(|pinned| pinned != instance) {
+        return false;
+    }
+    if schema
+        .get("enum")
+        .and_then(Value::as_array)
+        .is_some_and(|choices| !choices.contains(instance))
+    {
+        return false;
+    }
+    if let Value::Object(fields) = instance {
+        if schema
+            .get("required")
+            .and_then(Value::as_array)
+            .is_some_and(|keys| {
+                keys.iter()
+                    .filter_map(Value::as_str)
+                    .any(|key| !fields.contains_key(key))
+            })
+        {
+            return false;
+        }
+        if let Some(properties) = schema.get("properties").and_then(Value::as_object) {
+            for (key, property) in properties {
+                let Some(value) = fields.get(key) else {
+                    continue;
+                };
+                let property = resolve(root, property);
+                if property.get("const").is_some_and(|pinned| pinned != value) {
+                    return false;
+                }
+                if property
+                    .get("enum")
+                    .and_then(Value::as_array)
+                    .is_some_and(|choices| !choices.contains(value))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    if schema
+        .get("allOf")
+        .and_then(Value::as_array)
+        .is_some_and(|members| !members.iter().all(|member| shaped(root, member, instance)))
+    {
+        return false;
+    }
+    for combinator in ["oneOf", "anyOf"] {
+        if schema
+            .get(combinator)
+            .and_then(Value::as_array)
+            .is_some_and(|arms| !arms.iter().any(|arm| shaped(root, arm, instance)))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// The schemas that apply to `instance` under `schema`: the schema itself,
+/// each member of its `allOf`, and each arm of a `oneOf` or an `anyOf` the
+/// instance is shaped for, followed down. An instance shaped for no arm fails
+/// validation, which names it; every arm is taken then, so the walk does not
+/// name its fields a second time.
+fn applying<'s>(root: &'s Value, schema: &'s Value, instance: &Value, into: &mut Vec<&'s Value>) {
+    let schema = resolve(root, schema);
+    into.push(schema);
+    if let Some(members) = schema.get("allOf").and_then(Value::as_array) {
+        for member in members {
+            applying(root, member, instance, into);
+        }
+    }
+    for combinator in ["oneOf", "anyOf"] {
+        let Some(arms) = schema.get(combinator).and_then(Value::as_array) else {
+            continue;
+        };
+        let shaped_arms: Vec<&'s Value> = arms
+            .iter()
+            .filter(|arm| shaped(root, arm, instance))
+            .collect();
+        let taken: Vec<&'s Value> = if shaped_arms.is_empty() {
+            arms.iter().collect()
+        } else {
+            shaped_arms
+        };
+        for arm in taken {
+            applying(root, arm, instance, into);
+        }
+    }
+}
+
+/// Every field of `instance` the schemas that apply to it do not name,
+/// recorded by path into `found`, an array's items under `*`.
+///
+/// The closed-world reading of the schema: an object is closed where a schema
+/// that applies to it names its fields (`properties`) or its entries
+/// (`additionalProperties`), and a key named by neither is a field the
+/// producer writes and the schema does not declare. The validator cannot see
+/// one, because the inner objects of a generated schema admit any other key,
+/// as a reader that ignores unknown fields must.
+fn unnamed_fields<'s>(
+    root: &'s Value,
+    schema: &'s Value,
+    instance: &Value,
+    path: &str,
+    found: &mut BTreeSet<String>,
+) {
+    let mut schemas: Vec<&'s Value> = Vec::new();
+    applying(root, schema, instance, &mut schemas);
+    match instance {
+        Value::Object(fields) => {
+            let closed = schemas.iter().copied().any(|schema| {
+                schema.get("properties").is_some() || schema.get("additionalProperties").is_some()
+            });
+            if !closed {
+                return;
+            }
+            for (key, value) in fields {
+                let at = format!("{path}/{key}");
+                let named: Vec<&'s Value> = schemas
+                    .iter()
+                    .copied()
+                    .filter_map(|schema| schema.get("properties").and_then(|named| named.get(key)))
+                    .collect();
+                if !named.is_empty() {
+                    for property in named {
+                        unnamed_fields(root, property, value, &at, found);
+                    }
+                    continue;
+                }
+                let entries: Vec<&'s Value> = schemas
+                    .iter()
+                    .copied()
+                    .filter_map(|schema| schema.get("additionalProperties"))
+                    .filter(|entry| entry.as_bool() != Some(false))
+                    .collect();
+                if entries.is_empty() {
+                    found.insert(at);
+                } else {
+                    for entry in entries {
+                        unnamed_fields(root, entry, value, &at, found);
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            let at = format!("{path}/*");
+            for schema in schemas.iter().copied() {
+                match schema.get("items") {
+                    Some(Value::Array(tuple)) => {
+                        for (item, item_schema) in items.iter().zip(tuple) {
+                            unnamed_fields(root, item_schema, item, &at, found);
+                        }
+                    }
+                    Some(item_schema) => {
+                        for item in items {
+                            unnamed_fields(root, item_schema, item, &at, found);
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every `.scxml` under `dir`, however deep.
+fn documents_under(dir: &Path, into: &mut Vec<PathBuf>) {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+    for entry in entries {
+        let path = entry.expect("a directory entry reads").path();
+        if path.is_dir() {
+            documents_under(&path, into);
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "scxml")
+        {
+            into.push(path);
+        }
+    }
+}
+
+/// The envelope `sce-codegen generate --emit-ast` writes for the document at
+/// `path`, or `None` for a document it writes none for: one the forge parser
+/// or the SCXML parser refuses, one the analyzer rejects
+/// (`document_rejected`), or one whose host declaration is refused. A
+/// statechart goes the way `generate` takes it: parsed, analyzed, its host's
+/// surfaces declared (here, a host that declares none), and exported.
+fn exported(path: &Path) -> Option<Value> {
+    let content = std::fs::read_to_string(path).ok()?;
+    let stem = path.file_stem()?.to_str()?;
+    let label = DocumentLabel {
+        identifier: stem,
+        diagnostic_label: stem,
+    };
+    let parsed = match parse_forge_with_imports(&content, label) {
+        Ok(Some(parsed)) => parsed,
+        Ok(None) => {
+            let path_str = path.to_str()?;
+            let mut model = sce_build::parser::SCXMLParser::new()
+                .parse_file(path_str)
+                .ok()?;
+            sce_build::analyzer::analyze(&mut model, path_str);
+            if model.document_rejected {
+                return None;
+            }
+            sce_build::host_processor_analyzer::declare_host_surfaces(&mut model, &[], &[]).ok()?;
+            sce_build::forge::ast_export::statechart_parsed_forge(model)
+        }
+        Err(_) => return None,
+    };
+    let mut buf = Vec::new();
+    write_envelope(&mut buf, &parsed).expect("write_envelope succeeds");
+    Some(serde_json::from_slice(&buf).expect("emitted envelope re-parses as JSON"))
+}
+
+/// Documents the corpus sweep must export, each for a part of the export no
+/// kind fixture reaches: a `<send idlocation>` the analyzer counts, an in-line
+/// static child the parse describes, and a hybrid invoke's candidates.
+const STATECHARTS_THE_SWEEP_EXPORTS: &[&str] = &[
+    "static_send_idlocation.scxml",
+    "static_invoke.scxml",
+    "static_invoke_hybrid.scxml",
+];
+
+/// Every document of the corpus exports what its schema declares and nothing
+/// more: each envelope the producer writes for a document under
+/// `tests/forge/resources/` or `sce-build/tests/fixtures/` passes the
+/// validator, and names no field the schema leaves out
+/// ([`unnamed_fields`]).
+///
+/// The schema is generated from the producer's types (`schema_drift` holds
+/// the file to the generation), so the two can part only where what is
+/// serialized is not what the types declare to the generator: a field the
+/// generator is told to skip (`schemars(skip)`) and serde still writes. Turns
+/// red if `statechart_parsed_forge` stops clearing the fields the parse and
+/// the analysis write for the generators (`clear_codegen_fields`), or if a
+/// pass before the export starts writing one it does not clear.
+#[test]
+fn every_export_of_the_corpus_names_only_what_its_schema_declares() {
+    let schema = load_schema();
+    let validator = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft7)
+        .compile(&schema)
+        .expect("checked-in schema must be valid JSON Schema");
+    let mut documents = Vec::new();
+    documents_under(&repo_root().join("tests/forge/resources"), &mut documents);
+    documents_under(
+        &repo_root().join("sce-build/tests/fixtures"),
+        &mut documents,
+    );
+    documents.sort();
+
+    let mut exported_names: BTreeSet<String> = BTreeSet::new();
+    let mut failures: Vec<String> = Vec::new();
+    for path in &documents {
+        let Some(json) = exported(path) else {
+            continue;
+        };
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a UTF-8 file name")
+            .to_string();
+        let shown = path
+            .strip_prefix(repo_root())
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        exported_names.insert(name);
+        if let Err(errors) = validator.validate(&json) {
+            for e in errors {
+                failures.push(format!("{shown}: {e} at {}", e.instance_path));
+            }
+        }
+        let mut unnamed = BTreeSet::new();
+        unnamed_fields(&schema, &schema, &json, "", &mut unnamed);
+        for at in unnamed {
+            failures.push(format!(
+                "{shown}: {at} is a field the schema does not declare"
+            ));
+        }
+    }
+
+    let owed: Vec<&str> = FIXTURE_PER_KIND
+        .iter()
+        .map(|(_, fixture)| *fixture)
+        .chain(STATECHARTS_THE_SWEEP_EXPORTS.iter().copied())
+        .filter(|fixture| !exported_names.contains(*fixture))
+        .collect();
+    assert!(
+        owed.is_empty(),
+        "the sweep exported none of these, so it says nothing about them: {owed:?}"
+    );
+    assert!(
+        failures.is_empty(),
+        "{} of the corpus's exports part from the schema:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// One value of each shape `TypeOf` writes, as a written type: every
+/// constructor, each with every key it can write, and a bound left out where
+/// one may be.
+fn written_types() -> Vec<WrittenType> {
+    let mut types: Vec<WrittenType> = [
+        "uint32",
+        "enum:Level",
+        "string",
+        "string[8]",
+        "string[$N]",
+        "bytes[8]",
+        "optional<int64>",
+        "record:Item",
+        "union:Shape",
+        "list<string>",
+        "list<uint8>[3..8]",
+        "list<$E>[$N]",
+        "map<uint32, bool, order:Before>[4]",
+        "set<string[4]>",
+        "set<uint16, order:B>[8]",
+        "$E",
+        "union:Shape[3]",
+    ]
+    .iter()
+    .map(|text| WrittenType::read(text).unwrap_or_else(|e| panic!("{text}: {e:?}")))
+    .collect();
+    types.extend(constructed());
+    types
+}
+
+/// The shapes the grammar's reader is not asked for here: a decimal, and a
+/// use of a member of an inductive document with its depth stated.
+fn constructed<B>() -> Vec<TypeOf<B>> {
+    let member = |sort: MemberSort, alias: &str| TypeOf::Inductive {
+        sort,
+        alias: alias.to_string(),
+        nodes: Box::new(Bound::of(8)),
+        depth: Some(Box::new(Bound::of(3))),
+    };
+    vec![
+        TypeOf::Decimal(DecimalType::new(9, 2).expect("decimal(9, 2) is in the grammar")),
+        member(MemberSort::Record, "Tree"),
+        member(MemberSort::Union, "Expr"),
+    ]
+}
+
+/// The arms of the hand-written schema of a type (`definition`) and the values
+/// serialized: each value is valid and names no field the schema leaves out,
+/// each arm is the shape of some value, and each field an arm names is
+/// written by a value of that arm.
+fn holds_the_type_schema_to_its_serializer(schema: &Value, definition: &str, values: &[Value]) {
+    let definitions = schema["definitions"].clone();
+    let pointer = format!("/definitions/{definition}");
+    let compiled = |inner: Value| {
+        let wrapper = serde_json::json!({"definitions": definitions, "allOf": [inner]});
+        jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft7)
+            .compile(&wrapper)
+            .unwrap_or_else(|e| panic!("{definition}: the schema compiles: {e}"))
+    };
+    let whole = compiled(serde_json::json!({"$ref": format!("#{pointer}")}));
+    let type_schema = schema
+        .pointer(&pointer)
+        .unwrap_or_else(|| panic!("the schema defines {definition}"));
+    for value in values {
+        assert!(whole.is_valid(value), "{definition}: {value} is not valid");
+        let mut unnamed = BTreeSet::new();
+        unnamed_fields(schema, type_schema, value, "", &mut unnamed);
+        assert!(
+            unnamed.is_empty(),
+            "{definition}: {value} writes {unnamed:?}"
+        );
+    }
+    let arms = type_schema["anyOf"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{definition} is an anyOf of its constructors"));
+    for arm in arms {
+        let validator = compiled(arm.clone());
+        let matched: Vec<&Value> = values
+            .iter()
+            .filter(|value| validator.is_valid(value))
+            .collect();
+        assert!(
+            !matched.is_empty(),
+            "{definition}: no value the serializer writes has the shape {arm}"
+        );
+        let Some(properties) = arm.get("properties").and_then(Value::as_object) else {
+            continue;
+        };
+        for key in properties.keys() {
+            assert!(
+                matched.iter().any(|value| value.get(key).is_some()),
+                "{definition}: the arm {arm} names {key}, which no value of it writes"
+            );
+        }
+    }
+}
+
+/// The two type schemas written by hand, `ValueType` and `WrittenType`, name
+/// only the shapes `TypeOf`'s hand-written `Serialize` writes, and it writes
+/// only the shapes they name.
+///
+/// The derive keeps every other definition of the schema in step with what is
+/// serialized; these two are the ones a person keeps in step, beside
+/// `Bound`'s, which they embed. Turns red if an arm names a key `Serialize`
+/// never writes (a constructor renamed on one side), or if `Serialize`
+/// writes a key or a shape no arm names.
+#[test]
+fn a_type_schema_written_by_hand_names_what_its_serializer_writes() {
+    let schema = load_schema();
+    let written: Vec<Value> = written_types()
+        .iter()
+        .map(|ty| serde_json::to_value(ty).expect("a written type serializes"))
+        .collect();
+    holds_the_type_schema_to_its_serializer(&schema, "WrittenType", &written);
+    let bounded: Vec<ValueType> = written_types()
+        .into_iter()
+        .filter_map(|ty| ty.bounded().ok())
+        .collect();
+    let values: Vec<Value> = bounded
+        .iter()
+        .map(|ty| serde_json::to_value(ty).expect("a type serializes"))
+        .collect();
+    holds_the_type_schema_to_its_serializer(&schema, "ValueType", &values);
 }
