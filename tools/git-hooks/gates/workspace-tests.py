@@ -117,6 +117,9 @@
         # the plan the module asks and declaring the files it names.
         "scripts/sce_repo.bzl",
         "scripts/sce_codegen.bzl",
+        # The Bazel consumer smoke's package whose probe of both forge
+        # runtimes the same suite holds to the CMake tree's unit.
+        "tests/bazel_consumer/seam/BUILD.bazel",
         # The module the plan module includes, which
         # `a_configure_asks_each_plan_once_per_input_state` configures a
         # project through with a real `cmake`.
