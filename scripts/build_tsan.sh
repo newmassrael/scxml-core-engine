@@ -2,10 +2,11 @@
 # ThreadSanitizer build for SCXML Core Engine — host-native, no container.
 #
 # TSAN is a compiler instrumentation (`-fsanitize=thread`); it needs only a
-# TSAN-capable gcc/clang, which every supported toolchain provides. The tests
-# skip the HTTP paths that are incompatible with TSAN via
-# SCE::Test::Utils::isThreadSanitizerBuild() (keyed on the compiler's TSAN
-# macro), so no environment flag is required.
+# TSAN-capable gcc/clang, which every supported toolchain provides. Every test
+# runs under it, the BasicHTTP ones included: the one failure on record of an
+# HTTP test under TSAN was a crash in glibc's getaddrinfo answered by nscd,
+# in the container this script once ran in (below), and it is the host's to
+# avoid, not a race of the code under test.
 
 set -euo pipefail
 
@@ -48,4 +49,3 @@ echo -e "${GREEN}=== TSAN build complete ===${NC}"
 echo "Build directory: $BUILD_DIR"
 echo "Run a single test:  (cd $BUILD_DIR/tests && $RUN_TSAN env SPDLOG_LEVEL=off ./w3c_cpp_test_144 144)"
 echo "Run the suite:      (cd $BUILD_DIR && $RUN_TSAN ctest --output-on-failure)"
-echo "Note: HTTP (BasicHTTP) W3C tests are skipped under TSAN by design."

@@ -4,7 +4,6 @@
 #include "BasicHttpFixtureListener.h"
 
 #include "BasicHttpTestEndpoint.h"
-#include "common/TestUtils.h"
 #include "core/LogMacros.h"
 #include "runtime/IEventRaiser.h"
 #include <utility>
@@ -45,13 +44,6 @@ void BasicHttpFixtureListener::deliverTo(std::shared_ptr<IEventRaiser> raiser) {
 #else
     (void)raiser;
 #endif
-}
-
-std::optional<std::string> BasicHttpFixtureListener::whyThisBuildServesNone() {
-    if (SCE::Test::Utils::isThreadSanitizerBuild()) {
-        return std::string("the listener's threads and getaddrinfo are incompatible with ThreadSanitizer");
-    }
-    return std::nullopt;
 }
 
 }  // namespace W3C

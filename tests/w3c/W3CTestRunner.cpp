@@ -1311,26 +1311,6 @@ TestReport W3CTestRunner::runInterpreterFixture(const std::string &testDir) {
     return runSingleTestWithHttpServer(testDir, listener);
 }
 
-std::optional<TestReport> W3CTestRunner::tsanSkipReport(const std::string &fixtureId, const std::string &engineType) {
-    if (!W3CTestRegistry::needsHttpEndpoint(fixtureId)) {
-        return std::nullopt;
-    }
-    const std::optional<std::string> why = BasicHttpFixtureListener::whyThisBuildServesNone();
-    if (!why) {
-        return std::nullopt;
-    }
-
-    SCE_LOG_WARN("W3C Test {} ({}): Skipping HTTP test under ThreadSanitizer ({})", fixtureId, engineType, *why);
-
-    TestReport report;
-    report.timestamp = std::chrono::system_clock::now();
-    report.testId = fixtureId;
-    report.engineType = engineType;
-    report.validationResult = ValidationResult::skip("Skipped: HTTP test under ThreadSanitizer");
-
-    return report;
-}
-
 TestReport W3CTestRunner::reported(TestReport report) {
     report.iteration = iteration_;
     reporter_->reportTestResult(report);
@@ -1339,9 +1319,6 @@ TestReport W3CTestRunner::reported(TestReport report) {
 
 TestReport W3CTestRunner::runOnInterpreter(const std::string &testDir) {
     const std::string fixtureId = fixtureIdOf(testDir);
-    if (auto skipReport = tsanSkipReport(fixtureId, "interpreter")) {
-        return reported(*skipReport);
-    }
     return reported(
         reportingErrors(fixtureId, "interpreter", [this, &testDir] { return runInterpreterFixture(testDir); }));
 }
@@ -1600,11 +1577,6 @@ TestReport W3CTestRunner::runSingleTestWithHttpServer(const std::string &testDir
 }
 
 TestReport W3CTestRunner::runAotTest(const std::string &testId) {
-    // The skip under ThreadSanitizer is the Interpreter's decision, on the
-    // same full ID: one rule for both engines (tsanSkipReport).
-    if (auto skipReport = tsanSkipReport(testId, "aot")) {
-        return reported(*skipReport);
-    }
     return reported(reportingErrors(testId, "aot", [this, &testId] { return runAotTestOrThrow(testId); }));
 }
 
