@@ -50,10 +50,14 @@ mutation_case "an empty finalize stands for no content at all" <<'PY'
 # used: `warnings = deny` turns an unused function into a compile error, and a
 # mutation that will not compile is INCONCLUSIVE rather than a verdict.
 edit("sce-build/src/parser.rs",
-     """            if finalize_content.trim().is_empty() {
+     """            if finalize_actions.is_empty() {
+                // The update an empty `<finalize>` stands for, as script text
+                // and as the executable content the bounds count.
                 finalize_content = synthesize_automatic_finalize(&namelist, &hybrid_params);
 """,
-     """            if finalize_content.trim().is_empty() {
+     """            if finalize_actions.is_empty() {
+                // The update an empty `<finalize>` stands for, as script text
+                // and as the executable content the bounds count.
                 let _ = synthesize_automatic_finalize(&namelist, &hybrid_params);
 """)
 PY

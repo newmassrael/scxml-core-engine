@@ -2546,6 +2546,19 @@ fn a_finalize_no_machine_here_would_run_is_refused_on_its_invoke() {
 }
 
 #[test]
+fn a_finalize_whose_body_has_no_script_is_refused_as_any_body_is() {
+    // A `<raise>` has no statement in the script a `<finalize>` is run as, so
+    // this body has no script. Read by its script, it was no body at all: the
+    // document was accepted and the raise was never run.
+    let (ok, out) = run(
+        &["check"],
+        &invoking(r#"<finalize><raise event="heard"/></finalize>"#),
+    );
+    assert!(!ok, "no generated code runs it:\n{out}");
+    assert_refused_at(&out, "scxml/static-datamodel-rule", 9);
+}
+
+#[test]
 fn the_finalize_refusal_names_the_invoke_and_says_what_would_happen() {
     let (_, out) = run(&["check"], &finalizing());
     let record = out

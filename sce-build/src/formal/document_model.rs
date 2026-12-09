@@ -12552,6 +12552,40 @@ topology:
         );
     }
 
+    /// A `<finalize>` is content of its `<invoke>`, run with an event of the
+    /// child session the model does not run, so a document whose finalize
+    /// raises and sends is refused by its invoke, by name, and never modelled
+    /// without what its finalize does. Turns red if the invoke that carries a
+    /// finalize is let through.
+    #[test]
+    fn an_invoke_whose_finalize_raises_and_sends_is_refused_by_name() {
+        let found = refusals(
+            r##"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                    datamodel="ecmascript" initial="a">
+                <state id="a">
+                    <invoke id="kid" type="scxml">
+                        <content>
+                            <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                                   datamodel="ecmascript" initial="f"><final id="f"/></scxml>
+                        </content>
+                        <finalize>
+                            <raise event="back"/>
+                            <send target="#_kid" event="ack"/>
+                        </finalize>
+                    </invoke>
+                    <transition event="back" target="b"/>
+                </state>
+                <final id="b"/>
+            </scxml>"##,
+            Options::default(),
+        );
+        let expected = format!("state `a`: {}", Construct::Invoke);
+        assert!(
+            found.contains(&expected),
+            "missing {expected:?} in {found:#?}"
+        );
+    }
+
     /// docs/adr/0170, the amendment in order step 8, item 6: an
     /// `<sce:action>` of a chart that imports a seam is refused by name, since
     /// a breach of the call ends its block. Turns red if it is written as the

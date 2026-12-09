@@ -1029,7 +1029,7 @@ fn refused_invocation(invoke: &Invoke) -> Option<RefusedInvocation> {
         Some(RefusedInvocation::FailingArgument)
     } else if !common.base.idlocation.is_empty() && common.native_idlocation.is_empty() {
         Some(RefusedInvocation::UnloweredIdlocation)
-    } else if !info.finalize_content.trim().is_empty() {
+    } else if info.finalizes() {
         Some(RefusedInvocation::Finalize)
     } else {
         None
@@ -1740,6 +1740,18 @@ mod tests {
         );
         refused(
             &invoking_with(|info| info.finalize_content = "seen = 1".to_string()),
+            RefusedInvocation::Finalize,
+        );
+        // A body whose script is empty, because it holds an element the script
+        // has no statement for, is a body all the same.
+        refused(
+            &invoking_with(|info| {
+                info.finalize_actions.push(crate::model::Action {
+                    action_type: "raise".to_string(),
+                    event: "back".to_string(),
+                    ..crate::model::Action::default()
+                })
+            }),
             RefusedInvocation::Finalize,
         );
         refused(

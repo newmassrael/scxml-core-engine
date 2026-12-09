@@ -2281,6 +2281,65 @@ fn reject_principal_in_unsupported_lang(
     crate::forge::principal::refuse_backend(model, language.canonical_name())
 }
 
+/// Refuse a `<finalize>` whose body holds an element the script a generated machine runs for it
+/// has no statement for, naming the element, its `<invoke>` and the backend.
+///
+/// Every backend runs a `<finalize>` as one script in the parent's script engine, `_event` bound
+/// to the event the child sent, before it selects on that event
+/// (`ScxmlInvokeInfo::finalize_content`), and the script is written from the body by
+/// [`crate::parser::finalize_script`]. A `<raise>`, a `<send>`, a `<cancel>` or a `<foreach>`
+/// has no statement in it, and a machine that ran the rest of the body would compile and not do
+/// what the document says: what the body raises or sends would never reach a queue. A child an
+/// `<invoke>` computes is started with no `<finalize>` at all, so any `<finalize>` that does
+/// something is refused on one. The Interpreter runs the body as executable content, and
+/// nothing here applies to it.
+fn reject_unscripted_finalize(model: &SCXMLModel, language: Language) -> Result<(), GenerateError> {
+    let mut states: Vec<&crate::model::State> = model.states.values().collect();
+    states.sort_by_key(|state| state.document_order);
+    for state in states {
+        for invoke in &state.invokes {
+            match invoke {
+                crate::model::Invoke::Scxml(info) => {
+                    if let Err(element) = crate::parser::finalize_script(&info.finalize_actions) {
+                        return Err(GenerateError::unsupported_at(
+                            format!(
+                                "<{}> in the <finalize> of <invoke id=\"{}\"> in state '{}' has \
+                                 no {} codegen path yet: a generated machine runs a <finalize> as \
+                                 one script in its script engine, and that script has no \
+                                 statement for the element, so what it does would never happen",
+                                element.action_type,
+                                info.common.base.invoke_id,
+                                state.id,
+                                language.canonical_name()
+                            ),
+                            element
+                                .source_location
+                                .clone()
+                                .or_else(|| info.common.base.source_location.clone()),
+                        ));
+                    }
+                }
+                crate::model::Invoke::Hybrid(info) if info.finalizes() => {
+                    return Err(GenerateError::unsupported_at(
+                        format!(
+                            "the <finalize> of <invoke id=\"{}\"> in state '{}' has no {} \
+                             codegen path yet: a generated machine starts the child an <invoke> \
+                             computes (by srcexpr, or by a <content expr>) with no <finalize>, so \
+                             what it does would never happen",
+                            info.common.base.invoke_id,
+                            state.id,
+                            language.canonical_name()
+                        ),
+                        info.common.base.source_location.clone(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Refuse, on a backend whose Mesh core serves no open machine, a document that
 /// writes the origin of an instance of one as a `<send target>`,
 /// `mesh://<machine>/<instance>` (docs/adr/0113, D2 and D7). Only the Rust host
@@ -4418,6 +4477,7 @@ pub fn generate_rust_within(
     reject_host_handles_in_unsupported_lang(model, Language::Rust)?;
     reject_links_in_unsupported_lang(model, Language::Rust)?;
     reject_principal_in_unsupported_lang(model, Language::Rust)?;
+    reject_unscripted_finalize(model, Language::Rust)?;
     reject_native_conditions_in_unsupported_lang(model, "Rust")?;
     reject_native_scripts_in_unsupported_lang(model, "Rust")?;
     reject_silently_folded_conds(model)?;
@@ -4931,6 +4991,7 @@ pub fn generate_with_templates(
     reject_host_handles_in_unsupported_lang(model, Language::Rust)?;
     reject_links_in_unsupported_lang(model, Language::Rust)?;
     reject_principal_in_unsupported_lang(model, Language::Rust)?;
+    reject_unscripted_finalize(model, Language::Rust)?;
     reject_native_conditions_in_unsupported_lang(model, "Rust")?;
     reject_native_scripts_in_unsupported_lang(model, "Rust")?;
     reject_silently_folded_conds(model)?;
@@ -5736,6 +5797,7 @@ fn render_cpp(
     reject_host_handles_in_unsupported_lang(model, Language::Cpp)?;
     reject_links_in_unsupported_lang(model, Language::Cpp)?;
     reject_principal_in_unsupported_lang(model, Language::Cpp)?;
+    reject_unscripted_finalize(model, Language::Cpp)?;
     reject_barrier_timeout_without_handler(model)?;
     reject_liveliness_without_handler(model)?;
     // Neither host refusal here: the C++ AOT engine carries both registries
@@ -6460,6 +6522,7 @@ fn render_c11(
     reject_host_handles_in_unsupported_lang(model, Language::C11)?;
     reject_links_in_unsupported_lang(model, Language::C11)?;
     reject_principal_in_unsupported_lang(model, Language::C11)?;
+    reject_unscripted_finalize(model, Language::C11)?;
     // Neither host refusal here: the C11 backend carries
     // `sce_host_processor_registry_t` for §scxml-6.2.5 and
     // `sce_host_invoker_registry_t` + `sce_host_invocation_set_t` for
@@ -7046,6 +7109,7 @@ pub fn generate_kotlin_for_engine(
     reject_host_handles_in_unsupported_lang(model, Language::Kotlin)?;
     reject_links_in_unsupported_lang(model, Language::Kotlin)?;
     reject_principal_in_unsupported_lang(model, Language::Kotlin)?;
+    reject_unscripted_finalize(model, Language::Kotlin)?;
     // Neither host refusal here: the Kotlin runtime carries
     // `StateMachineEngine.registerEventProcessor` for §scxml-6.2.5 and
     // `registerInvoker` for §scxml-6.4.1, and the templates emit the `<send>`
@@ -7075,6 +7139,7 @@ pub fn generate_kotlin_with_templates(
     reject_host_handles_in_unsupported_lang(model, Language::Kotlin)?;
     reject_links_in_unsupported_lang(model, Language::Kotlin)?;
     reject_principal_in_unsupported_lang(model, Language::Kotlin)?;
+    reject_unscripted_finalize(model, Language::Kotlin)?;
     // See `generate_kotlin` above: the Kotlin backend carries both host
     // registries.
     reject_native_conditions_in_unsupported_lang(model, "Kotlin")?;
@@ -7303,6 +7368,7 @@ pub fn generate_go_for_module(
     reject_host_handles_in_unsupported_lang(model, Language::Go)?;
     reject_links_in_unsupported_lang(model, Language::Go)?;
     reject_principal_in_unsupported_lang(model, Language::Go)?;
+    reject_unscripted_finalize(model, Language::Go)?;
     // Neither host refusal here any more: the Go runtime carries
     // `Engine.RegisterEventProcessor` for §scxml-6.2.5 and
     // `Engine.RegisterInvoker` for §scxml-6.4.1, and the templates emit the
@@ -7329,6 +7395,7 @@ pub fn generate_go_with_templates(
     reject_host_handles_in_unsupported_lang(model, Language::Go)?;
     reject_links_in_unsupported_lang(model, Language::Go)?;
     reject_principal_in_unsupported_lang(model, Language::Go)?;
+    reject_unscripted_finalize(model, Language::Go)?;
     // See `generate_go` above: the Go backend carries both host registries.
     reject_native_conditions_in_unsupported_lang(model, "Go")?;
     reject_native_scripts_in_unsupported_lang(model, "Go")?;
@@ -7358,6 +7425,7 @@ pub fn generate_swift(model: &SCXMLModel, template_dir: &Path) -> Result<String,
     reject_host_handles_in_unsupported_lang(model, Language::Swift)?;
     reject_links_in_unsupported_lang(model, Language::Swift)?;
     reject_principal_in_unsupported_lang(model, Language::Swift)?;
+    reject_unscripted_finalize(model, Language::Swift)?;
     reject_swift_unsupported_features(model)?;
     let mut env = new_env();
     load_templates(&mut env, template_dir, Language::Swift)?;
@@ -7377,6 +7445,7 @@ pub fn generate_swift_with_templates(
     reject_host_handles_in_unsupported_lang(model, Language::Swift)?;
     reject_links_in_unsupported_lang(model, Language::Swift)?;
     reject_principal_in_unsupported_lang(model, Language::Swift)?;
+    reject_unscripted_finalize(model, Language::Swift)?;
     reject_swift_unsupported_features(model)?;
     let mut env = new_env();
     load_template_strings(&mut env, templates, Language::Swift)?;
@@ -7442,7 +7511,7 @@ pub(crate) fn swift_invoke_unlowered(
     }
     // What the child hands back is a script an `ecmascript` parent runs in its own data model,
     // with `_event` the event the child sent, before it selects on that event.
-    if !is_ecma && !info.finalize_content.is_empty() {
+    if !is_ecma && info.finalizes() {
         return Some("an <invoke> with a <finalize>".to_string());
     }
     // A child that runs a script engine links the engine of its own, which is only the
@@ -8086,6 +8155,7 @@ pub fn generate_python(model: &SCXMLModel, template_dir: &Path) -> Result<String
     reject_host_handles_in_unsupported_lang(model, Language::Python)?;
     reject_links_in_unsupported_lang(model, Language::Python)?;
     reject_principal_in_unsupported_lang(model, Language::Python)?;
+    reject_unscripted_finalize(model, Language::Python)?;
     // Neither host refusal here: the Python runtime carries
     // `Engine.register_event_processor` for §scxml-6.2.5 and
     // `Engine.register_invoker` for §scxml-6.4.1, and the templates emit the
@@ -8111,6 +8181,7 @@ pub fn generate_python_with_templates(
     reject_host_handles_in_unsupported_lang(model, Language::Python)?;
     reject_links_in_unsupported_lang(model, Language::Python)?;
     reject_principal_in_unsupported_lang(model, Language::Python)?;
+    reject_unscripted_finalize(model, Language::Python)?;
     // See `generate_python` above: the Python backend carries both host
     // registries.
     reject_native_conditions_in_unsupported_lang(model, "Python")?;
@@ -9326,6 +9397,135 @@ mod tests {
                     };
                     assert!(detail.contains(said), "{language:?}: {detail}");
                 }
+            }
+        }
+    }
+
+    /// A parent whose `<finalize>` writes `body`, for an in-line child that
+    /// ends at once.
+    fn finalizing(body: &str) -> SCXMLModel {
+        parse(&format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                      datamodel="ecmascript" initial="s">
+                 <datamodel><data id="seen" expr="0"/></datamodel>
+                 <state id="s">
+                   <invoke type="scxml" id="kid">
+                     <content>
+                       <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                              datamodel="ecmascript" initial="f"><final id="f"/></scxml>
+                     </content>
+                     <finalize>{body}</finalize>
+                   </invoke>
+                   <transition event="back" target="done"/>
+                 </state>
+                 <final id="done"/>
+               </scxml>"#
+        ))
+    }
+
+    /// A `<raise>` in a `<finalize>` has no statement in the script every
+    /// backend runs the body as, so each refuses the document by the element
+    /// and its invoke, nested in an `<if>` as it is here. Red if the script
+    /// leaves the raise out again and the machine is generated without it.
+    #[test]
+    fn a_finalize_that_raises_is_refused_on_every_backend() {
+        let model = finalizing(r#"<if cond="true"><raise event="back"/></if>"#);
+        for &language in Language::ALL {
+            match reject_unscripted_finalize(&model, language) {
+                Err(GenerateError::UnsupportedFeature { detail, at }) => {
+                    assert!(
+                        detail.contains("<raise>")
+                            && detail.contains("<invoke id=\"kid\">")
+                            && detail.contains(language.canonical_name()),
+                        "{language:?}: {detail}"
+                    );
+                    assert!(at.is_some(), "{language:?}: the refusal has a place");
+                }
+                other => panic!("{language:?}: expected a refusal, got {other:?}"),
+            }
+        }
+    }
+
+    /// A body the script says whole is generated as before (W3C 233's shape).
+    /// Red if the refusal is asked of every `<finalize>`.
+    #[test]
+    fn a_finalize_that_assigns_is_not_refused() {
+        let model = finalizing(r#"<assign location="seen" expr="_event.data"/>"#);
+        for &language in Language::ALL {
+            assert!(
+                reject_unscripted_finalize(&model, language).is_ok(),
+                "{language:?}"
+            );
+        }
+    }
+
+    /// A child an `<invoke>` computes is started with no `<finalize>`, which
+    /// the model used to leave off the invoke without a word. Red if a
+    /// `<finalize>` of such an invoke is dropped again.
+    #[test]
+    fn a_finalize_of_a_computed_child_is_refused_on_every_backend() {
+        let model = parse(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                      datamodel="ecmascript" initial="s">
+                 <datamodel><data id="seen" expr="0"/></datamodel>
+                 <state id="s">
+                   <invoke type="scxml" id="kid" srcexpr="'child.scxml'">
+                     <finalize><assign location="seen" expr="1"/></finalize>
+                   </invoke>
+                 </state>
+               </scxml>"#,
+        );
+        for &language in Language::ALL {
+            match reject_unscripted_finalize(&model, language) {
+                Err(GenerateError::UnsupportedFeature { detail, .. }) => {
+                    assert!(
+                        detail.contains("<finalize> of <invoke id=\"kid\">")
+                            && detail.contains(language.canonical_name()),
+                        "{language:?}: {detail}"
+                    );
+                }
+                other => panic!("{language:?}: expected a refusal, got {other:?}"),
+            }
+        }
+    }
+
+    /// Each backend's entry asks the refusal before it renders, whichever way
+    /// its templates are found: the template-string entry of every backend, and
+    /// the template-directory one of each backend that refuses before it loads
+    /// templates. Red if an entry is left without the refusal.
+    #[test]
+    fn every_entry_refuses_a_finalize_that_sends() {
+        let model = finalizing(r##"<send target="#_kid" event="ack"/>"##);
+        let nowhere = Path::new("no-template-directory");
+        let entries: [(&str, Option<GenerateError>); 12] = [
+            ("rust", generate_with_templates(&model, &[], false).err()),
+            ("rust dir", generate(&model, nowhere, false).err()),
+            (
+                "cpp",
+                generate_cpp_with_templates(&model, &[], "fixture").err(),
+            ),
+            (
+                "c11",
+                generate_c11_with_templates(&model, &[], "fixture").err(),
+            ),
+            (
+                "kotlin",
+                generate_kotlin_with_templates(&model, &[], None).err(),
+            ),
+            ("kotlin dir", generate_kotlin(&model, nowhere, None).err()),
+            ("go", generate_go_with_templates(&model, &[]).err()),
+            ("go dir", generate_go(&model, nowhere).err()),
+            ("python", generate_python_with_templates(&model, &[]).err()),
+            ("python dir", generate_python(&model, nowhere).err()),
+            ("swift", generate_swift_with_templates(&model, &[]).err()),
+            ("swift dir", generate_swift(&model, nowhere).err()),
+        ];
+        for (entry, refused) in entries {
+            match refused {
+                Some(GenerateError::UnsupportedFeature { detail, .. }) => {
+                    assert!(detail.contains("<send>"), "{entry}: {detail}");
+                }
+                other => panic!("{entry}: expected the <send> refused, got {other:?}"),
             }
         }
     }

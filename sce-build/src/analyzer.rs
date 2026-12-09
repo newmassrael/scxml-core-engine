@@ -915,8 +915,8 @@ fn compute_typed_inject_events(model: &mut SCXMLModel) {
 /// (`foo.*`, `Wildcard`) — none of which is a concrete variant, so none
 /// is a forgeable event. `internal_queue_events` comes from the parser
 /// rather than a re-walk here precisely because a `<raise>` inside
-/// `<finalize>` is stringified to JS before analysis and would be invisible
-/// to any action-tree walk at this stage.
+/// `<finalize>` is held on its invoke, not in the states' blocks a walk of
+/// the action tree reads at this stage.
 fn compute_externally_drivable_events(model: &mut SCXMLModel) {
     let drivable: std::collections::BTreeSet<String> = model
         .external_ingress_events

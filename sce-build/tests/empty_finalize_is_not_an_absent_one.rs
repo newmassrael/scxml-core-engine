@@ -135,3 +135,60 @@ fn a_param_contributes_only_when_it_carries_a_location() {
          only the params that carry a location:\n  {expr_only}"
     );
 }
+
+/// The kinds of the actions the probe's `<finalize>` holds, in document order.
+fn finalize_kinds(model: &SCXMLModel) -> Vec<String> {
+    match model
+        .states
+        .get("s")
+        .expect("the probe document has state s")
+        .invokes
+        .first()
+        .expect("the probe document has one invoke")
+    {
+        sce_build::model::Invoke::Scxml(info) => info
+            .finalize_actions
+            .iter()
+            .map(|action| action.action_type.clone())
+            .collect(),
+        other => panic!("the probe invoke is not an scxml invoke: {other:?}"),
+    }
+}
+
+#[test]
+fn a_finalize_that_only_raises_is_not_an_empty_one() {
+    // The clause is about a `<finalize>` with no executable content. A body of
+    // one `<raise>` has some, though the script it is run as has no statement
+    // for it: read by its script it looked empty, and the automatic update was
+    // written in place of the raise.
+    let model = model_with_invoke(
+        r#"namelist="tally""#,
+        r#"<finalize><raise event="back"/></finalize>"#,
+    );
+    let content = finalize_of(&model);
+    assert!(
+        !content.contains("_event.data.tally"),
+        "a body that raises was taken for an empty one, and given the automatic \
+         update in its place:\n  {content}"
+    );
+    assert_eq!(finalize_kinds(&model), ["raise"]);
+}
+
+#[test]
+fn a_finalize_keeps_every_element_it_holds() {
+    // A body is executable content like any other block: each element is kept,
+    // whether or not the script a generated machine runs has a statement for it.
+    let model = model_with_invoke(
+        "",
+        r#"<finalize>
+             <assign location="other" expr="_event.data.tally"/>
+             <raise event="back"/>
+             <send event="out"/>
+             <cancel sendid="late"/>
+           </finalize>"#,
+    );
+    assert_eq!(
+        finalize_kinds(&model),
+        ["assign", "raise", "send", "cancel"]
+    );
+}

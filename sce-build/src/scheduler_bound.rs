@@ -375,11 +375,11 @@ impl<'m> Analysis<'m> {
     /// first that is not bounded.
     fn walk(&mut self) -> Result<(), Unbounded> {
         let model = self.model;
-        // A `<finalize>` is kept as text and run when an event of
-        // its child arrives, so a send in it is not a block this walk reads.
-        let finalizing = model.invokes.iter().find(|invoke| {
-            matches!(invoke, Invoke::Scxml(info) if info.finalize_content.contains("send"))
-        });
+        // A `<finalize>` runs each time an event of its child arrives, which
+        // no site of this walk counts, so a send in it is not bounded.
+        let finalizing = model.invokes.iter().find(
+            |invoke| matches!(invoke, Invoke::Scxml(info) if sends_in(&info.finalize_actions)),
+        );
         if let Some(invoke) = finalizing {
             let base = invoke.base();
             return Err(Unbounded {
@@ -683,6 +683,15 @@ fn heaviest_below(
         states.insert(0, id.to_string());
     }
     (own.saturating_add(weight), states)
+}
+
+/// Whether `actions`, or an action they nest, hold a `<send>`.
+fn sends_in(actions: &[Action]) -> bool {
+    let mut sends = false;
+    for action in actions {
+        action.walk(&mut |visited| sends |= visited.action_type == "send");
+    }
+    sends
 }
 
 /// The id a `<send>` is armed under when the document wrote it: its `id`, or
@@ -1300,17 +1309,51 @@ mod tests {
         assert_eq!(releases(&bound), vec![Release::InvocationDeadline]);
     }
 
-    /// A `<finalize>` is kept as text and runs for each event of its child, so
-    /// a send in it is not bounded.
+    /// A `<finalize>` runs for each event of its child, so a send in it, nested
+    /// in an `<if>` or not, is not bounded. Turns red if the walk reads the
+    /// body's script, which holds no send, rather than its elements.
     #[test]
     fn a_send_in_a_finalize_is_not_proven() {
         let mut model = parse(r#"<state id="a"/>"#);
+        let send = Action {
+            action_type: "send".to_string(),
+            event: "late".to_string(),
+            delay: "1s".to_string(),
+            ..Action::default()
+        };
         let mut info = ScxmlInvokeInfo {
-            finalize_content: r#"<send event="late" delay="1s"/>"#.to_string(),
+            finalize_actions: vec![Action {
+                action_type: "if".to_string(),
+                cond: "true".to_string(),
+                then_actions: vec![send],
+                ..Action::default()
+            }],
             ..ScxmlInvokeInfo::default()
         };
         info.common.base.invoke_id = "child".to_string();
         model.invokes.push(Invoke::Scxml(info));
         not_proven_because(&SchedulerBound::of(&model), "<finalize>");
+    }
+
+    /// A `<finalize>` that assigns a name with `send` in it sends nothing.
+    /// Turns red if the body is searched as text again.
+    #[test]
+    fn a_finalize_that_sends_nothing_is_not_a_send() {
+        let mut model = parse(r#"<state id="a"/>"#);
+        let mut info = ScxmlInvokeInfo {
+            finalize_content: "sendCount = 1;".to_string(),
+            finalize_actions: vec![Action {
+                action_type: "assign".to_string(),
+                location: "sendCount".to_string(),
+                expr: "1".to_string(),
+                ..Action::default()
+            }],
+            ..ScxmlInvokeInfo::default()
+        };
+        info.common.base.invoke_id = "child".to_string();
+        model.invokes.push(Invoke::Scxml(info));
+        if let SchedulerBound::NotProven { reason, .. } = SchedulerBound::of(&model) {
+            assert!(!reason.contains("<finalize>"), "{reason}");
+        }
     }
 }

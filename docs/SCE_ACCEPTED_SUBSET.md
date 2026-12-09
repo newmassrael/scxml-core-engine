@@ -60,6 +60,14 @@ The accepted surface comprises:
   declaring `ecmascript` currently obliges.
 - **Invoke**: `<invoke type="scxml">` with inline `<content>` or
   external `src`, static param binding via `<param>` and `<finalize>`.
+  A generated machine runs a `<finalize>` body as one script in its
+  script engine, which says an `<assign expr>`, a `<script>`, a `<log>`
+  and an `<if>` over them; a body that holds any other element (a
+  `<raise>`, a `<send>`, a `<cancel>`, a `<foreach>`, an `<assign>` of
+  in-line content, a native `<script>` block) is refused by that element
+  on every generated backend, as is any `<finalize>` of an invoke whose
+  child is computed (`srcexpr`, `<content expr>`), which is started with
+  none. The Interpreter runs a `<finalize>` body as executable content.
   A child named by `src`, or listed in a hybrid invoke's
   `sce:candidates`, that the build finds is read with its parent, with
   the parent's include directories: a child that is refused refuses its

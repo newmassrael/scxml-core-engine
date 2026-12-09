@@ -7316,14 +7316,27 @@ impl SCXMLParser {
         // empty element from a missing one, so the clause was unrepresentable
         // rather than merely unimplemented. The whole corpus contains two
         // `<finalize>` documents (W3C 233/234) and zero empty ones.
+        //
+        // A body is executable content like any other block (§scxml-6.5), so it is
+        // read by the parse every other block is, and kept whole as
+        // `finalize_actions`: what it holds is not decided by what a script can
+        // say. Empty means no executable content, which is the clause above —
+        // whatever the body's script form turns out to be.
         let mut finalize_content = String::new();
         let mut finalize_actions = Vec::new();
         if let Some(finalize_elem) = scxml_child(elem, "finalize") {
             finalize_actions = self.parse_executable_content(&finalize_elem, model, source_name)?;
-            finalize_content = actions_to_javascript(&finalize_actions);
-            if finalize_content.trim().is_empty() {
+            if finalize_actions.is_empty() {
+                // The update an empty `<finalize>` stands for, as script text
+                // and as the executable content the bounds count.
                 finalize_content = synthesize_automatic_finalize(&namelist, &hybrid_params);
-                finalize_actions.extend(automatic_finalize_actions(&namelist, &hybrid_params));
+                finalize_actions = automatic_finalize_actions(&namelist, &hybrid_params);
+            } else {
+                // A body that holds an element its script has no statement for
+                // has no script: the generated backends refuse it by that
+                // element (`generator::reject_unscripted_finalize`), so no
+                // script that runs only the rest of the body is ever written.
+                finalize_content = finalize_script(&finalize_actions).unwrap_or_default();
             }
         }
 
@@ -7413,6 +7426,8 @@ impl SCXMLParser {
                 contentexpr_spelling,
                 candidates,
                 namelist,
+                finalize_content,
+                finalize_actions,
                 // What lowering fills in, for a document that has it lowered.
                 ..HybridInvokeInfo::default()
             })));
@@ -9255,69 +9270,83 @@ fn automatic_finalize_actions(namelist: &str, params: &[Param]) -> Vec<Action> {
         .collect()
 }
 
-/// §scxml-6.5: Convert finalize actions to JavaScript code string.
-/// Supports: assign, script, log, if/elseif/else.
-fn actions_to_javascript(actions: &[Action]) -> String {
-    if actions.is_empty() {
-        return String::new();
-    }
-    let mut js_lines = Vec::new();
+/// §scxml-6.5: the script a generated machine runs for a `<finalize>` body,
+/// written from the body's executable content as the parser read it.
+///
+/// A generated machine runs a `<finalize>` as one script in its script engine,
+/// with `_event` bound to the event the child sent, before it selects on that
+/// event ([`ScxmlInvokeInfo::finalize_content`]). A script can say on its own
+/// what an `<assign>` of an `expr`, a `<script>`, a `<log>` and an
+/// `<if>`/`<elseif>`/`<else>` over them say, and this writes those. Any other
+/// element has no statement in it: a `<raise>`, a `<send>` or a `<cancel>`
+/// acts on a queue the engine does not reach from a script, a `<foreach>`
+/// iterates by rules of its own, an `<assign>` of in-line content gives a
+/// value no expression spells, and a native `<script>` block is host code. The
+/// first such element, in document order and a nested one included, is the
+/// answer instead of a script, so nothing the body says is left out of the
+/// script quietly: a backend that runs the script refuses the body by that
+/// element.
+///
+/// Statements are joined by one space; a `<log>` label is written as a string
+/// literal, so a quote in it is text.
+pub(crate) fn finalize_script(actions: &[Action]) -> Result<String, &Action> {
+    let mut statements = Vec::new();
     for action in actions {
         match action.action_type.as_str() {
-            "assign" => {
-                if !action.location.is_empty() && !action.expr.is_empty() {
-                    js_lines.push(format!("{} = {};", action.location, action.expr));
-                }
+            "assign" if !action.location.is_empty() && !action.expr.is_empty() => {
+                statements.push(format!("{} = {};", action.location, action.expr));
             }
-            "script" => {
+            "script" if !action.is_cpp_function && !action.is_kt_function => {
                 if !action.content.is_empty() {
-                    js_lines.push(action.content.clone());
+                    statements.push(action.content.clone());
                 }
             }
             "log" => {
-                if !action.expr.is_empty() {
-                    let log_msg = if !action.label.is_empty() {
-                        format!("\"{}: \" + {}", action.label, action.expr)
+                let label = (!action.label.is_empty()).then(|| {
+                    let prefix = if action.expr.is_empty() {
+                        action.label.clone()
                     } else {
-                        action.expr.clone()
+                        format!("{}: ", action.label)
                     };
-                    js_lines.push(format!("console.log({log_msg});"));
+                    serde_json::Value::from(prefix).to_string()
+                });
+                match (label, action.expr.is_empty()) {
+                    (Some(label), true) => statements.push(format!("console.log({label});")),
+                    (Some(label), false) => {
+                        statements.push(format!("console.log({label} + {});", action.expr));
+                    }
+                    (None, false) => statements.push(format!("console.log({});", action.expr)),
+                    // A `<log/>` with neither says nothing.
+                    (None, true) => {}
                 }
             }
             "if" if !action.cond.is_empty() => {
-                js_lines.push(format!("if ({}) {{", action.cond));
-                if !action.then_actions.is_empty() {
-                    let then_js = actions_to_javascript(&action.then_actions);
-                    if !then_js.is_empty() {
-                        js_lines.push(format!("  {then_js}"));
+                statements.push(format!(
+                    "if ({}) {{ {} }}",
+                    action.cond,
+                    finalize_script(&action.then_actions)?
+                ));
+                for branch in &action.elseif_branches {
+                    if branch.cond.is_empty() {
+                        return Err(action);
                     }
-                }
-                js_lines.push("}".to_string());
-                for elseif in &action.elseif_branches {
-                    if !elseif.cond.is_empty() {
-                        js_lines.push(format!("else if ({}) {{", elseif.cond));
-                        if !elseif.actions.is_empty() {
-                            let elseif_js = actions_to_javascript(&elseif.actions);
-                            if !elseif_js.is_empty() {
-                                js_lines.push(format!("  {elseif_js}"));
-                            }
-                        }
-                        js_lines.push("}".to_string());
-                    }
+                    statements.push(format!(
+                        "else if ({}) {{ {} }}",
+                        branch.cond,
+                        finalize_script(&branch.actions)?
+                    ));
                 }
                 if !action.else_actions.is_empty() {
-                    js_lines.push("else {".to_string());
-                    let else_js = actions_to_javascript(&action.else_actions);
-                    if !else_js.is_empty() {
-                        js_lines.push(format!("  {else_js}"));
-                    }
-                    js_lines.push("}".to_string());
+                    statements.push(format!(
+                        "else {{ {} }}",
+                        finalize_script(&action.else_actions)?
+                    ));
                 }
             }
-            _ => {}
+            _ => return Err(action),
         }
     }
-    js_lines.join(" ")
+    Ok(statements.join(" "))
 }
 
 fn local_name(node: &roxmltree::Node) -> String {
@@ -12267,36 +12296,53 @@ mod tests {
         assert_eq!(result, r#"myObj.call("my_obj")"#);
     }
 
-    // ── actions_to_javascript ────────────────────────────────
+    // ── finalize_script ──────────────────────────────────────
 
-    #[test]
-    fn actions_to_js_empty() {
-        assert_eq!(actions_to_javascript(&[]), "");
-    }
-
-    #[test]
-    fn actions_to_js_assign() {
-        let action = Action {
+    fn assign(location: &str, expr: &str) -> Action {
+        Action {
             action_type: "assign".to_string(),
-            location: "x".to_string(),
-            expr: "5".to_string(),
+            location: location.to_string(),
+            expr: expr.to_string(),
             ..Default::default()
-        };
-        assert_eq!(actions_to_javascript(&[action]), "x = 5;");
+        }
+    }
+
+    /// The script `finalize_script` writes, or the kind of the element it
+    /// answers instead.
+    fn script_of(actions: &[Action]) -> Result<String, String> {
+        finalize_script(actions).map_err(|action| action.action_type.clone())
+    }
+
+    fn raise(event: &str) -> Action {
+        Action {
+            action_type: "raise".to_string(),
+            event: event.to_string(),
+            ..Default::default()
+        }
     }
 
     #[test]
-    fn actions_to_js_script() {
+    fn finalize_script_of_no_content_is_empty() {
+        assert_eq!(script_of(&[]), Ok(String::new()));
+    }
+
+    #[test]
+    fn finalize_script_assign() {
+        assert_eq!(script_of(&[assign("x", "5")]), Ok("x = 5;".to_string()));
+    }
+
+    #[test]
+    fn finalize_script_script() {
         let action = Action {
             action_type: "script".to_string(),
             content: "doSomething();".to_string(),
             ..Default::default()
         };
-        assert_eq!(actions_to_javascript(&[action]), "doSomething();");
+        assert_eq!(script_of(&[action]), Ok("doSomething();".to_string()));
     }
 
     #[test]
-    fn actions_to_js_log_with_label() {
+    fn finalize_script_log_with_label() {
         let action = Action {
             action_type: "log".to_string(),
             label: "debug".to_string(),
@@ -12304,75 +12350,142 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            actions_to_javascript(&[action]),
-            "console.log(\"debug: \" + x);"
+            script_of(&[action]),
+            Ok("console.log(\"debug: \" + x);".to_string())
         );
     }
 
     #[test]
-    fn actions_to_js_log_without_label() {
+    fn finalize_script_log_without_label() {
         let action = Action {
             action_type: "log".to_string(),
             expr: "x".to_string(),
             ..Default::default()
         };
-        assert_eq!(actions_to_javascript(&[action]), "console.log(x);");
+        assert_eq!(script_of(&[action]), Ok("console.log(x);".to_string()));
+    }
+
+    /// A `<log>` of a label alone logs the label; the old lowering wrote
+    /// nothing for it. Turns red if the label-only arm is dropped.
+    #[test]
+    fn finalize_script_log_of_a_label_alone_logs_it() {
+        let action = Action {
+            action_type: "log".to_string(),
+            label: "seen".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            script_of(&[action]),
+            Ok("console.log(\"seen\");".to_string())
+        );
+    }
+
+    /// A quote in a label is text of the string literal, not its end. Turns
+    /// red if the label is written between quotes unescaped.
+    #[test]
+    fn finalize_script_log_label_is_a_string_literal() {
+        let action = Action {
+            action_type: "log".to_string(),
+            label: "say \"hi\"".to_string(),
+            expr: "x".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(
+            script_of(&[action]),
+            Ok("console.log(\"say \\\"hi\\\": \" + x);".to_string())
+        );
     }
 
     #[test]
-    fn actions_to_js_if_then_else() {
+    fn finalize_script_if_then_else() {
         let action = Action {
             action_type: "if".to_string(),
             cond: "x > 0".to_string(),
-            then_actions: vec![Action {
-                action_type: "assign".to_string(),
-                location: "y".to_string(),
-                expr: "1".to_string(),
-                ..Default::default()
-            }],
-            else_actions: vec![Action {
-                action_type: "assign".to_string(),
-                location: "y".to_string(),
-                expr: "0".to_string(),
-                ..Default::default()
-            }],
+            then_actions: vec![assign("y", "1")],
+            else_actions: vec![assign("y", "0")],
             ..Default::default()
         };
-        let result = actions_to_javascript(&[action]);
-        assert!(result.contains("if (x > 0) {"));
-        assert!(result.contains("y = 1;"));
-        assert!(result.contains("else {"));
-        assert!(result.contains("y = 0;"));
+        assert_eq!(
+            script_of(&[action]),
+            Ok("if (x > 0) { y = 1; } else { y = 0; }".to_string())
+        );
     }
 
     #[test]
-    fn actions_to_js_multiple_actions() {
-        let actions = vec![
+    fn finalize_script_multiple_actions() {
+        assert_eq!(
+            script_of(&[assign("x", "1"), assign("y", "2")]),
+            Ok("x = 1; y = 2;".to_string())
+        );
+    }
+
+    /// The defect this replaces: a `<raise>` had no arm and was left out of
+    /// the script, so the body ran without it. Turns red if an element with
+    /// no statement is skipped rather than answered.
+    #[test]
+    fn finalize_script_answers_a_raise_instead_of_leaving_it_out() {
+        let actions = [assign("x", "1"), raise("back"), assign("y", "2")];
+        let refused = finalize_script(&actions).expect_err("a raise has no statement");
+        assert_eq!(refused.action_type, "raise");
+        assert_eq!(refused.event, "back");
+    }
+
+    /// An element nested in an `<if>` is answered as one written beside it.
+    /// Turns red if a branch's script is taken without asking it.
+    #[test]
+    fn finalize_script_answers_an_element_nested_in_an_if() {
+        let send = Action {
+            action_type: "send".to_string(),
+            event: "out".to_string(),
+            ..Default::default()
+        };
+        let action = Action {
+            action_type: "if".to_string(),
+            cond: "x > 0".to_string(),
+            then_actions: vec![assign("y", "1")],
+            else_actions: vec![send],
+            ..Default::default()
+        };
+        let refused =
+            finalize_script(std::slice::from_ref(&action)).expect_err("a send has no statement");
+        assert_eq!(refused.action_type, "send");
+    }
+
+    /// An `<assign>` of in-line content, a `<foreach>`, a `<cancel>` and a
+    /// native `<script>` block each have no statement. Turns red if any of
+    /// them is written as script or skipped.
+    #[test]
+    fn finalize_script_answers_every_element_it_has_no_statement_for() {
+        let unscripted = [
             Action {
                 action_type: "assign".to_string(),
                 location: "x".to_string(),
-                expr: "1".to_string(),
+                content: "21".to_string(),
                 ..Default::default()
             },
             Action {
-                action_type: "assign".to_string(),
-                location: "y".to_string(),
-                expr: "2".to_string(),
+                action_type: "foreach".to_string(),
+                array: "items".to_string(),
+                item: "item".to_string(),
+                ..Default::default()
+            },
+            Action {
+                action_type: "cancel".to_string(),
+                sendid: "s1".to_string(),
+                ..Default::default()
+            },
+            Action {
+                action_type: "script".to_string(),
+                content: "host();".to_string(),
+                is_cpp_function: true,
                 ..Default::default()
             },
         ];
-        assert_eq!(actions_to_javascript(&actions), "x = 1; y = 2;");
-    }
-
-    #[test]
-    fn actions_to_js_skips_empty_assign() {
-        let action = Action {
-            action_type: "assign".to_string(),
-            location: "".to_string(),
-            expr: "5".to_string(),
-            ..Default::default()
-        };
-        assert_eq!(actions_to_javascript(&[action]), "");
+        for action in &unscripted {
+            let refused = finalize_script(std::slice::from_ref(action))
+                .expect_err("the element has no statement");
+            assert_eq!(refused.action_type, action.action_type);
+        }
     }
 
     // ── actions_contain_event_metadata ────────────────────────

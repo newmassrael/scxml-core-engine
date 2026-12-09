@@ -9263,16 +9263,16 @@ impl<'a> Judge<'a> {
         if let Invoke::Scxml(info) = invoke {
             self.child_arguments(ctx, info, state)?;
             // §scxml-6.5: a `<finalize>` runs in the invoking machine before an
-            // event from the child is processed. The model keeps its body as
-            // one script text, so no type rule reaches it, and the generated
-            // code hands that text to a script engine this model never builds
+            // event from the child is processed. The generated code runs its
+            // body as one script text, which no type rule reaches, and hands
+            // that text to a script engine this model never builds
             // (the Rust body is an empty block; Kotlin finds no engine). A body
             // written here would be accepted and never run. The model also
             // synthesizes a body for an empty `<finalize>` from `namelist` and
             // `<param>`, so a `<finalize/>` beside either reaches this refusal
             // as well. The model records the `<invoke>`, not the `<finalize>`,
             // so that is where the refusal sits.
-            if !info.finalize_content.trim().is_empty() {
+            if info.finalizes() {
                 return Err(self.rule_at(
                     format!("<finalize> of <invoke id=\"{}\">", base.invoke_id),
                     "a machine of this data model runs no <finalize>: its body is script \

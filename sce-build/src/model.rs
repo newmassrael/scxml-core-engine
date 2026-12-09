@@ -3444,17 +3444,26 @@ impl ScxmlRemotePeerBinding {
 pub struct ScxmlInvokeInfo {
     #[serde(flatten)]
     pub common: InvokeSessionCommon,
+    // No doc comment: it would become this field's description in the
+    // published schema (apis/forge-ast.v1.schema.json). What it holds is said
+    // on `finalize_actions` below.
     pub finalize_content: String,
-    /// The `<finalize>` body as executable content, the actions
-    /// [`Self::finalize_content`] is the script text of: what the element
-    /// holds and, where its script text is empty, the `<assign>` of each name
-    /// of `namelist` and each `<param>`'s `location` the automatic update
+    /// The `<finalize>` body as executable content, read as every other block
+    /// of executable content is and kept whole, whatever its script form says:
+    /// what the element holds and, where it holds none, the `<assign>` of each
+    /// name of `namelist` and each `<param>`'s `location` the automatic update
     /// stands for, each read as always run. Empty where there is no
-    /// `<finalize>`, and
-    /// in a model not built from the text of a document, which holds the script
-    /// text alone. Read by the bound of the internal queue, which counts what
-    /// the body raises as it counts any other block
-    /// ([`crate::internal_queue_bound`]). `#[serde(skip)]` keeps it out of the
+    /// `<finalize>`, and in a model not built from the text of a document, which
+    /// holds the script text alone. Read by the bound of the internal queue,
+    /// which counts what the body raises as it counts any other block
+    /// ([`crate::internal_queue_bound`]), and by each generated backend, which
+    /// refuses a body its script cannot say. `finalize_content` is the script a
+    /// generated machine runs in its script engine, with `_event` bound to the
+    /// event the child sent (`crate::parser::finalize_script`); for an empty
+    /// `<finalize>`, the update it stands for. That script is empty when the
+    /// element is absent, and when the body holds an element the script has no
+    /// statement for: a backend that runs the script refuses such a body by the
+    /// element, rather than run the rest. `#[serde(skip)]` keeps it out of the
     /// Forge AST wire format and the JSON schema, as [`Self::inline_child`] is.
     #[serde(skip)]
     #[cfg_attr(test, schemars(skip))]
@@ -3600,7 +3609,22 @@ fn src_file_stem(src: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether a `<finalize>` of `actions`, whose script is `content`, does
+/// anything: its body holds executable content, or it is empty and stands for an
+/// update ([`ScxmlInvokeInfo::finalize_content`]).
+fn finalize_does_anything(actions: &[Action], content: &str) -> bool {
+    !actions.is_empty() || !content.trim().is_empty()
+}
+
 impl ScxmlInvokeInfo {
+    /// Whether the invocation has a `<finalize>` that does anything for its
+    /// child's events: one whose body holds executable content, or an empty one
+    /// that stands for an update ([`Self::finalize_content`]). An empty one with
+    /// nothing to update does nothing, as an absent one does.
+    pub fn finalizes(&self) -> bool {
+        finalize_does_anything(&self.finalize_actions, &self.finalize_content)
+    }
+
     /// What this invoke hands its child ([`invoke_arguments`]).
     pub fn arguments(&self) -> Vec<Param> {
         invoke_arguments(&self.common.base, &self.namelist)
@@ -3708,10 +3732,10 @@ impl UnsupportedInvokeInfo {
 
 /// §scxml-6.4: Hybrid invoke (runtime `srcexpr`/`contentexpr`).
 ///
-/// Scxml-only fields (`finalize_content`, `src`, `namelist`) do not appear
-/// here; hybrid invokes never run a `<finalize>` block and resolve their
-/// target at runtime, so the legacy flat struct's mixed fields are now
-/// variant-scoped.
+/// Scxml-only fields (`src`) do not appear here; hybrid invokes resolve
+/// their target at runtime, so the legacy flat struct's mixed fields are now
+/// variant-scoped. A generated machine runs no `<finalize>` for one: the
+/// `<finalize>` is kept only so that a backend refuses it by name.
 #[derive(Debug, Clone, Serialize, Default)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct HybridInvokeInfo {
@@ -3771,9 +3795,27 @@ pub struct HybridInvokeInfo {
     #[serde(default, skip_serializing_if = "for_templates::skip_flag")]
     #[cfg_attr(test, schemars(skip))]
     pub native_src_fails: bool,
+    /// The `<finalize>` this invoke carries, as [`ScxmlInvokeInfo::finalize_content`]
+    /// holds one: the script of its body, or the update an empty one stands for.
+    /// Kept so that a backend that starts the computed child with no `<finalize>`
+    /// refuses one by name rather than drop it. Not part of the IR.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub finalize_content: String,
+    /// The executable content the `<finalize>` holds, as
+    /// [`ScxmlInvokeInfo::finalize_actions`] holds it. Not part of the IR.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub finalize_actions: Vec<Action>,
 }
 
 impl HybridInvokeInfo {
+    /// Whether the invocation has a `<finalize>` that does anything, as
+    /// [`ScxmlInvokeInfo::finalizes`] answers it.
+    pub fn finalizes(&self) -> bool {
+        finalize_does_anything(&self.finalize_actions, &self.finalize_content)
+    }
+
     /// §scxml-6.4: the document an AOT backend instantiates in place of the
     /// one the expression names at runtime — an immediate `<final>` named
     /// `child_name` — or `None` when there is nothing to stand in for.
@@ -5841,11 +5883,10 @@ pub struct SCXMLModel {
     /// document, captured at parse time ([`crate::parser`] — the single site
     /// every executable-content element flows through, including `<finalize>`,
     /// nested `<if>`/`<foreach>`, initial/history transition content). This
-    /// is the authoritative internal-signal set: the parser is the only
-    /// stage that sees every such element before `<finalize>` bodies are
-    /// stringified, so a downstream re-walk of the action tree would
-    /// miss finalize-produced events. A `<send>` with no `target` is NOT
-    /// here: it reaches the EXTERNAL queue, the one an outside party
+    /// is the authoritative internal-signal set: a downstream re-walk of the
+    /// states' blocks ([`Self::content_blocks`]) would miss the events a
+    /// `<finalize>` puts there, whose actions are on its invoke. A `<send>`
+    /// with no `target` is NOT here: it reaches the EXTERNAL queue, the one an outside party
     /// delivers to. Build-time only (drives
     /// [`Self::externally_drivable_events`]); not part of any wire
     /// surface, hence `#[serde(skip)]`.
@@ -7270,8 +7311,9 @@ impl SCXMLModel {
     /// [`Self::history_states`], whether the history is its parent's initial
     /// child or a transition's target.
     ///
-    /// `<finalize>` is absent: the model keeps it as unparsed text
-    /// (`finalize_content`), so there is no action to walk.
+    /// `<finalize>` is absent: it is content of an `<invoke>`, run with an
+    /// event of the invoked child rather than at any of these sites, and its
+    /// actions are on the invoke ([`ScxmlInvokeInfo::finalize_actions`]).
     pub fn content_blocks(&self) -> Vec<ContentBlock<'_>> {
         content_blocks(&self.states, &self.history_states)
     }
