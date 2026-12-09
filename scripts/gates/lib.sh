@@ -993,10 +993,14 @@ _sce_gate_w3c_report_attr() {
 #     runs every fixture of the registry (W3CTestRegistry::fixtureIds), and a
 #     fixture it cannot find, load or start fails its cases, but for one its
 #     manual verifier judges a refusal at load conformant (test 301), whose
-#     cases pass on that refusal; the one skip is a
-#     fixture whose run is not the same run twice (test 579 and the BasicHTTP
-#     fixtures, five cases each), which has no replay to compare. The floor
-#     holds a suite that selected fewer fixtures than its name claims.
+#     cases pass on that refusal. Every run is the same run each time (delayed
+#     sends on the scheduler's logical clock, a BasicHTTP post's event queued
+#     before its send returns, through the W3C runner's own listener), so no
+#     fixture is skipped for its run: 202 fixtures, five cases each, and three
+#     restore cases, 1013. The one skip is the build's: a ThreadSanitizer build
+#     runs no BasicHTTP fixture (12, so 60 cases), as the W3C runner runs none.
+#     The floor stands under the 953 such a build passes, and holds a suite
+#     that selected fewer fixtures than its name claims.
 #
 # Usage: sce_gate_w3c_cpp_suite <build dir> <plan dir> <report dir> <what>
 #   <plan dir>    the shard ctest_shards.py planned into, or "" for the label
@@ -1007,7 +1011,7 @@ _sce_gate_w3c_report_attr() {
 # Fails the gate on any finding; on a pass it sets SCE_GATE_W3C_EXECUTED to the
 # number of tests that ran, and SCE_GATE_W3C_CASES and SCE_GATE_W3C_SKIPPED as
 # `sce_gate_judge_w3c_report` does.
-SCE_GATE_W3C_INTERACTIVE_FLOOR=900
+SCE_GATE_W3C_INTERACTIVE_FLOOR=950
 SCE_GATE_W3C_EXECUTED=0
 sce_gate_w3c_cpp_suite() {
     local dir="$1" plan="$2" report="$3" what="$4"

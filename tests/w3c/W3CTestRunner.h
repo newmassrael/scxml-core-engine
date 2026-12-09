@@ -33,7 +33,7 @@ constexpr auto VALIDATOR_TIMEOUT_MS = std::chrono::milliseconds(10000);        /
 constexpr auto CLEANUP_DELAY_MS = std::chrono::milliseconds(10);               // Graceful thread termination delay
 
 // Forward declarations
-class W3CHttpTestServer;
+class BasicHttpFixtureListener;
 
 /**
  * @brief Factory for creating W3C test components
@@ -155,19 +155,18 @@ private:
     /**
      * @brief Run a single test with HTTP server for bidirectional communication
      *
-     * @param httpServer The in-process listener whose events the run raises,
-     *        or null where the host owns the listener (WASM: the host's answers
-     *        each POST with the event it made, which HttpEventTarget raises).
+     * @param listener The fixture's BasicHTTP listener, whose location the
+     *        machine publishes and whose events the run raises
      */
-    TestReport runSingleTestWithHttpServer(const std::string &testDirectory, W3CHttpTestServer *httpServer);
+    TestReport runSingleTestWithHttpServer(const std::string &testDirectory, BasicHttpFixtureListener &listener);
 
     /**
      * @brief Run one fixture on the Interpreter, with the BasicHTTP listener
      *        when the registry says it needs one
      *
-     * The one place every run mode starts a fixture's listener: natively an
-     * in-process W3CHttpTestServer, stopped after the fixture; under WASM the
-     * host's, started before main().
+     * The one place every run mode starts a fixture's listener
+     * (BasicHttpFixtureListener): natively an in-process W3CHttpTestServer,
+     * stopped after the fixture; under WASM the host's, started before main().
      */
     TestReport runInterpreterFixture(const std::string &testDir);
 
