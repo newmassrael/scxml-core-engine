@@ -79,8 +79,22 @@ fn document(link: &str, root: &str, state: &str) -> String {
 }
 
 /// `text` parsed from a file of its own beside copies of the committed link
-/// and codecs (`extra` written beside them too), so its imports resolve.
+/// and codecs (`extra` written beside them too), so its imports resolve: the
+/// file `sessions.scxml`, which names the machine `sessions`.
 fn read_beside(text: &str, extra: &[(&str, &str)]) -> Result<SCXMLModel, ForgeError> {
+    read_beside_as("sessions.scxml", text, extra)
+}
+
+/// `text` parsed from the file `file` beside copies of the committed link and
+/// codecs (`extra` written beside them too), so its imports resolve. A
+/// statechart's machine is named by the stem of its file, so a copy of a
+/// committed document written under the committed name is the machine the
+/// committed document is.
+fn read_beside_as(
+    file: &str,
+    text: &str,
+    extra: &[(&str, &str)],
+) -> Result<SCXMLModel, ForgeError> {
     let dir = tempfile::tempdir().expect("a scratch directory");
     for name in LINKS {
         let committed = std::fs::read_to_string(fixtures().join(name)).expect("read a document");
@@ -89,7 +103,7 @@ fn read_beside(text: &str, extra: &[(&str, &str)]) -> Result<SCXMLModel, ForgeEr
     for (name, written) in extra {
         std::fs::write(dir.path().join(name), written).expect("write a document");
     }
-    let path = dir.path().join("sessions.scxml");
+    let path = dir.path().join(file);
     std::fs::write(&path, text).expect("write the document");
     SCXMLParser::new()
         .parse_file(path.to_str().expect("a utf-8 path"))
@@ -1064,7 +1078,7 @@ fn a_c11_post_of_a_row_that_views_its_frame_holds_the_slot_of_the_receive_pool()
         "SCE_SM_FN void link_events_holder_register_link_frames_gathered(",
     );
     assert!(
-        register.ends_with("    sm->link_frames.gathered = frames;"),
+        register.ends_with("    sm->link_frames.gathered = frames;\n"),
         "the registration keeps the pool:\n{register}"
     );
 
@@ -1095,7 +1109,7 @@ fn a_c11_post_of_a_row_that_views_its_frame_holds_the_slot_of_the_receive_pool()
         lies.contains("    if (len == 0u) {\n        return true;\n    }\n")
             && lies.ends_with(
                 "    return at >= first && (size_t)(at - first) <= room && \
-                 len <= room - (size_t)(at - first);"
+                 len <= room - (size_t)(at - first);\n"
             ),
         "a view lies in the slot where its first byte and its last do:\n{lies}"
     );
@@ -1157,7 +1171,7 @@ fn a_c11_post_of_a_row_that_views_its_frame_holds_the_slot_of_the_receive_pool()
          return SCE_LINK_POST_TAKEN;\n    }\n    \
          if (framed) {\n        \
          (void)link_events_rx_pool_over_release(sm->link_frames.gathered, frame);\n    }\n    \
-         return SCE_LINK_POST_FULL;";
+         return SCE_LINK_POST_FULL;\n";
     for written in [held_to_the_slot, viewed, "    posted.frame = frame;\n"] {
         assert!(post.contains(written), "the post writes {written}:\n{post}");
     }
@@ -1243,7 +1257,7 @@ fn keeper_with(edits: &[(&str, &str, &str)]) -> SCXMLModel {
         .iter()
         .map(|(name, text)| (*name, text.as_str()))
         .collect();
-    read_beside(&copy(KEEPER), &beside)
+    read_beside_as(KEEPER, &copy(KEEPER), &beside)
         .unwrap_or_else(|refused| panic!("the copy is read: {refused:?}"))
 }
 
@@ -1475,7 +1489,7 @@ fn a_c11_entry_that_holds_its_frame_s_slot_releases_it_once_where_it_ends() {
             "    switch (src->payload.tag) {\n    \
              case LINK_EVENTS_HOLDER_PAYLOAD_GATHERED_MESSAGE:\n        \
              return src->framed;\n    \
-             default:\n        return !src->framed;\n    }"
+             default:\n        return !src->framed;\n    }\n"
         ),
         "an event of the message holds, and no other does:\n{whole}"
     );
@@ -1499,7 +1513,7 @@ fn a_c11_entry_that_holds_its_frame_s_slot_releases_it_once_where_it_ends() {
     assert!(
         held.ends_with(
             "    if (held->framed) {\n        held->framed = false;\n        \
-             link_events_holder_frame_release(sm, &held->payload, held->frame);\n    }"
+             link_events_holder_frame_release(sm, &held->payload, held->frame);\n    }\n"
         ),
         "a holder that let go holds none:\n{held}"
     );
@@ -1586,7 +1600,7 @@ fn a_c11_entry_that_holds_its_frame_s_slot_releases_it_once_where_it_ends() {
              if (sm->pending_payload.tag == sm->current_external.payload.tag) {\n        \
              sm->pending_payload.tag = LINK_EVENTS_HOLDER_PAYLOAD_NONE;\n        \
              sm->event_data = link_events_holder_event_data_of(&sm->pending_payload);\n    }\n    \
-             link_events_holder_held_frame_end(sm, &sm->current_external);"
+             link_events_holder_held_frame_end(sm, &sm->current_external);\n"
         ),
         "the record is unbound, and then the slot released:\n{ended}"
     );
@@ -2261,7 +2275,8 @@ fn notes_of(note: impl Fn(&str) -> String, machine: impl Fn(&str) -> String) -> 
     let committed = read("link_events_notes.scxml");
     let edited = machine(&committed);
     assert_ne!(edited, committed, "the copy of the document is edited");
-    read_beside(
+    read_beside_as(
+        "link_events_notes.scxml",
         &edited,
         &[
             ("link_events_noted.scxml", &read("link_events_noted.scxml")),
