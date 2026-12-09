@@ -64,7 +64,8 @@
 //! symbolic runs, whose cost is the solver's at their bound and follows no count
 //! the manifest records, so a lane judges them apart (docs/adr/0156, D17).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{BufRead, BufReader};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -576,32 +577,18 @@ pub fn modules_extend_apalache(formal: &Path) -> bool {
 /// A state graph: each state with whether its predicate holds, and the steps.
 pub type Graph = (BTreeMap<String, bool>, Vec<(String, String)>);
 
-/// A state graph whose states carry several predicates: each state with
-/// whether each holds, in the order of the variables that carry them, and
-/// the steps.
-pub type Graphs = (BTreeMap<String, Vec<bool>>, Vec<(String, String)>);
+/// The reader of the value a state TLC wrote into its graph gives the
+/// variable `variable`, which carries a predicate; `sce_holds_1` is not read
+/// inside `sce_holds_10`.
+fn value_reader(variable: &str) -> Regex {
+    Regex::new(&format!(r"\b{} = (TRUE|FALSE)\b", regex::escape(variable)))
+        .expect("a valid expression")
+}
 
 /// The states of a graph TLC wrote, each with whether its predicate holds, and
 /// its steps.
 pub fn graph_of(dot: &str) -> Result<Graph, String> {
-    let (each, steps) = graph_of_each(dot, &[HOLDS.to_string()])?;
-    let holds = each
-        .into_iter()
-        .map(|(state, held)| (state, held[0]))
-        .collect();
-    Ok((holds, steps))
-}
-
-/// The states of a graph TLC wrote, each with whether the predicate each of
-/// `variables` carries holds, and its steps.
-pub fn graph_of_each(dot: &str, variables: &[String]) -> Result<Graphs, String> {
-    let readers: Vec<Regex> = variables
-        .iter()
-        .map(|variable| {
-            Regex::new(&format!(r"\b{} = (TRUE|FALSE)\b", regex::escape(variable)))
-                .expect("a valid expression")
-        })
-        .collect();
+    let reader = value_reader(HOLDS);
     let mut holds = BTreeMap::new();
     let mut steps = Vec::new();
     for line in dot.lines() {
@@ -610,20 +597,205 @@ pub fn graph_of_each(dot: &str, variables: &[String]) -> Result<Graphs, String> 
             continue;
         }
         if let Some(state) = GRAPH_STATE.captures(line) {
-            let mut held = Vec::with_capacity(readers.len());
-            for reader in &readers {
-                let Some(value) = reader.captures(&state[2]) else {
-                    let shown: String = line.chars().take(120).collect();
-                    return Err(format!(
-                        "a state that does not say whether its predicate holds: {shown}"
-                    ));
-                };
-                held.push(&value[1] == "TRUE");
-            }
-            holds.insert(state[1].to_string(), held);
+            let Some(value) = reader.captures(&state[2]) else {
+                return Err(unsaid(line));
+            };
+            holds.insert(state[1].to_string(), &value[1] == "TRUE");
         }
     }
     Ok((holds, steps))
+}
+
+/// Why a state of a graph is not read: its line, shown, does not say whether
+/// a predicate holds.
+fn unsaid(line: &str) -> String {
+    let shown: String = line.chars().take(120).collect();
+    format!("a state that does not say whether its predicate holds: {shown}")
+}
+
+/// What a graph TLC wrote says of the predicates its states carry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Labelled {
+    /// The states it holds, each written once.
+    pub states: u64,
+    /// Whether each predicate holds as it was asked, in their order.
+    pub held: Vec<bool>,
+}
+
+/// What the graph TLC wrote, read from `graph` a line at a time, says of the
+/// predicate each of `variables` carries, as `over` asks of each (docs/adr/0115,
+/// D15, "One search for many checks").
+///
+/// A state's line is read and let go: of a predicate asked of every state
+/// nothing is kept but whether a state broke it so far, so it is read in
+/// memory that does not grow with the graph. Only `AG EF` needs the graph's
+/// shape, so where it is asked the steps are kept, each as the numbers of
+/// the two states it joins, and each state as one bit for each predicate
+/// asked so, never its values; where it is asked of none, no step is read.
+pub fn labelled(
+    graph: impl BufRead,
+    variables: &[String],
+    over: &[Over],
+) -> Result<Labelled, String> {
+    let readers: Vec<Regex> = variables
+        .iter()
+        .map(|variable| value_reader(variable))
+        .collect();
+    // The place of each predicate asked `AG EF` among those that are.
+    let mut asked_possible = 0;
+    let possible: Vec<Option<usize>> = over
+        .iter()
+        .map(|over| {
+            (*over == Over::Possible).then(|| {
+                asked_possible += 1;
+                asked_possible - 1
+            })
+        })
+        .collect();
+    let shaped = asked_possible > 0;
+    let mut everywhere = vec![true; readers.len()];
+    let mut places: HashMap<i64, u32> = HashMap::new();
+    let mut written = Bits::default();
+    let mut holds: Vec<Bits> = (0..asked_possible).map(|_| Bits::default()).collect();
+    let mut steps: Vec<(u32, u32)> = Vec::new();
+    let mut states = 0u64;
+    for line in graph.lines() {
+        let line = line.map_err(|e| format!("the graph TLC wrote is not read: {e}"))?;
+        if let Some(step) = GRAPH_STEP.captures(&line) {
+            if shaped {
+                let origin = place(&mut places, &step[1])?;
+                let target = place(&mut places, &step[2])?;
+                steps.push((origin, target));
+            }
+            continue;
+        }
+        let Some(state) = GRAPH_STATE.captures(&line) else {
+            continue;
+        };
+        states += 1;
+        let at = if shaped {
+            let at = place(&mut places, &state[1])?;
+            written.set(at);
+            Some(at)
+        } else {
+            None
+        };
+        for (n, reader) in readers.iter().enumerate() {
+            let Some(value) = reader.captures(&state[2]) else {
+                return Err(unsaid(&line));
+            };
+            let held = &value[1] == "TRUE";
+            if !held {
+                everywhere[n] = false;
+            }
+            if let (true, Some(at), Some(k)) = (held, at, possible[n]) {
+                holds[k].set(at);
+            }
+        }
+    }
+    let before = shaped.then(|| Before::of(places.len(), steps));
+    let held = possible
+        .iter()
+        .enumerate()
+        .map(|(n, possible)| match (possible, &before) {
+            (Some(k), Some(before)) => before.always_possible(&written, &holds[*k]),
+            _ => everywhere[n],
+        })
+        .collect();
+    Ok(Labelled { states, held })
+}
+
+/// The number a state TLC numbered `id` is read by, the next where it is new
+/// to `places`.
+fn place(places: &mut HashMap<i64, u32>, id: &str) -> Result<u32, String> {
+    let id: i64 = id
+        .parse()
+        .map_err(|_| format!("a state TLC numbered {id}, which is not a number it writes"))?;
+    let next = u32::try_from(places.len())
+        .map_err(|_| "a graph of more states than a step can name is not read".to_string())?;
+    Ok(*places.entry(id).or_insert(next))
+}
+
+/// A set of states, by their numbers: one bit each.
+#[derive(Debug, Default)]
+struct Bits(Vec<u64>);
+
+impl Bits {
+    fn set(&mut self, at: u32) {
+        let word = at as usize / 64;
+        if self.0.len() <= word {
+            self.0.resize(word + 1, 0);
+        }
+        self.0[word] |= 1u64 << (at % 64);
+    }
+
+    fn get(&self, at: u32) -> bool {
+        self.0
+            .get(at as usize / 64)
+            .is_some_and(|word| (word >> (at % 64)) & 1 == 1)
+    }
+}
+
+/// The steps of a graph by the state each reaches: the states before each,
+/// for the backward closure `AG EF` is decided by.
+struct Before {
+    /// Where the states before each start in `origins`, and where the last
+    /// one's end.
+    starts: Vec<usize>,
+    origins: Vec<u32>,
+}
+
+impl Before {
+    /// The steps `steps` of a graph of `count` states, by the state each
+    /// reaches.
+    fn of(count: usize, steps: Vec<(u32, u32)>) -> Self {
+        let mut starts = vec![0usize; count + 1];
+        for (_, target) in &steps {
+            starts[*target as usize + 1] += 1;
+        }
+        for at in 1..starts.len() {
+            starts[at] += starts[at - 1];
+        }
+        let mut next = starts.clone();
+        let mut origins = vec![0u32; steps.len()];
+        for (origin, target) in steps {
+            let slot = &mut next[target as usize];
+            origins[*slot] = origin;
+            *slot += 1;
+        }
+        Self { starts, origins }
+    }
+
+    /// `AG EF` of the predicate that holds in the states of `holds`, over the
+    /// states of `written`, the graph's own: every one is in the backward
+    /// closure of those where it holds, and there is one.
+    fn always_possible(&self, written: &Bits, holds: &Bits) -> bool {
+        let count = self.starts.len() - 1;
+        let mut seen = Bits::default();
+        let mut reach = Vec::new();
+        let mut any = false;
+        for at in (0..count).map(|at| at as u32) {
+            if written.get(at) {
+                any = true;
+                if holds.get(at) {
+                    seen.set(at);
+                    reach.push(at);
+                }
+            }
+        }
+        while let Some(at) = reach.pop() {
+            let at = at as usize;
+            for &origin in &self.origins[self.starts[at]..self.starts[at + 1]] {
+                if !seen.get(origin) {
+                    seen.set(origin);
+                    reach.push(origin);
+                }
+            }
+        }
+        any && (0..count)
+            .map(|at| at as u32)
+            .all(|at| !written.get(at) || seen.get(at))
+    }
 }
 
 /// `AG EF` of the predicate: every state is in the backward closure of those
@@ -1714,7 +1886,9 @@ pub(crate) fn decided_over_graph(
 }
 
 /// Decide what each of `asked` asks of the predicate its variable carries in
-/// the module `carried`, over the whole graph TLC writes of it.
+/// the module `carried`, over the whole graph TLC writes of it, read a line
+/// at a time as it is written ([`labelled`]) and gone with the run's
+/// directory once it is read ([`tlc::run_reading`]).
 fn decided_over(
     tools: tlc::Tools<'_>,
     sources: &Path,
@@ -1726,70 +1900,59 @@ fn decided_over(
 ) -> Result<Result<Vec<bool>, String>, FormalError> {
     let mut extra = vec![(format!("{carried}.tla"), text.to_string())];
     extra.extend_from_slice(beside);
-    let answer = tlc::run(&tlc::Run {
-        tools,
-        sources,
-        module: carried,
-        config_name: &format!("{carried}.cfg"),
-        config_text,
-        extra: &extra,
-        resources,
-        write_graph: true,
-    })?;
-    if answer.status != tlc::HOLDS {
-        let shown = tlc::sany_report(&answer.output).unwrap_or_else(|| {
-            answer
-                .output
-                .chars()
-                .rev()
-                .take(1500)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect()
-        });
-        return Ok(Err(format!(
-            "TLC answered {} where it was to write the graph:\n{shown}",
-            answer.status
-        )));
-    }
-    let Some(dot) = &answer.graph else {
-        return Ok(Err("TLC wrote no graph".to_string()));
-    };
     let variables: Vec<String> = asked.iter().map(|(variable, _)| variable.clone()).collect();
-    let graph = match graph_of_each(dot, &variables) {
-        Ok(graph) => graph,
-        Err(problem) => return Ok(Err(problem)),
-    };
-    let count = answer.distinct_states();
-    if count != Some(graph.0.len() as u64) {
-        let found = count.map_or("no".to_string(), |n| n.to_string());
-        return Ok(Err(format!(
-            "TLC found {found} states and wrote {}",
-            graph.0.len()
-        )));
-    }
     let over: Vec<Over> = asked.iter().map(|(_, over)| *over).collect();
-    Ok(Ok(decided_of(&graph, &over)))
+    let (_, decided) = tlc::run_reading(
+        &tlc::Run {
+            tools,
+            sources,
+            module: carried,
+            config_name: &format!("{carried}.cfg"),
+            config_text,
+            extra: &extra,
+            resources,
+            write_graph: true,
+        },
+        |answer, graph| {
+            if answer.status != tlc::HOLDS {
+                return Err(unwritten(answer));
+            }
+            let file =
+                std::fs::File::open(graph).map_err(|e| format!("TLC wrote no graph: {e}"))?;
+            let read = labelled(BufReader::new(file), &variables, &over)?;
+            let count = answer.distinct_states();
+            if count != Some(read.states) {
+                let found = count.map_or("no".to_string(), |n| n.to_string());
+                return Err(format!(
+                    "TLC found {found} states and wrote {}",
+                    read.states
+                ));
+            }
+            Ok(read.held)
+        },
+    )?;
+    Ok(decided)
 }
 
-/// What `graph` says of each predicate its states carry, in their order, as
-/// `over` asks of each: whether it holds in every state, or whether a state
-/// where it holds can be reached from every state.
-pub fn decided_of((holds, steps): &Graphs, over: &[Over]) -> Vec<bool> {
-    over.iter()
-        .enumerate()
-        .map(|(at, over)| match over {
-            Over::Every => holds.values().all(|held| held[at]),
-            Over::Possible => {
-                let one: BTreeMap<String, bool> = holds
-                    .iter()
-                    .map(|(state, held)| (state.clone(), held[at]))
-                    .collect();
-                always_possible(&one, steps)
-            }
-        })
-        .collect()
+/// Why a run asked for its graph wrote none to read: TLC's status, and
+/// SANY's report of the module it refused, or else the end of what it
+/// printed.
+fn unwritten(answer: &tlc::Answer) -> String {
+    let shown = tlc::sany_report(&answer.output).unwrap_or_else(|| {
+        answer
+            .output
+            .chars()
+            .rev()
+            .take(1500)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
+    });
+    format!(
+        "TLC answered {} where it was to write the graph:\n{shown}",
+        answer.status
+    )
 }
 
 /// What SANY said of the modules a judgement reads, each read alone and no
@@ -3488,51 +3651,103 @@ mod tests {
                    1 [label=\"/\\\\ sce_holds_10 = TRUE\\n/\\\\ sce_holds_1 = FALSE\\n/\\\\ sce_holds_2 = TRUE\"]\n\
                    2 [label=\"/\\\\ sce_holds_1 = TRUE\\n/\\\\ sce_holds_2 = FALSE\"]\n\
                    1 -> 2 [label=\"\"];\n2 -> 1 [label=\"\"];\n";
-        let (holds, steps) = graph_of_each(dot, &variables).expect("a graph");
-        let expected: BTreeMap<String, Vec<bool>> = [
-            ("1".to_string(), vec![false, true]),
-            ("2".to_string(), vec![true, false]),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(holds, expected);
-        assert_eq!(steps.len(), 2);
-        assert!(graph_of_each("1 [label=\"sce_holds_1 = TRUE\"];", &variables).is_err());
+        let read =
+            labelled(dot.as_bytes(), &variables, &[Over::Every, Over::Every]).expect("a graph");
+        assert_eq!(
+            read,
+            Labelled {
+                states: 2,
+                held: vec![false, false]
+            }
+        );
+        let read = labelled(
+            dot.as_bytes(),
+            &variables,
+            &[Over::Possible, Over::Possible],
+        )
+        .expect("a graph");
+        assert_eq!(read.held, [true, true]);
+        assert!(labelled(
+            "1 [label=\"sce_holds_1 = TRUE\"];".as_bytes(),
+            &variables,
+            &[Over::Every, Over::Every]
+        )
+        .is_err());
+    }
+
+    /// A graph TLC writes of three states, each line as it writes one: the
+    /// states `1`, `-2` and `3`, the predicates of each as `held` gives them,
+    /// and the steps `steps`.
+    fn dot_of(held: &[[bool; 3]; 3], steps: &[(&str, &str)]) -> String {
+        let mut dot = String::from("strict digraph DiskGraph {\n");
+        for (state, held) in ["1", "-2", "3"].iter().zip(held) {
+            let label: Vec<String> = held
+                .iter()
+                .enumerate()
+                .map(|(at, held)| {
+                    format!(
+                        "/\\\\ sce_holds_{} = {}",
+                        at + 1,
+                        if *held { "TRUE" } else { "FALSE" }
+                    )
+                })
+                .collect();
+            dot.push_str(&format!(
+                "{state} [label=\"/\\\\ x = 0\\n{}\",style = filled]\n",
+                label.join("\\n")
+            ));
+        }
+        for (origin, target) in steps {
+            dot.push_str(&format!(
+                "{origin} -> {target} [label=\"\",color=\"black\"];\n"
+            ));
+        }
+        dot.push_str("}\n");
+        dot
     }
 
     /// docs/adr/0115, D15, "One search for many checks": turns red if a
     /// predicate asked of every state is said to hold where one state breaks
-    /// it, or not where every state holds it, or if `AG EF` is read of a
-    /// predicate asked of every state or the other way round.
+    /// it, or not where every state holds it, if `AG EF` is read of a
+    /// predicate asked of every state or the other way round, if a state is
+    /// counted twice, or if the steps are read of a graph none of whose
+    /// predicates is asked `AG EF`: a step line that is not one then is let
+    /// pass, where reading it would refuse the graph.
     #[test]
     fn each_predicate_is_decided_over_the_graph_as_it_is_asked() {
-        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
-        let holds: BTreeMap<String, Vec<bool>> = [
-            ("1".to_string(), vec![true, false, true, false]),
-            ("2".to_string(), vec![true, true, false, false]),
-        ]
-        .into_iter()
-        .collect();
-        let graph: Graphs = (holds, vec![pair("1", "2"), pair("2", "1")]);
+        let variables: Vec<String> = (1..=3).map(holds_variable).collect();
+        let held = [
+            [true, false, true],
+            [true, true, false],
+            [true, false, false],
+        ];
+        let round = dot_of(&held, &[("1", "-2"), ("-2", "3"), ("3", "1")]);
+        let read = labelled(
+            round.as_bytes(),
+            &variables,
+            &[Over::Every, Over::Every, Over::Possible],
+        )
+        .expect("a graph");
         assert_eq!(
-            decided_of(
-                &graph,
-                &[Over::Every, Over::Every, Over::Possible, Over::Possible]
-            ),
-            [true, false, true, false]
+            read,
+            Labelled {
+                states: 3,
+                held: vec![true, false, true]
+            }
         );
-        assert_eq!(
-            decided_of(
-                &graph,
-                &[Over::Possible, Over::Possible, Over::Every, Over::Every]
-            ),
-            [true, true, false, false]
-        );
-        let one_way: Graphs = (graph.0.clone(), vec![pair("1", "2")]);
-        assert_eq!(
-            decided_of(&one_way, &[Over::Possible, Over::Possible, Over::Possible]),
-            [true, true, false]
-        );
+        let one_way = dot_of(&held, &[("1", "-2"), ("-2", "3")]);
+        let read = labelled(
+            one_way.as_bytes(),
+            &variables,
+            &[Over::Possible, Over::Possible, Over::Possible],
+        )
+        .expect("a graph");
+        assert_eq!(read.held, [true, false, false]);
+        let unread_steps = dot_of(&held, &[("1", "99999999999999999999")]);
+        assert!(labelled(unread_steps.as_bytes(), &variables, &[Over::Possible; 3]).is_err());
+        let read = labelled(unread_steps.as_bytes(), &variables, &[Over::Every; 3])
+            .expect("no step is read");
+        assert_eq!(read.held, [true, false, false]);
     }
 
     #[test]
