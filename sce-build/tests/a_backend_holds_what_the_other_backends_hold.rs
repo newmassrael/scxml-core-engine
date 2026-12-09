@@ -450,11 +450,9 @@ const ACCEPTED: &[(Language, &str, Why)] = &[
     // harness's oracle through its fragment, and read, checked and refused by
     // name on every other backend until its lane is held there too.
     (Language::Kotlin, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
-    (Language::Go, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Python, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Swift, "forge kind `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Kotlin, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
-    (Language::Go, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Python, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     (Language::Swift, "conformance fragment `tensor-graph`", Why::NotYet(TENSOR_GRAPH_LANES)),
     // Swift, which is decided at every site that decides per backend and writes a
