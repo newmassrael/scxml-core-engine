@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the machine of aliased kinds searched with one `go`
+     from outside, which is all it reads. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="aliased_kinds_exploration">
+  <sce:machine src="aliased_kinds.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="go"/>
+  </sce:outside>
+</scxml>

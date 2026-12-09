@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D17: the mark the machine reads back from the event its
+     schema names by other aliases is the one it sent, so `wrong` is never
+     entered (KINDS-1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="aliased_kinds_properties">
+  <sce:machine src="aliased_kinds.scxml"/>
+  <sce:guarantee>
+    <sce:always req="KINDS-1" cond="!In('wrong')"/>
+  </sce:guarantee>
+</scxml>
