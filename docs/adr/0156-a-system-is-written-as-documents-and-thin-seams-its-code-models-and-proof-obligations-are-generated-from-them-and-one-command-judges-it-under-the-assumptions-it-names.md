@@ -66,6 +66,10 @@
   textbook in its foundations, cost ignored), at a consumer's report: a text joined to a text or an integer, two texts
   ordered, and a text tested against a regular expression are computed by the model ("Amended: D17's texts joined,
   ordered and tested (2026-12-09)").
+- Amended 2026-12-09 by the main session under the owner's standing rule (the most long-term correct structure,
+  textbook in its foundations, cost ignored), at a consumer's report: the normal forms of a text and their tests are
+  read by the model from tables the build computes with the Rust lane's own functions ("Amended: D17's normal forms of
+  a text (2026-12-09)").
 - Date: 2026-11-28
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
@@ -1835,9 +1839,45 @@ points, holds that meaning exactly, so the model computes each.
   minus sign. No text joined of literals, integers' texts and texts so joined holds that code point, so none is an
   id. A document that joins no such text keeps the prefix it had.
 - **What stays refused.** The order of byte strings, the normal forms of a text and their tests (`nfc`, `nfkc`,
-  `is_nfc`, `is_nfkc`, `is_stabilized`), and a member of a text. An id is data independent only where it is copied
-  and compared for equality (item 4); a document that joins, orders, tests or measures a text an id was copied into
-  leaves that condition, which the model does not yet check, as it did not for `len` before.
+  `is_nfc`, `is_nfkc`, `is_stabilized`; read since the amendment below), and a member of a text. An id is data
+  independent only where it is copied and compared for equality (item 4); a document that joins, orders, tests or
+  measures a text an id was copied into leaves that condition, which the model does not yet check, as it did not for
+  `len` before.
+
+## Amended: D17's normal forms of a text (2026-12-09)
+
+A consumer's machine was refused at the stability test and the NFKC of a password an event hands it, and its algorithm
+that judges a new password at the same test of its parameter. Each of `nfc`, `nfkc`, `is_nfc`, `is_nfkc` and
+`is_stabilized` has one meaning, the Rust lane's, which alone serves them (ADR 0188, D5), over the pinned Unicode data.
+The model does not compute them itself: a normaliser written again in TLA+ would be a second implementation of UAX #15
+whose agreement with the lane's nothing checks.
+
+- **The build computes, the model reads.** The build computes each form with the function of `sce-rust-regexp` a Rust
+  machine calls (`forge::normal_form`'s `NormalForm::of`: the same crate, the same pinned data), over every text the
+  form can be applied to. The module holds, for each form the document or an algorithm it calls applies, a table: a
+  function from those texts and the empty text to what the form answers of each (`DocTextForm_nfkc`, of type
+  `Seq(Int) -> Seq(Int)`; a test's `Seq(Int) -> Bool`), defined before the algorithms, and an application reads it
+  (`DocTextForm_nfkc[t]`). It is the principle the automaton of a regular expression follows (the amendment above):
+  the lanes' meaning is the build's, printed, and never restated. A form of a literal is folded where it is written, as
+  a join of literals is.
+- **The texts a form is applied to are found, and a superset of those a run reaches.** The build reads, with no regard
+  to order, where each operand's value can come from (`formal/text_forms.rs`): a literal; a join, each text of every
+  part after each text of the part before it; either side of a choice; a text held to a bound, those within it; a
+  normal form, its answer of each; a place of the document, each value every write of it computes (its `expr` or
+  `<sce:set>` where it is declared and each `<assign>` to it or to a record around it) and each value an exploration
+  names for a place the deployment supplies; a field of an event's data, each value an exploration names for an event
+  from outside, each value a send of the document gives it, and the empty text the data of another event is read as;
+  a parameter of an algorithm, the texts of the argument each call hands it, read where the call is; and a local of
+  one, each value its body writes it in the same call. A run applies a table only inside its domain, and one that left
+  it would stop TLC with an error rather than answer, so the checker that reads the table checks the reading too.
+- **What is refused, by why, where the form is written.** A source the build holds no finite set of: a place the host
+  gives as an input, the journal holds, whoever opens the machine gives, a `<sce:lift>` or a statement other than an
+  `<assign>` writes, or an `<invoke>` writes an id into; the data of an event a member of the product sends, a call of a
+  seam answers, or the platform gives (`done.`, `error.`); a variable a walk binds; a value an algorithm answers; a
+  value written from a value read from itself; and the text of an integer that is no literal. And a set of more than
+  4096 texts (`TEXTS_HELD`), a cutoff by its name rather than a table no checker reads in time.
+- **A generated id stays apart from every answer.** Each text a table answers is a text the machine may hold, which
+  no id it generates may begin as (item 4 of the amendment for delayed sends).
 
 ## Amended: a peer's event data and a value that holds a list, as a consumer's census read them (2026-12-09)
 
