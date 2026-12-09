@@ -797,3 +797,17 @@ if [[ "$FIRST_PART" == 1 ]]; then
         cargo test -p sce-build --features cli --lib -- --ignored --exact \
         formal::verdicts::deployment::tests::the_run_without_discarding_stale_frames_comes_back_as_document_lines
 fi
+
+# The tests of the judges the Rust lanes cannot run, since they need the pinned
+# Java runtime, TLC and Apalache installed above, run here by their names
+# (scripts/lib/ignored_tests.sh), by the first part alone: a violating run that
+# names one property of several, the Houdini fixture's fixed point and its
+# record, and each printed form of `tla_print` read by TLC as the formula it
+# means. The fixture of event runs is formal-traces' (its test is run there).
+if [[ "$FIRST_PART" == 1 ]]; then
+    source "$(dirname "${BASH_SOURCE[0]}")/../lib/ignored_tests.sh"
+    sce_gate_ignored_tests -p sce-build --features cli --test formal_judge -- \
+        a_violation_among_several_properties_is_of_the_one_the_run_names \
+        the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate \
+        every_printed_form_is_the_formula_it_means
+fi

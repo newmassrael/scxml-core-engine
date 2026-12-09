@@ -43,10 +43,28 @@
               # runs one of them judges (`run_ignored` in the gate's script).
               "sce-build/tests/formal_judge.rs",
               "sce-build/tests/fixtures/formal_events/**",
-              "resources/403/**"],
+              "resources/403/**",
+              # What runs the tests named in `ignored_tests` below by name.
+              "scripts/lib/ignored_tests.sh"],
+    # The tests marked `#[ignore]` that the first part runs by name with
+    # `--ignored`, by the file each is in: they need the pinned Java runtime,
+    # TLC and Apalache this gate installs, which no Rust lane has. The
+    # self-test (`ignored-tests-are-run`) holds each to being ignored in its
+    # file, the file to this gate's triggers, and the script to naming it.
+    "ignored_tests": {
+        "sce-build/tests/formal_judge.rs": [
+            "a_violation_among_several_properties_is_of_the_one_the_run_names",
+            "the_houdini_fixture_records_its_fixed_point_and_needs_its_candidate",
+            "every_printed_form_is_the_formula_it_means",
+        ],
+    },
     "ci_only": "Every model is explored whole (the largest, BroadcastLog, 15.4 million "
                "states), which takes minutes of a push that has five for everything. "
                "formal-models.yml runs it on every change to a model or its judge.",
+    # The figure predates the first part's tests by name (`ignored_tests`):
+    # the build of sce-build's `formal_judge` suite in the image's kept
+    # target, and three tests over fixtures of a few states, one of them a
+    # Houdini search under Apalache. Its next measurement reads them.
     "cost_s": 367,
     "summary": "TLA+ models under TLC, with every protocol part taken out in turn",
     # TLC explores every reachable state of a configuration, and the manifest
