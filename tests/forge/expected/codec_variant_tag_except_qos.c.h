@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_VARIANT_TAG_EXCEPT_QOS_H
-#define SCE_FORGE_CODEC_VARIANT_TAG_EXCEPT_QOS_H
+#ifndef SCE_C_GENERATED_CODEC_VARIANT_TAG_EXCEPT_QOS_H
+#define SCE_C_GENERATED_CODEC_VARIANT_TAG_EXCEPT_QOS_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 
 #define CODEC_VARIANT_TAG_EXCEPT_QOS_MIN_BYTES 0
 #define CODEC_VARIANT_TAG_EXCEPT_QOS_MAX_BYTES 9
@@ -130,4 +130,4 @@ static inline sce_forge_codec_status_t codec_variant_tag_except_qos_encode_to_bu
     return _st;
 }
 
-#endif  /* SCE_FORGE_CODEC_VARIANT_TAG_EXCEPT_QOS_H */
+#endif  /* SCE_C_GENERATED_CODEC_VARIANT_TAG_EXCEPT_QOS_H */

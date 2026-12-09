@@ -4,8 +4,8 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_FILTER_MOVING_AVERAGE_H
-#define SCE_FORGE_FILTER_MOVING_AVERAGE_H
+#ifndef SCE_C_GENERATED_FILTER_MOVING_AVERAGE_H
+#define SCE_C_GENERATED_FILTER_MOVING_AVERAGE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -42,4 +42,4 @@ static inline void filter_moving_average_reset(filter_moving_average_t *sce_self
     sce_self->filled = false;
 }
 
-#endif  /* SCE_FORGE_FILTER_MOVING_AVERAGE_H */
+#endif  /* SCE_C_GENERATED_FILTER_MOVING_AVERAGE_H */

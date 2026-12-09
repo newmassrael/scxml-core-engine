@@ -4,15 +4,15 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_INIT_SYN_BODY_H
-#define SCE_FORGE_CODEC_INIT_SYN_BODY_H
+#ifndef SCE_C_GENERATED_CODEC_INIT_SYN_BODY_H
+#define SCE_C_GENERATED_CODEC_INIT_SYN_BODY_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 
 #define CODEC_INIT_SYN_BODY_MIN_BYTES 4
 #define CODEC_INIT_SYN_BODY_MAX_BYTES 4
@@ -191,4 +191,4 @@ static inline sce_forge_codec_status_t codec_init_syn_body_encode_to_buf(const c
     return _st;
 }
 
-#endif  /* SCE_FORGE_CODEC_INIT_SYN_BODY_H */
+#endif  /* SCE_C_GENERATED_CODEC_INIT_SYN_BODY_H */

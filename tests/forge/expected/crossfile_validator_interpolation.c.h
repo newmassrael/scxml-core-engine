@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CROSSFILE_VALIDATOR_INTERPOLATION_H
-#define SCE_FORGE_CROSSFILE_VALIDATOR_INTERPOLATION_H
+#ifndef SCE_C_GENERATED_CROSSFILE_VALIDATOR_INTERPOLATION_H
+#define SCE_C_GENERATED_CROSSFILE_VALIDATOR_INTERPOLATION_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -25,4 +25,4 @@ static inline crossfile_validator_interpolation_result_t crossfile_validator_int
     return (crossfile_validator_interpolation_result_t){true, ""};
 }
 
-#endif  /* SCE_FORGE_CROSSFILE_VALIDATOR_INTERPOLATION_H */
+#endif  /* SCE_C_GENERATED_CROSSFILE_VALIDATOR_INTERPOLATION_H */

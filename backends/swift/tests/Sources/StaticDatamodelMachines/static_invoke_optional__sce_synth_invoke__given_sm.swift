@@ -255,11 +255,11 @@ public final class StaticInvokeOptionalSceSynthInvokeGivenPolicy: InvocablePolic
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeOptionalSceSynthInvokeGivenState {
-        preconditionFailure("StaticInvokeOptionalSceSynthInvokeGivenPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeOptionalSceSynthInvokeGivenPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeOptionalSceSynthInvokeGivenTarget] {
-        preconditionFailure("StaticInvokeOptionalSceSynthInvokeGivenPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeOptionalSceSynthInvokeGivenPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeOptionalSceSynthInvokeGivenState]? { nil }

@@ -1554,11 +1554,11 @@ public final class RecordListPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> RecordListState {
-        preconditionFailure("RecordListPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("RecordListPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [RecordListTarget] {
-        preconditionFailure("RecordListPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("RecordListPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [RecordListState]? { nil }

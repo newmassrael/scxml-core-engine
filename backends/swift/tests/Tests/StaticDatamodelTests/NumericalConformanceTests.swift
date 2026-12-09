@@ -48,14 +48,14 @@ private let oracle: JSONValue = {
     do {
         return try parseJSON(String(contentsOfFile: path, encoding: .utf8))
     } catch {
-        fatalError("the numerical oracle is not readable at \(path): \(error)")
+        Swift.fatalError("the numerical oracle is not readable at \(path): \(error)")
     }
 }()
 
 /// The largest difference two reals may have and still be the same value.
 private let tolerance: Double = {
     guard case .number(let text)? = oracle.member("float_tolerance"), let value = Double(text) else {
-        fatalError("the oracle states no float_tolerance")
+        Swift.fatalError("the oracle states no float_tolerance")
     }
     return value
 }()
@@ -139,7 +139,7 @@ private func oracleOptional<T>(_ value: JSONValue?, _ read: (JSONValue?) throws 
 }
 
 private func expectClose(_ actual: Double, _ expected: Double, _ label: String) {
-    #expect(abs(actual - expected) <= tolerance, "\(label): actual=\(actual) expected=\(expected) tol=\(tolerance)")
+    #expect(Swift.abs(actual - expected) <= tolerance, "\(label): actual=\(actual) expected=\(expected) tol=\(tolerance)")
 }
 
 // MARK: - interpolation: interpolation_1d_linear

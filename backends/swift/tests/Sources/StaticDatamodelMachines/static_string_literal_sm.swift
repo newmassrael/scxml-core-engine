@@ -266,11 +266,11 @@ public final class StaticStringLiteralPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticStringLiteralState {
-        preconditionFailure("StaticStringLiteralPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStringLiteralPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticStringLiteralTarget] {
-        preconditionFailure("StaticStringLiteralPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStringLiteralPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticStringLiteralState]? { nil }

@@ -274,11 +274,11 @@ public final class StaticInvokeStringPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticInvokeStringState {
-        preconditionFailure("StaticInvokeStringPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeStringPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticInvokeStringTarget] {
-        preconditionFailure("StaticInvokeStringPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticInvokeStringPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticInvokeStringState]? { nil }
@@ -702,13 +702,13 @@ public final class StaticInvokeStringPolicy: InvocablePolicy {
     public func nextChildDeadline() -> Duration? {
         var soonest: Duration?
         if !sceInvokeDoneFits, let due = sceInvokeChildFits?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneOver, let due = sceInvokeChildOver?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         if !sceInvokeDoneWide, let due = sceInvokeChildWide?.timeUntilNextScheduled() {
-            soonest = soonest.map { min($0, due) } ?? due
+            soonest = soonest.map { Swift.min($0, due) } ?? due
         }
         return soonest
     }

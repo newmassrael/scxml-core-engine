@@ -108,6 +108,6 @@ public enum ResolveDate {
             let weeks: Int64 = Int64(expression.provenWeekdayOfWeek.count)
             return (try Checked.add(today, weeks * 7 + (isoWanted + 6) % 7 - (isoNow + 6) % 7))
         }
-        preconditionFailure("resolve_date: every case of its union returned before the end of its body")
+        Swift.preconditionFailure("resolve_date: every case of its union returned before the end of its body")
     }
 }

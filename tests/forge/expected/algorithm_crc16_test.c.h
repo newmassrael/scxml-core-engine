@@ -1,14 +1,14 @@
 /* SCE Forge: Auto-generated test-vector sidecar (RFC §synth-5-B B2) */
 /* Companion to algorithm_crc16.h — do not edit; regenerate from the source SCXML. */
 
-#ifndef SCE_FORGE_ALGORITHM_CRC16_TEST_H
-#define SCE_FORGE_ALGORITHM_CRC16_TEST_H
+#ifndef SCE_C_GENERATED_ALGORITHM_CRC16_TEST_H
+#define SCE_C_GENERATED_ALGORITHM_CRC16_TEST_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "sce/text.h"
-#include "sce/forge/test_vector.h"
+#include "sce/c/forge/test_vector.h"
 #include "algorithm_crc16.h"
 
 static inline int test_vector_algorithm_crc16(void) {
@@ -32,4 +32,4 @@ static inline int test_vector_algorithm_crc16(void) {
     return failures;
 }
 
-#endif  /* SCE_FORGE_ALGORITHM_CRC16_TEST_H */
+#endif  /* SCE_C_GENERATED_ALGORITHM_CRC16_TEST_H */

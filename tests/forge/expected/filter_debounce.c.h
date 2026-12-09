@@ -4,8 +4,8 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_FILTER_DEBOUNCE_H
-#define SCE_FORGE_FILTER_DEBOUNCE_H
+#ifndef SCE_C_GENERATED_FILTER_DEBOUNCE_H
+#define SCE_C_GENERATED_FILTER_DEBOUNCE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -52,4 +52,4 @@ static inline void filter_debounce_reset(filter_debounce_t *sce_self) {
     sce_self->output = (bool)0;
 }
 
-#endif  /* SCE_FORGE_FILTER_DEBOUNCE_H */
+#endif  /* SCE_C_GENERATED_FILTER_DEBOUNCE_H */

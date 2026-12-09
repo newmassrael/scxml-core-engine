@@ -416,11 +416,11 @@ public final class StaticStateAlgorithmOptionalPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticStateAlgorithmOptionalState {
-        preconditionFailure("StaticStateAlgorithmOptionalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStateAlgorithmOptionalPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticStateAlgorithmOptionalTarget] {
-        preconditionFailure("StaticStateAlgorithmOptionalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStateAlgorithmOptionalPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticStateAlgorithmOptionalState]? { nil }

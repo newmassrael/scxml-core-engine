@@ -207,11 +207,11 @@ public final class CancellingAnInvokeRaisesNothingSceSynthInvokeChildPolicy: Inv
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> CancellingAnInvokeRaisesNothingSceSynthInvokeChildState {
-        preconditionFailure("CancellingAnInvokeRaisesNothingSceSynthInvokeChildPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("CancellingAnInvokeRaisesNothingSceSynthInvokeChildPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [CancellingAnInvokeRaisesNothingSceSynthInvokeChildTarget] {
-        preconditionFailure("CancellingAnInvokeRaisesNothingSceSynthInvokeChildPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("CancellingAnInvokeRaisesNothingSceSynthInvokeChildPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [CancellingAnInvokeRaisesNothingSceSynthInvokeChildState]? { nil }

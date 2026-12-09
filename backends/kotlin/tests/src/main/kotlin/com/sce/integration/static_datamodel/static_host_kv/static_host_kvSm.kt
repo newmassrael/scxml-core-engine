@@ -207,7 +207,7 @@ data class StaticHostKvWalkResult(
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-kv-delete">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostKvDeleteInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostKvDelete`.
  */
 interface StaticHostKvSceHostKvDeleteInvoker {
     /**
@@ -223,7 +223,7 @@ interface StaticHostKvSceHostKvDeleteInvoker {
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-kv-get">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostKvGetInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostKvGet`.
  */
 interface StaticHostKvSceHostKvGetInvoker {
     /**
@@ -239,7 +239,7 @@ interface StaticHostKvSceHostKvGetInvoker {
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-kv-next-key">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostKvNextKeyInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostKvNextKey`.
  */
 interface StaticHostKvSceHostKvNextKeyInvoker {
     /**
@@ -255,7 +255,7 @@ interface StaticHostKvSceHostKvNextKeyInvoker {
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-kv-put">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostKvPutInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostKvPut`.
  */
 interface StaticHostKvSceHostKvPutInvoker {
     /**
@@ -271,7 +271,7 @@ interface StaticHostKvSceHostKvPutInvoker {
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-kv-put-if">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostKvPutIfInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostKvPutIf`.
  */
 interface StaticHostKvSceHostKvPutIfInvoker {
     /**
@@ -851,7 +851,7 @@ class StaticHostKvStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-kv-delete"`.
      */
-    fun registerSceHostKvDeleteInvoker(invoker: StaticHostKvSceHostKvDeleteInvoker) {
+    fun registerInvokerOfSceHostKvDelete(invoker: StaticHostKvSceHostKvDeleteInvoker) {
         registerInvoker("sce-host-kv-delete") { event ->
             val start = event.start
             val cancel = event.cancel
@@ -909,7 +909,7 @@ class StaticHostKvStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-kv-get"`.
      */
-    fun registerSceHostKvGetInvoker(invoker: StaticHostKvSceHostKvGetInvoker) {
+    fun registerInvokerOfSceHostKvGet(invoker: StaticHostKvSceHostKvGetInvoker) {
         registerInvoker("sce-host-kv-get") { event ->
             val start = event.start
             val cancel = event.cancel
@@ -967,7 +967,7 @@ class StaticHostKvStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-kv-next-key"`.
      */
-    fun registerSceHostKvNextKeyInvoker(invoker: StaticHostKvSceHostKvNextKeyInvoker) {
+    fun registerInvokerOfSceHostKvNextKey(invoker: StaticHostKvSceHostKvNextKeyInvoker) {
         registerInvoker("sce-host-kv-next-key") { event ->
             val start = event.start
             val cancel = event.cancel
@@ -1026,7 +1026,7 @@ class StaticHostKvStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-kv-put"`.
      */
-    fun registerSceHostKvPutInvoker(invoker: StaticHostKvSceHostKvPutInvoker) {
+    fun registerInvokerOfSceHostKvPut(invoker: StaticHostKvSceHostKvPutInvoker) {
         registerInvoker("sce-host-kv-put") { event ->
             val start = event.start
             val cancel = event.cancel
@@ -1085,7 +1085,7 @@ class StaticHostKvStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-kv-put-if"`.
      */
-    fun registerSceHostKvPutIfInvoker(invoker: StaticHostKvSceHostKvPutIfInvoker) {
+    fun registerInvokerOfSceHostKvPutIf(invoker: StaticHostKvSceHostKvPutIfInvoker) {
         registerInvoker("sce-host-kv-put-if") { event ->
             val start = event.start
             val cancel = event.cancel

@@ -269,11 +269,11 @@ public final class StaticBlockEndsListPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticBlockEndsListState {
-        preconditionFailure("StaticBlockEndsListPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticBlockEndsListPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticBlockEndsListTarget] {
-        preconditionFailure("StaticBlockEndsListPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticBlockEndsListPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticBlockEndsListState]? { nil }

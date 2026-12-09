@@ -370,11 +370,11 @@ public final class StaticRenderPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticRenderState {
-        preconditionFailure("StaticRenderPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticRenderPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticRenderTarget] {
-        preconditionFailure("StaticRenderPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticRenderPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticRenderState]? { nil }

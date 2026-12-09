@@ -48,7 +48,7 @@ public enum OrderPayment: Equatable, Sendable {
     /// The record of the case `card`, read where a test of the tag proved the value is in it.
     public var provenCard: CardPaymentPayload {
         guard case .card(let value) = self else {
-            preconditionFailure("a order_payment read as card is in \(kind.declaredName)")
+            Swift.preconditionFailure("a order_payment read as card is in \(kind.declaredName)")
         }
         return value
     }
@@ -56,7 +56,7 @@ public enum OrderPayment: Equatable, Sendable {
     /// The record of the case `voucher`, read where a test of the tag proved the value is in it.
     public var provenVoucher: VoucherPaymentPayload {
         guard case .voucher(let value) = self else {
-            preconditionFailure("a order_payment read as voucher is in \(kind.declaredName)")
+            Swift.preconditionFailure("a order_payment read as voucher is in \(kind.declaredName)")
         }
         return value
     }

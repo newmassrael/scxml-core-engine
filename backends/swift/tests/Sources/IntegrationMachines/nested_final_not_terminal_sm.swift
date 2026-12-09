@@ -229,11 +229,11 @@ public final class NestedFinalNotTerminalPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> NestedFinalNotTerminalState {
-        preconditionFailure("NestedFinalNotTerminalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("NestedFinalNotTerminalPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [NestedFinalNotTerminalTarget] {
-        preconditionFailure("NestedFinalNotTerminalPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("NestedFinalNotTerminalPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [NestedFinalNotTerminalState]? { nil }

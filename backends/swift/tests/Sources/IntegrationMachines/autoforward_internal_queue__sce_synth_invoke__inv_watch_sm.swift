@@ -225,11 +225,11 @@ public final class AutoforwardInternalQueueSceSynthInvokeInvWatchPolicy: Invocab
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> AutoforwardInternalQueueSceSynthInvokeInvWatchState {
-        preconditionFailure("AutoforwardInternalQueueSceSynthInvokeInvWatchPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardInternalQueueSceSynthInvokeInvWatchPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [AutoforwardInternalQueueSceSynthInvokeInvWatchTarget] {
-        preconditionFailure("AutoforwardInternalQueueSceSynthInvokeInvWatchPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("AutoforwardInternalQueueSceSynthInvokeInvWatchPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [AutoforwardInternalQueueSceSynthInvokeInvWatchState]? { nil }

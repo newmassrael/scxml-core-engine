@@ -217,7 +217,7 @@ public final class StaticHostDutyPolicy: InvocablePolicy {
     /// that states a duty traps for a host that says it only simulates, unless it is.
     public init(actions: any StaticHostDutyActions, acceptSimulatedHost: Bool = false) {
 
-        precondition(
+        Swift.precondition(
             actions.realization == .performs || acceptSimulatedHost,
             "StaticHostDuty states a duty and its host declares that it only simulates the duties: "
                 + "pass acceptSimulatedHost: true to run it on a recorder or a test double on purpose"
@@ -328,11 +328,11 @@ public final class StaticHostDutyPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticHostDutyState {
-        preconditionFailure("StaticHostDutyPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHostDutyPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticHostDutyTarget] {
-        preconditionFailure("StaticHostDutyPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticHostDutyPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticHostDutyState]? { nil }

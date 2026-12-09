@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_LOOKUP_ENGINE_STATUS_H
-#define SCE_FORGE_LOOKUP_ENGINE_STATUS_H
+#ifndef SCE_C_GENERATED_LOOKUP_ENGINE_STATUS_H
+#define SCE_C_GENERATED_LOOKUP_ENGINE_STATUS_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -40,4 +40,4 @@ static inline const char *lookup_engine_status_status_name(lookup_engine_status_
     return (const char *)0;
 }
 
-#endif  /* SCE_FORGE_LOOKUP_ENGINE_STATUS_H */
+#endif  /* SCE_C_GENERATED_LOOKUP_ENGINE_STATUS_H */

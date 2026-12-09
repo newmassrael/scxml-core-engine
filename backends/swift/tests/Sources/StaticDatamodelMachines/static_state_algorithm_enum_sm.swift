@@ -460,11 +460,11 @@ public final class StaticStateAlgorithmEnumPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticStateAlgorithmEnumState {
-        preconditionFailure("StaticStateAlgorithmEnumPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStateAlgorithmEnumPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticStateAlgorithmEnumTarget] {
-        preconditionFailure("StaticStateAlgorithmEnumPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticStateAlgorithmEnumPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticStateAlgorithmEnumState]? { nil }

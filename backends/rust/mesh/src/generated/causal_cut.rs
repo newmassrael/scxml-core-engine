@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 07efdaec87010b32b964601ab49123dbe1bd0cc360a9d526376067b508d0ea16
+// source-hash: 108c9353c9700491463156349987e6708c3dcba433193264bc7c9478eadb1c07
 // source: causal_cut.scxml
-#![doc = "SCE-MAP: causal_cut.scxml:39 :: _forge_body"]
-// SCE-MAP: causal_cut.scxml:39 :: _forge_body
+#![doc = "SCE-MAP: causal_cut.scxml:51 :: _forge_body"]
+// SCE-MAP: causal_cut.scxml:51 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: sce_forge_runtime
@@ -21,7 +21,7 @@ use super::envelope_id;
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
-pub const SCE_DOCUMENT_DIGEST: u64 = 0x07efdaec87010b32;
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x108c9353c9700491;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
@@ -33,106 +33,120 @@ pub fn causal_cut<SceStorage: ::sce_forge_runtime::portable::ListStorage>(
 ) -> Result<(), CapacityExceeded> {
     let mut holders =
         BoundedList::<envelope_id::EnvelopeIdPayload, 64, SceStorage>::with_capacity(64);
+    let mut bit_of = BoundedList::<u64, 4096, SceStorage>::with_capacity(4096);
     let mut named =
         BoundedList::<envelope_id::EnvelopeIdPayload, 64, SceStorage>::with_capacity(64);
+    let mut everyone: u64 = 0;
     let mut first_hi: u64 = 0;
     let mut first_lo: u64 = 0;
-    let mut found: bool = false;
     for &mark in known.iter() {
-        found = false;
+        let who_hi: u64 = mark.holder_hi;
+        let who_lo: u64 = mark.holder_lo;
+        let mut bit: u64 = 0;
+        let mut probe: u64 = 1;
         for &holder in holders.iter() {
-            if holder.hi == mark.holder_hi && holder.lo == mark.holder_lo {
-                found = true;
+            if holder.hi == who_hi && holder.lo == who_lo {
+                bit = probe;
             }
+            probe = probe << 1;
         }
-        if !found {
+        if bit == 0 {
             if holders.len() == 0 {
-                first_hi = mark.holder_hi;
-                first_lo = mark.holder_lo;
+                first_hi = who_hi;
+                first_lo = who_lo;
             }
+            bit = probe;
+            everyone = everyone | bit;
             let member = envelope_id::EnvelopeIdPayload {
-                hi: mark.holder_hi,
-                lo: mark.holder_lo,
+                hi: who_hi,
+                lo: who_lo,
             };
             holders.push(member)?;
         }
-        if mark.holder_hi == first_hi && mark.holder_lo == first_lo {
-            found = false;
-            for &told in named.iter() {
-                if told.hi == mark.hi && told.lo == mark.lo {
-                    found = true;
-                }
-            }
-            if !found {
-                let column = envelope_id::EnvelopeIdPayload {
-                    hi: mark.hi,
-                    lo: mark.lo,
-                };
-                named.push(column)?;
-            }
+        bit_of.push(bit)?;
+        if who_hi == first_hi && who_lo == first_lo {
+            let column = envelope_id::EnvelopeIdPayload {
+                hi: mark.hi,
+                lo: mark.lo,
+            };
+            named.push(column)?;
         }
     }
     out.clear();
     out.reserve(64);
     if holders.len() as u32 >= members {
-        let mut listed =
-            BoundedList::<envelope_id::EnvelopeIdPayload, 64, SceStorage>::with_capacity(64);
-        let mut fresh: bool = false;
-        let mut low: u64 = 0;
-        for &author in known.iter() {
-            fresh = false;
-            for &candidate in named.iter() {
-                if candidate.hi == author.hi && candidate.lo == author.lo {
-                    fresh = true;
-                }
-            }
-            if fresh {
-                for &seen in listed.iter() {
-                    if seen.hi == author.hi && seen.lo == author.lo {
-                        fresh = false;
-                    }
-                }
-            }
-            if fresh {
-                let judged = envelope_id::EnvelopeIdPayload {
-                    hi: author.hi,
-                    lo: author.lo,
-                };
-                listed.push(judged)?;
-                low = author.seq;
-                let mut naming =
-                    BoundedList::<envelope_id::EnvelopeIdPayload, 64, SceStorage>::with_capacity(
-                        64,
-                    );
-                for &entry in known.iter() {
-                    if entry.hi == author.hi && entry.lo == author.lo {
-                        if entry.seq < low {
+        let mut stable =
+            BoundedList::<causal_entry::CausalEntryPayload, 64, SceStorage>::with_capacity(64);
+        let mut first_at = BoundedList::<u32, 64, SceStorage>::with_capacity(64);
+        for &author in named.iter() {
+            let a_hi: u64 = author.hi;
+            let a_lo: u64 = author.lo;
+            let mut low: u64 = 0;
+            let mut first: u32 = 0;
+            let mut seen: bool = false;
+            let mut naming: u64 = 0;
+            let mut t: u32 = 0;
+            for &entry in known.iter() {
+                if t < bit_of.len() as u32 {
+                    if entry.hi == a_hi && entry.lo == a_lo {
+                        if !seen {
                             low = entry.seq;
-                        }
-                        found = false;
-                        for &namer in naming.iter() {
-                            if namer.hi == entry.holder_hi && namer.lo == entry.holder_lo {
-                                found = true;
+                            first = t;
+                            seen = true;
+                        } else {
+                            if entry.seq < low {
+                                low = entry.seq;
                             }
                         }
-                        if !found {
-                            let signer = envelope_id::EnvelopeIdPayload {
-                                hi: entry.holder_hi,
-                                lo: entry.holder_lo,
-                            };
-                            naming.push(signer)?;
-                        }
+                        naming = naming | sce_forge_runtime::algorithm::proven::at(&bit_of, t);
                     }
-                }
-                if naming.len() == holders.len() && low > 0 {
-                    let stable = causal_entry::CausalEntryPayload {
-                        hi: author.hi,
-                        lo: author.lo,
-                        seq: low,
-                    };
-                    out.push(stable)?;
+                    t = sce_forge_runtime::algorithm::proven::add::<u32>(t, 1);
                 }
             }
+            if naming == everyone && low > 0 {
+                let judged = causal_entry::CausalEntryPayload {
+                    hi: a_hi,
+                    lo: a_lo,
+                    seq: low,
+                };
+                stable.push(judged)?;
+                first_at.push(first)?;
+            }
+        }
+        let mut after: u32 = 0;
+        let mut started: bool = false;
+        let mut more: bool = stable.len() > 0;
+        while more {
+            let mut best: u32 = 0;
+            let mut chosen: bool = false;
+            let mut best_hi: u64 = 0;
+            let mut best_lo: u64 = 0;
+            let mut best_seq: u64 = 0;
+            let mut k: u32 = 0;
+            for &candidate in stable.iter() {
+                if k < first_at.len() as u32 {
+                    let place: u32 = sce_forge_runtime::algorithm::proven::at(&first_at, k);
+                    if (!started || place > after) && (!chosen || place < best) {
+                        best = place;
+                        chosen = true;
+                        best_hi = candidate.hi;
+                        best_lo = candidate.lo;
+                        best_seq = candidate.seq;
+                    }
+                    k = sce_forge_runtime::algorithm::proven::add::<u32>(k, 1);
+                }
+            }
+            if chosen {
+                let taken = causal_entry::CausalEntryPayload {
+                    hi: best_hi,
+                    lo: best_lo,
+                    seq: best_seq,
+                };
+                out.push(taken)?;
+                after = best;
+                started = true;
+            }
+            more = chosen && out.len() < stable.len();
         }
     }
     return Ok(());

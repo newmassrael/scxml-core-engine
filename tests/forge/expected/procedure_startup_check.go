@@ -50,10 +50,10 @@ func newPolicy(handler forge.ServiceHandler, vVoltage float32, vTemperature floa
 	}
 }
 
-func (p *policy) NoneEvent() int             { return eventNone }
-func (p *policy) InitialState() int          { return stateCheckVoltage }
-func (p *policy) SetPendingEventData(d string) { p.pendingEventData = d }
-func (p *policy) DoneData() map[string]string  { return p.doneData }
+func (p *policy) NoneEvent() int                  { return eventNone }
+func (p *policy) InitialState() int               { return stateCheckVoltage }
+func (p *policy) SceSetPendingEventData(d string) { p.pendingEventData = d }
+func (p *policy) DoneData() map[string]string     { return p.doneData }
 
 func (p *policy) IsFinal(s int) bool {
 	switch s {

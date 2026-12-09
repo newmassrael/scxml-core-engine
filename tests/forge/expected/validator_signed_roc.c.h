@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_VALIDATOR_SIGNED_ROC_H
-#define SCE_FORGE_VALIDATOR_SIGNED_ROC_H
+#ifndef SCE_C_GENERATED_VALIDATOR_SIGNED_ROC_H
+#define SCE_C_GENERATED_VALIDATOR_SIGNED_ROC_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -43,4 +43,4 @@ static inline validator_signed_roc_result_t validator_signed_roc_validate(valida
     return (validator_signed_roc_result_t){true, ""};
 }
 
-#endif  /* SCE_FORGE_VALIDATOR_SIGNED_ROC_H */
+#endif  /* SCE_C_GENERATED_VALIDATOR_SIGNED_ROC_H */

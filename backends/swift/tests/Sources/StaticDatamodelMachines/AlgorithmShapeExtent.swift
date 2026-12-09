@@ -34,6 +34,6 @@ public enum AlgorithmShapeExtent {
         if shape.kind == ShapeKind.rect {
             return shape.provenRect.width < shape.provenRect.height ? shape.provenRect.height : shape.provenRect.width
         }
-        preconditionFailure("algorithm_shape_extent: every case of its union returned before the end of its body")
+        Swift.preconditionFailure("algorithm_shape_extent: every case of its union returned before the end of its body")
     }
 }

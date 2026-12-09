@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CROSSFILE_VALIDATOR_FILTER_H
-#define SCE_FORGE_CROSSFILE_VALIDATOR_FILTER_H
+#ifndef SCE_C_GENERATED_CROSSFILE_VALIDATOR_FILTER_H
+#define SCE_C_GENERATED_CROSSFILE_VALIDATOR_FILTER_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -33,4 +33,4 @@ static inline crossfile_validator_filter_result_t crossfile_validator_filter_val
     return (crossfile_validator_filter_result_t){true, ""};
 }
 
-#endif  /* SCE_FORGE_CROSSFILE_VALIDATOR_FILTER_H */
+#endif  /* SCE_C_GENERATED_CROSSFILE_VALIDATOR_FILTER_H */

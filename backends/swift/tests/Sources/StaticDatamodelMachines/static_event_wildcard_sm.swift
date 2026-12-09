@@ -259,11 +259,11 @@ public final class StaticEventWildcardPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticEventWildcardState {
-        preconditionFailure("StaticEventWildcardPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticEventWildcardPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticEventWildcardTarget] {
-        preconditionFailure("StaticEventWildcardPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticEventWildcardPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticEventWildcardState]? { nil }

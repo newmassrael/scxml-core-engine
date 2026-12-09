@@ -4,8 +4,8 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_LOOKUP_UNIT_SCALE_H
-#define SCE_FORGE_LOOKUP_UNIT_SCALE_H
+#ifndef SCE_C_GENERATED_LOOKUP_UNIT_SCALE_H
+#define SCE_C_GENERATED_LOOKUP_UNIT_SCALE_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -24,4 +24,4 @@ static inline bool lookup_unit_scale_scale(int32_t unit, double *sce_out) {
     return false;
 }
 
-#endif  /* SCE_FORGE_LOOKUP_UNIT_SCALE_H */
+#endif  /* SCE_C_GENERATED_LOOKUP_UNIT_SCALE_H */

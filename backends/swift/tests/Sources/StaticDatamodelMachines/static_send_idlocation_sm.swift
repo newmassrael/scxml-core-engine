@@ -316,11 +316,11 @@ public final class StaticSendIdlocationPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticSendIdlocationState {
-        preconditionFailure("StaticSendIdlocationPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSendIdlocationPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticSendIdlocationTarget] {
-        preconditionFailure("StaticSendIdlocationPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSendIdlocationPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticSendIdlocationState]? { nil }

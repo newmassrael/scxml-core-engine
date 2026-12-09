@@ -226,11 +226,11 @@ public final class HostEventReachesTheChildSceSynthInvokeInvProbePolicy: Invocab
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> HostEventReachesTheChildSceSynthInvokeInvProbeState {
-        preconditionFailure("HostEventReachesTheChildSceSynthInvokeInvProbePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("HostEventReachesTheChildSceSynthInvokeInvProbePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [HostEventReachesTheChildSceSynthInvokeInvProbeTarget] {
-        preconditionFailure("HostEventReachesTheChildSceSynthInvokeInvProbePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("HostEventReachesTheChildSceSynthInvokeInvProbePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [HostEventReachesTheChildSceSynthInvokeInvProbeState]? { nil }

@@ -322,8 +322,10 @@ class Test343StateMachine(
     // wrapper composed around one of them only would build a `ScriptSource`
     // whose two strings no longer say the same thing, and the diagnostic that
     // reads `source` would name an expression the engine never ran. `JSON` is
-    // a §scxml-B-2-9 name both engines carry, so the wrapper is the same eight
-    // characters on either arm — what differs is what it wraps.
+    // a §scxml-B-2-9 name both engines carry. The Lua arm reads it where the
+    // Lua runtime holds it, `_sce_engine.JSON`, since a document's variable is
+    // a Lua global of its id and may be named `JSON`; the ECMAScript arm names
+    // it as the author would, and the frontend lowers that to the same table.
     private fun evaluateSendContent(source: com.sce.runtime.ScriptSource): String {
         assertScriptSession()
         val engine = scriptEngine ?: error("scriptEngine is required (codegen invariant: needs_script_engine == true)")
@@ -333,7 +335,7 @@ class Test343StateMachine(
                 com.sce.runtime.ScriptSource.ecmascript("JSON.stringify((" + source.source + "))")
             com.sce.runtime.ScriptLanguage.Lua ->
                 com.sce.runtime.ScriptSource.lua(
-                    "JSON.stringify((" + source.text + "))",
+                    "_sce_engine.JSON.stringify((" + source.text + "))",
                     "JSON.stringify((" + source.source + "))",
                 )
         }
@@ -529,7 +531,7 @@ class Test343StateMachine(
                     // W3C SCXML 5.5: Evaluate <param> elements (C++ DoneDataHelper::evaluateParams pattern)
                     val doneParams = mutableMapOf<String, Any?>()
                     try {
-                        doneParams["someParam"] = engineDD.evaluateExpr(sidDD, com.sce.runtime.ScriptSource.lua("error(\"SCXML expr is not valid ECMAScript: foo: foo is not declared by this document\")", "foo"))
+                        doneParams["someParam"] = engineDD.evaluateExpr(sidDD, com.sce.runtime.ScriptSource.lua("_sce_engine.error(\"SCXML expr is not valid ECMAScript: foo: foo is not declared by this document\")", "foo"))
                     } catch (_: Exception) {
                         // §scxml-5.7: error.execution, and this pair is ignored.
                         raisePlatformError(Test343Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<donedata> <param name='someParam'> failed to evaluate")

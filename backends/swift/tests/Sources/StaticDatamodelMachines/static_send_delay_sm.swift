@@ -279,11 +279,11 @@ public final class StaticSendDelayPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticSendDelayState {
-        preconditionFailure("StaticSendDelayPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSendDelayPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticSendDelayTarget] {
-        preconditionFailure("StaticSendDelayPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSendDelayPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticSendDelayState]? { nil }

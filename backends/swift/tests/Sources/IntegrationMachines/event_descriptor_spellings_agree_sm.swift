@@ -254,11 +254,11 @@ public final class EventDescriptorSpellingsAgreePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> EventDescriptorSpellingsAgreeState {
-        preconditionFailure("EventDescriptorSpellingsAgreePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("EventDescriptorSpellingsAgreePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [EventDescriptorSpellingsAgreeTarget] {
-        preconditionFailure("EventDescriptorSpellingsAgreePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("EventDescriptorSpellingsAgreePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [EventDescriptorSpellingsAgreeState]? { nil }

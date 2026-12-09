@@ -48,7 +48,7 @@ public enum UnionShapeMinimal: Equatable, Sendable {
     /// The record of the case `circle`, read where a test of the tag proved the value is in it.
     public var provenCircle: ShapeRadiusMinimalPayload {
         guard case .circle(let value) = self else {
-            preconditionFailure("a union_shape_minimal read as circle is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_shape_minimal read as circle is in \(kind.declaredName)")
         }
         return value
     }
@@ -56,7 +56,7 @@ public enum UnionShapeMinimal: Equatable, Sendable {
     /// The record of the case `rect`, read where a test of the tag proved the value is in it.
     public var provenRect: ShapeRectMinimalPayload {
         guard case .rect(let value) = self else {
-            preconditionFailure("a union_shape_minimal read as rect is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_shape_minimal read as rect is in \(kind.declaredName)")
         }
         return value
     }

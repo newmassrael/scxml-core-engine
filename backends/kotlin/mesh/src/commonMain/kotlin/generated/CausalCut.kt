@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 07efdaec87010b32b964601ab49123dbe1bd0cc360a9d526376067b508d0ea16
+// source-hash: 108c9353c9700491463156349987e6708c3dcba433193264bc7c9478eadb1c07
 // source: causal_cut.scxml
-// SCE-MAP: causal_cut.scxml:39 :: _forge_body
+// SCE-MAP: causal_cut.scxml:51 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -17,95 +17,115 @@
 
 package com.sce.generated.causal_cut
 
+import com.sce.forge.runtime.SceListBuf
 import com.sce.generated.causal_entry.*
 import com.sce.generated.causal_known.*
 import com.sce.generated.envelope_id.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
-const val SCE_DOCUMENT_DIGEST: ULong = 0x07efdaec87010b32uL
+const val SCE_DOCUMENT_DIGEST: ULong = 0x108c9353c9700491uL
 /** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
-const val SCE_DOCUMENT_DIGEST_07efdaec87010b32: ULong = 0x07efdaec87010b32uL
+const val SCE_DOCUMENT_DIGEST_108c9353c9700491: ULong = 0x108c9353c9700491uL
 
 fun causalCut(members: UInt, known: List<CausalKnownPayload>): List<CausalEntryPayload> {
     val holders = ArrayList<EnvelopeIdPayload>(64)
+    val bitOf = SceListBuf(4096)
     val named = ArrayList<EnvelopeIdPayload>(64)
+    var everyone: ULong = 0.toULong()
     var firstHi: ULong = 0.toULong()
     var firstLo: ULong = 0.toULong()
-    var found: Boolean = false
     for (mark in known) {
-        found = false
+        var whoHi: ULong = mark.holderHi
+        var whoLo: ULong = mark.holderLo
+        var bit: ULong = 0.toULong()
+        var probe: ULong = 1.toULong()
         for (holder in holders) {
-            if (holder.hi == mark.holderHi && holder.lo == mark.holderLo) {
-                found = true
+            if (holder.hi == whoHi && holder.lo == whoLo) {
+                bit = probe
             }
+            probe = probe shl 1
         }
-        if (!found) {
+        if (bit == 0.toULong()) {
             if (holders.size == 0) {
-                firstHi = mark.holderHi
-                firstLo = mark.holderLo
+                firstHi = whoHi
+                firstLo = whoLo
             }
-            var member = EnvelopeIdPayload(hi = mark.holderHi, lo = mark.holderLo)
+            bit = probe
+            everyone = everyone or bit
+            var member = EnvelopeIdPayload(hi = whoHi, lo = whoLo)
             holders.add(member)
         }
-        if (mark.holderHi == firstHi && mark.holderLo == firstLo) {
-            found = false
-            for (told in named) {
-                if (told.hi == mark.hi && told.lo == mark.lo) {
-                    found = true
-                }
-            }
-            if (!found) {
-                var column = EnvelopeIdPayload(hi = mark.hi, lo = mark.lo)
-                named.add(column)
-            }
+        bitOf.add(bit)
+        if (whoHi == firstHi && whoLo == firstLo) {
+            var column = EnvelopeIdPayload(hi = mark.hi, lo = mark.lo)
+            named.add(column)
         }
     }
     val out = ArrayList<CausalEntryPayload>(64)
     if (holders.size.toUInt() >= members) {
-        val listed = ArrayList<EnvelopeIdPayload>(64)
-        var fresh: Boolean = false
-        var low: ULong = 0.toULong()
-        for (author in known) {
-            fresh = false
-            for (candidate in named) {
-                if (candidate.hi == author.hi && candidate.lo == author.lo) {
-                    fresh = true
-                }
-            }
-            if (fresh) {
-                for (seen in listed) {
-                    if (seen.hi == author.hi && seen.lo == author.lo) {
-                        fresh = false
-                    }
-                }
-            }
-            if (fresh) {
-                var judged = EnvelopeIdPayload(hi = author.hi, lo = author.lo)
-                listed.add(judged)
-                low = author.seq
-                val naming = ArrayList<EnvelopeIdPayload>(64)
-                for (entry in known) {
-                    if (entry.hi == author.hi && entry.lo == author.lo) {
-                        if (entry.seq < low) {
+        val stable = ArrayList<CausalEntryPayload>(64)
+        val firstAt = SceListBuf(64)
+        for (author in named) {
+            var aHi: ULong = author.hi
+            var aLo: ULong = author.lo
+            var low: ULong = 0.toULong()
+            var first: UInt = 0.toUInt()
+            var seen: Boolean = false
+            var naming: ULong = 0.toULong()
+            var t: UInt = 0.toUInt()
+            for (entry in known) {
+                if (t < bitOf.size.toUInt()) {
+                    if (entry.hi == aHi && entry.lo == aLo) {
+                        if (!seen) {
                             low = entry.seq
-                        }
-                        found = false
-                        for (namer in naming) {
-                            if (namer.hi == entry.holderHi && namer.lo == entry.holderLo) {
-                                found = true
+                            first = t
+                            seen = true
+                        } else {
+                            if (entry.seq < low) {
+                                low = entry.seq
                             }
                         }
-                        if (!found) {
-                            var signer = EnvelopeIdPayload(hi = entry.holderHi, lo = entry.holderLo)
-                            naming.add(signer)
-                        }
+                        naming = naming or bitOf.getULong(t.toInt())
                     }
-                }
-                if (naming.size == holders.size && low > 0.toULong()) {
-                    var stable = CausalEntryPayload(hi = author.hi, lo = author.lo, seq = low)
-                    out.add(stable)
+                    t = t + 1.toUInt()
                 }
             }
+            if (naming == everyone && low > 0.toULong()) {
+                var judged = CausalEntryPayload(hi = aHi, lo = aLo, seq = low)
+                stable.add(judged)
+                firstAt.add(first)
+            }
+        }
+        var after: UInt = 0.toUInt()
+        var started: Boolean = false
+        var more: Boolean = stable.size > 0
+        while (more) {
+            var best: UInt = 0.toUInt()
+            var chosen: Boolean = false
+            var bestHi: ULong = 0.toULong()
+            var bestLo: ULong = 0.toULong()
+            var bestSeq: ULong = 0.toULong()
+            var k: UInt = 0.toUInt()
+            for (candidate in stable) {
+                if (k < firstAt.size.toUInt()) {
+                    var place: UInt = firstAt.getUInt(k.toInt())
+                    if ((!started || place > after) && (!chosen || place < best)) {
+                        best = place
+                        chosen = true
+                        bestHi = candidate.hi
+                        bestLo = candidate.lo
+                        bestSeq = candidate.seq
+                    }
+                    k = k + 1.toUInt()
+                }
+            }
+            if (chosen) {
+                var taken = CausalEntryPayload(hi = bestHi, lo = bestLo, seq = bestSeq)
+                out.add(taken)
+                after = best
+                started = true
+            }
+            more = chosen && out.size < stable.size
         }
     }
     return out

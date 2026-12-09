@@ -1,12 +1,12 @@
 /* SCE Forge: Auto-generated codec test-vector sidecar (RFC §synth-5-B) */
 /* Companion to codec_length_ref_uint16_le.h — do not edit; regenerate from the source SCXML. */
 
-#ifndef SCE_FORGE_CODEC_LENGTH_REF_UINT16_LE_TEST_H
-#define SCE_FORGE_CODEC_LENGTH_REF_UINT16_LE_TEST_H
+#ifndef SCE_C_GENERATED_CODEC_LENGTH_REF_UINT16_LE_TEST_H
+#define SCE_C_GENERATED_CODEC_LENGTH_REF_UINT16_LE_TEST_H
 
 #include <stdint.h>
 #include "sce/text.h"
-#include "sce/forge/test_vector.h"
+#include "sce/c/forge/test_vector.h"
 #include "codec_length_ref_uint16_le.h"
 
 static inline int test_vector_codec_length_ref_uint16_le(void) {
@@ -176,4 +176,4 @@ static inline int test_vector_codec_length_ref_uint16_le(void) {
     return failures;
 }
 
-#endif  /* SCE_FORGE_CODEC_LENGTH_REF_UINT16_LE_TEST_H */
+#endif  /* SCE_C_GENERATED_CODEC_LENGTH_REF_UINT16_LE_TEST_H */

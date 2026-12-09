@@ -264,11 +264,11 @@ public final class NestedLifecyclePolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> NestedLifecycleState {
-        preconditionFailure("NestedLifecyclePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("NestedLifecyclePolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [NestedLifecycleTarget] {
-        preconditionFailure("NestedLifecyclePolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("NestedLifecyclePolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [NestedLifecycleState]? { nil }

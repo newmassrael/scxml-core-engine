@@ -367,11 +367,11 @@ public final class StaticPayloadRelayPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticPayloadRelayState {
-        preconditionFailure("StaticPayloadRelayPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticPayloadRelayPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticPayloadRelayTarget] {
-        preconditionFailure("StaticPayloadRelayPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticPayloadRelayPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticPayloadRelayState]? { nil }

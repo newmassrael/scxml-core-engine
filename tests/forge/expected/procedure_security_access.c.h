@@ -4,15 +4,15 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_PROCEDURE_SECURITY_ACCESS_L2_H
-#define SCE_FORGE_PROCEDURE_SECURITY_ACCESS_L2_H
+#ifndef SCE_C_GENERATED_PROCEDURE_SECURITY_ACCESS_L2_H
+#define SCE_C_GENERATED_PROCEDURE_SECURITY_ACCESS_L2_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
-#include "sce/forge/limits.h"
-#include "sce/forge/procedure.h"
+#include "sce/c/forge/limits.h"
+#include "sce/c/forge/procedure.h"
 
 /* ── State and Event enums ─────────────────────────────────────── */
 
@@ -279,4 +279,4 @@ static inline sce_forge_procedure_run_result_t procedure_security_access_execute
 }
 
 
-#endif  /* SCE_FORGE_PROCEDURE_SECURITY_ACCESS_L2_H */
+#endif  /* SCE_C_GENERATED_PROCEDURE_SECURITY_ACCESS_L2_H */

@@ -253,11 +253,11 @@ public final class StaticTimersPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticTimersState {
-        preconditionFailure("StaticTimersPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticTimersPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticTimersTarget] {
-        preconditionFailure("StaticTimersPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticTimersPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticTimersState]? { nil }

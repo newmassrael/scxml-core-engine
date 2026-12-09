@@ -43,7 +43,7 @@ public enum UnionAstExportMin: Equatable, Sendable {
     /// The record of the case `a`, read where a test of the tag proved the value is in it.
     public var provenA: EventSchemaAstExportMinPayload {
         guard case .a(let value) = self else {
-            preconditionFailure("a union_ast_export_min read as a is in \(kind.declaredName)")
+            Swift.preconditionFailure("a union_ast_export_min read as a is in \(kind.declaredName)")
         }
         return value
     }

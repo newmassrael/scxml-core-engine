@@ -329,11 +329,11 @@ public final class StaticDonedataPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticDonedataState {
-        preconditionFailure("StaticDonedataPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticDonedataPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticDonedataTarget] {
-        preconditionFailure("StaticDonedataPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticDonedataPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticDonedataState]? { nil }

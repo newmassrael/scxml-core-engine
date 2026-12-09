@@ -216,11 +216,11 @@ public final class ChosenPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> ChosenState {
-        preconditionFailure("ChosenPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ChosenPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [ChosenTarget] {
-        preconditionFailure("ChosenPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("ChosenPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [ChosenState]? { nil }

@@ -547,11 +547,11 @@ public final class StaticLiftListPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticLiftListState {
-        preconditionFailure("StaticLiftListPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticLiftListPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticLiftListTarget] {
-        preconditionFailure("StaticLiftListPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticLiftListPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticLiftListState]? { nil }

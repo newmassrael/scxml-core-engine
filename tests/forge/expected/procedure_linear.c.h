@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_PROCEDURE_LINEAR_H
-#define SCE_FORGE_PROCEDURE_LINEAR_H
+#ifndef SCE_C_GENERATED_PROCEDURE_LINEAR_H
+#define SCE_C_GENERATED_PROCEDURE_LINEAR_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -51,4 +51,4 @@ static inline procedure_linear_result_t procedure_linear_execute(int32_t v_value
     return (procedure_linear_result_t){false, ""};
 }
 
-#endif  /* SCE_FORGE_PROCEDURE_LINEAR_H */
+#endif  /* SCE_C_GENERATED_PROCEDURE_LINEAR_H */

@@ -228,7 +228,7 @@ data class StaticHostModelGenResult(
 
 /**
  * The host side of this document's typed `<invoke type="sce-host-model-generate">`s
- * (SCE Accepted Subset §2.12). Register it with `registerSceHostModelGenerateInvoker`.
+ * (SCE Accepted Subset §2.12). Register it with `registerInvokerOfSceHostModelGenerate`.
  */
 interface StaticHostModelSceHostModelGenerateInvoker {
     /**
@@ -704,7 +704,7 @@ class StaticHostModelStateMachine(
     /**
      * Register [invoker] as the handler for `type="sce-host-model-generate"`.
      */
-    fun registerSceHostModelGenerateInvoker(invoker: StaticHostModelSceHostModelGenerateInvoker) {
+    fun registerInvokerOfSceHostModelGenerate(invoker: StaticHostModelSceHostModelGenerateInvoker) {
         registerInvoker("sce-host-model-generate") { event ->
             val start = event.start
             val cancel = event.cancel

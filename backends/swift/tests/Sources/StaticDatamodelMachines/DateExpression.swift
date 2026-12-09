@@ -88,7 +88,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `absolute`, read where a test of the tag proved the value is in it.
     public var provenAbsolute: CivilDatePayload {
         guard case .absolute(let value) = self else {
-            preconditionFailure("a date_expression read as absolute is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as absolute is in \(kind.declaredName)")
         }
         return value
     }
@@ -96,7 +96,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `monthDay`, read where a test of the tag proved the value is in it.
     public var provenMonthDay: MonthDayPayload {
         guard case .monthDay(let value) = self else {
-            preconditionFailure("a date_expression read as monthDay is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as monthDay is in \(kind.declaredName)")
         }
         return value
     }
@@ -104,7 +104,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `relativeDays`, read where a test of the tag proved the value is in it.
     public var provenRelativeDays: DateShiftPayload {
         guard case .relativeDays(let value) = self else {
-            preconditionFailure("a date_expression read as relativeDays is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as relativeDays is in \(kind.declaredName)")
         }
         return value
     }
@@ -112,7 +112,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `relativeWeeks`, read where a test of the tag proved the value is in it.
     public var provenRelativeWeeks: DateShiftPayload {
         guard case .relativeWeeks(let value) = self else {
-            preconditionFailure("a date_expression read as relativeWeeks is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as relativeWeeks is in \(kind.declaredName)")
         }
         return value
     }
@@ -120,7 +120,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `relativeMonths`, read where a test of the tag proved the value is in it.
     public var provenRelativeMonths: DateShiftPayload {
         guard case .relativeMonths(let value) = self else {
-            preconditionFailure("a date_expression read as relativeMonths is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as relativeMonths is in \(kind.declaredName)")
         }
         return value
     }
@@ -128,7 +128,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `relativeYears`, read where a test of the tag proved the value is in it.
     public var provenRelativeYears: DateShiftPayload {
         guard case .relativeYears(let value) = self else {
-            preconditionFailure("a date_expression read as relativeYears is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as relativeYears is in \(kind.declaredName)")
         }
         return value
     }
@@ -136,7 +136,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `comingWeekday`, read where a test of the tag proved the value is in it.
     public var provenComingWeekday: DateWeekdayPayload {
         guard case .comingWeekday(let value) = self else {
-            preconditionFailure("a date_expression read as comingWeekday is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as comingWeekday is in \(kind.declaredName)")
         }
         return value
     }
@@ -144,7 +144,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `previousWeekday`, read where a test of the tag proved the value is in it.
     public var provenPreviousWeekday: DateWeekdayPayload {
         guard case .previousWeekday(let value) = self else {
-            preconditionFailure("a date_expression read as previousWeekday is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as previousWeekday is in \(kind.declaredName)")
         }
         return value
     }
@@ -152,7 +152,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `weekdayOfWeek`, read where a test of the tag proved the value is in it.
     public var provenWeekdayOfWeek: WeekWeekdayPayload {
         guard case .weekdayOfWeek(let value) = self else {
-            preconditionFailure("a date_expression read as weekdayOfWeek is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as weekdayOfWeek is in \(kind.declaredName)")
         }
         return value
     }
@@ -160,7 +160,7 @@ public enum DateExpression: Equatable, Sendable {
     /// The record of the case `dayOfMonthOffset`, read where a test of the tag proved the value is in it.
     public var provenDayOfMonthOffset: MonthOffsetDayPayload {
         guard case .dayOfMonthOffset(let value) = self else {
-            preconditionFailure("a date_expression read as dayOfMonthOffset is in \(kind.declaredName)")
+            Swift.preconditionFailure("a date_expression read as dayOfMonthOffset is in \(kind.declaredName)")
         }
         return value
     }

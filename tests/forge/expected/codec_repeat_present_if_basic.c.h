@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_REPEAT_PRESENT_IF_BASIC_H
-#define SCE_FORGE_CODEC_REPEAT_PRESENT_IF_BASIC_H
+#ifndef SCE_C_GENERATED_CODEC_REPEAT_PRESENT_IF_BASIC_H
+#define SCE_C_GENERATED_CODEC_REPEAT_PRESENT_IF_BASIC_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 #include "codec_repeat_elem.h"
 
 #define CODEC_REPEAT_PRESENT_IF_BASIC_MIN_BYTES 2
@@ -270,4 +270,4 @@ static inline void codec_repeat_present_if_basic_set_has_list(codec_repeat_prese
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_REPEAT_PRESENT_IF_BASIC_H */
+#endif  /* SCE_C_GENERATED_CODEC_REPEAT_PRESENT_IF_BASIC_H */

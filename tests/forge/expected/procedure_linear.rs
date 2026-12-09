@@ -123,7 +123,7 @@ impl ProcedurePolicy for ProcedureLinear {
         }
     }
 
-    fn set_pending_event_data(&mut self, data: String) {
+    fn sce_set_pending_event_data(&mut self, data: String) {
         self.pending_event_data = data;
     }
 

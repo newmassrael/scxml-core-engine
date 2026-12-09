@@ -8,8 +8,8 @@
 /* Underlying integer carrier: uint8_t */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_TX_RESULT_H
-#define SCE_FORGE_TX_RESULT_H
+#ifndef SCE_C_GENERATED_TX_RESULT_H
+#define SCE_C_GENERATED_TX_RESULT_H
 
 /* The digest of the document this unit is generated from (docs/adr/0174): a unit
  * that names this header by its path is held to it where the two are compiled. */
@@ -60,4 +60,4 @@ static inline bool tx_result_from_underlying(uint8_t raw, TxResult_t *out) {
     }
 }
 
-#endif  /* SCE_FORGE_TX_RESULT_H */
+#endif  /* SCE_C_GENERATED_TX_RESULT_H */

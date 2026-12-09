@@ -305,11 +305,11 @@ public final class StaticSendEventPolicy: InvocablePolicy {
     // one and the engine never asks the two below; answering would mean inventing
     // one.
     public func getHistoryParent(_ history: HistoryID) -> StaticSendEventState {
-        preconditionFailure("StaticSendEventPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSendEventPolicy declares no <history>; asked for \(history)")
     }
 
     public func getHistoryDefaultTargets(_ history: HistoryID) -> [StaticSendEventTarget] {
-        preconditionFailure("StaticSendEventPolicy declares no <history>; asked for \(history)")
+        Swift.preconditionFailure("StaticSendEventPolicy declares no <history>; asked for \(history)")
     }
 
     public func historyValue(_ history: HistoryID) -> [StaticSendEventState]? { nil }

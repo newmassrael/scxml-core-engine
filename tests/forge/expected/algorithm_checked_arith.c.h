@@ -8,13 +8,13 @@
 /* RFC §synth-5-J-5 emitter table: `static T <snake>(...)` with `bytes` */
 /* lowered to the borrowed `sce_forge_bytes_view_t` (zero-copy). */
 
-#ifndef SCE_FORGE_ALGORITHM_CHECKED_ARITH_H
-#define SCE_FORGE_ALGORITHM_CHECKED_ARITH_H
+#ifndef SCE_C_GENERATED_ALGORITHM_CHECKED_ARITH_H
+#define SCE_C_GENERATED_ALGORITHM_CHECKED_ARITH_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "sce/forge/algorithm.h"  /* integer operations, SCE_FORGE.md §3.4.1 and §3.4.2 */
+#include "sce/c/forge/algorithm.h"  /* integer operations, SCE_FORGE.md §3.4.1 and §3.4.2 */
 typedef struct {
     int32_t value;
     bool ok;
@@ -98,4 +98,4 @@ static inline algorithm_checked_arith_result_t algorithm_checked_arith(int32_t a
     }
 }
 
-#endif  /* SCE_FORGE_ALGORITHM_CHECKED_ARITH_H */
+#endif  /* SCE_C_GENERATED_ALGORITHM_CHECKED_ARITH_H */

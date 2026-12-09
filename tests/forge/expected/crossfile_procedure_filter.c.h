@@ -4,15 +4,15 @@
 /* Runtime: sce_forge_runtime */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CROSSFILE_PROCEDURE_FILTER_L2_H
-#define SCE_FORGE_CROSSFILE_PROCEDURE_FILTER_L2_H
+#ifndef SCE_C_GENERATED_CROSSFILE_PROCEDURE_FILTER_L2_H
+#define SCE_C_GENERATED_CROSSFILE_PROCEDURE_FILTER_L2_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
-#include "sce/forge/limits.h"
-#include "sce/forge/procedure.h"
+#include "sce/c/forge/limits.h"
+#include "sce/c/forge/procedure.h"
 #include "filter_low_pass.h"
 
 /* ── State and Event enums ─────────────────────────────────────── */
@@ -149,4 +149,4 @@ static inline sce_forge_procedure_run_result_t crossfile_procedure_filter_execut
 }
 
 
-#endif  /* SCE_FORGE_CROSSFILE_PROCEDURE_FILTER_L2_H */
+#endif  /* SCE_C_GENERATED_CROSSFILE_PROCEDURE_FILTER_L2_H */

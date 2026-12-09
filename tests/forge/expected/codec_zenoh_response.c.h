@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_ZENOH_RESPONSE_H
-#define SCE_FORGE_CODEC_ZENOH_RESPONSE_H
+#ifndef SCE_C_GENERATED_CODEC_ZENOH_RESPONSE_H
+#define SCE_C_GENERATED_CODEC_ZENOH_RESPONSE_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a field gated by `sce:present-if`, docs/adr/0055 */
 #include "codec_zenoh_ext_entry.h"
 #include "codec_zenoh_reply.h"
 #include "codec_zenoh_err.h"
@@ -597,4 +597,4 @@ static inline void codec_zenoh_response_set_z(codec_zenoh_response_t *self, bool
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_ZENOH_RESPONSE_H */
+#endif  /* SCE_C_GENERATED_CODEC_ZENOH_RESPONSE_H */

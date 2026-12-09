@@ -4,16 +4,16 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_CODEC_CHAIN_PREV_TAIL_H
-#define SCE_FORGE_CODEC_CHAIN_PREV_TAIL_H
+#ifndef SCE_C_GENERATED_CODEC_CHAIN_PREV_TAIL_H
+#define SCE_C_GENERATED_CODEC_CHAIN_PREV_TAIL_H
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include "sce/text.h"
 
-#include "sce/forge/codec.h"
-#include "sce/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
+#include "sce/c/forge/codec.h"
+#include "sce/c/forge/optional.h"  /* a source of the codec that may be absent, docs/adr/0081 */
 #include "codec_chain_prev_entry.h"
 
 #define CODEC_CHAIN_PREV_TAIL_MIN_BYTES 1
@@ -269,4 +269,4 @@ static inline void codec_chain_prev_tail_set_t(codec_chain_prev_tail_t *self, bo
     }
 }
 
-#endif  /* SCE_FORGE_CODEC_CHAIN_PREV_TAIL_H */
+#endif  /* SCE_C_GENERATED_CODEC_CHAIN_PREV_TAIL_H */

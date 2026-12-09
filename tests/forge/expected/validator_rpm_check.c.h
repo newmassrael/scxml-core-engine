@@ -4,8 +4,8 @@
 /* Runtime: none */
 /* Do not edit — regenerate from the source SCXML file. */
 
-#ifndef SCE_FORGE_VALIDATOR_RPM_CHECK_H
-#define SCE_FORGE_VALIDATOR_RPM_CHECK_H
+#ifndef SCE_C_GENERATED_VALIDATOR_RPM_CHECK_H
+#define SCE_C_GENERATED_VALIDATOR_RPM_CHECK_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -34,4 +34,4 @@ static inline validator_rpm_check_result_t validator_rpm_check_validate(validato
     return (validator_rpm_check_result_t){true, ""};
 }
 
-#endif  /* SCE_FORGE_VALIDATOR_RPM_CHECK_H */
+#endif  /* SCE_C_GENERATED_VALIDATOR_RPM_CHECK_H */
