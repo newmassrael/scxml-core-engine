@@ -103,6 +103,7 @@ fn answered(case: &serde_json::Value) -> Answered {
         target_uri: text(answered, "target_uri").to_string(),
         ack: text(answered, "ack").to_string(),
         nonce: text(answered, "nonce").to_string(),
+        content_digest: answered["content_digest"].as_str().map(str::to_string),
         if_match: answered["if_match"].as_str().map(str::to_string),
     }
 }
@@ -242,7 +243,8 @@ fn every_response_case_the_rust_server_signs_byte_for_byte() {
 
 /// Each response case verifies under the key the trust set knows by `key_id`: a `401` as a
 /// refusal, any other as an answer, and neither as the other; and is refused with a covered field
-/// changed or taken away, as the answer to another request, or under another incarnation. Red if
+/// changed or taken away, as the answer to another request or another body, or under another
+/// incarnation. Red if
 /// the Rust verification takes what it should not, or refuses a case the C++ client takes.
 #[test]
 fn every_response_case_verifies_and_a_changed_one_is_refused() {
@@ -293,6 +295,18 @@ fn every_response_case_verifies_and_a_changed_one_is_refused() {
             verify(&trusted, status, &field, &body, &another_request),
             Err(Refusal::Signature),
             "{label}: an answer to another request"
+        );
+        // docs/adr/0152, D3: a response answers the body its request carried.
+        let another_body = Answered {
+            content_digest: Some(
+                "sha-256=:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:".to_string(),
+            ),
+            ..request.clone()
+        };
+        assert_eq!(
+            verify(&trusted, status, &field, &body, &another_body),
+            Err(Refusal::Signature),
+            "{label}: an answer to another body"
         );
         let another_incarnation = Answered {
             if_match: if request.if_match.is_some() {

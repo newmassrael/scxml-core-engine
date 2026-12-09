@@ -180,9 +180,12 @@ std::vector<nlohmann::json> casesOf(const std::string &kind) {
 Sig::Answered answeredOf(const nlohmann::json &c) {
     const auto &a = c.at("answered");
     Sig::Answered answered{a.at("target_uri").get<std::string>(), a.at("ack").get<std::string>(),
-                           a.at("nonce").get<std::string>(), std::nullopt};
+                           a.at("nonce").get<std::string>(), std::nullopt, std::nullopt};
     if (a.contains("if_match")) {
         answered.ifMatch = a.at("if_match").get<std::string>();
+    }
+    if (a.contains("content_digest")) {
+        answered.contentDigest = a.at("content_digest").get<std::string>();
     }
     return answered;
 }
@@ -273,6 +276,10 @@ TEST(HttpsSignatureTest, EveryResponseCaseVerifiesAndAChangedOneIsRefused) {
         anotherRequest.nonce = "AAAAAAAAAAAAAAAAAAAAAA";
         EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherRequest), Sig::Refusal::Signature)
             << "an answer to another request";
+        Sig::Answered anotherBody = answered;
+        anotherBody.contentDigest = "sha-256=:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:";
+        EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherBody), Sig::Refusal::Signature)
+            << "an answer to another body (docs/adr/0152, D3)";
         Sig::Answered anotherIncarnation = answered;
         anotherIncarnation.ifMatch = answered.ifMatch ? std::nullopt : std::optional<std::string>("\"8\"");
         EXPECT_EQ(verify(crypto, trusted, status, headers, body, anotherIncarnation), Sig::Refusal::Profile)

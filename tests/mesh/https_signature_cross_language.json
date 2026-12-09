@@ -16,8 +16,9 @@
     "",
     "A response case: `seed` is the server's signing key, known to clients as `key_id`; the",
     "server answers `status` with `body` and the fields `headers` to the request `answered`",
-    "sums up (its normalized target URI, its acknowledgement, its nonce and, when it named one,",
-    "the incarnation in its If-Match), and signs it with exactly the fields `signed`.",
+    "sums up (its normalized target URI, its acknowledgement, its nonce, the digest of its body and,",
+    "when it named one, the incarnation in its If-Match), and signs it with exactly the fields",
+    "`signed`.",
     "",
     "Each lane signs every request case into `signed` and verifies it; the Rust host core signs",
     "every response case into `signed`, and each lane verifies it under `key_id` and refuses it",
@@ -258,16 +259,17 @@
       "answered": {
         "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone",
         "ack": "3",
-        "nonce": "AAECAwQFBgcICQoLDA0ODw"
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "content_digest": "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:"
       },
       "signed": [
         [
           "Signature-Input",
-          "sce=(\"@status\" \"content-digest\" \"sce-mesh-epoch\" \"sce-mesh-first\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+          "sce=(\"@status\" \"content-digest\" \"sce-mesh-epoch\" \"sce-mesh-first\" \"@method\";req \"@target-uri\";req \"content-digest\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
         ],
         [
           "Signature",
-          "sce=:ULiQQg69FxTihaWfs87Cg6Zkgt+xKoF7YW4OO2ucBeG0QhKREe0gKdE8cmdqvK2LO+INqt4Kyeuwq/S6iiWEBA==:"
+          "sce=:ruQRz4sUVb3fbH1CumLEZqwiRjq56j5oAatNF29HfvW8SL+GlHky3kHZy/JohYon1/hgpYG/PRjM6nggN2VlBg==:"
         ]
       ]
     },
@@ -293,16 +295,17 @@
       "answered": {
         "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
         "ack": "0",
-        "nonce": "EBESExQVFhcYGRobHB0eHw"
+        "nonce": "EBESExQVFhcYGRobHB0eHw",
+        "content_digest": "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
       },
       "signed": [
         [
           "Signature-Input",
-          "sce=(\"@status\" \"content-digest\" \"etag\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+          "sce=(\"@status\" \"content-digest\" \"etag\" \"@method\";req \"@target-uri\";req \"content-digest\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
         ],
         [
           "Signature",
-          "sce=:/Is+1wCJgVFFg0p7Sh7wpWrAj9TGlotL/QHaQ7y5R1BnOb2E87v/spABWvx/Rgw/TLerwbs14kdyPlbmARvMCg==:"
+          "sce=:ZtjRAByPtbWHnILY9wXm1yvz2poQRkdsDHDbk3C8+JZ/XPOkn5MyR7SH19rcJZ3bFojJ2Qpacai5RWMBkElVCg==:"
         ]
       ]
     },
@@ -333,16 +336,17 @@
         "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
         "ack": "3",
         "nonce": "ICEiIyQlJicoKSorLC0uLw",
+        "content_digest": "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:",
         "if_match": "\"7\""
       },
       "signed": [
         [
           "Signature-Input",
-          "sce=(\"@status\" \"content-digest\" \"sce-mesh-epoch\" \"sce-mesh-fresh\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+          "sce=(\"@status\" \"content-digest\" \"sce-mesh-epoch\" \"sce-mesh-fresh\" \"@method\";req \"@target-uri\";req \"content-digest\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
         ],
         [
           "Signature",
-          "sce=:iCM6cqxXix3YwdPamBx27eUvgHLVGQG0qs8WdSoa4Ktnhbx+e1FomGybZmFib1lmMKJmnA/4JYIkSDkA/JxpBQ==:"
+          "sce=:gA7BRitHiHP1SjbCbJMVpErDNvlOX1zhQPdC0/3b2HqaeUKlODq0h3se9CynV8ik1EdtqAzctusq2N8bv9GDAQ==:"
         ]
       ]
     },
@@ -365,16 +369,17 @@
         "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
         "ack": "3",
         "nonce": "ICEiIyQlJicoKSorLC0uLw",
+        "content_digest": "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:",
         "if_match": "\"7\""
       },
       "signed": [
         [
           "Signature-Input",
-          "sce=(\"@status\" \"content-digest\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+          "sce=(\"@status\" \"content-digest\" \"@method\";req \"@target-uri\";req \"content-digest\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
         ],
         [
           "Signature",
-          "sce=:tm6XRD6AKWyIzX8zpDYOU0mT7V/gDE1YkCn/X6KrTfN7lqVpr5xGlaIE3SHuMISLErXTdLW4A/fJTFi4wncGAA==:"
+          "sce=:sg8W5U2rIO2euOyqXZBaCYtFn/W4ofz8i0t6e62K1SVEUMYaKdKc1/WeA4U8JkrSeScX0uEauCBOzGz+W5aHCg==:"
         ]
       ]
     },
@@ -401,16 +406,17 @@
         "target_uri": "https://cal.example:9443/api/sce-mesh/1/phone/a1",
         "ack": "3",
         "nonce": "ICEiIyQlJicoKSorLC0uLw",
+        "content_digest": "sha-256=:6LEarzy5abiYf8sQ/bRzpvCWnHsLK/FmtHmI8TXNK04=:",
         "if_match": "\"7\""
       },
       "signed": [
         [
           "Signature-Input",
-          "sce=(\"@status\" \"content-digest\" \"sce-mesh-fresh\" \"@method\";req \"@target-uri\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
+          "sce=(\"@status\" \"content-digest\" \"sce-mesh-fresh\" \"@method\";req \"@target-uri\";req \"content-digest\";req \"sce-mesh-ack\";req \"sce-mesh-nonce\";req \"if-match\";req);keyid=\"server-2026\";alg=\"ed25519\";tag=\"sce-mesh-1\""
         ],
         [
           "Signature",
-          "sce=:aPtsphyHz58ImJOwRE0WqYAy7EOVbdyy0TKqU+7KH8Klu5Qq22nxeHJYUJkC+UPP1UqqYnA3ujM9jUzbySHHAQ==:"
+          "sce=:QS/e0qbkyzgrMyPk3q62EUXZ7DkMZuWKHIzkUfvPBtRWBiFlULbyJf2GG8BS6NRWNY//jEti76oe6Dk+4x0ZDA==:"
         ]
       ]
     }
