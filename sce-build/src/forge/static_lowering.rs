@@ -25422,12 +25422,12 @@ impl StaticTarget for CTarget {
                         &|dest, value| self.put(dest, value),
                     )?);
                     declarations.push(format!("{machine} {p}"));
-                    prelude.push_str(&format!(
-                        "    {unit} {p}_crossed;\n    {map}(&{p}_crossed, &{p});\n"
-                    ));
-                    // Lent by its address, as the algorithm takes a union
+                    // Made where the machine holds the adapter's storage and lent
+                    // by its address, as the algorithm takes a union
                     // (docs/adr/0175, D11).
-                    arguments.push(format!("&{p}_crossed"));
+                    let lent = c11_adapter_lent(index);
+                    prelude.push_str(&format!("    {map}(&{lent}, &{p});\n"));
+                    arguments.push(format!("&{lent}"));
                 }
                 AdapterParam::Scalar(SceType::Enum(reference)) => {
                     declarations.push(format!(
@@ -25482,13 +25482,14 @@ impl StaticTarget for CTarget {
                         machine_record(alias)
                     };
                     declarations.push(format!("{held} {p}"));
-                    // The algorithm's record, made where the adapter holds it and
-                    // lent by its address, as the algorithm takes a record
-                    // (docs/adr/0175, D11).
-                    let algorithm = algorithm_record(alias)?;
-                    let record = record_of(alias, algorithm.clone(), &p, Crossing::ToAlgorithm)?;
-                    prelude.push_str(&format!("    {algorithm} {p}_lent = {record};\n"));
-                    arguments.push(format!("&{p}_lent"));
+                    // The algorithm's record, made where the machine holds the
+                    // adapter's storage, field by field, and lent by its address,
+                    // as the algorithm takes a record (docs/adr/0175, D11).
+                    let record =
+                        record_of(alias, algorithm_record(alias)?, &p, Crossing::ToAlgorithm)?;
+                    let lent = c11_adapter_lent(index);
+                    prelude.push_str(&format!("    {}\n", self.put(&lent, &record)));
+                    arguments.push(format!("&{lent}"));
                 }
                 // An optional record the algorithm takes is the optional value of its
                 // own record, built from what the call hands over (docs/adr/0055, step
@@ -25501,11 +25502,10 @@ impl StaticTarget for CTarget {
                     code,
                 } => {
                     let algorithm = algorithm_record(alias)?;
-                    let elem = c11_optional_elem(&algorithm)?;
-                    let optional = c11_optional_type(&algorithm)?;
-                    // The optional value, made where the adapter holds it and lent
-                    // by its address, as the algorithm takes an optional record
-                    // (docs/adr/0175, D11).
+                    // The optional value, made where the machine holds the
+                    // adapter's storage, its record field by field and then its
+                    // flag, and lent by its address, as the algorithm takes an
+                    // optional record (docs/adr/0175, D11).
                     let lent = if matches!(*code, 'n' | 'o') {
                         declarations.push(format!(
                             "{} {p}",
@@ -25513,13 +25513,21 @@ impl StaticTarget for CTarget {
                         ));
                         let record = record_of(
                             alias,
-                            algorithm,
+                            algorithm.clone(),
                             &format!("{p}.value"),
                             Crossing::ToAlgorithm,
                         )?;
-                        format!(
-                            "({p}.present ? sce_optional_{elem}_some({record}) : \
-                             sce_optional_{elem}_none())"
+                        let then = self.optional_some(&algorithm, &record)?;
+                        let otherwise = self.optional_none(&algorithm)?;
+                        let cond = format!("{p}.present");
+                        self.spelled(
+                            format!("({cond} ? {then} : {otherwise})"),
+                            CWhole::Choice {
+                                ty: c11_optional_type(&algorithm)?,
+                                cond,
+                                then,
+                                otherwise,
+                            },
                         )
                     } else {
                         let held = if *code == 'p' {
@@ -25535,11 +25543,13 @@ impl StaticTarget for CTarget {
                             machine_record(alias)
                         };
                         declarations.push(format!("{held} {p}"));
-                        let record = record_of(alias, algorithm, &p, Crossing::ToAlgorithm)?;
-                        format!("sce_optional_{elem}_some({record})")
+                        let record =
+                            record_of(alias, algorithm.clone(), &p, Crossing::ToAlgorithm)?;
+                        self.optional_some(&algorithm, &record)?
                     };
-                    prelude.push_str(&format!("    {optional} {p}_lent = {lent};\n"));
-                    arguments.push(format!("&{p}_lent"));
+                    let place = c11_adapter_lent(index);
+                    prelude.push_str(&format!("    {}\n", self.put(&place, &lent)));
+                    arguments.push(format!("&{place}"));
                 }
                 AdapterParam::State {
                     slot: StaticSlot::ScalarList(ty),
@@ -25774,20 +25784,19 @@ impl StaticTarget for CTarget {
             ),
             _ => String::new(),
         };
-        // What the algorithm returns, in the algorithm's own type, which it
-        // writes through the pointer the adapter hands it after the arguments
-        // where the value is a record, an optional record or a union, and
-        // wherever it may fail (docs/adr/0175, D11).
-        let returned = |ty: &str| -> Option<String> {
-            Some(match value.ret.as_ref()? {
-                StaticSlot::Record(alias) => algorithm_record(alias)?,
-                StaticSlot::OptionalRecord(alias) => c11_optional_type(&algorithm_record(alias)?)?,
-                StaticSlot::Union(union) => {
-                    crate::forge::generator::union_unit_type(&union.document, Language::C11)
-                }
-                _ => ty.to_string(),
-            })
-        };
+        // Whether the adapter writes a value of the machine's type where the
+        // machine holds it and answers its address: a record, an optional record
+        // and a union ([`Self::adapter_answer`]).
+        let answers_in_place = self.adapter_answer(spec).is_some();
+        // Where the algorithm writes what it returns, through the pointer the
+        // adapter hands it after the arguments where the value is a record, an
+        // optional record or a union and wherever it may fail: a narrow value
+        // into a local of the adapter, and a record, an optional record or a
+        // union, in the algorithm's own type, into `r`, a member of the storage
+        // the machine holds for the call ([`Self::adapter_storage`],
+        // docs/adr/0175, D11).
+        let taken = if answers_in_place { "s->r" } else { "r" };
+        let taken_at = format!("&{taken}");
         let written_out = |failure: Option<&str>| {
             format!(
                 "{}({})",
@@ -25795,7 +25804,7 @@ impl StaticTarget for CTarget {
                 arguments
                     .iter()
                     .map(String::as_str)
-                    .chain(std::iter::once("&r"))
+                    .chain(std::iter::once(taken_at.as_str()))
                     .chain(failure)
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -25806,10 +25815,6 @@ impl StaticTarget for CTarget {
         // records its failure there.
         let failure = "sce_forge_algorithm_failure_t *failure";
         let handed = written_out(Some("failure"));
-        // Whether the adapter writes a value of the machine's type where the
-        // machine holds it and answers its address: a record, an optional record
-        // and a union ([`Self::adapter_answer`]).
-        let answers_in_place = self.adapter_answer(spec).is_some();
         // A list the algorithm returns is written into the destination `r` the machine
         // holds for the call, and its failure into the statement's record
         // (docs/adr/0082).
@@ -25829,11 +25834,11 @@ impl StaticTarget for CTarget {
                 .join(", ")
         );
         let adapter = match (spec.callee.may_fail, &shape) {
-            // docs/adr/0175, D11: the algorithm writes its value into the adapter's
-            // `r`, and the adapter writes the machine's own where the machine holds
-            // it for the call, `out`, and answers its address, which the machine
-            // reads the value through. A call that failed answers the place zeroed,
-            // which no statement writes.
+            // docs/adr/0175, D11: the algorithm writes its value into `r` of the
+            // adapter's storage, and the adapter writes the machine's own where the
+            // machine holds it for the call, `out`, and answers its address, which
+            // the machine reads the value through. A call that failed answers the
+            // place zeroed, which no statement writes.
             (may_fail, Shape::Value(ty)) if answers_in_place => {
                 let out = format!("{ty} *{C11_ADAPTER_OUT}");
                 let params = declarations
@@ -25852,16 +25857,15 @@ impl StaticTarget for CTarget {
                     format!("{};", written_out(None))
                 };
                 format!(
-                    "static inline const {ty} *{name}({params}) {{\n{prelude}    {} r;\n    \
-                     {called}\n    {}\n    return {C11_ADAPTER_OUT};\n}}",
-                    returned(ty)?,
-                    self.put(&format!("(*{C11_ADAPTER_OUT})"), &converted("r")?),
+                    "static inline const {ty} *{name}({params}) {{\n{prelude}    {called}\n    \
+                     {}\n    return {C11_ADAPTER_OUT};\n}}",
+                    self.put(&format!("(*{C11_ADAPTER_OUT})"), &converted(taken)?),
                 )
             }
             // A narrow value it answers, and the zero of its type where the call
             // failed, which no statement writes.
             (true, Shape::Value(ty)) => format!(
-                "static inline {ty} {name}({}) {{\n{prelude}    {} r;\n    if (!{handed}) {{\n        \
+                "static inline {ty} {name}({}) {{\n{prelude}    {ty} r;\n    if (!{handed}) {{\n        \
                  return ({ty}){{0}};\n    }}\n    return {};\n}}",
                 declarations
                     .iter()
@@ -25869,7 +25873,6 @@ impl StaticTarget for CTarget {
                     .chain([failure])
                     .collect::<Vec<_>>()
                     .join(", "),
-                returned(ty)?,
                 converted("r")?,
             ),
             // The call writes the storage and answers whether it did, as the algorithm
@@ -25910,9 +25913,8 @@ impl StaticTarget for CTarget {
                     .join(", ")
             ),
             (false, Shape::Value(ty)) => format!(
-                "static inline {ty} {name}({}) {{\n{prelude}    {} r = {call};\n    return {};\n}}",
+                "static inline {ty} {name}({}) {{\n{prelude}    {ty} r = {call};\n    return {};\n}}",
                 declarations.join(", "),
-                returned(ty)?,
                 converted("r")?,
             ),
             (false, Shape::List(..) | Shape::Map(..)) => return None,
@@ -25931,18 +25933,65 @@ impl StaticTarget for CTarget {
         let value = spec.callee.value.as_ref()?;
         let mut members = Vec::new();
         for (index, param) in spec.params.iter().enumerate() {
-            if let AdapterParam::State {
-                slot: StaticSlot::RecordList(alias),
-                ..
-            } = param
-            {
-                let schema = plain_schema(spec, alias)?;
+            let AdapterParam::State { slot, .. } = param else {
+                continue;
+            };
+            match slot {
+                StaticSlot::RecordList(alias) => {
+                    let schema = plain_schema(spec, alias)?;
+                    members.push(format!(
+                        "{} a{index}[{}u];",
+                        event_schema_payload_type(&schema.name, Language::C11),
+                        c11_record_list_bound(spec, index)
+                    ));
+                }
+                // docs/adr/0175, D11: a record, an optional record and a union
+                // the algorithm is lent, made in its own type where the machine
+                // holds the call's storage ([`c11_adapter_lent`]).
+                StaticSlot::Record(alias) => {
+                    let record = plain_schema(spec, alias)?;
+                    members.push(format!(
+                        "{} l{index};",
+                        event_schema_payload_type(&record.name, Language::C11)
+                    ));
+                }
+                StaticSlot::OptionalRecord(alias) => {
+                    let record = plain_schema(spec, alias)?;
+                    members.push(format!(
+                        "{} l{index};",
+                        c11_optional_type(&event_schema_payload_type(&record.name, Language::C11))?
+                    ));
+                }
+                StaticSlot::Union(union) => members.push(format!(
+                    "{} l{index};",
+                    crate::forge::generator::union_unit_type(&union.document, Language::C11)
+                )),
+                _ => {}
+            }
+        }
+        // ... and the algorithm's own record, optional record or union it
+        // writes what it returns into, which the adapter writes the machine's
+        // answer from ([`Self::adapter_answer`]).
+        match value.ret.as_ref() {
+            Some(StaticSlot::Record(alias)) => {
+                let record = plain_schema(spec, alias)?;
                 members.push(format!(
-                    "{} a{index}[{}u];",
-                    event_schema_payload_type(&schema.name, Language::C11),
-                    c11_record_list_bound(spec, index)
+                    "{} r;",
+                    event_schema_payload_type(&record.name, Language::C11)
                 ));
             }
+            Some(StaticSlot::OptionalRecord(alias)) => {
+                let record = plain_schema(spec, alias)?;
+                members.push(format!(
+                    "{} r;",
+                    c11_optional_type(&event_schema_payload_type(&record.name, Language::C11))?
+                ));
+            }
+            Some(StaticSlot::Union(union)) => members.push(format!(
+                "{} r;",
+                crate::forge::generator::union_unit_type(&union.document, Language::C11)
+            )),
+            _ => {}
         }
         if matches!(
             value.ret,
@@ -26859,6 +26908,15 @@ impl StaticTarget for CTarget {
                 .params
                 .iter()
                 .any(|slot| matches!(slot, StaticSlot::RecordList(_)));
+            // docs/adr/0175, D11: a record, an optional record or a union the
+            // algorithm is lent is made in the call's storage, as what it writes
+            // back is.
+            let lends = value.params.iter().any(|slot| {
+                matches!(
+                    slot,
+                    StaticSlot::Record(_) | StaticSlot::OptionalRecord(_) | StaticSlot::Union(_)
+                )
+            });
             // An algorithm's maps of its own and the copies its writing walks
             // walk are the call's storage too (docs/adr/0108, D4 "Storage"); the
             // seed one that takes its caller's is handed comes before it, as every
@@ -26875,8 +26933,9 @@ impl StaticTarget for CTarget {
             let Some(sig) = ctx.funcs.get_mut(call.name.as_str()) else {
                 continue;
             };
-            let storage = (into_destination || copies_records || holds_maps)
-                .then(|| CallStorage::handed(format!("&{}", c11_scratch(&adapter))));
+            let storage =
+                (into_destination || copies_records || lends || answers_in_place || holds_maps)
+                    .then(|| CallStorage::handed(format!("&{}", c11_scratch(&adapter))));
             if into_destination {
                 sig.reading = CallReading::IntoDestination;
             } else if value.ret.is_some() {
@@ -26973,7 +27032,7 @@ impl StaticTarget for CTarget {
                 ScratchSite::Adapter { adapter, members } => {
                     let ty = c11_adapter_storage_type(machine, adapter);
                     defs.push(format!(
-                        "/* docs/adr/0082: what `{adapter}` copies the machine's records into and\n   has the algorithm write its list into. */\ntypedef struct {{\n{}\n}} {ty};",
+                        "/* docs/adr/0082 and docs/adr/0175, D11: what `{adapter}` copies the\n   machine's values into, lends the algorithm and has it write into. */\ntypedef struct {{\n{}\n}} {ty};",
                         members
                             .iter()
                             .map(|member| format!("    {member}"))
@@ -29013,6 +29072,15 @@ fn c11_direct_call_storage(callee: &StaticCallee, symbol: &str) -> CallStorage {
 /// header beside the machine.
 fn c11_adapter_storage_type(machine: &str, adapter: &str) -> String {
     format!("{machine}_{adapter}_storage_t")
+}
+
+/// The member of a C11 adapter's storage ([`StaticTarget::adapter_storage`]),
+/// reached through the pointer `s` the adapter is handed, that holds what its
+/// parameter `index` hands the algorithm: a record, an optional record or a
+/// union made in the algorithm's own type and lent by its address
+/// (docs/adr/0175, D11), never a local of the adapter.
+fn c11_adapter_lent(index: usize) -> String {
+    format!("s->l{index}")
 }
 
 /// The pointer to the record of the case a C11 adapter's arm is handed while it

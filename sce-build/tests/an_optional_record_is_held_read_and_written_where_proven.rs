@@ -1313,14 +1313,16 @@ fn c11_holds_the_optional_record_of_the_scenario_machine_in_the_runtime_struct()
             // ... and written the same way, the flag untouched.
             "sm->policy.v_pick.value.count = ",
             "memmove(sm->policy.v_pick.value.title.data, ",
-            // What the algorithm answers: its own optional record, written where
-            // the adapter holds it (docs/adr/0175, D11) and copied field by field
+            // What the algorithm answers: its own optional record, written into
+            // the call's storage the machine holds (docs/adr/0175, D11), never a
+            // local of the adapter, and copied field by field
             // into the machine's, the one the flag chooses written where the
             // machine holds the adapter's answer, which it reads through the
             // address the adapter answers.
             "call_FirstAtLeast__v(",
-            "sce_optional_record_SchemaItemPickPayload_t r;\n",
-            "if (r.present) { ",
+            "    sce_optional_record_SchemaItemPickPayload_t r;\n} \
+             static_optional_record_call_FirstAtLeast__v_storage_t;",
+            "if (s->r.present) { ",
             "(*call_FirstAtLeast__v(",
             "&sm->scratch.answered.call_FirstAtLeast__v",
         ],
