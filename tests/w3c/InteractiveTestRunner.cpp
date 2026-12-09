@@ -163,6 +163,14 @@ bool InteractiveTestRunner::initialize() {
     return true;
 }
 
+void InteractiveTestRunner::setBasicHttpAccessUri(const std::string &accessUri) {
+    stateMachine_->setBasicHttpAccessUri(accessUri);
+}
+
+std::shared_ptr<IEventRaiser> InteractiveTestRunner::getEventRaiser() const {
+    return eventRaiser_;
+}
+
 StepResult InteractiveTestRunner::stepForward() {
     // W3C SCXML 3.3.1: Check if state machine reached final state and stopped
     // Final states are defined by W3C SCXML, stopping behavior is implementation-specific
