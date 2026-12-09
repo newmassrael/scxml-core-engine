@@ -4675,6 +4675,31 @@ impl<'a> ProductScope<'a> {
     }
 }
 
+impl ProductScope<'_> {
+    /// `Alias.name`, a variant of the enum the members that import one
+    /// under `alias` import (docs/adr/0156, D17), read as a property of one
+    /// of them reads it; none where `alias` names a member or no member
+    /// imports an enum under it. Members that import two enums under one
+    /// alias leave the variant of neither.
+    fn variant(&self, alias: &str, name: &str) -> Option<Result<Typed<Tla>, String>> {
+        if self.readers.iter().any(|reader| reader.name == alias) {
+            return None;
+        }
+        let mut imported = self
+            .readers
+            .iter()
+            .filter_map(|reader| reader.world.facts.enums.get(alias));
+        let first = imported.next()?;
+        if imported.any(|other| other != first) {
+            return Some(Err(format!(
+                "`{alias}` names two enums the members import, so `{alias}.{name}` is a \
+                 variant of neither"
+            )));
+        }
+        Some(super::variant_read(alias, first, name))
+    }
+}
+
 impl Scope for ProductScope<'_> {
     type Var = Tla;
 
@@ -4707,6 +4732,7 @@ impl Scope for ProductScope<'_> {
             ExprKind::Ident(name) if name == "In" || name == "sent" => {
                 Err(call_of_no_machine(name))
             }
+            ExprKind::Ident(name) if name == "len" => super::length(args, self),
             // docs/adr/0214, D8: each machine read inside it is read at the
             // observation before its own last.
             ExprKind::Ident(name) if name == "previous" => {
@@ -4725,8 +4751,8 @@ impl Scope for ProductScope<'_> {
                 translated
             }
             _ => Err(
-                "a call other than <machine>.In(), <machine>.sent() and previous(), which \
-                 has no translation in a property of a deployment"
+                "a call other than <machine>.In(), <machine>.sent(), previous() and len(), \
+                 which has no translation in a property of a deployment"
                     .to_string(),
             ),
         }
@@ -4749,6 +4775,9 @@ impl Scope for ProductScope<'_> {
         let Some(field) = property else {
             return Err("a computed member, which has no translation".to_string());
         };
+        if let Some(variant) = self.variant(name, field) {
+            return variant;
+        }
         self.observed(name)?.data(field, false)
     }
 
@@ -5191,8 +5220,9 @@ mod tests {
     /// compared with a text as an event's name, or refuses a comparison of
     /// two texts (`ProductScope` with no `literal` or no `compare` of its
     /// own), refuses `null` compared with an optional value a member
-    /// publishes (no `null` of its own), or refuses a field of a record a
-    /// member publishes.
+    /// publishes (no `null` of its own), refuses a field of a record a
+    /// member publishes, reads `Mode` of `Mode.busy` as a member, or
+    /// refuses `len()`.
     #[test]
     fn a_property_of_a_deployment_reads_a_text_a_member_publishes() {
         let product = write(&deployed(
@@ -5206,6 +5236,8 @@ mod tests {
             "(m1_obs.data.holder = m2_obs.data.holder)",
             "IsPresent(m1_obs.data.since)",
             "m2_obs.data.slot.number <= 2",
+            "(m2_obs.data.mode = \"busy\")",
+            "Utf8Length(m1_obs.data.holder) <= 3",
         ] {
             assert!(
                 product.contains(expected),
@@ -5611,8 +5643,8 @@ mod tests {
             (
                 always("prophecy('p')"),
                 format!(
-                    "{place}: a call other than <machine>.In(), <machine>.sent() and \
-                     previous(), which has no translation in a property of a deployment"
+                    "{place}: a call other than <machine>.In(), <machine>.sent(), previous() \
+                     and len(), which has no translation in a property of a deployment"
                 ),
             ),
             (

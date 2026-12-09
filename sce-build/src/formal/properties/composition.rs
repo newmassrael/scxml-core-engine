@@ -427,25 +427,31 @@ fn member_read(name: &str, names: &[&str], read: &mut BTreeSet<usize>) -> Result
 
 /// The members a condition of a guarantee of the deployment reads, each by
 /// its place among `names`, into `read`; or why the condition reads what
-/// is of no machine. What else has no translation is the member's own
-/// translation's to refuse.
-fn machines_read(expr: &Expr, names: &[&str], read: &mut BTreeSet<usize>) -> Result<(), String> {
+/// is of no machine. `aliases` are those the members import an enum under,
+/// none a member's name: `Alias.variant` reads no machine (docs/adr/0156,
+/// D17). What else has no translation is the member's own translation's to
+/// refuse.
+fn machines_read(
+    expr: &Expr,
+    names: &[&str],
+    aliases: &BTreeSet<&str>,
+    read: &mut BTreeSet<usize>,
+) -> Result<(), String> {
     match &expr.kind {
         ExprKind::Ident(name) => Err(data_of_no_machine(name)),
         ExprKind::Member { object, .. } => match &object.kind {
             ExprKind::Ident(name) if name == "_event" => Err(EVENT_OF_ONE_MACHINE.to_string()),
+            ExprKind::Ident(name) if aliases.contains(name.as_str()) => Ok(()),
             ExprKind::Ident(name) => member_read(name, names, read),
-            _ => Err(
-                "a member of what is no machine of the deployment, which has no translation"
-                    .to_string(),
-            ),
+            // A field of a record a member publishes (`left.slot.number`).
+            _ => machines_read(object, names, aliases, read),
         },
         ExprKind::Call { callee, args } => {
             match &callee.kind {
                 ExprKind::Ident(name) if name == "In" || name == "sent" => {
                     return Err(call_of_no_machine(name));
                 }
-                ExprKind::Ident(name) if name == "previous" => {}
+                ExprKind::Ident(name) if name == "previous" || name == "len" => {}
                 ExprKind::Member { object, property }
                     if property.text == "In" || property.text == "sent" =>
                 {
@@ -459,8 +465,8 @@ fn machines_read(expr: &Expr, names: &[&str], read: &mut BTreeSet<usize>) -> Res
                 }
                 _ => {
                     return Err(
-                        "a call other than <machine>.In(), <machine>.sent() and previous(), \
-                         which has no translation in a property of a deployment"
+                        "a call other than <machine>.In(), <machine>.sent(), previous() and \
+                         len(), which has no translation in a property of a deployment"
                             .to_string(),
                     );
                 }
@@ -473,27 +479,27 @@ fn machines_read(expr: &Expr, names: &[&str], read: &mut BTreeSet<usize>) -> Res
                     ExprKind::Str(_) => {}
                     ExprKind::Object(fields) => {
                         for (_, value) in fields {
-                            machines_read(value, names, read)?;
+                            machines_read(value, names, aliases, read)?;
                         }
                     }
-                    _ => machines_read(argument, names, read)?,
+                    _ => machines_read(argument, names, aliases, read)?,
                 }
             }
             Ok(())
         }
-        ExprKind::Unary { operand, .. } => machines_read(operand, names, read),
+        ExprKind::Unary { operand, .. } => machines_read(operand, names, aliases, read),
         ExprKind::Logical { left, right, .. } | ExprKind::Binary { left, right, .. } => {
-            machines_read(left, names, read)?;
-            machines_read(right, names, read)
+            machines_read(left, names, aliases, read)?;
+            machines_read(right, names, aliases, read)
         }
         ExprKind::Conditional {
             condition,
             consequent,
             alternate,
         } => {
-            machines_read(condition, names, read)?;
-            machines_read(consequent, names, read)?;
-            machines_read(alternate, names, read)
+            machines_read(condition, names, aliases, read)?;
+            machines_read(consequent, names, aliases, read)?;
+            machines_read(alternate, names, aliases, read)
         }
         _ => Ok(()),
     }
@@ -526,6 +532,12 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
     let properties_label = documents.properties.path.display().to_string();
     let members = &documents.members;
     let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
+    let aliases: BTreeSet<&str> = members
+        .iter()
+        .flat_map(|member| member.documents.machine.model.imported_enums.keys())
+        .map(String::as_str)
+        .filter(|alias| !names.contains(alias))
+        .collect();
     let mut refusals = unjudged(properties);
     let mut refused = Vec::new();
     let mut problems = Vec::new();
@@ -551,7 +563,7 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
         for (source, _, _) in conditions(&property.form) {
             let trimmed = source.trim();
             let checked = match parse_expression(trimmed) {
-                Ok(expr) => machines_read(&expr, &names, &mut read),
+                Ok(expr) => machines_read(&expr, &names, &aliases, &mut read),
                 Err(refusal) => Err(format!("`{trimmed}`: {refusal}")),
             };
             if let Err(why) = checked {
@@ -3051,6 +3063,35 @@ mod tests {
     use crate::forge::model::{ForgeDocument, PropertiesModel};
     use crate::formal::document_model::Reading;
     use crate::formal::properties::{read_subject, Subject};
+
+    /// docs/adr/0156, D17: a variant of an enum a member imports reads no
+    /// machine, and `len()` and a field of a record read the member they
+    /// are of, so a guarantee that reads one member through them is kept by
+    /// that member alone. Turns red if `Alias.variant` is read as a member,
+    /// `len()` is refused, or a field of a record is refused as a member of
+    /// what is no machine.
+    #[test]
+    fn a_variant_a_length_and_a_field_read_the_member_they_are_of() {
+        let names = ["left", "right"];
+        let aliases = BTreeSet::from(["Mode"]);
+        for (source, expected) in [
+            ("right.mode === Mode.busy", BTreeSet::from([1])),
+            ("len(left.holder) <= 3", BTreeSet::from([0])),
+            ("left.slot.number <= 2", BTreeSet::from([0])),
+        ] {
+            let expr = parse_expression(source).expect("the condition parses");
+            let mut read = BTreeSet::new();
+            machines_read(&expr, &names, &aliases, &mut read).expect(source);
+            assert_eq!(read, expected, "{source}");
+        }
+        let expr = parse_expression("left.mode === Kind.busy").expect("the condition parses");
+        let refused = machines_read(&expr, &names, &aliases, &mut BTreeSet::new())
+            .expect_err("Kind is no alias and no member");
+        assert!(
+            refused.starts_with("`Kind` is no member the exploration names"),
+            "{refused}"
+        );
+    }
 
     /// A document of the fixture the properties judge is run on.
     fn fixture(name: &str) -> PathBuf {

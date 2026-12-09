@@ -3514,19 +3514,10 @@ impl<'a> PropertyScope<'a> {
         if self.observer(alias).is_some() || facts.data.iter().any(|(id, _)| id == alias) {
             return None;
         }
-        let held = facts.enums.get(alias)?;
-        let Held::Enum { variants, .. } = held else {
-            return None;
-        };
-        Some(if variants.iter().any(|(known, _)| known == name) {
-            written_value(&Computation::Variant {
-                alias: alias.to_string(),
-                name: name.to_string(),
-            })
-            .map(|tla| reads(tla, Ty::Value(held.clone())))
-        } else {
-            Err(format!("`{alias}.{name}` is no variant of the enum"))
-        })
+        facts
+            .enums
+            .get(alias)
+            .map(|held| variant_read(alias, held, name))
     }
 
     /// Whether `object` is the machine itself, by the name a deployment
@@ -3765,6 +3756,24 @@ fn compared(op: Comparison, l: Typed<Tla>, r: Typed<Tla>) -> Result<Typed<Tla>, 
     };
     let computation = static_terms::compare_read(relation_of(op), l_value, r_value)?;
     written_value(&computation).map(|tla| reads(tla, Ty::Bool))
+}
+
+/// `Alias.name`, a variant of the enum `held` imported under `alias`
+/// (docs/adr/0156, D17), written as the model writes a value of the enum,
+/// its variant's name.
+fn variant_read(alias: &str, held: &Held, name: &str) -> Result<Typed<Tla>, String> {
+    let declared = match held {
+        Held::Enum { variants, .. } => variants.iter().any(|(known, _)| known == name),
+        _ => false,
+    };
+    if !declared {
+        return Err(format!("`{alias}.{name}` is no variant of the enum"));
+    }
+    written_value(&Computation::Variant {
+        alias: alias.to_string(),
+        name: name.to_string(),
+    })
+    .map(|tla| reads(tla, Ty::Value(held.clone())))
 }
 
 /// `null` compared with a value of the type `against` (docs/adr/0055): the

@@ -4,7 +4,8 @@
      text: it compares one with a string, and the two with each other. A
      locker holds 'ann' exactly where it is held, so two that are both free
      hold the same text. It reads the take a locker is held since, which is
-     absent exactly where the locker is free, and a field of its slot. -->
+     absent exactly where the locker is free, a field of its slot, a value of
+     the enum both import, named by its alias, and the length of a text. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="properties" name="published_values_deployed_properties">
@@ -15,5 +16,7 @@
                 cond="left.In('held') || right.In('held') || left.holder === right.holder"/>
     <sce:always req="LOCKERS-3" cond="!left.In('held') || left.since !== null"/>
     <sce:always req="LOCKERS-4" cond="right.slot.number &lt;= 2"/>
+    <sce:always req="LOCKERS-5" cond="!right.In('held') || right.mode === Mode.busy"/>
+    <sce:always req="LOCKERS-6" cond="len(left.holder) &lt;= 3"/>
   </sce:guarantee>
 </scxml>
