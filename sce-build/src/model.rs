@@ -3445,6 +3445,20 @@ pub struct ScxmlInvokeInfo {
     #[serde(flatten)]
     pub common: InvokeSessionCommon,
     pub finalize_content: String,
+    /// The `<finalize>` body as executable content, the actions
+    /// [`Self::finalize_content`] is the script text of: what the element
+    /// holds and, where its script text is empty, the `<assign>` of each name
+    /// of `namelist` and each `<param>`'s `location` the automatic update
+    /// stands for, each read as always run. Empty where there is no
+    /// `<finalize>`, and
+    /// in a model not built from the text of a document, which holds the script
+    /// text alone. Read by the bound of the internal queue, which counts what
+    /// the body raises as it counts any other block
+    /// ([`crate::internal_queue_bound`]). `#[serde(skip)]` keeps it out of the
+    /// Forge AST wire format and the JSON schema, as [`Self::inline_child`] is.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub finalize_actions: Vec<Action>,
     pub src: String,
     pub namelist: String,
     /// Pre-parsed inline-`<content>` child model. `Some(model)` when the

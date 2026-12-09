@@ -52,10 +52,10 @@ mutation_case "an empty finalize stands for no content at all" <<'PY'
 edit("sce-build/src/parser.rs",
      """            if finalize_content.trim().is_empty() {
                 finalize_content = synthesize_automatic_finalize(&namelist, &hybrid_params);
-            }""",
+""",
      """            if finalize_content.trim().is_empty() {
                 let _ = synthesize_automatic_finalize(&namelist, &hybrid_params);
-            }""")
+""")
 PY
 
 # ── The update stops being conditional ──────────────────────────────

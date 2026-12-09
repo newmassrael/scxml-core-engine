@@ -240,4 +240,14 @@ puts on the internal queue, which is only what its start raises:
   none.
 
 The cause `non-local-invoke` of ADR 0169's amendment of 2026-12-09 is gone with it: no `<invoke>` leaves the
-bound unproven by its kind. One whose `<finalize>` the model holds only as text still does (`finalize`).
+bound unproven by its kind.
+
+A `<finalize>` is executable content like any other block. It runs in the invoking session before an event its
+child sent is processed, so once at the start of the macrostep that event starts, ahead of that event's
+microstep: one more block of `R`, which the macrostep's `R × (1 + D)` covers as it covers the blocks of its
+microsteps. The parser keeps the body as executable content beside its script text
+(`ScxmlInvokeInfo::finalize_actions`): what the element holds and, where its script text is empty, the
+`<assign>` of each name the automatic update stands for, each read as always run, which raises no less than one
+that runs only where the event carries the name. The body is counted whichever of the two an engine runs, the
+script text or the element. Only a model that holds the script text alone, one not built from the text of a
+document, leaves the bound unproven (`finalize`).

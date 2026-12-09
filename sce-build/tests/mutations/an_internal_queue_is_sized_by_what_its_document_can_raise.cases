@@ -453,6 +453,14 @@ edit("sce-build/src/internal_queue_bound.rs",
      r'''            !param.is_static_literal && param.native_value.is_empty()''')
 PY
 
+# A `<finalize>` body is read as raising nothing: a handler that raises
+# before the child's event is processed is given no slot.
+mutation_case "a finalize body is not counted" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                            count = count.saturating_add(self.block(&info.finalize_actions)?);''',
+     r'''                            let _ = self.block(&info.finalize_actions)?;''')
+PY
+
 # An eventless guard that can fail, raised again after every internal event,
 # is not refused.
 mutation_case "a failing eventless guard is not refused" <<'PY'

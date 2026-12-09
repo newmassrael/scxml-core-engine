@@ -7312,12 +7312,13 @@ impl SCXMLParser {
         // rather than merely unimplemented. The whole corpus contains two
         // `<finalize>` documents (W3C 233/234) and zero empty ones.
         let mut finalize_content = String::new();
+        let mut finalize_actions = Vec::new();
         if let Some(finalize_elem) = scxml_child(elem, "finalize") {
-            let finalize_actions =
-                self.parse_executable_content(&finalize_elem, model, source_name)?;
+            finalize_actions = self.parse_executable_content(&finalize_elem, model, source_name)?;
             finalize_content = actions_to_javascript(&finalize_actions);
             if finalize_content.trim().is_empty() {
                 finalize_content = synthesize_automatic_finalize(&namelist, &hybrid_params);
+                finalize_actions.extend(automatic_finalize_actions(&namelist, &hybrid_params));
             }
         }
 
@@ -7570,6 +7571,7 @@ impl SCXMLParser {
                     ..Default::default()
                 },
                 finalize_content,
+                finalize_actions,
                 src: resolved_src,
                 namelist,
                 inline_child: inline_child_model,
@@ -9204,6 +9206,30 @@ fn synthesize_automatic_finalize(namelist: &str, params: &[Param]) -> String {
     }
 
     lines.join("\n")
+}
+
+/// The executable content an empty `<finalize>` stands for: an `<assign>` of
+/// each name of `namelist` and each `<param>`'s `location` from the value of
+/// that name in the child's event, the update [`synthesize_automatic_finalize`]
+/// writes as script text, each read as always run, which raises no less than
+/// one that runs only where the event carries the name.
+fn automatic_finalize_actions(namelist: &str, params: &[Param]) -> Vec<Action> {
+    let assign = |location: &str, name: &str| Action {
+        action_type: "assign".to_string(),
+        location: location.to_string(),
+        expr: format!("_event.data.{name}"),
+        ..Action::default()
+    };
+    namelist
+        .split_whitespace()
+        .map(|item| assign(item, item))
+        .chain(
+            params
+                .iter()
+                .filter(|param| !param.location.is_empty() && !param.name.is_empty())
+                .map(|param| assign(&param.location, &param.name)),
+        )
+        .collect()
 }
 
 /// §scxml-6.5: Convert finalize actions to JavaScript code string.
@@ -13238,6 +13264,43 @@ mod tests {
             ["to_internal", "to_internal_in_finalize"],
             "only a literal send to #_internal reaches the internal queue"
         );
+    }
+
+    /// The `<finalize>` body is kept as executable content beside its script
+    /// text (`ScxmlInvokeInfo::finalize_actions`): what the element holds,
+    /// and for an empty element the `<assign>` the automatic update stands for.
+    /// Turns red if the parse leaves the actions empty, or
+    /// `automatic_finalize_actions` adds no assignment for a `namelist` name.
+    #[test]
+    fn a_finalize_body_is_kept_as_executable_content() {
+        let actions = |finalize: &str| {
+            let scxml = format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="s1">
+            <state id="s1">
+                <invoke type="http://www.w3.org/TR/scxml/" id="c" src="child.scxml" namelist="a">
+                    {finalize}
+                </invoke>
+            </state>
+        </scxml>"#
+            );
+            let mut parser = SCXMLParser::new();
+            let model = parser.parse_string(&scxml, "test").unwrap();
+            match model.states["s1"].invokes.first() {
+                Some(Invoke::Scxml(info)) => info.finalize_actions.clone(),
+                other => panic!("a local child session is invoked, got {other:?}"),
+            }
+        };
+        let written = actions(r#"<finalize><raise event="fin"/></finalize>"#);
+        assert_eq!(written[0].action_type, "raise");
+        assert_eq!(written[0].event, "fin");
+
+        let automatic = actions("<finalize/>");
+        assert_eq!(automatic.len(), 1, "{automatic:?}");
+        assert_eq!(automatic[0].action_type, "assign");
+        assert_eq!(automatic[0].location, "a");
+        assert_eq!(automatic[0].expr, "_event.data.a");
+
+        assert!(actions("").is_empty());
     }
 
     #[test]

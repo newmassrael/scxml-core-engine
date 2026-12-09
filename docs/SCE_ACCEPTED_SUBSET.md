@@ -6093,19 +6093,19 @@ the handler takes, again each time it is taken; `saturatingAdd(refusals, 1)`
 holds the count there and raises nothing. An `<invoke>` of any kind counts
 what its start raises: one `error.execution` for each argument that can fail
 and, for one that is no local child session, one for the failure that ends its
-start; what it answers later reaches the external queue. A construct the bound
-does not count (a script engine, an `<invoke>` that holds a `<finalize>`, a
-delayed `<send>` whose delivery can reach the internal queue, a
-`<send>` to `#_internal` that computes its event's name, a `<foreach>` that
-raises over a list of no declared bound, an eventless condition that reads
-`_event`, a chain of internal events that leads back to itself only through a
+start; what it answers later reaches the external queue. A `<finalize>` body is
+counted as any other block. A construct the bound does not count (a script
+engine, a `<finalize>` held only as script text, a delayed `<send>` whose
+delivery can reach the internal queue, a `<send>` to `#_internal` that
+computes its event's name, a `<foreach>` that raises over a list of no declared
+bound, an eventless condition that reads `_event`, a chain of internal events that leads back to itself only through a
 transition with a condition, which can end it) leaves the queue not judged.
 Whether a macrostep ends (eventless transitions that can follow one another in a
 cycle, or one with no target) is the obligation of D2 item 3, not of the state's
 bound, and is not judged here either; W3C SCXML lets a macrostep run on, and every
 engine bounds it as it runs. The machine is not refused for any of these, and
 `sce-codegen formal obligations` names the cause in the document's
-`state_bound`. An `<invoke>` the bound does not count does not hide a loop: the
+`state_bound`. A `<finalize>` the bound does not count does not hide a loop: the
 rest of the document is walked all the same.
 
 **A call of a codec** (docs/adr/0205). A statechart may import a codec,

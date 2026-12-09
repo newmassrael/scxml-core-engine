@@ -308,8 +308,9 @@ pub enum Unproven {
 pub enum Uncounted {
     /// A script engine evaluates the document's expressions.
     ScriptEngine,
-    /// An `<invoke>` with a `<finalize>`, which runs before the event it
-    /// forwards.
+    /// An `<invoke>` whose `<finalize>` the model holds only as its script
+    /// text, a model not built from the text of a document: the body is not
+    /// there to count.
     Finalize,
     /// A delayed `<send>` whose delivery can reach the internal queue after the
     /// macrostep that made it.
@@ -1181,10 +1182,11 @@ impl<'m> Analysis<'m> {
         // What the invocations raise as they start, at the end of the
         // macrostep that entered their states, and the idlocations a script
         // engine writes as their states are entered (docs/adr/0168, stage 2,
-        // step 5). An invocation this bound does not count leaves the depth
-        // unproven, and the rest of the document is walked all the same: a
-        // loop it holds is refused whatever else is not counted
-        // (docs/adr/0169, D2 item 4).
+        // step 5). An invocation this bound does not count (a `<finalize>`
+        // the model holds only as script text, or a body that holds what the
+        // bound does not count) leaves the depth unproven, and the rest of the
+        // document is walked all the same: a loop it holds is refused whatever
+        // else is not counted (docs/adr/0169, D2 item 4).
         let invocations = self.invocations();
         let walked = self.walk(invocations.as_ref().map_or(0, |count| *count));
         match (walked, invocations) {
@@ -1341,8 +1343,9 @@ impl<'m> Analysis<'m> {
     /// Every invocation of a microstep's entry set starts once (at the end of
     /// the macrostep, or as its state is entered where a Mesh request starts),
     /// so the sum over all of them is an overcount of what one start raises,
-    /// never an undercount. A `<finalize>` held only as its text is not
-    /// counted.
+    /// never an undercount. A `<finalize>` body is counted as any other block
+    /// is, once for the macrostep each event of its child starts; one the model
+    /// holds only as its script text is not counted.
     fn invocations(&mut self) -> Result<usize, Stop> {
         let model = self.model;
         let mut count = 0usize;
@@ -1350,12 +1353,18 @@ impl<'m> Analysis<'m> {
             for invoke in &state.invokes {
                 let failing = match invoke {
                     crate::model::Invoke::Scxml(info) => {
-                        if !info.finalize_content.trim().is_empty() {
+                        // The body runs before each event of the child is
+                        // processed, once at the start of the macrostep that
+                        // event starts: one more block of `R`.
+                        if !info.finalize_actions.is_empty() {
+                            count = count.saturating_add(self.block(&info.finalize_actions)?);
+                        } else if !info.finalize_content.trim().is_empty() {
                             return Err(Stop::uncounted(
                                 Uncounted::Finalize,
                                 format!(
-                                    "the state `{id}` holds an <invoke> whose <finalize> runs \
-                                     before the event it forwards"
+                                    "the state `{id}` holds an <invoke> whose <finalize> the \
+                                     model keeps only as script text, so what it raises before \
+                                     the event it forwards is not counted"
                                 ),
                             ));
                         }
@@ -4661,6 +4670,45 @@ mod tests {
             Invoke::Hybrid(HybridInvokeInfo::default()),
         );
         assert_eq!(silent.bound().depth(), Some(0));
+    }
+
+    /// A `<finalize>` body, which was not counted, is counted as any other
+    /// block is: what it raises, and the error of a statement in it that fails,
+    /// whether or not the model has script text for it. Turns red if
+    /// `invocations` drops `self.block(&info.finalize_actions)`, or reads the
+    /// body only where the text is not empty.
+    #[test]
+    fn a_finalize_body_is_counted_as_a_block() {
+        let finalizing = |text: &str, actions: Vec<Action>| {
+            let mut doc = invoking(Vec::new()).names("error.execution");
+            if let Some(crate::model::Invoke::Scxml(info)) = doc
+                .model
+                .states
+                .get_mut("a")
+                .expect("the state is added first")
+                .invokes
+                .first_mut()
+            {
+                info.finalize_content = text.to_string();
+                info.finalize_actions = actions;
+            }
+            doc
+        };
+        assert_eq!(
+            finalizing("seen = 1", vec![raise("seen")]).bound(),
+            chain(1, 0)
+        );
+        assert_eq!(
+            finalizing("seen = 1", vec![raise("seen"), failing_assign()]).bound(),
+            chain(2, 0)
+        );
+        // A body the script text leaves out is counted all the same.
+        assert_eq!(finalizing("", vec![raise("seen")]).bound(), chain(1, 0));
+        // The script text alone is not counted.
+        assert_eq!(
+            kind_of(&finalizing("seen = 1", Vec::new()).bound()),
+            Unproven::Uncounted(Uncounted::Finalize)
+        );
     }
 
     /// Nothing raised: a macrostep is the event's microstep and the eventless
