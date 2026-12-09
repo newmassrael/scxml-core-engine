@@ -28,11 +28,14 @@ final class ListAlgorithmTests: XCTestCase {
         XCTAssertEqual(try DayRepeat.dayRepeat(7, 0), [])
     }
 
-    // The bound an algorithm declares for its list is a capacity, not a limit, on a
-    // backend whose lists grow: the machine that takes the list holds its own
-    // variable's bound (`Checked.within`).
-    func testAListPastTheDeclaredCapacityGrows() throws {
-        XCTAssertEqual(try DayRepeat.dayRepeat(7, 6), Array(repeating: 7, count: 6))
+    // The bound an algorithm declares for its list is part of the list's type on
+    // every backend (SCE_FORGE.md §4.12): the list fills to it, and the append past
+    // it fails `capacity-exceeded` though an `Array` could grow.
+    func testAnAppendPastTheDeclaredBoundFails() throws {
+        XCTAssertEqual(try DayRepeat.dayRepeat(7, 4), Array(repeating: 7, count: 4))
+        XCTAssertThrowsError(try DayRepeat.dayRepeat(7, 5)) { error in
+            XCTAssertEqual(error as? AlgorithmError, .capacityExceeded)
+        }
     }
 
     func testARecordIsAppendedToAListOfRecords() throws {
