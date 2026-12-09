@@ -65,7 +65,7 @@ use super::document_model::{self, Options, Slots, SEMANTICS_MODULES};
 use super::properties::composition::{self, By, Kept, SPEC};
 use super::properties::deployment::{self, Member};
 use super::properties::{read_composition, Unread};
-use super::requires::{self, Connector, Derived, Run};
+use super::requires::{self, Connector, Row, Stated};
 use super::theorems::Action;
 use super::toolchain;
 use super::FormalError;
@@ -390,6 +390,7 @@ pub fn derive(
                 path,
                 &shown,
                 &source_hash,
+                &requires::ROWS,
                 &tools,
             )?);
             manifest.documents.push(Document {
@@ -539,22 +540,27 @@ fn is_deployment(path: &Path) -> bool {
 }
 
 /// The obligations of the properties the bindings of the deployment at
-/// `path`, given as `shown`, name (docs/adr/0169, D3): of each binding, in
-/// the order of its device, its machine and its target, each configuration
-/// TLC checks each connector its declarations name at, where the binding
-/// takes it; or the parser's refusal of the deployment.
+/// `path`, given as `shown`, name (docs/adr/0169, D3), as the table `rows`
+/// holds them: of each binding, in the order of its device, its machine and
+/// its target, each configuration TLC checks each connector its
+/// declarations name at, where the binding takes it. Refused, naming the
+/// binding: a declaration that names a promise no row holds, and a
+/// connector that does not keep the promise it names as the generator holds
+/// it ([`requires::kept`]); and the parser's refusal of the deployment.
 fn deployment_obligations(
     path: &Path,
     shown: &str,
     source_hash: &str,
+    rows: &[Row],
     tools: &[(&'static str, &str); 3],
 ) -> Result<Vec<Obligation>, Unread> {
-    let config = parse_deploy(path).map_err(|refused| {
+    let refuse = |problem: String| {
         Unread::Formal(FormalError::Declaration {
             manifest: shown.to_string(),
-            problems: vec![refused.to_string()],
+            problems: vec![problem],
         })
-    })?;
+    };
+    let config = parse_deploy(path).map_err(|refused| refuse(refused.to_string()))?;
     let mut devices: Vec<_> = config.topology.iter().collect();
     devices.sort_by(|a, b| a.0.cmp(b.0));
     let mut obligations = Vec::new();
@@ -565,35 +571,28 @@ fn deployment_obligations(
             let mut bindings: Vec<_> = deployed.bindings.iter().collect();
             bindings.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
             for (target, binding) in bindings {
-                let said = declared(binding);
                 let durable = matches!(binding.receipt, ReceiptMode::Durable);
                 let node = format!(
                     "/topology/{device}/machines/{machine}/bindings/{}",
                     target.as_str()
                 );
-                for row in &requires::ROWS {
-                    let Derived::Binding(named) = row.derived else {
-                        continue;
-                    };
-                    for declared in named
+                let named = requires::named(rows, &declared(binding))
+                    .map_err(|problem| refuse(format!("{node} {problem}")))?;
+                for declared in named {
+                    let stated = requires::kept(declared.connector)
+                        .map_err(|problem| refuse(format!("{node}: {problem}")))?;
+                    for stated in stated
                         .iter()
-                        .filter(|declared| said.contains(&(declared.key, declared.value)))
+                        .filter(|stated| stated.run.when.admits(durable))
                     {
-                        for run in declared
-                            .connector
-                            .runs
-                            .iter()
-                            .filter(|run| run.when.admits(durable))
-                        {
-                            obligations.push(property_obligation(
-                                shown,
-                                &node,
-                                source_hash,
-                                declared.connector,
-                                run,
-                                tools,
-                            ));
-                        }
+                        obligations.push(property_obligation(
+                            shown,
+                            &node,
+                            source_hash,
+                            declared.connector,
+                            stated,
+                            tools,
+                        ));
                     }
                 }
             }
@@ -602,42 +601,43 @@ fn deployment_obligations(
     Ok(obligations)
 }
 
-/// What `binding` declares that a row of the table reads: each `key: value`
-/// that names a connector.
+/// What `binding` declares that a row of the table may read: each
+/// `key: value` that names a connector. Each value of each key is decided
+/// here, so a value a deployment gains names a connector or none by a
+/// decision, not by being passed over.
 fn declared(binding: &BindingConfig) -> Vec<(&'static str, &'static str)> {
-    let mut said = Vec::new();
-    if matches!(binding.delivery, Some(DeliveryMode::Causal)) {
-        said.push(("delivery", "causal"));
-    }
-    if matches!(binding.ordering, OrderingRequirement::Required) {
-        said.push(("ordering", "required"));
-    }
-    if matches!(binding.receipt, ReceiptMode::Durable) {
-        said.push(("receipt", "durable"));
-    }
-    said
+    let delivery = binding.delivery.map(|delivery| match delivery {
+        DeliveryMode::Causal => ("delivery", "causal"),
+    });
+    let ordering = match binding.ordering {
+        OrderingRequirement::Required => Some(("ordering", "required")),
+        OrderingRequirement::None => None,
+    };
+    let receipt = match binding.receipt {
+        ReceiptMode::Durable => Some(("receipt", "durable")),
+        ReceiptMode::Transport => None,
+    };
+    [delivery, ordering, receipt]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// The obligation of the binding at `node` of the deployment `document`
-/// that `connector` keeps its promise, as TLC checks it under `run`: the
-/// configuration's specification implies what it checks, the refinement of
-/// the promise among it.
+/// that `connector` keeps its promise, as TLC checks it under the run of
+/// `stated`: the configuration's specification implies what it checks, the
+/// refinement of the promise among it.
 fn property_obligation(
     document: &str,
     node: &str,
     source_hash: &str,
     connector: &Connector,
-    run: &Run,
+    stated: &Stated,
     tools: &[(&'static str, &str); 3],
 ) -> Obligation {
-    let statement = requires::statement(run.text).unwrap_or_else(|| {
-        panic!(
-            "{} names a specification and what it checks (requires::tests)",
-            run.config
-        )
-    });
+    let run = stated.run;
     let mut key = KeyInputs::obligation(PROPERTY)
-        .field("statement", statement.as_bytes())
+        .field("statement", stated.statement.as_bytes())
         .field("module", connector.text.as_bytes())
         .field("promise", connector.promise_text.as_bytes())
         .field("config", run.text.as_bytes());
@@ -653,7 +653,7 @@ fn property_obligation(
         kind: PROPERTY,
         document: document.to_string(),
         node: node.to_string(),
-        statement,
+        statement: stated.statement.clone(),
         dischargers: PROPERTY_DISCHARGERS,
         inputs: ObligationInputs::Property(PropertyInputs {
             document: source_hash.to_string(),
@@ -1652,6 +1652,72 @@ mod tests {
             Err(Unread::Document(refused)) => panic!("refused as a document: {refused:?}"),
             Ok(manifest) => panic!("derived {:?}", listing(&manifest)),
         }
+    }
+
+    /// The durable receipt held with a promise module of another name.
+    const NO_PROMISE: Connector = Connector {
+        promise_text: "---- MODULE OtherService ----\n====\n",
+        ..requires::DURABLE_RECEIPT
+    };
+
+    /// The table with the row of a binding alone, whose durable receipt is
+    /// [`NO_PROMISE`].
+    const UNHELD: [Row; 1] = [Row {
+        derived: requires::Derived::Binding(&[requires::Declared {
+            key: "receipt",
+            value: "durable",
+            connector: &NO_PROMISE,
+        }]),
+        ..requires::ROWS[10]
+    }];
+
+    /// What the deployment `name` of the fixture derives over the table
+    /// `rows`: the problems it is refused with, or the test fails.
+    fn refused_over(name: &str, rows: &[Row]) -> Vec<String> {
+        let deployment = guard(name);
+        let shown = deployment.to_string_lossy().into_owned();
+        let tools = [("apalache", "a"), ("tlc", "t"), ("java", "j")];
+        match deployment_obligations(&deployment, &shown, &"0".repeat(64), rows, &tools) {
+            Err(Unread::Formal(FormalError::Declaration { manifest, problems })) => {
+                assert_eq!(manifest, shown);
+                problems
+            }
+            Err(Unread::Formal(other)) => panic!("refused otherwise: {other}"),
+            Err(Unread::Document(refused)) => panic!("refused as a document: {refused:?}"),
+            Ok(obligations) => panic!("derived {} obligation(s)", obligations.len()),
+        }
+    }
+
+    /// docs/adr/0169, D3: a binding whose declaration names a promise no row
+    /// of the table holds is refused, naming the binding and the
+    /// declaration, rather than deriving nothing; the same deployment
+    /// derives the receipt's promise over the whole table
+    /// (`a_durable_receipt_derives_the_promise_of_its_connector`). Turns red
+    /// if `requires::named`'s refusal is passed over.
+    #[test]
+    fn a_binding_that_names_a_promise_no_row_holds_is_refused() {
+        assert_eq!(
+            refused_over("guard_durable_deploy.yaml", &requires::ROWS[..10]),
+            [
+                "/topology/yard/machines/gate/bindings/#post declares `receipt: durable`, which \
+                 names a promise no row of the table of docs/adr/0169, D3, holds"
+            ]
+        );
+    }
+
+    /// docs/adr/0169, D3: a connector whose promise module the generator
+    /// does not hold under the name it gives derives no obligation over it:
+    /// the deployment is refused, naming the binding. Turns red if
+    /// `requires::kept`'s refusal is passed over.
+    #[test]
+    fn a_binding_whose_promise_module_is_not_held_is_refused() {
+        assert_eq!(
+            refused_over("guard_durable_deploy.yaml", &UNHELD),
+            [
+                "/topology/yard/machines/gate/bindings/#post: the connector DurableReceipt names \
+                 the promise ReceiptService, whose module the generator does not hold"
+            ]
+        );
     }
 
     /// Turns red if the schema accepts an obligation of a property the
