@@ -508,6 +508,36 @@ fn read_text(path: &Path) -> Result<String, Unread> {
     })
 }
 
+/// The properties document at `path`, as the judge reads it.
+pub fn read_properties(path: &Path) -> Result<PropertiesModel, Unread> {
+    read_forge(path, |document| match document {
+        ForgeDocument::Properties(model) => Ok(model),
+        other => Err(other.kind().as_attr()),
+    })
+    .map(|(_, model)| model)
+}
+
+/// Whether the exploration at `exploration` is of the machine `properties`,
+/// the properties document at `path`, is of: each of one machine, the same
+/// file (docs/adr/0115, D16, what an invariant's obligation is stated
+/// under). An exploration that cannot be read, or is of a deployment, is of
+/// none.
+pub fn explores(properties: &PropertiesModel, path: &Path, exploration: &Path) -> bool {
+    let Ok((_, explored)) = read_forge(exploration, |document| match document {
+        ForgeDocument::Exploration(model) => Ok(model),
+        other => Err(other.kind().as_attr()),
+    }) else {
+        return false;
+    };
+    match (
+        Named::by(path, properties.subject()),
+        Named::by(exploration, explored.subject()),
+    ) {
+        (Some(Named::Machine(of)), Some(Named::Machine(explored))) => same_file(&of, &explored),
+        _ => false,
+    }
+}
+
 /// The forge document at `path`, as the kind `take` accepts: `take` answers
 /// the kind a document of another kind is.
 fn read_forge<T>(
@@ -1235,6 +1265,18 @@ impl Capacity {
 }
 
 impl PropertiesModule {
+    /// The definition of `operator` the module states, as `Name == formula`:
+    /// the statement of the obligation of an invariant (docs/adr/0115, D16).
+    /// None where the module states no such operator.
+    pub fn statement(&self, operator: &str) -> Option<String> {
+        let head = format!("\n{operator} ==\n    ");
+        let start = self.text.find(&head)? + head.len();
+        let end = self.text[start..]
+            .find("\n\n")
+            .map_or(self.text.len(), |length| start + length);
+        Some(format!("{operator} == {}", &self.text[start..end]))
+    }
+
     /// Whether a step of the machine can be withheld because what it would
     /// compute leaves TLC's integers (`CutHere`, docs/adr/0156, D17): a
     /// `sce-static` document's, whose computations are checked, or a step of
