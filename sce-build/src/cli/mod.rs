@@ -18194,6 +18194,14 @@ enum FormalCommand {
         /// alteration no guarantee notices is listed.
         #[arg(long, conflicts_with = "recorded")]
         coverage: bool,
+        /// Make no run: read every module the judgement would run TLC over
+        /// with SANY alone, the modules it writes of the documents staged as
+        /// each run stages them, each root a run names read in a process of
+        /// its own and judged from SANY's report, since SANY ends 0 after a
+        /// semantic error as well. A module SANY refuses is `formal/verdict`
+        /// (exit 1); a document the judge refuses is refused as it is.
+        #[arg(long, conflicts_with_all = ["record", "recorded", "scenarios", "coverage"])]
+        parse: bool,
         #[command(flatten)]
         reading: ReadingArgs,
     },
@@ -18607,6 +18615,27 @@ fn cmd_formal(judge: FormalCommand) {
         )
     }
 
+    /// Leave through what SANY said of the modules a judgement of the
+    /// properties `document` reads, each read alone by `read`
+    /// (`formal properties --parse`): `formal/verdict` where it refused one,
+    /// else after the line that it read every module.
+    fn read_alone(
+        document: &Path,
+        read: impl FnOnce(&mut models::Report<'_>) -> Result<models::Parsed, FormalError>,
+    ) {
+        let reading = judged(|report| -> Result<(), FormalError> {
+            let parsed = read(report)?;
+            if let Some(err) = parsed.failure(&document.display().to_string()) {
+                return Err(err);
+            }
+            (report.out)("SANY reads every module");
+            Ok(())
+        });
+        if let Err(err) = reading {
+            leave(err);
+        }
+    }
+
     match judge {
         FormalCommand::Models {
             manifest,
@@ -18741,6 +18770,7 @@ fn cmd_formal(judge: FormalCommand) {
             recorded,
             scenarios,
             coverage,
+            parse,
             reading,
         } => {
             use crate::formal::{properties as judged_properties, verdicts};
@@ -18779,6 +18809,20 @@ fn cmd_formal(judge: FormalCommand) {
                                 asked.join(", ")
                             )],
                         });
+                    }
+                    if parse {
+                        let resources = crate::formal::tlc::Resources { workers, memory };
+                        // docs/adr/0214, D9: an exploration that writes
+                        // <sce:composed/> searches no product, and reads the
+                        // modules of each machine's own judgement.
+                        read_alone(&properties, |report| {
+                            if documents.exploration.model.composed {
+                                verdicts::composition::parse(&documents, resources, report)
+                            } else {
+                                verdicts::deployment::parse(&documents, resources, report)
+                            }
+                        });
+                        return;
                     }
                     let judging = judged(|report| -> Result<(), FormalError> {
                         let resources = crate::formal::tlc::Resources { workers, memory };
@@ -18829,6 +18873,13 @@ fn cmd_formal(judge: FormalCommand) {
                         )],
                     });
                 }
+            }
+            if parse {
+                let resources = crate::formal::tlc::Resources { workers, memory };
+                read_alone(&properties, |report| {
+                    verdicts::parse(&documents, resources, report)
+                });
+                return;
             }
             let judging = judged(|report| -> Result<(), FormalError> {
                 let judgement = match &recorded {

@@ -42,10 +42,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::{
-    judge_written, not_answered, stage_module, unheld, vacuous, Asked, PropertyVerdict, Verdict,
-    MACROSTEPS_LINE,
+    beyond_tlc, judge_written, not_answered, roots, stage_module, stage_modules, unheld, vacuous,
+    Asked, PropertyVerdict, Verdict, MACROSTEPS_LINE,
 };
-use crate::formal::models::{semantics_extend_apalache, Report};
+use crate::formal::models::{read_roots, semantics_extend_apalache, ParseRoot, Parsed, Report};
 use crate::formal::properties::composition::{
     self, By, Composition, Discharged, Joined, Kept, Placed,
 };
@@ -832,6 +832,57 @@ fn rested_on(joined: &Joined, members: &[Alone]) -> String {
         .map(|(at, req)| format!("`{req}` of `{}`", members[*at].name))
         .collect();
     named.join(", ")
+}
+
+/// Read every module a judgement of `documents` by composition reads with
+/// SANY alone, and make no run: each member's modules as its judgement alone
+/// stages them, each root a run of it names ([`roots`]), its lines begun
+/// with the member's name, and the module of the discharges where a
+/// discharge is named, each read in a process of its own and judged from
+/// SANY's report; refused as a member's judgement is where its model writes
+/// a literal TLC cannot hold.
+pub fn parse(
+    documents: &Documents,
+    resources: tlc::Resources,
+    report_to: &mut Report<'_>,
+) -> Result<Parsed, FormalError> {
+    let written = composition::write(documents)?;
+    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
+    for member in &written.members {
+        if let Some(refused) = beyond_tlc(&member.written.module, &member.written.machine) {
+            return Err(refused);
+        }
+    }
+    let mut stages = Vec::with_capacity(written.members.len());
+    for member in &written.members {
+        let stage = WorkDir::new("properties")?;
+        stage_modules(stage.path(), &member.written)?;
+        stages.push(stage);
+    }
+    let discharges = if written.assumptions.is_empty() {
+        None
+    } else {
+        let stage = WorkDir::new("properties")?;
+        stage_module(stage.path(), &written.module, &written.text)?;
+        Some(stage)
+    };
+    let mut read = Vec::new();
+    for (member, stage) in written.members.iter().zip(&stages) {
+        read.extend(roots(
+            stage.path(),
+            &member.written,
+            &format!("`{}`: ", member.name),
+        ));
+    }
+    if let Some(stage) = &discharges {
+        read.push(ParseRoot {
+            sources: stage.path(),
+            module: written.module.clone(),
+            beside: Vec::new(),
+            shown: format!("{}.tla", written.module),
+        });
+    }
+    read_roots(admitted.tools(), &read, resources, report_to)
 }
 
 /// The runs of the module of the discharges, staged once.

@@ -63,11 +63,11 @@ use sha2::{Digest, Sha256};
 
 use super::document_flat::NO_OVERFLOW;
 use super::document_model::{DocumentModel, ModelTables, SEMANTICS_MODULES};
-use super::models::{semantics_extend_apalache, Report};
+use super::models::{read_roots, semantics_extend_apalache, ParseRoot, Parsed, Report};
 use super::properties::{
-    Check, Documents, Judged, PropertiesModule, Spec, COPIES_NO_OVERFLOW, HAND_OFF_BOUND,
-    INTEGER_RANGE, MACROSTEPS_END, SENT_COUNTS_UNHELD, SETTLES_AGAIN, WITHIN_HAND_OFFS,
-    WITHIN_INTEGER_RANGE, WITHIN_MOST,
+    Check, Documents, Guarantee, Judged, PropertiesModule, Spec, COPIES_NO_OVERFLOW,
+    HAND_OFF_BOUND, INTEGER_RANGE, MACROSTEPS_END, SENT_COUNTS_UNHELD, SETTLES_AGAIN,
+    WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE, WITHIN_MOST,
 };
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
@@ -716,6 +716,104 @@ fn judge_written(
         verdicts,
         coverage,
     })
+}
+
+/// Read every module a judgement of `documents` reads with SANY alone, and
+/// make no run (`sce-codegen formal properties --parse`): the modules
+/// [`judge`] writes of them, staged as its runs stage them
+/// ([`parse_written`]). SANY ends 0 after a semantic error, so each is
+/// judged from its report ([`tlc::parse_judged`]).
+pub fn parse(
+    documents: &Documents,
+    resources: tlc::Resources,
+    report_to: &mut Report<'_>,
+) -> Result<Parsed, FormalError> {
+    let written = super::properties::write(documents)?;
+    parse_written(&written, resources, report_to)
+}
+
+/// [`parse`] over `written`, the module of a machine's properties: each
+/// root a run of [`judge_written`] names ([`roots`]) read by SANY alone,
+/// over the modules it stages ([`stage_modules`]); refused as every run is
+/// where the machine's model writes a literal TLC cannot hold
+/// ([`beyond_tlc`]).
+pub fn parse_written(
+    written: &PropertiesModule,
+    resources: tlc::Resources,
+    report_to: &mut Report<'_>,
+) -> Result<Parsed, FormalError> {
+    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
+    if let Some(refused) = beyond_tlc(&written.module, &written.machine) {
+        return Err(refused);
+    }
+    let stage = WorkDir::new("properties")?;
+    stage_modules(stage.path(), written)?;
+    read_roots(
+        admitted.tools(),
+        &roots(stage.path(), written, ""),
+        resources,
+        report_to,
+    )
+}
+
+/// The root each run of a judgement of `written` names, among the modules
+/// staged in `sources` ([`stage_modules`]): the properties module, and the
+/// module that carries the condition of each `<sce:possible>` and of each
+/// of its parts made stronger ([`PropertiesModule::possible_module`]),
+/// staged for its run alone. `of` begins each one's line.
+pub(super) fn roots<'a>(
+    sources: &'a Path,
+    written: &PropertiesModule,
+    of: &str,
+) -> Vec<ParseRoot<'a>> {
+    roots_over(
+        sources,
+        &written.module,
+        &written.guarantees,
+        |operator| written.possible_module(operator),
+        of,
+    )
+}
+
+/// The root of each run over `module`, staged in `sources`, that judges
+/// `guarantees`: `module` itself, and the module `possible` writes of each
+/// operator a `<sce:possible>` is judged by, its own and each of its parts
+/// made stronger, staged for its run alone, as [`super::models::possible_over`]
+/// stages it. `of` begins each one's line.
+pub(super) fn roots_over<'a>(
+    sources: &'a Path,
+    module: &str,
+    guarantees: &[Guarantee],
+    possible: impl Fn(&str) -> (String, String),
+    of: &str,
+) -> Vec<ParseRoot<'a>> {
+    let mut roots = vec![ParseRoot {
+        sources,
+        module: module.to_string(),
+        beside: Vec::new(),
+        shown: format!("{of}{module}.tla"),
+    }];
+    for guarantee in guarantees
+        .iter()
+        .filter(|guarantee| guarantee.judged == Judged::Possible)
+    {
+        let operators = std::iter::once(guarantee.operator.as_str()).chain(
+            guarantee
+                .strengthened
+                .iter()
+                .map(|stronger| stronger.operator.as_str()),
+        );
+        for operator in operators {
+            let (name, text) = possible(operator);
+            roots.push(ParseRoot {
+                sources,
+                beside: vec![(format!("{name}.tla"), text)],
+                shown: format!("{of}{name}.tla over {operator}"),
+                module: name,
+            });
+        }
+    }
+    roots
 }
 
 /// Judge every guarantee in `verdicts` that held over each alteration of
@@ -2341,5 +2439,71 @@ mod tests {
             !counted.to_text().contains("\"settles\""),
             "a judgement where arrivals are counted records neither"
         );
+    }
+
+    /// Turns red if a judgement of the modules alone leaves out a root a run
+    /// of the judge names: the properties module, or the module that carries
+    /// the condition of a `<sce:possible>` or of one of its parts made
+    /// stronger, each staged for its run alone beside the modules every run
+    /// reads, as `super::models::possible_over` stages it.
+    #[test]
+    fn the_modules_read_alone_are_the_roots_the_runs_name() {
+        let fixture = |name: &str| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/formal_properties")
+                .join(name)
+        };
+        let documents = super::super::properties::read(
+            &fixture("turnstile_properties.scxml"),
+            &fixture("turnstile_exploration.scxml"),
+            super::super::document_model::Reading::default(),
+        )
+        .expect("the fixture reads");
+        let written = super::super::properties::write(&documents).expect("a module");
+        let possible: Vec<&Guarantee> = written
+            .guarantees
+            .iter()
+            .filter(|guarantee| guarantee.judged == Judged::Possible)
+            .collect();
+        assert_eq!(possible.len(), 1, "TURN-5 alone is a <sce:possible>");
+        assert!(
+            !possible[0].strengthened.is_empty(),
+            "TURN-5 has a part made stronger"
+        );
+        let operators: Vec<&str> = std::iter::once(possible[0].operator.as_str())
+            .chain(
+                possible[0]
+                    .strengthened
+                    .iter()
+                    .map(|stronger| stronger.operator.as_str()),
+            )
+            .collect();
+
+        let sources = Path::new("staged");
+        let read = roots(sources, &written, "`m`: ");
+        assert_eq!(read.len(), 1 + operators.len());
+        assert!(read.iter().all(|root| root.sources == sources));
+        assert_eq!(read[0].module, written.module);
+        assert!(read[0].beside.is_empty());
+        assert_eq!(read[0].shown, format!("`m`: {}.tla", written.module));
+        let carried = format!("{}Possible", written.module);
+        for (root, operator) in read[1..].iter().zip(&operators) {
+            assert_eq!(root.module, carried);
+            assert_eq!(root.shown, format!("`m`: {carried}.tla over {operator}"));
+            assert_eq!(
+                root.beside,
+                [(
+                    format!("{carried}.tla"),
+                    written.possible_module(operator).1
+                )]
+            );
+            assert!(
+                root.beside[0]
+                    .1
+                    .contains(&format!("EXTENDS {}\n", written.module)),
+                "{}",
+                root.beside[0].1
+            );
+        }
     }
 }

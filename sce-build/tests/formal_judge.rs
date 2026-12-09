@@ -698,6 +698,132 @@ fn the_properties_judge_whose_tool_is_not_there_says_so_with_exit_15() {
     assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
 }
 
+/// `formal properties --parse` reads the modules the judge writes of the
+/// documents with SANY alone (docs/adr/0115, D15): it writes them as the
+/// judge does, so a document the judge refuses before any tool is refused
+/// alike, and it admits the pinned tools before it reads a module, so with
+/// no TLC it says so and reads none. It makes no run, so the options of a
+/// judgement's runs are refused beside it. Turns red if `--parse` reads the
+/// documents otherwise than the judge, reaches SANY without the pinned
+/// tools, or stops refusing `--record`, `--recorded`, `--scenarios` or
+/// `--coverage`.
+#[test]
+fn the_properties_judge_reads_its_modules_alone_with_parse() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let exploration = properties_fixture("turnstile_exploration.scxml");
+    let parse_of = |properties: &str, asked: &[&str]| {
+        let properties = properties_fixture(properties);
+        let mut args = vec![
+            "properties",
+            "--parse",
+            "--properties",
+            shown(&properties),
+            "--exploration",
+            shown(&exploration),
+        ];
+        args.extend_from_slice(asked);
+        formal(&args, &missing)
+    };
+
+    let (status, _, record) = parse_of("turnstile_refines_properties.scxml", &[]);
+    assert_eq!(
+        status,
+        Some(15),
+        "no TLC is \"could not run\", not a verdict: {record:?}"
+    );
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+
+    let (status, _, record) = parse_of("turnstile_assumes_itself_properties.scxml", &[]);
+    assert_eq!(status, Some(1), "{record:?}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/property-refused", "{record}");
+
+    let nowhere = repo_root().join("target/no-such-parse-output");
+    let at = shown(&nowhere);
+    for asked in [
+        vec!["--record", at],
+        vec!["--recorded", at],
+        vec!["--scenarios", at],
+        vec!["--coverage"],
+    ] {
+        let (status, _, record) = parse_of("turnstile_properties.scxml", &asked);
+        assert_eq!(status, Some(20), "{asked:?}: {record:?}");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(record["code"], "cli/usage", "{asked:?}: {record}");
+    }
+}
+
+/// A module the judge writes that SANY refuses is found by `--parse`, though
+/// SANY ends 0 on it (docs/adr/0115, D15): the properties module of the
+/// refinement's fixture, as the judge writes it, is read; the same module as
+/// a generation would write it that defines `Refines` twice, a semantic
+/// error, is refused by name and is `formal/verdict`. Turns red if a module
+/// is judged by SANY's status alone, or the module the runs name is not
+/// among the modules read.
+#[test]
+#[ignore = "needs the pinned Java, TLC and Apalache: sce-codegen formal install"]
+fn a_generation_that_defines_refines_twice_is_refused_by_sany() {
+    use sce_build::formal::{models, properties, tlc, verdicts, FormalError};
+
+    let documents = properties::read(
+        &properties_fixture("turnstile_refines_properties.scxml"),
+        &properties_fixture("turnstile_exploration.scxml"),
+        sce_build::formal::document_model::Reading::default(),
+    )
+    .expect("the fixture reads");
+    let mut written = properties::write(&documents).expect("a module");
+    let resources = tlc::Resources {
+        workers: std::num::NonZeroUsize::new(2).expect("two"),
+        memory: tlc::Memory::of_total(2048),
+    };
+    let parse = |written: &properties::PropertiesModule| {
+        let mut lines: Vec<String> = Vec::new();
+        let mut out = |line: &str| lines.push(line.to_string());
+        let mut detail = |_: &str| {};
+        let parsed = verdicts::parse_written(
+            written,
+            resources,
+            &mut models::Report {
+                out: &mut out,
+                detail: &mut detail,
+            },
+        )
+        .expect("the pinned tools read the modules");
+        (parsed, lines)
+    };
+
+    let (parsed, lines) = parse(&written);
+    assert_eq!(parsed.read, 1, "{lines:?}");
+    assert_eq!(parsed.refused, Vec::<String>::new(), "{lines:?}");
+    assert!(parsed.failure("refines").is_none());
+
+    let refines = "Refines == P!Spec\n";
+    assert_eq!(written.text.matches(refines).count(), 1, "{}", written.text);
+    written.text = written
+        .text
+        .replacen(refines, &format!("{refines}{refines}"), 1);
+    let (parsed, lines) = parse(&written);
+    assert_eq!(parsed.read, 1, "{lines:?}");
+    assert_eq!(parsed.refused.len(), 1, "{lines:?}");
+    let refused = &parsed.refused[0];
+    assert!(
+        refused.starts_with(&format!(
+            "{}.tla: SANY refused it, ending 0: ",
+            written.module
+        )),
+        "{refused}"
+    );
+    assert!(refused.contains("Refines"), "{refused}");
+    assert!(
+        matches!(
+            parsed.failure("refines"),
+            Some(FormalError::Verdict { runs: 1, failures, .. }) if failures == parsed.refused
+        ),
+        "{lines:?}"
+    );
+}
+
 /// An assumption about the machine itself would excuse the machine of anything:
 /// it is refused by its name before any search (docs/adr/0115, D15).
 #[test]

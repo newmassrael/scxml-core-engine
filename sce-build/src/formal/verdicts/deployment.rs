@@ -28,10 +28,11 @@
 use std::path::Path;
 
 use super::{
-    beyond_tlc, classify, not_answered, overflowed, possible_verdict, stage_module, stage_modules,
-    unheld, vacuous, within_bound, within_integer_range, within_named, PropertyVerdict, Verdict,
+    beyond_tlc, classify, not_answered, overflowed, possible_verdict, roots_over, stage_module,
+    stage_modules, unheld, vacuous, within_bound, within_integer_range, within_named,
+    PropertyVerdict, Verdict,
 };
-use crate::formal::models::{possible_over, semantics_extend_apalache, Report};
+use crate::formal::models::{possible_over, read_roots, semantics_extend_apalache, Parsed, Report};
 use crate::formal::properties::deployment::{self as product, Documents, Product};
 use crate::formal::properties::{
     Check, Judged, HAND_OFF_BOUND, WITHIN_HAND_OFFS, WITHIN_INTEGER_RANGE,
@@ -92,18 +93,7 @@ pub fn judge(
     // Apalache's (docs/adr/0156, D17), so TLC is given its standard modules.
     let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
     let stage = WorkDir::new("properties")?;
-    for member in &written.members {
-        stage_modules(stage.path(), &member.written)?;
-    }
-    stage_module(stage.path(), &written.module, &written.text)?;
-    // docs/adr/0214, D5, D6 and the amendment of 2026-12-09: a journal a
-    // member follows is an instance of what a reader of one may rely on, a
-    // causal group a member reads one of what a member of one may rely on,
-    // and a link a member imports one of what its host promises, each staged
-    // beside the product that names it.
-    for (module, text) in written.promised() {
-        stage_module(stage.path(), module, text)?;
-    }
+    stage_product(stage.path(), &written)?;
     let runner = Runner {
         tools: admitted.tools(),
         sources: stage.path(),
@@ -154,6 +144,55 @@ pub fn judge(
         verdicts,
         fair: written.fair,
     })
+}
+
+/// Read every module a judgement of `documents`, the properties of a
+/// deployment, reads with SANY alone, and make no run: the modules [`judge`]
+/// writes and stages ([`stage_product`]), each root a run of the product
+/// names ([`roots_over`]) read in a process of its own, judged from SANY's
+/// report; refused as [`judge`] refuses where a member's model writes a
+/// literal TLC cannot hold.
+pub fn parse(
+    documents: &Documents,
+    resources: tlc::Resources,
+    report_to: &mut Report<'_>,
+) -> Result<Parsed, FormalError> {
+    let written = product::write(documents)?;
+    for member in &written.members {
+        if let Some(refused) = beyond_tlc(&written.module, &member.written.machine) {
+            return Err(refused);
+        }
+    }
+    let admitted = tlc::Admitted::pinned(&toolchain::pinned(), semantics_extend_apalache())?;
+    let stage = WorkDir::new("properties")?;
+    stage_product(stage.path(), &written)?;
+    let roots = roots_over(
+        stage.path(),
+        &written.module,
+        &written.guarantees,
+        |operator| written.possible_module(operator),
+        "",
+    );
+    read_roots(admitted.tools(), &roots, resources, report_to)
+}
+
+/// Write the modules of the product `written` into `dir`, where every run of
+/// it reads them: each member's ([`stage_modules`]), the product module,
+/// and what a journal, a causal group or a link it names promises.
+fn stage_product(dir: &Path, written: &Product) -> Result<(), FormalError> {
+    for member in &written.members {
+        stage_modules(dir, &member.written)?;
+    }
+    stage_module(dir, &written.module, &written.text)?;
+    // docs/adr/0214, D5, D6 and the amendment of 2026-12-09: a journal a
+    // member follows is an instance of what a reader of one may rely on, a
+    // causal group a member reads one of what a member of one may rely on,
+    // and a link a member imports one of what its host promises, each staged
+    // beside the product that names it.
+    for (module, text) in written.promised() {
+        stage_module(dir, module, text)?;
+    }
+    Ok(())
 }
 
 /// The runs of one judgement of a product, over the modules staged once.
