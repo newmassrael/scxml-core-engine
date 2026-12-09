@@ -27,7 +27,7 @@
 (* reader reads the entries in the order of their positions, holding at    *)
 (* most a window of them read and not yet taken in (FOLLOW_WINDOW), and    *)
 (* hands each to the session of its key with the table held, as a post is  *)
-(* made (Pool::post_followed): an entry waits in the inbox and counts      *)
+(* made (Pool::post_read): an entry waits in the inbox and counts          *)
 (* toward max_inbox as an envelope does (Input::waits_as_an_envelope). It  *)
 (* hands the entries of a key in the order of their positions: an entry    *)
 (* that meets a bound, or that was lost when its slot left the table with  *)
@@ -741,7 +741,7 @@ FollowerReadsStop ==
                    readMark, past, tellVars, lin, applied, took>>
 
 \* The entry e, read, is handed to the session of its key, with the table held
-\* (Pool::post_followed, which admits it as slot::admission admits an envelope): the stop, then the
+\* (Pool::post_read, which admits it as slot::admission admits an envelope): the stop, then the
 \* inbox of the session the table holds for the key below max_inbox, or a new session below
 \* max_live. With FollowInOrder it is handed only once every earlier entry of its key was taken in
 \* or is out, and with FollowSameSlot an earlier entry that is out lets it follow only into the
