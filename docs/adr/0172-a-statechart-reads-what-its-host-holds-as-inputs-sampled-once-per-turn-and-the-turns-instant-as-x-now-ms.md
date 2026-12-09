@@ -202,11 +202,11 @@ the exploration. An integer input of no declared range named nothing, and `_x.no
 `<sce:sampled data="_x.now_ms">`, and the model holds the instant as a `uint64` field of the datamodel, `_x_now_ms`
 (`static_terms::INSTANT_DATA`), 0 at the start and chosen as each turn opens (`TurnOpened`) from the moments named
 that are not below it, so the last moment named is where time ends in the model, a bound named "the moments of
-`_x.now_ms` the exploration names (N)". Every read of `_x.now_ms` reads the field; a `<data>` of that id is refused
-by its id (`INSTANT_TAKEN`); moments named for a document that reads no instant are a problem of the exploration; a
-document that reads it named no moment is refused at each read by name (`INSTANT`), and an observer's read by
-`OBSERVER_GIVEN`. A scenario says the moment each turn opened at among the inputs, by the name `_x.now_ms`
-(`run_trace::Sampled`).
+`_x.now_ms` the exploration names (N)". Every read of `_x.now_ms` reads the field; no `<data>` takes that id, since a
+variable's id does not begin with `_` (ADR 0213) and a document that declares one is refused where it is read; moments
+named for a document that reads no instant are a problem of the exploration; a document that reads it named no moment
+is refused at each read by name (`INSTANT`), and an observer's read by `OBSERVER_GIVEN`. A scenario says the moment
+each turn opened at among the inputs, by the name `_x.now_ms` (`run_trace::Sampled`).
 
 **Built 2026-12-08 (one clock)**, where a property is judged. The properties module of a machine whose model holds
 the instant and which makes a send with a delay keeps one history variable more, `dueAt`: by the mark of each send
