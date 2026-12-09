@@ -19,6 +19,10 @@
   held once, in the destination the call writes, and copied into the variable where it stands.
 - Amended (2026-12-09): D10, a text or a byte string stored whole into a bounded place of a Rust machine is written
   where the place stands, refused whole past the bound, so no value of the place's bound is built beside it.
+- Amended (2026-12-09, amendment for C11 and C++): D11, a C11 machine writes the text a `<sce:render>` renders
+  and the value a `<sce:lift>` reads into members of its scratch, so neither is a value of its bound in a frame;
+  the C++ lane holds every bounded value on the heap and does not change. The C11 sites that still build a value
+  of a bound in a frame are listed with their remedy.
 - Amends: ADR 0070 (the engine's starting values are constants written where the engine lives), whose
   `Engine::new_in_place` this completes for the policy, a restore and a child session; ADR 0045 (save and restore, a
   child resumed where it stood); ADR 0112 (the keyed session pool restores into its slots).
@@ -218,6 +222,46 @@ Alternatives rejected: boxing the value the constructor builds (the box is made 
 and allocates the bound); writing into a scratch of the place's type and swapping it in (two values of the bound,
 one of them on the stack); and relying on the optimiser to fold the move away (the alternatives below refuse it for
 D7, and an `Inline` statement at the debug build's level keeps it).
+
+### D11. A C11 render's text and a lift's value are held in the machine (2026-12-09, amendment for C11 and C++)
+
+D10 asked the same question of the Rust lane only. A C11 machine has no move to remove, but storage of automatic
+duration is the same defect: a compound literal (`(char[N]){0}`), a local of a record's or a variable's type, a
+struct handed or returned by value. Each store of a bounded value was audited:
+
+| Site | C11 | C++ |
+|---|---|---|
+| `<assign>` of a text or a byte string | safe: `memmove` into the place, the value a pointer or a view | safe: `Bounded<std::string>`, `std::vector` on the heap |
+| `<sce:call>` answer | safe: written into its member of `sm->scratch.call` (D9), copied where the variable stands | safe: heap |
+| `<sce:render>` | fixed: was `(char[MAX_LEN + 1]){0}` in the content function's frame | safe: the rendering is a `std::string` |
+| `idlocation` | safe: the id is written into a buffer of the machine, the local a `const char *` | safe: heap |
+| `<sce:lift>` | fixed: was a local of the record's type, then `_some(local)` by value for an optional place | safe: the record's text and list fields are on the heap |
+| `<send>` `<param>` | safe: written into `SCE_SCRATCH_BUF(payload)` and the pairs, values as views | safe: heap |
+| `<donedata>` | safe: written into `sm->done_data` | safe: heap |
+| a codec's decode | safe: a link's byte string is lent (a view into the frame, ADR 0111 D2), a text copied into the payload's buffer | safe: `std::vector`, no link coupling |
+
+The two fixed sites. A render writes into `sm->scratch.rendered`, one buffer of the longest `MAX_LEN + 1` the
+machine's renders take (`ScratchSite::Rendered`), and the variable takes the text from it in place, as an
+`<assign>` does. A lift reads into `sm->scratch.lifted.of_<type>`, a member of a union of the types the machine's
+lifts read (`ScratchSite::Lifted`), through a pointer, zeroed before the read; the variable takes the value from it,
+and an optional place takes the value and then its flag where it stands, never `_some` of a value built beside it.
+A content function never runs while another holds the scratch, so the members are shared as the call members are.
+
+Still a value of a bound in a frame, each to be removed by its own record, not by this one: the join a text
+concatenation writes into (`SCE_FORGE_CONCAT`, a compound literal of the sum of the operands' bounds, which needs a
+scratch member per statement the expression layer does not yet see); a record made whole (a compound literal of
+the record, `_some` and `_none` of an optional, the `_of` helpers that build a text or a byte string and return it
+by value, an adapter's result returned by value), which a write field by field where the place stands removes, as
+D2 did for a constructor; a variable's starting value (`(T){init}`), which is built once, where the machine is
+started (D2's "what is not changed"); and the `event_with_meta_t` an event is posted in, whose payload union holds a
+schema's text fields at their bounds, which holding the payload in the queue's slot, written in place, removes.
+
+Held by tests: `c11_renders_into_a_buffer_of_the_templates_longest_text` (no compound literal of the bound, the
+buffer a member of the scratch), `a_text_is_lifted_into_the_union_by_its_reader` (the lifted value a member of the
+scratch, read through a pointer, the optional written in place),
+`c11_a_render_and_a_lift_are_held_in_members_of_the_one_scratch` (the members), and
+`c11_integration_a_render_of_a_wide_template_runs_on_a_small_stack`, whose machine renders a template of 262140
+bytes into a variable of that bound on a thread of a 128 KiB stack with a guard past the bound.
 
 ## Alternatives considered
 
