@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D9 and D13: the two machines of lend_deploy.yaml judged by
+     composition, the holder built with no feature on. No product is searched
+     and no wire's most is named: each member is judged alone with the
+     exploration named here, by the contract lend_properties.scxml names for
+     it, and LEND-1 follows from the two contracts at every count the wires
+     allow. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="lend_composed_exploration">
+  <sce:deployment src="lend_deploy.yaml"/>
+  <sce:member machine="keeper" exploration="lend_keeper_exploration.scxml"/>
+  <sce:member machine="holder" exploration="lend_holder_exploration.scxml"/>
+  <sce:composed/>
+</scxml>

@@ -417,8 +417,8 @@ names for it: its contract's assumptions and guarantees, and after them each gua
 properties that reads it. A guarantee of the deployment reads one machine by its name (`post.In('shut')`,
 `previous(post.In('standing'))`) and may be of any form but `<sce:possible>`: judged alone a machine is given
 every event its peers may send it, so a state it reaches alone it may not reach among them. A guarantee that reads
-two machines is refused by name: what two machines hold together is no consequence of what each keeps alone until
-the contracts speak of the history of a wire, and route (b) judges it. Judged alone, a machine is given what its
+several machines is an `<sce:always>` that their guarantees imply, at every count the wires allow (D13, the
+amendment of 2026-12-09); in another form it is refused by name, and route (b) judges it. Judged alone, a machine is given what its
 peers send it by its own exploration, so an event a member sends it that its exploration gives none of is a
 problem of the declaration. A fact a member says into a journal another follows (D5) is held to the same: the
 follower's exploration names it, and one the follower takes by no transition is refused by name.
@@ -465,10 +465,11 @@ its machine breaks it alone it is not judged either: the run is one the machine'
 may not, so it is no run the deployment is known to have, and route (b) is what finds a violation. A discharge
 that does not stand fails the judgement whether or not a guarantee rests on it.
 
-*Not built.* A guarantee over two machines by composition, which needs the history of a wire as a variable of
-the contract. (An assumption that reads what the machine sent, which a reply to a question needs, is built by counts
-of what crossed the interface: D12, the amendment of 2026-12-09.) The discharge as an obligation of the manifest of ADR 0169 D3 (`composition`), keyed by the two documents and the
-binding: the judgement is run and reported, and not yet listed there.
+*Not built.* A guarantee over several machines by composition in another form than `<sce:always>`. (An
+assumption that reads what the machine sent, which a reply to a question needs, is built by counts of what crossed
+the interface: D12; an `<sce:always>` over several machines by what their guarantees say of those counts: D13;
+both amendments of 2026-12-09.) The discharge as an obligation of the manifest of ADR 0169 D3 (`composition`),
+keyed by the two documents and the binding: the judgement is run and reported, and not yet listed there.
 
 **(b) The product at a named cutoff, the cross-check.** D6 to D8. It needs no contract, so it is the first thing to
 run on a pair of machines and the thing that shows a contract wrong. It proves nothing past its cutoff and does not
@@ -586,8 +587,9 @@ of it, refused at that observation with why (ADR 0190, D4).
 5. D6 to D8, route (b): the product of a deployment's machines, its two documents and their judge, for
    `<sce:always>`. *(landed with it)* Then route (a)'s discharge: a judge that reads each machine's properties
    and the discharges the deployment's properties name, and checks that the sender's guarantee implies the
-   receiver's assumption of the event that comes. *(landed)* Left of it: a guarantee over two machines, which needs a
-   wire's history in the contract (an assumption that reads what the machine sent is D12, step 11); an assumption
+   receiver's assumption of the event that comes. *(landed)* A guarantee of several machines, an `<sce:always>`
+   their guarantees imply over the counts of what crossed each interface (D13). *(landed)* Left of it: a guarantee
+   of several machines in another form (an assumption that reads what the machine sent is D12, step 11); an assumption
    of the order events come in or that one comes (D9), which the product judges meanwhile; and the obligation as a
    kind of ADR 0169 D3 (`composition`), keyed by the two documents and the binding.
 6. Progress over a product: the fairness a binding's promise gives a wire, and every form of a guarantee of a
@@ -646,8 +648,8 @@ of it, refused at that observation with why (ADR 0190, D4).
      is refused by name. *(S20 to S28; landed)*
 12. Left, for a reason of its own:
    - An assumption that reads what the machine sent (D3), by counts of what crossed the interface, and its discharge
-     (D12, the amendment of 2026-12-09). *(landed)* A guarantee over two machines (D9) is still left: a wire's
-     history in the contract.
+     (D12, the amendment of 2026-12-09). *(landed)* An `<sce:always>` over several machines by composition (D13,
+     the amendment of 2026-12-09). *(landed)* A guarantee of several machines in another form is still left.
 
 ## Amended: a family of sessions (2026-12-09)
 
@@ -1045,8 +1047,8 @@ said by TLC's account alone, which names actions and variables and no line of a 
   what was sent by what had come keeps holding from where the guarantee is read back to an arrival before it, which
   is why no other form discharges: a negation, or a bound the other way, may hold at the end of a macrostep and not
   inside it.
-- Left: a guarantee over two machines by composition, and an assumption of the order events come in or that one
-  comes (D9), which the product judges meanwhile.
+- Left: a guarantee over two machines by composition (D13 builds the `<sce:always>` of it), and an assumption of
+  the order events come in or that one comes (D9), which the product judges meanwhile.
 - Tests: `counts_of_what_crossed_the_interface_take_every_step` and
   `a_count_is_read_compared_with_one_of_the_other_side_alone` (`formal/properties.rs`),
   `an_assumption_over_counts_is_discharged_by_what_its_sender_sent_and_had_come`,
@@ -1055,3 +1057,54 @@ said by TLC's account alone, which names actions and variables and no line of a 
   over counts are written inline in the tests, so no fixture changes.
 - Migration: none. A properties document that reads no count is written as it was, and one that reads a count was
   refused before.
+
+## Amendment, 2026-12-09: a guarantee of several machines by composition (D13)
+
+- Requested by: order step 5. D9 refused a guarantee of the deployment that reads two machines, since what two
+  machines hold together is no consequence of what each keeps alone until the contracts speak of the history of a
+  wire. D12 gave the contracts that history, as counts of what crossed each interface.
+- **D13. An `<sce:always>` of the deployment that reads several machines holds where what their guarantees admit,
+  at every count the wires allow, meets it.** The module of the discharges (D9) states `Joined<n>`: over each
+  member's last observation as far as a condition reads it (its states, its sends by where they go and their event,
+  and the boolean `<data>` it reads), and over each count the members' guarantees read, wherever
+  - every `<sce:always>` guarantee of each member the condition reads holds of that member's observation and counts,
+    each guarantee that reads nothing else being one (`Joined<n>Kept<k>`), and
+  - what came of each event to a member is at most what its one sender sent, where a guarantee reads that sender's
+    count too (`Joined<n>Admitted`),
+
+  the guarantee holds. TLC decides it in the module's one state. The guarantee then holds of the deployment at
+  every size of it, within the bounds each member it rests on was judged alone within, and a second line names the
+  guarantees it rests on and the discharges of what those members assume; it is not judged where a guarantee it
+  rests on does not hold as its machine was judged alone, or where a discharge of an assumption of those members
+  does not stand, the reason named, nor where the statement does not hold, which route (b) then judges. Each part
+  of it made stronger in turn is stated too (`Joined<n>Stronger<j>`, ADR 0115 D15): where one holds, it is vacuous.
+- The form. The condition reads each machine by its name: `<machine>.In()`, `<machine>.sent()` of a destination
+  and an event, and a boolean `<data>` it publishes, over which a statement of every observation is finite. An
+  integer `<data>` and the data a send carries are refused by name, and so is a guarantee of several machines in
+  another form: an `<sce:step>` reads the observation before of each, which no moment of another machine is held
+  to, and progress is discharged by no guarantee of safety. A guarantee of a member that reads anything else (an
+  integer `<data>`, `_event`, the data a send carries, an observer, `previous()`, or a count compared with
+  anything but a count) is no premise, and the statement rests on the others.
+- Why it is sound: D10 and D12. Each guarantee a statement rests on is an invariant of its member's module, its
+  counts taking every step, so it holds at every state of the member once it has made an observation. Every
+  behaviour of the deployment, projected on a member, is a behaviour of it judged alone under the assumptions its
+  discharges hold it to (D10), so each premise holds of the member's last observation and counts at every moment
+  of the deployment. A wire forges and repeats nothing (D6), so what had come of an event to a member when its
+  macrostep began is at most what came, and that at most what its one sender sent. Every comparison a premise
+  makes is of two counts, and the guarantee reads none, so whether the premises and the wires allow a moment
+  depends on how the counts are ordered alone, and every such order is found among the values from 0 to their
+  number. A count of what was sent is held at one past the most events that come (D12), and every comparison is
+  with a count of what came, so it reads as it would of the count unheld. The statement ranges over every
+  observation that differs in nothing it reads, the members' among them, so where it holds the guarantee holds at
+  each moment at which each member it reads has made an observation. It holds within the bounds the members were
+  judged alone within, since a premise is known of the behaviours those bounds reach.
+- Left: a guarantee of several machines in another form, and an assumption of the order events come in or that one
+  comes (D9), which the product judges meanwhile.
+- Tests: `a_guarantee_of_several_machines_is_stated_over_their_guarantees`,
+  `a_premise_reads_only_what_a_statement_of_several_machines_ranges_over` and
+  `what_a_guarantee_of_several_machines_cannot_read_is_refused_by_name` (`formal/properties/composition.rs`),
+  `a_guarantee_of_several_machines_rests_on_what_holds_of_each` and
+  `a_guarantee_of_several_machines_is_said_as_its_statement_answered` (`formal/verdicts/composition.rs`), and the
+  lending deployment of `lend_properties.scxml` in the formal models gate, judged over the product and by
+  composition, its holder with and without its defect.
+- Migration: none. A guarantee of several machines was refused before.
