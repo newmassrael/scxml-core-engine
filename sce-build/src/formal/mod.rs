@@ -102,6 +102,10 @@
 //! - [`obligations`]: the obligations the generator derives of a set of
 //!   documents, each by its name, its statement, its dischargers, its inputs
 //!   and its key: `sce-codegen formal obligations` (ADR 0169, D5).
+//! - [`costs`]: what a call of each algorithm and a macrostep of each
+//!   statechart of a set of documents costs at most, its term and its value
+//!   at the build's limits beside its budgets: `sce-codegen formal costs`
+//!   (ADR 0169, D2 item 5).
 //! - [`allowlist`]: what a downstream repository may hold beside its
 //!   documents, generated, a seam's body or exempted with its reason, judged
 //!   at the revision of SCE it pins: `sce-codegen formal allowlist`
@@ -114,6 +118,7 @@ pub mod allowlist;
 pub mod apalache;
 pub mod behaviour;
 pub mod cbmc;
+pub mod costs;
 pub mod coverage;
 pub mod discharge;
 mod document_flat;

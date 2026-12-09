@@ -895,6 +895,19 @@ line per obligation; under `--error-format=json` the manifest is one line of JSO
 (`schemas/sce-obligations.v1.schema.json`), a build output that is never committed. No tool is run. A statechart
 with no model is `formal/no-translation` (exit 7).
 
+What a call of each algorithm and a macrostep of each statechart costs at most is listed by `sce-codegen formal costs
+<document>...` (docs/adr/0169, D2 item 5), at the build's limits and the variant `--features` selects, read as
+`generate` reads it (`-I/--include-dir`, `--host-processor`, `--host-invoker`, `--deploy`). Each cost is a term
+in ticks over the bounds its document states, with its value at the build's limits and each budget it is held to: the
+one its document declares (`<sce:budget ticks="N"/>` in an algorithm's signature or under a statechart's root), or the
+default of its kind (2^24 ticks for a call, 2^26 for a macrostep), and under `--deploy` the deployment's
+`reaction_budget_ticks`. A macrostep is listed with the most microsteps the bound of its internal queue admits, or why
+it has no bound, and each transition with what it costs when it is tested and taken, by its state and its event: the
+term a deployment sizes a reaction by. A person reads one line per cost and a count of what is past a budget; under
+`--error-format=json` the listing is one line of JSON on stdout (`schemas/sce-costs.v1.schema.json`), a build output
+that is never committed. The listing refuses nothing: `generate` and `check` refuse a cost past its budget as
+`obligation/cost-over-budget`.
+
 A repository downstream of this one is held to what it may hold by `sce-codegen formal allowlist --manifest
 <allowlist.json>` (docs/adr/0169, D13 and D14, and its amendment of 2026-12-07), run at the revision of SCE it pins,
 at its own gate. The manifest (`schemas/sce-formal-allowlist.v1.schema.json`) names the repository's seams manifest

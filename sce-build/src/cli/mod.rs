@@ -18416,6 +18416,31 @@ enum FormalCommand {
         #[command(flatten)]
         reading: ReadingArgs,
     },
+    /// List what a call of each algorithm and a macrostep of each statechart
+    /// costs at most (docs/adr/0169, D2 item 5): its term over the bounds its
+    /// document states, the term's value at the build's limits, and each
+    /// budget it is held to, the document's or its kind's default and, under
+    /// `--deploy`, the deployment's budget of a reaction. A macrostep is listed
+    /// with the most microsteps the bound of its internal queue admits, or why
+    /// it has no bound, and each transition with what it costs when it is
+    /// tested and taken, by its state and its event. A person reads one line
+    /// per cost; with `--error-format=json` the listing is one line of JSON
+    /// (`schemas/sce-costs.v1.schema.json`), a build output never committed.
+    /// A document its parser refuses leaves with its own diagnostic. Nothing
+    /// is refused for a cost past its budget here: `generate` and `check`
+    /// refuse it.
+    Costs {
+        /// The documents, each by its path.
+        #[arg(required = true)]
+        documents: Vec<PathBuf>,
+        /// The variant each statechart is read as, as `sce-codegen model
+        /// --features` takes them: comma-separated, `--features` alone for
+        /// the variant with no feature on.
+        #[arg(long, value_delimiter = ',', num_args = 0.., value_name = "FEATURE")]
+        features: Option<Vec<String>>,
+        #[command(flatten)]
+        reading: ReadingArgs,
+    },
     /// Judge a downstream repository against its allowlist (docs/adr/0169,
     /// D13 and D14, and the amendment of 2026-12-07), at the revision of SCE
     /// it pins.
@@ -19115,6 +19140,32 @@ fn cmd_formal(judge: FormalCommand) {
                 ErrorFormat::Json => out_line(
                     &serde_json::to_string(&manifest)
                         .expect("an obligation manifest is JSON: texts, numbers and lists"),
+                ),
+            }
+        }
+        FormalCommand::Costs {
+            documents,
+            features,
+            reading,
+        } => {
+            use crate::formal::{costs, properties::Unread};
+            let features = selected_features(features);
+            let listing = match costs::derive(&documents, features.as_deref(), reading.reading()) {
+                Ok(listing) => listing,
+                Err(Unread::Document(refused)) => {
+                    current_error_format().emit_and_exit(&*refused, "")
+                }
+                Err(Unread::Formal(err)) => leave(err),
+            };
+            match current_error_format() {
+                ErrorFormat::Human => {
+                    for line in costs::listing(&listing) {
+                        out_line(&line);
+                    }
+                }
+                ErrorFormat::Json => out_line(
+                    &serde_json::to_string(&listing)
+                        .expect("a cost listing is JSON: texts, numbers and lists"),
                 ),
             }
         }

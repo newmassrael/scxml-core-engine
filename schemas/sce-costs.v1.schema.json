@@ -1,0 +1,250 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-costs.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE cost listing (wire schema v1)",
+  "description": "What a call of each algorithm and a macrostep of each statechart of a set of documents costs at most, in ticks (docs/adr/0169, D2 item 5, and its amendment of 2026-12-09 on the cost of a macrostep): written by `sce-codegen --error-format=json formal costs` on stdout as one line, from sce-build/src/formal/costs.rs. Each cost is a term over the bounds its document states, the term's value at the build's limits, each bound the term reads with its value, and each budget it is held to with whether the value is within it. A statechart's macrostep is listed with the most microsteps the bound of its internal queue admits, or why it has no bound, what one microstep costs, and what each transition costs when it is tested and taken, by its state and its event. A value is written in decimal as a string, for it may pass 2^53. The listing judges nothing: `generate` and `check` refuse a cost past its budget (`obligation/cost-over-budget`). The listing is a build output and is never committed (docs/adr/0097). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "listing",
+    "v",
+    "generator",
+    "features",
+    "documents"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "listing": {
+      "const": "sce-costs"
+    },
+    "v": {
+      "const": 1
+    },
+    "generator": {
+      "description": "Digest of the sources of the generator that computed the listing, the value `sce-codegen --version` reports in parentheses, or `unavailable` on a build that could not read its sources.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{64}|unavailable)$"
+    },
+    "features": {
+      "description": "The features that select the variant each statechart is read as (`--features`), or null where each is read as written.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "document",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "description": "The document, by the path it was given as.",
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "description": "The `sce:kind` it was read as.",
+            "type": "string",
+            "minLength": 1
+          },
+          "call": {
+            "description": "What a call of an algorithm costs; absent for a document of another kind.",
+            "$ref": "#/definitions/cost"
+          },
+          "macrostep": {
+            "description": "What a macrostep of a statechart costs; absent for a document of another kind.",
+            "$ref": "#/definitions/macrostep"
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "decimal": {
+      "description": "A number of ticks in decimal, or null where the term reads a length nothing bounds.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+$"
+    },
+    "cost": {
+      "type": "object",
+      "required": [
+        "term",
+        "value",
+        "bounds",
+        "budgets"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "term": {
+          "description": "The term, as a refusal prints it: a polynomial in the bounds with natural coefficients, or the max of several.",
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "$ref": "#/definitions/decimal"
+        },
+        "bounds": {
+          "description": "Each bound the term reads, once: a length `|x|` or a limit's name, with its value at the build, or null where nothing bounds it.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "budgets": {
+          "description": "Each budget the term is held to: the one its document declares or its kind's default, and for a macrostep under a deployment, the deployment's budget of a reaction.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "ticks",
+              "from",
+              "within"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "ticks": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "from": {
+                "enum": [
+                  "declared",
+                  "default",
+                  "deployment"
+                ]
+              },
+              "within": {
+                "description": "Whether the term's value is at most the budget; null where the term has no value.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "macrostep": {
+      "type": "object",
+      "required": [
+        "microsteps",
+        "eventless_depth",
+        "internal_events",
+        "unbounded",
+        "microstep",
+        "cost",
+        "transitions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "microsteps": {
+          "description": "The most microsteps a macrostep takes, (1 + D) x (1 + E); null where the macrostep has no length.",
+          "$ref": "#/definitions/decimal"
+        },
+        "eventless_depth": {
+          "description": "D, the most eventless transitions one chain of microsteps takes; null where the macrostep has no length.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "internal_events": {
+          "description": "E, the most internal events one macrostep takes; null where the macrostep has no length.",
+          "$ref": "#/definitions/decimal"
+        },
+        "unbounded": {
+          "description": "Why a macrostep has no length; null where it has one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "microstep": {
+          "description": "The term of what one microstep costs at most.",
+          "type": "string",
+          "minLength": 1
+        },
+        "cost": {
+          "description": "What a macrostep costs; null where it has no length.",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/cost"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transitions": {
+          "description": "What each transition costs when it is tested and taken, by its state, its event and its place among the state's transitions.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "state",
+              "event",
+              "index",
+              "term",
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "type": "string",
+                "minLength": 1
+              },
+              "event": {
+                "description": "The event descriptor it takes, empty for an eventless one.",
+                "type": "string"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "term": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "$ref": "#/definitions/decimal"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
