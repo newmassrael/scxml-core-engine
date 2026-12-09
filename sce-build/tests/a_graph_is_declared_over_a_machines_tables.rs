@@ -666,9 +666,9 @@ fn an_end_of_an_arc_that_is_no_vertex_is_refused() {
         "graph/endpoint-type-mismatch",
         &[
             (
-                graph_with(r#"tail="key" head="row == 1""#).as_str(),
+                graph_with(r#"tail="key" head="row === 1""#).as_str(),
                 "",
-                "head=\"row == 1\"",
+                "head=\"row === 1\"",
             ),
             (
                 graph_with(r#"tail="label" head="row""#).as_str(),
@@ -696,7 +696,7 @@ fn a_weight_that_is_no_unsigned_integer_is_refused() {
                 "weight=\"delta\"",
             ),
             (
-                graph_with(r#"tail="key" head="row" weight="row == 1""#).as_str(),
+                graph_with(r#"tail="key" head="row" weight="row === 1""#).as_str(),
                 "",
                 "a weight is a value of an unsigned integer type",
             ),
