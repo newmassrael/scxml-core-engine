@@ -4728,12 +4728,13 @@ mod tests {
         }
     }
 
-    /// docs/adr/0214, D9 to D17: the module of the discharges extends
+    /// docs/adr/0214, D9 to D18: the module of the discharges extends
     /// `Effects`, so it defines no operator a module of the semantics
     /// `Effects` extends defines, which SANY refuses as a symbol defined
     /// twice. Read over a deployment of each kind of discharge, of what is
     /// sent, of what keeps coming, of counts over a wire and over a causal
-    /// group, of an order of events and of a guarantee of several machines.
+    /// group, of an order of events, of a guarantee of several machines and
+    /// of one of progress through a guarantee of progress of each kind.
     /// Turns red if an operator the discharges write takes a name of those
     /// modules, as `Held` of `Checked.tla` would, or if a kind of
     /// discharge is no longer written by the deployments read.
@@ -4748,6 +4749,14 @@ mod tests {
             talk("talk_composed_exploration.scxml"),
             read("order_properties.scxml", "order_composed_exploration.scxml"),
             read("lend_properties.scxml", "lend_composed_exploration.scxml"),
+            lending(
+                r#"<sce:recurs req="KEEPER-2" cond="In('free')" unless="In('lent')"/>
+                <sce:leads-to req="KEEPER-3" from="In('lent')" to="In('free')"/>"#,
+                "",
+                r#"<sce:recurs req="LEND-2" cond="keeper.In('free') || holder.holds"/>
+                <sce:leads-to req="LEND-3" from="keeper.In('lent')"
+                    to="keeper.In('free') || holder.holds"/>"#,
+            ),
         ]
         .iter()
         .map(|documents| write(documents).expect("a composition"))
@@ -4763,7 +4772,16 @@ mod tests {
             .iter()
             .flat_map(|composition| crate::formal::properties::tests::defined(&composition.text))
             .collect();
-        for operator in ["DischargeInit", "DischargeNext", SPEC] {
+        for operator in [
+            "DischargeInit",
+            "DischargeNext",
+            SPEC,
+            "Joined1Through1",
+            "Joined1Recurs1",
+            "Joined1Unless1",
+            "Joined2From2",
+            "Joined2To2",
+        ] {
             assert!(ours.contains(operator), "{operator} in {ours:?}");
         }
         for kind in [
