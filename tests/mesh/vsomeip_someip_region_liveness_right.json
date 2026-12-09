@@ -1,5 +1,5 @@
 {
-  "_comment": "SCE Mesh §16.4 / RFC F.X-3 Stage D — runtime vsomeip config for the brake_right_part SCE binary (sce-mesh-worker netns, 172.16.10.2). Mirror of the left-side config: hosts `brake_region_liveness_brake_right_part_sce` (F.X-2 consolidated SCE app), offers service 0x8181 on reliable port 30572, and the codegen-emitted register_availability_handler observes the sibling left binary's 0x8180. Same SD multicast group + pinned timings as the left side.",
+  "_comment": "SCE Mesh §16.4 / RFC F.X-3 Stage D — runtime vsomeip config for the brake_right_part SCE binary (worker's network namespace, 172.16.10.2). Mirror of the left-side config: hosts `brake_region_liveness_brake_right_part_sce` (F.X-2 consolidated SCE app), offers service 0x8181 on reliable port 30572, and the codegen-emitted register_availability_handler observes the sibling left binary's 0x8180. Same SD multicast group + pinned timings as the left side.",
   "network": "sce_someip_region_liveness_right",
   "unicast": "172.16.10.2",
   "routing": "brake_region_liveness_brake_right_part_sce",

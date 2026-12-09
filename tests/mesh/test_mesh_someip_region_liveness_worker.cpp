@@ -3,7 +3,7 @@
 //
 // SCE Mesh §16.4 / §16.7 row 13 — region-partition liveness E2E (SOME/IP), worker side.
 //
-// Hosts the `brake_right_part` SCE binary (sce-mesh-worker netns,
+// Hosts the `brake_right_part` SCE binary (worker's network namespace,
 // 172.16.10.2). Brings up the consolidated SCE app
 // `brake_region_liveness_brake_right_part_sce` so its §16.4 liveness
 // service (0x8181) is offered over SOMEIP-SD, lets the orchestrator's

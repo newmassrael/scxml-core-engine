@@ -3,7 +3,7 @@
 //
 // SCE Mesh §16.7 row 8 — machine-level liveness E2E (SOME/IP), worker side.
 //
-// Hosts the `beta_machine_liveness` SCE binary (sce-mesh-worker netns,
+// Hosts the `beta_machine_liveness` SCE binary (worker's network namespace,
 // 172.16.10.2). Brings up the consolidated SCE app
 // `beta_machine_liveness_sce` so its §16.7 row 8 liveness service
 // (0x8281) is offered over SOMEIP-SD, lets the orchestrator's

@@ -4,7 +4,7 @@
 // SCE Mesh §9.6 Session 5c — SOME/IP donedata two-host roundtrip (worker).
 //
 // Listener half. Hosts THREE worker machines (param / content / nested)
-// in one process inside the `sce-mesh-worker` netns (172.16.10.2),
+// in one process inside the worker's network namespace (172.16.10.2),
 // mirroring the custom_tcp + zenoh donedata fixtures' three-router
 // shape. vsomeip 3.x supports multiple applications per process; one
 // of them runs the routing manager (selected by config's `routing`
