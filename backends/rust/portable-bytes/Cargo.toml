@@ -21,6 +21,10 @@ path = "src/lib.rs"
 # storage of a type that names Inline (docs/adr/0086, section 16.3).
 default = []
 alloc = []
+# Count the steps a map's operations take (`steps`), for a test that holds
+# each to the cost it declares (docs/adr/0169, R4): a measurement, never a
+# product build's, since every operation writes the one global count.
+count-steps = []
 
 [dependencies]
 # Fixed-capacity inline storage for the no-alloc form. Workspace-pinned so
@@ -30,6 +34,12 @@ heapless.workspace = true
 # as `decimal`, the name a generated unit holds a decimal by. A crate of its own so
 # the module Verus proves is alone in the unit that compiles it.
 sce-decimal = { path = "../decimal" }
+
+[[test]]
+# The steps a lookup, a put and a remove of a map take, counted: a binary of
+# its own, since the count is the process's one.
+name = "a_map_operation_reads_at_most_one_cell_past_its_entries"
+required-features = ["count-steps"]
 
 [[test]]
 # A counting global allocator in a binary of its own: an Inline collection

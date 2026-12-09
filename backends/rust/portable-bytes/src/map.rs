@@ -15,9 +15,11 @@
 //!   the saved form and the snapshot follow: a put links its slot last, a
 //!   replace leaves the links alone, and a remove unlinks its slot;
 //! * **an open-addressing index** from the hash of a key to its slot, of twice
-//!   the bound, probed linearly, with tombstones a put reuses and a rebuild
-//!   clears once they outnumber the live entries; or, in [`Linear`] storage,
-//!   no index, a lookup comparing the key with each key the map holds.
+//!   the bound, probed linearly, a remove moving back the cells after its key
+//!   in place of leaving a tombstone (Algorithm R, D8 as amended 2026-12-09),
+//!   so an operation reads at most one cell past the entries held; or, in
+//!   [`Linear`] storage, no index, a lookup comparing the key with each key
+//!   the map holds.
 //!
 //! A map whose type names the comparison its keys are walked in
 //! (docs/adr/0207, D1), its order `O` ([`MapOrder`]), is walked in that
@@ -546,12 +548,8 @@ fn home(hash: u64, len: usize) -> usize {
 
 /// The end of a list of slots: the link to no slot ([`link_to`]).
 const NIL: u32 = 0;
-/// An index cell no key ever took.
+/// An index cell that names no slot.
 const EMPTY: u32 = 0;
-/// An index cell whose key was removed: a probe goes on past it, and a put
-/// may take it. No slot's link is this, which the bound of a map keeps apart
-/// (`BoundedMap::NUMBERED`).
-const TOMBSTONE: u32 = u32::MAX;
 
 /// The link to the slot numbered `slot`, as a list of slots and a cell of the
 /// index hold it: its number and one, so that [`NIL`] and [`EMPTY`] are 0 and
@@ -919,7 +917,7 @@ mod storage {
     use core::marker::PhantomData;
     use core::ptr::NonNull;
 
-    use super::{hash_of, home, same_key, slot_number, MapKey, MapSeed, EMPTY, NIL, TOMBSTONE};
+    use super::{hash_of, home, same_key, slot_number, MapKey, MapSeed, EMPTY, NIL};
     use crate::list_storage::{ElementStore, InlineElements};
 
     /// The cells of an index written zero are every one `EMPTY`
@@ -1070,7 +1068,7 @@ mod storage {
     }
 
     /// The cells of a map's index, each the link to the slot of a key
-    /// (`link_to`), `EMPTY` or `TOMBSTONE`.
+    /// (`link_to`), or `EMPTY`.
     pub trait CellStore: Sized {
         /// The cells of a map that holds nothing, every one `EMPTY`.
         const VACANT: Self;
@@ -1095,8 +1093,10 @@ mod storage {
     pub enum Lookup<P, H> {
         /// The key, in the slot `slot` links to, held at `place` by the index.
         Found { slot: u32, place: P },
-        /// Not the key; the key's stamp, which a put of it keeps in its slot.
-        Absent(H),
+        /// Not the key: the key's stamp, which a put of it keeps in its slot,
+        /// and the empty cell the search stopped at, where the index has
+        /// cells, which the put takes without probing again.
+        Absent { stamp: H, vacant: Option<usize> },
     }
 
     /// How a map whose slots are stamped `H` finds the slot of a key. Each
@@ -1125,7 +1125,9 @@ mod storage {
         ) -> Lookup<Self::Place, H>;
         /// Take in the entry the map has just linked into its order at `at`,
         /// stamped as [`Self::find`] answered, the map holding `live` entries
-        /// before it and limited to `limit` (`BoundedMap::limit`).
+        /// before it and limited to `limit` (`BoundedMap::limit`), at
+        /// `vacant`, the empty cell that search stopped at, where it answered
+        /// one and nothing was entered or let go since.
         fn enter<K, V, G>(
             &mut self,
             slots: &[Slot<K, V, H, G>],
@@ -1133,16 +1135,11 @@ mod storage {
             at: u32,
             live: usize,
             limit: usize,
+            vacant: Option<usize>,
         );
         /// Let go of the key found at `place`, whose slot the map has taken out
-        /// of its order, the map now holding `live` entries.
-        fn leave<K, V, G>(
-            &mut self,
-            slots: &[Slot<K, V, H, G>],
-            head: u32,
-            place: Self::Place,
-            live: usize,
-        );
+        /// of its order.
+        fn leave<K, V, G>(&mut self, slots: &[Slot<K, V, H, G>], place: Self::Place);
         /// Hold no key, the storage kept.
         fn empty(&mut self);
         /// Stamp each entry again under `seed` and take them all in again.
@@ -1162,28 +1159,31 @@ mod storage {
             live: usize,
             limit: usize,
         );
-        /// How many cells a removed key left that a rebuild has not cleared.
+        /// How many cells of the index name a slot, or `None` for an index
+        /// that keeps no cells.
         #[cfg(test)]
-        fn tombstones(&self) -> u32;
+        fn occupied(&self) -> Option<usize>;
     }
 
     /// An open-addressing index (docs/adr/0108, D8): the cells `C`, twice the
     /// bound at most, so a full map leaves it half empty, probed linearly from
-    /// the cell a key's hash starts at, and how many of them are tombstones,
-    /// which a put reuses and a rebuild clears once they outnumber the live
-    /// entries. Each slot's stamp is its key's hash under the map's seed.
+    /// the cell a key's hash starts at. A remove leaves no tombstone: it moves
+    /// back the cells after the key's that their probes allow, to the next
+    /// empty one (Knuth, *The Art of Computer Programming*, vol. 3, section
+    /// 6.4, Algorithm R), so every cell that names a slot names a live entry and
+    /// a probe reads at most the entries held and one empty cell (D8 as amended
+    /// 2026-12-09). Each slot's stamp is its key's hash under the map's seed.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Hashed<C> {
         pub(super) cells: C,
-        pub(super) tombstones: u32,
     }
 
     impl<C: CellStore> Hashed<C> {
         /// The index again, `len` cells long, with every entry linked from
-        /// `head` at the cell its stamp first probes free and no tombstone left.
+        /// `head` at the first empty cell its stamp probes.
         fn rebuild<K, V, G>(&mut self, slots: &[Slot<K, V, u64, G>], head: u32, len: usize) {
+            crate::steps::add(len as u64);
             self.cells.reset(len);
-            self.tombstones = 0;
             if len == 0 {
                 return;
             }
@@ -1191,8 +1191,10 @@ mod storage {
             while at != NIL {
                 let slot = &slots[slot_number(at)];
                 let mut cell = home(slot.stamp, len);
+                crate::steps::add(1);
                 while self.cells.cell(cell) != EMPTY {
                     cell = if cell + 1 == len { 0 } else { cell + 1 };
+                    crate::steps::add(1);
                 }
                 self.cells.set_cell(cell, at);
                 at = slot.next;
@@ -1218,21 +1220,20 @@ mod storage {
     impl<C: CellStore + PartialEq> KeyIndex<u64> for Hashed<C> {
         const VACANT: Self = Self {
             cells: <C as CellStore>::VACANT,
-            tombstones: 0,
         };
         type Place = usize;
 
         unsafe fn write_vacant(dst: *mut Self) {
-            // SAFETY: the caller's contract, for each field of the index in
-            // turn, written through its own address.
+            // SAFETY: the caller's contract, for the index's one field,
+            // written through its own address.
             unsafe {
                 C::write_vacant(core::ptr::addr_of_mut!((*dst).cells));
-                core::ptr::addr_of_mut!((*dst).tombstones).write(0);
             }
         }
 
-        /// The probe from the cell the key's hash starts at, past tombstones
-        /// and the cells of other keys, to the key or to an empty cell.
+        /// The probe from the cell the key's hash starts at, past the cells of
+        /// other keys, to the key or to an empty cell, which an absent key's
+        /// put then takes.
         fn find<K: MapKey, V, G, Q: MapKey + ?Sized>(
             &self,
             seed: &MapSeed,
@@ -1244,33 +1245,39 @@ mod storage {
             let len = self.cells.cell_count();
             let mut cell = home(hash, len);
             for _ in 0..len {
-                match self.cells.cell(cell) {
-                    EMPTY => break,
-                    TOMBSTONE => {}
-                    at => {
-                        let slot = &slots[slot_number(at)];
-                        let found = slot.stamp == hash
-                            && slot
-                                .entry
-                                .as_ref()
-                                .is_some_and(|(held, _)| same_key(held, key));
-                        if found {
-                            return Lookup::Found {
-                                slot: at,
-                                place: cell,
-                            };
-                        }
-                    }
+                crate::steps::add(1);
+                let at = self.cells.cell(cell);
+                if at == EMPTY {
+                    return Lookup::Absent {
+                        stamp: hash,
+                        vacant: Some(cell),
+                    };
+                }
+                let slot = &slots[slot_number(at)];
+                let found = slot.stamp == hash
+                    && slot
+                        .entry
+                        .as_ref()
+                        .is_some_and(|(held, _)| same_key(held, key));
+                if found {
+                    return Lookup::Found {
+                        slot: at,
+                        place: cell,
+                    };
                 }
                 cell = if cell + 1 == len { 0 } else { cell + 1 };
             }
-            Lookup::Absent(hash)
+            Lookup::Absent {
+                stamp: hash,
+                vacant: None,
+            }
         }
 
-        /// Room for one more occupied cell, at most half of the index occupied
-        /// while it can still grow: an index that grows is built again with
-        /// every entry, this one last; otherwise the entry takes the first
-        /// tombstone or empty cell its probe meets.
+        /// Room for one more entry, at most half of the index occupied while it
+        /// can still grow: an index that grows is built again with every entry,
+        /// this one last; otherwise the entry takes the empty cell the search
+        /// for its key stopped at, `vacant`, and probes for the first empty
+        /// cell only where it was handed none.
         fn enter<K, V, G>(
             &mut self,
             slots: &[Slot<K, V, u64, G>],
@@ -1278,20 +1285,24 @@ mod storage {
             at: u32,
             live: usize,
             limit: usize,
+            vacant: Option<usize>,
         ) {
-            let occupied = live + self.tombstones as usize + 1;
-            let len = self.length_for(occupied, limit.saturating_mul(2));
+            let len = self.length_for(live + 1, limit.saturating_mul(2));
             if len != self.cells.cell_count() {
                 self.rebuild(slots, head, len);
                 return;
             }
+            if let Some(cell) = vacant.filter(|&cell| cell < len) {
+                crate::steps::add(1);
+                if self.cells.cell(cell) == EMPTY {
+                    self.cells.set_cell(cell, at);
+                    return;
+                }
+            }
             let mut cell = home(slots[slot_number(at)].stamp, len);
             for _ in 0..len {
-                let held = self.cells.cell(cell);
-                if held == EMPTY || held == TOMBSTONE {
-                    if held == TOMBSTONE {
-                        self.tombstones -= 1;
-                    }
+                crate::steps::add(1);
+                if self.cells.cell(cell) == EMPTY {
                     self.cells.set_cell(cell, at);
                     return;
                 }
@@ -1302,29 +1313,50 @@ mod storage {
             self.rebuild(slots, head, len);
         }
 
-        fn leave<K, V, G>(
-            &mut self,
-            slots: &[Slot<K, V, u64, G>],
-            head: u32,
-            place: usize,
-            live: usize,
-        ) {
-            self.cells.set_cell(place, TOMBSTONE);
-            self.tombstones += 1;
-            if self.tombstones as usize > live {
-                let len = self.cells.cell_count();
-                self.rebuild(slots, head, len);
+        /// Let go of the key at `place` by Algorithm R: walk the cells after
+        /// it to the next empty one, and move back into the cell left free
+        /// each key whose probe starts outside the cells from there to where it
+        /// stands, cyclically, so that its probe would otherwise stop at the
+        /// free cell short of it; the cell it moved from is then the one left
+        /// free. The cell left free last is emptied. Every key is then reached
+        /// from the cell its probe starts at with no empty cell between, and no
+        /// cell names a slot that holds no entry.
+        fn leave<K, V, G>(&mut self, slots: &[Slot<K, V, u64, G>], place: usize) {
+            let len = self.cells.cell_count();
+            let mut free = place;
+            let mut cell = place;
+            loop {
+                cell = if cell + 1 == len { 0 } else { cell + 1 };
+                if cell == place {
+                    break;
+                }
+                crate::steps::add(1);
+                let at = self.cells.cell(cell);
+                if at == EMPTY {
+                    break;
+                }
+                let start = home(slots[slot_number(at)].stamp, len);
+                let reached_past_free = if free <= cell {
+                    free < start && start <= cell
+                } else {
+                    free < start || start <= cell
+                };
+                if !reached_past_free {
+                    self.cells.set_cell(free, at);
+                    free = cell;
+                }
             }
+            self.cells.set_cell(free, EMPTY);
         }
 
         fn empty(&mut self) {
             let len = self.cells.cell_count();
+            crate::steps::add(len as u64);
             self.cells.reset(len);
-            self.tombstones = 0;
         }
 
         /// Each entry's hash taken again under `seed`, and the index built
-        /// again at its length, no tombstone left.
+        /// again at its length.
         fn restamp<K: MapKey, V, G>(
             &mut self,
             seed: &MapSeed,
@@ -1361,8 +1393,12 @@ mod storage {
         }
 
         #[cfg(test)]
-        fn tombstones(&self) -> u32 {
-            self.tombstones
+        fn occupied(&self) -> Option<usize> {
+            Some(
+                (0..self.cells.cell_count())
+                    .filter(|&cell| self.cells.cell(cell) != EMPTY)
+                    .count(),
+            )
         }
     }
 
@@ -1391,6 +1427,7 @@ mod storage {
         ) -> Lookup<(), ()> {
             let mut at = head;
             while at != NIL {
+                crate::steps::add(1);
                 let slot = &slots[slot_number(at)];
                 if slot
                     .entry
@@ -1404,7 +1441,10 @@ mod storage {
                 }
                 at = slot.next;
             }
-            Lookup::Absent(())
+            Lookup::Absent {
+                stamp: (),
+                vacant: None,
+            }
         }
 
         fn enter<K, V, G>(
@@ -1414,17 +1454,11 @@ mod storage {
             _at: u32,
             _live: usize,
             _limit: usize,
+            _vacant: Option<usize>,
         ) {
         }
 
-        fn leave<K, V, G>(
-            &mut self,
-            _slots: &[Slot<K, V, (), G>],
-            _head: u32,
-            _place: (),
-            _live: usize,
-        ) {
-        }
+        fn leave<K, V, G>(&mut self, _slots: &[Slot<K, V, (), G>], _place: ()) {}
 
         fn empty(&mut self) {}
 
@@ -1446,8 +1480,8 @@ mod storage {
         }
 
         #[cfg(test)]
-        fn tombstones(&self) -> u32 {
-            0
+        fn occupied(&self) -> Option<usize> {
+            None
         }
     }
 
@@ -1902,8 +1936,9 @@ pub struct MapFound<G, H>(Found<G, H>);
 enum Found<G, H> {
     /// The key's entry is at this position.
     At(MapCursor<G>),
-    /// The key is absent; an insert of it keeps this stamp.
-    Vacant(H),
+    /// The key is absent; an insert of it keeps this stamp, and takes the
+    /// empty cell of the index the search stopped at, where it has one.
+    Vacant(H, Option<usize>),
 }
 
 impl<G: Copy, H> MapFound<G, H> {
@@ -1916,7 +1951,7 @@ impl<G: Copy, H> MapFound<G, H> {
     pub fn position(&self) -> Option<MapCursor<G>> {
         match self.0 {
             Found::At(at) => Some(at),
-            Found::Vacant(_) => None,
+            Found::Vacant(..) => None,
         }
     }
 }
@@ -1989,9 +2024,10 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
     /// The bound the type declares.
     pub const CAPACITY: usize = N;
 
-    /// A bound the link to each slot holds ([`link_to`]), with [`NIL`] and
-    /// [`TOMBSTONE`] apart: named where a map is built, so a bound past it does
-    /// not compile.
+    /// A bound the link to each slot holds as a `u32` ([`link_to`]), with
+    /// [`NIL`] apart and the largest value left unused, the bound C11's map
+    /// holds too: named where a map is built, so a bound past it does not
+    /// compile.
     const NUMBERED: () = assert!(N < (u32::MAX - 1) as usize, "a map's bound is a uint32");
 
     /// The empty map, its keys hashed under `seed`.
@@ -2104,6 +2140,7 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
     /// first, but a slot retired, which no put takes again; in every other its
     /// slots are given back.
     pub fn clear(&mut self) {
+        crate::steps::add(self.slots.taken().len() as u64);
         let mut free = NIL;
         if <S::Generation as storage::Generation>::KEPT {
             for (number, slot) in self.slots.taken_mut().iter_mut().enumerate().rev() {
@@ -2304,6 +2341,7 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
         } else {
             slots[place].prev
         };
+        crate::steps::add(live.saturating_sub(place) as u64);
         let mut position = live;
         while position > place {
             slots[position].prev = slots[position - 1].prev;
@@ -2345,6 +2383,9 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
     /// that stood before and after it are linked to each other.
     fn unplace(&mut self, at: u32) {
         let live = self.len();
+        // The positions scanned to the slot's and those moved after it: every
+        // position of the order, once.
+        crate::steps::add(live as u64);
         let after = self.slot(at).next;
         let slots = self.slots.taken_mut();
         let mut place = 0;
@@ -2429,7 +2470,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
             .find(&self.seed, self.slots.taken(), self.head, key)
         {
             Lookup::Found { slot, .. } => MapFound(Found::At(self.cursor(slot))),
-            Lookup::Absent(stamp) => MapFound(Found::Vacant(stamp)),
+            Lookup::Absent { stamp, vacant } => MapFound(Found::Vacant(stamp, vacant)),
         }
     }
 
@@ -2445,7 +2486,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
 
     /// Key the map by `seed` from now on, its entries and their order as they
     /// were: each entry's hash is taken again under `seed` and the index is
-    /// built again at its length, no tombstone left; a map in [`Linear`]
+    /// built again at its length; a map in [`Linear`]
     /// storage, which hashes no key, keeps the seed to hand on. What a map
     /// built in a const context under a known seed (`with_seed`) is given a
     /// drawn seed by, once the program has one (docs/adr/0108, D8).
@@ -2463,7 +2504,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
             .find(&self.seed, self.slots.taken(), self.head, key)
         {
             Lookup::Found { slot, .. } => Some(slot),
-            Lookup::Absent(_) => None,
+            Lookup::Absent { .. } => None,
         }
     }
 }
@@ -2482,7 +2523,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
     /// [`Self::put`], answering beside its outcome the link to the slot the
     /// key's entry is held in after it, `None` with [`PutOutcome::Full`].
     fn put_link(&mut self, key: K, value: V) -> (PutOutcome, Option<u32>) {
-        let stamp = match self
+        let (stamp, vacant) = match self
             .index
             .find(&self.seed, self.slots.taken(), self.head, &key)
         {
@@ -2492,9 +2533,9 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
                 }
                 return (PutOutcome::Replaced, Some(slot));
             }
-            Lookup::Absent(stamp) => stamp,
+            Lookup::Absent { stamp, vacant } => (stamp, vacant),
         };
-        self.insert_absent(key, value, stamp)
+        self.insert_absent(key, value, stamp, vacant)
     }
 
     /// [`Self::put`] of an entry that stands after every entry the map holds
@@ -2503,7 +2544,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
     /// last whatever the order, and no comparison is called (docs/adr/0207,
     /// D4).
     fn put_last(&mut self, key: K, value: V) -> PutOutcome {
-        let stamp = match self
+        let (stamp, vacant) = match self
             .index
             .find(&self.seed, self.slots.taken(), self.head, &key)
         {
@@ -2513,13 +2554,13 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
                 }
                 return PutOutcome::Replaced;
             }
-            Lookup::Absent(stamp) => stamp,
+            Lookup::Absent { stamp, vacant } => (stamp, vacant),
         };
         let live = self.len();
         if live >= self.limit() {
             return PutOutcome::Full;
         }
-        self.insert_at(key, value, stamp, live).0
+        self.insert_at(key, value, stamp, live, vacant).0
     }
 
     /// [`Self::put`] at the key `found` was searched for, with no search of
@@ -2548,12 +2589,12 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
                 }
                 PutOutcome::Replaced
             }
-            Found::Vacant(stamp) => {
+            Found::Vacant(stamp, vacant) => {
                 debug_assert!(
                     self.link_of(&key).is_none(),
                     "a put through a search that found the key absent finds it absent"
                 );
-                let (outcome, at) = self.insert_absent(key, value, stamp);
+                let (outcome, at) = self.insert_absent(key, value, stamp, vacant);
                 if let Some(at) = at {
                     *found = MapFound(Found::At(self.cursor(at)));
                 }
@@ -2567,26 +2608,35 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
     /// its limit, answering the link to its slot: last in the order of the
     /// puts, and in an order the map's type names at the place a binary
     /// search under its comparison finds ([`Self::place_of`], docs/adr/0207,
-    /// D5). A full map calls no comparison.
-    fn insert_absent(&mut self, key: K, value: V, stamp: S::Stamp) -> (PutOutcome, Option<u32>) {
+    /// D5). A full map calls no comparison. `vacant` is the empty cell of the
+    /// index the search for the key stopped at, which the key takes.
+    fn insert_absent(
+        &mut self,
+        key: K,
+        value: V,
+        stamp: S::Stamp,
+        vacant: Option<usize>,
+    ) -> (PutOutcome, Option<u32>) {
         let live = self.len();
         if live >= self.limit() {
             return (PutOutcome::Full, None);
         }
         let place = if O::PLACES { self.place_of(&key) } else { live };
-        self.insert_at(key, value, stamp, place)
+        self.insert_at(key, value, stamp, place, vacant)
     }
 
     /// Insert `key`, which the map does not hold, under `stamp`, at the
     /// position `place` of its order, the map holding fewer entries than its
     /// limit; a map of the order of the puts links it last, and `place` is
-    /// its count.
+    /// its count. The index takes it at `vacant`, the empty cell the search
+    /// for the key stopped at, where there is one.
     fn insert_at(
         &mut self,
         key: K,
         value: V,
         stamp: S::Stamp,
         place: usize,
+        vacant: Option<usize>,
     ) -> (PutOutcome, Option<u32>) {
         let live = self.len();
         let limit = self.limit();
@@ -2599,7 +2649,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
             self.link_last(at);
         }
         self.index
-            .enter(self.slots.taken(), self.head, at, live, limit);
+            .enter(self.slots.taken(), self.head, at, live, limit, vacant);
         self.live += 1;
         (PutOutcome::Inserted, Some(at))
     }
@@ -2614,6 +2664,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
         let slots = self.slots.taken();
         let (mut low, mut high) = (0, self.len());
         while low < high {
+            crate::steps::add(1);
             let middle = low + (high - low) / 2;
             let before = slots[slot_number(slots[middle].prev)]
                 .entry
@@ -2677,8 +2728,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
         }
         self.free_slot(slot);
         self.live -= 1;
-        let live = self.len();
-        self.index.leave(self.slots.taken(), self.head, place, live);
+        self.index.leave(self.slots.taken(), place);
     }
 }
 
@@ -2817,7 +2867,6 @@ impl<'a, K, V, const N: usize, O> BoundedMap<K, V, N, LentIndexed<'a>, O> {
         let (cells, _) = cells.split_at_mut(needed);
         let mut index = storage::Hashed {
             cells: storage::LentCells::over(cells),
-            tombstones: 0,
         };
         index.empty();
         Ok(Self {
@@ -3749,7 +3798,7 @@ mod tests {
     /// and on a list of its entries in order; after each the two hold the same
     /// entries in the same order, and each key the list holds is found and each
     /// it does not is not. Over a small bound, so the map is full often and its
-    /// tombstones are rebuilt away often.
+    /// removes move cells back often.
     #[test]
     fn order_survives_any_sequence_of_puts_removes_and_clears() {
         any_sequence_keeps_the_order(BoundedMap::<u16, u32, ORDER_BOUND, Inline>::with_seed(SEED));
@@ -3842,7 +3891,9 @@ mod tests {
                 let held = map.slot(at).entry.as_ref().map(|(k, v)| (k, v));
                 assert_eq!(held, Some((key, value)), "step {step}");
             }
-            assert!(map.index.tombstones() <= map.live, "step {step}");
+            if let Some(cells) = map.index.occupied() {
+                assert_eq!(cells, map.len(), "step {step}");
+            }
         }
     }
 
@@ -3886,27 +3937,58 @@ mod tests {
         assert!(distinct >= 3, "{cells:?}");
     }
 
-    /// docs/adr/0108, D8: a rebuild of the index keeps every lookup right.
-    /// Filling and emptying the map again and again leaves tombstones that a
-    /// rebuild clears once they outnumber the live entries; each key is found
-    /// where it is held, under the seed, after every such rebuild.
+    /// docs/adr/0108, D8 as amended 2026-12-09: a remove moves back the cells
+    /// after its key's (Algorithm R) and leaves no tombstone. Keys whose probes
+    /// start at the last cell of the index and at the first, so their run
+    /// wraps past the end, are put and then removed in eight orders; after
+    /// each remove every key left is found where its probe reaches it, every
+    /// key taken out is absent, and the index names as many cells as the map
+    /// holds entries, so no cell outlives its key. Turns red if a key is moved
+    /// back past the cell its probe starts at, if one is left where a probe
+    /// stops short of it, or if a removed key's cell is kept.
     #[test]
-    fn a_rebuild_of_the_tombstones_keeps_every_lookup_right() {
-        const BOUND: usize = 6;
-        let mut map = BoundedMap::<u32, u32, BOUND, Inline>::with_seed(OTHER_SEED);
-        for round in 0..50u32 {
-            for key in 0..BOUND as u32 {
-                assert_eq!(map.put(round * 100 + key, key), PutOutcome::Inserted);
+    fn a_remove_moves_back_the_cells_after_its_key_and_leaves_none_behind() {
+        const BOUND: usize = 8;
+        let len = 2 * BOUND;
+        let mut keys: heapless::Vec<u32, BOUND> = heapless::Vec::new();
+        let mut key = 0u32;
+        while !keys.is_full() {
+            let wanted = if keys.len() % 2 == 0 { len - 1 } else { 0 };
+            if home_of(&OTHER_SEED, key, len) == wanted {
+                keys.push(key).expect("not full");
             }
-            for key in 0..BOUND as u32 - 1 {
-                assert_eq!(map.remove(&(round * 100 + key)), RemoveOutcome::Removed);
-                assert!(map.index.tombstones <= map.live);
-                for later in key + 1..BOUND as u32 {
-                    assert_eq!(map.get(&(round * 100 + later)), Some(&later));
+            key += 1;
+        }
+        // The `step`-th key a rotation removes: 3 is prime to the bound, so
+        // each rotation removes every key once.
+        let removed_at = |rotation: usize, step: usize| keys[(rotation + step * 3) % BOUND];
+        for rotation in 0..BOUND {
+            let mut map = BoundedMap::<u32, u32, BOUND, Inline>::with_seed(OTHER_SEED);
+            for (value, key) in keys.iter().enumerate() {
+                assert_eq!(map.put(*key, value as u32), PutOutcome::Inserted);
+            }
+            for step in 0..BOUND {
+                let gone = removed_at(rotation, step);
+                assert_eq!(
+                    map.remove(&gone),
+                    RemoveOutcome::Removed,
+                    "rotation {rotation}, step {step}"
+                );
+                assert_eq!(
+                    map.index.occupied(),
+                    Some(map.len()),
+                    "rotation {rotation}, step {step}"
+                );
+                for (value, key) in keys.iter().enumerate() {
+                    let removed = (0..=step).any(|done| removed_at(rotation, done) == *key);
+                    let held = (!removed).then_some(value as u32);
+                    assert_eq!(
+                        map.get(key).copied(),
+                        held,
+                        "rotation {rotation}, step {step}, key {key}"
+                    );
                 }
             }
-            let last = round * 100 + BOUND as u32 - 1;
-            assert_eq!(map.remove(&last), RemoveOutcome::Removed);
             assert!(map.is_empty());
         }
     }
@@ -4093,7 +4175,7 @@ mod tests {
         BoundedSet::with_seed(MapSeed::from_halves(0, 0));
 
     /// The empty map a const context builds under the zero seed is zero in
-    /// every field: no slot linked, none free, no entry or tombstone counted,
+    /// every field: no slot linked, none free, no entry counted,
     /// and every cell of its index empty, the link to no slot and the empty
     /// cell both being 0. In inline storage, under every configuration of the
     /// crate's features, its index is held whole and zero, so a `static`
@@ -4105,19 +4187,19 @@ mod tests {
         {
             let map = &HELD;
             assert_eq!((map.head, map.tail, map.free), (0, 0, 0));
-            assert_eq!((map.live, map.index.tombstones), (0, 0));
+            assert_eq!(map.live, 0);
             assert_eq!(map.seed, MapSeed::from_halves(0, 0));
             assert!(map.slots.is_empty());
             assert!((0..map.index.cells.cell_count()).all(|cell| map.index.cells.cell(cell) == 0));
             let set = &HELD_SET.0;
             assert_eq!((set.head, set.tail, set.free), (0, 0, 0));
-            assert_eq!((set.live, set.index.tombstones), (0, 0));
+            assert_eq!(set.live, 0);
             assert!(map.first().is_none() && map.iter().next().is_none());
         }
 
         let inline = &HELD_INLINE;
         assert_eq!((inline.head, inline.tail, inline.free), (0, 0, 0));
-        assert_eq!((inline.live, inline.index.tombstones), (0, 0));
+        assert_eq!(inline.live, 0);
         assert_eq!(inline.seed, MapSeed::from_halves(0, 0));
         assert!(inline.slots.taken().is_empty());
         assert_eq!(inline.index.cells.cell_count(), 8);
@@ -4127,7 +4209,7 @@ mod tests {
             (inline_set.head, inline_set.tail, inline_set.free),
             (0, 0, 0)
         );
-        assert_eq!((inline_set.live, inline_set.index.tombstones), (0, 0));
+        assert_eq!(inline_set.live, 0);
         assert_eq!(inline_set.index.cells, [[0u32; 4]; 2]);
         assert!(inline.first().is_none() && HELD_INLINE_SET.iter().next().is_none());
     }
@@ -4150,7 +4232,7 @@ mod tests {
     /// docs/adr/0175, D2: a map, a set and a list written where they live
     /// (`BoundedMap::write_with_seed`, `FromSeed::write_from_seed`) are the
     /// values built by value under the same seed, every field written: no
-    /// entry, no link, no tombstone, every cell of an inline index empty, the
+    /// entry, no link, every cell of an inline index empty, the
     /// seed the one handed on, and room for the bound and no more.
     #[test]
     fn a_map_written_where_it_lives_is_the_map_built_under_its_seed() {
@@ -4159,7 +4241,6 @@ mod tests {
             (inline.head, inline.tail, inline.free, inline.live),
             (0, 0, 0, 0)
         );
-        assert_eq!(inline.index.tombstones, 0);
         assert_eq!(inline.index.cells, [[EMPTY; 4]; 2]);
         assert!(inline.slots.taken().is_empty());
         assert_eq!(
@@ -4288,8 +4369,8 @@ mod tests {
     /// docs/adr/0108, D8: a map given another seed holds what it held. After
     /// `reseed` every key it held is found with its value and every other is
     /// absent, its order is the one before, each entry's hash is its key's
-    /// under the new seed, and the tombstone a remove left is gone; puts and
-    /// removes go on as before. A full map likewise, which still refuses one
+    /// under the new seed, and the index names the cells of its entries alone;
+    /// puts and removes go on as before. A full map likewise, which still refuses one
     /// more key and still replaces one it holds; and a set.
     #[test]
     fn a_reseeded_map_holds_what_it_held_in_its_order() {
@@ -4298,11 +4379,11 @@ mod tests {
             assert_eq!(map.put(key * 7, key), PutOutcome::Inserted);
         }
         assert_eq!(map.remove(&14), RemoveOutcome::Removed);
-        assert_eq!(map.index.tombstones, 1);
+        assert_eq!(map.index.occupied(), Some(5));
         let before: heapless::Vec<(u32, u32), 8> = map.iter().map(|(k, v)| (*k, *v)).collect();
         map.reseed(OTHER_SEED);
         assert_eq!(map.seed, OTHER_SEED);
-        assert_eq!(map.index.tombstones, 0);
+        assert_eq!(map.index.occupied(), Some(5));
         assert!(map.iter().map(|(k, v)| (*k, *v)).eq(before.iter().copied()));
         for (key, value) in &before {
             assert_eq!(map.get(key), Some(value), "key {key}");
@@ -5164,8 +5245,8 @@ mod tests {
     }
 
     /// docs/adr/0154, D3: a clone of a map that holds its own slots is the
-    /// copy it always was, its slots and its index copied as they stand, a
-    /// tombstone a remove left included, so a position read from one is a
+    /// copy it always was, its slots and its index copied as they stand after a
+    /// remove, so a position read from one is a
     /// position of the other and the slot a remove freed is the one the copy's
     /// next put takes; the copy is its own. A map whose host lent its slots is
     /// copied into its owned storage with each entry at the same number, and
@@ -5177,7 +5258,7 @@ mod tests {
             assert_eq!(map.put(key, key * 10), PutOutcome::Inserted);
         }
         assert_eq!(map.remove(&1u32), RemoveOutcome::Removed);
-        assert_eq!(map.index.tombstones, 1);
+        assert_eq!(map.index.occupied(), Some(3));
         let mut copy = map.clone();
         assert_eq!(copy.index, map.index, "the index as it stands");
         assert_eq!(copy.slots.taken().len(), map.slots.taken().len());
@@ -5656,7 +5737,9 @@ mod tests {
                 let held = model.iter().find(|(k, _)| *k == probe).map(|(_, v)| v);
                 assert_eq!(map.get(&probe), held, "step {step}, key {probe}");
             }
-            assert!(map.index.tombstones() <= map.live, "step {step}");
+            if let Some(cells) = map.index.occupied() {
+                assert_eq!(cells, map.len(), "step {step}");
+            }
         }
     }
 

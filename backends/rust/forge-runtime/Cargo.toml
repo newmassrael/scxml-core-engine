@@ -62,6 +62,10 @@ critical-section = ["dep:critical-section"]
 # of a call against the term of its cost, never a product build's, since it is
 # a global count every call writes.
 ticks = []
+# Count the steps a map's operations take (`portable::steps`), for a test that
+# holds a keyed operation to the cost the build declares for it (docs/adr/0169,
+# R4): a measurement, never a product build's.
+count-steps = ["sce-portable-bytes/count-steps"]
 
 [dependencies]
 # Fixed-capacity storage, `#![no_std]` and heap-free: the slots of a
