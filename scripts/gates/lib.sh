@@ -989,9 +989,12 @@ _sce_gate_w3c_report_attr() {
 #     `collect`); the reports are joined into one, which
 #     `sce_gate_judge_w3c_report` judges with the W3C programs' own status;
 #   - the interactive suite, when the run holds it, passed, and its GoogleTest
-#     report counts at least SCE_GATE_W3C_INTERACTIVE_FLOOR passing cases: a
-#     fixture it cannot load is a skip, not a failure, so a suite that loaded
-#     fewer would still exit 0. 928 pass today and 75 are skipped by design.
+#     report counts at least SCE_GATE_W3C_INTERACTIVE_FLOOR passing cases. It
+#     runs every fixture of the registry (W3CTestRegistry::fixtureIds), and a
+#     fixture it cannot find, load or start fails its cases; the one skip is a
+#     fixture whose run is not the same run twice (test 579 and the BasicHTTP
+#     fixtures, five cases each), which has no replay to compare. The floor
+#     holds a suite that selected fewer fixtures than its name claims.
 #
 # Usage: sce_gate_w3c_cpp_suite <build dir> <plan dir> <report dir> <what>
 #   <plan dir>    the shard ctest_shards.py planned into, or "" for the label

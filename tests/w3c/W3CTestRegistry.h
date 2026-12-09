@@ -134,6 +134,14 @@ public:
     static std::vector<std::string> httpTestIds();
 
     /**
+     * @brief Every fixture the conformance registry lists, in registry order
+     *
+     * A variant is its own fixture ("403a", "403b", "403c"), so a suite that
+     * runs these runs each document the registry names once.
+     */
+    static std::vector<std::string> fixtureIds();
+
+    /**
      * @brief The largest test number the registry lists (a variant such as "403a" counts as 403)
      *
      * Where an open range ("500~") runs to.
