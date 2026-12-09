@@ -1580,9 +1580,16 @@ fn a_c11_call_reads_a_value_that_may_be_absent_and_a_list_of_a_count() {
             "the caller lacks `{expected}`:\n{header}"
         );
     }
-    // An operation that takes or answers either has no entry: an entry carries
-    // each value in a type C and C++ spell alike, and has none of these yet.
-    assert!(!header.contains("inquiry_enter_"), "{header}");
+    // An entry carries a value that may be absent as whether it is present and
+    // its value, and a list of a count of integers or of texts as its elements
+    // and their count, so `begin` has one; an operation that takes a text or a
+    // byte string that may be absent, as `tag` does, is a checked call and has
+    // none.
+    assert!(
+        header.contains("int inquiry_enter_begin(struct inquiry_caller *sce_seam_caller, ")
+            && !header.contains("inquiry_enter_tag"),
+        "{header}"
+    );
 }
 
 /// Two lists of byte strings or of texts are compared whole by no clause a
