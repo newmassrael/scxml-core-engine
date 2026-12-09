@@ -454,14 +454,16 @@ pub const INDUCTIVE_BACKENDS: &[Language] = &[];
 pub const SEAM_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
 /// The backends that lower a tensor graph (docs/adr/0177, D9): the function
-/// its operators compute, held bit for bit to the reference evaluator. Rust is
-/// its first lane, and joins this list in the change that gives it the
-/// lowering, its fixtures in the numerical harness and the dispatch arm that
-/// renders it (the order of work, step 6), and in no other change. Until then
-/// every backend, and the Interpreter, refuses a tensor graph by name
-/// (`generate/unsupported-feature`,
+/// its operators compute, held bit for bit to the oracle of the numerical
+/// harness, which the reference evaluator computes. Rust is its first lane,
+/// with the lowering (`crate::forge::tensor_graph::rust`), the template of the
+/// function (`forge/rust/tensor_graph.rs.jinja2`), its fixtures in the
+/// numerical harness and the dispatch arm that renders it (the order of work,
+/// step 6). Another backend joins this list in the change that gives it the
+/// same, and in no other change; until then it, and the Interpreter, refuses
+/// a tensor graph by name (`generate/unsupported-feature`,
 /// [`crate::forge::tensor_graph::document_ungenerated`]).
-pub const TENSOR_GRAPH_BACKENDS: &[Language] = &[];
+pub const TENSOR_GRAPH_BACKENDS: &[Language] = &[Language::Rust];
 
 /// The backends that lower a view (docs/adr/0151, D11): Rust, native and on
 /// `wasm32-unknown-unknown`, is the lane, with the operators of its forge
@@ -1890,9 +1892,9 @@ mod tests {
     }
 
     /// docs/adr/0177, D9: a tensor graph is read and checked on every backend
-    /// and lowered by none until its lanes land, so every backend lets it
-    /// through the matrix to the dispatch that refuses it by name, and none
-    /// emits it; Rust is the first lane to join.
+    /// and lowered by the lanes that have landed, Rust first, so a lane emits
+    /// it and every other backend lets it through the matrix to the dispatch
+    /// that refuses it by name.
     #[test]
     fn a_tensor_graph_is_refused_by_name_on_every_backend_until_its_lanes_land() {
         assert_eq!(kind_class(ForgeKind::TensorGraph), KindClass::Generic);

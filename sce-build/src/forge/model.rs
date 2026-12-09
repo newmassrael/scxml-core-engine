@@ -680,9 +680,11 @@ impl ForgeKind {
             // call nothing; a byte string's buffer is the one a `sce-static`
             // machine holds, as an event schema's is.
             Self::Seam => RuntimeDep::None,
-            // docs/adr/0177: no backend lowers a tensor graph yet, so it emits
-            // nothing and depends on nothing.
-            Self::TensorGraph => RuntimeDep::None,
+            // docs/adr/0177, D7: a graph whose function checks its inputs at
+            // its entry reports a refusal as the forge runtime's algorithm
+            // failure; one that checks nothing computes on arrays alone
+            // (`ForgeDocument::runtime_dep`).
+            Self::TensorGraph => RuntimeDep::ForgeRuntime,
         }
     }
 
@@ -9249,8 +9251,15 @@ impl ForgeDocument {
             // No backend lowers an inductive document yet (docs/adr/0164, D13).
             Self::Inductive(_) => RuntimeDep::None,
             Self::Seam(_) => self.kind().max_runtime_dep(),
-            // No backend lowers a tensor graph yet (docs/adr/0177).
-            Self::TensorGraph(_) => RuntimeDep::None,
+            // A graph's function names the forge runtime's algorithm failure
+            // only where it checks its inputs at its entry (docs/adr/0177, D7).
+            Self::TensorGraph(m) => {
+                if crate::forge::tensor_graph::checks_its_domain(m) {
+                    RuntimeDep::ForgeRuntime
+                } else {
+                    RuntimeDep::None
+                }
+            }
         }
     }
 }

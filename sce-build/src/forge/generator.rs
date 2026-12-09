@@ -3080,8 +3080,8 @@ pub fn generate_cpp_with_imports_and_externs(
         // is read and checked, and refused by name on a backend not in
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
-        // docs/adr/0177: a tensor graph is read and checked on every backend,
-        // and refused by name until a lane lowers it.
+        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
+        // and refused by name on each but the Rust lane, which lowers it.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -34511,8 +34511,8 @@ pub fn generate_kotlin_with_imports(
         // is read and checked, and refused by name on a backend not in
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
-        // docs/adr/0177: a tensor graph is read and checked on every backend,
-        // and refused by name until a lane lowers it.
+        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
+        // and refused by name on each but the Rust lane, which lowers it.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -34890,10 +34890,10 @@ pub fn generate_rust_with_imports_and_externs(
         // trait, the abstract state and the abstraction's trait
         // (`seam_interface`).
         ForgeDocument::Seam(m) => seam_interface::render_seam_rust(&env, m, imports)?,
-        // docs/adr/0177: a tensor graph is read and checked on every backend,
-        // and refused by name until a lane lowers it.
+        // docs/adr/0177, D9: the function a tensor graph is, one array per
+        // value, from the constants its check built (`tensor_graph::rust`).
         ForgeDocument::TensorGraph(m) => {
-            return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
+            crate::forge::tensor_graph::rust::render(&env, m, imports, options)?
         }
         // docs/adr/0092, section 7: Rust lowers a union to an enum, one
         // variant per variant of its tag's enum.
@@ -39810,8 +39810,8 @@ pub fn generate_go_with_imports(
         // is read and checked, and refused by name on a backend not in
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
-        // docs/adr/0177: a tensor graph is read and checked on every backend,
-        // and refused by name until a lane lowers it.
+        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
+        // and refused by name on each but the Rust lane, which lowers it.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -40132,8 +40132,8 @@ pub fn generate_python_with_imports(
         // is read and checked, and refused by name on a backend not in
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
-        // docs/adr/0177: a tensor graph is read and checked on every backend,
-        // and refused by name until a lane lowers it.
+        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
+        // and refused by name on each but the Rust lane, which lowers it.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -40438,8 +40438,8 @@ pub fn generate_swift_with_imports(
         // is read and checked, and refused by name on a backend not in
         // `codegen_matrix::SEAM_BACKENDS`.
         ForgeDocument::Seam(m) => return Err(crate::forge::seam::document_ungenerated(m).into()),
-        // docs/adr/0177: a tensor graph is read and checked on every backend,
-        // and refused by name until a lane lowers it.
+        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
+        // and refused by name on each but the Rust lane, which lowers it.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -41529,8 +41529,8 @@ pub fn generate_c11_with_imports_and_externs(
         // operations' prototypes, the handles, the abstract state and the
         // abstraction's prototypes (`seam_interface`).
         ForgeDocument::Seam(m) => seam_interface::render_seam_c11(&env, m, imports)?,
-        // docs/adr/0177: a tensor graph is read and checked on every backend,
-        // and refused by name until a lane lowers it.
+        // docs/adr/0177, D9: a tensor graph is read and checked on every backend,
+        // and refused by name on each but the Rust lane, which lowers it.
         ForgeDocument::TensorGraph(m) => {
             return Err(crate::forge::tensor_graph::document_ungenerated(m).into())
         }
@@ -55727,7 +55727,8 @@ impl StatelessFunction {
             // A seam's operations are called through its generated interface
             // (docs/adr/0170, D2), not by a primary function of its name.
             | ForgeDocument::Seam(_)
-            // A tensor graph is generated by no backend yet (docs/adr/0177).
+            // A tensor graph is called from no other document yet
+            // (docs/adr/0177, the order of work, step 8).
             | ForgeDocument::TensorGraph(_) => None,
         }
     }
