@@ -35,10 +35,10 @@ use sce_build::parser::SCXMLParser;
 use sce_build::{
     analyzer, compile_forge_with_imports,
     conformance::{self, Manifest},
-    emit_model_artifacts,
+    emit_carried_children, emit_model_artifacts,
     generator::Language,
-    host_processor_analyzer, load_forge_source, DocumentLabel, ForgeCompileOptions,
-    ModelEmitOptions,
+    host_processor_analyzer, load_forge_source, CarriedChildRun, DocumentLabel, EmittedChild,
+    ForgeCompileOptions, ModelEmitOptions, RunDigest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -980,12 +980,31 @@ fn main() {
         &rust_templates,
         &out_dir,
     );
+
+    // Step 25: the machine of Step 24 with a child it forwards every event to
+    // (docs/adr/0111, D2, amendment of 2026-12-09, "A machine that reads
+    // text"). `link_events_forwarder` imports `link_events_copied` of Step 9
+    // and starts a child with autoforward, so its own readers read the text of
+    // every event: each row is posted and processed with that text, and a row
+    // handed to it as text alone is lifted out of it, onto the heap. The child
+    // is written beside it (`generate_statechart_module`).
+    // `a_machine_that_reads_the_wire_receives_a_row_far_larger_than_its_stack.rs`
+    // runs it on a stack far smaller than the bound.
+    generate_statechart_module(
+        "link_events_forwarder",
+        &link_fixtures,
+        &rust_templates,
+        &out_dir,
+    );
 }
 
 /// Generate the statechart `name` of `dir` to Rust into
 /// `OUT_DIR/<name>_machine.rs`, as the module `<name>_sm`: a generated
 /// machine opens with inner attributes, which `include!` does not accept where
-/// a test includes it but a module body does.
+/// a test includes it but a module body does. Each child the document carries
+/// (`<invoke><content>`) is a machine of its own, written beside it as the
+/// module `<stem>_sm` the parent's machine reaches it by
+/// (`super::<stem>_sm`), as a run of `generate` writes it beside the parent's.
 fn generate_statechart_module(name: &str, dir: &Path, template_dir: &Path, out_dir: &str) {
     let document = dir.join(format!("{name}.scxml"));
     let document = document.to_str().expect("a path of text");
@@ -1013,9 +1032,33 @@ fn generate_statechart_module(name: &str, dir: &Path, template_dir: &Path, out_d
             output.files.len()
         );
     };
+    let mut modules = format!("pub mod {name}_sm {{\n{machine}\n}}\n");
+    let children = emit_carried_children(
+        &model,
+        template_dir,
+        &CarriedChildRun {
+            document,
+            language: Language::Rust,
+            host_processor_types: &[],
+            host_invoker_types: &[],
+            digest: RunDigest::Unavailable("the build script of sce-forge-conformance"),
+        },
+        &model.name,
+        &ModelEmitOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("generate the children of {document}: {e:?}"));
+    for EmittedChild { child, output } in &children {
+        let [(_, machine)] = output.files.as_slice() else {
+            panic!(
+                "a child writes one Rust file, {} of {name} wrote {}",
+                child.stem,
+                output.files.len()
+            );
+        };
+        modules.push_str(&format!("pub mod {}_sm {{\n{machine}\n}}\n", child.stem));
+    }
     let target = Path::new(out_dir).join(format!("{name}_machine.rs"));
-    std::fs::write(&target, format!("pub mod {name}_sm {{\n{machine}\n}}\n"))
-        .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+    std::fs::write(&target, modules).unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
 }
 
 /// The documents of Step 11: the records first, then the views that read and
