@@ -12,9 +12,14 @@
  * all time-travel operations per W3C SCXML 3.13 microstep semantics.
  */
 
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iostream>
+#include <optional>
 #include <random>
 #include <set>
 #include <sstream>
@@ -32,152 +37,157 @@ namespace fs = std::filesystem;
 
 namespace SCE::W3C {
 
-// W3C SCXML tests with non-deterministic behavior (excluded from automated verification)
-// beyond the BasicHTTP fixtures, which isNonDeterministic() asks the registry for
+// W3C SCXML tests whose run is not the same run twice, beyond the BasicHTTP
+// fixtures, which isNonDeterministic() asks the registry for
 const std::set<int> NON_DETERMINISTIC_TESTS = {579};  // Math.random() usage
 
 /**
- * @brief Whether a test's run is not the same run twice
+ * @brief The W3C test number of a fixture: 403 for "403a", 144 for "144"
+ */
+int testNumber(const std::string &fixtureId) {
+    return std::stoi(fixtureId);
+}
+
+/**
+ * @brief Whether a fixture's run is not the same run twice
  *
  * A fixture the conformance registry runs under its `http` harness waits on
  * the network, so its timing is not the step order's to decide. Which fixtures
  * those are is the registry's (W3CTestRegistry, generated from
  * tests/w3c/conformance/fixtures.json), not a list kept here.
  */
-bool isNonDeterministic(int testId) {
-    return NON_DETERMINISTIC_TESTS.count(testId) > 0 || W3CTestRegistry::needsHttpEndpoint(std::to_string(testId));
+bool isNonDeterministic(const std::string &fixtureId) {
+    return NON_DETERMINISTIC_TESTS.count(testNumber(fixtureId)) > 0 || W3CTestRegistry::needsHttpEndpoint(fixtureId);
 }
 
-// Tests requiring special infrastructure or having known issues
-const std::set<int> EXCLUDED_TESTS = {
-    // Add test IDs here if they require special handling
-};
+/**
+ * @brief Why a fixture's replay cannot be compared with its run, or nothing
+ *
+ * The only reason a case of this suite is not run: every scenario compares a
+ * replay with the run it replays, which a run that is not the same run twice
+ * does not have. A fixture that cannot be loaded or started is no such
+ * reason; loadFixture() fails the case.
+ */
+std::optional<std::string> whyNotReplayable(const std::string &fixtureId) {
+    if (isNonDeterministic(fixtureId)) {
+        return "its run is not the same run twice (Math.random() or HTTP timing), so no replay is compared with it";
+    }
+    return std::nullopt;
+}
 
 // CMake-configured resources path (absolute path to project root)
 #ifndef SCE_PROJECT_ROOT
 #define SCE_PROJECT_ROOT "."
 #endif
 
+// The fixture IDs or test numbers named on the command line
+static std::vector<std::string> g_filteredTestIds;
+
 /**
- * @brief Helper to get all W3C test IDs from resources/ directory
+ * @brief Whether a command line argument names a fixture: a test number, or a
+ * test number and its variant letter ("144", "403", "403a")
  */
-std::vector<int> discoverW3CTests() {
-    std::vector<int> testIds;
-
-    // The checkout CMake names; under WASM the program is linked with
-    // NODERAWFS, so the host's path is the program's.
-    std::string resourcesPath = std::string(SCE_PROJECT_ROOT) + "/resources";
-
-    if (!fs::exists(resourcesPath)) {
-        return testIds;
+bool isFixtureToken(const std::string &arg) {
+    size_t digits = 0;
+    while (digits < arg.size() && std::isdigit(static_cast<unsigned char>(arg[digits]))) {
+        ++digits;
     }
+    if (digits == 0) {
+        return false;
+    }
+    return digits == arg.size() || (digits + 1 == arg.size() && std::islower(static_cast<unsigned char>(arg[digits])));
+}
 
-    for (const auto &entry : fs::directory_iterator(resourcesPath)) {
-        if (entry.is_directory()) {
-            std::string dirname = entry.path().filename().string();
-            // Check if directory name is numeric (W3C test ID)
-            if (std::all_of(dirname.begin(), dirname.end(), ::isdigit)) {
-                int testId = std::stoi(dirname);
-                testIds.push_back(testId);
+/**
+ * @brief The fixtures to run: every fixture the conformance registry lists,
+ * or those the command line or W3C_TEST_IDS names
+ *
+ * Supports two forms of selection:
+ * 1. Environment variable: W3C_TEST_IDS=144,147,403a
+ * 2. Command line: ./comprehensive_interactive_test 144 147 403
+ *
+ * A test number selects each of its variants (403 selects 403a, 403b and
+ * 403c). The fixtures are the registry's, so a fixture the registry lists and
+ * resources/ does not hold fails its cases instead of going unrun. A selection
+ * that names no fixture runs no case, which GoogleTest reports as a failure.
+ */
+std::vector<std::string> getTestsToRun() {
+    std::vector<std::string> tokens = g_filteredTestIds;
+    if (tokens.empty()) {
+        const char *envTestIds = std::getenv("W3C_TEST_IDS");
+        if (envTestIds && !std::string(envTestIds).empty()) {
+            std::stringstream ss{std::string(envTestIds)};
+            std::string token;
+            while (std::getline(ss, token, ',')) {
+                token.erase(0, token.find_first_not_of(" \t"));
+                token.erase(token.find_last_not_of(" \t") + 1);
+                tokens.push_back(token);
             }
         }
     }
 
-    std::sort(testIds.begin(), testIds.end());
-    return testIds;
-}
-
-// Global variable to store filtered test IDs
-static std::vector<int> g_filteredTestIds;
-
-/**
- * @brief Parse test IDs from environment variable W3C_TEST_IDS or command line args
- *
- * Supports two formats:
- * 1. Environment variable: W3C_TEST_IDS=144,147,192
- * 2. Command line: ./comprehensive_interactive_test 144 147 192
- *
- * If not set or empty, returns all discovered tests
- *
- * @return Vector of test IDs to run
- */
-std::vector<int> getTestsToRun() {
-    // Check if test IDs were provided via command line (stored in global variable)
-    if (!g_filteredTestIds.empty()) {
-        return g_filteredTestIds;
+    const std::vector<std::string> fixtures = W3CTestRegistry::fixtureIds();
+    if (tokens.empty()) {
+        return fixtures;
     }
 
-    // Fallback to environment variable
-    const char *envTestIds = std::getenv("W3C_TEST_IDS");
-
-    if (!envTestIds || std::string(envTestIds).empty()) {
-        // No filter specified, return all tests
-        return discoverW3CTests();
-    }
-
-    std::vector<int> testIds;
-    std::string testIdsStr(envTestIds);
-    std::stringstream ss(testIdsStr);
-    std::string token;
-
-    while (std::getline(ss, token, ',')) {
-        // Trim whitespace
-        token.erase(0, token.find_first_not_of(" \t"));
-        token.erase(token.find_last_not_of(" \t") + 1);
-
-        if (!token.empty() && std::all_of(token.begin(), token.end(), ::isdigit)) {
-            testIds.push_back(std::stoi(token));
+    std::vector<std::string> selected;
+    for (const auto &fixtureId : fixtures) {
+        const bool named = std::any_of(tokens.begin(), tokens.end(), [&fixtureId](const std::string &token) {
+            if (token == fixtureId) {
+                return true;
+            }
+            return isFixtureToken(token) && std::all_of(token.begin(), token.end(), ::isdigit) &&
+                   std::stoi(token) == testNumber(fixtureId);
+        });
+        if (named) {
+            selected.push_back(fixtureId);
         }
     }
-
-    std::sort(testIds.begin(), testIds.end());
-
-    if (testIds.empty()) {
-        // Invalid format, return all tests as fallback
-        return discoverW3CTests();
-    }
-
-    return testIds;
+    return selected;
 }
 
 /**
- * @brief Helper to get SCXML file path for a test
+ * @brief The document of a fixture: resources/<number>/test<fixture>.scxml,
+ * or its .txml where no .scxml is written; empty when neither is
  */
-std::string getTestSCXMLPath(int testId) {
-    std::string resourcesBase = std::string(SCE_PROJECT_ROOT) + "/resources/";
+std::string getTestSCXMLPath(const std::string &fixtureId) {
+    const std::string base =
+        std::string(SCE_PROJECT_ROOT) + "/resources/" + std::to_string(testNumber(fixtureId)) + "/test" + fixtureId;
 
-    // Try .scxml first, then .txml
-    std::string scxmlPath = resourcesBase + std::to_string(testId) + "/test" + std::to_string(testId) + ".scxml";
-    if (fs::exists(scxmlPath)) {
-        return scxmlPath;
+    if (fs::exists(base + ".scxml")) {
+        return base + ".scxml";
     }
-
-    std::string txmlPath = resourcesBase + std::to_string(testId) + "/test" + std::to_string(testId) + ".txml";
-    if (fs::exists(txmlPath)) {
-        return txmlPath;
+    if (fs::exists(base + ".txml")) {
+        return base + ".txml";
     }
-
     return "";
 }
 
 /**
- * @brief Helper to check if test should be skipped
+ * @brief Load a fixture's document into `runner` and enter its initial
+ * configuration
+ *
+ * Every step of this is the subject's: a fixture the registry lists whose
+ * document is missing, does not load, or does not start fails the case that
+ * asked for it. A skip here would count a fixture the suite never judged as
+ * one it chose not to judge.
  */
-bool shouldSkipTest(int testId) {
-    return isNonDeterministic(testId) || EXCLUDED_TESTS.count(testId) > 0;
-}
-
-/**
- * @brief Get reason for test skip
- */
-std::string getSkipReason(int testId) {
-    if (isNonDeterministic(testId)) {
-        return "Non-deterministic behavior (Math.random() or HTTP timing)";
+::testing::AssertionResult loadFixture(InteractiveTestRunner &runner, const std::string &fixtureId) {
+    const std::string path = getTestSCXMLPath(fixtureId);
+    if (path.empty()) {
+        return ::testing::AssertionFailure() << "Test " << fixtureId
+                                             << ": the conformance registry lists it and resources/ holds no document "
+                                                "for it";
     }
-    if (EXCLUDED_TESTS.count(testId) > 0) {
-        return "Requires special infrastructure";
+    if (!runner.loadSCXML(path)) {
+        return ::testing::AssertionFailure() << "Test " << fixtureId << ": " << path << " did not load";
     }
-    return "Unknown";
+    if (!runner.initialize()) {
+        return ::testing::AssertionFailure()
+               << "Test " << fixtureId << ": " << path << " loaded and did not enter its initial configuration";
+    }
+    return ::testing::AssertionSuccess();
 }
 
 /**
@@ -235,7 +245,7 @@ std::vector<StateSnapshot>::const_iterator findSnapshotByStepNumber(const std::v
 /**
  * @brief Parameterized test fixture for comprehensive interactive debugging verification
  */
-class ComprehensiveInteractiveTest : public ::testing::TestWithParam<int> {
+class ComprehensiveInteractiveTest : public ::testing::TestWithParam<std::string> {
 protected:
     void SetUp() override {
         // Set log level to warn to reduce noise
@@ -254,32 +264,14 @@ protected:
  * Goal: Ensure step backward + step forward produces exact same execution path
  */
 TEST_P(ComprehensiveInteractiveTest, ForwardBackwardDeterminism) {
-    int testId = GetParam();
+    const std::string testId = GetParam();
 
-    // Skip non-deterministic tests
-    if (shouldSkipTest(testId)) {
-        GTEST_SKIP() << "Test " << testId << " skipped: " << getSkipReason(testId);
-        return;
+    if (const auto why = whyNotReplayable(testId)) {
+        GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
-    // Get SCXML path
-    std::string scxmlPath = getTestSCXMLPath(testId);
-    if (scxmlPath.empty()) {
-        GTEST_SKIP() << "Test " << testId << " SCXML file not found";
-        return;
-    }
-
-    // Create runner and load SCXML
     InteractiveTestRunner runner;
-    if (!runner.loadSCXML(scxmlPath)) {
-        GTEST_SKIP() << "Test " << testId << " failed to load SCXML";
-        return;
-    }
-
-    if (!runner.initialize()) {
-        GTEST_SKIP() << "Test " << testId << " failed to initialize";
-        return;
-    }
+    ASSERT_TRUE(loadFixture(runner, testId));
 
     // Stage 1: Execute forward steps and capture snapshots
     std::vector<StateSnapshot> forwardSnapshots;
@@ -400,32 +392,14 @@ TEST_P(ComprehensiveInteractiveTest, ForwardBackwardDeterminism) {
  * Goal: Ensure reset() correctly restores initial state and re-execution is deterministic
  */
 TEST_P(ComprehensiveInteractiveTest, ResetReplayConsistency) {
-    int testId = GetParam();
+    const std::string testId = GetParam();
 
-    // Skip non-deterministic tests
-    if (shouldSkipTest(testId)) {
-        GTEST_SKIP() << "Test " << testId << " skipped: " << getSkipReason(testId);
-        return;
+    if (const auto why = whyNotReplayable(testId)) {
+        GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
-    // Get SCXML path
-    std::string scxmlPath = getTestSCXMLPath(testId);
-    if (scxmlPath.empty()) {
-        GTEST_SKIP() << "Test " << testId << " SCXML file not found";
-        return;
-    }
-
-    // Create runner and load SCXML
     InteractiveTestRunner runner;
-    if (!runner.loadSCXML(scxmlPath)) {
-        GTEST_SKIP() << "Test " << testId << " failed to load SCXML";
-        return;
-    }
-
-    if (!runner.initialize()) {
-        GTEST_SKIP() << "Test " << testId << " failed to initialize";
-        return;
-    }
+    ASSERT_TRUE(loadFixture(runner, testId));
 
     // Stage 1: Execute to completion and capture all snapshots
     std::vector<StateSnapshot> firstRunSnapshots;
@@ -496,32 +470,14 @@ TEST_P(ComprehensiveInteractiveTest, ResetReplayConsistency) {
  * Goal: Ensure snapshot consistency across non-linear navigation
  */
 TEST_P(ComprehensiveInteractiveTest, ComplexNavigationPattern) {
-    int testId = GetParam();
+    const std::string testId = GetParam();
 
-    // Skip non-deterministic tests
-    if (shouldSkipTest(testId)) {
-        GTEST_SKIP() << "Test " << testId << " skipped: " << getSkipReason(testId);
-        return;
+    if (const auto why = whyNotReplayable(testId)) {
+        GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
-    // Get SCXML path
-    std::string scxmlPath = getTestSCXMLPath(testId);
-    if (scxmlPath.empty()) {
-        GTEST_SKIP() << "Test " << testId << " SCXML file not found";
-        return;
-    }
-
-    // Create runner and load SCXML
     InteractiveTestRunner runner;
-    if (!runner.loadSCXML(scxmlPath)) {
-        GTEST_SKIP() << "Test " << testId << " failed to load SCXML";
-        return;
-    }
-
-    if (!runner.initialize()) {
-        GTEST_SKIP() << "Test " << testId << " failed to initialize";
-        return;
-    }
+    ASSERT_TRUE(loadFixture(runner, testId));
 
     // Stage 1: Execute forward and capture all snapshots
     std::vector<StateSnapshot> referenceSnapshots;
@@ -641,32 +597,14 @@ TEST_P(ComprehensiveInteractiveTest, ComplexNavigationPattern) {
  * Goal: Ensure reset() is idempotent and deterministic across multiple cycles
  */
 TEST_P(ComprehensiveInteractiveTest, MultipleResetConsistency) {
-    int testId = GetParam();
+    const std::string testId = GetParam();
 
-    // Skip non-deterministic tests
-    if (shouldSkipTest(testId)) {
-        GTEST_SKIP() << "Test " << testId << " skipped: " << getSkipReason(testId);
-        return;
+    if (const auto why = whyNotReplayable(testId)) {
+        GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
-    // Get SCXML path
-    std::string scxmlPath = getTestSCXMLPath(testId);
-    if (scxmlPath.empty()) {
-        GTEST_SKIP() << "Test " << testId << " SCXML file not found";
-        return;
-    }
-
-    // Create runner and load SCXML
     InteractiveTestRunner runner;
-    if (!runner.loadSCXML(scxmlPath)) {
-        GTEST_SKIP() << "Test " << testId << " failed to load SCXML";
-        return;
-    }
-
-    if (!runner.initialize()) {
-        GTEST_SKIP() << "Test " << testId << " failed to initialize";
-        return;
-    }
+    ASSERT_TRUE(loadFixture(runner, testId));
 
     // Execute 3 cycles: Execute → Reset → Execute → Reset → Execute
     const int numCycles = 3;
@@ -731,32 +669,14 @@ TEST_P(ComprehensiveInteractiveTest, MultipleResetConsistency) {
  * Goal: Stress test time-travel debugging with unpredictable navigation
  */
 TEST_P(ComprehensiveInteractiveTest, RandomNavigationStress) {
-    int testId = GetParam();
+    const std::string testId = GetParam();
 
-    // Skip non-deterministic tests
-    if (shouldSkipTest(testId)) {
-        GTEST_SKIP() << "Test " << testId << " skipped: " << getSkipReason(testId);
-        return;
+    if (const auto why = whyNotReplayable(testId)) {
+        GTEST_SKIP() << "Test " << testId << ": " << *why;
     }
 
-    // Get SCXML path
-    std::string scxmlPath = getTestSCXMLPath(testId);
-    if (scxmlPath.empty()) {
-        GTEST_SKIP() << "Test " << testId << " SCXML file not found";
-        return;
-    }
-
-    // Create runner and load SCXML
     InteractiveTestRunner runner;
-    if (!runner.loadSCXML(scxmlPath)) {
-        GTEST_SKIP() << "Test " << testId << " failed to load SCXML";
-        return;
-    }
-
-    if (!runner.initialize()) {
-        GTEST_SKIP() << "Test " << testId << " failed to initialize";
-        return;
-    }
+    ASSERT_TRUE(loadFixture(runner, testId));
 
     // Stage 1: Capture reference execution
     std::vector<StateSnapshot> referenceSnapshots;
@@ -778,7 +698,7 @@ TEST_P(ComprehensiveInteractiveTest, RandomNavigationStress) {
 
     // Stage 2: Adaptive deterministic pseudo-random navigation (seed = testId for reproducibility)
     // Scale number of operations based on test length for comprehensive coverage
-    std::mt19937 rng(testId);
+    std::mt19937 rng(static_cast<std::mt19937::result_type>(testNumber(testId)));
     std::uniform_int_distribution<int> actionDist(0, 2);  // 0=forward, 1=backward, 2=reset
 
     // Scale random operations: min 10, max 50, scaled by totalSteps
@@ -841,38 +761,36 @@ TEST_P(ComprehensiveInteractiveTest, RandomNavigationStress) {
 }
 
 INSTANTIATE_TEST_SUITE_P(AllW3CTests, ComprehensiveInteractiveTest, ::testing::ValuesIn(getTestsToRun()),
-                         [](const ::testing::TestParamInfo<int> &info) { return "Test" + std::to_string(info.param); });
+                         [](const ::testing::TestParamInfo<std::string> &info) { return "Test" + info.param; });
 
 }  // namespace SCE::W3C
 
 /**
- * @brief Custom main to support command line test ID filtering
+ * @brief Custom main to support command line fixture filtering
  *
  * Usage:
- *   ./comprehensive_interactive_test              # Run all tests
+ *   ./comprehensive_interactive_test              # Run every fixture of the registry
  *   ./comprehensive_interactive_test 144 147 192  # Run specific tests
- *   ./comprehensive_interactive_test 570          # Run single test
+ *   ./comprehensive_interactive_test 403a         # Run one variant of a test
  *
  * Also supports GTest flags:
  *   ./comprehensive_interactive_test 144 --gtest_repeat=3
  */
 int main(int argc, char **argv) {
-    // Parse command line arguments for test IDs
-    std::vector<int> testIds;
-
-    // Scan for test IDs first (pure digit arguments)
+    // The fixture IDs and test numbers named, taken out of argv before
+    // GoogleTest reads it
+    std::vector<std::string> testIds;
+    int newArgc = 1;  // Start with program name
     for (int i = 1; i < argc; ++i) {
-        std::string arg(argv[i]);
-
-        // Check if this is a test ID (pure digits)
-        if (!arg.empty() && std::all_of(arg.begin(), arg.end(), ::isdigit)) {
-            testIds.push_back(std::stoi(arg));
+        const std::string arg(argv[i]);
+        if (SCE::W3C::isFixtureToken(arg)) {
+            testIds.push_back(arg);
+        } else {
+            argv[newArgc++] = argv[i];
         }
     }
 
-    // Store test IDs in global variable for getTestsToRun()
     if (!testIds.empty()) {
-        std::sort(testIds.begin(), testIds.end());
         SCE::W3C::g_filteredTestIds = testIds;
 
         std::cout << "Running tests: ";
@@ -883,17 +801,6 @@ int main(int argc, char **argv) {
             }
         }
         std::cout << std::endl;
-    }
-
-    // Remove test IDs from argv by compacting the array
-    int newArgc = 1;  // Start with program name
-    for (int i = 1; i < argc; ++i) {
-        std::string arg(argv[i]);
-
-        // Keep this argument if it's not a pure digit (not a test ID)
-        if (arg.empty() || !std::all_of(arg.begin(), arg.end(), ::isdigit)) {
-            argv[newArgc++] = argv[i];
-        }
     }
 
     // Initialize GTest with filtered arguments (no test IDs in argv)
