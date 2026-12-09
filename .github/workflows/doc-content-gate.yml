@@ -107,6 +107,14 @@ on:
       - 'docs/adr/0107-a-server-keeps-a-durable-session-per-key-and-a-client-reaches-it-by-mesh-over-http.md'
       - 'docs/adr/0113-a-machine-of-a-deployment-may-run-as-an-open-set-of-instances-and-a-server-binds-each-as-it-arrives.md'
       - 'docs/adr/0182-the-machines-of-one-deployment-that-keep-their-sessions-in-one-store-send-to-each-other-through-it.md'
+      # The documents ADR 0151 amends and the record itself, which
+      # `forge::view::documents` holds to one another.
+      - 'SCE_FORGE.md'
+      - 'docs/adr/0151-a-read-model-is-a-view-a-relational-query-over-a-machines-bounded-tables-maintained-by-each-change-and-a-viewers-value-is-computed-only-from-the-rows-the-viewer-may-read.md'
+      - 'docs/adr/0108-a-statechart-holds-a-table-by-key-as-a-bounded-map-value-and-a-full-table-answers-full.md'
+      - 'docs/adr/0115-a-protocol-is-specified-by-what-it-promises-refined-to-what-it-does-traced-from-the-code-that-does-it-and-a-gate-runs-all-of-it.md'
+      - 'docs/adr/0118-a-documents-cost-is-computed-from-the-plan-its-code-is-printed-from-a-bound-is-an-expression-of-its-named-limits-and-a-flow-has-an-arrival-curve-only-where-something-enforces-it.md'
+      - 'docs/adr/0152-a-client-subscribes-to-a-published-value-by-a-cursor-it-holds-and-the-server-owes-it-the-change-since-that-cursor-never-a-queue-of-copies.md'
       - 'schemas/**'
       - 'apis/**'
       - 'sce/include/**'
@@ -185,6 +193,14 @@ on:
       - 'docs/adr/0107-a-server-keeps-a-durable-session-per-key-and-a-client-reaches-it-by-mesh-over-http.md'
       - 'docs/adr/0113-a-machine-of-a-deployment-may-run-as-an-open-set-of-instances-and-a-server-binds-each-as-it-arrives.md'
       - 'docs/adr/0182-the-machines-of-one-deployment-that-keep-their-sessions-in-one-store-send-to-each-other-through-it.md'
+      # The documents ADR 0151 amends and the record itself, which
+      # `forge::view::documents` holds to one another.
+      - 'SCE_FORGE.md'
+      - 'docs/adr/0151-a-read-model-is-a-view-a-relational-query-over-a-machines-bounded-tables-maintained-by-each-change-and-a-viewers-value-is-computed-only-from-the-rows-the-viewer-may-read.md'
+      - 'docs/adr/0108-a-statechart-holds-a-table-by-key-as-a-bounded-map-value-and-a-full-table-answers-full.md'
+      - 'docs/adr/0115-a-protocol-is-specified-by-what-it-promises-refined-to-what-it-does-traced-from-the-code-that-does-it-and-a-gate-runs-all-of-it.md'
+      - 'docs/adr/0118-a-documents-cost-is-computed-from-the-plan-its-code-is-printed-from-a-bound-is-an-expression-of-its-named-limits-and-a-flow-has-an-arrival-curve-only-where-something-enforces-it.md'
+      - 'docs/adr/0152-a-client-subscribes-to-a-published-value-by-a-cursor-it-holds-and-the-server-owes-it-the-change-since-that-cursor-never-a-queue-of-copies.md'
       - 'schemas/**'
       - 'apis/**'
       - 'sce/include/**'

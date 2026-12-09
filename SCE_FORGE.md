@@ -2779,9 +2779,9 @@ A row of an algorithm's own reference: the arguments it is handed and the value 
 
 ### 4.13 view
 
-Amended by: ADR 0151 (D1, D2, D3, D5, D6, D8, D11 and D12; step 2 of its order of work): the kind, its reader, its plan and its refusals. ADR 0194 (D1 to D5, D9 and D11; steps 2 and 3 of its order of work): its parameters, its pages and their refusals.
+Amended by: ADR 0151 (D1, D2, D3, D5, D6, D8, D11 and D12; steps 2, 3 and 5 of its order of work): the kind, its reader, its plan, its refusals, its reference evaluator and the Rust lane's circuit. ADR 0194 (D1 to D5, D9 and D11; steps 2 and 3 of its order of work): its parameters, its pages and their refusals.
 
-A read model: a relational query over a machine's bounded keyed tables, read where the document is read into one typed plan, maintained by each change of the tables (ADR 0151 D4, a later step), and, for a view with a viewer, computed for each viewer only from the rows that viewer may read. A view is a document of its own and is not inline-eligible; a machine holds its value as a variable (ADR 0151 D9, a later step).
+A read model: a relational query over a machine's bounded keyed tables, read where the document is read into one typed plan, maintained by each change of the tables (ADR 0151 D4), and, for a view with a viewer, computed for each viewer only from the rows that viewer may read. A view is a document of its own and is not inline-eligible; a machine holds its value as a variable (ADR 0151 D9; `docs/SCE_ACCEPTED_SUBSET.md` §2.15).
 
 ```xml
 <scxml sce:kind="view" name="board">
@@ -3488,7 +3488,7 @@ MCP's `scxml_kinds`.
 | interpolation | None | `sce_forge_runtime::interpolation` | Document | 2 fixtures | Done |
 | timer | Internal (timers) | `sce_forge_runtime::ITimer` HAL | Document | — (platform mock out of scope for numerical harness) | Done (product golden only) |
 | observer | Internal (hysteresis flags) | `sce_forge_runtime::observer` | Document | 1 fixture | Done |
-| view | Derived (each operator's integrated state, rebuilt on restore, never saved) | `sce_forge_runtime::view` | Document | — (the reference evaluator is a later step of ADR 0151) | Read and planned; refused by name on every backend until the Rust lane lands (ADR 0151 D11) |
+| view | Derived (each operator's integrated state, rebuilt on restore, never saved) | `sce_forge_runtime::view_maintenance` | Document | `backends/rust/forge-conformance/tests/forge_view.rs`, held to the reference evaluator | Rust: a view with no viewer maintained by its circuit, a view with a viewer refused by name until a person may be one; refused by name on every other backend and the Interpreter (ADR 0151 D11) |
 | tensor-graph | None (one function of its inputs) | None, or the forge runtime's algorithm failure (`precondition`) where an input's domain is narrower than the type that holds it and the function checks it at its entry | Document | 1 fixture (every backend; the oracle is the reference evaluator's, `sce-tensor-graph-reference`) | In development toward TOSA's whole integer profile (ADR 0177 D4): every backend lowers the first operator set, each printing the one lowering (ADR 0177 D9) |
 
 Cross-language numerical conformance counts refer to the `tests/forge/conformance/fixtures.json` catalog; each fixture runs against every language harness via the shared oracle in `numerical_reference.json` (§6.6). Product-golden counts (§9) are larger because they include per-language exact-text comparisons and the cross-file composition fixtures not yet exposed to the numerical harness.

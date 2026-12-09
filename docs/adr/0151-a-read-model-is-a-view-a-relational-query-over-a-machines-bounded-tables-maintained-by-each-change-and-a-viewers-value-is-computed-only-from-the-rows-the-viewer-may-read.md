@@ -851,6 +851,15 @@ Step 7 (2026-12-09), the certification:
     `MachineSpec => []MachineNoninterference /\ []SelfComposedNoOverflow`, which TLC discharges, and finds broken for
     `view_leak.scxml`.
 
+Step 9 (2026-12-09), the documents named in "Amends":
+
+43. **Each amended document says so, and a test holds it.** ADR 0108, ADR 0114, ADR 0115, ADR 0118 and ADR 0152 each
+    gain an "Amended by: ADR 0151" line stating what "Amends" says of them, `docs/SCE_ACCEPTED_SUBSET.md` gains one
+    for D9 and D10 beside its line for the kind, and `SCE_FORGE.md`'s line for the kind names the reference
+    evaluator and the Rust lane's circuit, and its row of the kind summary their state. `sce-build/src/forge/view/documents.rs`
+    holds every document "Amends" names to its line, as `forge::journal::documents` holds ADR 0114's, and
+    `.github/workflows/doc-content-gate.yml` starts the library's tests for each of them.
+
 ## Not in scope
 
 A query a client writes at run time (the plan is the build's, and an ad hoc query is an interpreter, which §10's second

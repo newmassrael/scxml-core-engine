@@ -42,6 +42,9 @@ mod build;
 mod relations;
 pub(crate) mod scope;
 
+#[cfg(test)]
+mod documents;
+
 use std::path::{Path, PathBuf};
 
 use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, ValidationError};

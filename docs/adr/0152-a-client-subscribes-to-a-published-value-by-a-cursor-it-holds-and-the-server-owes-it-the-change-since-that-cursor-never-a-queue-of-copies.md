@@ -13,6 +13,10 @@
   (`view/parameterized-view-subscribed`), and a machine entry may list a view with a page `readable:`, with an audience
   as here, whose requests the host answers with a page; D8, `max_viewers` counts the viewers a read holds, each for
   `read_hold_ms` after its last read.
+- Amended by: ADR 0151 (accepted 2026-11-28; D8, D9 and D10 there): D1, a value listed `subscribable:` is a point
+  where a value leaves the machine, so one that depends on a filtered table is refused there, and `audience: viewer`
+  on a view with a viewer is the one way a subscriber is given a filtered table's rows; D8, `max_viewers` counts the
+  viewers a host holds with those its subscriptions keep, and is the bound of the table of viewers.
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract
   is general; what is special to one application stays in the application.

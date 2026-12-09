@@ -875,7 +875,8 @@ evaluator answers it, and `sce-codegen view eval --param NAME=JSON --after JSON
 --page-limit N` prints it. Rust refuses a view read by pages by name
 (`generate/unsupported-feature`) until its arrangement is printed (ADR 0194, D5).
 
-A `sce-static` statechart holds a view's value in a variable (docs/adr/0151, D9):
+A `sce-static` statechart holds a view's value in a variable (docs/adr/0151, D9).
+Amended by: ADR 0151 (D9 and D10, steps 6 and 7 of its order of work):
 `<data id sce:view="Alias">` names the view the document imports under `Alias`, and one
 `<sce:bind table expr>` per table the view declares names the map or set variable of
 that table's type it reads. The variable is of the record `<Alias>Value`, `rows` a list

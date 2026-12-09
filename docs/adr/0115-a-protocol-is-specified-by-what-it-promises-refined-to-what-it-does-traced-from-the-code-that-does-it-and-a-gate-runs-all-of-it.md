@@ -65,6 +65,11 @@
   model a person wrote, through a map module its repository writes, by the cursor every trace module shares; D5, a
   module `sce-codegen model` wrote names the semantics modules it was written against, and the judge refuses one
   written against others.
+- Amended by: ADR 0151 (accepted 2026-11-28; D7 and D10 there, steps 4 and 7 of its order of work): D7's generator
+  translates a view as its relational meaning (`docs/formal/View.tla`), so a machine that holds one has a model;
+  D15 admits two properties of two runs, `<sce:noninterference view>` of a view and `<sce:noninterference/>` of the
+  machine, each judged by TLC on the machine's self-composed model, and every other property of two runs stays
+  refused.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) at the owner's question whether TLA+ can be designed and applied so, and whether SCE can meet what a survey

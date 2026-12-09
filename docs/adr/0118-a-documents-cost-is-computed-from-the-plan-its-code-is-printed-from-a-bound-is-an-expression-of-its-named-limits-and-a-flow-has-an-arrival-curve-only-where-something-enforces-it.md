@@ -4,6 +4,9 @@
   consumer, together with four amendments to ADR 0115 that the session owning that record writes. It
   is written under the owner's standing rule: the most long-term correct structure, textbook in its foundations, cost
   ignored.
+- Amended by: ADR 0151 (accepted 2026-11-28), D8 there: D3's state bound of a machine that holds a view counts the
+  view's state as one more part, each part of what the view holds between two changes a term of the bounds its
+  document names; it is a bound of the heap and not of the saved form, since a view's state is derived and not saved.
 - Date: 2026-11-23
 - Amends, once landed (each amended document gains an "Amended by: ADR 0118" line in the landing that moves it):
   - ADR 0062 section 4: `largest_encoded_bytes` becomes the value of D2's expression at the build's limits;
