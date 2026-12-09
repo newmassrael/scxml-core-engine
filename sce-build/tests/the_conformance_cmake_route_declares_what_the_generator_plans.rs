@@ -1914,11 +1914,10 @@ fn value_after<'a>(args: &'a [String], keyword: &str) -> Option<&'a str> {
 
 /// The C runtimes are installed as exported targets of their own, each under
 /// an include root of its own below `include/sce-c`, apart from the C++
-/// runtime's `include/`, whose `sce/forge/*.h` have the names of the C forge
-/// runtime's (docs/adr/0111, the amendments of 2026-12-07): each target names
-/// its root on its install interface, its headers are installed to that root,
-/// it is installed in its export set, and that set is installed and exported
-/// for the build tree. No two runtimes share a root.
+/// runtime's `include/` (docs/adr/0111, the amendments of 2026-12-07): each
+/// target names its root on its install interface, its headers are installed
+/// to that root, it is installed in its export set, and that set is installed
+/// and exported for the build tree. No two runtimes share a root.
 /// Red if a C runtime's headers are installed outside the C root, under
 /// `include/` itself among them, if a target's install interface names a root
 /// its headers are not installed to, or if a target or its set is not exported.

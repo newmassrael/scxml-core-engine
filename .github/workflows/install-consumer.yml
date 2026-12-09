@@ -5,15 +5,15 @@ name: Install-tree consumer
 # The install exports `sce-codegen`, its templates and `SCECodegen.cmake`, so a
 # consumer of an installed tree generates C++ with it, and that C++ includes the
 # Forge C++ runtime. `scripts/gates/install-consumer.sh` builds a scratch tree,
-# installs it to a scratch prefix and builds six probe projects against the
+# installs it to a scratch prefix and builds seven probe projects against the
 # prefix (tests/install_tree_consumer): three include each tier's headers, the
 # fourth generates a statechart with the installed generator, links
 # SCE::sce_base alone, compiles at C++17 with warnings as errors, and runs, the
 # fifth does the same for forge documents through sce_add_forge, and the sixth
 # is a C project that finds the C runtimes alone, generates the C11 headers of
 # seams through sce_add_forge, one of a byte string, and runs the seams' bodies
-# against them (tests/seam_consumer/c11); a target that links both forge
-# runtimes is then refused at its configure. That
+# against them (tests/seam_consumer/c11); the seventh is a C++ target that
+# links both forge runtimes and includes headers of both. That
 # test was opt-in and run by no lane while the install could not compile the
 # generated C++ at all; this file is the lane.
 #

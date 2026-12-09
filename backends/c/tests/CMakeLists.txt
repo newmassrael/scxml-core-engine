@@ -7450,6 +7450,29 @@ set_tests_properties(c11_headers_are_cxx_consumable PROPERTIES
     REQUIRED_FILES "${_sce_cxx_generated_roots}"
 )
 
+# The gate above compiles each header alone. A C++ program that calls a C
+# library generated in the C11 lane includes the lane's headers beside the C++
+# forge runtime's and the C++ the generator writes, all in one translation unit:
+# this test is that unit (docs/adr/0111, order step 4). It links the C++ tier's
+# header target (sce_core, which carries sce_forge_runtime and the generated
+# C++ under sce/include/generated) and the C runtimes (sce_seam_runtime_c, which
+# carries sce_forge_runtime_c and sce_c_runtime), so the build fails where a path,
+# an include guard, a macro or a name of one lane meets the other's. C++20,
+# since a seam's initial state is a designated initializer.
+add_executable(sce_c11_headers_beside_cpp_forge_test unit/c11_headers_beside_cpp_forge_test.cpp)
+target_link_libraries(sce_c11_headers_beside_cpp_forge_test PRIVATE sce_core sce_seam_runtime_c)
+set_target_properties(sce_c11_headers_beside_cpp_forge_test PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+)
+target_compile_options(sce_c11_headers_beside_cpp_forge_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME c11_headers_beside_the_cpp_forge_runtime COMMAND sce_c11_headers_beside_cpp_forge_test)
+set_tests_properties(c11_headers_beside_the_cpp_forge_runtime PROPERTIES
+    TIMEOUT 10
+    LABELS "unit;c11"
+)
+
 # ============================================================
 # A product line's machine for every build (docs/adr/0057 §6 and §10).
 # ============================================================

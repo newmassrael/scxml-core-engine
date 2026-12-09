@@ -18,11 +18,10 @@
 #      runtimes alone, generates the C11 headers of the seams of
 #      tests/seam_consumer through sce_add_forge with their limits moved, one
 #      of them of a byte string, and runs the C program that implements the
-#      seams' bodies against them
-#   3. configure the probe mixed, a target that links the C++ tier and the C
-#      forge runtime, whose sce/forge/*.h share their names: the configure must
-#      fail, on the property that refuses it (SCE_FORGE_RUNTIME)
-#   4. clean up the prefix
+#      seams' bodies against them, and mixed is a C++ target that links the
+#      C++ tier and the C forge runtime and includes headers of both, the C
+#      runtime's sce/c/forge/*.h beside the C++ runtime's sce/forge/*.h
+#   3. clean up the prefix
 #
 # A step that fails prints its own output, so the cause is in the log; a
 # passing step stays quiet.
@@ -63,7 +62,7 @@ run_logged() {
 run_logged "${PREFIX}/install.log" \
     cmake --install "${BUILD_DIR}" --prefix "${PREFIX}"
 
-for tier in base scripting runtime generated forge seam; do
+for tier in base scripting runtime generated forge seam mixed; do
     PROBE_BUILD="${PREFIX}/probe-${tier}"
     echo "[install-consumer] ${tier}"
     run_logged "${PREFIX}/configure-${tier}.log" \
@@ -77,25 +76,4 @@ for tier in base scripting runtime generated forge seam; do
     "${PROBE_BUILD}/probe_${tier}"
 done
 
-# A target that links both forge runtimes is refused when its build is
-# generated, so which sce/forge/*.h it reads never rests on the order of its
-# include paths. A configure that passes, or one that fails for another reason,
-# is a failure of this step.
-echo "[install-consumer] mixed (refused)"
-MIXED_LOG="${PREFIX}/configure-mixed.log"
-if cmake -S "${SCRIPT_DIR}" -B "${PREFIX}/probe-mixed" \
-        -DCMAKE_PREFIX_PATH="${PREFIX}" \
-        -DSCE_PROBE_TIER=mixed \
-        -DSCE_PROBE_PREFIX="${PREFIX}" \
-        -DCMAKE_BUILD_TYPE=Release >"${MIXED_LOG}" 2>&1; then
-    echo "[install-consumer] FAILED: a target that links both forge runtimes was configured" >&2
-    tail -n 80 "${MIXED_LOG}" >&2
-    exit 1
-fi
-if ! grep -q "SCE_FORGE_RUNTIME" "${MIXED_LOG}"; then
-    echo "[install-consumer] FAILED: the mixed probe was refused, but not for linking both forge runtimes" >&2
-    tail -n 80 "${MIXED_LOG}" >&2
-    exit 1
-fi
-
-echo "[install-consumer] PASS (base + scripting + runtime + generated + forge + seam + mixed refused)"
+echo "[install-consumer] PASS (base + scripting + runtime + generated + forge + seam + mixed)"

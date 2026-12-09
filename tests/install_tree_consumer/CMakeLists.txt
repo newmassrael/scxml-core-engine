@@ -15,11 +15,11 @@
 # their named bounds moved (LIMITS), and the program in tests/seam_consumer/c11
 # implements the bodies and the worlds and calls the bodies through them. The
 # receipt holds a byte string, so its header includes the C forge runtime's
-# `sce/forge/bytes.h`, which reaches the program only through the target
+# `sce/c/forge/bytes.h`, which reaches the program only through the target
 # sce_add_forge links. The crate beside that program calls the dispenser from a
-# statechart through the Cargo entry. The `mixed` probe is a target that links
-# the C++ tier and the C forge runtime, whose `sce/forge/*.h` share their
-# names: its configure must fail, on the property that refuses it (run.sh).
+# statechart through the Cargo entry. The `mixed` probe is a C++ target that
+# links the C++ tier and the C forge runtime and includes headers of both, the
+# C runtime's `sce/c/forge/*.h` beside the C++ runtime's `sce/forge/*.h`.
 
 # 3.20 because sce_add_state_machine() refuses an older CMake (its rules
 # carry a DEPFILE; see the top CMakeLists.txt of SCE).
@@ -134,7 +134,7 @@ elseif(SCE_PROBE_TIER STREQUAL "seam")
     # documents write 8: main.c asserts the sizes. Each generation is given
     # both, and a name its document does not carry moves nothing there.
     # sce_add_forge links the C forge and seam runtimes for c11, and the
-    # receipt's header includes `sce/forge/bytes.h` from the first: the probe
+    # receipt's header includes `sce/c/forge/bytes.h` from the first: the probe
     # names no target of SCE's itself.
     sce_add_forge(
         TARGET probe_seam
@@ -146,16 +146,17 @@ elseif(SCE_PROBE_TIER STREQUAL "seam")
     )
     _sce_probe_warnings_are_errors(probe_seam)
 elseif(SCE_PROBE_TIER STREQUAL "mixed")
-    # One target that links the C++ tier, which carries the C++ forge runtime,
-    # and the C forge runtime, whose `sce/forge/*.h` have the same names. SCE
-    # refuses it when the build is generated (the compatible interface property
-    # SCE_FORGE_RUNTIME each runtime sets), so which header a target reads never
-    # rests on the order of its include paths. run.sh expects this configure to
-    # fail and its log to name the property.
+    # One C++ target that links the C++ tier, which carries the C++ forge
+    # runtime, and the C forge runtime, and includes headers of both: the C
+    # runtime's are `sce/c/forge/*.h`, apart from the C++ runtime's
+    # `sce/forge/*.h` (docs/adr/0111, order step 4), so neither include path
+    # hides the other's headers. The C forge runtime states its C standard as a
+    # compile feature, so the project enables C.
     enable_language(C)
     find_package(SCE REQUIRED COMPONENTS base forge_runtime_c)
-    add_executable(probe_mixed probe_base.cpp)
+    add_executable(probe_mixed probe_mixed.cpp)
     target_link_libraries(probe_mixed PRIVATE SCE::sce_base SCE::forge_runtime_c)
+    _sce_probe_warnings_are_errors(probe_mixed)
 else()
     message(FATAL_ERROR "Unknown SCE_PROBE_TIER: ${SCE_PROBE_TIER}")
 endif()
