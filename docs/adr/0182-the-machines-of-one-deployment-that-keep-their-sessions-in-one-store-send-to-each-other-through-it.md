@@ -2,9 +2,10 @@
 
 - Status: Accepted (2026-12-03) under the owner's standing order for this line of records (the most long-term correct
   structure, textbook in its foundations, cost ignored; decided rather than asked), the requester having confirmed the
-  scope the same day (section "What the requester fixed"). Proposed the same day under that order. Nothing of it is
-  built but step 1 of "Order of work", a defect fix that needs no record (ADR 0109 D10, amended 2026-12-03). Its model
-  (D9) is written and checked before any code, as ADR 0113 D8 and ADR 0114 D7 were.
+  scope the same day (section "What the requester fixed"). Proposed the same day under that order. Step 1 of "Order of
+  work" is built, a defect fix that needs no record (ADR 0109 D10, amended 2026-12-03); its model (D9) was written and
+  checked before any code, as ADR 0113 D8 and ADR 0114 D7 were (step 3); step 4, the queue in the store contract, is
+  built (2026-12-09), with what its building decided in section "Decided while building". Steps 5 to 11 are not.
 - Date: 2026-12-03
 - Requested by: a downstream consumer, routed by the owner on 2026-12-03. Its server holds several keyed pools (in its
   own records: licenses, machines, claims, users); its ADR 0003 D3 sends a command from a session of one pool to a
@@ -340,10 +341,11 @@ Each step is one commit with the tests that fail without it.
 2. docs: this record, Proposed; accepted by the owner with the requester.
 3. docs: the model (D9), its configurations (each part taken out among them) and its row in `docs/formal/models.json`;
    TLC confirms it, and its numbers are written into D9, before any code.
-4. feat: the queue in the store contract (`sce-rust-session-store`): `Write::queue`, positions and the horizon,
-   `after`, the reader's mark, deletion below it, the store's identity (D1); `MemoryStore`, `SqliteStore` (a
-   layout of its own), `Sealed` (a queue row sealed to its queue and position, with a re-seal pass); the conformance
-   kit, with two transactions committed out of order, a crash at every write and two processes.
+4. (built 2026-12-09) feat: the queue in the store contract (`sce-rust-session-store`): `Write::queue`, positions
+   and the horizon, `after`, the reader's mark, deletion below it, the store's identity (D1); `MemoryStore`,
+   `SqliteStore` (a layout of its own), `Sealed` (a queue row sealed to its queue and position, with a re-seal
+   pass); the conformance kit, with two transactions committed out of order, a crash at every write and two
+   processes.
 5. feat: `transport: store` in the registry, the deployment's parse and checks (D1, D5, D6), the peer table's link
    kind, and each refusal with its code and appendix row; diagnostic goldens of the refusing backends move.
 6. refactor: one reader for journals and queues, moved out of `pool/follow.rs` with no change of behaviour.
@@ -358,6 +360,39 @@ Each step is one commit with the tests that fail without it.
 10. feat: the store connector in `backends/rust/world`, generated from D9's promise (ADR 0178 D6).
 11. docs: `SCE_MESH.md`, `docs/SCE_SERVER_DEPLOY.md`, `docs/SCE_ACCEPTED_SUBSET.md`, and the "Amended by: ADR 0182"
     lines of ADR 0107, 0109, 0113 and 0114, held by a test to section "Amendments".
+
+## Decided while building
+
+What building step 4 decided that the decisions above leave open, each with its reason.
+
+1. **An envelope is given as a fact's data is** (`Enqueue::envelope` is a `FactData`): the bytes, or what makes
+   them once the row's position is known. A sealing store binds a row to its queue and its position by the wrapped
+   store's call inside the transaction that gives the position, as it binds a journal entry (ADR 0114 D8), so no
+   second way of making bytes at a position exists. The committer (`sce_rust_mesh::commit`) holds bytes alone and
+   refuses the other, as it refuses a fact whose bytes are made at its position: a store that makes them wraps the
+   store the committer commits to.
+2. **A mark above the horizon is refused as a journal's is** (`PastHorizon`, its message now naming the horizon of
+   either), not by a second error of the same meaning.
+3. **The mark deletes in its own transaction** (`QueueStore::keep_queue_read`) every row at or below it, so a queue
+   holds only what is not yet taken in, and its depth (`QueueStore::queue_depth`, D6's count) is a count of rows.
+   A queue's last position given is kept in its head, which a deletion does not move, so no position is given
+   twice after its row is gone.
+4. **The identity is drawn by the store, once.** `SqliteStore` draws sixteen random bytes from SQLite's own random
+   source in the transaction that lays out layout 16, for a new file and for an earlier one brought to it, and no
+   write moves them. The store in memory, which never leaves its process, draws its process's id and a number no
+   other store of the process took, the first time it is asked.
+5. **Under a sealing store** (`Sealed`, ADR 0109 D8) a queue is named by its two machines in the clear, as the
+   wrapped store already names the sessions of a machine by the handle's machine in the clear; a row's sending key
+   and receiving key are kept as their entries; and its envelope is the record of `[sending key, receiving key,
+   envelope]`, sealed for the store `queue` and bound to the queue's two names, each after its length, and the
+   position, so a record moved to another row does not open, nor one whose entries were changed. A re-seal pass
+   (`Sealed::reseal_queues`) reads every queue a page at a time (`QueueStore::queues_after`) and replaces each row's
+   envelope only from the bytes it read (`QueueStore::reseal_queued`), as every other pass does.
+6. **The kit's out-of-order history is the journal kit's**, its `Commit` and `Forced` taken from
+   `journal_conformance` rather than written again; the kit is itself held to a store that gives positions as a
+   transaction begins and to five that break the contract, each of which it refuses. "Two processes" are two
+   handles of one file, each a connection of its own; "a crash at every write" is a trigger that refuses each row a
+   write that queues writes, the process that made it gone before another opens the file.
 
 ## Open questions
 
