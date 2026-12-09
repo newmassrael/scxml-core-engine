@@ -240,7 +240,7 @@ fn text_of_a_string(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
 /// 1). A value that is no optional one is its own present value: a byte string is
 /// bounded as [`byte_string_bound`] bounds it, and anything else as
 /// [`text_bound`] does.
-fn present_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
+pub(crate) fn present_bound(node: &TypedExpr, ctx: &TypeCtx<'_>) -> TextBound {
     match node.ty {
         InferredType::Optional(_) => {}
         InferredType::Bytes => return byte_string_bound(node, ctx),

@@ -126,25 +126,6 @@ fn a_parameter_is_a_view_whether_or_not_it_states_a_bound() {
     })
     .collect();
     assert_eq!(read, expected);
-    // A list, a map, a set or an optional value is handed by the place that
-    // holds it, whose bound no call reads.
-    let text = algorithm(
-        "probe",
-        "",
-        r#"    <sce:param name="items" type="list&lt;uint8&gt;[4]"/>
-    <sce:return type="uint32"/>"#,
-        r#"    <sce:return expr="len(items)"/>"#,
-    );
-    let err = parse_forge_with_imports(&text, LABEL).expect_err("a list states no bound");
-    let (code, why) = refusal_of(&err);
-    assert!(
-        matches!(code, DiagnosticCode::ValidationAttributeRuleViolated),
-        "{code:?}: {why}"
-    );
-    assert!(
-        why.contains("a parameter states the bound of a string or a bytes it takes"),
-        "{why}"
-    );
 }
 
 /// An algorithm `probe_label` whose one parameter is `s` of `ty`.

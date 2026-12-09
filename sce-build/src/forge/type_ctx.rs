@@ -144,10 +144,12 @@ pub struct StaticCallee {
     /// validator's validity, the value a lookup whose miss is an error found.
     pub reading: crate::forge::types::CallReading,
     pub params: Vec<SceType>,
-    /// The bound each parameter of an algorithm states of the text or byte
-    /// string it takes, by position (docs/adr/0192, D3), which each argument
-    /// of a call is held to ([`crate::forge::types::FuncSig::bounds`]). Empty
-    /// for a callee of another kind, whose parameters state none.
+    /// The bound each parameter of an algorithm states of what it takes, by
+    /// position (docs/adr/0192, D3; docs/adr/0169, D2.4), which each argument
+    /// of a call is held to: a text or a byte string where its value is typed
+    /// ([`crate::forge::types::FuncSig::bounds`]), a list, a map or a set lent
+    /// by its variable where the call is rewritten. Empty for a callee of
+    /// another kind, whose parameters state none.
     pub param_bounds: Vec<Option<crate::forge::value_type::Bound>>,
     pub ret: Option<SceType>,
     /// The bound its signature states on the text or byte string it returns
@@ -395,7 +397,8 @@ pub enum StaticSlot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapSlot {
     /// The slot's type. A parameter's states no bound of its own: the map lent
-    /// is the argument's, whatever bound its variable states. The return's
+    /// is the argument's, held to the bound the parameter states
+    /// ([`StaticCallee::param_bounds`], docs/adr/0169, D2.4). The return's
     /// states the most entries the map it returns holds.
     pub ty: AlgorithmValueType,
     /// `<sce:param inout="true">` (docs/adr/0108, D6 item 2): the algorithm
@@ -1880,6 +1883,47 @@ impl StaticScope {
         })
     }
 
+    /// Whether the list, map or set variable `name`, lent to the slot `slot`,
+    /// holds at most `taken`, the bound the parameter states of what it takes
+    /// (docs/adr/0169, D2.4): the variable's own bound fits it, as a value's
+    /// bound fits a place's. A slot of any other kind is held where its value
+    /// is typed ([`crate::forge::types::FuncSig::bounds`]).
+    fn state_arg_within(
+        &self,
+        slot: &StaticSlot,
+        name: &str,
+        taken: &crate::forge::value_type::Bound,
+    ) -> Result<(), String> {
+        use crate::forge::value_type::{bound_order, BoundOrder};
+        let unit = match slot {
+            StaticSlot::ScalarList(_) | StaticSlot::RecordList(_) => "elements",
+            StaticSlot::Map(_) => "entries",
+            StaticSlot::Record(_)
+            | StaticSlot::OptionalRecord(_)
+            | StaticSlot::Union(_)
+            | StaticSlot::Scalar(_)
+            | StaticSlot::Optional(_) => return Ok(()),
+        };
+        let held = self
+            .variables
+            .iter()
+            .find(|v| v.id == name.trim())
+            .and_then(|v| v.value_type.as_ref())
+            .and_then(AlgorithmValueType::stated_outer_bound);
+        match held {
+            Some(held) if bound_order(held, taken, &|_| 1) == BoundOrder::Fits => Ok(()),
+            Some(held) => Err(format!(
+                "`{name}` holds at most {} {unit}, and the algorithm takes at most {}",
+                held.upper(),
+                taken.upper()
+            )),
+            None => Err(format!(
+                "`{name}` states no bound, and the algorithm takes at most {} {unit}",
+                taken.upper()
+            )),
+        }
+    }
+
     /// How the argument `shape` of a call is held, when it is one the slot `slot` takes.
     fn classify_state_arg(
         &self,
@@ -2074,14 +2118,25 @@ impl StaticScope {
                     site.args.len()
                 )));
             }
+            // The bound each parameter states of what it takes (docs/adr/0169,
+            // D2.4), which a list, a map or a set lent to it is held to.
+            let taken = self
+                .value_callee(&site.callee)
+                .map(|c| c.param_bounds.as_slice())
+                .unwrap_or_default();
             let mut codes = Vec::new();
-            for (slot, arg) in callee.params.iter().zip(&site.args) {
+            for (index, (slot, arg)) in callee.params.iter().zip(&site.args).enumerate() {
                 if !slot.is_state() {
                     continue;
                 }
                 let code = self
                     .classify_state_arg(slot, &arg.shape, context)
                     .map_err(refuse)?;
+                if let (Some(bound), crate::forge::expr::ArgShape::Name(name)) =
+                    (taken.get(index).and_then(Option::as_ref), &arg.shape)
+                {
+                    self.state_arg_within(slot, name, bound).map_err(refuse)?;
+                }
                 let Some(placeholder) = STATE_PLACEHOLDERS.get(rewrite.args.len()) else {
                     return Err(refuse(format!(
                         "an expression hands at most {} records or lists to algorithms",

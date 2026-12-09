@@ -779,9 +779,9 @@ pub(crate) fn check_algorithm(
             .as_ref()
             .is_some_and(|slots| slots.params.iter().any(|slot| slot.union().is_some()))
     });
-    // An algorithm whose parameter states the bound of the text or byte string
-    // it takes holds each argument a `<sce:call>` hands it to that bound
-    // (docs/adr/0192, D3), which no lowering of the argument alone reads.
+    // An algorithm whose parameter states the bound of what it takes holds each
+    // argument a `<sce:call>` hands it to that bound (docs/adr/0192, D3;
+    // docs/adr/0169, D2.4), which no lowering of the argument alone reads.
     let calls_a_bounded_parameter = imports
         .iter()
         .any(|import| import.param_bounds.iter().any(Option::is_some));
@@ -1247,7 +1247,7 @@ impl AlgorithmWalk<'_, '_> {
                     .unwrap_or_default();
                 for (index, arg) in args.iter().enumerate() {
                     // A list is lent by the place that holds it, held to the
-                    // list the parameter takes.
+                    // element and the bound of the list the parameter takes.
                     if let Some(param) = lists.get(index).and_then(Option::as_ref) {
                         let ctx = self.ctx.proving(proven.clone());
                         crate::forge::expr::judge_list_argument_written(
@@ -1258,9 +1258,9 @@ impl AlgorithmWalk<'_, '_> {
                         })?;
                         continue;
                     }
-                    // A text or a byte string is held to the bound its parameter
-                    // states of what it takes (docs/adr/0192, D3), and judged as
-                    // any value besides.
+                    // Any other value is held to the bound its parameter states
+                    // of what it takes (docs/adr/0192, D3; docs/adr/0169,
+                    // D2.4), and judged as any value besides.
                     let bound = signature
                         .and_then(|signature| signature.bounds.get(index))
                         .and_then(Option::as_ref);
