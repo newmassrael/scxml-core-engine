@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15): a union whose case
+  holds a text of 262141 bytes, started at that case where it is declared, and
+  an optional text of that bound that a step takes from an optional text of a
+  smaller bound, a choice between its present value and its absence. The case's
+  constructor starts the union where it stands and the record is written into
+  its member after it; the choice is written where the place stands, the flag
+  read before either value (docs/adr/0175, D11). So the start and the step run
+  on a thread whose stack is half the text.
+
+  A document of the C11 channel alone, beside its driver
+  `integration/test_a_wide_case_and_a_choice_are_written_where_they_stand.c`: it measures where a C11 machine writes a case
+  of a union and a choice of two whole values, which no other lane builds beside
+  its place.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static"
+       name="a_wide_case_and_a_choice_are_written_where_they_stand">
+  <sce:import kind="enum" src="note_kind.scxml" as="Kind"/>
+  <sce:import kind="event-schema" src="wide_note.scxml" as="Note"/>
+  <sce:import kind="union" src="union_note.scxml" as="Held"/>
+  <datamodel>
+    <data id="held" sce:type="union:Held">
+      <sce:set name="kind" expr="Kind.note"/>
+      <sce:set name="text" expr="'wide'"/>
+    </data>
+    <data id="narrow" sce:type="optional&lt;string[8]&gt;" expr="'short'"/>
+    <data id="wide" sce:type="optional&lt;string[262141]&gt;" expr="null"/>
+    <data id="was_note" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="taken" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="take" type="internal">
+      <if cond="held.kind === Kind.note">
+        <assign location="was_note" expr="true"/>
+      </if>
+      <assign location="wide" expr="narrow"/>
+      <assign location="taken" expr="wide !== null"/>
+    </transition>
+  </state>
+</scxml>

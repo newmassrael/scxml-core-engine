@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The record the `note` case of `union_note.scxml` holds: a text of 262141
+  bytes, so a value of the union is a quarter of a megabyte.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="wide_note"
+       sce:event-name="note.wide">
+  <datamodel>
+    <data id="text" sce:type="string[262141]" sce:direction="in"/>
+  </datamodel>
+</scxml>
