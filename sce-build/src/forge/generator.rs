@@ -49420,8 +49420,9 @@ struct AppendBufferDecl {
     output: bool,
     /// Where a C11 body holds the buffer, in the storage its caller holds for
     /// the call ([`c11_held_buffers`]): the output the destination behind its
-    /// pointer, a working list a member of the destination's `work`. `None` on
-    /// every other backend, whose body names a buffer by its local.
+    /// pointer, a working list a member of the `<symbol>_work_t` its caller
+    /// hands after it. `None` on every other backend, whose body names a buffer
+    /// by its local.
     held: Option<String>,
 }
 
@@ -49486,47 +49487,43 @@ fn algorithm_buffers(m: &AlgorithmModel) -> std::collections::HashMap<String, Ap
     buffers
 }
 
-/// What a C11 destination names the struct of the working lists its body holds
-/// in it ([`c11_work_member`]).
-const C11_WORK: &str = "work";
+/// What a C11 algorithm names the struct of the working lists its caller hands
+/// it, the parameter after its destination ([`c11_algorithm_work_type`]).
+const C11_WORK: &str = "sce_work_";
 
-/// The working lists of `m`'s body among `buffers`, every buffer but the
-/// output, each by its name, in the order the body declares them.
-fn working_lists<'a>(
-    m: &'a AlgorithmModel,
-    buffers: &'a std::collections::HashMap<String, AppendBufferDecl>,
-) -> Vec<(&'a str, &'a AppendBufferDecl)> {
-    let mut working: Vec<(&'a str, &'a AppendBufferDecl)> = Vec::new();
-    each_algorithm_statement(&m.body, &mut |s| {
-        if let AlgorithmStmt::Var { name, .. } = s {
-            if let Some(decl) = buffers.get(name.as_str()).filter(|decl| !decl.output) {
-                if working.iter().all(|(seen, _)| *seen != name.as_str()) {
-                    working.push((name.as_str(), decl));
-                }
-            }
-        }
-    });
-    working
+/// The name of the C11 struct of the working lists the algorithm `symbol`
+/// builds beside its output (SCE_FORGE.md §4.12, v2), which its caller holds
+/// and hands by its address after the destination (docs/adr/0082, section 7).
+pub(crate) fn c11_algorithm_work_type(symbol: &str) -> String {
+    format!("{symbol}_work_t")
 }
 
-/// The member `work` of a C11 destination (docs/adr/0082, section 2): each
-/// working list of `m`'s body, `buffers`, as a list of its own bound, its
-/// elements in `items` and their count in `len` as the destination's own list
-/// has them; empty where the body holds none, so the destination is what it
-/// was. Anonymous structs, so the header declares no type a caller could name,
-/// and one a C++ program including it compiles.
-fn c11_work_member(
+/// The declaration of the struct `<symbol>_work_t` (docs/adr/0082, section 7):
+/// each working list of `m`'s body, `buffers`, as a list of its own bound, its
+/// elements in `items` and their count in `len` as a destination's list has
+/// them, in the order the body declares them. `None` where the body builds
+/// none: such an algorithm takes no parameter for it, and its header declares
+/// no such type. The result type stays what it was, so what a caller keeps of
+/// the answer, copies or queues holds nothing of the work that built it.
+fn c11_work_typedef(
     m: &AlgorithmModel,
     buffers: &std::collections::HashMap<String, AppendBufferDecl>,
     l: &LangCtx,
     imports: &[ImportContext],
-) -> Result<String, ForgeError> {
-    let working = working_lists(m, buffers);
+    symbol: &str,
+) -> Result<Option<String>, ForgeError> {
+    let working = m.working_buffers();
     if working.is_empty() {
-        return Ok(String::new());
+        return Ok(None);
     }
-    let mut member = String::from("    struct {\n");
-    for (name, decl) in working {
+    let mut members = String::new();
+    for name in working {
+        let decl = buffers.get(name).ok_or_else(|| {
+            GenerateError::InvalidConfig(format!(
+                "algorithm '{}' buffer '{name}' was not collected as a buffer",
+                m.name
+            ))
+        })?;
         let listed = decl.ty.list_elem().ok_or_else(|| {
             GenerateError::InvalidConfig(format!(
                 "algorithm '{}' buffer '{name}' beside its output is no list: the parser holds \
@@ -49537,21 +49534,25 @@ fn c11_work_member(
         let elem = ListSpelling::new(l, listed, imports)?.elem_name;
         let cap = decl.cap;
         let local = l.local_id(name);
-        member.push_str(&format!(
-            "        struct {{\n            {elem} items[{cap}];\n            size_t len;\n        }} {local};\n"
+        members.push_str(&format!(
+            "    struct {{\n        {elem} items[{cap}];\n        size_t len;\n    }} {local};\n"
         ));
     }
-    member.push_str(&format!("    }} {C11_WORK};\n"));
-    Ok(member)
+    Ok(Some(format!(
+        "/* docs/adr/0082, section 7: the working lists `{symbol}` builds beside its output, \
+         held by its caller,\n   whose storage is where each list's bound is. */\n\
+         typedef struct {{\n{members}}} {};\n\n",
+        c11_algorithm_work_type(symbol)
+    )))
 }
 
-/// Where a C11 body holds each of its buffers (docs/adr/0082, section 2;
-/// [`AppendBufferDecl::held`]): in the storage its caller holds for the call,
-/// so that no frame of the function holds a list. The output, `destination`,
-/// is the destination behind its pointer, and a working list a member of the
-/// destination's `work` ([`c11_work_member`]). A body that builds a buffer
-/// returns one (SCE_FORGE.md §4.12, v2), so a body with no destination holds
-/// no buffer.
+/// Where a C11 body holds each of its buffers (docs/adr/0082, sections 2 and
+/// 7; [`AppendBufferDecl::held`]): in storage its caller holds for the call, so
+/// that no frame of the function holds a list. The output, `destination`, is
+/// the destination behind its pointer, and a working list a member of the
+/// `<symbol>_work_t` its caller hands after it ([`c11_work_typedef`]). A body
+/// that builds a buffer returns one (SCE_FORGE.md §4.12, v2), so a body with no
+/// destination holds no buffer.
 fn c11_held_buffers(
     m: &AlgorithmModel,
     buffers: &mut std::collections::HashMap<String, AppendBufferDecl>,
@@ -49574,7 +49575,7 @@ fn c11_held_buffers(
         decl.held = Some(if decl.output {
             output.clone()
         } else {
-            format!("{output}.{C11_WORK}.{}", l.local_id(name))
+            format!("{C11_WORK}->{}", l.local_id(name))
         });
     }
     Ok(())
@@ -49812,11 +49813,10 @@ impl<'a> ListSpelling<'a> {
     }
 
     /// The C11 destination a list-returning function writes into, which its
-    /// caller holds where it chooses (docs/adr/0082): `<symbol>_list_t`, with
-    /// `work`, the working lists the body holds there ([`c11_work_member`]).
-    fn c11_destination_typedef(&self, cap: u32, primary_symbol: &str, work: &str) -> String {
+    /// caller holds where it chooses (docs/adr/0082): `<symbol>_list_t`.
+    fn c11_destination_typedef(&self, cap: u32, primary_symbol: &str) -> String {
         format!(
-            "typedef struct {{\n    {} items[{cap}];\n    size_t len;\n{work}}} {};\n\n",
+            "typedef struct {{\n    {} items[{cap}];\n    size_t len;\n}} {};\n\n",
             self.elem_name,
             c11_list_destination_type(primary_symbol)
         )
@@ -49835,11 +49835,11 @@ impl<'a> ListSpelling<'a> {
             (Language::Rust, BufferStorage::Destination) => {
                 format!("{pad}{local}.clear();\n{pad}{local}.reserve({cap});\n")
             }
-            // Every buffer is in the storage its caller holds for the call, the
-            // output the destination and a working list a member of its `work`
-            // (docs/adr/0082, section 2; [`c11_held_buffers`]), which `local`
-            // names: it is emptied where the body declares it, and the frame of
-            // the function holds none of it.
+            // Every buffer is in storage its caller holds for the call, the
+            // output the destination and a working list a member of the
+            // `<symbol>_work_t` handed after it (docs/adr/0082, sections 2 and 7;
+            // [`c11_held_buffers`]), which `local` names: it is emptied where the
+            // body declares it, and the frame of the function holds none of it.
             (Language::C11, _) => format!("{pad}{local}.len = 0u;\n"),
             // A working buffer is the body's own: the destination's type, with its
             // bound reserved as the destination's is. `mut` only where the body
@@ -52437,10 +52437,11 @@ fn lower_algorithm_stmt(
                 }
             };
             let cap_n = buffer.cap;
-            // C11's buffer is in the storage its caller holds (docs/adr/0082): the
+            // C11's buffer is in storage its caller holds (docs/adr/0082): the
             // output the destination, behind the pointer of its name, and a working
-            // list a member of it; every buffer is a local of the body on the other
-            // backends ([`AppendBufferDecl::named`]).
+            // list a member of the `<symbol>_work_t` handed after it; every buffer
+            // is a local of the body on the other backends
+            // ([`AppendBufferDecl::named`]).
             let local = buffer.named(l, target_key);
             // The text or the byte string an imported algorithm returns, appended
             // whole, is written by the callee into the room the buffer has left
@@ -53815,7 +53816,9 @@ fn lower_algorithm_stmt(
                 lowered_args.extend(
                     type_ctx
                         .lookup_func(imp.alias.as_str())
-                        .and_then(|sig| sig.storage.clone()),
+                        .and_then(|sig| sig.storage.clone())
+                        .into_iter()
+                        .flat_map(|held| held.handed),
                 );
             }
             let call = match callee {
@@ -57746,7 +57749,7 @@ fn render_algorithm(
             }
             if let Some(storage) = maps.call_storage(&imp.alias) {
                 if let Some(sig) = type_ctx.funcs.get_mut(imp.alias.as_str()) {
-                    sig.storage = Some(storage);
+                    sig.storage = Some(crate::forge::types::CallStorage::handed(storage));
                 }
             }
         }
@@ -57877,11 +57880,18 @@ fn render_algorithm(
     // holds (docs/adr/0082), a parameter after the declared ones: the body's
     // output buffer, which is the value it returns (§4.12, v2), under the
     // buffer's own name. A working buffer stays in the body's own storage on
-    // Rust; C11 holds it in the destination too ([`c11_held_buffers`]). A
-    // `may-fail` C11 algorithm also takes the caller's failure record, last. The
-    // output's bound is then the caller's storage and never a frame of this
-    // function, so no bound is refused here.
+    // Rust; C11 holds it in the `<symbol>_work_t` its caller hands after the
+    // destination ([`c11_held_buffers`]). A `may-fail` C11 algorithm also takes
+    // the caller's failure record, last. The output's bound is then the
+    // caller's storage and never a frame of this function, so no bound is
+    // refused here.
     let mut destination_buffer: Option<String> = None;
+    // docs/adr/0082, section 7: the struct of the working lists a C11 body
+    // builds beside its output, which its caller holds and hands after the
+    // destination, and before the failure record a `may-fail` one takes last;
+    // none for a body that builds none, and none on any other backend.
+    let c11_work_param = (lang == Language::C11 && !m.working_buffers().is_empty())
+        .then(|| format!("{} *{C11_WORK}", c11_algorithm_work_type(&primary_symbol)));
     // docs/adr/0210, D8: the destination of a Rust algorithm that returns a
     // text or a byte string, which its body is written against as a part of a
     // collection its caller holds; none for any other algorithm.
@@ -57915,6 +57925,10 @@ fn render_algorithm(
                 (true, None) => {
                     format!("{} *{local}", c11_bytes_destination_type(&primary_symbol))
                 }
+            };
+            let parameter = match &c11_work_param {
+                Some(work) => format!("{parameter}, {work}"),
+                None => parameter,
             };
             let parameter = if lang == Language::C11 && m.signature.may_fail {
                 format!("{parameter}, sce_forge_algorithm_failure_t *{C11_CALLER_FAILURE}")
@@ -57963,6 +57977,10 @@ fn render_algorithm(
                 c11_text_destination_type(&primary_symbol),
                 l.local_id(name)
             );
+            let parameter = match &c11_work_param {
+                Some(work) => format!("{parameter}, {work}"),
+                None => parameter,
+            };
             destination_buffer = Some(name.clone());
             Some(if m.signature.may_fail {
                 format!("{parameter}, sce_forge_algorithm_failure_t *{C11_CALLER_FAILURE}")
@@ -57995,11 +58013,13 @@ fn render_algorithm(
             format!("{params_str}, {parameter}")
         };
     }
-    // docs/adr/0082, section 2: a C11 body holds every buffer in the storage its
-    // caller holds for the call, each working list in the destination's `work`.
-    let c11_work = if lang == Language::C11 {
+    // docs/adr/0082, sections 2 and 7: a C11 body holds every buffer in storage
+    // its caller holds for the call, the output in the destination and each
+    // working list in the `<symbol>_work_t` handed after it, whose type is
+    // declared ahead of the function.
+    let work_typedef = if lang == Language::C11 {
         c11_held_buffers(m, &mut append_buffers, &l, destination_buffer.as_deref())?;
-        c11_work_member(m, &append_buffers, &l, imports)?
+        c11_work_typedef(m, &append_buffers, &l, imports, &primary_symbol)?.unwrap_or_default()
     } else {
         String::new()
     };
@@ -58359,25 +58379,22 @@ fn render_algorithm(
         (_, Language::C11, Some(list)) => list.c11_destination_typedef(
             list_return_cap.expect("checked when building return_type"),
             &primary_symbol,
-            &c11_work,
         ),
-        // The destination the caller holds and the function writes (docs/adr/0082),
-        // and the working lists the body holds in it (section 2).
+        // The destination the caller holds and the function writes (docs/adr/0082).
         (Some(SceType::Bytes), Language::C11, _) => {
             let n = bytes_return_cap.expect("checked when building return_type");
             format!(
-                "typedef struct {{\n    uint8_t bytes[{n}];\n    size_t len;\n{c11_work}}} {};\n\n",
+                "typedef struct {{\n    uint8_t bytes[{n}];\n    size_t len;\n}} {};\n\n",
                 c11_bytes_destination_type(&primary_symbol)
             )
         }
         // The destination the caller holds and the function builds its text in
         // (docs/adr/0184, D3): its bytes, the terminator after them, and how many
-        // are written; and the working lists the body holds in it (docs/adr/0082,
-        // section 2).
+        // are written.
         (Some(SceType::String), Language::C11, _) if text_buffer.is_some() => {
             let (_, bound) = text_buffer.as_ref().expect("guarded by the arm");
             format!(
-                "typedef struct {{\n    char text[{bound} + 1];\n    size_t len;\n{c11_work}}} {};\n\n",
+                "typedef struct {{\n    char text[{bound} + 1];\n    size_t len;\n}} {};\n\n",
                 c11_text_destination_type(&primary_symbol)
             )
         }
@@ -58463,7 +58480,7 @@ fn render_algorithm(
         .unwrap_or_default();
     let consts_prelude = format!(
         "{enum_conversions}{record_views}{map_texts}{map_orders}{buffer_build_preamble}\
-         {consts_prelude}"
+         {work_typedef}{consts_prelude}"
     );
 
     // RFC §synth-5-F: const names are emitted at SCREAMING_SNAKE_CASE in
@@ -58496,7 +58513,8 @@ fn render_algorithm(
     // C11 reads each buffer where its caller's storage holds it (docs/adr/0082,
     // [`AppendBufferDecl::held`]): the output through the destination, the
     // pointer of the buffer's name, so `len(out)` is `(*out).len` and `out[i]`
-    // `(*out).items[i]`, and a working list `seen` as `(*out).work.seen`.
+    // `(*out).items[i]`, and a working list `seen` through the struct its
+    // caller hands, as `sce_work_->seen`.
     for (name, decl) in &append_buffers {
         if let Some(place) = &decl.held {
             const_renames_owned.push((name.clone(), place.clone()));
@@ -59079,6 +59097,19 @@ fn render_algorithm_test_vector_sidecar(
     ctx.insert(
         "destination_type".into(),
         c11_destination.unwrap_or_default().into(),
+    );
+    // docs/adr/0082, section 7: the struct of the working lists the body
+    // builds beside what it returns, which the row hands after the destination,
+    // held in static storage as a caller on a small stack holds it; empty for
+    // an algorithm that builds none, whose call takes no such parameter.
+    ctx.insert(
+        "work_type".into(),
+        if lang == Language::C11 && !m.working_buffers().is_empty() {
+            c11_algorithm_work_type(&primary_symbol)
+        } else {
+            String::new()
+        }
+        .into(),
     );
     ctx.insert(
         "test_vectors".into(),

@@ -1447,9 +1447,10 @@ pub struct FuncSig {
     /// The storage the caller holds for the call, handed after the arguments it is
     /// written with, as the backend spells a pointer to it (docs/adr/0082): the
     /// member of a C11 machine's `scratch` a call of an algorithm writes its list
-    /// into, or copies the machine's records into before it is called. `None` for a
-    /// call that is handed none, which is every call but those.
-    pub storage: Option<String>,
+    /// into, or copies the machine's records into before it is called
+    /// ([`CallStorage`]). `None` for a call that is handed none, which is every
+    /// call but those.
+    pub storage: Option<CallStorage>,
     /// The most bytes of the text or byte string the function returns, the
     /// present value's for an optional one, where its signature states the
     /// bound: an algorithm's `string[N]` or `bytes[N]` return, a helper's
@@ -1527,6 +1528,53 @@ impl FuncSig {
             host_only: Some(reason.into()),
             ..Self::new(Vec::new(), InferredType::Unknown)
         }
+    }
+}
+
+/// What a caller holds for a call and hands it after the arguments it is
+/// written with, each address as the backend spells a pointer to it
+/// (docs/adr/0082, [`FuncSig::storage`]): the storage of an algorithm's own
+/// maps (docs/adr/0108, D4 "Storage"), the destination it writes what it
+/// returns into, the working lists it builds beside it (docs/adr/0082, section
+/// 7), or an adapter's storage, in the order the callee takes them. The
+/// destination is named apart, since a call that takes a byte string back reads
+/// it from there and from no other address it hands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallStorage {
+    /// Every address handed, in the order the callee's parameters take them.
+    pub handed: Vec<String>,
+    /// The one of them the callee writes what it returns into, `None` for
+    /// storage that holds no destination.
+    pub destination: Option<String>,
+}
+
+impl CallStorage {
+    /// One address handed, which holds no destination.
+    pub fn handed(address: String) -> Self {
+        Self {
+            handed: vec![address],
+            destination: None,
+        }
+    }
+
+    /// The destination the callee writes what it returns into, handed alone.
+    pub fn destination(address: String) -> Self {
+        Self {
+            handed: vec![address.clone()],
+            destination: Some(address),
+        }
+    }
+
+    /// This storage with `address` handed after every address it hands.
+    pub fn followed_by(mut self, address: String) -> Self {
+        self.handed.push(address);
+        self
+    }
+
+    /// This storage with `address` handed before every address it hands.
+    pub fn preceded_by(mut self, address: String) -> Self {
+        self.handed.insert(0, address);
+        self
     }
 }
 
@@ -2444,6 +2492,24 @@ impl<'a> TypeCtx<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The storage of a call hands its addresses in the order the callee takes
+    /// them, the maps of its own first, then the destination, then the working
+    /// lists it builds beside it (docs/adr/0082, section 7), and names the
+    /// destination apart, which a byte string's call reads back from that and
+    /// from no other address.
+    #[test]
+    fn a_calls_storage_hands_its_addresses_in_order_and_names_its_destination() {
+        let storage = CallStorage::destination("&into".to_string())
+            .followed_by("&work".to_string())
+            .preceded_by("&maps".to_string());
+        assert_eq!(storage.handed, ["&maps", "&into", "&work"]);
+        assert_eq!(storage.destination.as_deref(), Some("&into"));
+        assert_eq!(
+            CallStorage::handed("&adapter".to_string()).destination,
+            None
+        );
+    }
 
     fn int(signed: bool, bits: u8) -> InferredType {
         InferredType::Int { signed, bits }

@@ -5,9 +5,10 @@
 //! (SCE_FORGE.md §4.12, byte-buffer-build v2), on every backend that generates
 //! algorithms: each buffer is held to its own declared bound, the output in the
 //! caller's destination on Rust and C11, every working list in the body's own
-//! storage on Rust and the growable backends and in the destination's `work` on
-//! C11 (docs/adr/0082, section 2), and a loop walks a working list or the output
-//! as it walks a list parameter.
+//! storage on Rust and the growable backends and on C11 in the
+//! `<symbol>_work_t` its caller hands after the destination (docs/adr/0082,
+//! section 7), and a loop walks a working list or the output as it walks a list
+//! parameter.
 //!
 //! The document's three buffers declare three bounds (3, 7 and 5), so a
 //! backend that gave one buffer another's bound, or held a working list where
@@ -71,6 +72,27 @@ const DISTINCT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// The ids' `hi` of `ids`, at most five: the output alone, no working list.
+const PLAIN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="probe_plain" version="1.0">
+  <sce:import kind="event-schema" src="probe_id.scxml" as="Id"/>
+  <sce:signature>
+    <sce:param name="ids" type="list&lt;record:Id&gt;"/>
+    <sce:return type="list&lt;uint64&gt;[5]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;uint64&gt;[5]"/>
+    <sce:foreach item="given" in="ids">
+      <sce:if cond="len(out) &lt; 5">
+        <sce:append target="out" expr="given.hi"/>
+      </sce:if>
+    </sce:foreach>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#;
+
 /// The document and its schema, written into one directory.
 fn fixture() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -119,19 +141,21 @@ fn expected(language: Language) -> &'static [&'static str] {
             "for &h in his.iter() {",
         ],
         // The output behind the destination's pointer; each working list a
-        // member of the destination's `work`, which the caller holds with it,
-        // every append bounded by its own array.
+        // member of the `<symbol>_work_t` the caller hands after it, every
+        // append bounded by its own array.
         Language::C11 => &[
             "(*out).len = 0u;",
             "if ((*out).len < 5u)",
-            " items[3];\n            size_t len;\n        } seen;\n",
-            "            uint64_t items[7];\n            size_t len;\n        } his;\n    } work;\n}",
-            "(*out).work.seen.len = 0u;",
-            "if ((*out).work.seen.len < 3u)",
-            "(*out).work.his.len = 0u;",
-            "if ((*out).work.his.len < 7u)",
-            "(*out).work.seen.items[__s_i]",
-            "(*out).work.his.items[__h_i]",
+            " items[3];\n        size_t len;\n    } seen;\n",
+            "    struct {\n        uint64_t items[7];\n        size_t len;\n    } his;\n} \
+             probe_distinct_work_t;",
+            "probe_distinct_list_t *out, probe_distinct_work_t *sce_work_)",
+            "sce_work_->seen.len = 0u;",
+            "if (sce_work_->seen.len < 3u)",
+            "sce_work_->his.len = 0u;",
+            "if (sce_work_->his.len < 7u)",
+            "sce_work_->seen.items[__s_i]",
+            "sce_work_->his.items[__h_i]",
         ],
         Language::Cpp => &[
             "seen.reserve(3);",
@@ -200,34 +224,61 @@ fn each_buffer_is_held_to_its_own_bound_on_every_algorithm_backend() {
     );
 }
 
-/// C11 holds every working list in the storage its caller holds for the call,
-/// the destination's `work`, and none in the frame of the function
-/// (docs/adr/0082, section 2): the body names each only as a member of it, and
-/// the destination declares each once.
+/// C11 holds every working list in the `<symbol>_work_t` its caller hands after
+/// the destination, and none in the frame of the function or in the
+/// destination (docs/adr/0082, section 7): the body names each only as a member
+/// of it, the struct declares each once, and the destination, which a caller
+/// keeps, copies and queues, holds the output alone.
 #[test]
-fn a_c11_working_list_is_held_in_the_destination_and_not_in_the_frame() {
+fn a_c11_working_list_is_held_in_the_work_its_caller_hands() {
     let (_dir, document) = fixture();
     let c11 = generated(&document, Language::C11);
     for name in ["seen", "his"] {
         for read in ["len", "items["] {
             let named = c11.matches(&format!("{name}.{read}")).count();
-            let held = c11.matches(&format!("(*out).work.{name}.{read}")).count();
+            let held = c11.matches(&format!("sce_work_->{name}.{read}")).count();
             assert!(
                 named > 0 && named == held,
-                "`{name}.{read}` is named {named} times, {held} of them in the destination's \
-                 work:\n{c11}"
+                "`{name}.{read}` is named {named} times, {held} of them in the work its \
+                 caller hands:\n{c11}"
             );
         }
         assert_eq!(
             c11.matches(&format!("}} {name};")).count(),
             1,
-            "the destination declares `{name}` once, and the frame does not:\n{c11}"
+            "the work declares `{name}` once, and the frame does not:\n{c11}"
         );
     }
+    let destination = c11
+        .split("typedef struct {")
+        .find(|declared| declared.contains("} probe_distinct_list_t;"))
+        .unwrap_or_else(|| panic!("the destination is declared:\n{c11}"));
+    let destination = &destination[..destination
+        .find("} probe_distinct_list_t;")
+        .expect("found above")];
+    assert!(
+        !destination.contains("seen") && !destination.contains("his"),
+        "the destination holds a working list:\n{destination}"
+    );
 }
 
-/// Rust and C11 take the output alone from the caller: a working list is no
-/// parameter of the function.
+/// An algorithm that builds no working list takes no work from its caller on
+/// C11, and its header declares no `_work_t` (docs/adr/0082, section 7): only a
+/// body that builds one changes its signature.
+#[test]
+fn a_c11_algorithm_with_no_working_list_takes_no_work() {
+    let (dir, _) = fixture();
+    let document = dir.path().join("probe_plain.scxml");
+    std::fs::write(&document, PLAIN).expect("write the algorithm");
+    let c11 = generated(&document, Language::C11);
+    assert!(c11.contains("probe_plain_list_t *out)"), "{c11}");
+    assert!(!c11.contains("_work_t"), "{c11}");
+    assert!(!c11.contains("sce_work_"), "{c11}");
+}
+
+/// Rust and C11 take no working list from the caller as a parameter of its own:
+/// Rust holds each in the body's storage, and C11 in the one struct of them its
+/// caller hands.
 #[test]
 fn a_working_list_is_no_parameter_of_the_function() {
     let (_dir, document) = fixture();
