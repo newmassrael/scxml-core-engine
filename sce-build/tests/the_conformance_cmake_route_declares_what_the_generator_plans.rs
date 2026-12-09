@@ -102,8 +102,11 @@
 //! and the rules that run a plan's generations declare the files it names and
 //! spell no generated name
 //! ([`the_bazel_rules_declare_what_a_plan_names_and_spell_no_generated_name`]).
-//! The C runtimes that generated C11 is compiled against are no cc target
-//! there ([`a_c_runtime_is_no_cc_target_of_the_bazel_channel`]).
+//! The C runtimes that generated C11 is compiled against are cc targets
+//! there, named as CMake names them
+//! ([`a_c_runtime_is_a_cc_target_of_the_bazel_channel`]), and the consumer
+//! smoke's C++ unit over both forge runtimes is the one the CMake tree compiles
+//! ([`the_bazel_probe_of_both_forge_runtimes_is_the_cmake_unit`]).
 
 mod common;
 
@@ -2997,6 +3000,123 @@ fn a_c_runtime_is_a_cc_target_of_the_bazel_channel() {
             0,
             "the Bazel rules name `{retired}`, which held a C runtime apart from a cc target \
              while its headers shared names with the C++ forge runtime's"
+        );
+    }
+}
+
+/// The package of the Bazel consumer smoke (`scripts/smoke_bazel_consumer.sh`)
+/// that builds a C++ machine over a C11 seam body, and the C++ unit over both
+/// forge runtimes. Compiled in, so an edit to it starts the suite that holds
+/// that unit to the CMake tree's.
+const BAZEL_SEAM_PACKAGE: &str = include_str!("../../tests/bazel_consumer/seam/BUILD.bazel");
+
+/// The text of the call `<rule>(name = "<name>", ...)` of a BUILD file, from
+/// the attribute after its name to the line that closes it.
+fn bazel_target<'a>(build: &'a str, rule: &str, name: &str) -> &'a str {
+    let opening = format!("{rule}(\n    name = \"{name}\",\n");
+    let (_, after) = build
+        .split_once(&opening)
+        .unwrap_or_else(|| panic!("the BUILD file declares no {rule} named {name}"));
+    after
+        .split_once("\n)\n")
+        .unwrap_or_else(|| panic!("the {rule} named {name} is not closed on a line of its own"))
+        .0
+}
+
+/// The strings the attribute `attribute = [...]` of a target lists, in order.
+fn bazel_list(target: &str, attribute: &str) -> Vec<String> {
+    let opening = format!("{attribute} = [");
+    let (_, after) = target
+        .split_once(&opening)
+        .unwrap_or_else(|| panic!("the target lists no `{attribute}`: {target}"));
+    let (listed, _) = after
+        .split_once(']')
+        .unwrap_or_else(|| panic!("the `{attribute}` of the target is not closed: {target}"));
+    listed
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| unquoted(item).to_string())
+        .collect()
+}
+
+/// The C++ unit the Bazel consumer smoke compiles over both forge runtimes,
+/// `//seam:both_forge_runtimes_probe`, is the one the CMake tree compiles as
+/// `c11_headers_beside_the_cpp_forge_runtime` (docs/adr/0111, the amendment of
+/// 2026-12-09 on order step 4): one source, the C++ standard CMake states with
+/// no extension of the compiler's, the options CMake compiles it with in their
+/// order, and the runtimes CMake links, by the names the Bazel channel gives
+/// CMake's targets. The source is one file that the smoke copies; a BUILD file
+/// and a CMakeLists.txt read no list of the other's, so the second is held to
+/// the first here.
+#[test]
+fn the_bazel_probe_of_both_forge_runtimes_is_the_cmake_unit() {
+    const TARGET: &str = "sce_c11_headers_beside_cpp_forge_test";
+    const SCOPES: [&str; 3] = ["PRIVATE", "PUBLIC", "INTERFACE"];
+    let code = cmake_code(C11_TESTS);
+    let of_the_target = |command: &str| -> Vec<String> {
+        let mut found: Vec<Invocation> = invocations(&code, command)
+            .into_iter()
+            .filter(|call| call.args.first().map(String::as_str) == Some(TARGET))
+            .collect();
+        assert_eq!(
+            found.len(),
+            1,
+            "backends/c/tests/CMakeLists.txt calls {command} for {TARGET} other than once"
+        );
+        let call = found.remove(0);
+        call.args[1..]
+            .iter()
+            .filter(|arg| !SCOPES.contains(&arg.as_str()))
+            .map(|arg| unquoted(arg).to_string())
+            .collect()
+    };
+    let sources = of_the_target("add_executable");
+    let libraries = of_the_target("target_link_libraries");
+    let options = of_the_target("target_compile_options");
+    let properties = of_the_target("set_target_properties");
+    let property = |name: &str| -> String {
+        properties
+            .iter()
+            .position(|arg| arg == name)
+            .and_then(|at| properties.get(at + 1))
+            .cloned()
+            .unwrap_or_else(|| panic!("{TARGET} states no {name}: {properties:?}"))
+    };
+    assert_eq!(
+        property("CXX_EXTENSIONS"),
+        "OFF",
+        "{TARGET} is compiled with the compiler's extensions, which -std=c++N does not state"
+    );
+    assert_eq!(sources.len(), 1, "{TARGET} is compiled from {sources:?}");
+    let source = sources[0].rsplit('/').next().unwrap_or(sources[0].as_str());
+
+    let probe = bazel_target(BAZEL_SEAM_PACKAGE, "cc_binary", "both_forge_runtimes_probe");
+    assert_eq!(
+        bazel_list(probe, "srcs"),
+        vec![source.to_string()],
+        "//seam:both_forge_runtimes_probe compiles other than the unit {TARGET} compiles"
+    );
+    let mut copts = vec![format!("-std=c++{}", property("CXX_STANDARD"))];
+    copts.extend(options);
+    assert_eq!(
+        bazel_list(probe, "copts"),
+        copts,
+        "//seam:both_forge_runtimes_probe is compiled with other options than {TARGET}"
+    );
+    let deps: Vec<String> = libraries
+        .iter()
+        .map(|library| format!("@sce//:{library}"))
+        .collect();
+    assert_eq!(
+        bazel_list(probe, "deps"),
+        deps,
+        "//seam:both_forge_runtimes_probe depends on other runtimes than {TARGET} links"
+    );
+    for library in &libraries {
+        assert!(
+            BAZEL_REPOSITORY_RULES.contains(&format!("alias(\n    name = \"{library}\",")),
+            "the Bazel channel gives CMake's target {library} no name of its own at its root"
         );
     }
 }
