@@ -2882,7 +2882,9 @@ fn c11_function<'c>(code: &'c str, line: &str) -> &'c str {
 /// `algorithm_take_generation.scxml` is that address, read by `has` and at a
 /// key through it, the value read as the type the algorithm names since the
 /// address names no type of the map, and put into where it stands with its
-/// outcome written as the standard enum's variant. A read-only slot is a
+/// outcome written as the standard enum's variant. The table is searched for
+/// the peer once (docs/adr/0161, D3 and D4): the test, the read and the put
+/// that follow it on every path read and write through what the search found. A read-only slot is a
 /// `const` view, and a walk of it whose body writes nothing of the map walks the
 /// map itself, binding one entry at a time, every map reached through the
 /// address its name reads it at.
@@ -2902,14 +2904,28 @@ fn c11_lends_an_algorithm_its_map_by_address_and_copies_none() {
     );
     let body = c11_function(&code, line);
     for held in [
-        "sce_map_holds(&(*resets)",
-        "SCE_MAP_VALUE_AS(uint64_t, sce_map_lookup_found(sce_map_lookup(&(*resets)",
-        "sce_map_put(&(*resets), &sce_key_, sizeof(sce_key_), &sce_value_, sizeof(sce_value_))",
+        "sce_map_search_t sce_found_0 = sce_map_find(&(*resets), ",
+        "sce_map_found_holds(sce_found_0)",
+        "SCE_MAP_VALUE_AS(uint64_t, sce_map_lookup_found(sce_map_found_lookup(&(*resets), \
+         sce_found_0)))",
+        "sce_map_put_found(&(*resets), &sce_found_0, &sce_key_, sizeof(sce_key_), &sce_value_, \
+         sizeof(sce_value_))",
         "sce_put_ == SCE_MAP_PUT_INSERTED ? ",
     ] {
         assert!(
             body.contains(held),
             "no `{held}` in the generated algorithm:\n{body}"
+        );
+    }
+    assert_eq!(
+        body.matches("sce_map_find(").count(),
+        1,
+        "the table is searched for the peer once:\n{body}"
+    );
+    for searched_again in ["sce_map_holds(", "sce_map_lookup(", "sce_map_put("] {
+        assert!(
+            !body.contains(searched_again),
+            "`{searched_again}` searches the table again:\n{body}"
         );
     }
     assert!(
