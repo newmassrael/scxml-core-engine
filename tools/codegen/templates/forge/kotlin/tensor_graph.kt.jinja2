@@ -1,0 +1,162 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{{ sce_map.source_marker(source_location, "kotlin", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="tensor-graph")
+// Runtime: {{ runtime_dep }}
+// Do not edit — regenerate from the source SCXML file.
+
+{# docs/adr/0177, D9 and the order of work, step 6: the Kotlin spelling of the
+   unit `forge::tensor_graph::lowering` lowers, which decides what each step
+   computes. A value is a primitive array of the type its elements are held
+   in, whose length the function checks at its entry since the type does not
+   state it; a step's array is filled element by element at `sce_o`, each
+   argument read at the sum of its offset's terms. Arithmetic is in `Long`
+   where a step needs more than its elements' type; Kotlin's `shr` is the
+   arithmetic shift TOSA's is, and its conversion to a narrower integer keeps
+   the low bits, as TOSA's truncation does. An output is never an array the
+   unit or its caller still holds. #}
+{% macro kttype(held) %}{{ {"bool": "BooleanArray", "i8": "ByteArray", "i16": "ShortArray", "i32": "IntArray", "i64": "LongArray"}[held] }}{% endmacro %}
+{% macro ktof(held) %}{{ {"bool": "kotlin.booleanArrayOf", "i8": "kotlin.byteArrayOf", "i16": "kotlin.shortArrayOf", "i32": "kotlin.intArrayOf", "i64": "kotlin.longArrayOf"}[held] }}{% endmacro %}
+{% macro to(held) %}{{ {"bool": "", "i8": ".toByte()", "i16": ".toShort()", "i32": ".toInt()", "i64": ".toLong()"}[held] }}{% endmacro %}
+{% macro long(v) %}{% if v < -9223372036854775807 %}kotlin.Long.MIN_VALUE{% else %}{{ v }}L{% endif %}{% endmacro %}
+{% macro lit(held, v) %}{% if held == "bool" %}{{ "true" if v != 0 else "false" }}{% elif held == "i64" %}{{ long(v) }}{% elif v < -2147483647 %}kotlin.Int.MIN_VALUE{% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro element(held, v) %}{% if held == "bool" or held == "i64" %}{{ lit(held, v) }}{% elif held == "i32" %}{{ lit(held, v) }}{% else %}({{ v }}){{ to(held) }}{% endif %}{% endmacro %}
+{% macro part(p) %}sce_{{ p.variable }}{% if p.divisor != 1 %} / {{ p.divisor }}{% endif %}{% if p.modulus is not none %} % {{ p.modulus }}{% endif %}{% if p.step != 1 %} * {{ p.step }}{% endif %}{% endmacro %}
+{% macro at(r) %}{{ r.from.ident }}[{% for p in r.offset %}{{ part(p) }}{% if not loop.last %} + {% endif %}{% else %}0{% endfor %}]{% endmacro %}
+{% macro wide(r) %}{{ at(r) }}.toLong(){% endmacro %}
+{% macro pick(c) %}{% if c.one is not none %}{{ long(c.one) }}{% else %}kotlin.longArrayOf({% for v in c.each %}{{ long(v) }}{% if not loop.last %}, {% endif %}{% endfor %})[sce_channel]{% endif %}{% endmacro %}
+{% macro minus(v, suffix) %}{% if v > 0 %} - {{ v }}{{ suffix }}{% elif v < 0 %} + {{ -v }}{{ suffix }}{% endif %}{% endmacro %}
+{% macro plus(v, suffix) %}{% if v > 0 %} + {{ v }}{{ suffix }}{% elif v < 0 %} - {{ -v }}{{ suffix }}{% endif %}{% endmacro %}
+{% macro pick_shift(c) %}{% if c.one is not none %}{{ c.one }}{% else %}kotlin.intArrayOf({{ c.each | join(", ") }})[sce_channel]{% endif %}{% endmacro %}
+{% macro clip(v, least, most) %}if ({{ v }} < {{ least }}) {{ least }} else if ({{ v }} > {{ most }}) {{ most }} else {{ v }}{% endmacro %}
+{% set returned = "com.sce.forge.runtime.AlgorithmResult<" ~ unit.outputs_type ~ ">" if unit.fails else unit.outputs_type %}
+package {{ package | kotlin_forge_package }}
+
+/**
+ * The outputs of the tensor graph `{{ unit.graph }}`, each graph output's
+ * elements in row-major order.
+ */
+class {{ unit.outputs_type }}(
+{% for f in unit.fields %}
+    /** `{{ f.name }}`, {{ f.dtype }} of shape {{ f.shape }}. */
+    val {{ f.ident }}: {{ kttype(f.held) }},
+{% endfor %}
+)
+{% for group in [unit.bounds, unit.constants] %}
+{% for t in group %}
+
+/** {{ t.doc }} */
+private val {{ t.ident }}: {{ kttype(t.held) }} = {{ ktof(t.held) }}({% for v in t.values %}{{ lit(t.held, v) }}{% if not loop.last %}, {% endif %}{% endfor %})
+{% endfor %}
+{% endfor %}
+
+/**
+ * The tensor graph `{{ unit.graph }}`: the function TOSA 1.1.0's integer
+ * profile defines for its operators, on each graph input's elements in
+ * row-major order.
+{% if unit.params %}
+ *
+{% for p in unit.params %}
+ * - `{{ p.ident }}`: `{{ p.name }}`, {{ p.dtype }} of shape {{ p.shape }}, {{ p.size }} elements{% if p.check and p.check.kind == "each" %}, each from {{ p.check.least }} to {{ p.check.most }}{% elif p.check %}, each from its value in `{{ p.check.least_ident }}` to its value in `{{ p.check.most_ident }}`{% endif %}.
+{% endfor %}
+{% endif %}
+{% if unit.fails %}
+ *
+ * Fails with `AlgorithmError.Precondition` where an element of an input is
+ * outside its domain.
+{% endif %}
+ */
+fun {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: {{ kttype(p.held) }}{% if not loop.last %}, {% endif %}{% endfor %}): {{ returned }} {
+{% for p in unit.params %}
+    kotlin.require({{ p.ident }}.size == {{ p.size }}) { "the input {{ p.name }} holds {{ p.size }} elements" }
+{% endfor %}
+{% for p in unit.params if p.check %}
+    for (sce_e in 0 until {{ p.size }}) {
+{% if p.check.kind == "each" %}
+        if ({% if p.check.least_narrows %}{{ p.ident }}[sce_e].toLong() < {{ long(p.check.least) }}{% endif %}{% if p.check.least_narrows and p.check.most_narrows %} || {% endif %}{% if p.check.most_narrows %}{{ p.ident }}[sce_e].toLong() > {{ long(p.check.most) }}{% endif %}) {
+{% else %}
+        if ({{ p.ident }}[sce_e] < {{ p.check.least_ident }}[sce_e] || {{ p.ident }}[sce_e] > {{ p.check.most_ident }}[sce_e]) {
+{% endif %}
+            return com.sce.forge.runtime.AlgorithmResult.Failed(com.sce.forge.runtime.AlgorithmError.Precondition)
+        }
+    }
+{% endfor %}
+{% for s in unit.steps %}
+{% set c = s.compute %}
+    // {{ s.operator }} `{{ s.name }}`
+{% if c.kind == "fill" %}
+{% if c.value == 0 %}
+    val {{ s.ident }} = {{ kttype(s.held) }}({{ s.size }})
+{% else %}
+    val {{ s.ident }} = {{ kttype(s.held) }}({{ s.size }}) { {{ element(s.held, c.value) }} }
+{% endif %}
+{% elif c.kind == "copy" %}
+    val {{ s.ident }} = {{ c.from.ident }}.copyOf()
+{% else %}
+    val {{ s.ident }} = {{ kttype(s.held) }}({{ s.size }})
+    for (sce_o in 0 until {{ s.size }}) {
+{% if c.kind == "add" %}
+        {{ s.ident }}[sce_o] = ({{ wide(c.first) }} + {{ wide(c.second) }}){{ to(s.held) }}
+{% elif c.kind == "clamp" %}
+        val sce_value = {{ wide(c.input) }}
+        {{ s.ident }}[sce_o] = ({{ clip("sce_value", long(c.least), long(c.most)) }}){{ to(s.held) }}
+{% elif c.kind == "matmul" %}
+{% set acc = "Int" if c.accumulator == "i32" else "Long" %}
+{% set widen = ".toInt()" if c.accumulator == "i32" else ".toLong()" %}
+        var sce_sum: {{ acc }} = 0{% if acc == "Long" %}L{% endif %}
+
+        for (sce_c in 0 until {{ c.inner }}) {
+            sce_sum += ({{ at(c.first.read) }}{{ widen }}{{ minus(c.first.zero_point, "") }}) * ({{ at(c.second.read) }}{{ widen }}{{ minus(c.second.zero_point, "") }})
+        }
+        {{ s.ident }}[sce_o] = sce_sum{{ to(s.held) }}
+{% elif c.kind == "argmax" %}
+{# The first greatest element: the index moves only to an element above
+   every element before it, from the least of the type. #}
+        var sce_at = 0
+        var sce_most = {{ long(c.least) }}
+        for (sce_i in 0 until {{ c.length }}) {
+            val sce_value = {{ wide(c.input) }}
+            if (sce_value > sce_most) {
+                sce_at = sce_i
+                sce_most = sce_value
+            }
+        }
+        {{ s.ident }}[sce_o] = sce_at{{ to(s.held) }}
+{% elif c.kind == "rescale" %}
+{% set r = c.rescale %}
+        val sce_value = {% if r.mask is not none %}({{ wide(r.input) }} and {{ long(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp, "L") }}
+{% if r.per_channel %}
+        val sce_channel = sce_o{% if r.channels is not none %} % {{ r.channels }}{% endif %}
+
+{% endif %}
+{% if r.round_below is not none %}
+        val sce_round = if (sce_value >= 0L) {{ pick(r.round) }} else {{ pick(r.round_below) }}
+{% else %}
+        val sce_round = {{ pick(r.round) }}
+{% endif %}
+        val sce_result = ((sce_value * {{ pick(r.multiplier) }} + sce_round) shr {{ pick_shift(r.shift) }}){{ plus(r.output.zero_point, "L") }}
+{% if r.output.kind == "unsigned" %}
+        {{ s.ident }}[sce_o] = (if ((sce_result and {{ long(r.output.low_bits) }}) < {{ long(r.output.most) }}) sce_result else {{ long(r.output.most) }}){{ to(s.held) }}
+{% elif r.output.clip %}
+        {{ s.ident }}[sce_o] = ({{ clip("sce_result", long(r.output.least), long(r.output.most)) }}){{ to(s.held) }}
+{% else %}
+        {{ s.ident }}[sce_o] = sce_result{{ to(s.held) }}
+{% endif %}
+{% endif %}
+    }
+{% endif %}
+{% endfor %}
+    val sce_out = {{ unit.outputs_type }}(
+{% for f in unit.fields %}
+        {{ f.ident }} = {{ f.value.ident }}{% if f.value.held_as != "local" %}.copyOf(){% endif %},
+{% endfor %}
+    )
+{% if unit.fails %}
+    return com.sce.forge.runtime.AlgorithmResult.Ok(sce_out)
+{% else %}
+    return sce_out
+{% endif %}
+}
