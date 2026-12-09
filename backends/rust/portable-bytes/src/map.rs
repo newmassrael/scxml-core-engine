@@ -17,9 +17,10 @@
 //! * **an open-addressing index** from the hash of a key to its slot, of twice
 //!   the bound, probed linearly, a remove moving back the cells after its key
 //!   in place of leaving a tombstone (Algorithm R, D8 as amended 2026-12-09),
-//!   so an operation reads at most one cell past the entries held; or, in
-//!   [`Linear`] storage, no index, a lookup comparing the key with each key
-//!   the map holds.
+//!   so an operation reads at most one cell past the entries held, each slot
+//!   keeping the cell that names it, so a clear empties those cells alone;
+//!   or, in [`Linear`] storage, no index, a lookup comparing the key with
+//!   each key the map holds.
 //!
 //! A map whose type names the comparison its keys are walked in
 //! (docs/adr/0207, D1), its order `O` ([`MapOrder`]), is walked in that
@@ -43,8 +44,9 @@
 //! Where a map keeps its slots and its index is a parameter of its type, its
 //! storage `S` ([`MapStorage`], D4 "Storage"), not a feature of the build.
 //! [`Inline`] holds them in the map, the bound reserved, and never allocates;
-//! `Heap`, under the crate's `alloc` feature, grows them as the map is
-//! filled, up to what the bound needs and never past it; [`Linear`] holds
+//! `Heap`, under the crate's `alloc` feature, grows the slots as the map is
+//! filled, up to what the bound needs and never past it, and allots the index
+//! whole, twice the bound, at the first put; [`Linear`] holds
 //! the slots in the map and keeps no index, for a small bound, where an index
 //! buys nothing a scan of a few keys does not: such a map hashes no key and
 //! reads no seed to find one, so a program whose maps are all of it carries no
@@ -567,8 +569,9 @@ fn slot_number(link: u32) -> usize {
 
 /// Where a map keeps its slots and how it finds the slot of a key
 /// (docs/adr/0108, D4 "Storage"), a parameter of its type: [`Inline`], the
-/// bound and a hash index reserved in the map itself; `Heap`, the slots and
-/// the index grown as the map is filled; [`Linear`], the bound reserved and
+/// bound and a hash index reserved in the map itself; `Heap`, the slots
+/// grown as the map is filled and the index allotted whole at its first put;
+/// [`Linear`], the bound reserved and
 /// no index at all; or, in a run of memory the host lends for the map's life
 /// (docs/adr/0154, D1), [`Lent`], the slots and no index, and
 /// [`LentIndexed`], the slots and a hash index. Sealed: the map's algorithm
@@ -626,8 +629,9 @@ pub struct Inline;
 impl storage::Sealed for Inline {}
 
 impl MapStorage for Inline {
-    type Stamp = u64;
-    type Slots<K, V, const N: usize> = InlineElements<storage::Slot<K, V, u64, ()>, N>;
+    type Stamp = storage::KeyStamp;
+    type Slots<K, V, const N: usize> =
+        InlineElements<storage::Slot<K, V, storage::KeyStamp, ()>, N>;
     type Cells<const N: usize> = storage::Hashed<[[u32; N]; 2]>;
     type Owned = Inline;
     type Generation = ();
@@ -642,9 +646,11 @@ impl MapStorage for Inline {
     }
 }
 
-/// A map's storage on the heap: the slots and the index grow as the map is
-/// filled, up to what the bound needs and never past it, so a map of a large
-/// bound pays for the entries it holds.
+/// A map's storage on the heap: the slots grow as the map is filled, up to
+/// what the bound needs and never past it, so a map of a large bound pays for
+/// the slots of the entries it holds; the index is allotted whole, twice the
+/// bound, at the map's first put, and never grows, so no put builds it again
+/// (docs/adr/0108, D8 as amended 2026-12-09).
 #[cfg(feature = "alloc")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Heap;
@@ -654,8 +660,8 @@ impl storage::Sealed for Heap {}
 
 #[cfg(feature = "alloc")]
 impl MapStorage for Heap {
-    type Stamp = u64;
-    type Slots<K, V, const N: usize> = alloc::vec::Vec<storage::Slot<K, V, u64, ()>>;
+    type Stamp = storage::KeyStamp;
+    type Slots<K, V, const N: usize> = alloc::vec::Vec<storage::Slot<K, V, storage::KeyStamp, ()>>;
     type Cells<const N: usize> = storage::Hashed<alloc::vec::Vec<u32>>;
     type Owned = Heap;
     type Generation = ();
@@ -771,8 +777,8 @@ pub struct LentIndexed<'a>(PhantomData<&'a mut ()>);
 impl storage::Sealed for LentIndexed<'_> {}
 
 impl<'a> MapStorage for LentIndexed<'a> {
-    type Stamp = u64;
-    type Slots<K, V, const N: usize> = storage::LentSlots<'a, K, V, u64, u64>;
+    type Stamp = storage::KeyStamp;
+    type Slots<K, V, const N: usize> = storage::LentSlots<'a, K, V, storage::KeyStamp, u64>;
     type Cells<const N: usize> = storage::Hashed<storage::LentCells<'a>>;
     type Owned = Inline;
     type Generation = u64;
@@ -786,15 +792,15 @@ impl<'a> MapStorage for LentIndexed<'a> {
         head: u32,
         live: usize,
     ) -> storage::OwnedParts<Self, K, V, N> {
-        let mut owned = InlineElements::<storage::Slot<K, V, u64, ()>, N>::empty();
+        let mut owned = InlineElements::<storage::Slot<K, V, storage::KeyStamp, ()>, N>::empty();
         for slot in slots.taken() {
             // At most the run's slots, which are at most `N`.
             if owned.push_within(slot.regenerated(()), N).is_err() {
                 break;
             }
         }
-        let mut index = <storage::Hashed<[[u32; N]; 2]> as KeyIndex<u64>>::VACANT;
-        index.refill(owned.held(), head, live, N);
+        let mut index = <storage::Hashed<[[u32; N]; 2]> as KeyIndex<storage::KeyStamp>>::VACANT;
+        index.refill(owned.held_mut(), head, live, N);
         (owned, index)
     }
 }
@@ -827,13 +833,14 @@ impl<K, V> LentSlot<K, V> {
 
 /// One slot of a map in [`LentIndexed`] storage, held in the run of slots its
 /// host lends, as [`LentSlot`] is in [`Lent`] storage, with the hash of its
-/// key, which a rebuild of the index reads instead of hashing again.
+/// key, which a rebuild of the index reads instead of hashing again, and the
+/// cell of the index that names it, which a clear empties.
 #[repr(transparent)]
-pub struct LentIndexedSlot<K, V>(Slot<K, V, u64, u64>);
+pub struct LentIndexedSlot<K, V>(Slot<K, V, storage::KeyStamp, u64>);
 
 impl<K, V> LentIndexedSlot<K, V> {
     /// A slot that holds no entry, which a host fills the run it lends with.
-    pub const EMPTY: Self = Self(Slot::vacant(0, 0));
+    pub const EMPTY: Self = Self(Slot::vacant(storage::KeyStamp::of(0), 0));
 
     /// [`Self::EMPTY`], for a run built by a function
     /// (`core::array::from_fn`).
@@ -988,6 +995,29 @@ mod storage {
         }
     }
 
+    /// What a map that keeps an index holds of each slot beside its key, the
+    /// stamp of [`super::Inline`], `Heap` and [`super::LentIndexed`]
+    /// storage: the key's hash under the map's seed, which a rebuild of the
+    /// index reads instead of hashing again, and, while the slot holds an
+    /// entry, the cell of the index that names it, which a clear empties
+    /// without reading another cell (docs/adr/0108, D8 as amended 2026-12-09).
+    /// Every write of a cell that names a slot writes the slot's `cell` with
+    /// it: the index's taking of an entry, a remove's move of a key back and a
+    /// rebuild.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct KeyStamp {
+        pub(super) hash: u64,
+        pub(super) cell: usize,
+    }
+
+    impl KeyStamp {
+        /// The stamp of a key of hash `hash`, which no cell names yet: the
+        /// index writes the cell where it takes the entry in.
+        pub(super) const fn of(hash: u64) -> Self {
+            Self { hash, cell: 0 }
+        }
+    }
+
     /// What a slot keeps of how many times it was freed (docs/adr/0154, D2):
     /// `u64` in a storage whose map names its slots to its host
     /// ([`super::Lent`], [`super::LentIndexed`]), moved each time the slot is
@@ -1085,7 +1115,9 @@ mod storage {
         fn cell(&self, at: usize) -> u32;
         /// Write `value` into the cell `at`.
         fn set_cell(&mut self, at: usize, value: u32);
-        /// Every cell `EMPTY`, `len` of them where the index grows.
+        /// Every cell `EMPTY`, `len` of them: an index held on the heap
+        /// that holds no cell yet is allotted at that length whole, by one
+        /// zeroed allocation, and one that holds cells keeps its length.
         fn reset(&mut self, len: usize);
     }
 
@@ -1124,23 +1156,29 @@ mod storage {
             key: &Q,
         ) -> Lookup<Self::Place, H>;
         /// Take in the entry the map has just linked into its order at `at`,
-        /// stamped as [`Self::find`] answered, the map holding `live` entries
-        /// before it and limited to `limit` (`BoundedMap::limit`), at
-        /// `vacant`, the empty cell that search stopped at, where it answered
-        /// one and nothing was entered or let go since.
+        /// stamped as [`Self::find`] answered, the map limited to `limit`
+        /// (`BoundedMap::limit`), at `vacant`, the empty cell that search
+        /// stopped at, where it answered one and nothing was entered or let go
+        /// since.
         fn enter<K, V, G>(
             &mut self,
-            slots: &[Slot<K, V, H, G>],
+            slots: &mut [Slot<K, V, H, G>],
             head: u32,
             at: u32,
-            live: usize,
             limit: usize,
             vacant: Option<usize>,
         );
         /// Let go of the key found at `place`, whose slot the map has taken out
         /// of its order.
-        fn leave<K, V, G>(&mut self, slots: &[Slot<K, V, H, G>], place: Self::Place);
-        /// Hold no key, the storage kept.
+        fn leave<K, V, G>(&mut self, slots: &mut [Slot<K, V, H, G>], place: Self::Place);
+        /// Let go of every key of `slots`, the slots the map has taken, which
+        /// it frees or gives back next: what a clear does to the index. Only
+        /// the cell of each slot that holds an entry is read or written, so
+        /// it costs the slots and not the cells (docs/adr/0108, D8 as amended
+        /// 2026-12-09).
+        fn let_go<K, V, G>(&mut self, slots: &[Slot<K, V, H, G>]);
+        /// Every cell emptied, whatever it held, the storage kept: what a map
+        /// built over a run of cells its host lends starts with.
         fn empty(&mut self);
         /// Stamp each entry again under `seed` and take them all in again.
         fn restamp<K: MapKey, V, G>(
@@ -1154,7 +1192,7 @@ mod storage {
         /// entries and limited to `limit`: the index of a copy of a map.
         fn refill<K, V, G>(
             &mut self,
-            slots: &[Slot<K, V, H, G>],
+            slots: &mut [Slot<K, V, H, G>],
             head: u32,
             live: usize,
             limit: usize,
@@ -1163,16 +1201,25 @@ mod storage {
         /// that keeps no cells.
         #[cfg(test)]
         fn occupied(&self) -> Option<usize>;
+        /// Whether each slot of `slots` that holds an entry is named by the
+        /// cell it keeps, which a clear empties: true for an index that keeps
+        /// no cells.
+        #[cfg(test)]
+        fn names_its_slots<K, V, G>(&self, slots: &[Slot<K, V, H, G>]) -> bool;
     }
 
     /// An open-addressing index (docs/adr/0108, D8): the cells `C`, twice the
-    /// bound at most, so a full map leaves it half empty, probed linearly from
+    /// map's limit, so a full map leaves it half empty, probed linearly from
     /// the cell a key's hash starts at. A remove leaves no tombstone: it moves
     /// back the cells after the key's that their probes allow, to the next
     /// empty one (Knuth, *The Art of Computer Programming*, vol. 3, section
     /// 6.4, Algorithm R), so every cell that names a slot names a live entry and
-    /// a probe reads at most the entries held and one empty cell (D8 as amended
-    /// 2026-12-09). Each slot's stamp is its key's hash under the map's seed.
+    /// a probe reads at most the entries held and one empty cell. Each slot's
+    /// stamp is its key's hash under the map's seed and the cell that names it
+    /// ([`KeyStamp`]), so a clear empties the cells of the entries alone. The
+    /// index is twice the limit from the map's first entry on and never grows:
+    /// held in the map or in a host's run from the start, and on the heap
+    /// allotted whole at the first put (D8 as amended 2026-12-09).
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Hashed<C> {
         pub(super) cells: C,
@@ -1181,7 +1228,12 @@ mod storage {
     impl<C: CellStore> Hashed<C> {
         /// The index again, `len` cells long, with every entry linked from
         /// `head` at the first empty cell its stamp probes.
-        fn rebuild<K, V, G>(&mut self, slots: &[Slot<K, V, u64, G>], head: u32, len: usize) {
+        fn rebuild<K, V, G>(
+            &mut self,
+            slots: &mut [Slot<K, V, KeyStamp, G>],
+            head: u32,
+            len: usize,
+        ) {
             crate::steps::add(len as u64);
             self.cells.reset(len);
             if len == 0 {
@@ -1189,35 +1241,32 @@ mod storage {
             }
             let mut at = head;
             while at != NIL {
-                let slot = &slots[slot_number(at)];
-                let mut cell = home(slot.stamp, len);
+                let number = slot_number(at);
+                let mut cell = home(slots[number].stamp.hash, len);
                 crate::steps::add(1);
                 while self.cells.cell(cell) != EMPTY {
                     cell = if cell + 1 == len { 0 } else { cell + 1 };
                     crate::steps::add(1);
                 }
-                self.cells.set_cell(cell, at);
-                at = slot.next;
+                self.name_slot(slots, cell, at);
+                at = slots[number].next;
             }
         }
 
-        /// How long the index must be for `occupied` cells to fill at most half
-        /// of it: its own length while that does, and otherwise doubled from it,
-        /// from eight for an index never grown, never past `most`. An inline
-        /// index is `most` long from the start, and never grows.
-        fn length_for(&self, occupied: usize, most: usize) -> usize {
-            let mut len = self.cells.cell_count();
-            if len == 0 {
-                len = most.min(8);
-            }
-            while occupied.saturating_mul(2) > len && len < most {
-                len = len.saturating_mul(2).min(most);
-            }
-            len
+        /// The cell `cell` names the slot `at` links to, and the slot keeps
+        /// the cell: every write of a cell that names a slot is this one.
+        fn name_slot<K, V, G>(
+            &mut self,
+            slots: &mut [Slot<K, V, KeyStamp, G>],
+            cell: usize,
+            at: u32,
+        ) {
+            self.cells.set_cell(cell, at);
+            slots[slot_number(at)].stamp.cell = cell;
         }
     }
 
-    impl<C: CellStore + PartialEq> KeyIndex<u64> for Hashed<C> {
+    impl<C: CellStore + PartialEq> KeyIndex<KeyStamp> for Hashed<C> {
         const VACANT: Self = Self {
             cells: <C as CellStore>::VACANT,
         };
@@ -1237,10 +1286,10 @@ mod storage {
         fn find<K: MapKey, V, G, Q: MapKey + ?Sized>(
             &self,
             seed: &MapSeed,
-            slots: &[Slot<K, V, u64, G>],
+            slots: &[Slot<K, V, KeyStamp, G>],
             _head: u32,
             key: &Q,
-        ) -> Lookup<usize, u64> {
+        ) -> Lookup<usize, KeyStamp> {
             let hash = hash_of(seed, key);
             let len = self.cells.cell_count();
             let mut cell = home(hash, len);
@@ -1249,12 +1298,12 @@ mod storage {
                 let at = self.cells.cell(cell);
                 if at == EMPTY {
                     return Lookup::Absent {
-                        stamp: hash,
+                        stamp: KeyStamp::of(hash),
                         vacant: Some(cell),
                     };
                 }
                 let slot = &slots[slot_number(at)];
-                let found = slot.stamp == hash
+                let found = slot.stamp.hash == hash
                     && slot
                         .entry
                         .as_ref()
@@ -1268,48 +1317,56 @@ mod storage {
                 cell = if cell + 1 == len { 0 } else { cell + 1 };
             }
             Lookup::Absent {
-                stamp: hash,
+                stamp: KeyStamp::of(hash),
                 vacant: None,
             }
         }
 
-        /// Room for one more entry, at most half of the index occupied while it
-        /// can still grow: an index that grows is built again with every entry,
-        /// this one last; otherwise the entry takes the empty cell the search
-        /// for its key stopped at, `vacant`, and probes for the first empty
-        /// cell only where it was handed none.
+        /// The entry takes the empty cell the search for its key stopped at,
+        /// `vacant`, and probes for the first empty cell only where it was
+        /// handed none. An index on the heap that holds no cell yet is allotted
+        /// first, twice the limit, by one zeroed allocation, which the build
+        /// that measures counts as the one call it is (docs/adr/0169, R4: a
+        /// primitive of the platform, named with its bound); it never grows
+        /// after, so no put builds it again.
         fn enter<K, V, G>(
             &mut self,
-            slots: &[Slot<K, V, u64, G>],
+            slots: &mut [Slot<K, V, KeyStamp, G>],
             head: u32,
             at: u32,
-            live: usize,
             limit: usize,
             vacant: Option<usize>,
         ) {
-            let len = self.length_for(live + 1, limit.saturating_mul(2));
-            if len != self.cells.cell_count() {
+            let len = limit.saturating_mul(2);
+            if self.cells.cell_count() == 0 && len != 0 {
+                crate::steps::add(1);
+                self.cells.reset(len);
+            }
+            if self.cells.cell_count() != len {
+                // An index of another length, which no storage holds once it
+                // holds an entry, is built again at this one.
                 self.rebuild(slots, head, len);
                 return;
             }
             if let Some(cell) = vacant.filter(|&cell| cell < len) {
                 crate::steps::add(1);
                 if self.cells.cell(cell) == EMPTY {
-                    self.cells.set_cell(cell, at);
+                    self.name_slot(slots, cell, at);
                     return;
                 }
             }
-            let mut cell = home(slots[slot_number(at)].stamp, len);
+            let mut cell = home(slots[slot_number(at)].stamp.hash, len);
             for _ in 0..len {
                 crate::steps::add(1);
                 if self.cells.cell(cell) == EMPTY {
-                    self.cells.set_cell(cell, at);
+                    self.name_slot(slots, cell, at);
                     return;
                 }
                 cell = if cell + 1 == len { 0 } else { cell + 1 };
             }
-            // Every cell holds a key, which the length above rules out; a
-            // rebuild at the same length takes the entry in all the same.
+            // Every cell holds a key, which a limit of half the cells rules
+            // out; a rebuild at the same length takes the entry in all the
+            // same.
             self.rebuild(slots, head, len);
         }
 
@@ -1318,10 +1375,11 @@ mod storage {
         /// each key whose probe starts outside the cells from there to where it
         /// stands, cyclically, so that its probe would otherwise stop at the
         /// free cell short of it; the cell it moved from is then the one left
-        /// free. The cell left free last is emptied. Every key is then reached
-        /// from the cell its probe starts at with no empty cell between, and no
-        /// cell names a slot that holds no entry.
-        fn leave<K, V, G>(&mut self, slots: &[Slot<K, V, u64, G>], place: usize) {
+        /// free, and the key's slot keeps the cell it moved to. The cell left
+        /// free last is emptied. Every key is then reached from the cell its
+        /// probe starts at with no empty cell between, and no cell names a
+        /// slot that holds no entry.
+        fn leave<K, V, G>(&mut self, slots: &mut [Slot<K, V, KeyStamp, G>], place: usize) {
             let len = self.cells.cell_count();
             let mut free = place;
             let mut cell = place;
@@ -1335,18 +1393,28 @@ mod storage {
                 if at == EMPTY {
                     break;
                 }
-                let start = home(slots[slot_number(at)].stamp, len);
+                let start = home(slots[slot_number(at)].stamp.hash, len);
                 let reached_past_free = if free <= cell {
                     free < start && start <= cell
                 } else {
                     free < start || start <= cell
                 };
                 if !reached_past_free {
-                    self.cells.set_cell(free, at);
+                    self.name_slot(slots, free, at);
                     free = cell;
                 }
             }
             self.cells.set_cell(free, EMPTY);
+        }
+
+        /// The cell each slot that holds an entry keeps, emptied: as many
+        /// cells as entries, and no other read, whatever the index's length.
+        fn let_go<K, V, G>(&mut self, slots: &[Slot<K, V, KeyStamp, G>]) {
+            for slot in slots {
+                if slot.entry.is_some() {
+                    self.cells.set_cell(slot.stamp.cell, EMPTY);
+                }
+            }
         }
 
         fn empty(&mut self) {
@@ -1360,14 +1428,14 @@ mod storage {
         fn restamp<K: MapKey, V, G>(
             &mut self,
             seed: &MapSeed,
-            slots: &mut [Slot<K, V, u64, G>],
+            slots: &mut [Slot<K, V, KeyStamp, G>],
             head: u32,
         ) {
             let mut at = head;
             while at != NIL {
                 let slot = &mut slots[slot_number(at)];
                 if let Some((key, _)) = &slot.entry {
-                    slot.stamp = hash_of(seed, key);
+                    slot.stamp.hash = hash_of(seed, key);
                 }
                 at = slot.next;
             }
@@ -1375,12 +1443,12 @@ mod storage {
             self.rebuild(slots, head, len);
         }
 
-        /// The index at the length the map's entries need, each at the cell
-        /// its stamp first probes free: an index that grows holds no cell for a
-        /// map that holds nothing.
+        /// The index at twice the limit, each entry at the cell its stamp
+        /// first probes free: an index on the heap holds no cell for a map
+        /// that holds nothing.
         fn refill<K, V, G>(
             &mut self,
-            slots: &[Slot<K, V, u64, G>],
+            slots: &mut [Slot<K, V, KeyStamp, G>],
             head: u32,
             live: usize,
             limit: usize,
@@ -1388,8 +1456,7 @@ mod storage {
             if live == 0 {
                 return;
             }
-            let len = self.length_for(live, limit.saturating_mul(2));
-            self.rebuild(slots, head, len);
+            self.rebuild(slots, head, limit.saturating_mul(2));
         }
 
         #[cfg(test)]
@@ -1399,6 +1466,15 @@ mod storage {
                     .filter(|&cell| self.cells.cell(cell) != EMPTY)
                     .count(),
             )
+        }
+
+        #[cfg(test)]
+        fn names_its_slots<K, V, G>(&self, slots: &[Slot<K, V, KeyStamp, G>]) -> bool {
+            slots.iter().enumerate().all(|(number, slot)| {
+                slot.entry.is_none()
+                    || (slot.stamp.cell < self.cells.cell_count()
+                        && self.cells.cell(slot.stamp.cell) == super::link_to(number))
+            })
         }
     }
 
@@ -1449,16 +1525,17 @@ mod storage {
 
         fn enter<K, V, G>(
             &mut self,
-            _slots: &[Slot<K, V, (), G>],
+            _slots: &mut [Slot<K, V, (), G>],
             _head: u32,
             _at: u32,
-            _live: usize,
             _limit: usize,
             _vacant: Option<usize>,
         ) {
         }
 
-        fn leave<K, V, G>(&mut self, _slots: &[Slot<K, V, (), G>], _place: ()) {}
+        fn leave<K, V, G>(&mut self, _slots: &mut [Slot<K, V, (), G>], _place: ()) {}
+
+        fn let_go<K, V, G>(&mut self, _slots: &[Slot<K, V, (), G>]) {}
 
         fn empty(&mut self) {}
 
@@ -1472,7 +1549,7 @@ mod storage {
 
         fn refill<K, V, G>(
             &mut self,
-            _slots: &[Slot<K, V, (), G>],
+            _slots: &mut [Slot<K, V, (), G>],
             _head: u32,
             _live: usize,
             _limit: usize,
@@ -1482,6 +1559,11 @@ mod storage {
         #[cfg(test)]
         fn occupied(&self) -> Option<usize> {
             None
+        }
+
+        #[cfg(test)]
+        fn names_its_slots<K, V, G>(&self, _slots: &[Slot<K, V, (), G>]) -> bool {
+            true
         }
     }
 
@@ -1584,7 +1666,8 @@ mod storage {
         }
     }
 
-    /// Grown by the map as it fills, to twice the bound at most.
+    /// Allotted whole by the map's first put, twice the bound, and never
+    /// grown after.
     #[cfg(feature = "alloc")]
     impl CellStore for alloc::vec::Vec<u32> {
         const VACANT: Self = alloc::vec::Vec::new();
@@ -1607,9 +1690,15 @@ mod storage {
             self[at] = value;
         }
 
+        /// The cells kept and emptied where they are `len` long already, and
+        /// otherwise allotted again, `len` of them, by one zeroed allocation
+        /// (`EMPTY` is zero).
         fn reset(&mut self, len: usize) {
-            self.clear();
-            self.resize(len, EMPTY);
+            if self.len() == len {
+                self.fill(EMPTY);
+            } else {
+                *self = alloc::vec![EMPTY; len];
+            }
         }
     }
 
@@ -1701,8 +1790,8 @@ mod storage {
     unsafe impl<K, V> LaidOutAs<Slot<K, V, (), u64>> for super::LentSlot<K, V> {}
 
     // SAFETY: `LentIndexedSlot<K, V>` is `#[repr(transparent)]` over
-    // `Slot<K, V, u64, u64>`.
-    unsafe impl<K, V> LaidOutAs<Slot<K, V, u64, u64>> for super::LentIndexedSlot<K, V> {}
+    // `Slot<K, V, KeyStamp, u64>`.
+    unsafe impl<K, V> LaidOutAs<Slot<K, V, KeyStamp, u64>> for super::LentIndexedSlot<K, V> {}
 
     // SAFETY: `LentCell` is `#[repr(transparent)]` over `u32`.
     unsafe impl LaidOutAs<u32> for super::LentCell {}
@@ -2139,8 +2228,13 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
     /// (docs/adr/0154, D2), and the puts after it take the slots from the
     /// first, but a slot retired, which no put takes again; in every other its
     /// slots are given back.
+    ///
+    /// A clear costs the slots the map took, at most its limit: the cell of
+    /// each entry is emptied as its slot is let go, and no other cell of the
+    /// index is read (docs/adr/0108, D8 as amended 2026-12-09).
     pub fn clear(&mut self) {
         crate::steps::add(self.slots.taken().len() as u64);
+        self.index.let_go(self.slots.taken());
         let mut free = NIL;
         if <S::Generation as storage::Generation>::KEPT {
             for (number, slot) in self.slots.taken_mut().iter_mut().enumerate().rev() {
@@ -2158,7 +2252,6 @@ impl<K, V, const N: usize, S: MapStorage, O> BoundedMap<K, V, N, S, O> {
         } else {
             self.slots.give_back();
         }
-        self.index.empty();
         self.head = NIL;
         self.tail = NIL;
         self.free = free;
@@ -2649,7 +2742,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
             self.link_last(at);
         }
         self.index
-            .enter(self.slots.taken(), self.head, at, live, limit, vacant);
+            .enter(self.slots.taken_mut(), self.head, at, limit, vacant);
         self.live += 1;
         (PutOutcome::Inserted, Some(at))
     }
@@ -2728,7 +2821,7 @@ impl<K: MapKey, V, const N: usize, S: MapStorage, O: MapOrder<K>> BoundedMap<K, 
         }
         self.free_slot(slot);
         self.live -= 1;
-        self.index.leave(self.slots.taken(), place);
+        self.index.leave(self.slots.taken_mut(), place);
     }
 }
 
@@ -3458,7 +3551,7 @@ pub fn found_held_cloned<K: MapKey, V: Clone, const N: usize, S: MapStorage, O>(
 
 #[cfg(test)]
 mod tests {
-    use super::storage::{CellStore, Scan};
+    use super::storage::{CellStore, KeyStamp, Scan};
     use super::*;
 
     const SEED: MapSeed = MapSeed::from_halves(0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210);
@@ -3894,6 +3987,7 @@ mod tests {
             if let Some(cells) = map.index.occupied() {
                 assert_eq!(cells, map.len(), "step {step}");
             }
+            assert!(map.index.names_its_slots(map.slots.taken()), "step {step}");
         }
     }
 
@@ -3979,6 +4073,10 @@ mod tests {
                     Some(map.len()),
                     "rotation {rotation}, step {step}"
                 );
+                assert!(
+                    map.index.names_its_slots(map.slots.taken()),
+                    "rotation {rotation}, step {step}: a key moved back keeps its cell"
+                );
                 for (value, key) in keys.iter().enumerate() {
                     let removed = (0..=step).any(|done| removed_at(rotation, done) == *key);
                     let held = (!removed).then_some(value as u32);
@@ -3991,6 +4089,70 @@ mod tests {
             }
             assert!(map.is_empty());
         }
+    }
+
+    /// docs/adr/0108, D8 as amended 2026-12-09: a clear empties the cell of
+    /// each entry, the one its slot keeps, and reads no other. Keys whose
+    /// probes start at the last cell of the index and at the first are put,
+    /// every third is removed so that the keys after it move back, and the map
+    /// is cleared, three times over, in each storage that keeps an index:
+    /// afterwards no cell names a slot and no key is found. Turns red if a
+    /// clear leaves a cell that names a slot, or if a key a remove moved back
+    /// does not keep the cell it moved to, which the clear then misses.
+    #[test]
+    fn a_clear_empties_the_cell_of_each_entry_and_no_other() {
+        const BOUND: usize = 8;
+        fn check<S: MapStorage>(mut map: BoundedMap<u32, u32, BOUND, S>, keys: &[u32]) {
+            for round in 0..3u32 {
+                for (value, key) in keys.iter().enumerate() {
+                    assert_eq!(
+                        map.put(*key, value as u32),
+                        PutOutcome::Inserted,
+                        "round {round}, key {key}"
+                    );
+                }
+                for key in keys.iter().step_by(3) {
+                    assert_eq!(map.remove(key), RemoveOutcome::Removed, "round {round}");
+                }
+                assert!(
+                    map.index.names_its_slots(map.slots.taken()),
+                    "round {round}: each entry is named by the cell it keeps"
+                );
+                map.clear();
+                assert!(map.is_empty(), "round {round}");
+                assert_eq!(
+                    map.index.occupied(),
+                    Some(0),
+                    "round {round}: a clear leaves no cell naming a slot"
+                );
+                for key in keys {
+                    assert!(!map.contains_key(key), "round {round}, key {key}");
+                }
+            }
+        }
+        let len = 2 * BOUND;
+        let mut keys: heapless::Vec<u32, BOUND> = heapless::Vec::new();
+        let mut key = 0u32;
+        while !keys.is_full() {
+            let wanted = if keys.len() % 2 == 0 { len - 1 } else { 0 };
+            if home_of(&SEED, key, len) == wanted {
+                keys.push(key).expect("not full");
+            }
+            key += 1;
+        }
+        check(
+            BoundedMap::<u32, u32, BOUND, Inline>::with_seed(SEED),
+            &keys,
+        );
+        let mut slots: [LentIndexedSlot<u32, u32>; BOUND] = indexed_run();
+        let mut cells = [LentCell::EMPTY; 2 * BOUND];
+        check(
+            BoundedMap::<u32, u32, BOUND, LentIndexed<'_>>::over(SEED, &mut slots, &mut cells)
+                .expect("as many slots as the bound"),
+            &keys,
+        );
+        #[cfg(feature = "alloc")]
+        check(BoundedMap::<u32, u32, BOUND, Heap>::with_seed(SEED), &keys);
     }
 
     /// A set is the map whose entries carry no value: a key it holds is
@@ -4291,13 +4453,14 @@ mod tests {
         }
     }
 
-    /// docs/adr/0108, D4 "Storage": an inline map holds its bound in itself,
-    /// its index whole from the start and never grown, the slots reserved in
-    /// the value, whatever features the build turns on; a heap map holds no
-    /// cell until its first put and grows its index as it fills, to twice the
-    /// bound and no further.
+    /// docs/adr/0108, D4 "Storage" and D8 as amended 2026-12-09: an inline
+    /// map holds its bound in itself, its index whole from the start and never
+    /// grown, the slots reserved in the value, whatever features the build
+    /// turns on; a heap map holds no cell until its first put, which allots
+    /// its index whole, twice the bound, and no later put changes its length,
+    /// so none builds it again.
     #[test]
-    fn an_inline_map_holds_its_bound_in_itself_and_a_heap_map_grows() {
+    fn an_inline_map_holds_its_bound_in_itself_and_a_heap_map_allots_its_index_at_its_first_put() {
         const BOUND: usize = 16;
         let mut inline = BoundedMap::<u64, u64, BOUND, Inline>::with_seed(SEED);
         assert_eq!(inline.index.cells.cell_count(), 2 * BOUND);
@@ -4315,14 +4478,17 @@ mod tests {
             let mut heap = BoundedMap::<u64, u64, BOUND, Heap>::with_seed(SEED);
             assert_eq!(heap.index.cells.cell_count(), 0);
             assert_eq!(heap.put(0, 0), PutOutcome::Inserted);
-            assert_eq!(heap.index.cells.cell_count(), 8);
+            assert_eq!(heap.index.cells.cell_count(), 2 * BOUND);
             for key in 1..BOUND as u64 {
                 assert_eq!(heap.put(key, key), PutOutcome::Inserted);
+                assert_eq!(heap.index.cells.cell_count(), 2 * BOUND);
             }
-            assert_eq!(heap.index.cells.cell_count(), 2 * BOUND);
             assert_eq!(heap.put(99, 0), PutOutcome::Full);
             assert_eq!(heap.index.cells.cell_count(), 2 * BOUND);
             assert_eq!(heap, inline);
+            heap.clear();
+            assert_eq!(heap.index.cells.cell_count(), 2 * BOUND);
+            assert_eq!(heap.index.occupied(), Some(0));
         }
     }
 
@@ -4395,7 +4561,7 @@ mod tests {
         while at != NIL {
             let slot = map.slot(at);
             let (key, _) = slot.entry.as_ref().expect("a linked slot holds an entry");
-            assert_eq!(slot.stamp, hash_of(&OTHER_SEED, key));
+            assert_eq!(slot.stamp.hash, hash_of(&OTHER_SEED, key));
             at = slot.next;
         }
         assert_eq!(map.put(14, 9), PutOutcome::Inserted);
@@ -5366,11 +5532,11 @@ mod tests {
         );
         assert_eq!(
             core::mem::size_of::<LentIndexedSlot<u8, u16>>(),
-            core::mem::size_of::<Slot<u8, u16, u64, u64>>()
+            core::mem::size_of::<Slot<u8, u16, KeyStamp, u64>>()
         );
         assert_eq!(
             core::mem::align_of::<LentIndexedSlot<u8, u16>>(),
-            core::mem::align_of::<Slot<u8, u16, u64, u64>>()
+            core::mem::align_of::<Slot<u8, u16, KeyStamp, u64>>()
         );
         assert_eq!(
             core::mem::size_of::<LentCell>(),
@@ -5740,6 +5906,7 @@ mod tests {
             if let Some(cells) = map.index.occupied() {
                 assert_eq!(cells, map.len(), "step {step}");
             }
+            assert!(map.index.names_its_slots(map.slots.taken()), "step {step}");
         }
     }
 

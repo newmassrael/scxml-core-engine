@@ -14,8 +14,10 @@
 //! and one, a put to the bound and one, and an absent key's lookup in the full
 //! map reaches that bound exactly, so the run is the worst case and not one
 //! the bound holds by luck. A map with no index compares at most the keys it
-//! holds. An index that grows on the heap is built again when it doubles, and
-//! is not run here (docs/adr/0169, R4, its amendment of 2026-12-09, item 7).
+//! holds. An index on the heap is allotted whole at its map's first put and
+//! never built again, so it is held to the same bound, and a clear lets go of
+//! each slot the map took and reads no other cell (docs/adr/0169, R4, its
+//! amendment of 2026-12-09, item 7).
 
 use std::sync::Mutex;
 
@@ -154,7 +156,16 @@ fn an_index_reads_at_most_one_cell_past_its_entries() {
             .expect("as many slots as the bound"),
         &keys,
     );
-    for most in [&inline, &lent] {
+    let runs = [
+        inline,
+        lent,
+        #[cfg(feature = "alloc")]
+        run(
+            BoundedMap::<u32, u32, BOUND, sce_portable_bytes::Heap>::with_seed(SEED),
+            &keys,
+        ),
+    ];
+    for most in &runs {
         assert_eq!(
             most.absent_in_full,
             BOUND as u64 + 1,
@@ -189,5 +200,93 @@ fn a_map_with_no_index_compares_at_most_the_keys_it_holds() {
         assert!(most.lookup <= BOUND as u64, "{most:?}");
         assert!(most.put <= BOUND as u64, "{most:?}");
         assert!(most.remove <= BOUND as u64, "{most:?}");
+    }
+}
+
+/// The steps of a clear of `map` once it took every slot and gave a few
+/// back, and of a clear of it again, holding nothing.
+fn cleared<S: MapStorage>(mut map: BoundedMap<u32, u32, BOUND, S>, keys: &[u32]) -> (u64, u64) {
+    for &key in &keys[..BOUND] {
+        assert_eq!(map.put(key, key), PutOutcome::Inserted);
+    }
+    for &key in keys[..BOUND].iter().step_by(4) {
+        assert_eq!(map.remove(&key), RemoveOutcome::Removed);
+    }
+    let ((), full) = counted(|| map.clear());
+    assert!(map.is_empty());
+    for &key in keys {
+        assert!(!map.contains_key(&key), "key {key} after a clear");
+    }
+    let ((), again) = counted(|| map.clear());
+    (full, again)
+}
+
+/// Turns red if a clear reads the cells of its index, twice the bound,
+/// beside the slots it lets go: a clear costs one step for each slot the map
+/// took, the cell of each entry emptied with its slot, so at most the bound
+/// whatever the index's length.
+#[test]
+fn a_clear_lets_go_of_each_slot_it_took_and_reads_no_other_cell() {
+    let _counting = COUNTING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let keys = colliding();
+    let mut indexed: [LentIndexedSlot<u32, u32>; BOUND] =
+        core::array::from_fn(|_| LentIndexedSlot::empty());
+    let mut cells = [LentCell::EMPTY; 2 * BOUND];
+    let mut plain: [LentSlot<u32, u32>; BOUND] = core::array::from_fn(|_| LentSlot::empty());
+    let runs = [
+        (
+            "inline",
+            cleared(
+                BoundedMap::<u32, u32, BOUND, Inline>::with_seed(SEED),
+                &keys,
+            ),
+        ),
+        (
+            "lent-indexed",
+            cleared(
+                BoundedMap::<u32, u32, BOUND, LentIndexed<'_>>::over(
+                    SEED,
+                    &mut indexed,
+                    &mut cells,
+                )
+                .expect("as many slots as the bound"),
+                &keys,
+            ),
+        ),
+        (
+            "linear",
+            cleared(
+                BoundedMap::<u32, u32, BOUND, Linear>::with_seed(SEED),
+                &keys,
+            ),
+        ),
+        (
+            "lent",
+            cleared(
+                BoundedMap::<u32, u32, BOUND, Lent<'_>>::over(SEED, &mut plain)
+                    .expect("as many slots as the bound"),
+                &keys,
+            ),
+        ),
+        #[cfg(feature = "alloc")]
+        (
+            "heap",
+            cleared(
+                BoundedMap::<u32, u32, BOUND, sce_portable_bytes::Heap>::with_seed(SEED),
+                &keys,
+            ),
+        ),
+    ];
+    for (storage, (full, again)) in runs {
+        assert_eq!(
+            full, BOUND as u64,
+            "{storage}: a clear of a map that took {BOUND} slots took {full} steps"
+        );
+        assert!(
+            again <= BOUND as u64,
+            "{storage}: a clear of an empty map took {again} steps"
+        );
     }
 }

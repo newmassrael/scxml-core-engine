@@ -4,10 +4,12 @@
 //! The count of the steps a map's operations take, where a build measures
 //! them (the `count-steps` feature; docs/adr/0169, R4 and its amendment of
 //! 2026-12-09): one for each cell of an index a lookup, a put, a remove or a
-//! rebuild reads, each key a map with no index compares, each comparison a put
-//! makes to place a key in a named order and each position of that order it
-//! scans or moves, and each cell and slot a clear lets go. A test runs an
-//! operation, takes the count, and holds it to the cost the operation declares.
+//! rebuild reads, one for the zeroed allocation that allots an index on the
+//! heap whole at its map's first put, each key a map with no index compares,
+//! each comparison a put makes to place a key in a named order and each
+//! position of that order it scans or moves, and each slot a clear lets go,
+//! the cell of its entry emptied with it. A test runs an operation, takes the
+//! count, and holds it to the cost the operation declares.
 //!
 //! The one global state of the crate, which is why only a build that measures
 //! asks for it: in every other build [`add`] is nothing. One count for the
