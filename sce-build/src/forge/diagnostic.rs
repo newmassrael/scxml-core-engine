@@ -26381,7 +26381,16 @@ mod tests {
             // literal to put in place of `actual`. Which type the value is
             // meant to be is the author's, so it is not a `Fix`
             // (docs/adr/0170, D1).
-            | ValidationSeamTypeUnbounded => ExpectedIsMetadata,
+            | ValidationSeamTypeUnbounded
+            // docs/adr/0165, D1 to D3 and D6: `expected` is the type an end of
+            // an arc, the roots or a result must have, or the least bound a
+            // result holds, as `expression/type-mismatch`'s is the declared
+            // type of a place. Rewriting the expression and changing the
+            // declaration are both repairs, so neither is a `Fix`.
+            | GraphEndpointTypeMismatch
+            | GraphRootsTypeMismatch
+            | GraphResultTypeMismatch
+            | GraphResultBoundBelowNodes => ExpectedIsMetadata,
 
             // ── Deterministic fix or no fix; expected=None ────
             XmlParse
@@ -27403,15 +27412,14 @@ mod tests {
             | ViewBackendUnsupported
             | ViewBindingMismatch
             | ViewAssigned
+            // docs/adr/0165: each repair is the author's choice of a table, an
+            // expression or a name, and none is offered; the four of a type or
+            // a bound a place must have are with `expression/type-mismatch`.
             | GraphTableNotMap
-            | GraphEndpointTypeMismatch
             | GraphWeightNotUnsignedInteger
             | GraphExpressionMayFail
             | GraphDuplicateGraph
             | GraphUnknownGraph
-            | GraphRootsTypeMismatch
-            | GraphResultTypeMismatch
-            | GraphResultBoundBelowNodes
             | GraphResultTarget
             | GraphResultAliasesInput
             | GraphNoResult
