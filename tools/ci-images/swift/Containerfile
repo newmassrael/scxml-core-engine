@@ -18,8 +18,11 @@
 # What makes a rebuild the same image is what tools/ci-images/host/Containerfile
 # says for its own: the base by digest, the package archive from a dated
 # snapshot (fetched first without checking the server's certificate, to install
-# the certificate authorities; the signed index checks what is installed), and
-# the toolchain by its release and SHA-256. Rust, sccache and the rev-pinned
+# the certificate authorities; the signed index checks what is installed, and
+# the `No system certificates available` apt says then is that step's), and
+# the toolchain by its release and SHA-256. A fetch of the archive is tried
+# again and its caches are mounted as that file says ("A package archive that
+# fails to answer"). Rust, sccache and the rev-pinned
 # Mnemosyne build are handed in by the runner, as they are to every image.
 #
 # The release and the digest of its tarball are bx.toml's
@@ -37,8 +40,19 @@ ARG UBUNTU_SNAPSHOT=20261126T000000Z
 RUN [[ "$(dpkg --print-architecture)" == amd64 ]] \
     || { echo "the image pins the x86_64 archives only" >&2; exit 1; }
 
-# The snapshot as the one package source, and the certificate authorities.
-RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list \
+# The snapshot as the one package source, a fetch that a failing answer does
+# not end, and the certificate authorities.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list \
+        /etc/apt/apt.conf.d/docker-clean \
+    && printf '%s\n' \
+        'Acquire::Retries "10";' \
+        'Acquire::Retries::Delay "true";' \
+        'Acquire::Retries::Delay::Maximum "120";' \
+        'Acquire::http::Timeout "120";' \
+        'Acquire::https::Timeout "120";' \
+        >/etc/apt/apt.conf.d/80-retries \
     && printf '%s\n' \
         'Types: deb' \
         "URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}" \
@@ -48,8 +62,7 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sourc
         >/etc/apt/sources.list.d/snapshot.sources \
     && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update \
     && apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false \
-        install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+        install -y --no-install-recommends ca-certificates
 
 # Three groups:
 #
@@ -63,12 +76,13 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sourc
 #      Swift gate runs on the generator it builds first (`codegen-build`).
 #   3. What the generator's build needs: libxml2 and pkg-config for its XSD
 #      validator, and libclang-dev, which the `libxml` crate's bindgen loads.
-RUN apt-get update \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
     && apt-get install -y --no-install-recommends \
         binutils git libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata unzip zlib1g-dev \
         bash ca-certificates curl xz-utils python3 build-essential \
-        libxml2 libclang-dev \
-    && rm -rf /var/lib/apt/lists/*
+        libxml2 libclang-dev
 
 # The Swift toolchain: swift.org's tarball of the release bx.toml pins for
 # Ubuntu 24.04, refused before it is unpacked unless its SHA-256 is the one
