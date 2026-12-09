@@ -41,8 +41,8 @@ pub enum Admission<T> {
 /// refusal names them: the first set, then the elementwise operators in the
 /// order the specification states them, then the reductions, CAST, TABLE,
 /// REVERSE and TRANSPOSE, then CONST_SHAPE and the data layout operators
-/// that read a `shape_t` or a list of inputs.
-pub const ADMITTED_OPERATORS: [Operator; 45] = [
+/// that read a `shape_t` or a list of inputs, then GATHER and SCATTER.
+pub const ADMITTED_OPERATORS: [Operator; 47] = [
     Operator::Const,
     Operator::Identity,
     Operator::Reshape,
@@ -88,6 +88,8 @@ pub const ADMITTED_OPERATORS: [Operator; 45] = [
     Operator::Pad,
     Operator::Slice,
     Operator::Tile,
+    Operator::Gather,
+    Operator::Scatter,
 ];
 
 /// The data types of PRO-INT and its Complete extensions, in the order a
@@ -171,7 +173,7 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 24] = [
 
 /// Every other operator the specification defines, which the accepted set
 /// grows to hold one at a time (docs/adr/0177, D4).
-const OTHER_OPERATORS: [&str; 25] = [
+const OTHER_OPERATORS: [&str; 23] = [
     "AVG_POOL2D",
     "CONV2D",
     "CONV3D",
@@ -193,8 +195,6 @@ const OTHER_OPERATORS: [&str; 25] = [
     "RSQRT",
     "SIN",
     "REDUCE_PRODUCT",
-    "GATHER",
-    "SCATTER",
     "RESIZE",
     "CUSTOM",
 ];
@@ -278,8 +278,8 @@ pub fn extension(name: &str) -> Admission<&'static str> {
 /// the type its Supported Data Types table names the mode by, `out_t`,
 /// `A_t`, `in_t` or `in_out_t`, except SELECT's, whose `bool_t` selector
 /// names none. CONST, IDENTITY, RESHAPE, RESCALE, every elementwise
-/// operator but ADD, the reductions, CAST and the data layout operators hold
-/// their 16-bit modes in PRO-INT; CONST_SHAPE's `shape_t` is PRO-INT's own;
+/// operator but ADD, the reductions, CAST, the data layout operators, GATHER
+/// and SCATTER hold their 16-bit modes in PRO-INT; CONST_SHAPE's `shape_t` is PRO-INT's own;
 /// every other mode of a type an extension introduces requires the
 /// extension the type deduces.
 /// Whether the operator's table holds the mode at all is its check's to say.
@@ -332,7 +332,9 @@ pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'stat
             | Operator::Concat
             | Operator::Pad
             | Operator::Slice
-            | Operator::Tile => None,
+            | Operator::Tile
+            | Operator::Gather
+            | Operator::Scatter => None,
         },
         DType::Bool | DType::I8 | DType::I32 | DType::Shape => None,
     }
@@ -394,38 +396,46 @@ pub enum AttributeType {
     Values,
 }
 
-/// One argument of an operator: its name in the specification and its role.
+/// One argument of an operator: its name in the specification, its role,
+/// and whether the argument table marks it optional, so that a graph may
+/// leave it out and the operator reads the value the table gives in its
+/// place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Argument {
     pub name: &'static str,
     pub role: Role,
+    pub optional: bool,
+}
+
+const fn argument(name: &'static str, role: Role) -> Argument {
+    Argument {
+        name,
+        role,
+        optional: false,
+    }
 }
 
 const fn input(name: &'static str) -> Argument {
-    Argument {
-        name,
-        role: Role::Input,
-    }
+    argument(name, Role::Input)
 }
 
 const fn constant_input(name: &'static str) -> Argument {
-    Argument {
-        name,
-        role: Role::ConstantInput,
-    }
+    argument(name, Role::ConstantInput)
 }
 
 const fn shape_input(name: &'static str) -> Argument {
-    Argument {
-        name,
-        role: Role::ShapeInput,
-    }
+    argument(name, Role::ShapeInput)
 }
 
 const fn attribute(name: &'static str, of: AttributeType) -> Argument {
+    argument(name, Role::Attribute(of))
+}
+
+/// `argument`, which a graph may leave out.
+const fn optional(argument: Argument) -> Argument {
     Argument {
-        name,
-        role: Role::Attribute(of),
+        optional: true,
+        ..argument
     }
 }
 
@@ -473,10 +483,7 @@ const REVERSE_ARGUMENTS: [Argument; 2] = [input("input1"), attribute("axis", Att
 const TRANSPOSE_ARGUMENTS: [Argument; 2] =
     [input("input1"), attribute("perms", AttributeType::I32List)];
 const CONCAT_ARGUMENTS: [Argument; 2] = [
-    Argument {
-        name: "input1",
-        role: Role::InputList,
-    },
+    argument("input1", Role::InputList),
     attribute("axis", AttributeType::I32),
 ];
 const PAD_ARGUMENTS: [Argument; 3] = [
@@ -486,6 +493,17 @@ const PAD_ARGUMENTS: [Argument; 3] = [
 ];
 const SLICE_ARGUMENTS: [Argument; 3] = [input("input1"), shape_input("start"), shape_input("size")];
 const TILE_ARGUMENTS: [Argument; 2] = [input("input1"), shape_input("multiples")];
+const GATHER_ARGUMENTS: [Argument; 3] = [
+    input("values"),
+    input("indices"),
+    optional(constant_input("row_count")),
+];
+const SCATTER_ARGUMENTS: [Argument; 4] = [
+    input("values_in"),
+    input("indices"),
+    input("input"),
+    optional(constant_input("row_count")),
+];
 const CAST_ARGUMENTS: [Argument; 2] = [
     input("input"),
     attribute("input_unsigned", AttributeType::Bool),
@@ -497,7 +515,8 @@ impl Operator {
     /// are their attribute; RESHAPE's
     /// `shape`, a `shape_t` compile time constant, is its output's shape; the
     /// `nan_mode` of CLAMP, ARGMAX, MAXIMUM, MINIMUM, REDUCE_MAX and
-    /// REDUCE_MIN, which no integer type reads, is not one.
+    /// REDUCE_MIN, which no integer type reads, is not one. GATHER's and
+    /// SCATTER's `row_count` is optional, 1 where it is left out.
     pub const fn arguments(self) -> &'static [Argument] {
         match self {
             Operator::Const | Operator::ConstShape => &CONST_ARGUMENTS,
@@ -544,6 +563,8 @@ impl Operator {
             Operator::Pad => &PAD_ARGUMENTS,
             Operator::Slice => &SLICE_ARGUMENTS,
             Operator::Tile => &TILE_ARGUMENTS,
+            Operator::Gather => &GATHER_ARGUMENTS,
+            Operator::Scatter => &SCATTER_ARGUMENTS,
         }
     }
 }

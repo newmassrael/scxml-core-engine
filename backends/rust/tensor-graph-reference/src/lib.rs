@@ -36,7 +36,7 @@
 //!   by [`reduce`] as [`Reduction`] names it; [`cast`]; [`table`]; and
 //!   the data layout operators [`concat`], [`pad`], [`reverse`], [`slice`],
 //!   [`tile`] and [`transpose`], whose `shape_t` arguments are the outputs of a
-//!   CONST_SHAPE ([`check_const_shape`]).
+//!   CONST_SHAPE ([`check_const_shape`]); and [`gather`] and [`scatter`].
 //!   Every other operator of the profile is added one at a time, toward D4's
 //!   end state.
 //!
@@ -60,6 +60,7 @@ mod elementwise;
 mod layout;
 mod ops;
 mod reduce;
+mod scatter_gather;
 mod table;
 mod tensor;
 
@@ -75,5 +76,6 @@ pub use ops::{
     rescale, reshape, Rescale, RoundingMode,
 };
 pub use reduce::{check_reduce, reduce, Reduction};
+pub use scatter_gather::{check_gather, check_scatter, gather, scatter};
 pub use table::{check_table, table};
 pub use tensor::{tensor_size, Clause, DType, Invalid, Operator, Tensor, TensorType, MAX_RANK};

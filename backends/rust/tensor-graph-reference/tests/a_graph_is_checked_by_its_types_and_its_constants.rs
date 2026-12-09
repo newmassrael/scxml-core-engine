@@ -453,6 +453,26 @@ fn an_attribute_is_of_the_type_its_argument_table_states() {
     assert_eq!(of(Operator::Pad, "pad_const"), Some(Role::ConstantInput));
     assert_eq!(of(Operator::Tile, "multiples"), Some(Role::ShapeInput));
     assert_eq!(of(Operator::Concat, "input1"), Some(Role::InputList));
+    assert_eq!(of(Operator::Gather, "indices"), Some(Role::Input));
+    assert_eq!(
+        of(Operator::Scatter, "row_count"),
+        Some(Role::ConstantInput)
+    );
+    let optional: Vec<(&str, &str)> = admission::ADMITTED_OPERATORS
+        .into_iter()
+        .flat_map(|operator| {
+            operator
+                .arguments()
+                .iter()
+                .filter(|argument| argument.optional)
+                .map(move |argument| (operator.name(), argument.name))
+        })
+        .collect();
+    assert_eq!(
+        optional,
+        [("GATHER", "row_count"), ("SCATTER", "row_count")],
+        "only row_count is optional"
+    );
     assert_eq!(
         of(Operator::ConstShape, "values"),
         Some(Role::Attribute(AttributeType::Values))

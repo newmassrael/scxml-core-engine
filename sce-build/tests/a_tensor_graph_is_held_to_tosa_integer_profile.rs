@@ -57,6 +57,7 @@ const REDUCE_CAST: &str = "tensor_graph_reduce_cast";
 const TABLE: &str = "tensor_graph_table";
 const LAYOUT: &str = "tensor_graph_layout";
 const SHAPE: &str = "tensor_graph_shape";
+const GATHER: &str = "tensor_graph_gather";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -396,6 +397,8 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
                     "PAD",
                     "SLICE",
                     "TILE",
+                    "GATHER",
+                    "SCATTER",
                 ]
             );
         }
@@ -1982,6 +1985,138 @@ fn a_shape_is_a_constant_and_a_list_names_values_above_it() {
     }
 }
 
+/// Every lane reads a gathered element in the row its index gives, the
+/// index read as `sce_k`, and a scattered one from the row `sce_i` whose
+/// index with its place among that index's rows is the element's row.
+#[test]
+fn every_lane_spells_a_gather_and_a_scatter() {
+    let path = resource_dir().join(format!("{GATHER}.scxml"));
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    for &language in Language::ALL {
+        let unit = sce_build::compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers the graph: {e}"))
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit");
+        let div = if language == Language::Python {
+            "//"
+        } else {
+            "/"
+        };
+        for line in [
+            // GATHER of [2, 4, 3] at [2, 2], two rows from each index.
+            format!("[sce_o {div} 12 * 12 + sce_o % 6 + sce_k * 3]"),
+            format!("[sce_o {div} 6]"),
+            // SCATTER of [1, 4, 2] into [1, 5, 2] at [1, 2], two rows each.
+            format!("[sce_i {div} 2]"),
+            format!(" + sce_i % 2 == sce_o {div} 2"),
+            "[sce_o % 2 + sce_i * 2]".to_string(),
+        ] {
+            assert!(
+                unit.contains(&line),
+                "{language:?} spells {line:?}:\n{unit}"
+            );
+        }
+    }
+}
+
+/// GATHER and SCATTER read `row_count` from a CONST, 1 where it is left
+/// out; a graph is admitted only where every index its domain gives reads
+/// rows of the value, and where no two indices of a batch can write one row.
+#[test]
+fn a_gather_or_a_scatter_is_admitted_only_where_no_index_leaves_its_rows() {
+    let gathered = |most: i64, row_count: &str| {
+        graph_of(
+            "PRO-INT",
+            &[
+                port("x", "in", "i8_t", "[1, 3, 2]"),
+                input_requiring(
+                    "idx",
+                    "i32_t",
+                    "[1, 2]",
+                    &format!(r#"least="0" most="{most}""#),
+                ),
+                port("y", "out", "i8_t", "[1, 2, 2]"),
+            ]
+            .join("\n"),
+            &format!(
+                r#"  <sce:op operator="GATHER" output="y" dtype="i8_t" shape="[1, 2, 2]" values="x" indices="idx"{row_count}/>"#
+            ),
+        )
+    };
+    let read = parsed(&gathered(2, ""));
+    assert_eq!(model(&read).ops[0].argument("row_count"), None);
+    checked(&gathered(2, "")).expect("every index of [0, 2] reads one of three rows");
+    let refusal = checked(&gathered(3, "")).expect_err("the index 3 reads past the rows");
+    assert_eq!(
+        code_of(&refusal.error),
+        DiagnosticCode::TensorGraphUnpredictableReachable
+    );
+    match validation(refusal.error) {
+        ValidationError::TensorGraphUnpredictableReachable {
+            condition, witness, ..
+        } => {
+            assert_eq!(condition, "GATHER: REQUIRE: 0 <= k && (k+row_count) <= K");
+            assert_eq!(
+                witness.as_deref(),
+                Some("x at -128 and idx at 3 in every element")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    match validation(refused(&gathered(2, r#" row_count="x""#)).error) {
+        ValidationError::TensorGraphArgumentNotConstant {
+            argument, definer, ..
+        } => {
+            assert_eq!(argument, "row_count");
+            assert_eq!(definer, "CONST");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let scattered = |requires: &str| {
+        graph_of(
+            "PRO-INT",
+            &[
+                port("values_in", "in", "i32_t", "[1, 4, 1]"),
+                input_requiring("idx", "i32_t", "[1, 2]", requires),
+                port("rows", "in", "i32_t", "[1, 2, 1]"),
+                port("y", "out", "i32_t", "[1, 4, 1]"),
+            ]
+            .join("\n"),
+            r#"  <sce:op operator="SCATTER" output="y" dtype="i32_t" shape="[1, 4, 1]" values_in="values_in" indices="idx" input="rows"/>"#,
+        )
+    };
+    checked(&scattered(r#"least="0 2" most="1 3""#))
+        .expect("the rows of the two indices never meet");
+    match validation(
+        checked(&scattered(r#"least="0" most="3""#))
+            .expect_err("both indices may be 0")
+            .error,
+    ) {
+        ValidationError::TensorGraphUnpredictableReachable {
+            condition, witness, ..
+        } => {
+            assert_eq!(
+                condition,
+                "SCATTER: REQUIRE: output_modified[n,k+r,c] == false"
+            );
+            assert!(
+                witness
+                    .as_deref()
+                    .is_some_and(|set| set.contains("idx at 0")),
+                "{witness:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// The oracle of the numerical harness (`tensor_graphs` of
 /// tests/forge/conformance/numerical_reference.json), which every lane that
 /// lowers a tensor graph is held to bit for bit, is the reference evaluator's
@@ -2004,6 +2139,7 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
         (TABLE, 5, 2),
         (LAYOUT, 5, 2),
         (SHAPE, 5, 2),
+        (GATHER, 5, 2),
     ];
     let mut graphs: Vec<&str> = oracle["tensor_graphs"]
         .as_object()

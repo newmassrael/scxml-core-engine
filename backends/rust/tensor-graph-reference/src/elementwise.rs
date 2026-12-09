@@ -143,7 +143,9 @@ impl<'a> Elementwise<'a> {
             | Operator::Concat
             | Operator::Pad
             | Operator::Slice
-            | Operator::Tile => return None,
+            | Operator::Tile
+            | Operator::Gather
+            | Operator::Scatter => return None,
         })
     }
 

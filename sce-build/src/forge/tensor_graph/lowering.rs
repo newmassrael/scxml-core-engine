@@ -697,6 +697,29 @@ pub(crate) enum Compute {
         pieces: Vec<Piece>,
         reads_offset: bool,
     },
+    /// The element of `input` whose row is the element of `index` at `k`,
+    /// the first row read from it, beside the row the element is of among
+    /// those (GATHER).
+    Gather {
+        input: Read,
+        index: Read,
+        reads_offset: bool,
+    },
+    /// The element of `from` where no index writes the element's row `at`,
+    /// and otherwise the element of `input` of the row `i` that writes it:
+    /// of the `length` rows of its batch, the one whose index, the element of
+    /// `index`, with `row`, its place among the rows of that index, is `at`
+    /// (SCATTER). The check showed that no two rows write one element, so the
+    /// first that does is the one.
+    Scatter {
+        from: Read,
+        index: Read,
+        input: Read,
+        length: usize,
+        row: Option<Part>,
+        at: Part,
+        reads_offset: bool,
+    },
 }
 
 /// How a reduction folds an element into its accumulator: AND, OR, the
@@ -1179,6 +1202,13 @@ fn lower<'m>(
         }
         Operator::Pad => pad(op, named("input1"), size, constants),
         Operator::Concat => concat(op, values, size),
+        Operator::Gather => gather(op, named("values"), named("indices"), size, constants),
+        Operator::Scatter => scatter(
+            op,
+            [named("values_in"), named("indices"), named("input")],
+            size,
+            constants,
+        ),
         Operator::Identity | Operator::Reshape => {
             let (read, input) = named("input1");
             Ok((
@@ -1525,6 +1555,126 @@ fn concat<'m>(op: &'m TensorOp, values: &Values<'m>, size: usize) -> Result<Lowe
             reads_offset: true,
         },
         reads,
+    ))
+}
+
+/// The number of rows GATHER or SCATTER reads or writes from each index,
+/// `row_count`, 1 where the graph leaves it out.
+fn row_count(op: &TensorOp, constants: &Constants) -> Result<usize, String> {
+    if op.argument("row_count").is_none() {
+        return Ok(1);
+    }
+    usize::try_from(scalar(constants, op, "row_count")?)
+        .ok()
+        .filter(|&rows| rows > 0)
+        .ok_or_else(|| format!("row_count of <sce:op output=\"{}\"> is below 1", op.output))
+}
+
+/// GATHER of `values`, `[N,K,C]`, at `indices`, `[N,W]`: the output,
+/// `[N,W*row_count,C]`, read as `[N,W,row_count,C]`, each element the
+/// element of `values` of its batch and its channel in the row its index,
+/// `k`, the element of `indices` of its batch and its index, gives with
+/// its place among that index's rows.
+fn gather<'m>(
+    op: &'m TensorOp,
+    (read, values): (&'m str, &Value<'_>),
+    (index, indices): (&'m str, &Value<'_>),
+    size: usize,
+    constants: &Constants,
+) -> Result<Lowered<'m>, String> {
+    let rows = row_count(op, constants)?;
+    let (n, k, c) = (values.shape[0], values.shape[1], values.shape[2]);
+    let w = indices.shape[1];
+    let along = |steps: [usize; 4]| {
+        [w * rows * c, rows * c, c, 1]
+            .into_iter()
+            .zip([n, w, rows, c])
+            .zip(steps)
+            .map(|((stride, extent), step)| Dimension {
+                stride,
+                extent,
+                step,
+            })
+            .collect::<Vec<Dimension>>()
+    };
+    let at = offset(size, along([k * c, 0, c, 1]), &[("k", c)]);
+    let at_index = offset(size, along([w, 1, 0, 0]), &[]);
+    Ok((
+        Compute::Gather {
+            input: values.read(&at),
+            index: indices.read(&at_index),
+            reads_offset: at.reads_offset || at_index.reads_offset,
+        },
+        BTreeSet::from([read, index]),
+    ))
+}
+
+/// SCATTER of `input`, `[N,W*row_count,C]`, into `values_in`,
+/// `[N,K,C]`, at `indices`, `[N,W]`: each element of the output read as
+/// `values_in`'s, or as the element of `input` of its batch and its channel
+/// in the row `i` of the `W*row_count` of its batch whose index, the
+/// element of `indices` at `i / row_count`, with `i % row_count` is the
+/// element's row. Where no row is written, or no element of one, the output
+/// is `values_in`.
+fn scatter<'m>(
+    op: &'m TensorOp,
+    [(base, values_in), (index, indices), (written, input)]: [(&'m str, &Value<'_>); 3],
+    size: usize,
+    constants: &Constants,
+) -> Result<Lowered<'m>, String> {
+    let rows = row_count(op, constants)?;
+    let shape = op.shape.as_slice();
+    let (n, k, c) = (shape[0], shape[1], shape[2]);
+    let w = indices.shape[1];
+    let length = w * rows;
+    let from = same(shape, size);
+    if length == 0 || c == 0 {
+        return Ok((
+            Compute::Rearrange {
+                input: values_in.read(&from),
+                reads_offset: from.reads_offset,
+            },
+            BTreeSet::from([base]),
+        ));
+    }
+    let along = |steps: [usize; 3]| {
+        [k * c, c, 1]
+            .into_iter()
+            .zip([n, k, c])
+            .zip(steps)
+            .map(|((stride, extent), step)| Dimension {
+                stride,
+                extent,
+                step,
+            })
+            .collect::<Vec<Dimension>>()
+    };
+    let mut at_index = offset(size, along([w, 0, 0]), &[]);
+    at_index.parts.push(Part {
+        variable: "i",
+        divisor: rows,
+        modulus: None,
+        step: 1,
+        reversed: false,
+    });
+    let at_input = offset(size, along([length * c, 0, 1]), &[("i", c)]);
+    Ok((
+        Compute::Scatter {
+            from: values_in.read(&from),
+            index: indices.read(&at_index),
+            input: input.read(&at_input),
+            length,
+            row: (rows > 1).then_some(Part {
+                variable: "i",
+                divisor: 1,
+                modulus: Some(rows),
+                step: 1,
+                reversed: false,
+            }),
+            at: coordinate(shape, size, 1),
+            reads_offset: true,
+        },
+        BTreeSet::from([base, index, written]),
     ))
 }
 
@@ -2109,6 +2259,7 @@ mod tests {
             graph("tensor_graph_table"),
             graph("tensor_graph_layout"),
             graph("tensor_graph_shape"),
+            graph("tensor_graph_gather"),
         ] {
             let rust = Unit::lower(&model, &constants, Language::Rust).expect("Rust lowers it");
             for &language in Language::ALL {
@@ -2452,6 +2603,68 @@ mod tests {
             unit.constants.is_empty(),
             "no shape_t constant and no pad_const is printed: each is read where it is written"
         );
+    }
+
+    /// GATHER reads the row its index gives, the index read at `k`, beside
+    /// the element's row among the index's and its channel; SCATTER reads
+    /// the element of `values_in` and, over the rows `i` of its batch, the
+    /// one whose index with its place among that index's rows is the
+    /// element's row. Only the CONST of the indices is printed: `row_count`
+    /// is read where the lowering is decided.
+    #[test]
+    fn a_step_of_a_gather_or_a_scatter_reads_the_row_its_index_gives() {
+        let (model, constants) = graph("tensor_graph_gather");
+        let unit = Unit::lower(&model, &constants, Language::Rust).expect("lowers");
+        let compute = |name: &str| {
+            let step = unit
+                .steps
+                .iter()
+                .find(|step| step.name == name)
+                .unwrap_or_else(|| panic!("a step {name}"));
+            serde_json::to_value(&step.compute).expect("serializes")
+        };
+        let part = |variable: &str, divisor: usize, modulus: Option<usize>, step: usize| {
+            serde_json::json!({
+                "variable": variable, "divisor": divisor, "modulus": modulus, "step": step
+            })
+        };
+
+        let gathered = compute("gathered");
+        assert_eq!(gathered["kind"], "gather");
+        assert_eq!(
+            gathered["input"]["offset"],
+            serde_json::json!([
+                part("o", 12, None, 12),
+                part("o", 1, Some(6), 1),
+                part("k", 1, None, 3)
+            ])
+        );
+        assert_eq!(
+            gathered["index"]["offset"],
+            serde_json::json!([part("o", 6, None, 1)])
+        );
+
+        let scattered = compute("scattered");
+        assert_eq!(scattered["kind"], "scatter");
+        assert_eq!(scattered["length"], 4);
+        assert_eq!(scattered["row"], part("i", 1, Some(2), 1));
+        assert_eq!(scattered["at"], part("o", 2, None, 1));
+        assert_eq!(
+            scattered["index"]["offset"],
+            serde_json::json!([part("i", 2, None, 1)])
+        );
+        assert_eq!(
+            scattered["input"]["offset"],
+            serde_json::json!([part("o", 1, Some(2), 1), part("i", 1, None, 2)])
+        );
+        assert_eq!(compute("scattered_d")["row"], serde_json::Value::Null);
+
+        let printed: Vec<&str> = unit
+            .constants
+            .iter()
+            .map(|table| table.doc.as_str())
+            .collect();
+        assert_eq!(printed, ["The CONST `rows_at`."]);
     }
 
     /// The lowering of the harness's graph decides each rule of the integer

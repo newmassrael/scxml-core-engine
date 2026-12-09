@@ -178,6 +178,8 @@ pub enum Operator {
     Pad,
     Slice,
     Tile,
+    Gather,
+    Scatter,
 }
 
 impl Operator {
@@ -229,6 +231,8 @@ impl Operator {
             Operator::Pad => "PAD",
             Operator::Slice => "SLICE",
             Operator::Tile => "TILE",
+            Operator::Gather => "GATHER",
+            Operator::Scatter => "SCATTER",
         }
     }
 }

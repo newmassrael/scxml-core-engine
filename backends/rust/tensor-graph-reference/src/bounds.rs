@@ -46,6 +46,9 @@ use crate::ops::{
     RescalePlan, RoundingMode,
 };
 use crate::reduce::{plan_reduce, Reduction};
+use crate::scatter_gather::{
+    gathered_row, plan_gather, plan_scatter, scattered_row, written_twice, Rows,
+};
 use crate::table::{apply_lookup_s, check_table, segment_of, slope_at};
 use crate::tensor::{
     index_of, offset_of, tensor_size, Clause, DType, Invalid, Operator, Tensor, TensorType,
@@ -1193,4 +1196,118 @@ fn varying(input: &Bounds, rank: usize, shape: &[usize]) -> Vec<usize> {
             }
         })
         .collect()
+}
+
+/// GATHER's bounds: each output element the least interval that holds the
+/// elements of `values` its index's interval reaches, every index's
+/// interval held to `REQUIRE(0 <= k && (k+row_count) <= K)` at both ends;
+/// no index is read where the output has no element.
+pub fn gather(
+    values: &Bounds,
+    indices: &Bounds,
+    row_count: Option<&Tensor>,
+    shape: &[usize],
+) -> Result<Bounds, Invalid> {
+    let rows = plan_gather(
+        values.tensor_type(),
+        indices.tensor_type(),
+        row_count,
+        TensorType {
+            dtype: values.dtype,
+            shape,
+        },
+    )?;
+    tabulate(
+        Operator::Gather,
+        values.dtype,
+        shape,
+        shape.to_vec(),
+        |index| {
+            let (batch, channel) = (index[0], index[2]);
+            let (at, row) = (index[1] / rows.row_count, index[1] % rows.row_count);
+            let reach = indices.at(&[batch, at]);
+            let least = gathered_row(reach.least, rows)?;
+            let most = gathered_row(reach.most, rows)?;
+            let mut found = values.at(&[batch, least + row, channel]);
+            for first in least + 1..=most {
+                found = found.hull(values.at(&[batch, first + row, channel]));
+            }
+            Ok(found)
+        },
+    )
+}
+
+/// SCATTER's bounds: each output element the interval of `values_in`'s
+/// where no index can write it, the interval of the one row of `input`
+/// written there where an index of one value writes it, and the least
+/// interval that holds them all where an index of more values can. Every
+/// index's interval is held to `REQUIRE(0 <= k+r && k+r < K)` at both
+/// ends, and the rows two indices of a batch can write to
+/// `REQUIRE(output_modified[n,k+r,c] == false)`: no row of one is a row of
+/// the other for any of their values. No index is read where the operator
+/// writes no element.
+pub fn scatter(
+    values_in: &Bounds,
+    indices: &Bounds,
+    input: &Bounds,
+    row_count: Option<&Tensor>,
+) -> Result<Bounds, Invalid> {
+    let rows = plan_scatter(
+        values_in.tensor_type(),
+        indices.tensor_type(),
+        input.tensor_type(),
+        row_count,
+        values_in.tensor_type(),
+    )?;
+    let Rows {
+        n, c, w, row_count, ..
+    } = rows;
+    if n == 0 || w == 0 || c == 0 {
+        return Ok(values_in.clone());
+    }
+    // The first and the last row each index can write.
+    let reach = (0..n * w)
+        .map(|at| {
+            let index = indices.at(&[at / w, at % w]);
+            let first = scattered_row(index.least, 0, rows)?;
+            let last = scattered_row(index.most, row_count - 1, rows)?;
+            Ok((first, last))
+        })
+        .collect::<Result<Vec<(usize, usize)>, Invalid>>()?;
+    for batch in reach.chunks_exact(w) {
+        for (at, &(first, last)) in batch.iter().enumerate() {
+            if batch[at + 1..]
+                .iter()
+                .any(|&(other_first, other_last)| other_first <= last && first <= other_last)
+            {
+                return Err(written_twice());
+            }
+        }
+    }
+    let shape = values_in.shape.clone();
+    tabulate(
+        Operator::Scatter,
+        values_in.dtype,
+        &shape,
+        shape.clone(),
+        |index| {
+            let (batch, to, channel) = (index[0], index[1], index[2]);
+            let mut found = values_in.at(index);
+            for at in 0..w {
+                let (first, last) = reach[batch * w + at];
+                // The least and the most value of the index.
+                let (least, most) = (first, last + 1 - row_count);
+                for row in 0..row_count {
+                    if least + row <= to && to <= most + row {
+                        let written = input.at(&[batch, at * row_count + row, channel]);
+                        if least == most {
+                            return Ok(written);
+                        }
+                        found = found.hull(written);
+                    }
+                }
+            }
+            Ok(found)
+        },
+    )
 }

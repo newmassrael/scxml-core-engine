@@ -210,6 +210,15 @@ def {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: Sequence[{{ pyt
         {{ s.ident }}[sce_o] = {{ at(c.input) }} if {{ within(c.within) }} else {{ lit(s.held, c.pad) }}
 {% elif c.kind == "concat" %}
         {{ s.ident }}[sce_o] = {% for p in c.pieces %}{% if p.below is not none %}{{ at(p.input) }} if {{ part(c.along) }} < {{ p.below }} else {% else %}{{ at(p.input) }}{% endif %}{% endfor %}
+{% elif c.kind == "gather" %}
+        sce_k = {{ at(c.index) }}
+        {{ s.ident }}[sce_o] = {{ at(c.input) }}
+{% elif c.kind == "scatter" %}
+        {{ s.ident }}[sce_o] = {{ at(c.from) }}
+        for sce_i in range({{ c.length }}):
+            if {{ at(c.index) }}{% if c.row %} + {{ part(c.row) }}{% endif %} == {{ part(c.at) }}:
+                {{ s.ident }}[sce_o] = {{ at(c.input) }}
+                break
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
         sce_value = {% if r.mask is not none %}({{ at(r.input) }} & {{ r.mask }}){% else %}{{ at(r.input) }}{% endif %}{{ minus(r.input_zp) }}

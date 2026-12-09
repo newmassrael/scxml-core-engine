@@ -34,10 +34,10 @@ use sce_tensor_graph_reference::admission::{self, Admission, Role};
 use sce_tensor_graph_reference::bounds::{self, Bounds, Interval};
 use sce_tensor_graph_reference::{
     check_argmax, check_cast, check_clamp, check_concat, check_const_shape, check_constant,
-    check_elementwise, check_identity, check_matmul, check_pad, check_reduce, check_rescale,
-    check_reshape, check_reverse, check_slice, check_table, check_tile, check_transpose,
-    tensor_size, DType, Elementwise, Invalid, Operator, Reduction, Rescale, RoundingMode, Tensor,
-    TensorType,
+    check_elementwise, check_gather, check_identity, check_matmul, check_pad, check_reduce,
+    check_rescale, check_reshape, check_reverse, check_scatter, check_slice, check_table,
+    check_tile, check_transpose, tensor_size, DType, Elementwise, Invalid, Operator, Reduction,
+    Rescale, RoundingMode, Tensor, TensorType,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -365,7 +365,9 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::Abs
         | Operator::Negate
         | Operator::ReduceSum
-        | Operator::Table => true,
+        | Operator::Table
+        | Operator::Gather
+        | Operator::Scatter => true,
     }
 }
 
@@ -441,6 +443,19 @@ fn check_graph<'a>(
                     values_named(op, "input1").map(|name| types[name]).collect();
                 check_concat(&inputs, axis(op), output)
             }
+            Operator::Gather => check_gather(
+                input("values"),
+                input("indices"),
+                optional_constant(op, &constants, "row_count"),
+                output,
+            ),
+            Operator::Scatter => check_scatter(
+                input("values_in"),
+                input("indices"),
+                input("input"),
+                optional_constant(op, &constants, "row_count"),
+                output,
+            ),
             Operator::Identity => check_identity(input("input1"), output),
             Operator::Reshape => check_reshape(input("input1"), output),
             Operator::Clamp => check_clamp(
@@ -539,6 +554,18 @@ fn bounds_of(
                 .collect();
             bounds::concat(&inputs, axis(op), &op.shape)
         }
+        Operator::Gather => bounds::gather(
+            input("values"),
+            input("indices"),
+            optional_constant(op, constants, "row_count"),
+            &op.shape,
+        ),
+        Operator::Scatter => bounds::scatter(
+            input("values_in"),
+            input("indices"),
+            input("input"),
+            optional_constant(op, constants, "row_count"),
+        ),
         Operator::Identity => Ok(bounds::identity(input("input1"))),
         Operator::Reshape => bounds::reshape(input("input1"), &op.shape),
         Operator::Clamp => bounds::clamp(
@@ -741,6 +768,18 @@ fn evaluate<'a>(
                     .collect();
                 reference::concat(&inputs, axis(op), &op.shape)?
             }
+            Operator::Gather => reference::gather(
+                value("values"),
+                value("indices"),
+                op.argument("row_count").map(|_| value("row_count")),
+                &op.shape,
+            )?,
+            Operator::Scatter => reference::scatter(
+                value("values_in"),
+                value("indices"),
+                value("input"),
+                op.argument("row_count").map(|_| value("row_count")),
+            )?,
             Operator::Identity => reference::identity(value("input1")),
             Operator::Reshape => reference::reshape(value("input1"), &op.shape)?,
             Operator::Clamp => reference::clamp(
@@ -881,6 +920,16 @@ fn elementwise_of<'a>(
 /// `name` of `op` reads.
 fn constant<'a>(op: &TensorOp, constants: &'a BTreeMap<&str, Tensor>, name: &str) -> &'a Tensor {
     &constants[value_named(op, name)]
+}
+
+/// The tensor of the CONST the optional compile time constant `name` of
+/// `op` reads, `None` where the graph leaves it out.
+fn optional_constant<'a>(
+    op: &TensorOp,
+    constants: &'a BTreeMap<&str, Tensor>,
+    name: &str,
+) -> Option<&'a Tensor> {
+    op.argument(name).map(|_| constant(op, constants, name))
 }
 
 /// RESCALE's arguments beside its input, its compile time constants read from

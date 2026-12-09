@@ -541,6 +541,9 @@ fn read_op(
     let mut arguments = Vec::new();
     let mut mode = (operator == Operator::Const).then_some(dtype);
     for argument in operator.arguments() {
+        if argument.optional && node.attribute(argument.name).is_none() {
+            continue;
+        }
         let written = || require_attr(node, argument.name, &element, doc);
         let value = match argument.role {
             Role::Attribute(AttributeType::Values) => continue,
