@@ -2,8 +2,9 @@
 <!-- docs/adr/0214, D2: a desk that hands what a policy answers on to a
      console, by a processor of its host's. `x-desk-console` is no processor
      SCE has: the build that makes the desk declares that its host serves it
-     (`generate --host-processor x-desk-console`), and a judgement is told so
-     by the exploration, as it is told the features the desk is built with.
+     (the `host-processor` option of `generate`, naming `x-desk-console`),
+     and a judgement is told so by the exploration, as it is told the
+     features the desk is built with.
      Each `<send>` of that type then leaves the session, and the model tells
      it as an output of the step that makes it: where it goes, which may be
      nowhere the document names, the processor it goes by, and the event it
