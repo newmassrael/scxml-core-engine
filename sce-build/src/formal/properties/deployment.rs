@@ -2025,6 +2025,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 .filter(|(author, _)| **author != reader)
             {
                 for sent in sends[*author]
+                    .out
                     .iter()
                     .filter(|sent| sent.via.is_empty() && routes.contains(&sent.to))
                 {
@@ -6445,7 +6446,14 @@ mod tests {
         );
         let names = ["server"];
         assert_eq!(
-            owed(&["server".to_string()], &names, &[], &[], &product.links),
+            owed(
+                &["server".to_string()],
+                &names,
+                &[],
+                &[],
+                &product.links,
+                &[]
+            ),
             [
                 "no member's interpreter is starved",
                 "each delayed send of a member comes due",
