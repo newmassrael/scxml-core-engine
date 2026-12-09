@@ -4568,7 +4568,10 @@ def distribution_link_failures(tables: dict[str, dict]) -> list[str]:
 # A GoogleTest test compiled only under a preprocessor condition is left out of
 # every build where the condition is false, with no marker at all; the rule
 # holds each such condition to the gates whose build meets it
-# (CONDITIONAL_TESTS, below).
+# (CONDITIONAL_TESTS, below). A test registered only under a CMake option that
+# defaults OFF is in no tree that leaves it off; the rule holds each such option
+# to the gates whose configure turns it on, or to why none can
+# (OPTION_GUARDED_TESTS, below).
 
 # The ignored tests no gate runs, by `<path>::<name>`, each with why none can.
 IGNORED_WITHOUT_A_GATE: dict[str, str] = {
@@ -4930,22 +4933,298 @@ def conditional_test_failures(repo_root: Path, table) -> list[str]:
         if condition not in seen:
             failures.append(f"CONDITIONAL_TESTS names `{condition}`, under which no "
                             f"GoogleTest test of the tree is compiled; drop the entry")
-        if not witnesses:
-            failures.append(f"CONDITIONAL_TESTS names no gate for `{condition}`")
-        for slug, witness, pattern in witnesses:
-            if slug not in table:
-                failures.append(f"CONDITIONAL_TESTS names {slug} for `{condition}`, "
-                                f"and no gate has that name")
-            try:
-                held = re.search(pattern, (repo_root / witness).read_text(encoding="utf-8"),
-                                 re.M)
-            except OSError:
-                held = None
-            if not held:
-                failures.append(
-                    f"CONDITIONAL_TESTS says {slug}'s build makes `{condition}` true "
-                    f"where {witness} holds /{pattern}/, and it does not: the build "
-                    f"that compiled those tests may no longer exist")
+        failures.extend(witness_failures(repo_root, table, "CONDITIONAL_TESTS",
+                                         f"`{condition}`", witnesses))
+    return failures
+
+
+def witness_failures(repo_root: Path, table, named_in: str, what: str,
+                     witnesses) -> list[str]:
+    """What is wrong with the gates `named_in` (CONDITIONAL_TESTS or
+    OPTION_GUARDED_TESTS) says build and run the tests of `what`: none named, a
+    gate `table` does not have, or a witness the tree does not hold."""
+    failures: list[str] = []
+    if not witnesses:
+        failures.append(f"{named_in} names no gate for {what}")
+    for slug, witness, pattern in witnesses:
+        if slug not in table:
+            failures.append(f"{named_in} names {slug} for {what}, "
+                            f"and no gate has that name")
+        try:
+            held = re.search(pattern, (repo_root / witness).read_text(encoding="utf-8"),
+                             re.M)
+        except OSError:
+            held = None
+        if not held:
+            failures.append(
+                f"{named_in} says {slug}'s build makes {what} true "
+                f"where {witness} holds /{pattern}/, and it does not: the build "
+                f"that compiled those tests may no longer exist")
+    return failures
+
+
+# A CMake option that defaults OFF leaves out of every tree that does not turn it
+# on what it guards, and a test registered only under it is then in no build at
+# all: ctest lists only what its tree registered. On 2026-12-09 six options
+# guarded test registrations. The mesh (127 of them) and the thread-safe queue
+# had a gate whose configure turned the option on; the GLib and Qt dispatchers
+# and the two-host network namespaces had none, and the install-tree consumer's
+# registration was run by its gate through the script it registers, not through
+# ctest.
+#
+# So every option declared with `option(<NAME> "..." OFF)` (or with no default)
+# whose `if()` guards a test registration, when the option is read there other
+# than as `NOT <NAME>`, is named in OPTION_GUARDED_TESTS, with the gates whose
+# configure turns it on and runs what it guards (witnesses as in
+# CONDITIONAL_TESTS), or in OPTION_GUARDED_TESTS_WITHOUT_A_GATE with why none
+# can. A registration is `add_test`, a call of a function or macro that
+# registers one, or an `include()` or `add_subdirectory()` of a file that does
+# (`option_guarded_tests`). The rule refuses an option in neither table, in
+# both, an entry for an option that guards no registration, and a witness as
+# CONDITIONAL_TESTS does.
+OPTION_GUARDED_TESTS: dict[str, tuple[tuple[str, str, str], ...]] = {
+    # The mesh's transports and conformance drivers: the main tree's configure
+    # (`sce_main_build_dir`) turns the mesh on, and cpp-suite reads it back.
+    "SCE_ENABLE_MESH": (
+        ("cpp-suite", "scripts/gates/lib.sh", r"-DBUILD_TESTS=ON -DSCE_ENABLE_MESH=ON\b"),
+        ("cpp-suite", "scripts/gates/cpp-suite.sh", r"^for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB; do$"),
+    ),
+    # The GLib dispatcher's tests: the same configure turns it on, in the host
+    # image, which installs GLib.
+    "SCE_DISPATCHER_GLIB": (
+        ("cpp-suite", "scripts/gates/lib.sh", r"-DSCE_DISPATCHER_GLIB=ON\b"),
+        ("cpp-suite", "tools/ci-images/host/Containerfile", r"\blibglib2\.0-dev\b"),
+        ("cpp-suite", "scripts/gates/cpp-suite.sh", r"^for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB; do$"),
+    ),
+    # The event queue built thread-safe, in a tree of its own.
+    "SCE_THREAD_SAFE": (
+        ("cpp-thread-safe", "scripts/gates/cpp-thread-safe.sh", r"-DSCE_THREAD_SAFE=ON\b"),),
+    # The install-tree consumer: its gate builds a tree of its own and runs the
+    # script the option registers, without ctest.
+    "SCE_BUILD_INSTALL_CONSUMER_TEST": (
+        ("install-consumer", "scripts/gates/install-consumer.sh",
+         r"^bash tests/install_tree_consumer/run\.sh "),),
+}
+
+# The options whose tests no gate runs, each with why none can.
+OPTION_GUARDED_TESTS_WITHOUT_A_GATE: dict[str, str] = {
+    "SCE_DISPATCHER_QT":
+        "needs Qt's Core library and headers, which no gate image carries",
+    "SCE_ENABLE_NETNS_TESTS":
+        "needs two Linux network namespaces joined by a veth pair, which "
+        "tests/mesh/setup_crossdev_netns.sh makes as root; no gate runs as root "
+        "or with the network administration a container would need for it",
+}
+
+
+def cmake_commands(text: str) -> list[tuple[int, str, str]]:
+    """The commands of a CMake file: for each its line, its name in lower case
+    and its arguments on one line, comments dropped."""
+    def code(line: str) -> str:
+        quoted = False
+        for at, char in enumerate(line):
+            if char == '"':
+                quoted = not quoted
+            elif char == "#" and not quoted:
+                return line[:at]
+        return line
+
+    lines = text.split("\n")
+    found: list[tuple[int, str, str]] = []
+    index = 0
+    while index < len(lines):
+        start = re.match(r"\s*([A-Za-z_]\w*)\s*\((.*)$", code(lines[index]))
+        if not start:
+            index += 1
+            continue
+        args, depth, end = start.group(2), 1, index
+        depth += args.count("(") - args.count(")")
+        while depth > 0 and end + 1 < len(lines):
+            end += 1
+            more = code(lines[end])
+            args += " " + more
+            depth += more.count("(") - more.count(")")
+        found.append((index + 1, start.group(1).lower(), " ".join(args.rsplit(")", 1)[0].split())))
+        index = end + 1
+    return found
+
+
+def _cmake_reads(condition: str, option: str) -> bool:
+    """Whether an `if()` condition needs `option` on: it names it other than as
+    `NOT <option>`."""
+    names = re.finditer(rf"(?<![\w$\{{]){re.escape(option)}(?!\w)", condition)
+    return any(not re.search(r"\bNOT\s*$", condition[:found.start()]) for found in names)
+
+
+def option_guarded_tests_in(files: dict[str, str]) -> tuple[dict[str, tuple[str, int]],
+                                                           list[tuple[str, str, int, str]]]:
+    """Over CMake files by path: the options declared OFF, each with where, and
+    the test registrations an `if()` reading one of them guards, each as (option,
+    path, line, what is registered)."""
+    commands = {path: cmake_commands(text) for path, text in files.items()}
+    # An option is OFF when every declaration of it says so: a name another
+    # project of the tree declares ON (scripts/embed_CMakeLists.txt beside
+    # sce/CMakeLists.txt) is that project's, and the tree that registers the
+    # tests reads its own.
+    declarations: dict[str, list[tuple[str, int, str]]] = {}
+    for path, found in commands.items():
+        for line, name, args in found:
+            declared = re.match(r'(\w+)\s+"[^"]*"\s*(\S*)', args) if name == "option" else None
+            if declared:
+                declarations.setdefault(declared.group(1), []).append(
+                    (path, line, declared.group(2)))
+    off: dict[str, tuple[str, int]] = {
+        option: (where[0][0], where[0][1]) for option, where in declarations.items()
+        if all(default in ("", "OFF") for _, _, default in where)}
+    # The functions and macros that register a test, directly or through another.
+    calls: dict[str, set[str]] = {}
+    for found in commands.values():
+        current = None
+        for _, name, args in found:
+            if name in ("function", "macro") and args.split():
+                current = args.split()[0].lower()
+                calls.setdefault(current, set())
+            elif name in ("endfunction", "endmacro"):
+                current = None
+            elif current:
+                calls[current].add(name)
+    registering = {"add_test"}
+    grew = True
+    while grew:
+        grew = False
+        for function, called in calls.items():
+            if function not in registering and called & registering:
+                registering.add(function)
+                grew = True
+    # The files that register a test outside any function, directly or through a
+    # file they include.
+    def target_of(path: str, args: str) -> str | None:
+        """The tracked file an `include()` or `add_subdirectory()` of `path`
+        names, when its argument is a path from this directory or from the top
+        of the tree; a module found on CMAKE_MODULE_PATH is not followed."""
+        words = args.split()
+        if not words:
+            return None
+        named = words[0].strip('"')
+        here = path.rsplit("/", 1)[0] if "/" in path else ""
+        for variable, base in (("CMAKE_CURRENT_SOURCE_DIR", here),
+                               ("CMAKE_CURRENT_LIST_DIR", here),
+                               ("CMAKE_SOURCE_DIR", ""), ("SCE_SOURCE_DIR", ""),
+                               ("PROJECT_SOURCE_DIR", "")):
+            if named.startswith("${" + variable + "}"):
+                named = base + named[len(variable) + 3:]
+                break
+        else:
+            if "$" in named:
+                return None
+            named = f"{here}/{named}"
+        parts: list[str] = []
+        for part in named.split("/"):
+            if part == "..":
+                if parts:
+                    parts.pop()
+            elif part not in ("", "."):
+                parts.append(part)
+        resolved = "/".join(parts)
+        for candidate in (resolved, f"{resolved}/CMakeLists.txt"):
+            if candidate in files:
+                return candidate
+        return None
+    registers: set[str] = set()
+    grew = True
+    while grew:
+        grew = False
+        for path, found in commands.items():
+            if path in registers:
+                continue
+            depth = 0
+            for _, name, args in found:
+                if name in ("function", "macro"):
+                    depth += 1
+                elif name in ("endfunction", "endmacro"):
+                    depth -= 1
+                elif depth == 0 and (name in registering or (
+                        name in ("include", "add_subdirectory")
+                        and target_of(path, args) in registers)):
+                    registers.add(path)
+                    grew = True
+                    break
+    guarded: list[tuple[str, str, int, str]] = []
+    for path, found in sorted(commands.items()):
+        frames: list[list[str]] = []
+        depth = 0
+        for line, name, args in found:
+            if name in ("function", "macro"):
+                depth += 1
+            elif name in ("endfunction", "endmacro"):
+                depth -= 1
+            elif name == "if":
+                frames.append([args])
+            elif name == "elseif" and frames:
+                frames[-1].append(args)
+            elif name == "else" and frames:
+                frames[-1].append("")
+            elif name == "endif" and frames:
+                frames.pop()
+            elif depth == 0 and (name in registering or (
+                    name in ("include", "add_subdirectory")
+                    and target_of(path, args) in registers)):
+                words = args.split()
+                label = words[1] if words[:1] == ["NAME"] and len(words) > 1 else (
+                    words[0] if words else "")
+                what = f"{name}({label})"
+                for option in sorted(off):
+                    # The branch it sits in: an earlier branch of the same `if`
+                    # is read as not taken, and so needs nothing on.
+                    if any(_cmake_reads(frame[-1], option) for frame in frames):
+                        guarded.append((option, path, line, what))
+    return off, guarded
+
+
+def option_guarded_tests(repo_root: Path):
+    """`option_guarded_tests_in` over the CMake files git tracks, the vendored
+    trees left out."""
+    files: dict[str, str] = {}
+    for path in tracked_paths(repo_root, "*CMakeLists.txt", "*.cmake"):
+        if path.startswith(("third_party/", "vendor/")):
+            continue
+        try:
+            files[path] = (repo_root / path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+    return option_guarded_tests_in(files)
+
+
+def option_guarded_test_failures(repo_root: Path, table) -> list[str]:
+    """What `every-ignored-test-is-run-by-a-gate` refuses of the tests a CMake
+    option that defaults OFF guards (OPTION_GUARDED_TESTS above)."""
+    failures: list[str] = []
+    off, guarded = option_guarded_tests(repo_root)
+    guarding: dict[str, list[str]] = {}
+    for option, path, line, what in guarded:
+        guarding.setdefault(option, []).append(f"{path}:{line}: {what}")
+    for option, sites in sorted(guarding.items()):
+        if option not in OPTION_GUARDED_TESTS and option not in OPTION_GUARDED_TESTS_WITHOUT_A_GATE:
+            failures.append(
+                f"{sites[0]} is registered only where {option} is ON ({len(sites)} "
+                f"registration(s)), which defaults OFF ({off[option][0]}:{off[option][1]}), "
+                f"and neither OPTION_GUARDED_TESTS names a gate whose configure turns it "
+                f"on nor OPTION_GUARDED_TESTS_WITHOUT_A_GATE says why none can")
+    for option in sorted(set(OPTION_GUARDED_TESTS) & set(OPTION_GUARDED_TESTS_WITHOUT_A_GATE)):
+        failures.append(f"{option} is in OPTION_GUARDED_TESTS and in "
+                        f"OPTION_GUARDED_TESTS_WITHOUT_A_GATE; it is one or the other")
+    for named_in, entries in (("OPTION_GUARDED_TESTS", OPTION_GUARDED_TESTS),
+                              ("OPTION_GUARDED_TESTS_WITHOUT_A_GATE",
+                               OPTION_GUARDED_TESTS_WITHOUT_A_GATE)):
+        for option in sorted(entries):
+            if option not in guarding:
+                declared = ("defaults OFF and" if option in off
+                            else "is no option that defaults OFF, and so")
+                failures.append(f"{named_in} names {option}, which {declared} guards "
+                                f"no test registration; drop the entry")
+    for option, witnesses in sorted(OPTION_GUARDED_TESTS.items()):
+        failures.extend(witness_failures(repo_root, table, "OPTION_GUARDED_TESTS",
+                                         f"{option}=ON", witnesses))
     return failures
 
 
@@ -4957,7 +5236,9 @@ def ignored_test_failures(repo_root: Path, table=None) -> list[str]:
     its target, or that cannot be read; an entry of IGNORED_WITHOUT_A_GATE
     that names no ignored test; a marker no gate can ask to run; and a
     GoogleTest test compiled under a condition no gate's build is said to meet
-    (`conditional_test_failures`)."""
+    (`conditional_test_failures`); and a test registered under a CMake option
+    that defaults OFF that no gate is said to turn on, with no reason why none
+    can (`option_guarded_test_failures`)."""
     table = GATES if table is None else table
     failures: list[str] = []
     registered: list[tuple[str, str, str, str]] = []
@@ -5039,6 +5320,7 @@ def ignored_test_failures(repo_root: Path, table=None) -> list[str]:
                     f"can ask for it; skip on the absence of what the test needs, "
                     f"which a gate provides, or remove the test")
     failures.extend(conditional_test_failures(repo_root, table))
+    failures.extend(option_guarded_test_failures(repo_root, table))
     return failures
 
 
@@ -8872,6 +9154,59 @@ def self_test(repo_root: Path) -> int:
         failures.append(
             f"every-ignored-test-is-run-by-a-gate: over a table of no gates, the "
             f"rule refused {len(unnamed)} witness(es) and should refuse every one")
+    # The reader of the test registrations a CMake option that defaults OFF
+    # guards, over each shape it reads: an `if` naming the option, `NOT` and
+    # an `else` that need it off, an earlier branch of an `elseif` chain, a
+    # registering function, an option of another default, a registration
+    # inside a function's body, and an `include()` of a file that registers.
+    fixture_cmake = {
+        "CMakeLists.txt": "\n".join([
+            'option(SCE_OFF "a doc (with words)" OFF)',
+            "option(SCE_BARE",
+            '    "declared over lines, with no default")',
+            'option(SCE_ON "on" ON)',
+            "function(register_pair NAME)",
+            "    add_test(NAME ${NAME} COMMAND true)",
+            "endfunction()",
+            "if(SCE_OFF)",
+            "    add_test(NAME under_off COMMAND true)  # if(SCE_BARE) in a comment",
+            "else()",
+            "    add_test(NAME under_else COMMAND true)",
+            "endif()",
+            "if(NOT SCE_OFF AND SCE_ON)",
+            "    add_test(NAME under_not COMMAND true)",
+            "elseif(SCE_BARE)",
+            "    register_pair(through_function)",
+            "endif()",
+            "if(SCE_ON)",
+            "    add_test(NAME under_on COMMAND true)",
+            "endif()",
+            "if(SCE_BARE AND NOT EMSCRIPTEN)",
+            "    include(${CMAKE_CURRENT_SOURCE_DIR}/sub/registers.cmake)",
+            "    include(sub/defines_only.cmake)",
+            "endif()",
+        ]),
+        "sub/registers.cmake": "add_test(NAME included COMMAND true)",
+        "sub/defines_only.cmake": "\n".join([
+            "function(later)",
+            "    if(SCE_OFF)",
+            "        add_test(NAME in_a_body COMMAND true)",
+            "    endif()",
+            "endfunction()",
+        ]),
+    }
+    fixture_off, fixture_guarded = option_guarded_tests_in(fixture_cmake)
+    expected_guarded = [
+        ("SCE_OFF", "CMakeLists.txt", 9, "add_test(under_off)"),
+        ("SCE_BARE", "CMakeLists.txt", 16, "register_pair(through_function)"),
+        ("SCE_BARE", "CMakeLists.txt", 22,
+         "include(${CMAKE_CURRENT_SOURCE_DIR}/sub/registers.cmake)"),
+    ]
+    if sorted(fixture_off) != ["SCE_BARE", "SCE_OFF"] or fixture_guarded != expected_guarded:
+        failures.append(
+            f"every-ignored-test-is-run-by-a-gate: the fixture's CMake declares "
+            f"SCE_BARE and SCE_OFF off and guards {expected_guarded}, and the reader "
+            f"read {sorted(fixture_off)} and {fixture_guarded}")
     failures.extend(f"every-ignored-test-is-run-by-a-gate: {f}"
                     for f in ignored_test_failures(repo_root))
 
