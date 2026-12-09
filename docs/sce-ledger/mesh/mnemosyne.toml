@@ -230,6 +230,9 @@ scan_exclusions = [
     # code and, measured 2026-11-09 over its 13 Rust sources, each `§` names a section
     # of docs/SCE_TEST_PROFILE.md or of ES 201 873-1, none of any ledger.
     "sce-ttcn3-validator/",
+    # The build-script client of the sce-codegen program (`sce-codegen-build`, ADR 0111 D6).
+    # Measured 2026-12-09 over its 10 Rust sources: no citation of any ledger.
+    "sce-codegen-build/",
 ]
 severity_missing = "reject"
 # Path B curated: every §mesh-<n> cite is bound to a ratified
