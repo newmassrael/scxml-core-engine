@@ -1436,6 +1436,41 @@ def image_lane_failures(repo_root: Path, table=None) -> list[str]:
                         "the case read nothing")
     return failures
 
+# The build job's steps of .github/workflows/gate-images.yml in the order a
+# build writes (docs of the job): the image by its digest, its signature,
+# GitHub's attestation, the provenance a reader checks, and last the address.
+BUILDER_WRITES = ("Build and push the image by its digest", "Sign the image",
+                  "Attest GitHub's build provenance",
+                  "Attest the provenance a reader checks", "Name the image by its address")
+
+
+def builder_order_failures(text: str) -> list[str]:
+    """What `the-builder-names-an-address-last` refuses in the builder's text:
+    a write out of `BUILDER_WRITES`'s order, a build that pushes to a tag,
+    and an address written by any step but the last."""
+    steps = [(m.start(), m.group(1).strip())
+             for m in re.finditer(r"^    - name: (.+)$", text, re.MULTILINE)]
+    names = [name for _, name in steps]
+    failures = []
+    found = [name for name in names if name in BUILDER_WRITES]
+    if found != list(BUILDER_WRITES):
+        failures.append(f"the build job writes in the order {found}, not "
+                        f"{list(BUILDER_WRITES)}")
+    bounds = {name: (start, steps[k + 1][0] if k + 1 < len(steps) else len(text))
+              for k, (start, name) in enumerate(steps)}
+    if BUILDER_WRITES[0] in bounds:
+        start, end = bounds[BUILDER_WRITES[0]]
+        build = text[start:end]
+        if "push-by-digest=true" not in build or "name=$ADDRESS" in build:
+            failures.append("the build pushes to a tag, not by its digest alone")
+    tagged = [name for name, (start, end) in bounds.items()
+              if '--tag "$ADDRESS"' in text[start:end]]
+    if tagged != [BUILDER_WRITES[-1]]:
+        failures.append(f"the address is written by {tagged}, not by "
+                        f"{BUILDER_WRITES[-1]!r} alone")
+    return failures
+
+
 # Every gate's entry is a file of its own, `tools/git-hooks/gates/<slug>.py`,
 # read by `gate_table.load_table`: the fields above, with the reasons for
 # their values beside them. A gate's run reads its own entry and those of the
@@ -5530,6 +5565,93 @@ def self_test(repo_root: Path) -> int:
                         or gate_image.BUILDER_ISSUER not in argv:
                     failures.append(f"image-verify: {label} asked cosign {argv}, not of "
                                     f"{gi_image} by the builder's identity")
+    # a-builder-finishes-only-what-it-signed. The builder asks what an address
+    # holds before it builds (`standing` in gate_image.py): an image whose
+    # signature and provenance verify is left as it is; one it signed and did
+    # not attest is attested where it is, the one standing it completes; one
+    # it did not sign, or attested as built from other inputs, is refused,
+    # since signing it would make what another wrote the builder's; and what
+    # cannot be asked is unknown. A reader ends 0 for the first alone and 3
+    # for the last alone.
+    cases += 1
+    with tempfile.TemporaryDirectory() as scratch:
+        gi_root = Path(scratch)
+        (gi_root / "scripts").mkdir()
+        (gi_root / gate_image.COSIGN_INSTALL).write_text("COSIGN_VERSION=9.9.9\n",
+                                                        encoding="utf-8")
+        gi_held = gi_image.rpartition("@")[0]
+        for label, run, want in (
+                ("a verified image", gi_cosign(gi_signed, gi_attests), gate_image.VERIFIED),
+                ("an image signed and not attested",
+                 gi_cosign(gi_signed, (1, "", "Error: no matching attestations")),
+                 gate_image.UNATTESTED),
+                ("an image with no signature",
+                 gi_cosign((1, "", "Error: no signatures found"), gi_attests),
+                 gate_image.REFUSED),
+                ("an image signed by another identity",
+                 gi_cosign((1, "", "Error: none of the expected identities matched"),
+                           gi_attests), gate_image.REFUSED),
+                ("an image attested as built from other inputs",
+                 gi_cosign(gi_signed, (0, gi_other, "")), gate_image.REFUSED),
+                ("a transparency log that does not answer a signature's check",
+                 gi_cosign((1, "", "Error: dial tcp: i/o timeout"), gi_attests),
+                 gate_image.UNKNOWN),
+                ("a transparency log that does not answer a provenance's check",
+                 gi_cosign(gi_signed, (1, "", "Error: dial tcp: i/o timeout")),
+                 gate_image.UNKNOWN),
+                ("no cosign", gi_cosign((127, "", "cosign: not found"), gi_attests),
+                 gate_image.UNKNOWN)):
+            found, answer = gate_image.standing(gi_root, gi_file, gi_address, gi_image,
+                                                run, gi_no_wait)
+            if found != want:
+                failures.append(f"image-standing: {label} stood as {found} ({answer}), "
+                                f"not {want}")
+            elif want == gate_image.VERIFIED and answer.get("image") != gi_image:
+                failures.append(f"image-standing: {label} was answered as {answer}")
+        for gi_wrong in (gi_held + ":latest", gi_image.replace("sce-gate-fam", "sce-gate-x"),
+                         gi_image[:-1]):
+            try:
+                gate_image._standing(gi_root, gi_file, gi_address, gi_wrong)
+                failures.append(f"image-standing: {gi_wrong} was checked as the image "
+                                f"at {gi_address}; the builder checks its image by digest")
+            except ValueError:
+                pass
+    if gate_image.READER_STATUS != {gate_image.VERIFIED: 0, gate_image.UNATTESTED: 1,
+                                    gate_image.REFUSED: 1, gate_image.UNKNOWN: 3}:
+        failures.append(f"image-standing: a reader ends {gate_image.READER_STATUS}; only "
+                        f"a verified image runs, and only what could not be asked is 3")
+
+    # the-builder-names-an-address-last. The builder pushes an image by its
+    # digest, signs it, attests it twice and only then writes the address, so
+    # an address the registry holds is a finished build, and a run that stops
+    # part way leaves no address a reader refuses forever. The fixture holds
+    # the reader to an address written first and to a build that pushes to it.
+    cases += 1
+    gi_builder_text = (repo_root / gate_image.BUILDER_WORKFLOW).read_text(encoding="utf-8")
+    failures.extend(f"image-builder: {f}" for f in builder_order_failures(gi_builder_text))
+    gi_fixture = "".join(
+        f"    - name: {name}\n      run: {body}\n" for name, body in (
+            ("Build and push the image by its digest",
+             'build --output "type=image,name=$repository,push-by-digest=true"'),
+            ("Sign the image", "sign"), ("Attest GitHub's build provenance", "a"),
+            ("Attest the provenance a reader checks", "b"),
+            ("Name the image by its address", 'create --tag "$ADDRESS" "$IMAGE"')))
+    if builder_order_failures(gi_fixture):
+        failures.append(f"image-builder: the order the build job writes in was refused: "
+                        f"{builder_order_failures(gi_fixture)}")
+    for label, broken in (
+            ("an address written before the signature", gi_fixture.replace(
+                "    - name: Name the image by its address\n", "    - name: X\n").replace(
+                "    - name: Sign the image\n",
+                "    - name: Name the image by its address\n"
+                "      run: x\n    - name: Sign the image\n")),
+            ("a build that pushes to the address", gi_fixture.replace(
+                "name=$repository,push-by-digest=true", "name=$ADDRESS,push=true")),
+            ("a tag written by the build", gi_fixture.replace(
+                "run: sign", 'run: sign; create --tag "$ADDRESS" x'))):
+        if not builder_order_failures(broken):
+            failures.append(f"image-builder: {label} was taken")
+
     if gi_cosign_program != str(Path.home() / ".local/share/cosign/9.9.9/bin/cosign"):
         failures.append(f"image-verify: the cosign a check runs was {gi_cosign_program}, "
                         f"not the release {gate_image.COSIGN_INSTALL} pins where it "

@@ -32,11 +32,20 @@
 # by hand on main for a commit that main or a landing queue item reaches.
 # It builds the context with a pinned BuildKit (`BUILDKIT_IMAGE`), the
 # commit's time as SOURCE_DATE_EPOCH and the layers' times rewritten to it,
-# pushes it to the address unless the registry holds the address already,
-# signs it without a key (Sigstore, the workflow's GitHub identity) and
-# attests its provenance: a SLSA v1 statement (`predicate`) whose
-# dependencies name the commit and the context by its digest. No other path
-# pushes to an address.
+# pushes the image by its digest alone, signs it without a key (Sigstore, the
+# workflow's GitHub identity), attests its provenance, a SLSA v1 statement
+# (`predicate`) whose dependencies name the commit and the context by its
+# digest, and only then writes the address, the tag, to name it. No other
+# path pushes to an address.
+#
+# So an address the registry holds is a finished build, and the builder asks
+# what it holds (`standing`) before it builds: an image that verifies is
+# left as it is; an image this builder signed and did not attest, as a run
+# that stopped between the two leaves one, is attested at the digest it has
+# and not built again, since only its signature ties those bytes to this
+# builder and a rebuild need not give them; an image this builder did not
+# sign, or attested as built from other inputs, stops the builder, which
+# neither signs what it did not build nor writes over an address.
 #
 # ── A reader checks before it runs ─────────────────────────────────
 #
@@ -75,6 +84,12 @@
 #                                           NAME=value: the image by its
 #                                           digest and what its provenance
 #                                           says it was built with
+#   gate_image.py standing <containerfile> <address> <repository>@sha256:<digest>
+#                                           what the builder finds at an
+#                                           address it holds, as the line
+#                                           standing=<verified, unattested
+#                                           or refused>; 3 when it could not
+#                                           be asked
 #   gate_image.py platform-manifest <repository>@sha256:<digest>
 #                                           the digest of the linux/amd64
 #                                           image the index at that digest
@@ -523,6 +538,45 @@ def _cosign(run, sleep, argv: list[str]) -> tuple[int, str, str]:
     return 3, "", why
 
 
+# What an image at an address is to its builder (`standing`), and the status
+# a reader ends with for each: only a verified image runs, and only an image
+# that could not be asked about is no fault of the tree.
+VERIFIED = "verified"
+UNATTESTED = "unattested"
+REFUSED = "refused"
+UNKNOWN = "unknown"
+READER_STATUS = {VERIFIED: 0, UNATTESTED: 1, REFUSED: 1, UNKNOWN: 3}
+
+
+def standing(root: Path, containerfile: str, image_address: str, image: str,
+             run=run_command, sleep=time.sleep) -> tuple[str, dict | str]:
+    """What the image `image` (`<repository>@sha256:<hex>`) that
+    `image_address` names is to its builder, checked with the cosign the tree
+    at `root` pins: `(VERIFIED, parameters)` when its signature and its
+    provenance are the builder's and of these inputs; `(UNATTESTED, why)`
+    when the builder signed it and attested no provenance of it;
+    `(REFUSED, why)` when the builder did not sign it, or attested it as built
+    from other inputs; `(UNKNOWN, why)` when that could not be asked."""
+    cosign = cosign_program(root)
+    if cosign is None:
+        return UNKNOWN, f"{COSIGN_INSTALL} pins no one cosign release to check {image} with"
+    identity = ["--certificate-identity", BUILDER_IDENTITY,
+                "--certificate-oidc-issuer", BUILDER_ISSUER]
+    status, _, why = _cosign(run, sleep, [cosign, "verify", *identity, image])
+    if status:
+        return ((UNKNOWN if status == 3 else REFUSED),
+                f"the signature of {image} ({image_address}): {why}")
+    status, out, why = _cosign(run, sleep, [cosign, "verify-attestation", "--type",
+                                            PROVENANCE_COSIGN_TYPE, *identity, image])
+    if status:
+        return ((UNKNOWN if status == 3 else UNATTESTED),
+                f"the provenance of {image} ({image_address}): {why}")
+    parameters, why = provenance(out, containerfile, image_address, image.partition("@")[2])
+    if parameters is None:
+        return REFUSED, f"the provenance of {image} ({image_address}): {why}"
+    return VERIFIED, {"image": image, "address": image_address, **parameters}
+
+
 def verified(root: Path, containerfile: str, fetch=http_fetch, run=run_command,
              sleep=time.sleep) -> tuple[int, dict | str]:
     """The check in the header, of the image of `containerfile` in the tree at
@@ -539,32 +593,42 @@ def verified(root: Path, containerfile: str, fetch=http_fetch, run=run_command,
                    f"{BUILDER_WORKFLOW} builds it")
     except Unreachable as error:
         return 3, f"the registry could not be asked for {image_address}: {error}"
-    cosign = cosign_program(root)
-    if cosign is None:
-        return 3, f"{COSIGN_INSTALL} pins no one cosign release to check {image} with"
-    identity = ["--certificate-identity", BUILDER_IDENTITY,
-                "--certificate-oidc-issuer", BUILDER_ISSUER]
-    status, _, why = _cosign(run, sleep, [cosign, "verify", *identity, image])
-    if status:
-        return status, f"the signature of {image} ({image_address}): {why}"
-    status, out, why = _cosign(run, sleep, [cosign, "verify-attestation", "--type",
-                                            PROVENANCE_COSIGN_TYPE, *identity, image])
-    if status:
-        return status, f"the provenance of {image} ({image_address}): {why}"
-    parameters, why = provenance(out, containerfile, image_address, image.partition("@")[2])
-    if parameters is None:
-        return 1, f"the provenance of {image} ({image_address}): {why}"
-    return 0, {"image": image, "address": image_address, **parameters}
+    found, answer = standing(root, containerfile, image_address, image, run, sleep)
+    return READER_STATUS[found], answer
+
+
+def _standing(root: Path, containerfile: str, image_address: str, image: str) -> int:
+    """`standing` as the builder asks it: the line `standing=<word>`, and on
+    VERIFIED the parameters as lines of NAME=value; 3 when it could not be
+    asked. `ValueError` for an address or an image that is not of
+    `containerfile`'s repository."""
+    if input_digest(containerfile, image_address) is None:
+        raise ValueError(f"{image_address} is no address of the image of {containerfile}")
+    if not re.fullmatch(rf"{re.escape(repository(containerfile))}@sha256:[0-9a-f]{{64}}",
+                        image):
+        raise ValueError(f"{image} is no image of {repository(containerfile)} by its digest")
+    found, answer = standing(root, containerfile, image_address, image)
+    if found == UNKNOWN:
+        print(f"gate_image: {answer}", file=sys.stderr)
+        return 3
+    print(f"standing={found}")
+    if isinstance(answer, dict):
+        for name, value in answer.items():
+            print(f"{name}={value}")
+    else:
+        print(f"gate_image: {answer}", file=sys.stderr)
+    return 0
 
 
 def main(argv: list[str]) -> int:
     """The questions in the header."""
     shapes = {"address": 1, "images": 0, "build-parameters": 0, "predicate": 6,
-              "verified": 1, "platform-manifest": 1, "cosign": 0}
+              "verified": 1, "standing": 3, "platform-manifest": 1, "cosign": 0}
     if not argv or argv[0] not in shapes or len(argv) - 1 != shapes[argv[0]]:
         print("usage: gate_image.py address <containerfile> | images | build-parameters"
               " | predicate <containerfile> <address> <commit> <epoch> <builder-id>"
               " <invocation> | verified <containerfile>"
+              " | standing <containerfile> <address> <repository>@sha256:<digest>"
               " | platform-manifest <repository>@sha256:<digest> | cosign", file=sys.stderr)
         return 2
     question, args = argv[0], argv[1:]
@@ -585,6 +649,8 @@ def main(argv: list[str]) -> int:
             print(json.dumps(predicate(*args), indent=2, sort_keys=True))
         elif question == "platform-manifest":
             print(platform_manifest(args[0]))
+        elif question == "standing":
+            return _standing(root, *args)
         elif question == "cosign":
             program = cosign_program(root)
             if program is None:
