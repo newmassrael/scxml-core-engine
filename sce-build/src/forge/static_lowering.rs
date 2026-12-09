@@ -1508,9 +1508,14 @@ pub struct AdapterSpec<'a> {
     /// The alias of the schema of the event each payload is held as: the payload
     /// struct of an argument held as `p` is that event's.
     pub payload_events: &'a std::collections::BTreeMap<String, String>,
-    /// The largest bound any list of records of the schema `alias` has in the
-    /// machine, for a target that copies such a list into a buffer of a bound.
-    pub record_list_bounds: &'a std::collections::BTreeMap<String, u32>,
+    /// For each parameter of the callee, by its index, the largest bound of
+    /// the lists of records the parameter could be lent
+    /// (`StaticScope::record_list_argument`), a value the deployment supplies
+    /// among them, for a target that copies a lent list into a buffer of a
+    /// bound: a buffer of that bound holds a copy of any of them whole. `None`
+    /// for a parameter that takes no list of records, and where the machine
+    /// holds none.
+    pub lent_record_list_bounds: Vec<Option<u32>>,
     /// Every enum the machine holds a value of, by the name it holds it by
     /// ([`SCXMLModel::held_enums`]): the variants a value of one crosses by
     /// ([`StaticTarget::enum_crossing`]).
@@ -14286,13 +14291,6 @@ pub fn lower(
         .iter()
         .map(|(alias, schema)| (alias.clone(), schema.event_name.clone()))
         .collect();
-    let mut record_list_bounds: std::collections::BTreeMap<String, u32> = Default::default();
-    for (elem, capacity) in rewrites.lists.values() {
-        if let Some(alias) = elem.record_alias() {
-            let bound = record_list_bounds.entry(alias.to_string()).or_default();
-            *bound = (*bound).max(*capacity);
-        }
-    }
     // The calls and loops the machine holds storage for (docs/adr/0082), and the unit
     // of each algorithm whose types that storage is of.
     let callee_import = |callee: &StaticCallee| match target.callee(callee)?.import {
@@ -14410,6 +14408,23 @@ pub fn lower(
                     .map(|(_, held)| held)
             })
             .collect();
+        // The largest list of records each such parameter could be lent, which
+        // the storage a copy of it is written into is sized at.
+        let lent_record_list_bounds = value
+            .params
+            .iter()
+            .map(|slot| {
+                let StaticSlot::RecordList(alias) = slot else {
+                    return None;
+                };
+                scope
+                    .variables
+                    .iter()
+                    .filter(|var| scope.record_list_argument(alias, &var.id).is_ok())
+                    .filter_map(|var| var.capacity())
+                    .max()
+            })
+            .collect();
         let spec = AdapterSpec {
             name: target.state_adapter_name(machine, callee, coded),
             machine,
@@ -14422,7 +14437,7 @@ pub fn lower(
             params,
             schemas: &records,
             payload_events: &payload_events_by_alias,
-            record_list_bounds: &record_list_bounds,
+            lent_record_list_bounds,
             enums: &held_enums,
             lent_map_storage,
             returned_map_type: returned_map_types.get(&callee.alias).cloned(),
@@ -25512,15 +25527,18 @@ impl StaticTarget for CTarget {
                 } => {
                     let algorithm = algorithm_record(alias)?;
                     // The list is copied into the machine's storage for the call, of the
-                    // largest bound any list of these records has in the machine, which
-                    // the list handed in fits ([`Self::adapter_storage`]).
-                    let bound = c11_record_list_bound(spec, alias);
+                    // largest bound any list the parameter could be lent has, which the
+                    // list handed in fits ([`Self::adapter_storage`]). The count copied
+                    // is the count the view hands on, so the algorithm reads no element
+                    // the copy did not write.
+                    let bound = c11_record_list_bound(spec, index);
                     declarations.push(format!(
                         "{} {p}",
                         self.record_list_view(&machine_record(alias))?
                     ));
+                    let copied = format!("n{index}");
                     prelude.push_str(&format!(
-                        "    for (size_t i = 0; i < {p}.len && i < {bound}u; ++i) {{\n        s->a{index}[i] = {};\n    }}\n",
+                        "    const size_t {copied} = {p}.len < {bound}u ? {p}.len : {bound}u;\n    for (size_t i = 0; i < {copied}; ++i) {{\n        s->a{index}[i] = {};\n    }}\n",
                         record_of(
                             alias,
                             algorithm.clone(),
@@ -25529,7 +25547,7 @@ impl StaticTarget for CTarget {
                         )?
                     ));
                     arguments.push(format!(
-                        "({}_view_t){{ .data = s->a{index}, .len = {p}.len }}",
+                        "({}_view_t){{ .data = s->a{index}, .len = {copied} }}",
                         algorithm.trim_end_matches("_t")
                     ));
                 }
@@ -25818,8 +25836,8 @@ impl StaticTarget for CTarget {
         })
     }
     // A buffer of the algorithm's records for each list of the machine's records the
-    // call hands over, of the largest bound such a list has in the machine, and the
-    // algorithm's destination for a list it returns.
+    // call hands over, of the largest bound a list the parameter could be lent has, and
+    // the algorithm's destination for a list it returns.
     fn adapter_storage(&self, spec: &AdapterSpec<'_>) -> Option<Vec<String>> {
         use crate::forge::generator::event_schema_payload_type;
         let value = spec.callee.value.as_ref()?;
@@ -25834,7 +25852,7 @@ impl StaticTarget for CTarget {
                 members.push(format!(
                     "{} a{index}[{}u];",
                     event_schema_payload_type(&schema.name, Language::C11),
-                    c11_record_list_bound(spec, alias)
+                    c11_record_list_bound(spec, index)
                 ));
             }
         }
@@ -28892,13 +28910,16 @@ fn c11_call_union_crossing(
     )
 }
 
-/// The bound of the buffer a C11 adapter copies a list of the records `alias` into: the
-/// largest bound any list of these records has in the machine, which every list the
-/// machine hands over fits.
-fn c11_record_list_bound(spec: &AdapterSpec<'_>, alias: &str) -> u32 {
-    spec.record_list_bounds
-        .get(alias)
+/// The bound of the buffer a C11 adapter copies the list of records its parameter
+/// `index` is handed into: the largest bound a list the parameter could be lent has
+/// ([`AdapterSpec::lent_record_list_bounds`]), a value the deployment supplies among
+/// them, which every list a call hands over fits. At least one, since C declares no
+/// array of none.
+fn c11_record_list_bound(spec: &AdapterSpec<'_>, index: usize) -> u32 {
+    spec.lent_record_list_bounds
+        .get(index)
         .copied()
+        .flatten()
         .unwrap_or(1)
         .max(1)
 }
@@ -41465,6 +41486,124 @@ mod tests {
                 "`{union}` is the name of a role of the slot"
             );
         }
+    }
+
+    /// A C11 machine copies a list of records it lends an algorithm into storage of
+    /// the largest bound a list the parameter could be lent has, a list its
+    /// deployment supplies among them (docs/adr/0109, D12), and hands the algorithm
+    /// a view of as many elements as it copied. Sized from the machine's own lists
+    /// alone, the storage held the two of `recent` and the view said six for
+    /// `table`, so the algorithm read four elements past the copy.
+    #[test]
+    fn c11_a_list_its_deployment_supplies_is_lent_whole_to_an_algorithm() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let schema = |name: &str, event: &str, fields: &str| {
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="{name}" sce:event-name="{event}">
+  <datamodel>
+    {fields}
+  </datamodel>
+</scxml>"#
+            )
+        };
+        std::fs::write(
+            dir.path().join("lent_entry.scxml"),
+            schema(
+                "lent_entry",
+                "lent.entry",
+                r#"<data id="id" sce:type="uint32" sce:direction="in"/>
+    <data id="amount" sce:type="int32" sce:direction="in"/>"#,
+            ),
+        )
+        .expect("the entry");
+        std::fs::write(
+            dir.path().join("lent_total.scxml"),
+            schema(
+                "lent_total",
+                "lent.total",
+                r#"<data id="count" sce:type="uint32" sce:direction="in"/>
+    <data id="sum" sce:type="int32" sce:direction="in"/>"#,
+            ),
+        )
+        .expect("the total");
+        std::fs::write(
+            dir.path().join("lent_total_of.scxml"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="lent_total_of" version="1.0">
+  <sce:import kind="event-schema" src="lent_entry.scxml" as="Entry"/>
+  <sce:import kind="event-schema" src="lent_total.scxml" as="Total"/>
+  <sce:signature>
+    <sce:param name="entries" type="list&lt;record:Entry&gt;[6]"/>
+    <sce:return type="record:Total" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="t" type="record:Total">
+      <sce:set name="count" expr="0"/>
+      <sce:set name="sum" expr="0"/>
+    </sce:var>
+    <sce:foreach item="e" in="entries">
+      <sce:assign target="t.count" expr="t.count + 1"/>
+      <sce:assign target="t.sum" expr="t.sum + e.amount"/>
+    </sce:foreach>
+    <sce:return expr="t"/>
+  </sce:body>
+</scxml>"#,
+        )
+        .expect("the algorithm");
+        let path = dir.path().join("m.scxml");
+        std::fs::write(
+            &path,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="m">
+  <sce:import kind="event-schema" src="lent_entry.scxml" as="Entry"/>
+  <sce:import kind="event-schema" src="lent_total.scxml" as="Total"/>
+  <sce:import kind="algorithm" src="lent_total_of.scxml" as="TotalOf"/>
+  <datamodel>
+    <data id="table" sce:type="list&lt;record:Entry&gt;[6]" sce:from="deployment"/>
+    <data id="recent" sce:type="list&lt;record:Entry&gt;[2]"/>
+    <data id="total" sce:type="record:Total">
+      <sce:set name="count" expr="0"/>
+      <sce:set name="sum" expr="0"/>
+    </data>
+  </datamodel>
+  <state id="s">
+    <transition event="totals" type="internal">
+      <assign location="total" expr="TotalOf(table)"/>
+      <assign location="total" expr="TotalOf(recent)"/>
+    </transition>
+  </state>
+</scxml>"#,
+        )
+        .expect("the statechart");
+        let mut model = SCXMLParser::new()
+            .parse_file(path.to_str().expect("a UTF-8 path"))
+            .expect("parses");
+        crate::analyzer::analyze(&mut model, "m.scxml");
+        let lowering = lower_c11(&mut model, "").expect("C11 lends a list its deployment supplies");
+        let members = lowering
+            .scratch
+            .as_ref()
+            .expect("a machine that lends a list holds storage for the copy")
+            .members
+            .join("\n");
+        assert!(
+            members.contains(" a0[6u];") && !members.contains(" a0[2u];"),
+            "the copy is held at the bound of the table, the larger list lent:\n{members}"
+        );
+        let adapters = lowering.adapter_defs.join("\n");
+        assert!(
+            adapters.contains("const size_t n0 = p0.len < 6u ? p0.len : 6u;")
+                && adapters.contains("for (size_t i = 0; i < n0; ++i) {"),
+            "the copy runs over every element the storage holds:\n{adapters}"
+        );
+        assert!(
+            adapters.contains(".data = s->a0, .len = n0 }") && !adapters.contains(".len = p0.len"),
+            "the view hands on the count copied, never the count handed in:\n{adapters}"
+        );
     }
 
     /// A statechart that forwards a field of an event's payload whose type is an
