@@ -1106,9 +1106,8 @@ reaction by. What each built, and what stays owed:
    (`verdict`, the command's output, `diagnostics`); its test holds the answer to the manifest the command writes,
    compared as values, so the editor and the judge read one derivation. Step 16's "the command's bytes" is read
    so: the contract of the manifest is its schema, never the bytes one serializer writes it in.
-6. **Owed.** Step 1a, the host's bounded view; the comparison of a generic once, where its term is dominated by its
-   budget coefficient by coefficient (each instance is judged as the document it is generated as); the measurement of
-   the tick table on every lane but Rust (R4).
+6. **Owed.** Step 1a, the host's bounded view; the measurement of the tick table on every lane but Rust (R4). The
+   comparison of a generic once is built (the amendment below).
 7. **Tests.** `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs` (one case per rule, the fixture of
    2026-11-08 refused with its term, a declared budget that admits it, the interpreter, `causal_cut` within the
    default, a callee that calls an expensive import refusing its caller, a budget written as a term of a named
@@ -1119,6 +1118,48 @@ reaction by. What each built, and what stays owed:
    macrostep refused on every backend, a declared budget, a deployment's budget of a reaction);
    `sce-build/tests/a_document_lists_what_it_costs.rs` and the tests of `sce-build/src/formal/costs.rs`;
    `test_real_product_obligations_are_the_commands_manifest` in `tools/authoring/tests/test_pack_free_scxml_mcp.py`.
+
+## Amended 2026-12-09: a generic's budget of its parameters, and exemptions with their reasons
+
+The comparison of a generic once, owed by the amendment above, and order step 3 land. What each built, and what stays
+owed:
+
+1. **A generic compared once.** A generic's `<sce:budget ticks>` may name its bound parameters as a bound of it does
+   (`8 * $N + 16`), and an instance writes it as its number at its arguments. A generic that imports nothing and
+   takes only bound parameters is compared with its budget where it is read: within it coefficient by coefficient,
+   every instance is, and none is judged again; with neither its cost nor its budget reading a parameter, a cost past
+   the budget is refused at the generic, with no instance. Every other generic is judged on each instance, as the
+   document it is generated as (`sce-build/src/forge/cost_term.rs`, `check_generic`).
+2. **The grammar.** `<sce:exempt obligation reason answers>` is read in an algorithm's `<sce:signature>`, where it
+   waives the budget of a call, and as a child of `<scxml>`, where it waives the budget of a macrostep of the
+   machine, the one its root declares or the default. One element waives one obligation once (`validation/duplicate-id`);
+   an exemption elsewhere is read by no reader and refused as misplaced. The model keeps each, the forge-AST carries it
+   on a signature and on a machine, and a page writes it as `exempt <obligation>` with `reason` and `answers` nested
+   under it (`sce-build/src/forge/exemption.rs`).
+3. **What is refused.** One with no reason, or one of spaces alone, is `obligation/exemption-without-reason`. One of
+   `well-formed`, `total`, `ends` or `bounded` (D2 items 1 to 4), of `inductive` (D2, the generic obligations are
+   inductive) or of `seam-contract` (D10) is `obligation/exemption-not-exemptible`: D4 names the first four, and a
+   machine's inductive invariant and a seam's contract are what every other proof stands on, so neither is waived
+   either. One of a kind no obligation is derived of, every property of D3 among them until step 8 derives them, and
+   a cost exemption of a call or a macrostep within its budget, or whose cost has no value at the build, or of a
+   generic within its budget at every instance, is `obligation/exemption-matches-nothing`. All three are at
+   `validation`; each is refused where the document is read, but for a cost exemption of a call or a macrostep,
+   refused where the cost is judged.
+4. **What it waives.** The document's own budget, never a deployment's `reaction_budget_ticks`: that budget is the
+   deployment's, and a document cannot waive what it does not declare. `sce-codegen formal costs` lists a waived
+   budget with its reason (`exempt`) and does not count it past a budget.
+5. **The ledger** settles the 2026-12-07 amendment's item 5 in part: the obligation manifest gains `exemptions`,
+   each with the document, the element it stands on (`/scxml` or `/scxml/sce:signature`), the obligation, the
+   reason and what answers it, and the listing counts them. The `sce:req` token stays owed.
+6. **Owed.** "Counted and isolated" (D4): that a commit adding an exemption changes nothing but documents and names
+   its reason in a bullet, and that the judge reports the ledger's count and its change, wait for the judge (step 7).
+   An exemption on a loop, a parameter or a construct waits for the obligation of that place: no such obligation is
+   exemptible today.
+7. **Tests.** `sce-build/tests/an_exemption_gives_its_reason_and_is_counted.rs` (one case per refusal, a call and a
+   macrostep waived on every backend, a deployment's budget held still, the manifest's ledger);
+   `an_exemption_reads_back_with_its_reason` in `sce-build/tests/a_rendering_reads_back_as_the_same_document.rs`;
+   `a_waived_budget_is_listed_with_its_reason_and_not_counted` in `sce-build/tests/a_document_lists_what_it_costs.rs`;
+   the generic's cases in `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs`.
 
 ## Sources
 
