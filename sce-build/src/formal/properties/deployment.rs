@@ -226,6 +226,38 @@ pub struct Member {
     pub(super) family: Option<Family>,
 }
 
+impl Member {
+    /// What carries the events this member sends `receiver`, as the key of
+    /// an obligation of a composition reads it (docs/adr/0214, D15): the
+    /// member's binding for the receiver, a wire and what it promises or the
+    /// causal group it names, and the journal of this member the receiver
+    /// follows; `none` where neither is.
+    pub fn carried_to(&self, receiver: &Member) -> String {
+        let mut said = Vec::new();
+        match self.channels.get(&receiver.name) {
+            Some(Channel::Wire(promise)) => said.push(format!(
+                "wire, ordering: {}, receipt: {}",
+                if promise.ordered { "required" } else { "none" },
+                if promise.durable { "durable" } else { "none" }
+            )),
+            Some(Channel::Causal(view)) => said.push(format!(
+                "causal group {} of {}",
+                view.name,
+                view.machines.join(", ")
+            )),
+            None => {}
+        }
+        if receiver.follows.contains(&self.name) {
+            said.push("the journal the receiver follows".to_string());
+        }
+        if said.is_empty() {
+            "none".to_string()
+        } else {
+            said.join("; ")
+        }
+    }
+}
+
 /// The documents of a judgement of a deployment (docs/adr/0214, D7 and D8):
 /// its properties, the exploration that names the product, the deployment's
 /// YAML, and each member in the order the exploration names them.
