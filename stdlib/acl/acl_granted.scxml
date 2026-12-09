@@ -25,8 +25,13 @@
   `tree` holds each privilege once, DAV:all (0) first as its own parent,
   every other parent earlier in the list; otherwise it fails
   `precondition`. An entry of `acl` is judged where the walk meets the
-  privilege it grants, so each is judged at most once; more than 256
-  privileges granted fail `capacity-exceeded`.
+  privilege it grants, so each is judged at most once.
+
+  `tree` is the vocabulary of privileges a server defines, at most 32: RFC
+  3744 §3 defines eleven, and CalDAV and its scheduling add about ten more.
+  The answer holds a privilege of the tree at most once, so it holds them
+  all. `acl` and `groups` keep 256: an access control list is the data's,
+  and `groups` takes the answer of acl_membership whole.
 
   tree {all, read⊂all, read-acl⊂read, write⊂all}, acl {authenticated:
   read}, user 7 → {read, read-acl} · user 0 → {}.
@@ -37,15 +42,22 @@
   <sce:import kind="event-schema" src="acl_privilege.scxml" as="Privilege"/>
   <sce:import kind="event-schema" src="acl_ace.scxml" as="Ace"/>
   <sce:signature>
-    <sce:param name="tree" type="list&lt;record:Privilege&gt;[256]"/>
+    <sce:param name="tree" type="list&lt;record:Privilege&gt;[32]"/>
     <sce:param name="acl" type="list&lt;record:Ace&gt;[256]"/>
     <sce:param name="user" type="uint32"/>
     <sce:param name="groups" type="list&lt;uint32&gt;[256]"/>
     <sce:param name="owner" type="uint32"/>
-    <sce:return type="list&lt;uint32&gt;[256]" may-fail="true"/>
+    <sce:return type="list&lt;uint32&gt;[32]" may-fail="true"/>
+    <!-- A call costs at most 7*|acl|*|groups|*|tree| + 61*|acl|*|tree| +
+         27*|tree|^2 + 297*|tree| + 7 ticks, 15216935 at the bounds its
+         parameters state, within the default budget of a call, 2^24
+         (docs/adr/0169, D2 item 5). The cost is read over every entry for
+         every privilege and every group for every entry, since which entry
+         names which privilege is the data's, so the bound of the tree is what
+         holds it: at 256 privileges it would be 123742471. -->
   </sce:signature>
   <sce:body>
-    <sce:var name="out" type="list&lt;uint32&gt;[256]"/>
+    <sce:var name="out" type="list&lt;uint32&gt;[32]"/>
     <sce:var name="n" type="uint32" init="0"/>
     <sce:foreach item="p" in="tree">
       <!-- The tree's shape: the root first, each parent before its child. -->
