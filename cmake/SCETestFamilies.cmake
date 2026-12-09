@@ -81,6 +81,8 @@ sce_test_family(standard_host
     "the standard host features against the reference host, and the payload record codec")
 sce_test_family(lowered_ecma262
     "ECMA-262 through a Lua-lowered C++ artifact, in a SCE_SCRIPT_ENGINE=lua tree")
+sce_test_family(thread_safe
+    "the event queue's thread-safety cases, in a SCE_THREAD_SAFE=ON tree")
 sce_test_family(integration
     "integration_tests, the C++ integration fixtures and the C++ feature conformance programs")
 sce_test_family(w3c

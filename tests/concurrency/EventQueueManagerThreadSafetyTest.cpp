@@ -9,6 +9,15 @@
 #include <thread>
 #include <vector>
 
+// The queue takes its lock only where SCE_THREAD_SAFE is defined, which a tree
+// configured with -DSCE_THREAD_SAFE=ON makes PUBLIC on sce_base. Without it these
+// cases would race the very queue they are about, so the program that holds them
+// is declared only in such a tree (tests/CMakeLists.txt), and this file refuses
+// to compile anywhere else rather than compile to nothing.
+#ifndef SCE_THREAD_SAFE
+#error "EventQueueManagerThreadSafetyTest.cpp needs SCE_THREAD_SAFE: configure the tree with -DSCE_THREAD_SAFE=ON"
+#endif
+
 namespace SCE::Core {
 
 class EventQueueManagerThreadSafetyTest : public ::testing::Test {
@@ -16,8 +25,6 @@ protected:
     static constexpr int NUM_THREADS = 20;
     static constexpr int EVENTS_PER_THREAD = 1000;
 };
-
-#ifdef SCE_THREAD_SAFE
 
 /**
  * @brief Test concurrent event raising from multiple threads
@@ -157,9 +164,13 @@ TEST_F(EventQueueManagerThreadSafetyTest, MixedConcurrentOperations) {
     std::atomic<bool> stopFlag{false};
     std::vector<std::thread> threads;
 
-    // Producer threads
+    // Producer threads. Each counts what it raised: the stop flag can end a
+    // producer before its last event, and how far it got depends on how fast
+    // the threads ran (several times slower under ThreadSanitizer), so what was
+    // produced is counted rather than assumed.
+    std::atomic<int> totalProduced{0};
     for (int i = 0; i < NUM_THREADS / 2; ++i) {
-        threads.emplace_back([&queue, &startFlag, &stopFlag, i]() {
+        threads.emplace_back([&queue, &startFlag, &stopFlag, &totalProduced, i]() {
             while (!startFlag.load()) {
                 std::this_thread::yield();
             }
@@ -171,6 +182,7 @@ TEST_F(EventQueueManagerThreadSafetyTest, MixedConcurrentOperations) {
                 count++;
                 std::this_thread::yield();
             }
+            totalProduced.fetch_add(count);
         });
     }
 
@@ -217,12 +229,14 @@ TEST_F(EventQueueManagerThreadSafetyTest, MixedConcurrentOperations) {
         remaining++;
     }
 
-    int totalProduced = (NUM_THREADS / 2) * EVENTS_PER_THREAD;
+    int produced = totalProduced.load();
     int totalConsumed = totalPopped.load() + remaining;
 
+    // The run raised something, or the comparison below holds over nothing
+    EXPECT_GT(produced, 0) << "No producer raised an event before the stop flag";
+
     // Verify no events were lost
-    EXPECT_EQ(totalConsumed, totalProduced)
-        << "Events lost: produced=" << totalProduced << ", consumed=" << totalConsumed;
+    EXPECT_EQ(totalConsumed, produced) << "Events lost: produced=" << produced << ", consumed=" << totalConsumed;
 }
 
 /**
@@ -281,20 +295,5 @@ TEST_F(EventQueueManagerThreadSafetyTest, ConcurrentClear) {
     // Test passes if no crash occurred
     SUCCEED() << "Concurrent clear operations completed without crash";
 }
-
-#else  // SCE_THREAD_SAFE not defined
-
-/**
- * @brief Disabled test when SCE_THREAD_SAFE is not enabled
- *
- * This test verifies that thread safety tests are properly skipped
- * when SCE_THREAD_SAFE build flag is disabled.
- */
-TEST_F(EventQueueManagerThreadSafetyTest, ThreadSafetyDisabled) {
-    GTEST_SKIP() << "Thread safety tests require SCE_THREAD_SAFE build flag. "
-                 << "Rebuild with: cmake -DSCE_THREAD_SAFE=ON ..";
-}
-
-#endif  // SCE_THREAD_SAFE
 
 }  // namespace SCE::Core
