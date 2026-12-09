@@ -91,9 +91,9 @@ use crate::forge::model::{ExplorationModel, ForgeDocument, PropertiesModel, Prop
 use crate::formal::behaviour;
 use crate::formal::document_flat::{DELAYED_CAPACITY, NO_OVERFLOW, QUEUE_CAPACITY};
 use crate::formal::document_model::{
-    self, event_tag, is_tla_identifier, tla_string, Carriage, InstanceSent, Scope, Sent, Tla, Ty,
-    Typed, CUT_TO_TLC, ERROR_COMMUNICATION, MESH_PREFIX, PARTS, SEND_INSTANCE_TAG, SEND_TAG,
-    TAKEN_MODULE_NAMES, VALUE_PARTS,
+    self, event_tag, is_tla_identifier, tla_string, Carriage, Comparison, InstanceSent, Scope,
+    Sent, Tla, Ty, Typed, CUT_TO_TLC, ERROR_COMMUNICATION, MESH_PREFIX, PARTS, SEND_INSTANCE_TAG,
+    SEND_TAG, TAKEN_MODULE_NAMES, VALUE_PARTS,
 };
 use crate::formal::static_terms::code_points;
 use crate::formal::FormalError;
@@ -4734,10 +4734,14 @@ impl Scope for ProductScope<'_> {
 
     fn member(&mut self, object: &Expr, property: Option<&str>) -> Result<Typed<Tla>, String> {
         let ExprKind::Ident(name) = &object.kind else {
-            return Err(
-                "a member of what is no machine of the product, which has no translation"
-                    .to_string(),
-            );
+            // docs/adr/0156, D17: a field of a record a member publishes
+            // (`left.slot.number`), read as a property of one machine reads
+            // it.
+            let Some(field) = property else {
+                return Err("a computed member, which has no translation".to_string());
+            };
+            let read = document_model::translate(object, self)?;
+            return super::field_of(read, field);
         };
         if name == "_event" {
             return Err(EVENT_OF_ONE_MACHINE.to_string());
@@ -4753,6 +4757,30 @@ impl Scope for ProductScope<'_> {
             "the text '{text}', which a condition of a deployment's properties compares with \
              nothing: it reads no event's name"
         ))
+    }
+
+    // docs/adr/0156, D17: a string compared with a text a member publishes is
+    // that text, and a value beyond the integers and the booleans is compared
+    // as a property of one machine compares it, in the form the member's
+    // model holds it.
+    fn literal(&mut self, text: &str, against: &Ty) -> Result<Typed<Tla>, String> {
+        match super::text_literal(text, against) {
+            Some(read) => Ok(read),
+            None => self.string(text),
+        }
+    }
+
+    fn compare(
+        &mut self,
+        op: Comparison,
+        l: Typed<Tla>,
+        r: Typed<Tla>,
+    ) -> Result<Typed<Tla>, String> {
+        super::compared(op, l, r)
+    }
+
+    fn null(&mut self, against: &Ty) -> Result<Typed<Tla>, String> {
+        super::absent(against)
     }
 
     fn needs_integers(&mut self) {
@@ -5152,6 +5180,37 @@ mod tests {
              \"\">>}",
         ] {
             assert!(read.contains(expected), "missing {expected:?} in\n{read}");
+        }
+    }
+
+    /// docs/adr/0214, D8; docs/adr/0156, D17: a property of a deployment
+    /// reads a text a member publishes as a property of the member alone
+    /// does, in the form the member's model holds a text: a string compared
+    /// with it is its code points, and two members' texts are compared as
+    /// the model compares texts. Turns red if the product reads a string
+    /// compared with a text as an event's name, or refuses a comparison of
+    /// two texts (`ProductScope` with no `literal` or no `compare` of its
+    /// own), refuses `null` compared with an optional value a member
+    /// publishes (no `null` of its own), or refuses a field of a record a
+    /// member publishes.
+    #[test]
+    fn a_property_of_a_deployment_reads_a_text_a_member_publishes() {
+        let product = write(&deployed(
+            "published_values_deployed_properties.scxml",
+            "published_values_deployed_exploration.scxml",
+        ))
+        .expect("a product")
+        .text;
+        for expected in [
+            "(m1_obs.data.holder = <<97, 110, 110>>)",
+            "(m1_obs.data.holder = m2_obs.data.holder)",
+            "IsPresent(m1_obs.data.since)",
+            "m2_obs.data.slot.number <= 2",
+        ] {
+            assert!(
+                product.contains(expected),
+                "missing {expected:?} in\n{product}"
+            );
         }
     }
 

@@ -1,0 +1,11 @@
+# docs/adr/0214, D6: two lockers of published_values.scxml, each a machine of its
+# own and bound to nothing. A property of the deployment reads the text each
+# publishes, as published_values_deployed_properties.scxml does.
+version: "1.0"
+topology:
+  hall:
+    machines:
+      left:
+        source: published_values.scxml
+      right:
+        source: published_values.scxml

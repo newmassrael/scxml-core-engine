@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D7: the product of the two lockers of
+     published_values_deploy.yaml, each named as the deployment names it and
+     judged alone with the exploration of the locker. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="published_values_deployed_exploration">
+  <sce:deployment src="published_values_deploy.yaml"/>
+  <sce:member machine="left" exploration="published_values_exploration.scxml"/>
+  <sce:member machine="right" exploration="published_values_exploration.scxml"/>
+</scxml>
