@@ -3420,8 +3420,6 @@ inputs = [
     "backends/rust/regexp/**",
     "backends/rust/json-text/**",
     "backends/rust/contract-observer/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
 ]
 outputs = ["tests/forge/expected/*"]
 
@@ -3855,8 +3853,6 @@ inputs = [
     "backends/rust/regexp/**",
     "backends/rust/json-text/**",
     "backends/rust/contract-observer/**",
-    "backends/rust/view-reference/src/**",
-    "backends/rust/tensor-graph-reference/src/**",
     "backends/swift/forge-runtime/**",
 ]
 outputs = ["tests/forge/cbor_pin/captured.json"]
