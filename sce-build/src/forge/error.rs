@@ -3576,6 +3576,42 @@ pub enum ValidationError {
     )]
     AlgorithmWhileUnbounded { algorithm: String, cond: String },
 
+    /// docs/adr/0169, D2 item 5: the cost of a call of an algorithm, or of a
+    /// macrostep of a statechart, is a term of the bounds the document states
+    /// ([`crate::forge::cost_term`]), and its value at the build's limits
+    /// passes the budget that holds it: the one the document declares
+    /// (`<sce:budget ticks>`), the default of its kind, or the reaction budget
+    /// a deployment declares. `term` is the term as a reader reads it
+    /// (`7*|known|^2 + 3*|known| + 6`), `at` the value of each bound it
+    /// reads at this build, `value` its value there, the record's `actual`.
+    /// A budget a deployment declares is judged where the deployment is read,
+    /// at `generate` (`by_deployment`); every other at `validation`.
+    ///
+    /// No `fix`: two repairs are right and the record cannot choose — make
+    /// the work smaller, or declare the budget the work needs, which a
+    /// reviewer reads.
+    ///
+    /// Wire code: `obligation/cost-over-budget`.
+    #[error(
+        "{subject}: the cost of {what} is at most `{term}` ticks{at}, {value} in all, past {budget} — {remedy} (docs/adr/0169, D2)"
+    )]
+    ObligationCostOverBudget {
+        /// `algorithm 'name'` or `statechart 'name'`.
+        subject: String,
+        /// `a call` or `a macrostep`.
+        what: String,
+        term: String,
+        /// Each bound the term reads, at its value at this build, after a
+        /// comma; empty for a term that reads no bound.
+        at: String,
+        value: String,
+        /// The budget and where it comes from.
+        budget: String,
+        /// What makes the document pass.
+        remedy: String,
+        by_deployment: bool,
+    },
+
     /// SCE_FORGE.md §4.6, docs/adr/0065 §3: a codec that does not declare
     /// `sce:encode-may-fail="true"` states that its encode is total, and the
     /// encode refuses a value its source admits at `element`. Reported once

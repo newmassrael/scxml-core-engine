@@ -189,6 +189,7 @@
         "algorithm/statement-after-else",
         "algorithm/param-unbounded",
         "algorithm/while-unbounded",
+        "obligation/cost-over-budget",
         "codec/undeclared-encode-refusal",
         "codec/encode-may-fail-without-refusal",
         "codec/capacity-invalid",
