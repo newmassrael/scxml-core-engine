@@ -181,10 +181,10 @@ class CborCodecTest {
         assertContentEquals(bytes(0xAA, 0xBB), decoded.data.bytes)
         assertNull(decoded.deadline_unix_ms)
 
-        // 11 is in the reserved Stream range, not a value of the closed set.
+        // No pattern is 0: a number no variant declares is not a value of the closed set.
         val reserved = golden.copyOf()
         val at = (0 until reserved.size - 1).first { reserved[it] == 0x03.toByte() && reserved[it + 1] == 0x01.toByte() }
-        reserved[at + 1] = 0x0b
+        reserved[at + 1] = 0x00
         assertEquals(Decoded.Refused(CodecError.UndeclaredEnumValue), Envelope.decode(SceCursor(reserved)))
     }
 

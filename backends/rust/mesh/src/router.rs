@@ -47,7 +47,8 @@ use crate::generated::pattern_kind::PatternKind;
 use crate::generated::payload_codec::PayloadCodec;
 use crate::generated::rpc_status::RpcStatus;
 use crate::inbound::{
-    sequenced, AdmitError, ConfigError, Delivery, Inbound, Judged, Outcome, FIRST_SEQUENCE,
+    is_value_pattern, sequenced, AdmitError, ConfigError, Delivery, Inbound, Judged, Outcome,
+    FIRST_SEQUENCE,
 };
 
 pub use crate::inbound::Standing;
@@ -2327,6 +2328,13 @@ impl Router {
                 if envelope.pattern == PatternKind::CausalVector {
                     return None;
                 }
+                // The patterns of a subscription to a published value
+                // (docs/adr/0152, D4) are the server's and the client core's,
+                // and never reach an engine; no core here carries them yet,
+                // so one is dropped.
+                if is_value_pattern(envelope.pattern) {
+                    return None;
+                }
                 match reply_to(&envelope) {
                     // Its responder was checked on arrival.
                     Some(wire_id) => self.answer(&envelope, &wire_id, peer),
@@ -3185,6 +3193,35 @@ mod tests {
                 }]
             );
         }
+    }
+
+    /// docs/adr/0152, D4: the four patterns of a subscription to a published
+    /// value are dropped, not delivered as events. Red if one reaches the
+    /// engine.
+    #[test]
+    fn a_subscriptions_patterns_never_reach_the_engine() {
+        let mut hmi = Router::new("hmi", 8, 50).unwrap();
+        hmi.add_peer("ecu", UNORDERED);
+        for (id, pattern) in [
+            (1u8, PatternKind::ValueSubscribe),
+            (2, PatternKind::ValueReset),
+            (3, PatternKind::ValueChange),
+            (4, PatternKind::ValueEnd),
+        ] {
+            assert!(is_value_pattern(pattern), "{pattern:?}");
+            let bytes = Envelope {
+                id: (&[id; 16]).into(),
+                source: within("ecu").unwrap(),
+                event_type: within("").unwrap(),
+                pattern,
+                datacontenttype: PayloadCodec::None,
+                ..Envelope::new()
+            }
+            .encode_to_vec();
+            let effects = hmi.receive("ecu", bytes, 0).unwrap();
+            assert!(effects.is_empty(), "{pattern:?}: {effects:?}");
+        }
+        assert!(!is_value_pattern(PatternKind::FieldNotify));
     }
 
     /// docs/adr/0085, section 3.2: a `causalVector` on a binding that is not

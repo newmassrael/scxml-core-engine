@@ -649,6 +649,11 @@ class Router(val machine: String, dedupWindow: UInt, gapTimeoutMs: Long) {
                 // (docs/adr/0085, section 3.2); one on a binding that is not
                 // causal is no message of its route, and is dropped.
                 envelope.pattern == PatternKind.CAUSAL_VECTOR -> null
+                // The patterns of a subscription to a published value
+                // (docs/adr/0152, D4) are a server's and a client core's, and
+                // never reach an engine; this core carries none, so one is
+                // dropped.
+                envelope.pattern in VALUE_PATTERNS -> null
                 // A reply's responder was checked on arrival.
                 else -> when (val wireId = replyTo(envelope)) {
                     null -> deliver(envelope, peer)
@@ -730,6 +735,18 @@ private fun payloadText(envelope: Envelope): PayloadText =
         PayloadCodec.TYPED -> PayloadText.Unreadable("typed")
         PayloadCodec.RAW -> PayloadText.Unreadable("raw")
     }
+
+/**
+ * The patterns of a subscription to a published value (docs/adr/0152, D4):
+ * `valueSubscribe`, `valueReset`, `valueChange` and `valueEnd`, which are not
+ * numbered in the mailbox and reach no engine.
+ */
+internal val VALUE_PATTERNS: Set<PatternKind> = setOf(
+    PatternKind.VALUE_SUBSCRIBE,
+    PatternKind.VALUE_RESET,
+    PatternKind.VALUE_CHANGE,
+    PatternKind.VALUE_END,
+)
 
 /** [a] + [b] for non-negative [b], held at `Long.MAX_VALUE` rather than wrapping. */
 private fun saturatingAdd(a: Long, b: Long): Long = if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/mesh/value_change.scxml — the data of an envelope of pattern 12,
+  `valueChange` (docs/adr/0152, D4): server to client, one unit of one
+  session, all or none: the version of the session it brings the client to,
+  and a move (`value_move.scxml`) of each value of the session it moves.
+  Every value of the session the client holds whole moves to the unit's
+  version. The list's bound is named, so a build moves it: a unit moves at
+  most the values one client subscribes to.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="value_change">
+  <sce:import kind="event-schema" src="value_move.scxml" as="ValueMove"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="version" sce:type="uint64" sce:key="0" sce:direction="out"/>
+    <data id="moves" sce:type="list&lt;record:ValueMove&gt;[value_moves=1024]" sce:key="1" sce:direction="out"/>
+  </datamodel>
+</scxml>

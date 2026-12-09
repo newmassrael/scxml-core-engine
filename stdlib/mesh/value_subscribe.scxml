@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/mesh/value_subscribe.scxml — the data of an envelope of pattern 10,
+  `valueSubscribe` (docs/adr/0152, D3 and D4): client to server, one
+  subscription's number, the value it names and the cursor the client holds
+  of it; or, with no value, the number of a subscription to end.
+
+  The cursor is (generation, version) for a value the client holds whole, and
+  (generation, version, after) for a reset it is reading, the version the
+  first page was read at and the key its next page starts after; none for a
+  new subscription. `after` holds the deterministic CBOR array of the key's
+  columns. The deployment holds `max_subscriptions` of these at their
+  largest to the body of a request (sce-build's
+  `mesh::subscribable::value_subscribe_max_len` counts them, and its test
+  reads this document).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="value_subscribe">
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <!-- The number the client gives the subscription, rising within its incarnation. -->
+    <data id="number" sce:type="uint64" sce:key="0" sce:direction="out"/>
+    <!-- The value: the id of a variable of the publishing document. Absent to end the subscription. -->
+    <data id="value" sce:type="optional&lt;string[262144]&gt;" sce:key="1" sce:direction="out"/>
+    <!-- The key of the session the value is of. -->
+    <data id="session_key" sce:type="optional&lt;bytes[256]&gt;" sce:key="2" sce:direction="out"/>
+    <!-- The generation of the value's changelog the cursor is of: a UUID. -->
+    <data id="generation" sce:type="optional&lt;bytes&gt;" sce:key="3" sce:length="16" sce:direction="out"/>
+    <!-- The version the client holds the value at, or the version a reset's first page was read at. -->
+    <data id="version" sce:type="optional&lt;uint64&gt;" sce:key="4" sce:direction="out"/>
+    <!-- The key the next page of a reset starts after, present while a reset is read. -->
+    <data id="after" sce:type="optional&lt;bytes[16777216]&gt;" sce:key="5" sce:direction="out"/>
+  </datamodel>
+</scxml>
