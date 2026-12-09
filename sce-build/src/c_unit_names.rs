@@ -44,6 +44,15 @@
 //! build feature's macro), and is held against every other claim of its name
 //! as any definition is.
 //!
+//! **What a declaring macro defines.** A generated file declares an optional
+//! value, a map, a set or a bounded list by invoking a macro of the C runtime
+//! at file scope (`SCE_OPTIONAL_DECLARE_NAMED(x_optional, x_t)`). The text it
+//! expands to is the runtime's and not in the unit's files, so what it defines
+//! is read from a table of those macros (`DECLARING`), each name spelled
+//! from the invocation's arguments. The table is held to the macros'
+//! definitions by a test that expands each one from the runtime's headers and
+//! reads what the expansion defines.
+//!
 //! A declaration that defines nothing (a prototype, an `extern` object, a
 //! tag declared ahead) claims nothing: it names what something else
 //! defines.
@@ -716,6 +725,154 @@ fn is_name(word: &str) -> bool {
         && !ATTRIBUTE_WORDS.contains(&word)
 }
 
+/// One name a declaring macro defines: its spelling, `{N}` standing for the
+/// macro's `N`-th argument as written, and what it is.
+type Defined = (&'static str, What);
+
+/// A macro of the C runtime a generated file invokes at file scope to declare
+/// a type and its functions, and the names its expansion defines.
+type Declaring = (&'static str, &'static [Defined]);
+
+/// An optional value named by its first argument, with its constructors.
+const OPTIONAL_NAMED: &[Defined] = &[
+    ("{0}_t", What::Typedef),
+    ("{0}_none", What::Function),
+    ("{0}_some", What::Function),
+];
+
+/// An optional value of an element, with its constructors and its `_eq`.
+const OPTIONAL_ELEMENT: &[Defined] = &[
+    ("sce_optional_{0}_t", What::Typedef),
+    ("sce_optional_{0}_none", What::Function),
+    ("sce_optional_{0}_some", What::Function),
+    ("sce_optional_{0}_eq", What::Function),
+];
+
+/// An optional record, with its constructors and no `_eq`.
+const OPTIONAL_RECORD: &[Defined] = &[
+    ("sce_optional_{0}_t", What::Typedef),
+    ("sce_optional_{0}_none", What::Function),
+    ("sce_optional_{0}_some", What::Function),
+];
+
+/// An optional text of a bound.
+const OPTIONAL_STRING: &[Defined] = &[
+    ("sce_optional_string_{0}_t", What::Typedef),
+    ("sce_optional_string_{0}_none", What::Function),
+    ("sce_optional_string_{0}_some", What::Function),
+    ("sce_optional_string_{0}_eq", What::Function),
+];
+
+/// An optional byte string of a bound.
+const OPTIONAL_BYTES: &[Defined] = &[
+    ("sce_optional_bytes_{0}_t", What::Typedef),
+    ("sce_optional_bytes_{0}_none", What::Function),
+    ("sce_optional_bytes_{0}_some", What::Function),
+    ("sce_optional_bytes_{0}_eq", What::Function),
+];
+
+/// A list of at most a bound of values.
+const BOUNDED_LIST: &[Defined] = &[
+    ("{0}_t", What::Typedef),
+    ("{0}_within", What::Function),
+    ("{0}_holds_at_least", What::Function),
+    ("{0}_push", What::Function),
+];
+
+/// A map, its slots, its view and its lent map, put by value.
+const MAP: &[Defined] = &[
+    ("{0}_slot_t", What::Typedef),
+    ("{0}_t", What::Typedef),
+    ("{0}_lent_slot_t", What::Typedef),
+    ("{0}_lent_t", What::Typedef),
+    ("{0}_view_t", What::Typedef),
+    ("{0}_layout", What::Function),
+    ("{0}_lent_layout", What::Function),
+    ("{0}_lent_indexed_layout", What::Function),
+    ("{0}_init_over", What::Function),
+    ("{0}_init_over_indexed", What::Function),
+    ("{0}_start", What::Function),
+    ("{0}_assign", What::Function),
+    ("{0}_view", What::Function),
+    ("{0}_value_mut", What::Function),
+    ("{0}_remove", What::Function),
+    ("{0}_lent_remove", What::Function),
+    ("{0}_put", What::Function),
+    ("{0}_put_entry", What::Function),
+    ("{0}_lent_put", What::Function),
+    ("{0}_lent_put_slot", What::Function),
+    ("{0}_lent_put_entry", What::Function),
+];
+
+/// A map whose values are started where they stand, never put by value.
+const MAP_OF_STARTED: &[Defined] = &[
+    ("{0}_slot_t", What::Typedef),
+    ("{0}_t", What::Typedef),
+    ("{0}_lent_slot_t", What::Typedef),
+    ("{0}_lent_t", What::Typedef),
+    ("{0}_view_t", What::Typedef),
+    ("{0}_layout", What::Function),
+    ("{0}_lent_layout", What::Function),
+    ("{0}_lent_indexed_layout", What::Function),
+    ("{0}_init_over", What::Function),
+    ("{0}_init_over_indexed", What::Function),
+    ("{0}_start", What::Function),
+    ("{0}_assign", What::Function),
+    ("{0}_view", What::Function),
+    ("{0}_value_mut", What::Function),
+    ("{0}_remove", What::Function),
+    ("{0}_lent_remove", What::Function),
+    ("{0}_put_entry", What::Function),
+    ("{0}_lent_put_entry", What::Function),
+];
+
+/// A set, its slots, its view and its lent set.
+const SET: &[Defined] = &[
+    ("{0}_slot_t", What::Typedef),
+    ("{0}_t", What::Typedef),
+    ("{0}_lent_slot_t", What::Typedef),
+    ("{0}_lent_t", What::Typedef),
+    ("{0}_view_t", What::Typedef),
+    ("{0}_layout", What::Function),
+    ("{0}_lent_layout", What::Function),
+    ("{0}_lent_indexed_layout", What::Function),
+    ("{0}_init_over", What::Function),
+    ("{0}_init_over_indexed", What::Function),
+    ("{0}_start", What::Function),
+    ("{0}_assign", What::Function),
+    ("{0}_view", What::Function),
+    ("{0}_put", What::Function),
+    ("{0}_remove", What::Function),
+    ("{0}_lent_put", What::Function),
+    ("{0}_lent_put_slot", What::Function),
+    ("{0}_lent_remove", What::Function),
+];
+
+/// The declaring macros of the C runtime, those of `optional.h`, `map.h`
+/// and `bounded_list.h` in backends/c/forge-runtime/include/sce/forge, and
+/// what each defines of its arguments. Every type one defines is a structure written
+/// with no tag, a type of its own at each invocation, and every function is
+/// `static inline`. Read off the macros' definitions:
+/// `the_declaring_macros_define_what_their_definitions_expand_to` expands each
+/// one from its header and holds this table to what the expansion defines,
+/// and holds every macro of those headers that defines a name to a row here.
+const DECLARING: &[Declaring] = &[
+    ("SCE_OPTIONAL_DECLARE_NAMED", OPTIONAL_NAMED),
+    ("SCE_OPTIONAL_DECLARE", OPTIONAL_ELEMENT),
+    ("SCE_OPTIONAL_DECLARE_RECORD", OPTIONAL_RECORD),
+    ("SCE_OPTIONAL_DECLARE_STRING", OPTIONAL_STRING),
+    ("SCE_OPTIONAL_DECLARE_BYTES", OPTIONAL_BYTES),
+    ("SCE_FORGE_BOUNDED_LIST_DECLARE", BOUNDED_LIST),
+    ("SCE_MAP_DECLARE", MAP),
+    ("SCE_MAP_ORDERED_DECLARE", MAP),
+    ("SCE_MAP_NESTED_DECLARE", MAP_OF_STARTED),
+    ("SCE_MAP_NESTED_ORDERED_DECLARE", MAP_OF_STARTED),
+    ("SCE_MAP_HOLDING_DECLARE", MAP_OF_STARTED),
+    ("SCE_MAP_HOLDING_ORDERED_DECLARE", MAP_OF_STARTED),
+    ("SCE_SET_DECLARE", SET),
+    ("SCE_SET_ORDERED_DECLARE", SET),
+];
+
 fn is_tag_keyword(word: &str) -> bool {
     matches!(word, "struct" | "union" | "enum")
 }
@@ -817,16 +974,103 @@ fn declarations(tokens: &[Token], pending: &mut Vec<Pending>) {
             i += 1;
             continue;
         }
-        // A macro invoked as a declaration of its own, which the generator
-        // writes with no `;` after it, ends at its `)`: what it defines is
-        // in the text it expands to, which is not read, and the declaration
-        // after it begins after it.
+        // A declaring macro of the C runtime defines what its table spells
+        // of its arguments.
+        if let Some((next, defined)) = declared(tokens, i) {
+            pending.extend(defined);
+            i = next;
+            continue;
+        }
+        // Any other macro invoked as a declaration of its own, which the
+        // generator writes with no `;` after it, ends at its `)`: what it
+        // defines is in the text it expands to, which is not read, and the
+        // declaration after it begins after it.
         if let Some(next) = invocation(tokens, i) {
             i = next;
             continue;
         }
         i = declaration(tokens, i, pending);
     }
+}
+
+/// The names the declaring macro invoked at `tokens[at]` defines
+/// ([`DECLARING`]), each in the branch the invocation stands in and spelled
+/// from its arguments as written, and the index past its `)`; None where
+/// `tokens[at]` invokes no macro of the table. A name spelled from an
+/// argument of more than one token, or of none, is no identifier and is not
+/// claimed.
+fn declared(tokens: &[Token], at: usize) -> Option<(usize, Vec<Pending>)> {
+    let (_, defines) = DECLARING
+        .iter()
+        .find(|(macro_name, _)| *macro_name == tokens[at].text)?;
+    if tokens.get(at + 1)?.text != "(" {
+        return None;
+    }
+    let close = closing(tokens, at + 1);
+    let given = arguments(tokens, at + 1, close);
+    let text = tokens[at..=close]
+        .iter()
+        .map(|t| t.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let frame = tokens[at].frame;
+    let defined = defines
+        .iter()
+        .filter_map(|&(spelling, what)| {
+            Some(Pending {
+                identifier: spelled(spelling, &given)?,
+                what,
+                text: text.clone(),
+                frame,
+                external: false,
+                fresh: what == What::Typedef,
+            })
+        })
+        .collect();
+    Some((close + 1, defined))
+}
+
+/// The arguments of the invocation whose parentheses are `tokens[open]` and
+/// `tokens[close]`, split at the commas of their own level, each its tokens.
+fn arguments(tokens: &[Token], open: usize, close: usize) -> Vec<Vec<&str>> {
+    let mut given: Vec<Vec<&str>> = vec![Vec::new()];
+    let mut depth = 0usize;
+    for token in tokens.get(open + 1..close).unwrap_or_default() {
+        let word = token.text.as_str();
+        match word {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            "," if depth == 0 => {
+                given.push(Vec::new());
+                continue;
+            }
+            _ => {}
+        }
+        if let Some(argument) = given.last_mut() {
+            argument.push(word);
+        }
+    }
+    given
+}
+
+/// `spelling` with each `{N}` written as the `N`-th of `given`, which must
+/// be one token; None where one is not, or where what is spelled is no
+/// identifier.
+fn spelled(spelling: &str, given: &[Vec<&str>]) -> Option<String> {
+    let mut name = String::new();
+    let mut rest = spelling;
+    while let Some(open) = rest.find('{') {
+        let close = open + rest[open..].find('}')?;
+        let at: usize = rest[open + 1..close].parse().ok()?;
+        let [word] = given.get(at)?.as_slice() else {
+            return None;
+        };
+        name.push_str(&rest[..open]);
+        name.push_str(word);
+        rest = &rest[close + 1..];
+    }
+    name.push_str(rest);
+    is_name(&name).then_some(name)
 }
 
 /// The index past the `)` of the macro invocation that stands at
@@ -1376,6 +1620,7 @@ mod tests {
     fn a_macro_invoked_as_a_declaration_ends_at_its_parenthesis() {
         let text = "#ifndef A_H\n#define A_H\n\
             SCE_OPTIONAL_DECLARE_NAMED(a_list_optional, a_list_t)\n\
+            SCE_HOST_DECLARE(a_host)\n\
             typedef struct { a_list_optional_t (*entries)(const void *ctx); } a_source_t;\n\
             #ifndef SCE_OPTIONAL_BYTES_64\n#define SCE_OPTIONAL_BYTES_64\n\
             SCE_OPTIONAL_DECLARE_BYTES(64)\n#endif\n\
@@ -1392,7 +1637,14 @@ mod tests {
             vec![
                 ("A_H", "the include guard"),
                 ("SCE_OPTIONAL_BYTES_64", "a macro"),
+                ("a_list_optional_t", "a type"),
+                ("a_list_optional_none", "a function"),
+                ("a_list_optional_some", "a function"),
                 ("a_source_t", "a type"),
+                ("sce_optional_bytes_64_t", "a type"),
+                ("sce_optional_bytes_64_none", "a function"),
+                ("sce_optional_bytes_64_some", "a function"),
+                ("sce_optional_bytes_64_eq", "a function"),
                 ("a_head", "a function"),
             ],
             "{found:?}"
@@ -1416,6 +1668,224 @@ mod tests {
             ]),
             None
         );
+    }
+
+    /// Turns red if a declaring macro's invocation is read as defining
+    /// nothing: the names its table spells of its arguments are held as if
+    /// written where it stands, shared by every writer of a guard of their
+    /// own and refused against any other claim of them.
+    #[test]
+    fn what_a_declaring_macro_defines_is_held_as_if_written() {
+        let guarded = |stem: &str| {
+            format!(
+                "#ifndef {stem}_H\n#define {stem}_H\n\
+                 #ifndef SCE_OPTIONAL_BYTES_64\n#define SCE_OPTIONAL_BYTES_64\n\
+                 SCE_OPTIONAL_DECLARE_BYTES(64)\n#endif\n#endif\n"
+            )
+        };
+        let bare = |stem: &str| {
+            format!(
+                "#ifndef {stem}_H\n#define {stem}_H\n\
+                 SCE_OPTIONAL_DECLARE_BYTES(64)\n#endif\n"
+            )
+        };
+        let (one, two) = (guarded("ONE"), guarded("TWO"));
+        assert_eq!(
+            first_collision(&[
+                file("one.scxml", "one.h", &one),
+                file("two.scxml", "two.h", &two),
+            ]),
+            None
+        );
+        let two = bare("TWO");
+        let collision = first_collision(&[
+            file("one.scxml", "one.h", &one),
+            file("two.scxml", "two.h", &two),
+        ])
+        .expect("the second writes the optional bytes under no guard");
+        assert_eq!(collision.identifier, "sce_optional_bytes_64_eq");
+        assert_eq!(collision.first.what, "a function");
+        assert_eq!(collision.second.what, "a function");
+
+        let machine = "#ifndef SM_H\n#define SM_H\n\
+            SCE_OPTIONAL_DECLARE_NAMED(sm_reading_optional, int32_t)\n#endif\n";
+        let other = "#ifndef READING_H\n#define READING_H\n\
+            typedef struct { int n; } sm_reading_optional_t;\n#endif\n";
+        let collision = first_collision(&[
+            file("sm.scxml", "sm_sm.h", machine),
+            file("sm_reading.scxml", "sm_reading.h", other),
+        ])
+        .expect("the macro defines the type the other document writes");
+        assert_eq!(collision.identifier, "sm_reading_optional_t");
+        assert_eq!(collision.first.what, "a type");
+    }
+
+    /// The runtime headers that define the macros of `DECLARING`.
+    const DECLARING_HEADERS: [&str; 3] = [
+        include_str!("../../backends/c/forge-runtime/include/sce/forge/optional.h"),
+        include_str!("../../backends/c/forge-runtime/include/sce/forge/map.h"),
+        include_str!("../../backends/c/forge-runtime/include/sce/forge/bounded_list.h"),
+    ];
+
+    /// Each function-like macro a text defines, by its name: its parameters
+    /// and the tokens of its replacement.
+    type Macros = BTreeMap<String, (Vec<String>, Vec<String>)>;
+
+    /// The function-like macros `texts` define.
+    fn macros_of(texts: &[&str]) -> Macros {
+        let mut macros = Macros::new();
+        for text in texts {
+            for line in without_comments(text).lines() {
+                let Some(directive) = line.trim_start().strip_prefix('#') else {
+                    continue;
+                };
+                let Some(rest) = directive.trim_start().strip_prefix("define") else {
+                    continue;
+                };
+                let rest = rest.trim_start();
+                let Some(name) = leading_identifier(rest) else {
+                    continue;
+                };
+                let Some(after) = rest[name.len()..].strip_prefix('(') else {
+                    continue;
+                };
+                let Some(close) = after.find(')') else {
+                    continue;
+                };
+                let parameters = after[..close]
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|parameter| !parameter.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                let mut body = Vec::new();
+                tokenize(&after[close + 1..], 0, &mut body);
+                let body = body.into_iter().map(|token| token.text).collect();
+                macros.insert(name.to_string(), (parameters, body));
+            }
+        }
+        macros
+    }
+
+    /// The tokens `name` invoked with `given` expands to: each parameter
+    /// replaced by its argument, each `##` joining the tokens beside it, and
+    /// each macro of `macros` the result invokes expanded in turn, but one
+    /// already being expanded (`expanding`).
+    fn expanded(
+        macros: &Macros,
+        name: &str,
+        given: &[Vec<String>],
+        expanding: &mut Vec<String>,
+    ) -> Vec<String> {
+        let (parameters, body) = &macros[name];
+        let mut replaced: Vec<String> = Vec::new();
+        for token in body {
+            match parameters.iter().position(|parameter| parameter == token) {
+                Some(at) => replaced.extend(given.get(at).cloned().unwrap_or_default()),
+                None => replaced.push(token.clone()),
+            }
+        }
+        let mut joined: Vec<String> = Vec::new();
+        let mut at = 0usize;
+        while at < replaced.len() {
+            if replaced[at] == "#" && replaced.get(at + 1).is_some_and(|next| next == "#") {
+                let left = joined.pop().unwrap_or_default();
+                joined.push(left + replaced.get(at + 2).map_or("", String::as_str));
+                at += 3;
+            } else {
+                joined.push(replaced[at].clone());
+                at += 1;
+            }
+        }
+        expanding.push(name.to_string());
+        let tokens: Vec<Token> = joined
+            .into_iter()
+            .map(|text| Token { text, frame: 0 })
+            .collect();
+        let mut out = Vec::new();
+        let mut at = 0usize;
+        while at < tokens.len() {
+            let word = tokens[at].text.as_str();
+            let invoked = macros.contains_key(word)
+                && !expanding.iter().any(|open| open == word)
+                && tokens.get(at + 1).is_some_and(|next| next.text == "(");
+            if invoked {
+                let close = closing(&tokens, at + 1);
+                let inner: Vec<Vec<String>> = arguments(&tokens, at + 1, close)
+                    .into_iter()
+                    .map(|argument| argument.into_iter().map(str::to_string).collect())
+                    .collect();
+                out.extend(expanded(macros, word, &inner, expanding));
+                at = close + 1;
+            } else {
+                out.push(word.to_string());
+                at += 1;
+            }
+        }
+        expanding.pop();
+        out
+    }
+
+    /// What the macro `name` of `macros` defines where it is invoked, each
+    /// name spelled back with `{N}` for its `N`-th argument: the spelling,
+    /// what the name is, and whether it is a type no other definition names.
+    fn defined_by(macros: &Macros, name: &str) -> BTreeSet<(String, &'static str, bool)> {
+        let placeholders: Vec<String> = (0..macros[name].0.len())
+            .map(|at| format!("__argument{at}__"))
+            .collect();
+        let given: Vec<Vec<String>> = placeholders.iter().map(|p| vec![p.clone()]).collect();
+        let tokens: Vec<Token> = expanded(macros, name, &given, &mut Vec::new())
+            .into_iter()
+            .map(|text| Token { text, frame: 0 })
+            .collect();
+        let mut pending = Vec::new();
+        declarations(&tokens, &mut pending);
+        pending
+            .into_iter()
+            .map(|claim| {
+                let mut spelling = claim.identifier;
+                for (at, placeholder) in placeholders.iter().enumerate() {
+                    spelling = spelling.replace(placeholder.as_str(), &format!("{{{at}}}"));
+                }
+                (spelling, claim.what.noun(), claim.fresh)
+            })
+            .collect()
+    }
+
+    /// Turns red if `DECLARING` says other than the runtime's definitions of
+    /// its macros: each macro it names, expanded from its definition in the
+    /// runtime's headers with a placeholder for each argument and read as a
+    /// file's declarations are, must define the names its row spells, each
+    /// what the row says, every type a structure written with no tag; and
+    /// every macro of those headers whose expansion defines a name must have
+    /// a row, but the helpers named with a trailing `_`, which only another
+    /// of them invokes.
+    #[test]
+    fn the_declaring_macros_define_what_their_definitions_expand_to() {
+        let macros = macros_of(&DECLARING_HEADERS);
+        for &(name, defines) in DECLARING {
+            assert!(
+                macros.contains_key(name),
+                "{name} is defined by no runtime header"
+            );
+            let tabled: BTreeSet<(String, &'static str, bool)> = defines
+                .iter()
+                .map(|&(spelling, what)| {
+                    let fresh = what == What::Typedef;
+                    (spelling.to_string(), what.noun(), fresh)
+                })
+                .collect();
+            assert_eq!(defined_by(&macros, name), tabled, "{name}");
+        }
+        for name in macros.keys() {
+            if name.ends_with('_') || defined_by(&macros, name).is_empty() {
+                continue;
+            }
+            assert!(
+                DECLARING.iter().any(|&(tabled, _)| tabled == name),
+                "{name} declares names and has no row in DECLARING"
+            );
+        }
     }
 
     #[test]
