@@ -2575,9 +2575,15 @@ impl Together<'_> {
         for (at, atom) in found.iter().enumerate() {
             let stronger = strengthen(&expr, at, true);
             let mut unread = Vec::new();
-            let Some(stronger) =
-                condition(&readers, &place, &stronger, false, &mut seen, &mut unread)
-            else {
+            let Some(stronger) = condition(
+                &readers,
+                &[],
+                &place,
+                &stronger,
+                false,
+                &mut seen,
+                &mut unread,
+            ) else {
                 continue;
             };
             let operator = format!("{obligation}Stronger{}", at + 1);
