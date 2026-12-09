@@ -102,6 +102,12 @@ governance doc (linked below).
 | Obligation manifest (`sce-codegen --error-format=json formal obligations`) — what a set of documents must be shown to hold at a build's limits, one record per obligation the generator derives with no input from the author: its name (`<kind>:<document>:<node>:<invariant>:<case>`, stable while the document keeps the node), its statement in one canonical form, the dischargers that take it in the order tried, the inputs it reads by their sha256 (the document's source hash, the flat module, its assumptions, the semantics) and its key, the sha256 of everything its discharge is a function of; the documents with their source hashes and the model each statechart's obligations are stated of; the limits it was derived at; and the kinds of obligation not derived yet. The kind derived is a statechart's inductive obligations, every candidate invariant of its flat module in the initial states and in each action of its `Next` (docs/adr/0169, D2 and D5; docs/adr/0156, D4 and D9). A build output, never committed (docs/adr/0097); written on stdout as one line | SCE | `schemas/sce-obligations.v1.schema.json` | `OBLIGATIONS_SCHEMA_STATUS` (`sce-build/src/formal/obligations.rs`) ↔ `x-sce-schema-status` | `pre-release` | docs/adr/0169 (D5 and its amendment of 2026-12-07) + `sce-build/src/formal/obligations.rs` (the only producer; the human form of the same command is a listing, not this surface). The exemption ledger of D4 joins it when order step 3 builds exemptions, and each kind of D2, D3 and D10 when the step that derives it lands, each additively. Held to its instance by `a_manifest_validates_against_the_wire_schema` and shown refusing what the generator does not write, one field of a valid manifest changed at a time, by `the_obligations_schema_rejects_what_the_generator_does_not_write`. The manifest carries the `generator` stamp, which names the generator that derived it and is no part of any key |
 | Formal allowlist manifest (`sce-codegen formal allowlist --manifest`) — what a downstream repository declares beside its documents: the seams manifest whose implementations it holds, and the files it exempts from the checker, each by a pattern from the work tree's root with its reason; every file Git tracks there that is code must be generated (a file of a tree of `tools/codegen/trees` whose bytes are what the pinned generator writes), the body of a declared seam (Rust, holding nothing but what implements the generator's signatures) or exempted, and an exemption with no reason, one that waives nothing and, with `--base`, one the base's list does not have are refused as `formal/allowlist` (docs/adr/0169, D13 and D14); written by the repository, never emitted by SCE | SCE | `schemas/sce-formal-allowlist.v1.schema.json` | `ALLOWLIST_SCHEMA_STATUS` (`sce-build/src/formal/allowlist.rs`) ↔ `x-sce-schema-status` | `pre-release` | docs/adr/0169 (D13, D14 and the amendment of 2026-12-07) + `sce-build/src/formal/allowlist.rs` (the only reader, which refuses a key it does not know, a manifest of another `v`, a path that is not one from the work tree's root and an exemption named twice as `formal/declaration`). Held to its instance by `an_allowlist_validates_against_the_wire_schema` and shown refusing what the judge refuses, one field of a valid manifest changed at a time, by `the_allowlist_schema_rejects_what_the_judge_refuses`. The formal allowlist manifest deliberately does not carry a `generator` stamp: it is written by hand by the repository whose files it allows, never by a run of SCE, and the judge that reads it is named by the revision the repository pins |
 | Limits file (`sce-codegen --limits FILE`) — the numbers one build gives its named bounds, written once: each bound a type names (`bytes[frame_max=64]`) takes the number its name is given in place of the one its document wrote, for every command of the build that is given the file (`generate`, `check`, `orchestrate`, `model` and the `formal` judges alike), a `--limit name=N` of one command line laid over the file's number for that name; an implementation of a seams manifest that names no `limits` is judged at them too; written by the repository that owns the build; never emitted by SCE | SCE | `schemas/sce-limits.v1.schema.json` | `LIMITS_SCHEMA_STATUS` (`sce-build/src/limits.rs`) ↔ `x-sce-schema-status` | `pre-release` | docs/adr/0050 (the amendment of 2026-12-08) + `sce-build/src/limits.rs` (`Limits::from_file_text`, the only reader, which refuses a key it does not know, a file of another `v`, a name that is no limit name and a number that is no positive whole number of 32 bits, every problem at once, as `cli/usage`); a field is added without a `v` bump. Held to its instance by `a_limits_file_validates_against_the_wire_schema` and shown refusing by `the_limits_schema_rejects_what_the_reader_refuses`. The limits file deliberately does not carry a `generator` stamp: it is written by hand by the repository that owns the build, never by a run of SCE, and the commands that read it are named by the revision the repository pins |
+| Extraction (`extract` of the authoring tools, `tools/authoring`) — what one extractor made of one member of an original document: its blocks in the order they sit, each with where it is and how it was read, and what it could not carry, named by its revision, the SHA-256 of its canonical text, by which the specs folder keeps it (docs/adr/0026, docs/adr/0036 step 1) | SCE | `tools/authoring/schema/extraction.v1.schema.json` | `extraction.SCHEMA_STATUS` (`tools/authoring/sce_author/extraction.py`) ↔ `x-sce-schema-status`, read by `test_the_schema_is_a_schema_and_says_its_status_as_the_code_does` | `pre-release` | docs/adr/0026 + docs/adr/0036 + `tools/authoring/sce_author/extraction.py` (`Extraction.to_dict` and `from_dict`, the only producer and reader of the tools; the specs folder keeps it by hash and checks it is a JSON object). Held to its instances by `test_what_the_code_writes_the_schema_accepts` and shown refusing by `test_a_recognised_block_must_say_how_sure_it_is_and_a_text_block_must_not` (`tools/authoring/tests/test_the_extraction_schema_says_what_the_code_enforces.py`). The authoring extraction deliberately does not carry a `generator` stamp: it is named by its revision and kept by that hash, so a stamp of the tools that read it would give two readings of one document two names though their blocks are the same; it names its extractor and that extractor's version instead |
+| Conversion (`convert` of the authoring tools) — Markdown made of an extraction block by block, each Markdown block naming the blocks it was made from, and the converter that made it, by kind, name and version, named by its revision (docs/adr/0026) | SCE | `tools/authoring/schema/conversion.v1.schema.json` | `conversion.SCHEMA_STATUS` (`tools/authoring/sce_author/conversion.py`) ↔ `x-sce-schema-status`, read by `test_what_the_code_writes_the_schema_accepts_and_the_other_way_round` | `pre-release` | docs/adr/0026 + `tools/authoring/sce_author/conversion.py` (`Conversion.to_dict` and `from_dict`, the only producer and reader). Held to its instance by `test_what_the_code_writes_the_schema_accepts_and_the_other_way_round` and shown refusing by `test_the_extraction_it_is_of_is_named_by_a_revision_and_not_by_anything_else` (`tools/authoring/tests/test_a_conversion_is_one_form_and_is_made_and_checked_from_the_command_line.py`). The authoring conversion deliberately does not carry a `generator` stamp: it is named by its revision and kept by that hash, so a stamp of the tools would rename a conversion whose blocks did not change; it names its converter instead |
+| Scope (`ledger-scopes` of the authoring tools, and a host's screen) — the part of an extraction one import is of, chosen by its owner: the ids of its blocks, each once, in the extraction's order, and the extraction by its revision (docs/adr/0039) | SCE | `tools/authoring/schema/scope.v1.schema.json` | `scope.SCHEMA_STATUS` (`tools/authoring/sce_author/scope.py`) ↔ `x-sce-schema-status`, read by `test_each_is_a_schema_and_says_its_status_as_the_code_does` | `pre-release` | docs/adr/0039 + `tools/authoring/sce_author/scope.py` (`Scope.to_dict` and `from_dict`); the specs folder reads a proposal's scope back. Held to its instance by `test_what_the_code_writes_the_schemas_accept` and shown refusing by `test_a_scope_the_code_refuses_the_schema_refuses_and_the_nearest_good_one_both_take` (`tools/authoring/tests/test_the_scope_and_ledger_schemas_say_what_the_code_enforces.py`). The authoring scope deliberately does not carry a `generator` stamp: it is the owner's choice of blocks, so there is no run to stamp, and a stamp would rename the same choice |
+| Ledger (`make-ledger` and `carry-ledger` of the authoring tools, and a host's screen) — where each paragraph of a divided document went: allotments, each a destination (a spec, a spec to be made, or left out, with a reason) and the blocks that go there, and the extraction by its revision; the draft `carry-ledger` writes of a revised document is a ledger too (docs/adr/0040) | SCE | `tools/authoring/schema/ledger.v1.schema.json` | `ledger.SCHEMA_STATUS` (`tools/authoring/sce_author/ledger.py`) ↔ `x-sce-schema-status`, read by `test_each_is_a_schema_and_says_its_status_as_the_code_does` | `pre-release` | docs/adr/0040 + `tools/authoring/sce_author/ledger.py` (`Ledger.to_dict` and `from_dict`) and the specs folder's reader (`sce-specs`, `crate::ledger`), both held to one list of cases, `tools/authoring/tests/fixtures/ledger_wire_cases.json`. Held to its instances by `test_what_the_code_writes_the_schemas_accept` and `test_every_good_ledger_is_read_and_the_schema_takes_it` and shown refusing by `test_a_ledger_the_code_refuses_the_schema_refuses_and_the_nearest_good_one_both_take` (`tools/authoring/tests/test_the_scope_and_ledger_schemas_say_what_the_code_enforces.py`). The authoring ledger deliberately does not carry a `generator` stamp: it is the owner's division, saved as a chain of ledgers each named by its own digest, so there is no run to stamp, and a stamp would give the same division a second name and move the head of the chain with nothing divided differently |
+| Ledger report (`check-ledger --json` of the authoring tools) — SCE's count of a ledger against its extraction: the paragraphs with words and where they went, by id those unplaced, contradicting and shared, the spec destinations given nothing, one count for each allotment, and whether the ledger is complete, the extraction and the ledger by their revisions (docs/adr/0040) | SCE | `tools/authoring/schema/ledger-report.v1.schema.json` | `ledger.SCHEMA_STATUS` (`tools/authoring/sce_author/ledger.py`, which states the form, its plan and its report) ↔ `x-sce-schema-status`, read by `test_each_report_schema_is_a_schema_and_says_its_status_as_its_producer_does` | `pre-release` | docs/adr/0040 + `tools/authoring/sce_author/ledger.py` (`LedgerReport.to_dict`, the only producer); its destinations are the ledger's own definition, held word for word by `test_a_destination_is_the_ledgers_own_in_both_reports`. Held to its instances by `test_every_report_the_tools_write_validates_against_its_schema` and shown refusing by `test_the_ledger_report_schema_rejects_what_the_check_does_not_write` (`tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py`). The ledger report deliberately does not carry a `generator` stamp: it is printed by the authoring tools, which are not built and so have no digest of the sources a build compiled (policy item 2); the host that runs `check-ledger` pins the tools it runs, and the report names what it counted by revision |
+| Carry report (`carry-ledger --json` of the authoring tools) — what carrying a ledger to the revision of its document did: the draft ledger by its revision, how many paragraphs were carried, and by id what is asked of the owner (a changed paragraph, never carried, a fresh one and a gone one, each with where the old one had been placed), and the old ledger's destinations (docs/adr/0040) | SCE | `tools/authoring/schema/carry-report.v1.schema.json` | `carry.SCHEMA_STATUS` (`tools/authoring/sce_author/carry.py`) ↔ `x-sce-schema-status`, read by `test_each_report_schema_is_a_schema_and_says_its_status_as_its_producer_does` | `pre-release` | docs/adr/0040 + `tools/authoring/sce_author/carry.py` (`Carried.to_dict`, the only producer). Held to its instance by `test_every_report_the_tools_write_validates_against_its_schema` and shown refusing by `test_the_carry_report_schema_rejects_what_the_carry_does_not_write` (`tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py`). The carry report deliberately does not carry a `generator` stamp: it is printed by the authoring tools, which are not built and so have no digest of the sources a build compiled (policy item 2); the host that runs `carry-ledger` pins the tools it runs, and the report names both extractions and the draft by revision |
 | Embedded-header symbol manifest — the C++ symbols the vendored embed surface exposes | SCE | `embed/MANIFEST.json` | none — declares `schema: sce-embed-manifest.v1` and stamps `embed_version` + `clang_version` | `registered` | `scripts/emit_embed_manifest.sh` (producer); the `embed-manifest-failfast` gate holds its fail-fast case |
 | Specs command replies — every reply, and every kind of refusal, of the command layer the specs folder is reached through: `sce-spec call`, which the authoring MCP runs, and the same layer an application links (the workbench, a repository of its own that builds against this one at one revision) | SCE | none — no file of the replies is kept in this repository. The workbench writes down every reply it is given, its own commands' and these, in a contract file of its own and fails when one moves, so a change here is seen there when it takes a new revision of this repository | none — `describe` carries `command_set_version`, which `COMMAND_SET_VERSION` (`sce-specs/src/commands.rs`) moves when a command's arguments or answer change in a way a caller written against the last one would misread | `registered` | `sce-specs/src/commands.rs` (producer); `sce-specs/tests/` holds the commands to their answers one behaviour at a time, and `sce-specs/tests/cli.rs` holds `sce-spec` to the same layer. The specs folder those commands write is described in `sce-specs/src/store.rs` |
 | Vendored W3C SCXML Recommendation snapshot — the offline input the section mirror is built from | W3C | `tools/mnemosyne-adoption/spec-snapshot/scxml-REC-20150901.html` | none — hashed by the `fetched_sha256` in the provenance row below | `registered` | W3C (`REC-scxml-20150901`); vendored so the manifest build is offline and deterministic, never edited here |
@@ -131,8 +137,9 @@ writing it reads as authority. Each kind has its own derivation from the
 tree, so the table cannot fall behind what is on disk:
 
 - Wire surfaces — `sce-build/tests/wire_surface_stability.rs` keys the
-  registry by schema filename and walks `schemas/`/`apis/` in reverse, so
-  a schema cannot land without a row. That is also why something with no
+  registry by schema filename and walks `schemas/`, `apis/` and
+  `tools/authoring/schema/` in reverse, so a schema cannot land without
+  a row or a named reason it is no surface. That is also why something with no
   schema file cannot acquire one.
 - Spec-bearing surfaces — `sce-build/tests/spec_surface_registration.rs`
   derives the population from the tree by shape: a `.atomic/` store
@@ -353,6 +360,20 @@ promises it does not make and enforcement that does not exist.
    write two schedules that differ. It states the run and nothing of who
    ran it; the deployment and the seed or script it names tie it to its
    documents. Registered the same way.
+
+   The forms of the authoring tools (`tools/authoring`) deliberately do
+   **not** carry it. The extraction, the conversion, the scope and the
+   ledger are each named by their revision, the SHA-256 of their
+   canonical text, and kept by that hash; the scope and the ledger are an
+   owner's choices, with no run to stamp, and the ledgers of one document
+   are a chain of such digests. A stamp would give the same blocks or the
+   same choice a second name whenever the tools changed. The extraction
+   and the conversion name their extractor and converter, with its
+   version, instead. The ledger report and the carry report are printed
+   by those tools, which are Python and not built, so they have no digest
+   of compiled sources to stamp: the host that runs them pins the tools,
+   and each report names what it read by revision. Each is registered
+   with its own entry and its own sentence in its row.
 3. **Additive growth is compatible.** Adding a new optional field is
    compatible within the current version and does NOT bump it.
    Consumers MUST ignore unknown fields.
@@ -386,10 +407,19 @@ promises it does not make and enforcement that does not exist.
      and the Rust one, in `backends/rust/world/tests/
      a_simulation_host_runs_a_deployment_from_a_seed_or_a_script.rs`) —
      one per producer
+   - `test_the_schema_is_a_schema_and_says_its_status_as_the_code_does`
+     (the authoring extraction),
+     `test_what_the_code_writes_the_schema_accepts_and_the_other_way_round`
+     (the authoring conversion), `test_each_is_a_schema_and_says_its_status_as_the_code_does`
+     (the scope and the ledger) and
+     `test_each_report_schema_is_a_schema_and_says_its_status_as_its_producer_does`
+     (the ledger report and the carry report), each in `tools/authoring/tests/`
+     and run by the authoring tools' own suite
    - `sce-build/tests/wire_surface_stability.rs` (cross-surface: every
      surface declares a valid status, this registry lists every
      surface, and — walking the other way — every schema checked into
-     `schemas/` or `apis/` is a declared surface, so a schema cannot
+     `schemas/`, `apis/` or `tools/authoring/schema/` is a declared
+     surface or a schema named below as no surface, so a schema cannot
      land on disk and stay unregistered)
 5. **Each shape claim is checked against real instances.** A schema
    nothing is validated against is a document, not a contract: the
@@ -511,6 +541,18 @@ promises it does not make and enforcement that does not exist.
      with one the promise has not, an `Enter` of no input, a machine step of
      the door's module, a choice among no alternative, an end at a bound with
      no limit and a refusal of a script that says not why
+   - The authoring tools' forms and reports, each by a test of the
+     authoring tools' own suite (Python, `tools/authoring/tests/`; the
+     table names the file, and the check reads a `def` there): the
+     extraction by `test_what_the_code_writes_the_schema_accepts`, the
+     conversion by
+     `test_what_the_code_writes_the_schema_accepts_and_the_other_way_round`,
+     the scope and the ledger by `test_what_the_code_writes_the_schemas_accept`,
+     the ledger also by `test_every_good_ledger_is_read_and_the_schema_takes_it`
+     (the cases its two readers share), and the ledger report and the carry
+     report by `test_every_report_the_tools_write_validates_against_its_schema`
+     (a complete and an incomplete count, and a carry with a changed, a
+     fresh and a gone paragraph)
 
    The negative half is enforced separately, by
    `wire_surface_stability.rs::NEGATIVE_VALIDATION` and
@@ -565,11 +607,37 @@ promises it does not make and enforcement that does not exist.
      sha256, a reference outside `$defs`)
    - Simulation schedule — `the_schedule_schema_rejects_what_no_host_writes`
      (twelve changes to a schedule of the kit it first shows valid)
+   - Authoring extraction —
+     `test_a_recognised_block_must_say_how_sure_it_is_and_a_text_block_must_not`
+   - Authoring conversion —
+     `test_the_extraction_it_is_of_is_named_by_a_revision_and_not_by_anything_else`
+   - Scope —
+     `test_a_scope_the_code_refuses_the_schema_refuses_and_the_nearest_good_one_both_take`
+   - Ledger —
+     `test_a_ledger_the_code_refuses_the_schema_refuses_and_the_nearest_good_one_both_take`
+   - Ledger report — `test_the_ledger_report_schema_rejects_what_the_check_does_not_write`
+     (eleven changes to an incomplete count it first shows valid)
+   - Carry report — `test_the_carry_report_schema_rejects_what_the_carry_does_not_write`
+     (nine changes to a carry it first shows valid)
 
    The authoring grammar is in neither table because it is not validated
    by a test: `forge::xsd_validator` validates input documents against
    `sce-forge.xsd` on the production path, before codegen, which is the
    stronger property where it holds.
+
+   Six schemas in `tools/authoring/schema/` are no surface and are in
+   neither table: `interface-model.v1.schema.json`,
+   `conventions.v1.schema.json` and `examples.v1.schema.json` (a
+   pack's inputs), `binding.v1.schema.json` (written beside a
+   specification), `decisions.v1.schema.json` (the owner's record of
+   answers) and `requirement-lineage.v1.schema.json` (kept beside a
+   requirement manifest). Each is an input the authoring tools read, and
+   none declares a status. The reverse walk takes them from
+   `wire_surface_stability.rs::NOT_SURFACES`, each with its reason, and
+   `a_schema_that_is_no_surface_declares_no_status_and_is_named_in_the_registry`
+   holds each to declaring no status and to being named here. Making one a
+   surface is its own decision: a status, a row and its tests, in one
+   commit.
 
    Stated as the producer states it, because this paragraph used to
    claim **every input document** and that is a promise the code does

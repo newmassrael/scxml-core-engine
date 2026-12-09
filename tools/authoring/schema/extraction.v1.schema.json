@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sce.dev/schemas/authoring/extraction.v1.schema.json",
   "title": "Extraction",
-  "description": "What one extractor made of one member of an original document: the blocks in the order they sit, and the list of what it could not carry. Every format is read into this one form, so that the comparison, the review and the coverage count read blocks and nothing else (docs/adr/0026-a-conversion-is-held-to-the-original-block-by-block.md, docs/adr/0036-the-ai-loop-runs-jobs-of-any-kind-and-what-a-kind-needs-is-declared.md). A block read from the document's own text carries no confidence, and a block read from an image always carries one: recognition is never reported as exact.",
+  "description": "What one extractor made of one member of an original document: the blocks in the order they sit, and the list of what it could not carry. Every format is read into this one form, so that the comparison, the review and the coverage count read blocks and nothing else (docs/adr/0026-a-conversion-is-held-to-the-original-block-by-block.md, docs/adr/0036-the-ai-loop-runs-jobs-of-any-kind-and-what-a-kind-needs-is-declared.md). A block read from the document's own text carries no confidence, and a block read from an image always carries one: recognition is never reported as exact. Its stability status, and what that obliges a reader to do, are in SCE_WIRE_CONTRACTS.md.",
   "x-sce-schema-status": "pre-release",
   "type": "object",
   "required": ["v", "extractor", "extractor_version", "member", "blocks"],

@@ -78,6 +78,13 @@
         "docs/SCE_ACCEPTED_SUBSET.md",
         "schemas/**",
         "apis/**",
+        # The authoring tools' schemas and the tests of theirs that
+        # `wire_surface_stability` walks and reads each named test from.
+        "tools/authoring/schema/**",
+        "tools/authoring/tests/test_the_extraction_schema_says_what_the_code_enforces.py",
+        "tools/authoring/tests/test_a_conversion_is_one_form_and_is_made_and_checked_from_the_command_line.py",
+        "tools/authoring/tests/test_the_scope_and_ledger_schemas_say_what_the_code_enforces.py",
+        "tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py",
         "tests/json_text/**",
         "tests/durations/**",
         "tests/document_stem/**",

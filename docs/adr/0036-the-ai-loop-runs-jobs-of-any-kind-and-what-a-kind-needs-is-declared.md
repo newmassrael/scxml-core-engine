@@ -58,7 +58,7 @@ Code, Codex, a model server, a program) knows nothing of which kinds it is asked
 
 - The contract: bytes of one member, the limits of the jail, and a way to say what it is doing, in; an
   extraction out, as the schema of the extraction fixes it (a `pre-release` surface, listed in
-  `SCE_WIRE_CONTRACTS.md` when it exists). An extractor never calls a model and never opens a path.
+  `SCE_WIRE_CONTRACTS.md`). An extractor never calls a model and never opens a path.
 - An extractor declares, as data: the formats it reads (a suffix and a sniff of the first bytes, because
   a suffix is a claim), the ways of reading it gives (`text-layer`, and for a mixed document the unit it
   chooses by, a page), what it needs to run (nothing, or a named pack), and the limits it asks of the
@@ -252,7 +252,10 @@ of many pages), as step 6 says. In order:
 - Generation moves behind the contract before conversion is built on it, so the first user of the new
   seams is the work that already has the most tests; a regression shows there.
 - The wire surfaces this adds (an extraction, a job record, a kind declaration) are `pre-release` in
-  `SCE_WIRE_CONTRACTS.md` when they exist.
+  `SCE_WIRE_CONTRACTS.md` when they exist. The extraction is registered there (2026-12-09), with the
+  conversion it is made into: each a `pre-release` row, its status held to `SCHEMA_STATUS` in its
+  module, and named by its revision instead of a `generator` stamp. A job record and a kind declaration
+  are kept by no schema file yet, so neither has a row.
 
 ## Not decided here
 

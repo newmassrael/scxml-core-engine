@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sce.dev/schemas/authoring/ledger-report.v1.schema.json",
+  "title": "Ledger report",
+  "description": "SCE's count of a ledger against the extraction it names, as `check-ledger --json` prints it (docs/adr/0040-a-document-is-divided-among-specs-and-every-paragraph-has-a-place.md): how many paragraphs with words there are and where they went, by id which went nowhere, which went both into a spec and out of the document, and which went to several specs, and the spec destinations given no paragraph with words. A ledger cannot make it for itself, which is why it is a form of its own. The extraction and the ledger are named by their revisions, the SHA-256 of their canonical texts, and the report says no word of the document. Its stability status, and what that obliges a reader to do, are in SCE_WIRE_CONTRACTS.md.",
+  "x-sce-schema-status": "pre-release",
+  "type": "object",
+  "required": [
+    "extraction",
+    "ledger",
+    "complete",
+    "words",
+    "in_specs",
+    "left_out",
+    "unplaced",
+    "contradicting",
+    "shared",
+    "empty",
+    "destinations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "extraction": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "ledger": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "complete": {
+      "description": "No paragraph with words is unplaced, none contradicts and no spec is empty: what the count says, never what the ledger says of itself.",
+      "type": "boolean"
+    },
+    "words": {
+      "description": "The blocks of the extraction that have words: what has to have a place.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "in_specs": {
+      "description": "Of them, those in at least one spec's allotment.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "left_out": {
+      "description": "Of them, those left out and in no spec.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "unplaced": {
+      "$ref": "#/$defs/blocks"
+    },
+    "contradicting": {
+      "$ref": "#/$defs/blocks"
+    },
+    "shared": {
+      "$ref": "#/$defs/blocks"
+    },
+    "empty": {
+      "description": "The indexes, in the ledger's order, of the spec destinations given no paragraph with words.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "uniqueItems": true
+    },
+    "destinations": {
+      "description": "One count for each allotment, in the ledger's order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/count"
+      }
+    }
+  },
+  "$defs": {
+    "blocks": {
+      "description": "Ids of blocks of the extraction, each once, in its order (which a schema cannot say).",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "count": {
+      "type": "object",
+      "required": [
+        "to",
+        "blocks",
+        "with_words"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "to": {
+          "$ref": "#/$defs/destination"
+        },
+        "reason": {
+          "description": "Why the part was left out, as the ledger says it; only what is left out has one, and it always does.",
+          "type": "string",
+          "maxLength": 1000
+        },
+        "blocks": {
+          "description": "The blocks of the allotment; an allotment holds at least one.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "with_words": {
+          "description": "Of them, those with words.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "if": {
+        "properties": {
+          "to": {
+            "properties": {
+              "kind": {
+                "const": "left-out"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    },
+    "destination": {
+      "oneOf": [
+        {
+          "description": "A spec that exists, by the id the specs folder gave it.",
+          "type": "object",
+          "required": [
+            "kind",
+            "spec"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "spec"
+            },
+            "spec": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,79}$"
+            }
+          }
+        },
+        {
+          "description": "A spec to be made when the division is confirmed, by the title the owner gave it.",
+          "type": "object",
+          "required": [
+            "kind",
+            "title"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "new"
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "description": "Out of the document, on purpose.",
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "left-out"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
