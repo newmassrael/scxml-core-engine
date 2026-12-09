@@ -144,9 +144,13 @@ fn a_peers_macrostep_that_reads_no_limit_is_held_to_a_number() {
 /// The shared list counts a refusal by a sum that cannot fail as the peers do,
 /// and its macrostep still has no length: the `record_list.close` its handler
 /// of `error.execution` queues stages a change, whose clock and room fail by
-/// design and raise `error.execution` again. The bound reads the events by
-/// name, so the cycle stands though a run of it ends after one turn. Turns red
-/// when the close is made total: the list then joins `PEERS` with a budget.
+/// design and raise `error.execution` again. The handler and the close are
+/// both written in `open`, the list's one state, which no microstep leaves, so
+/// the chain the bound follows from state to state returns to the handler
+/// whatever `spoiled` holds, though a run of it ends after one turn. Turns red
+/// when the cycle goes. A length is not what follows: an unwind alone can queue
+/// an announce for each of its 1024 entries and 512 undo records, past the
+/// 65535 events a queue counts.
 #[test]
 fn the_shared_lists_close_keeps_the_cycle_its_handler_of_an_error_starts() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stdlib/shared/record_list.scxml");
