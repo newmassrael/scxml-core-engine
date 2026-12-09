@@ -1473,6 +1473,14 @@ impl At {
             return Ok(Some(self.substituted(&ty)?.to_string()));
         }
         let local = node.tag_name().name();
+        // The budget of a call a generic writes over its bound parameters, at
+        // their arguments (docs/adr/0169, D2 item 5).
+        if sce_element && local == "budget" && attr.name() == "ticks" {
+            return Ok(crate::forge::budget::DeclaredBudget::at_arguments(
+                value,
+                &|name| self.bounds.get(name).copied(),
+            ));
+        }
         // The bound a generic hands its own import, and the most passes a
         // loop of it takes, a parameter or an expression of them, as its
         // number (docs/adr/0192, D1 and D4; docs/adr/0169, D2).

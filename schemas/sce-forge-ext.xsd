@@ -3171,16 +3171,18 @@
   <!-- docs/adr/0169, D2 item 5: the most ticks a call of an algorithm (inside
        <sce:signature>) or a macrostep of a statechart (a child of <scxml>) may
        cost, in place of the default budget of its kind: a positive number, or
-       a term of named limits (name=N) joined by + and *, with parentheses.
-       The pattern admits the characters of either; the parser reads the term,
-       holds its value at the build's limits to 64 bits and refuses a spelling
-       of neither (sce-build/src/forge/budget.rs). -->
+       a term of named limits (name=N) joined by + and *, with parentheses,
+       and in a generic algorithm's signature of its bound parameters ($N)
+       too. The pattern admits the characters of any of them; the parser reads
+       the term, holds its value at the build's limits to 64 bits and refuses
+       a spelling of none, and a parameter in a document that declares none
+       (sce-build/src/forge/budget.rs). -->
   <xs:element name="budget">
     <xs:complexType>
       <xs:attribute name="ticks" use="required">
         <xs:simpleType>
           <xs:restriction base="xs:string">
-            <xs:pattern value="[0-9a-z_=+*() ]+"/>
+            <xs:pattern value="[0-9A-Za-z_$=+*() ]+"/>
           </xs:restriction>
         </xs:simpleType>
       </xs:attribute>

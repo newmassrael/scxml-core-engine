@@ -22,12 +22,15 @@ use std::path::{Path, PathBuf};
 
 use sce_build::forge::budget::DeclaredBudget;
 use sce_build::forge::cost_term::{
-    check, document_cost, AlgorithmCost, ImportCost, DEFAULT_CALL_BUDGET,
+    check, check_generic, document_cost, AlgorithmCost, ImportCost, DEFAULT_CALL_BUDGET,
 };
 use sce_build::forge::diagnostic::{DiagnosticCode, Stage, ToDiagnostics};
-use sce_build::forge::model::{ForgeDocument, ParsedForge};
+use sce_build::forge::import_source::{imported_src, ImportFailure};
+use sce_build::forge::model::{AlgorithmModel, ForgeDocument, ParsedForge};
 use sce_build::forge::parser::parse_forge_with_imports;
 use sce_build::forge::static_js::lower_algorithm_document;
+use sce_build::forge::type_param::{Arguments, BoundArgument};
+use sce_build::forge::value_type::Bound;
 use sce_build::generator::Language;
 use sce_build::limits::Limits;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
@@ -464,5 +467,181 @@ fn a_budget_that_states_no_positive_number_is_refused() {
             "{ticks}: {}",
             refused.error
         );
+    }
+}
+
+/// A generic `walk` of `data`, `$N` bytes, its body a walk of them, whose
+/// term is `5*|data| + 6` as `a_walk_costs_its_length_times_one_round` counts
+/// it; `<sce:budget ticks="{ticks}">` in its signature where `budget` names
+/// one.
+fn walk(budget: Option<&str>) -> String {
+    let budget = budget
+        .map(|ticks| format!("    <sce:budget ticks=\"{ticks}\"/>\n"))
+        .unwrap_or_default();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="walk" version="1.0">
+  <sce:bound-param name="N"/>
+  <sce:signature>
+    <sce:param name="data" type="bytes[$N]"/>
+    <sce:return type="uint16"/>
+{budget}  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint16" init="0"/>
+    <sce:foreach item="b" in="data">
+      <sce:assign target="s" expr="s ^ b"/>
+    </sce:foreach>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// The algorithm of the document `parsed`.
+fn algorithm_of(parsed: &ParsedForge) -> &AlgorithmModel {
+    match &parsed.document {
+        ForgeDocument::Algorithm(model) => model,
+        other => panic!("an algorithm, got {:?}", other.kind()),
+    }
+}
+
+/// The instance of the generic `text`, written into `dir` as `file`, at
+/// `N` = `n`, read as every reader of an imported document reads it.
+fn instance_at(dir: &Path, file: &str, text: &str, n: u32) -> ParsedForge {
+    std::fs::write(dir.join(file), text).expect("write the generic");
+    let arguments = Arguments {
+        bounds: vec![BoundArgument {
+            name: "N".to_string(),
+            bound: Bound::of(n),
+            line: None,
+        }],
+        ..Arguments::default()
+    };
+    match imported_src(dir, file, &arguments) {
+        Ok(read) => read.parsed.expect("an instance is a forge document"),
+        Err(ImportFailure::Refused(refused)) => panic!("the instance is refused: {refused:?}"),
+        Err(ImportFailure::Unread(error)) => panic!("the instance reads: {error}"),
+    }
+}
+
+/// The code of the refusal of a call of `model` past its budget, which must
+/// be refused.
+fn refused_code(model: &AlgorithmModel) -> DiagnosticCode {
+    check(model, &[])
+        .expect_err("the call is past its budget")
+        .to_diagnostics()
+        .remove(0)
+        .code
+}
+
+/// A generic's budget is a term of its bound parameters, and its cost is
+/// compared with it once, coefficient by coefficient, where it is read: `walk`
+/// costs `5*$N + 6`, within `8 * $N + 16` at every `N`, so its instance at
+/// 4000000 bytes, 20000006 ticks, is within the 32000016 it writes there, where
+/// the instance of the same generic without a budget is past the default of a
+/// call, 2^24.
+#[test]
+fn a_generic_is_compared_once_with_a_budget_of_its_parameters() {
+    let budgeted = walk(Some("8 * $N + 16"));
+    let generic = parse(&budgeted);
+    let model = algorithm_of(&generic);
+    let budget = model
+        .signature
+        .budget
+        .as_ref()
+        .expect("the declared budget");
+    assert!(budget.over_parameters());
+    assert_eq!(budget.form().to_string(), "8 * $N + 16");
+    check_generic(model).expect("5*N + 6 is within 8*N + 16 at every N");
+    check(model, &[]).expect("a budget of the parameters is no number to judge the generic by");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let n = 4_000_000_u32;
+    let term = 5 * u128::from(n) + 6;
+    assert!(term > u128::from(DEFAULT_CALL_BUDGET));
+    let instance = instance_at(dir.path(), "budgeted.scxml", &budgeted, n);
+    let model = algorithm_of(&instance);
+    assert_eq!(
+        model.signature.budget,
+        Some(DeclaredBudget::of(8 * u64::from(n) + 16)),
+        "the instance writes the budget as its number at its argument"
+    );
+    if let Err(refused) = check(model, &[]) {
+        panic!("{term} ticks are within the instance's budget: {refused}");
+    }
+
+    let instance = instance_at(dir.path(), "unbudgeted.scxml", &walk(None), n);
+    assert_eq!(
+        refused_code(algorithm_of(&instance)),
+        DiagnosticCode::ObligationCostOverBudget
+    );
+}
+
+/// A generic whose term is not at most its budget coefficient by coefficient is
+/// judged on each instance, as the document it is: `5*$N + 6` is not at most
+/// `4 * $N + 100` everywhere, so the generic is read, its instance at 10 is
+/// within its 140 ticks, and its instance at 1000 is past its 4100.
+#[test]
+fn a_generic_its_budget_does_not_dominate_is_judged_on_each_instance() {
+    let text = walk(Some("4 * $N + 100"));
+    let generic = parse(&text);
+    check_generic(algorithm_of(&generic)).expect("judged on each instance, not here");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let small = instance_at(dir.path(), "small.scxml", &text, 10);
+    if let Err(refused) = check(algorithm_of(&small), &[]) {
+        panic!("56 ticks are within 140: {refused}");
+    }
+    let large = instance_at(dir.path(), "large.scxml", &text, 1000);
+    assert_eq!(
+        refused_code(algorithm_of(&large)),
+        DiagnosticCode::ObligationCostOverBudget
+    );
+}
+
+/// A generic whose cost reads no parameter, held to a budget that reads none,
+/// costs the same at every instance: past its budget it is refused where it is
+/// read, with no instance. A loop of 1000 passes costs 7008 ticks, past 4096.
+#[test]
+fn a_generic_whose_cost_reads_no_parameter_is_refused_where_it_is_read() {
+    let text = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="counted" version="1.0">
+  <sce:bound-param name="N"/>
+  <sce:signature>
+    <sce:param name="data" type="bytes[$N]"/>
+    <sce:return type="uint16"/>
+    <sce:budget ticks="4096"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="s" type="uint16" init="0"/>
+    <sce:while cond="s &lt; 1000" max-iter="1000">
+      <sce:assign target="s" expr="s + 1"/>
+    </sce:while>
+    <sce:return expr="s"/>
+  </sce:body>
+</scxml>
+"#;
+    let refused = match parse_forge_with_imports(text, LABEL) {
+        Ok(_) => panic!("a generic past its budget at every instance is read"),
+        Err(refused) => refused,
+    };
+    let record = refused.error.to_diagnostics().remove(0);
+    assert_eq!(
+        record.code,
+        DiagnosticCode::ObligationCostOverBudget,
+        "{}",
+        refused.error
+    );
+    let value = FRAME + 1 + 1001 * 3 + 1000 * 4;
+    assert_eq!(record.actual.as_deref(), Some(value.to_string().as_str()));
+
+    // The same body, held to a budget of its parameter, is judged on its
+    // instances, and the generic is read.
+    let deferred = parse(&text.replace(r#"ticks="4096""#, r#"ticks="4096 * $N""#));
+    if let Err(refused) = check_generic(algorithm_of(&deferred)) {
+        panic!("a budget of the parameter defers the judgement: {refused}");
     }
 }

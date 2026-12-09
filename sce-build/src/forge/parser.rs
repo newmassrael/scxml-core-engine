@@ -734,6 +734,22 @@ pub fn parse_forge_with_imports_and_plugin(
         parameters.residual =
             crate::forge::check_once::check(&root, content, label, kind, &parameters)?;
     }
+    // docs/adr/0169, D2 item 5: the cost of a call of a generic compared with
+    // its budget once, where it is read, so a refusal needs no instance. A
+    // generic that imports, or takes a type or an algorithm parameter, is
+    // judged on each instance alone (`cost_term::check_generic` says why).
+    if parameters.forms.is_empty()
+        && !parameters.bounds.is_empty()
+        && parameters.types.is_empty()
+        && parameters.algorithms.is_empty()
+        && imports.is_empty()
+    {
+        if let crate::forge::model::ForgeDocument::Algorithm(algorithm) = &document {
+            let at = sce_children(&root, "signature").next().unwrap_or(root);
+            crate::forge::cost_term::check_generic(algorithm)
+                .map_err(|refused| located(&at, diag, refused))?;
+        }
+    }
 
     Ok(Some(ParsedForge {
         document,
@@ -15818,7 +15834,7 @@ pub(crate) fn parse_algorithm_signature(
                         },
                     ));
                 }
-                budget = Some(read_budget_ticks(&child, doc_name)?);
+                budget = Some(read_budget_ticks(&child, doc_name, true)?);
             }
             other => unreachable!("sce_children_among yields only {signature:?}, not {other}"),
         }
@@ -15836,11 +15852,14 @@ pub(crate) fn parse_algorithm_signature(
 /// `<sce:budget ticks="N"/>`: the most ticks a call of an algorithm, or a
 /// macrostep of a statechart, may cost (docs/adr/0169, D2 item 5), a positive
 /// number held to 64 bits or a term of named limits read at the build's limits
-/// ([`crate::forge::budget`]). A budget is the claim a reviewer reads, so a
-/// spelling neither takes is refused rather than read as the default.
+/// ([`crate::forge::budget`]), and in an algorithm's signature, where
+/// `parameters` holds, a term of the generic's bound parameters too. A budget
+/// is the claim a reviewer reads, so a spelling none of them takes is refused
+/// rather than read as the default.
 pub(crate) fn read_budget_ticks(
     node: &roxmltree::Node,
     doc_name: &str,
+    parameters: bool,
 ) -> Result<crate::forge::budget::DeclaredBudget, Located<ForgeError>> {
     let Some(raw) = node.attribute("ticks") else {
         return Err(located(
@@ -15852,7 +15871,12 @@ pub(crate) fn read_budget_ticks(
             },
         ));
     };
-    crate::forge::budget::DeclaredBudget::read(raw).ok_or_else(|| {
+    let read = if parameters {
+        crate::forge::budget::DeclaredBudget::read_admitting_parameters(raw)
+    } else {
+        crate::forge::budget::DeclaredBudget::read(raw)
+    };
+    read.ok_or_else(|| {
         located(
             node,
             doc_name,
