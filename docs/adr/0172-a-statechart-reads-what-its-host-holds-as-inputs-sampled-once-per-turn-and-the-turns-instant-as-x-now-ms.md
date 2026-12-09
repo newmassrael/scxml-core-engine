@@ -32,7 +32,8 @@
 - Amended 2026-11-30: D6, the values the model chooses an input and `_x.now_ms` from, and what is refused.
 - Built 2026-12-08: step 6 for `_x.now_ms` in the module of a `sce-static` document (D6, "Built 2026-12-08"), and
   D3's one clock where a property is judged (D6, "Built 2026-12-08 (one clock)"). Built 2026-12-09: the same clock in
-  the timed module (D6, "Built 2026-12-09 (one clock in the timed module)").
+  the timed module (D6, "Built 2026-12-09 (one clock in the timed module)"), and the timed module written with an
+  exploration and judged by TLC (D6, "Built 2026-12-09 (the timed module judged)").
 - Date: 2026-11-30
 - Amends (each gains an "Amended by: ADR 0172" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15 (the `sce-static` data model): `sce:direction="in"` on a statechart's
@@ -226,8 +227,8 @@ A send whose instant no moment named reaches waits for ever (`TimeEnded`). That 
 machine that waits, so a progress guarantee is excused by it as it is by the most events (`BoundReached`), and the
 verdict that holds names the moments as its bound. A `delayexpr` that reads `_x.now_ms` is a count like any other,
 read as the build reads it (`delay_count`), so `(t - _x.now_ms) + 'ms'` is translated wherever moments are named and
-refused by `INSTANT` only where none is, as every other read of the instant is: `sce-codegen model`, which is given
-no exploration, refuses it still. A last moment past 214748362 is a problem of the exploration where a send waits,
+refused by `INSTANT` only where none is, as every other read of the instant is: `sce-codegen model` refuses it where
+it is given no exploration. A last moment past 214748362 is a problem of the exploration where a send waits,
 since the delay is read up to the last moment within TLC's integers. The fixture is
 `sce-build/tests/fixtures/formal_properties/watch.scxml`: a timer that never comes before its time, never once
 cancelled, in the instant it was asked for only where its delay was computed as nothing, and in the end unless the
@@ -244,11 +245,27 @@ turn opens at passes too, and never past the last moment (`ClockEnded`); where n
 where the clock ends is excused the coming due each send is owed (`LeftAtClockEnd`), as the properties module excuses
 it (`TimeEnded`). A machine whose model holds no instant has the timed module it had, word for word, so the committed
 timed modules of the W3C corpus do not move. `sce-build/src/formal/document_model.rs` writes it
-(`timed_operators`), held by `a_timed_module_reads_the_turns_instant_on_its_clock`. Not built: a command that writes
-such a timed module for a checker. `sce-codegen model --timed` is given no exploration, so it refuses a document that
-reads the instant (`INSTANT`), and no models manifest names one; until a command writes one, TLC has judged no timed
-module that holds the instant. A machine that reads no instant has no clock in its properties module either, and its
-sends come due at any moment, as before.
+(`timed_operators`), held by `a_timed_module_reads_the_turns_instant_on_its_clock`. A machine that reads no instant has
+no clock in its properties module either, and its sends come due at any moment, as before.
+
+**Built 2026-12-09 (the timed module judged).** `sce-codegen model` takes the exploration of the machine
+(`--exploration`, the flag and the reading of `formal properties`): the machine is read as the build the exploration
+names, and each module, the timed one among them, is given what the exploration names, the moments of `_x.now_ms`
+with the rest. An exploration of another machine, of a deployment, or that names no variant of a machine written
+against a feature model is refused as `formal properties` refuses it (`formal/declaration`), and `--outside` and
+`--features` beside it are a misuse of the command, since the exploration names both. That a turn opens at the
+instant on the clock is a part of the timed module (`ClockOpensTurns`, ADR 0115 D5's part taken out in turn), written
+only where the model holds the instant. The document is `docs/formal/documents/alarm_clock.scxml`, which keeps the
+instant of its start and passes where the ring it sends itself a second later comes due in a turn a second later or
+more; its exploration names the moments 0 and 1000. `docs/formal/models.json` judges its timed module,
+`AlarmClockTimed`, written by `scripts/regen_all_committed_trees.sh formal-models`, and the formal-models gate runs
+it under TLC: with every part in, the session never fails and the module refines Appendix D (`TimedRefines`), a
+start at the last moment leaving the ring where the clock ends (`LeftAtClockEnd`); with `ClockOpensTurns` taken out
+the ring may come due at the start's own instant and the session fails, the promise kept, since the untimed module
+chooses the instant of each turn among the moments named; without the fairness of `TimedLiveSpec` the promise is
+broken. `sce-build/tests/formal_judge.rs` holds the command to the exploration it is given
+(`a_timed_module_that_reads_the_instant_is_written_with_its_exploration`,
+`an_exploration_the_model_is_given_is_of_its_machine_alone`).
 
 ### D7. Lanes
 
