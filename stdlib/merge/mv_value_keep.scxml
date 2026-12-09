@@ -12,9 +12,9 @@
   the text the record was given, which the caller assigned into the record's
   `text` field and which was refused there if it did not fit.
 
-  The result keeps the order of `values` and holds at most 512 values; past that the
-  bounded backends fail and the heap backends grow, so a host keeps its registers
-  within it.
+  The result keeps the order of `values` and holds at most 512 values; one more
+  fails `capacity-exceeded` on every backend, so a host keeps its registers within
+  it.
 
   values {(1,1)@(100,0,7)}, held (1,1)@(102,0,9) →
   {(1,1)@(100,0,7), (1,1)@(102,0,9)} · held (1,1)@(100,0,7) → values.

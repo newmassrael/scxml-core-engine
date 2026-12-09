@@ -14,9 +14,8 @@
   applying it once, and two writes to one place in either order leave the
   later. That is what lets every replica end with the same cells.
 
-  The result holds at most 256 cells (SCE_FORGE.md §4.12); past that the
-  bounded backends fail and the heap backends grow, so a host keeps its grid
-  within it.
+  The result holds at most 256 cells (SCE_FORGE.md §4.12); one more fails
+  `capacity-exceeded` on every backend, so a host keeps its grid within it.
 
   cells {(1,1)=5@100/0/7}, write (1,1)=9@150/0/9 → {(1,1)=9@150/0/9} ·
   write (1,1)=9@90/0/9 → {(1,1)=5@100/0/7} · write (2,1)=9@90/0/9 → both.

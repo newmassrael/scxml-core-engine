@@ -9,9 +9,9 @@
 //
 // Every decision is a call into the generated standard rules (`sce:std/mesh`); what this adds is the
 // state they are applied to, kept per sender, and the envelopes themselves while they are held. The
-// ordering rules keep at most 256 held envelopes on the bounded backends and grow on the heap
-// backends (stdlib/mesh/ordering_hold.scxml), so this one, a heap backend, has no full hold to
-// report.
+// ordering rules keep at most 256 held envelopes on every backend (stdlib/mesh/ordering_hold.scxml),
+// and one more held ahead of sequence fails the rule `capacityExceeded`, which this one answers as
+// `AdmitError.rule`.
 
 import SceForgeRuntime
 

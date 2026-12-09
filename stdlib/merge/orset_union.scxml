@@ -13,9 +13,9 @@
   is the result. The order is `a`'s, then `b`'s new entries in `b`'s order:
   the value of the set does not depend on it.
 
-  The result holds at most 1024 entries (SCE_FORGE.md §4.12); past that the
-  bounded backends fail and the heap backends grow, so a host keeps its
-  sets within it. The comparison is O(len(a) · len(b)), which a set this
+  The result holds at most 1024 entries (SCE_FORGE.md §4.12); one more
+  fails `capacity-exceeded` on every backend, so a host keeps its sets
+  within it. The comparison is O(len(a) · len(b)), which a set this
   small affords.
 
   a {1@(100,0,7)}, b {1@(100,0,7), 2@(101,0,9)} → {1@(100,0,7), 2@(101,0,9)}.

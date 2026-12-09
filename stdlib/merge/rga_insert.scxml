@@ -15,9 +15,9 @@
   put at the end rather than lost, and a host that wants to count it asks
   rga_holds before it inserts.
 
-  The result holds at most 256 elements (SCE_FORGE.md §4.12); past that the
-  bounded backends fail and the heap backends grow, so a host keeps its
-  array within it.
+  The result holds at most 256 elements (SCE_FORGE.md §4.12); one more
+  fails `capacity-exceeded` on every backend, so a host keeps its array
+  within it.
 
   nodes {1 after 0}, node 2 after 1 → {1, 2} · node 3 after 1 → {1, 3, 2}
   (3 is larger than 2) · node 2 again → unchanged.

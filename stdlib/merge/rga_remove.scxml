@@ -11,9 +11,9 @@
   The marks are a set of ids. A host shows the elements of the array whose id
   is not in it.
 
-  The result holds at most 256 marks (SCE_FORGE.md §4.12); past that the
-  bounded backends fail and the heap backends grow, so a host keeps its
-  marks within it.
+  The result holds at most 256 marks (SCE_FORGE.md §4.12); one more fails
+  `capacity-exceeded` on every backend, so a host keeps its marks within
+  it.
 
   gone {5}, removal 7 → {5, 7} · removal 5 → {5}.
 -->
