@@ -3620,8 +3620,6 @@ SKIP_CONDITIONS = {
     "sce-build/tests/c11_session_identity.rs": (("tool",), "a C compiler"),
     "sce-build/tests/cmake_option_guard_scope.rs": (("tool",), "cmake"),
     "sce-build/tests/codegen_binary_resolution.rs": (("tool",), "cmake"),
-    "sce-build/tests/forge_conformance.rs": (
-        ("declared",), "the writer of the golden files, run by name"),
     "sce-build/tests/formal_judge.rs": (
         ("tool",), "the pinned Java, TLC, Apalache and TLAPS (sce-codegen formal install)"),
     "sce-build/tests/mutation_a_binary_that_dies_is_not_a_survivor.rs": (("tool",), "kill(1)"),
