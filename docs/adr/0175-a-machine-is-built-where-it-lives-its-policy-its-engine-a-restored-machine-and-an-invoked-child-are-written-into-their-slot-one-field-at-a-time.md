@@ -283,9 +283,24 @@ Fixed (2026-12-09), three of the sites that were left, by the same rule:
   maps (`void f(T *made, const U *value)`) and writes the value where the place stands, each element or case
   record written by the same rule. An adapter that answers a union writes it into the value it answers.
 
+Fixed (2026-12-09), an algorithm's contract, by the same rule (`SCE_FORGE.md` §3.4.1 and §4.12): a C11
+algorithm holds no record, union or optional record of its caller's in its frame. It is lent each it takes by a
+const pointer, read through it, and handed on as the pointer it was lent; it writes a record, a union or an
+optional record it returns, and any value of one that may fail, through a `T *sce_out_` its caller hands it after
+the arguments. Its arguments are `(in..., [maps], out, [work], [failure])`: a list, a byte string, a text built in
+a buffer and a map are written into the caller's destination as before, and declare no `sce_out_`. One that may
+fail answers `bool` and records its failure in the caller's `sce_forge_algorithm_failure_t *`, last; one that
+cannot answers `void` where it writes through `sce_out_`. Its `_result_t` is gone. A caller writes the value
+where a statement names a place, the local it declares, the place it assigns or its own `sce_out_` where it
+returns the call whole, and an expression reads a narrow value of one that may fail through `<symbol>_take`,
+declared after the function. A call of one that writes a wide value inside an expression, and a wide argument no
+place holds, are refused by name. A statechart's adapter makes the algorithm's record where it holds it and lends
+it by its address, and writes what the algorithm writes into a local of its own.
+
 What is left builds a value of a bound in a frame by the contract of what it calls, not by the machine's own
-spelling, each to be removed by its own record: an adapter's and an algorithm's result returned by value, and a
-seam's argument and a map's value held in a local while the call is made.
+spelling, each to be removed by its own record: an adapter's own result returned by value to the machine, the
+record an adapter makes in the algorithm's type and the value it takes back, each a local of the adapter while the
+call is made, and a seam's argument and a map's value held in a local while the call is made.
 
 Held by tests: `c11_renders_into_a_buffer_of_the_templates_longest_text` (no compound literal of the bound, the
 buffer a member of the scratch), `a_text_is_lifted_into_the_union_by_its_reader` (the lifted value a member of the
@@ -311,6 +326,12 @@ three sites fixed after it: `c11_writes_a_whole_value_where_its_place_stands` (t
 `c11_maps_the_machines_union_into_the_units_and_back` (a value made and a crossing), and
 `c11_integration_a_wide_case_and_a_choice_are_written_where_they_stand`, whose machine starts a union at a case
 of a text of 262141 bytes and takes an optional text of that bound by a choice, on a thread of a 128 KiB stack.
+The algorithm's contract: `a_c11_algorithm_is_lent_its_wide_values_and_writes_them_where_its_caller_holds_them`
+(the signatures, the place each caller names, the `_take`, the refusals and the adapter),
+`a_c11_algorithm_narrows_a_union_by_its_tag`, `an_optional_record_is_held_read_and_written_where_proven`, the
+golden `tests/forge/expected/algorithm_checked_arith.c.h`, and
+`c11_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack`, whose algorithms take, hand on and write
+back a record of a text of 262141 bytes and read a field of it on a thread of a 128 KiB stack.
 
 ## Alternatives considered
 
