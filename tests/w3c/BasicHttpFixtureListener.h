@@ -4,7 +4,6 @@
 #pragma once
 
 #include <memory>
-#include <optional>
 #include <string>
 
 namespace SCE {
@@ -65,13 +64,6 @@ public:
      * answer is raised by HttpEventTarget, and nothing is installed here.
      */
     void deliverTo(std::shared_ptr<IEventRaiser> raiser);
-
-    /**
-     * @brief Why this build runs no BasicHTTP fixture, or nothing when it runs them
-     *
-     * Under ThreadSanitizer the listener's threads and getaddrinfo cannot run.
-     */
-    static std::optional<std::string> whyThisBuildServesNone();
 
 private:
 #ifndef __EMSCRIPTEN__

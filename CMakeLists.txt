@@ -355,9 +355,8 @@ endif()
 
 # Sanitizer options for Debug builds.
 # ThreadSanitizer is a host-native build: `cmake -DENABLE_TSAN=ON` (see
-# scripts/build_tsan.sh). No container is required — TSAN is a compiler
-# instrumentation and the tests skip the HTTP paths that are incompatible
-# with it via SCE::Test::Utils::isThreadSanitizerBuild().
+# scripts/build_tsan.sh). No container is required: TSAN is a compiler
+# instrumentation, and every test runs under it, the BasicHTTP ones included.
 #
 # The sanitizers are SCE's own build's (SCE_IS_TOP_LEVEL). A sanitizer is a
 # setting of the whole program: the archives SCE builds, compiled with one,

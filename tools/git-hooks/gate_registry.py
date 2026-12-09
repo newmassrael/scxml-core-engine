@@ -3177,9 +3177,6 @@ SKIP_CONDITIONS = {
     "sce-specs/tests/figures.rs": (("tool",), "the generator SCE_CODEGEN names"),
     "tests/engine/SessionManagementTest.cpp": (
         ("platform",), "WASM's synchronous mode runs no concurrent operation"),
-    "tests/integration/EventSchedulingTest.cpp": (("platform",), "ThreadSanitizer, under which no HTTP case runs"),
-    "tests/integration/HttpEventTargetTest.cpp": (("platform",), "ThreadSanitizer, under which no HTTP case runs"),
-    "tests/integration/SCXMLEventTest.cpp": (("platform",), "ThreadSanitizer, under which no HTTP case runs"),
     "tests/integration/WhatAnotherThreadPostsEntersThroughTheInboxAotTest.cpp": (
         ("platform",), "a release build, which makes no owner check"),
     "tests/integration/WhatAnotherThreadPostsEntersThroughTheInboxTest.cpp": (
@@ -3188,11 +3185,6 @@ SKIP_CONDITIONS = {
         ("declared",), "ten thousand sessions take minutes; run by name"),
     "tests/server/tests/group_commit_throughput.rs": (
         ("declared",), "a measurement recorded in docs/SCE_SERVER_DEPLOY.md, not a gate"),
-    "tests/w3c/ComprehensiveInteractiveTest.cpp": (
-        ("platform",), "ThreadSanitizer, under which the BasicHTTP listener's threads and "
-        "getaddrinfo cannot run (the W3C runner's rule, BasicHttpFixtureListener); a fixture "
-        "that cannot be found, loaded or started fails, unless its manual verifier judges "
-        "the refusal at load its conformant outcome (test 301)"),
     "tests/w3c/TXMLConverterTest.cpp": (
         ("platform",), "WASM, where pthread and exceptions together are unstable under EXPECT_THROW"),
     "tools/authoring/tests/": (
