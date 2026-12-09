@@ -2663,3 +2663,33 @@ host opened was closed as unclaimed when it opened, every row of it was discarde
 - **What the rule leaves to the model.** A transition that takes the open in a state the machine is not in when the
   open arrives leaves that instance unclaimed all the same. That is a question of the machine's run, not of its
   text, and the rule does not answer it.
+
+## Amendment, 2026-12-09: the C forge runtime's headers are `sce/c/forge/*.h` (order step 4)
+
+Order step 4 of the amendment "one forge runtime to a target, in Bazel" is taken in the C lane's sources and the CMake
+build. A C++ program that calls a C library generated in the C11 lane includes that library's headers, and with them
+the C forge runtime's, in a unit that also includes the C++ forge runtime's and the C++ the generator writes. What the
+two lanes met on there, and the decision for each:
+
+| What met | Where | Decision |
+|---|---|---|
+| Include paths | ten names under `sce/forge/` in both runtimes: `algorithm.h`, `broadcast_log.h`, `broadcast_log_narrow.h`, `cbor.h`, `codec.h`, `content_line.h`, `optional.h`, `queue.h`, `queue_segmented.h`, `text_template.h` | the C runtime's 27 headers and its table move to `sce/c/forge/` under the same include root; the C++ runtime keeps `sce/forge/` |
+| Runtime include guards | `SCE_FORGE_QUEUE_SEGMENTED_H` in both runtimes | the C runtime's guards are `SCE_C_FORGE_<NAME>_H` |
+| Generated include guards | one document generated in both lanes gave both headers `SCE_FORGE_<NAME>_H` (the standard `error_reason.h` is one), so a unit that included both read the second as empty | a generated C11 header's guard is `SCE_C_GENERATED_<NAME>_H`, by one function of the generator for every kind; the C++ guards stay |
+| Macros both lanes define | `SCE_QUEUE_SCQ_SPINS`, `SCE_TRACE_PORT`, `SCE_INBOX_PORT`, `SCE_DOCUMENT_DIGEST_<NAME>`, a machine's `<NAME>_TRACE_PORT` and `<NAME>_INBOX_PORT` | kept: each is defined under `#ifndef` with one default, or to one value, so it is one knob for both lanes |
+| Names | none: the C++ runtime is in `SCE::Forge`, generated C++ in `SCE::Generated::<Name>`, and the C lane's names are global and prefixed | nothing to change |
+| Linkage | three C runtime headers did not open `extern "C"` (`sce/types.h`, `sce/number_text.h`, `sce/payload_reading.h`) | they open it, as the runtime's other headers do |
+
+The prefix is the C runtime's because the C++ runtime's names are the ones an installed SCE's C++ consumers and the
+embed manifest already read, and the C runtime's layout had not been declared stable, which is when step 4 said to take
+it. With the names apart the structure that held the two runtimes apart in CMake has no reason left: the compatible
+interface property `SCE_FORGE_RUNTIME` is withdrawn, a target links both forge runtimes, and the install-tree probe
+`mixed` builds and runs a C++ program that includes headers of both, where it held that the configure was refused.
+The ctest `c11_headers_beside_the_cpp_forge_runtime` compiles one C++ unit with the ten names of both runtimes, both
+lanes' `error_reason.h` and a standard seam's C11 header, at C++20 because a seam's initial state is a designated
+initializer.
+
+What is left: the Bazel half. `SceCRuntimeInfo` and the refusal of a library that brings both runtimes stay until the
+consumer smoke (`scripts/smoke_bazel_consumer.sh`) is run with them retired; their reason is gone, and retiring them is
+the next step of this order. A consumer's C written by hand against the runtime includes the new names
+(docs/SCE_CODEC_CONSUMER_MIGRATION.md, "The C forge runtime's headers are `sce/c/forge/*.h`").

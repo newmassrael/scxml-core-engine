@@ -1045,7 +1045,7 @@ and Swift return the text, and C11 writes into the caller's buffer of `MAX_LEN +
 bytes and answers it, or `NULL` when it does not fit. The removal of the markers is
 one function of each language's forge runtime (`sce_forge_runtime::text_template`,
 `texttemplate.RemoveMarkers`, `com.sce.forge.runtime.TextTemplate`,
-`sce_forge_runtime.text_template`, `sce/forge/text_template.h` for C and C++, and
+`sce_forge_runtime.text_template`, `sce/c/forge/text_template.h` for C, `sce/forge/text_template.h` for C++, and
 `SceForgeRuntime.TextTemplate`). A hole of another type (a real, a `bool`, a byte
 string, an optional, a record, a list), `sce:trust` missing on a text hole or written
 on another, a hole declared twice or twice in snake case, a hole whose id is not a
@@ -1063,7 +1063,7 @@ its oldest entry and tells a reader that was too slow how many it missed. Its
 default. The document parses and is checked on every backend. Every backend lowers it
 (Swift for the elements its codec lowers, below), over `sce_forge_runtime::broadcast_log`,
 `com.sce.forge.runtime.broadcastlog`, `sce_forge_runtime.broadcast_log`,
-`sce-forge-runtime/broadcastlog` and `sce/forge/broadcast_log.h` (the Python row is one ring under one lock and gives
+`sce-forge-runtime/broadcastlog`, `sce/c/forge/broadcast_log.h` and `sce/forge/broadcast_log.h` (the Python row is one ring under one lock and gives
 `blocking`; Kotlin's sizes are `Int`s, so a retention or an element size that would
 overflow one is refused): a module that states the
 retention, the slots (`retention + 1`), the element's largest encoded size and the
@@ -1078,7 +1078,7 @@ with the declared limits as the candidates of its fix. The Go backend lowers it 
 `sce-forge-runtime/broadcastlog`, as a package whose typed `Publish` and `Read` take
 and return the element package's struct, from the same document set and with the same
 refusals, and needs `--go-module-prefix` to import the element's package. The C11
-backend lowers it over `sce/forge/broadcast_log.h`: a header whose macros state the
+backend lowers it over `sce/c/forge/broadcast_log.h`: a header whose macros state the
 same numbers and whose typed `publish` and `read` call the element codec's
 `<element>_encode_to_buf` and `<element>_decode`; it refuses a retention above
 4294967294 and an element of more than 4294967295 words, which the runtime cannot
@@ -1137,8 +1137,8 @@ where the deploy gives a target without 64-bit atomics: a device whose `target`
 triple, or a machine whose `platform.atomic_rmw_width`, is 32 or 0 is generated over
 a narrow row (a 32-bit stamp, 32-bit words, and context words of 32 bits, so flag `i`
 is bit `i % 32` of context word `i / 32`): `sce_forge_runtime::broadcast_log_narrow`
-for Rust, `sce/forge/broadcast_log_narrow.h` for C11 (a separate header from the
-64-bit one) and for C++ (the one `BroadcastLog` class template of
+for Rust, `sce/c/forge/broadcast_log_narrow.h` for C11 (a separate header from the
+64-bit one) and `sce/forge/broadcast_log_narrow.h` for C++ (the one `BroadcastLog` class template of
 `sce/forge/broadcast_log.h` over the lane `Narrow<32>`, as `NarrowBroadcastLog`, so
 that the 64-bit and the narrow row are one text). The three renderers choose the row
 through one function and ask the three refusals of it with one set of messages; a
@@ -5201,7 +5201,7 @@ branches joins as one buffer of the larger branch, and read by the one reader;
 one that joins nothing is read where it is. C11
 holds a string in a bounded buffer, so it writes an expression that joins text
 into one the generator sizes from what the data model declares
-(`SCE_FORGE_CONCAT`, `sce/forge/wire.h`): a string variable by the capacity it
+(`SCE_FORGE_CONCAT`, `sce/c/forge/wire.h`): a string variable by the capacity it
 declares, a literal by its text, an integer by the digits of its type — the ten of
 a `uint32`, so `wait + 'ms'` is a buffer of thirteen bytes with its terminator —
 and a chain `a + b + c` is one buffer, not a join of a join. The text of each
@@ -6204,7 +6204,7 @@ record's own type: Python as `Optional[T]` over the dataclass, Kotlin as `T?` ov
 data class (a field written as the data class replaced by itself with that field
 changed), Rust as `Option<T>` (a field read through a borrow and written in place),
 C++ as `std::optional<T>`, Go as `optional.Of[T]` (a field written into a copy that is
-put back) and C11 as the struct `sce_optional_record_<type>_t` of `sce/forge/optional.h`;
+put back) and C11 as the struct `sce_optional_record_<type>_t` of `sce/c/forge/optional.h`;
 an algorithm's slot, local and return are held in the same type. A call hands an
 optional record variable, a record variable (lifted) or `null` to an algorithm's
 optional record slot, each by an adapter named by the call's state code (`o`, `v`
@@ -6869,7 +6869,7 @@ The machine that reads that event back through a typed payload holds the bytes i
 (`scenarios/static_bytes_wire.json`, which sends a variable to itself and finishes with
 it in a `<donedata>`). Every backend and the Interpreter carry it, each spelling the text in
 the type it carries a string in (`StaticTarget::wire_bytes`): the Interpreter's data model
-already holds it, and the C11 wire value (`sce/forge/wire.h`) holds it with its length,
+already holds it, and the C11 wire value (`sce/c/forge/wire.h`) holds it with its length,
 since a C string is NUL-terminated and a byte string may hold a 0x00. That is also the one
 place C11 differs: where a request carries a `<param>` as text, which is a C string,
 a byte string that holds a 0x00 is refused and not cut short; it crosses whole as the JSON
@@ -7048,7 +7048,7 @@ type named by its shape and declared once under a guard of that name, a list in
 `{ size_t len; T data[N]; }` (`sce_static_list_uint8_2_t`,
 `<machine>_record_item_list_3_t`), a text and a byte string in the buffer of their
 bound (`sce_static_string_<N>_t`, `sce_static_bytes_<N>_t`), a value that may be
-absent in `sce/forge/optional.h`'s struct of a flag and a value, and a record in the
+absent in `sce/c/forge/optional.h`'s struct of a flag and a value, and a record in the
 machine's struct, so a list variable and a payload's list of one shape are one type.
 The lift reads each field where the machine holds the payload, by one function of
 the machine per type over the runtime's bounded readers (`sce/event_payload.h`),
@@ -7132,7 +7132,7 @@ value as `ScriptNull`, each scalar as a scalar param crosses, which
 every depth; a place read through an index is refused by name on C++ too. The C11
 backend has no value a composed param could be held in until it is written, so it
 writes the value where its pair stands, part by part, through the wire writer
-(`sce/forge/wire.h`): a list as an array, a record as an object, keys ascending at
+(`sce/c/forge/wire.h`): a list as an array, a record as an object, keys ascending at
 every depth, an absent value as `null` and each scalar as a scalar param crosses. A
 `<send>` a host serves (a Mesh peer's included) carries the same payload, and hands
 the host each composed pair as text too: the value's JSON, read back from the payload
@@ -7518,7 +7518,7 @@ and bound, typed as a map variable of the field's type is: a record variable's
 map is built where the machine is built, under a seed of its own, a write
 through the place borrows the map where the outer map lends the record, and a
 saved state writes the field as the array of its entries. C11 holds it as the
-machine's own struct, the field in the type `sce/forge/map.h` declares for the
+machine's own struct, the field in the type `sce/c/forge/map.h` declares for the
 field's key, value and bound. The record's literal leaves the field zero storage,
 which is no map, and one function of the record's type (`<record>_start_maps`)
 starts each map it holds under a seed drawn by the field's place in the schema: a
@@ -7708,7 +7708,7 @@ order is walked in the map's, and the Rust driver replays the same scenario. A
 comparison that builds a map of its own takes the seed of that map from its
 caller (docs/adr/0108, D8), which a map has none to hand where it puts a key:
 Rust refuses it by name as an order. **C11 generates one** (step 5):
-`sce/forge/map.h` declares an ordered map by `SCE_MAP_ORDERED_DECLARE`,
+`sce/c/forge/map.h` declares an ordered map by `SCE_MAP_ORDERED_DECLARE`,
 `SCE_MAP_NESTED_ORDERED_DECLARE`, `SCE_MAP_HOLDING_ORDERED_DECLARE` (a map of
 records that hold maps, docs/adr/0108, D13 item 2) and
 `SCE_SET_ORDERED_DECLARE`, which take the comparison of two keys as the map
@@ -7964,7 +7964,7 @@ refuses a map of more entries than its bound or with a key twice, as a saved
 list past its bound is refused. The snapshot lends the map whole, a
 `BoundedMap` the host walks in order and reads by `get`.
 
-**C11's map.** A C11 machine holds a map in the type `sce/forge/map.h`'s
+**C11's map.** A C11 machine holds a map in the type `sce/c/forge/map.h`'s
 `SCE_MAP_DECLARE` declares for its key, its value and its bound, and a set in
 the one `SCE_SET_DECLARE` declares, each named by its parts and its bound as a
 list is (`sce_static_map_uint32_int32_3_t`), so two variables of one shape hold
@@ -8206,7 +8206,7 @@ kept in the owned storage of the map its seed is drawn from
 holds its slots, so a caller that lends an inline map has nothing allocated for
 it, and the storage that holds its slots in the value where the caller's host
 lends them (`Linear` for `Lent`, `Inline` for `LentIndexed`). C11 lends the address of the caller's
-storage, the core every map type of `sce/forge/map.h` begins with
+storage, the core every map type of `sce/c/forge/map.h` begins with
 (`const sce_map_core_t *` for a slot read, `sce_map_core_t *` for one declared
 `inout`), which views a map of any bound, a value read as the type the
 algorithm names for it. `len(m)`, `has(m, k)` and `m[k]` are the runtime's reads
@@ -9367,7 +9367,7 @@ A `<param>` whose value is a 32-bit real is not refused:
 the contract fixes the 64-bit form only, so it is written as the `double` it
 widens to, exactly, as Rust and Kotlin write it. The pairs of a `<donedata>` or of a `<send>` are written as the JSON object
 an event carries as its data, by the header-only wire writer of the forge runtime
-(`sce/forge/wire.h`), in the one order every engine writes the members in —
+(`sce/c/forge/wire.h`), in the one order every engine writes the members in —
 ascending by the name's UTF-8 bytes, whatever order the document declared its
 `<param>`s in (ARCHITECTURE.md, "JSON Object Key Order") — which the generator
 fixes once by listing the pairs sorted, a pair a failed value leaves out leaving
@@ -9465,7 +9465,7 @@ set in `_init` from the variables declared before it; a published one has a
 reader, `<machine>_get_<id>(sm)`, which answers it by value, and the machine's
 own variables have none. The machine carries no script engine and is linked
 without one: the checked integer operations a lowered expression calls are the
-forge runtime's header-only `<sce/forge/algorithm.h>`, and a failed one leaves
+forge runtime's header-only `<sce/c/forge/algorithm.h>`, and a failed one leaves
 its record in a `sce_forge_algorithm_failure_t` local of the statement. C has no
 closure and no statement expression, so what the other backends spell as an
 expression that runs a statement is spelled here as the statement itself: it
@@ -9571,7 +9571,7 @@ freestanding implementation (`<stdint.h>`, `<stddef.h>`, `<stdbool.h>`,
 `<iso646.h>`) and calls no library function but `memcpy`, `memset`, `memmove`
 and `memcmp`. Every other text routine is the runtime's own (`sce/text.h`).
 `round(x)` and `floor(x)` are the forge runtime's (`sce_forge_real_round` and
-`sce_forge_real_floor` in `sce/forge/algorithm.h`, in a forge kind as in a
+`sce_forge_real_floor` in `sce/c/forge/algorithm.h`, in a forge kind as in a
 statechart): they answer as C99's `llround` and `floor` for every value an
 `int64_t` holds, and past it as a saturating conversion does, NaN as 0.
 `a_c11_machines_core_reaches_only_freestanding_headers` walks the includes of
@@ -9610,7 +9610,7 @@ of its `<sce:test-vector>`) is held to the same rule, so a target runs the rows
 its host does. A row that does not hold is one line through `_sce_log_write` at
 the error level, labelled by the unit, with the line of the document the row
 stands on and what it found (`<unit>: test_vector @SCXML L<line>: <what>`), built
-by the forge runtime's `sce/forge/test_vector.h`; the program that runs a sidecar
+by the forge runtime's `sce/c/forge/test_vector.h`; the program that runs a sidecar
 links a definition of the seam, the host's or its own.
 `a_test_vector_sidecar_reaches_only_freestanding_headers` walks a sidecar's
 includes.
@@ -10453,7 +10453,7 @@ in the backend's own optional type over the type a present value is passed as:
 `Option<T>` on Rust, with a text as `Option<&str>` and a byte string as
 `Option<&[u8]>`, borrowed as an algorithm's parameter borrows them; `T?` on
 Kotlin; `optional.Of[T]` on Go; `Optional[T]` on Python; `std::optional<T>` on
-C++, taken by value; and on C11 the struct `sce/forge/optional.h` declares for
+C++, taken by value; and on C11 the struct `sce/c/forge/optional.h` declares for
 a number or a `bool`. The parameter is the type of an event schema's field, a
 scalar or an optional scalar, and the signature names it as `optional<int32>`
 against `int32`: two calls of one name that disagree on it are
