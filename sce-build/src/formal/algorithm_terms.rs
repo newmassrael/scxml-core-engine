@@ -1042,13 +1042,20 @@ impl<'b> Body<'b, '_> {
                 format!("`{written}`: `{alias}` returns a list and has no signature")
             })?;
         // A list and a union are handed by the place that holds them, which no
-        // slot types; every other argument is judged against its parameter, as
-        // an argument of a call in an expression is.
+        // slot types: a list is read as every lane lends it, through the one
+        // judgment of a list argument (`expr::lent_list_argument`), a list
+        // local the body builds among them. Every other argument is judged
+        // against its parameter, as an argument of a call in an expression is.
         let mut args = Vec::with_capacity(call.args.len());
         for (arg, slot) in call.args.iter().zip(&slots.params) {
-            let expected =
-                (slot.list().is_none() && slot.union().is_none()).then(|| slot.inferred());
-            args.push(self.computed(arg, proven, expected)?);
+            let value = match slot.list() {
+                Some(param) => self.lent_list(arg, alias, param)?,
+                None => {
+                    let expected = slot.union().is_none().then(|| slot.inferred());
+                    self.computed(arg, proven, expected)?
+                }
+            };
+            args.push(value);
         }
         let value = Computation::Call {
             operator: callee.operator,
@@ -1168,7 +1175,21 @@ impl<'b> Body<'b, '_> {
         proven: &Facts,
     ) -> Result<Computation, String> {
         let records = self.text_records;
-        let record_of = move |name: &str| records.get(name).copied();
+        let imports = self.imports;
+        let ctx = self.ctx;
+        // A record the body names, and the element `xs[]` of a list of records
+        // read at an index (SCE_FORGE.md §4.12), its schema the record of the
+        // list's import, as every lane answers it.
+        let record_of = move |name: &str| match name.strip_suffix(crate::forge::value_path::ELEMENT)
+        {
+            Some(list) => ctx.indexed_element_alias(list).and_then(|alias| {
+                imports
+                    .iter()
+                    .find(|context| context.alias == alias)
+                    .and_then(|context| context.record.as_ref())
+            }),
+            None => records.get(name).copied(),
+        };
         let source = judge_text_write(text, dest, &record_of).map_err(|refusal| match refusal {
             TextRefusal::Unreadable(refusal) => format!("`{}`: {}", text.trim(), refusal.error),
             TextRefusal::Shape(what) => format!(
@@ -1267,7 +1288,10 @@ impl<'b> Body<'b, '_> {
         state: &str,
         proven: &Facts,
     ) -> Result<String, String> {
-        let value = self.value(elem, text, proven)?;
+        let value = match elem {
+            Held::Record { .. } | Held::Union { .. } => self.appended_whole(elem, text)?,
+            _ => self.value(elem, text, proven)?,
+        };
         let printed = self.print(&value, state);
         let appended = self.sequence(vec![printed], |values| {
             Printed::answered(format!(
@@ -1280,6 +1304,30 @@ impl<'b> Body<'b, '_> {
                 Printed::value(format!("[{state} EXCEPT !.vars.{target} = {}]", values[0]))
             })
             .as_answer())
+    }
+
+    /// The record or the union `text` names, appended whole to a list local of
+    /// the kind `elem`: there is no record or union expression (SCE_FORGE.md
+    /// section 4.12), so every lane appends one by the name that holds it, a
+    /// parameter, a local or a loop's item, and never judges it as a value
+    /// standing alone. The name is read as the place it is and held to the
+    /// list's element.
+    fn appended_whole(&mut self, elem: &Held, text: &str) -> Result<Computation, String> {
+        let name = text.trim();
+        let mut tree =
+            expr::parse_to_ast(name).map_err(|refusal| format!("`{name}`: {refusal}"))?;
+        if !matches!(tree.kind, expr::ExprKind::Ident(_)) {
+            return Err(format!(
+                "<sce:append> of `{name}`, which is no name that holds a {}",
+                elem.word()
+            ));
+        }
+        expr::infer_types(&mut tree, self.ctx);
+        let value = self.computation_of(&tree, name)?;
+        let kind = value.held(&self.reading);
+        let ty = value.snowcat(&self.reading);
+        fitted_value(elem, &value, kind.as_ref(), &ty)
+            .ok_or_else(|| format!("`{name}` is no {}", elem.word()))
     }
 
     /// A `<sce:while>` of at most `max_iter` passes: a fold of one pass more,
@@ -1521,7 +1569,26 @@ impl<'b> Body<'b, '_> {
         expected: Option<InferredType>,
     ) -> Result<Computation, String> {
         let tree = self.typed(text, proven, expected)?;
-        let value = static_terms::computation(&tree, &self.reading).map_err(|untranslated| {
+        self.computation_of(&tree, text)
+    }
+
+    /// The list `text` lends whole to the parameter of `callee` that takes the
+    /// list `param`: the place that holds it, typed and judged as every lane
+    /// lends it ([`expr::lent_list_argument`]).
+    fn lent_list(
+        &mut self,
+        text: &str,
+        callee: &str,
+        param: &crate::forge::types::ListParam,
+    ) -> Result<Computation, String> {
+        let (tree, _) = expr::lent_list_argument(text, callee, param, self.ctx)
+            .map_err(|refusal| format!("`{}`: {refusal}", text.trim()))?;
+        self.computation_of(&tree, text)
+    }
+
+    /// What the typed `tree`, written `text`, computes.
+    fn computation_of(&mut self, tree: &TypedExpr, text: &str) -> Result<Computation, String> {
+        let value = static_terms::computation(tree, &self.reading).map_err(|untranslated| {
             let why = match untranslated {
                 Untranslated::Real => {
                     "it computes a binary floating number, which the model holds no form of"
