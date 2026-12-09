@@ -44,27 +44,36 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 15;
+const LAYOUT: i64 = 16;
 
-/// What layout 15 added (ADR 0152, D2), dropped from a file this build made so that it is left as a
-/// build of layout 14 left it: no changelog of a published value. Every `WITHOUT_LAYOUT_` below
-/// begins with it, the later layout's first.
+/// What layout 16 added (ADR 0182, D1 to D3), dropped from a file this build made so that it is left
+/// as a build of layout 15 left it: no queue of a store binding and no identity. Every
+/// `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
+const WITHOUT_LAYOUT_16: &str =
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity;";
+
+/// What layouts 16 and 15 added (ADR 0182, D1 to D3; ADR 0152, D2), dropped from a file this build
+/// made so that it is left as a build of layout 14 left it: no queue, no identity and no changelog
+/// of a published value. Every `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
 const WITHOUT_LAYOUT_15: &str =
-    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs;";
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
+     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs;";
 
 /// What layouts 15 and 14 added (ADR 0152, D2; ADR 0116, D5), dropped from a file this build made
 /// so that it is left as a build of layout 13 left it: no changelog, and an entry of the journal
 /// with nothing it was decided having read. Every `WITHOUT_LAYOUT_` below begins with it, the
 /// later layout's first.
 const WITHOUT_LAYOUT_14: &str =
-    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
+     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads;";
 
 /// What layouts 14 and 13 added (ADR 0116, D5 and D7), dropped from a file this build made so that
 /// it is left as a build of layout 12 left it: an entry of the journal with no one it was said for
 /// and nothing it was decided having read.
 const WITHOUT_LAYOUT_13: &str =
-    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
+     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
@@ -77,7 +86,8 @@ const WITHOUT_LAYOUT_13: &str =
 /// outbox entry with no machine, and no reader of the journal. Every `WITHOUT_LAYOUT_` below
 /// begins with it, the later layout's first.
 const WITHOUT_LAYOUT_12: &str =
-    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
+     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
@@ -102,7 +112,8 @@ const WITHOUT_LAYOUT_12: &str =
 /// The tables layout 9 added (ADR 0113), dropped from a file this build made so that it is left as
 /// a build of layout 8 left it.
 const WITHOUT_LAYOUT_9: &str =
-    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
+     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
@@ -128,7 +139,8 @@ const WITHOUT_LAYOUT_9: &str =
 /// The tables layouts 8 (ADR 0114) and 9 (ADR 0113) added, dropped from a file this build made so
 /// that it is left as a build of layout 7 left it: the later layout's first.
 const WITHOUT_LAYOUT_8: &str =
-    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
+     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
@@ -155,7 +167,8 @@ const WITHOUT_LAYOUT_8: &str =
 /// The tables layouts 7 (ADR 0109, D14) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 6 left it: the later layouts' first.
 const WITHOUT_LAYOUT_7: &str =
-    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
+     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
@@ -184,7 +197,8 @@ const WITHOUT_LAYOUT_7: &str =
 /// The tables layouts 6 (ADR 0109, D13) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 5 left it: the later layouts' first.
 const WITHOUT_LAYOUT_6: &str =
-    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
+     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
@@ -214,7 +228,8 @@ const WITHOUT_LAYOUT_6: &str =
 /// The tables layouts 5 (ADR 0109, D10) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 4 or earlier left it: the later layouts' first.
 const WITHOUT_LAYOUT_5: &str =
-    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+    "DROP TABLE queue_rows; DROP TABLE queue_heads; DROP TABLE store_identity; \
+     DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
      DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
@@ -2199,5 +2214,96 @@ mod values {
             })
         );
         assert_eq!(reopened.held(&address).expect("a read"), 1);
+    }
+}
+
+/// ADR 0182, D1 to D3: the queues of store bindings and the store's identity, from layout 16.
+mod queues {
+    use rusqlite::Connection;
+    use sce_rust_session_store::{
+        Enqueue, FactData, Queue, QueueStore, SessionStore, SqliteStore, Write,
+    };
+
+    use super::{LAYOUT, WITHOUT_LAYOUT_16};
+    use crate::common::Scratch;
+
+    /// A file of layout 15 is brought to this build's layout when it is opened, in place, its
+    /// sessions kept; it is given an identity once, which every handle opened after answers, and a
+    /// write then queues in it, its row there when the file is opened again. Red if the upgrade adds
+    /// no table for the queues, or draws the identity again when a file is opened.
+    #[test]
+    fn a_file_of_layout_15_is_brought_to_this_layout_and_keeps_queues() {
+        let scratch = Scratch::new("layout-15");
+        let (fence, version) = {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            let lease = store.acquire("k", "a", 60_000, 0).expect("a lease");
+            let version = store
+                .put("k", b"of layout 15", None, 0, lease.fence)
+                .expect("a put of layout 15");
+            (lease.fence, version)
+        };
+        {
+            let connection =
+                Connection::open(scratch.database()).expect("a connection of a build of layout 15");
+            connection
+                .execute_batch(WITHOUT_LAYOUT_16)
+                .expect("the file as layout 15 laid it out");
+            connection
+                .pragma_update(None, "user_version", 15)
+                .expect("the file as layout 15 left it");
+        }
+        let queue = [Enqueue {
+            receiver: "view",
+            key: "r",
+            envelope: FactData::Bytes(b"sent"),
+        }];
+        let (identity, written) = {
+            let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 15");
+            let layout: i64 = Connection::open(scratch.database())
+                .expect("a second connection")
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .expect("its layout");
+            assert_eq!(
+                layout, LAYOUT,
+                "the file was brought to this build's layout"
+            );
+            assert_eq!(
+                SessionStore::get(&store, "k")
+                    .expect("a read")
+                    .map(|stored| stored.state),
+                Some(b"of layout 15".to_vec())
+            );
+            let written = store
+                .write(
+                    "k",
+                    &Write {
+                        queue: &queue,
+                        now_ms: 1_000,
+                        ..Write::put(b"with a row", None, version, fence)
+                    },
+                )
+                .expect("a write that queues");
+            (store.identity().expect("the identity"), written)
+        };
+        let reopened = SqliteStore::open(scratch.database()).expect("opening the file again");
+        assert_eq!(
+            reopened.identity().expect("the identity"),
+            identity,
+            "the identity was drawn again"
+        );
+        let page = reopened
+            .queued(
+                Queue {
+                    sender: "",
+                    receiver: "view",
+                },
+                0,
+                8,
+            )
+            .expect("a read of the queue");
+        assert_eq!(page.entries.len(), 1, "{page:?}");
+        assert_eq!(page.entries[0].position, written.queued[0].position);
+        assert_eq!(page.entries[0].envelope, b"sent");
+        assert_eq!(page.entries[0].sender, "k");
     }
 }

@@ -432,16 +432,17 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   one sync of the log at the commit. A write refused for its version or its fence, or one the database refuses part
   of the way through, is rolled back to its savepoint and answered alone; the others commit. Section 3.1 says when a
   batch holds more than one write, and how to measure what it buys.
-- **Its layout.** The database's `user_version` names the layout, `15` today. A file of layout `1` to `14` is brought
-  to `15` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `16` today. A file of layout `1` to `15` is brought
+  to `16` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of
   an earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of;
   layout 13 keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said
   for nobody; layout 14 keeps what each fact was decided having read (ADR 0116, D5), and an entry of an earlier file
   read nothing; layout 15 keeps the changelogs of the values a session publishes to its subscribers (ADR 0152, D2),
-  and an earlier file publishes none. A file of a layout this build does not know, or one that holds tables the store
+  and an earlier file publishes none; layout 16 keeps the queues of store bindings and the store's identity
+  (ADR 0182, D1 to D3), and an earlier file is given an identity when it is brought to it and holds no queue. A file of a layout this build does not know, or one that holds tables the store
   did not make, is refused. A later build that changes the layout makes a rollback to an earlier build refuse the
-  file: a build before layout 15 refuses a file this one opened.
+  file: a build before layout 16 refuses a file this one opened.
 - **The outboxes** (ADR 0109, D10). Under `receipt: durable` what a session sends a client is appended to the
   client's outbox by the same transaction that writes the session's checkpoint (`SessionStore::write`), so either
   both are durable or neither; an acknowledgement deletes what it covers, and an expiry what is older than
@@ -477,7 +478,8 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   `Sealed::reseal_outboxes()`, every durable client's outbox and every expiry's note; `Sealed::reseal_audit()`, every
   audit row's entry and every checkpoint's signature, each row's sequence, moment and chain kept, so a reader verifies
   the stream as before; `Sealed::reseal_journal()`, every journal entry's data, its position and its moments kept, so
-  no answer changes; and `Sealed::reseal_keys()`, never beside a rotation of the key-encryption key. Each writes a
+  no answer changes; `Sealed::reseal_queues()`, every envelope a store binding's queue holds (ADR 0182), its position,
+  its moment and its keys' entries kept; and `Sealed::reseal_keys()`, never beside a rotation of the key-encryption key. Each writes a
   row again by the store's replacement from the bytes it read, so a row another process changed or deleted in between
   is left, not overwritten. Each answers `Resealed`: rows written again (`resealed`), rows `left` (run the pass again
   later), rows `refused` (they do not open: changed on the medium, or sealed under a key the process was not given).
@@ -509,6 +511,7 @@ value; a column the last column does not name is kept in the clear, since the st
 | 13, who a fact of the journal was said for (ADR 0116, D7) | `journal_entries` gains `actor_instance`, `actor_issuer`, `actor_subject`, `actor_proved_ms` and `actor_method`: the instance whose event the run that said the fact took in and the person its incarnation acted for, all five or none; none for an observed entry and for an entry of an earlier file | all five null: who a fact was said for is inside the entry's `data` record |
 | 14, what a fact of the journal was decided having read (ADR 0116, D5) | `journal_reads` (`position`, `n`, `journal`, `through`): for the entry at `position`, the `n`th journal its session follows, in the order the write gave them, and the position of the last entry of it the session had taken in when its run said the fact; none for an observed entry and for an entry of an earlier file | no row: what a fact was decided having read is inside the entry's `data` record |
 | 15, the changelogs of the values a session publishes (ADR 0152, D2) | `value_logs` (`log`, `machine`, `session`, `value`, `viewer`, `generation`, `floor`, `changed`, `dropped_early`), a changelog's head by its session, its value and its viewer; `value_rows` (`log`, `key`, `version`, `bytes`, `removed_ms`), a key of a changelog, its bytes or, for a removal's marker, none and the moment of the removal; `value_blobs` (`log`, `key`, `n`, `address`), the blobs a row names, in the order its write gave them, found by their address (ADR 0153, D4); none for an earlier file | no row: a sealed store refuses a write that gives values (`NoValues`), so no changelog is kept, sealed or in the clear |
+| 16, the queues of store bindings and the store's identity (ADR 0182, D1 to D3, D6) | `store_identity` (`id`, `identity`): sixteen random bytes in hexadecimal, drawn by the transaction that makes the layout and moved by no write; `queue_heads` (`sender`, `receiver`, `issued`, `mark`), a queue's last position given and the position through which its receiving machine took its rows in; `queue_rows` (`sender`, `receiver`, `position`, `sending_key`, `key`, `at_ms`, `envelope`), a row not yet taken in, deleted when the mark passes it; none for an earlier file | `sending_key` and `key` are entries; `envelope` is a record of the sending key, the receiving key and the envelope (`STORE_QUEUE`), bound to the queue and the position; the machines' names and the identity are in the clear |
 
 Every moment is milliseconds since the Unix epoch.
 

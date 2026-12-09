@@ -32,6 +32,7 @@ use crate::membership::{
 use crate::outbox::{
     Append, Appended, Change, Expired, Expiry, Note, Outbox, OutboxEntry, Write, Written,
 };
+use crate::queue::{Enqueue, Queue, QueueEntry, QueueName, QueuePage, QueueStore, Queued};
 use crate::rules::{self, Holding};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
@@ -45,7 +46,7 @@ use crate::{
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 15;
+const LAYOUT_VERSION: i64 = 16;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -407,6 +408,38 @@ const LAYOUT_15: &str = "
     CREATE INDEX value_blobs_by_address ON value_blobs (address, log, key);
 ";
 
+/// What layout 16 adds to layout 15: the queues of store bindings (ADR 0182, D1 to D3, D6) and the
+/// store's identity (D1). A queue's head is a row by its sending and its receiving machine, with the
+/// last position it gave, which the write that gives the next moves, so a position is never given
+/// twice, after a restart or a deletion either, and its mark, which only rises; a row of it is found
+/// by the queue and its position, with the sending key and the receiving key its sender's process
+/// wrote. The identity is drawn once, by the transaction that makes the layout, from SQLite's own
+/// random source, and no write moves it.
+const LAYOUT_16: &str = "
+    CREATE TABLE store_identity (
+        id INTEGER PRIMARY KEY CHECK (id = 0),
+        identity TEXT NOT NULL
+    );
+    INSERT INTO store_identity (id, identity) VALUES (0, lower(hex(randomblob(16))));
+    CREATE TABLE queue_heads (
+        sender TEXT NOT NULL,
+        receiver TEXT NOT NULL,
+        issued INTEGER NOT NULL,
+        mark INTEGER NOT NULL,
+        PRIMARY KEY (sender, receiver)
+    ) WITHOUT ROWID;
+    CREATE TABLE queue_rows (
+        sender TEXT NOT NULL,
+        receiver TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        sending_key TEXT NOT NULL,
+        key TEXT NOT NULL,
+        at_ms INTEGER NOT NULL,
+        envelope BLOB NOT NULL,
+        PRIMARY KEY (sender, receiver, position)
+    ) WITHOUT ROWID;
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -509,9 +542,9 @@ impl SqliteStore {
 /// transaction, so a failed upgrade leaves it at the layout it had.
 fn lay_out(connection: &mut Connection) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 15] = [
+    const ADDITIONS: [&str; 16] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
-        LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15,
+        LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15, LAYOUT_16,
     ];
     let transaction = begin(connection)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1032,12 +1065,115 @@ fn write_in(
     if let Some(journal) = &write.journal {
         journal_in(connection, key, journal, write.now_ms)?;
     }
+    let queued = queue_in(connection, machine, key, write.queue, write.now_ms)?;
     for under in write.under {
         if let Some(held) = member_of(connection, under.member)? {
             put_member(connection, under.member, &judge::kept(&held, write.now_ms))?;
         }
     }
-    Ok(Written { version, appended })
+    Ok(Written {
+        version,
+        appended,
+        queued,
+    })
+}
+
+/// Append each of `enqueued`, sent by the session of `machine` that `key` names at `now_ms`, to
+/// the queue from `machine` to its receiver, in the transaction `connection` holds; where each was
+/// kept.
+///
+/// A position is given inside that transaction, which holds the database's one write lock from its
+/// start to its end ([`begin`]), as a fact's is ([`fact_in`]): positions are committed in their own
+/// order, so a queue's horizon is the last position it gave ([`queue_horizon_of`]).
+fn queue_in(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+    enqueued: &[Enqueue<'_>],
+    now_ms: u64,
+) -> Result<Vec<Queued>, Failure> {
+    let mut queued = Vec::with_capacity(enqueued.len());
+    for enqueue in enqueued {
+        let queue = Queue {
+            sender: machine,
+            receiver: enqueue.receiver,
+        };
+        let issued = queue_head_of(connection, queue)?.map_or(0, |(issued, _)| issued);
+        let position = rules::next_position(issued)?;
+        connection
+            .prepare_cached(
+                "INSERT OR IGNORE INTO queue_heads (sender, receiver, issued, mark) \
+                 VALUES (?1, ?2, 0, 0)",
+            )?
+            .execute((machine, enqueue.receiver))?;
+        connection
+            .prepare_cached(
+                "UPDATE queue_heads SET issued = ?3 WHERE sender = ?1 AND receiver = ?2",
+            )?
+            .execute((machine, enqueue.receiver, position))?;
+        let envelope = enqueue.envelope.at(position)?;
+        connection
+            .prepare_cached(
+                "INSERT INTO queue_rows \
+                 (sender, receiver, position, sending_key, key, at_ms, envelope) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?
+            .execute(rusqlite::params![
+                machine,
+                enqueue.receiver,
+                position,
+                key,
+                enqueue.key,
+                moment(now_ms),
+                &*envelope,
+            ])?;
+        queued.push(Queued {
+            receiver: enqueue.receiver.to_string(),
+            key: enqueue.key.to_string(),
+            position,
+        });
+    }
+    Ok(queued)
+}
+
+/// The last position `queue` gave and its mark, or `None` for a queue the store holds no head of.
+fn queue_head_of(
+    connection: &Connection,
+    queue: Queue<'_>,
+) -> rusqlite::Result<Option<(u64, u64)>> {
+    connection
+        .prepare_cached("SELECT issued, mark FROM queue_heads WHERE sender = ?1 AND receiver = ?2")?
+        .query_row((queue.sender, queue.receiver), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+}
+
+/// The horizon of `queue` in `connection`: the last position a committed transaction gave it,
+/// as the journal's is ([`journal_horizon_of`]).
+fn queue_horizon_of(connection: &Connection, queue: Queue<'_>) -> rusqlite::Result<u64> {
+    let issued = queue_head_of(connection, queue)?.map_or(0, |(issued, _)| issued);
+    Ok(rules::horizon(issued))
+}
+
+/// The name of a queue from its columns, read in the order `sender, receiver`.
+fn queue_name(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueueName> {
+    Ok(QueueName {
+        sender: row.get(0)?,
+        receiver: row.get(1)?,
+    })
+}
+
+/// A row of a queue from its columns, read in the order `position, sending_key, key, at_ms,
+/// envelope`.
+fn queue_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueueEntry> {
+    Ok(QueueEntry {
+        position: row.get(0)?,
+        sender: row.get(1)?,
+        key: row.get(2)?,
+        at_ms: row.get(3)?,
+        envelope: row.get(4)?,
+    })
 }
 
 /// The member `member` names, whether or not it still stands.
@@ -2728,6 +2864,140 @@ impl JournalStore for SqliteStore {
             .execute((reader, kept))?;
         transaction.commit()?;
         Ok(kept)
+    }
+}
+
+impl QueueStore for SqliteStore {
+    fn identity(&self) -> Result<String, Failure> {
+        let identity = self
+            .connection()
+            .prepare_cached("SELECT identity FROM store_identity WHERE id = 0")?
+            .query_row([], |row| row.get(0))?;
+        Ok(identity)
+    }
+
+    fn queued(&self, queue: Queue<'_>, after: u64, limit: usize) -> Result<QueuePage, Failure> {
+        let connection = self.connection();
+        let horizon = queue_horizon_of(&connection, queue)?;
+        let Some(positions) = rules::readable(after, horizon) else {
+            return Ok(QueuePage {
+                entries: Vec::new(),
+                horizon,
+            });
+        };
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let entries = connection
+            .prepare_cached(
+                "SELECT position, sending_key, key, at_ms, envelope FROM queue_rows \
+                 WHERE sender = ?1 AND receiver = ?2 AND position >= ?3 AND position <= ?4 \
+                 ORDER BY position LIMIT ?5",
+            )?
+            .query_map(
+                (
+                    queue.sender,
+                    queue.receiver,
+                    *positions.start(),
+                    *positions.end(),
+                    limit,
+                ),
+                queue_row,
+            )?
+            .collect::<rusqlite::Result<Vec<QueueEntry>>>()?;
+        Ok(QueuePage { entries, horizon })
+    }
+
+    fn queue_depth(&self, queue: Queue<'_>) -> Result<u64, Failure> {
+        let depth: u64 = self
+            .connection()
+            .prepare_cached("SELECT count(*) FROM queue_rows WHERE sender = ?1 AND receiver = ?2")?
+            .query_row((queue.sender, queue.receiver), |row| row.get(0))?;
+        Ok(depth)
+    }
+
+    fn queue_read_through(&self, queue: Queue<'_>) -> Result<u64, Failure> {
+        let connection = self.connection();
+        Ok(queue_head_of(&connection, queue)?.map_or(0, |(_, mark)| mark))
+    }
+
+    fn keep_queue_read(&self, queue: Queue<'_>, position: u64) -> Result<u64, Failure> {
+        let mut connection = self.connection();
+        let transaction = begin(&mut connection)?;
+        let head = queue_head_of(&transaction, queue)?;
+        let horizon = rules::horizon(head.map_or(0, |(issued, _)| issued));
+        if position > horizon {
+            return Err(Failure::new(PastHorizon {
+                asked: position,
+                horizon,
+            }));
+        }
+        let kept = head.map_or(position, |(_, mark)| mark.max(position));
+        transaction
+            .prepare_cached(
+                "INSERT OR IGNORE INTO queue_heads (sender, receiver, issued, mark) \
+                 VALUES (?1, ?2, 0, 0)",
+            )?
+            .execute((queue.sender, queue.receiver))?;
+        transaction
+            .prepare_cached("UPDATE queue_heads SET mark = ?3 WHERE sender = ?1 AND receiver = ?2")?
+            .execute((queue.sender, queue.receiver, kept))?;
+        transaction
+            .prepare_cached(
+                "DELETE FROM queue_rows WHERE sender = ?1 AND receiver = ?2 AND position <= ?3",
+            )?
+            .execute((queue.sender, queue.receiver, kept))?;
+        transaction.commit()?;
+        Ok(kept)
+    }
+
+    fn queues_after(
+        &self,
+        after: Option<Queue<'_>>,
+        limit: usize,
+    ) -> Result<Vec<QueueName>, Failure> {
+        let connection = self.connection();
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // TEXT compares by its bytes (SQLite's BINARY collation), which is the UTF-8 order of the
+        // names the contract asks for.
+        let names = match after {
+            Some(after) => connection
+                .prepare_cached(
+                    "SELECT sender, receiver FROM queue_heads \
+                     WHERE sender > ?1 OR (sender = ?1 AND receiver > ?2) \
+                     ORDER BY sender, receiver LIMIT ?3",
+                )?
+                .query_map((after.sender, after.receiver, limit), queue_name)?
+                .collect::<rusqlite::Result<Vec<QueueName>>>()?,
+            None => connection
+                .prepare_cached(
+                    "SELECT sender, receiver FROM queue_heads ORDER BY sender, receiver LIMIT ?1",
+                )?
+                .query_map((limit,), queue_name)?
+                .collect::<rusqlite::Result<Vec<QueueName>>>()?,
+        };
+        Ok(names)
+    }
+
+    fn reseal_queued(
+        &self,
+        queue: Queue<'_>,
+        position: u64,
+        held: &[u8],
+        envelope: &[u8],
+    ) -> Result<bool, Failure> {
+        // A position past the largest signed 64-bit number is none SQLite holds.
+        let Ok(position) = i64::try_from(position) else {
+            return Ok(false);
+        };
+        let mut connection = self.connection();
+        let transaction = begin(&mut connection)?;
+        let changed = transaction
+            .prepare_cached(
+                "UPDATE queue_rows SET envelope = ?5 \
+                 WHERE sender = ?1 AND receiver = ?2 AND position = ?3 AND envelope = ?4",
+            )?
+            .execute((queue.sender, queue.receiver, position, held, envelope))?;
+        transaction.commit()?;
+        Ok(changed == 1)
     }
 }
 

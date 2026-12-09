@@ -28,6 +28,7 @@ use sce_rust_session_store::key_conformance::{self, KeyHarness};
 use sce_rust_session_store::kv_conformance::{self, KvHarness};
 use sce_rust_session_store::membership_conformance::{self, MembershipHarness};
 use sce_rust_session_store::outbox_conformance;
+use sce_rust_session_store::queue_conformance::{self, QueueHarness};
 use sce_rust_session_store::{
     Admission, Append, Conflict, CredentialStore, KeyRow, KeyState, KeyStore, KeyUse,
     MembershipStore, MemoryCredentials, MemoryKeys, MemoryStore, PinStore, SessionStore,
@@ -390,6 +391,29 @@ impl MembershipHarness for SealedOnSqlite {
 
     fn handle(&self) -> Sealed<SqliteStore> {
         self.sealed()
+    }
+}
+
+/// The queues are appended to by the sessions' writes: each handle is one of a machine of its own
+/// over the one store.
+impl QueueHarness for SealedInMemory {
+    type Store = Sealed<MemoryStore>;
+
+    fn handle(&self, machine: &str) -> Sealed<MemoryStore> {
+        Sealed::new(self.sessions.of_machine(machine), first_keys())
+    }
+}
+
+impl QueueHarness for SealedOnSqlite {
+    type Store = Sealed<SqliteStore>;
+
+    fn handle(&self, machine: &str) -> Sealed<SqliteStore> {
+        Sealed::new(
+            SqliteStore::open(self.0.database())
+                .expect("opening the store")
+                .of_machine(machine),
+            first_keys(),
+        )
     }
 }
 
@@ -757,6 +781,62 @@ mod journal_on_sqlite {
             a_reader_keeps_how_far_it_read,
         ]
     );
+}
+
+mod queue_in_memory {
+    use super::queue_conformance;
+    kit!(
+        queue_conformance,
+        in_memory,
+        [
+            a_row_is_made_by_its_senders_write_or_not_at_all,
+            a_rows_sender_is_the_session_that_wrote_it,
+            a_batch_queues_item_by_item,
+            a_reader_waits_for_a_lower_position_still_open,
+            a_page_is_resumed_where_it_ended,
+            the_mark_only_rises_and_takes_what_it_passed,
+            a_write_stopped_partway_leaves_its_state_and_its_rows_or_neither,
+            an_envelope_is_kept_with_the_bytes_made_for_its_position,
+            an_envelope_is_replaced_only_from_what_it_holds,
+            queues_are_listed_by_their_names,
+        ]
+    );
+
+    #[test]
+    fn one_store_is_one_identity() {
+        queue_conformance::one_store_is_one_identity(
+            &super::in_memory("identity"),
+            &super::in_memory("another-identity"),
+        );
+    }
+}
+
+mod queue_on_sqlite {
+    use super::queue_conformance;
+    kit!(
+        queue_conformance,
+        on_sqlite,
+        [
+            a_row_is_made_by_its_senders_write_or_not_at_all,
+            a_rows_sender_is_the_session_that_wrote_it,
+            a_batch_queues_item_by_item,
+            a_reader_waits_for_a_lower_position_still_open,
+            a_page_is_resumed_where_it_ended,
+            the_mark_only_rises_and_takes_what_it_passed,
+            a_write_stopped_partway_leaves_its_state_and_its_rows_or_neither,
+            an_envelope_is_kept_with_the_bytes_made_for_its_position,
+            an_envelope_is_replaced_only_from_what_it_holds,
+            queues_are_listed_by_their_names,
+        ]
+    );
+
+    #[test]
+    fn one_store_is_one_identity() {
+        queue_conformance::one_store_is_one_identity(
+            &super::on_sqlite("identity"),
+            &super::on_sqlite("another-identity"),
+        );
+    }
 }
 
 mod members_in_memory {
@@ -1302,6 +1382,172 @@ mod journal_sealed {
         first.set_keys(keys_of(ID_2, &[(ID_2, KEY_2)]));
         assert_eq!(all(&first), before, "the new key alone opens every entry");
         assert_eq!(answer(&first), given, "a pass changes no answer");
+    }
+}
+
+/// ADR 0182 under ADR 0109, D8: a queued envelope is sealed for its queue and its position, its
+/// keys kept as their entries, and a re-seal pass moves every row to the active key.
+mod queue_sealed {
+    use sce_rust_crypto::sealed::{record_key_id, Resealed, Sealed};
+    use sce_rust_session_store::{
+        Enqueue, FactData, Queue, QueueEntry, QueueStore, SessionStore, SqliteStore, Write,
+        LATEST_MOMENT,
+    };
+
+    use super::{keys_of, on_sqlite, ID_1, ID_2, KEY_1, KEY_2};
+
+    const TO_VIEW: Queue<'static> = Queue {
+        sender: "rooms",
+        receiver: "view",
+    };
+
+    /// A first write of the session `key` that queues `envelopes` to the sessions of `view`
+    /// their receiving keys name.
+    fn sent(store: &impl SessionStore, key: &str, envelopes: &[(&str, &[u8])]) {
+        let lease = store.acquire(key, "a", LATEST_MOMENT, 0).expect("a lease");
+        let queue: Vec<Enqueue<'_>> = envelopes
+            .iter()
+            .map(|(receiving, envelope)| Enqueue {
+                receiver: "view",
+                key: receiving,
+                envelope: FactData::Bytes(envelope),
+            })
+            .collect();
+        store
+            .write(
+                key,
+                &Write {
+                    queue: &queue,
+                    now_ms: 1_000,
+                    ..Write::put(b"state", None, 0, lease.fence)
+                },
+            )
+            .expect("a write that queues");
+    }
+
+    fn all(store: &impl QueueStore) -> Vec<QueueEntry> {
+        store.queued(TO_VIEW, 0, 100).expect("the queue").entries
+    }
+
+    fn rooms(harness: &super::SealedOnSqlite) -> Sealed<SqliteStore> {
+        Sealed::new(
+            SqliteStore::open(harness.0.database())
+                .expect("opening the store")
+                .of_machine("rooms"),
+            super::first_keys(),
+        )
+    }
+
+    /// The file holds neither a session's key nor an envelope in the clear: the wrapped store keeps
+    /// the keys' entries and a record, and the sealing store answers them. Red if the wrapped store
+    /// is given the write's queue as it was written.
+    #[test]
+    fn a_file_read_without_the_key_holds_none_of_the_envelopes() {
+        let harness = on_sqlite("queue-medium");
+        let store = rooms(&harness);
+        sent(
+            &store,
+            "room-of-alice",
+            &[("view-of-alice", &b"the message of alice"[..])],
+        );
+        let kept = all(store.inner());
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            (kept[0].sender.clone(), kept[0].key.clone()),
+            (
+                store.digest_of("room-of-alice"),
+                store.digest_of("view-of-alice")
+            ),
+            "the keys are kept as their entries"
+        );
+        assert_eq!(record_key_id(&kept[0].envelope).expect("a record"), ID_1);
+        drop(store);
+        let medium = harness.0.every_byte();
+        for clear in [
+            &b"room-of-alice"[..],
+            b"view-of-alice",
+            b"the message of alice",
+        ] {
+            assert!(
+                !medium.windows(clear.len()).any(|window| window == clear),
+                "{} is in the clear on the medium",
+                String::from_utf8_lossy(clear)
+            );
+        }
+        let entries = all(&rooms(&harness));
+        assert_eq!(
+            (
+                entries[0].sender.as_str(),
+                entries[0].key.as_str(),
+                entries[0].envelope.as_slice()
+            ),
+            (
+                "room-of-alice",
+                "view-of-alice",
+                b"the message of alice".as_slice()
+            )
+        );
+    }
+
+    /// A record moved, in the wrapped store, to another position of its queue does not open there.
+    /// Red if the seal binds the queue alone.
+    #[test]
+    fn an_envelope_moved_to_another_position_does_not_open() {
+        let harness = on_sqlite("queue-moved");
+        let store = rooms(&harness);
+        sent(&store, "k", &[("r", &b"first"[..]), ("r", &b"second"[..])]);
+        let kept = all(store.inner());
+        assert!(
+            store
+                .inner()
+                .reseal_queued(
+                    TO_VIEW,
+                    kept[1].position,
+                    &kept[1].envelope,
+                    &kept[0].envelope
+                )
+                .expect("a replacement in the wrapped store"),
+            "the wrapped store replaced the second row's record"
+        );
+        assert!(
+            store.queued(TO_VIEW, 0, 100).is_err(),
+            "a record moved to another position opened"
+        );
+    }
+
+    #[test]
+    fn a_reseal_pass_moves_every_row_to_the_active_key() {
+        let harness = on_sqlite("queue-reseal");
+        let first = rooms(&harness);
+        sent(&first, "k", &[("r1", &b"one"[..]), ("r2", &b"two"[..])]);
+        let before = all(&first);
+        let stale = all(first.inner()).remove(0);
+
+        first.set_keys(keys_of(ID_2, &[(ID_1, KEY_1), (ID_2, KEY_2)]));
+        assert_eq!(
+            first.reseal_queues().expect("a pass"),
+            Resealed {
+                resealed: 2,
+                left: 0,
+                refused: 0,
+            }
+        );
+        for kept in all(first.inner()) {
+            assert_eq!(record_key_id(&kept.envelope).expect("a record"), ID_2);
+        }
+        assert!(
+            !first
+                .inner()
+                .reseal_queued(TO_VIEW, stale.position, &stale.envelope, &stale.envelope)
+                .expect("a replacement from the bytes before the pass"),
+            "a change made in between is not overwritten"
+        );
+        assert_eq!(
+            first.reseal_queues().expect("a second pass"),
+            Resealed::default()
+        );
+        first.set_keys(keys_of(ID_2, &[(ID_2, KEY_2)]));
+        assert_eq!(all(&first), before, "the new key alone opens every row");
     }
 }
 

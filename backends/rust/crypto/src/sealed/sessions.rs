@@ -5,7 +5,8 @@
 //! key, and its value is the record of the payload `[key, state]`, a CBOR array of the key's text
 //! and the saved state's bytes. Its version, earliest due and lease are the wrapped store's, which
 //! compares and orders them. What its write appends to an outbox is sealed as module `outbox`
-//! says, and the facts it appends to the journal as module `journal` says, in the same write. The
+//! says, the facts it appends to the journal as module `journal` says, and the envelopes it queues
+//! over store bindings (ADR 0182) as module `queue` says, in the same write. The
 //! members a write names the incarnations of (ADR 0113, D5) are named by their entries, as module
 //! `membership` keeps them. A write that gives the values of a session's changelogs (ADR 0152, D2)
 //! is refused, as a store that keeps none refuses it (`NoValues`): no record of this store seals a
@@ -13,14 +14,15 @@
 
 use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
 use sce_rust_session_store::{
-    AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Expiry, Fact,
-    Failure, Journal, Lease, LeaseError, NoValues, Note, Outbox, SessionStore, Stored, Under,
+    AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Enqueue, Expiry,
+    Fact, Failure, Journal, Lease, LeaseError, NoValues, Note, Outbox, SessionStore, Stored, Under,
     Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
 use super::journal::SealedJournal;
 use super::outbox::SealedAppend;
+use super::queue::SealedEnqueue;
 use super::{decoded, encoded, expect_items, Reseal, Resealed, SealError, Sealed, STORE_SESSIONS};
 use crate::cose::put;
 
@@ -48,14 +50,16 @@ fn session_of(plaintext: &[u8]) -> Result<(String, Vec<u8>), SealError> {
 
 /// A write as the wrapped store keeps it: the entry of its session's key, the session's record
 /// when it keeps one, its appends sealed (module `outbox`), the facts it appends to the journal, to
-/// be sealed at their positions (module `journal`), the entries of the sessions a removal ends,
-/// as the wrapped store keeps their identities (module `kv`), and the incarnations the write was
-/// made under, each with its member's entry (module `membership`).
+/// be sealed at their positions (module `journal`), the envelopes it queues, to be sealed at
+/// theirs (module `queue`), the entries of the sessions a removal ends, as the wrapped store keeps
+/// their identities (module `kv`), and the incarnations the write was made under, each with its
+/// member's entry (module `membership`).
 struct SealedWrite<'s, S> {
     entry: String,
     record: Option<Vec<u8>>,
     appends: Vec<SealedAppend>,
     journal: Option<SealedJournal<'s, S>>,
+    queue: Vec<SealedEnqueue<'s, S>>,
     ended: Vec<String>,
     under: Vec<(String, u64)>,
 }
@@ -77,6 +81,11 @@ impl<S: SessionStore> SealedWrite<'_, S> {
             .map_or_else(Vec::new, SealedJournal::facts)
     }
 
+    /// The envelopes the wrapped store is given.
+    fn enqueued(&self) -> Vec<Enqueue<'_>> {
+        self.queue.iter().map(SealedEnqueue::given).collect()
+    }
+
     /// The entries of the sessions a removal ends.
     fn ended(&self) -> Vec<&str> {
         self.ended.iter().map(String::as_str).collect()
@@ -94,15 +103,8 @@ impl<S: SessionStore> SealedWrite<'_, S> {
     }
 
     /// The write the wrapped store is given: `write`, with the session's record, `appends`, `facts`,
-    /// `ended` and `under` in place of what it names in the clear.
-    fn given<'a>(
-        &'a self,
-        write: &Write<'a>,
-        appends: &'a [Append<'a>],
-        facts: &'a [Fact<'a>],
-        ended: &'a [&'a str],
-        under: &'a [Under<'a>],
-    ) -> Write<'a> {
+    /// `queue`, `ended` and `under` in place of what it names in the clear.
+    fn given<'a>(&'a self, write: &Write<'a>, held: Held<'a>) -> Write<'a> {
         let change = match (write.change, &self.record) {
             (Change::Keep { earliest_due, .. }, Some(record)) => Change::Keep {
                 state: record,
@@ -112,16 +114,28 @@ impl<S: SessionStore> SealedWrite<'_, S> {
         };
         Write {
             change,
-            outbox: appends,
+            outbox: held.appends,
             journal: self.journal.as_ref().map(|journal| Journal {
                 machine: journal.machine(),
-                facts,
+                facts: held.facts,
             }),
-            sessions: ended,
-            under,
+            queue: held.queue,
+            sessions: held.ended,
+            under: held.under,
             ..*write
         }
     }
+}
+
+/// What a write gives the wrapped store in place of what it names in the clear, each made from the
+/// write's [`SealedWrite`] and held while the wrapped store is given it.
+#[derive(Clone, Copy)]
+struct Held<'a> {
+    appends: &'a [Append<'a>],
+    facts: &'a [Fact<'a>],
+    queue: &'a [Enqueue<'a>],
+    ended: &'a [&'a str],
+    under: &'a [Under<'a>],
 }
 
 /// An item of a batch as the wrapped store keeps it, with what it names in the clear.
@@ -181,6 +195,7 @@ impl<S: SessionStore> Sealed<S> {
                 .journal
                 .as_ref()
                 .map(|journal| self.seal_journal(key, journal)),
+            queue: self.seal_queue(key, write.queue),
             ended: write
                 .sessions
                 .iter()
@@ -332,15 +347,23 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
         let sealed = self.seal_write(key, write)?;
         let appends = sealed.appends(write);
         let facts = sealed.facts();
+        let queue = sealed.enqueued();
         let ended = sealed.ended();
         let under = sealed.unders();
-        let written = self.inner.write(
-            &sealed.entry,
-            &sealed.given(write, &appends, &facts, &ended, &under),
-        )?;
+        let held = Held {
+            appends: &appends,
+            facts: &facts,
+            queue: &queue,
+            ended: &ended,
+            under: &under,
+        };
+        let written = self
+            .inner
+            .write(&sealed.entry, &sealed.given(write, held))?;
         Ok(Written {
             version: written.version,
             appended: Self::named(written.appended, write.outbox),
+            queued: Self::named_queued(written.queued, write.queue),
         })
     }
 
@@ -366,6 +389,13 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                 SealedItem::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let queues: Vec<Vec<Enqueue<'_>>> = sealed
+            .iter()
+            .map(|item| match item {
+                SealedItem::Write { held, .. } => held.enqueued(),
+                SealedItem::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let ended: Vec<Vec<&str>> = sealed
             .iter()
             .map(|item| match item {
@@ -382,11 +412,20 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
             .collect();
         let given: Vec<Batched<'_>> = sealed
             .iter()
-            .zip(appends.iter().zip(&facts).zip(&ended).zip(&under))
-            .map(|(item, (((appends, facts), ended), under))| match item {
+            .enumerate()
+            .map(|(at, item)| match item {
                 SealedItem::Write { held, write } => Batched::Write {
                     key: &held.entry,
-                    write: held.given(write, appends, facts, ended, under),
+                    write: held.given(
+                        write,
+                        Held {
+                            appends: &appends[at],
+                            facts: &facts[at],
+                            queue: &queues[at],
+                            ended: &ended[at],
+                            under: &under[at],
+                        },
+                    ),
                 },
                 SealedItem::Acknowledge {
                     client,
@@ -417,6 +456,7 @@ impl<S: SessionStore> SessionStore for Sealed<S> {
                     Ok(Committed::Written(Written {
                         version: written.version,
                         appended: Self::named(written.appended, write.outbox),
+                        queued: Self::named_queued(written.queued, write.queue),
                     }))
                 }
                 (decided, _) => decided,
