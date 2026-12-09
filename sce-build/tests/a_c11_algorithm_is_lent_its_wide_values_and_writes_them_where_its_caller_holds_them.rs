@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A C11 algorithm holds no record, union or optional record of its own in its
+//! frame for its caller (docs/adr/0175, D11): it is lent each by a const
+//! pointer, writes a record, a union or an optional record it returns, and any
+//! value of one that may fail, through the place its caller hands it after the
+//! arguments, and answers whether it wrote it where it may fail, its failure
+//! recorded in the caller's record after the place. A narrow value of one that
+//! may fail is also taken by `<symbol>_take`, declared after the function,
+//! which an expression of a caller that may fail calls. What the calls do when
+//! they run on a small stack is
+//! `c11_integration_a_wide_record_crosses_an_algorithm_on_a_small_stack`
+//! (`backends/c/tests/`), over documents of the same shape.
+
+use sce_build::generator::Language;
+use sce_build::ForgeCompileOptions;
+
+/// The record every algorithm here takes: a text of 262141 bytes and a count.
+const WIDE_PAGE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="wide_page" sce:event-name="page.wide">
+  <datamodel>
+    <data id="text" sce:type="string[262141]" sce:direction="in"/>
+    <data id="count" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// An algorithm named `name` over `wide_page.scxml`, importing `imports` (each
+/// `(the document, its alias)`), whose signature is `signature` and whose body
+/// is `body`.
+fn algorithm(name: &str, imports: &[(&str, &str)], signature: &str, body: &str) -> String {
+    let imports: String = imports
+        .iter()
+        .map(|(src, alias)| {
+            format!("  <sce:import kind=\"algorithm\" src=\"{src}.scxml\" as=\"{alias}\"/>\n")
+        })
+        .collect();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="{name}" version="1.0">
+  <sce:import kind="event-schema" src="wide_page.scxml" as="Page"/>
+{imports}  <sce:signature>
+{signature}
+  </sce:signature>
+  <sce:body>
+{body}
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// The documents every test generates from: the record, and the algorithms that
+/// take and give it back, by the name each is written to.
+fn documents() -> Vec<(&'static str, String)> {
+    vec![
+        ("wide_page", WIDE_PAGE.to_string()),
+        (
+            "page_kept",
+            algorithm(
+                "page_kept",
+                &[],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="record:Page"/>"#,
+                r#"    <sce:return expr="page"/>"#,
+            ),
+        ),
+        (
+            "page_relayed",
+            algorithm(
+                "page_relayed",
+                &[("page_kept", "kept")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="record:Page" may-fail="true"/>"#,
+                r#"    <sce:require cond="page.count &lt; 100"/>
+    <sce:return expr="kept(page)"/>"#,
+            ),
+        ),
+        (
+            "page_counted",
+            algorithm(
+                "page_counted",
+                &[],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:param name="stamp" type="uint32"/>
+    <sce:return type="uint32" may-fail="true"/>"#,
+                r#"    <sce:return expr="page.count + stamp"/>"#,
+            ),
+        ),
+        (
+            "page_touched",
+            algorithm(
+                "page_touched",
+                &[("page_relayed", "relayed"), ("page_kept", "kept")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="uint32" may-fail="true"/>"#,
+                r#"    <sce:call target="relayed" args="page"/>
+    <sce:var name="copy" type="record:Page" init="kept(page)"/>
+    <sce:return expr="copy.count"/>"#,
+            ),
+        ),
+        (
+            "page_picked",
+            algorithm(
+                "page_picked",
+                &[],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="optional&lt;record:Page&gt;"/>"#,
+                r#"    <sce:var name="found" type="optional&lt;record:Page&gt;" init="null"/>
+    <sce:if cond="page.count &gt; 0">
+      <sce:assign target="found" expr="page"/>
+    </sce:if>
+    <sce:return expr="found"/>"#,
+            ),
+        ),
+        (
+            "page_first_count",
+            algorithm(
+                "page_first_count",
+                &[("page_picked", "picked")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="uint32"/>"#,
+                r#"    <sce:var name="first" type="optional&lt;record:Page&gt;" init="picked(page)"/>
+    <sce:if cond="first !== null">
+      <sce:return expr="first.value.count"/>
+    </sce:if>
+    <sce:return expr="0"/>"#,
+            ),
+        ),
+        (
+            "page_present",
+            algorithm(
+                "page_present",
+                &[],
+                r#"    <sce:param name="page" type="optional&lt;record:Page&gt;"/>
+    <sce:return type="bool"/>"#,
+                r#"    <sce:return expr="page !== null"/>"#,
+            ),
+        ),
+        (
+            "page_either",
+            algorithm(
+                "page_either",
+                &[("page_present", "present")],
+                r#"    <sce:param name="first" type="optional&lt;record:Page&gt;"/>
+    <sce:param name="second" type="optional&lt;record:Page&gt;"/>
+    <sce:param name="pick" type="bool"/>
+    <sce:return type="bool"/>"#,
+                r#"    <sce:return expr="present(pick ? first : second)"/>"#,
+            ),
+        ),
+        (
+            "page_tested",
+            algorithm(
+                "page_tested",
+                &[("page_picked", "picked")],
+                r#"    <sce:param name="page" type="record:Page"/>
+    <sce:return type="uint8"/>"#,
+                r#"    <sce:if cond="picked(page) !== null">
+      <sce:return expr="1"/>
+    </sce:if>
+    <sce:return expr="0"/>"#,
+            ),
+        ),
+    ]
+}
+
+/// What `language` makes of the document `name`, written beside the others in
+/// a directory of their own: the header's text, or the refusal.
+fn generated(name: &str, language: Language) -> Result<String, String> {
+    let dir = tempfile::tempdir().expect("a directory");
+    for (stem, text) in documents() {
+        std::fs::write(dir.path().join(format!("{stem}.scxml")), text).expect("write a document");
+    }
+    let path = dir.path().join(format!("{name}.scxml"));
+    sce_build::compile_forge_file(&path, language, &[], &ForgeCompileOptions::default())
+        .map(|output| {
+            output
+                .files
+                .into_iter()
+                .filter(|(file, _)| {
+                    language != Language::C11 || file.strip_suffix(".h") == Some(name)
+                })
+                .map(|(_, text)| text)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .map_err(|e| e.error.to_string())
+}
+
+/// The C11 header of `name`, which generates.
+fn c11(name: &str) -> String {
+    generated(name, Language::C11)
+        .unwrap_or_else(|why| panic!("{name} does not generate on C11: {why}"))
+}
+
+/// Whether `text` holds `needle`, with `text` in the failure.
+fn holds(text: &str, needle: &str) {
+    assert!(text.contains(needle), "the unit holds `{needle}`:\n{text}");
+}
+
+/// A record taken and returned: lent by a const pointer, and written through the
+/// place after it, by a function that answers nothing. Pinned by `c11_lends`,
+/// `c11_lent_param` and the C11 arm of `ReturnChannel::value`
+/// (`sce-build/src/forge/generator.rs`).
+#[test]
+fn a_c11_algorithm_is_lent_a_record_and_writes_the_one_it_returns_through_its_callers_place() {
+    let text = c11("page_kept");
+    holds(
+        &text,
+        "static inline void page_kept(const WidePagePayload_t *page, WidePagePayload_t *sce_out_) {",
+    );
+    holds(&text, "    (*sce_out_) = (*page);\n    return;\n}");
+    // The name a caller that keeps none of the value declares its place by.
+    holds(&text, "typedef WidePagePayload_t page_kept_value_t;");
+    assert!(
+        !text.contains("WidePagePayload_t page)"),
+        "no record in the frame:\n{text}"
+    );
+    assert!(
+        !text.contains("page_kept_result_t"),
+        "no result struct:\n{text}"
+    );
+}
+
+/// A record returned by one that may fail, by a call of another: the callee is
+/// handed the pointer the caller was lent and the place the caller was handed,
+/// and the function answers whether it wrote the record, its failure recorded in
+/// the caller's record after the place. Pinned by `expr::transpile_c11_written_call`
+/// and `ReturnChannel::c11_written`.
+#[test]
+fn a_c11_algorithm_that_may_fail_hands_its_place_on_to_the_algorithm_it_returns_the_call_of() {
+    let text = c11("page_relayed");
+    holds(
+        &text,
+        "static inline bool page_relayed(const WidePagePayload_t *page, WidePagePayload_t *sce_out_, \
+         sce_forge_algorithm_failure_t *sce_caller_failure_) {",
+    );
+    holds(&text, "page_kept(page, sce_out_);\n");
+    holds(&text, "return true;");
+    holds(&text, "sce_forge_algorithm_fail(sce_caller_failure_, ");
+    assert!(
+        !text.contains("page_relayed_take("),
+        "a record has no take:\n{text}"
+    );
+}
+
+/// A number returned by one that may fail: written through the place, and taken by
+/// the `_take` declared after the function, which hands the arguments on and
+/// answers the number. Pinned by `c11_algorithm_take`.
+#[test]
+fn a_c11_algorithm_that_may_fail_writes_a_number_through_its_place_and_declares_its_take() {
+    let text = c11("page_counted");
+    holds(
+        &text,
+        "static inline bool page_counted(const WidePagePayload_t *page, uint32_t stamp, uint32_t *sce_out_, \
+         sce_forge_algorithm_failure_t *sce_caller_failure_) {",
+    );
+    holds(&text, "(*page).count");
+    holds(
+        &text,
+        "static inline uint32_t page_counted_take(sce_forge_algorithm_failure_t *sce_failure_, \
+         const WidePagePayload_t *page, uint32_t stamp) {\n    \
+         uint32_t sce_value_ = (uint32_t)0;\n    \
+         (void)page_counted(page, stamp, &sce_value_, sce_failure_);\n    \
+         return sce_value_;\n}",
+    );
+}
+
+/// A caller writes the record a callee returns into the local it declares, and a
+/// call made for its failure alone writes the record into a place of a block of
+/// its own, of the type the callee names it by. Pinned by `c11_written_call` and
+/// `c11_called_for_nothing`.
+#[test]
+fn a_c11_caller_names_the_place_each_record_a_call_returns_is_written_in() {
+    let text = c11("page_touched");
+    holds(&text, "WidePagePayload_t copy;\n");
+    holds(&text, "page_kept(page, &copy);\n");
+    holds(
+        &text,
+        "{\n        page_relayed_value_t sce_discarded_;\n        \
+         (void)page_relayed(page, &sce_discarded_, &sce_failure_);\n    }\n",
+    );
+}
+
+/// An optional record returned: written through the place, which a caller's
+/// local is.
+#[test]
+fn a_c11_caller_names_the_place_an_optional_record_a_call_returns_is_written_in() {
+    let picked = c11("page_picked");
+    holds(
+        &picked,
+        "static inline void page_picked(const WidePagePayload_t *page, \
+         sce_optional_record_WidePagePayload_t *sce_out_) {",
+    );
+    holds(&picked, "(*sce_out_) = found;");
+    let text = c11("page_first_count");
+    holds(&text, "sce_optional_record_WidePagePayload_t first;\n");
+    holds(&text, "page_picked(page, &first);\n");
+}
+
+/// A call whose optional record is written where a place stands cannot stand
+/// inside an expression, which names no place: C11 refuses it there by name,
+/// where a lane that returns the value generates it. Pinned by the refusal in
+/// `expr::lower_c11_algorithm_call`.
+#[test]
+fn a_c11_call_of_an_algorithm_that_writes_a_wide_value_is_refused_inside_an_expression() {
+    let why = generated("page_tested", Language::C11).expect_err("C11 refuses the call");
+    assert!(
+        why.contains("a call of `picked`") && why.contains("inside an expression"),
+        "the refusal names the call: {why}"
+    );
+    generated("page_tested", Language::Rust)
+        .unwrap_or_else(|why| panic!("Rust takes the call where it stands: {why}"));
+}
+
+/// An optional record no place holds, a conditional over two, has no address
+/// a C11 algorithm could be lent it by: C11 refuses it by name, where a lane
+/// that hands the value generates it. Pinned by `expr::lend_c11_argument`.
+#[test]
+fn a_c11_call_is_refused_an_optional_record_no_place_holds() {
+    let why = generated("page_either", Language::C11).expect_err("C11 refuses the argument");
+    assert!(
+        why.contains("present") && why.contains("no place holds"),
+        "the refusal names the call and the value: {why}"
+    );
+}
+
+/// An optional record the caller is lent itself is handed on as the pointer it
+/// was lent by, never as the address of what the pointer names. Pinned by the
+/// lent arm of `expr::lend_c11_argument`.
+#[test]
+fn a_c11_caller_hands_on_the_pointer_it_was_lent() {
+    let text = c11("page_present");
+    holds(
+        &text,
+        "static inline bool page_present(const sce_optional_record_WidePagePayload_t *page) {",
+    );
+    let relayed = c11("page_relayed");
+    assert!(
+        !relayed.contains("&(*page)"),
+        "the lent pointer is handed as it is:\n{relayed}"
+    );
+}
+
+/// A statechart's call of an algorithm, through the adapter the machine
+/// declares for it: a record the machine holds is made in the algorithm's type
+/// where the adapter holds it and lent by its address, and a record an
+/// algorithm that may fail returns is written into the adapter's own local, its
+/// failure into the adapter's own record, held to
+/// `sce-build/tests/fixtures/static_datamodel/static_state_algorithm.scxml`.
+/// Pinned by `CTarget::state_adapter` (`sce-build/src/forge/static_lowering.rs`).
+#[test]
+fn a_c11_machine_lends_an_algorithm_the_record_it_makes_and_names_the_place_it_writes() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/static_datamodel/static_state_algorithm.scxml");
+    let files = sce_build::compile_scxml_lang_typed(
+        path.to_str().expect("a utf-8 path"),
+        &sce_build::find_template_dir_for(Language::C11),
+        Language::C11,
+    )
+    .unwrap_or_else(|e| panic!("the machine generates on C11: {e:?}"))
+    .files;
+    let text: String = files
+        .iter()
+        .filter(|(name, _)| name.ends_with(".c") || name.ends_with(".h"))
+        .map(|(_, code)| code.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    holds(&text, "(&p0_lent, ");
+    holds(
+        &text,
+        "    sce_forge_algorithm_failure_t sce_f = { false, SCE_FORGE_ALGORITHM_OVERFLOW };\n",
+    );
+    holds(&text, ", &r, &sce_f)) {\n");
+    holds(&text, ".why = sce_f.error }");
+}

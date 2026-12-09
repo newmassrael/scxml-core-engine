@@ -1973,6 +1973,31 @@ pub struct TypeCtx<'a> {
     /// ⚠ Empty everywhere but an algorithm that holds a union, and emptiness is
     /// what keeps a statechart's union reads exactly what they were.
     pub unit_unions: HashMap<&'a str, String>,
+    /// The parameters a C11 algorithm is lent by a const pointer
+    /// (docs/adr/0175, D11): a record, a union and an optional record, by the
+    /// names the document gives them. A read of one is spelled through the
+    /// pointer, `(*name)`, and one handed on to another algorithm is the
+    /// pointer itself.
+    ///
+    /// ⚠ Empty everywhere but a C11 algorithm that takes one.
+    pub c11_lent: std::collections::BTreeSet<String>,
+    /// The functions an expression calls that are generated algorithms, by the
+    /// names it calls them by, called as their C11 signature takes a call
+    /// (docs/adr/0175, D11): a record and an optional record lent by their
+    /// address, and a value that may fail written where the call's `_take`
+    /// holds it ([`crate::forge::expr`]'s `lower_c11_algorithm_calls`). Read on
+    /// C11 alone.
+    pub algorithm_callees: std::collections::BTreeSet<String>,
+    /// The pointer a C11 statement writes the whole value of its expression
+    /// through, where the expression is, whole, a call of a generated
+    /// algorithm that returns a record or an optional record
+    /// ([`TypeCtx::algorithm_callees`], docs/adr/0175, D11): the address of
+    /// the local the statement declares or assigns, or the algorithm's own
+    /// `sce_out_` where it returns the call. Handed to the call after its
+    /// arguments, as a destination is.
+    ///
+    /// ⚠ `None` everywhere but the one statement that writes such a call.
+    pub c11_written_to: Option<String>,
     /// The function a read of a map hands the map's lookup with the payload of
     /// the event the transition is on taken whole as a record key
     /// (`has(m, _event.data)`, docs/adr/0108, D3), for a target whose lookup
@@ -2226,6 +2251,9 @@ impl<'a> TypeCtx<'a> {
             list_scope: None,
             place_items: std::collections::HashSet::new(),
             unit_unions: HashMap::new(),
+            c11_lent: std::collections::BTreeSet::new(),
+            algorithm_callees: std::collections::BTreeSet::new(),
+            c11_written_to: None,
             payload_key_feed: None,
             algorithm_maps: None,
             map_units: MapUnits::default(),

@@ -11,12 +11,14 @@
 //!   the payload struct of its case's event schema; the declared name of the
 //!   case a value is in; and a constructor per case, which zeroes the rest of
 //!   the value.
-//! * `algorithm_shape_extent.scxml` takes that struct and reads each case's
-//!   fields where a test of the tag proves the case: the tag as its member, a
-//!   case's field as that case's member of `as`. Its three tests each return,
+//! * `algorithm_shape_extent.scxml` takes that struct, lent by a const pointer
+//!   (docs/adr/0175, D11), and reads each case's fields through it where a test
+//!   of the tag proves the case: the tag as its member, a case's field as that
+//!   case's member of `as`. Its three tests each return,
 //!   so no case is left after them (section 6.1 item 4): C11 closes the body
 //!   with `abort`.
-//! * `algorithm_shape_grown.scxml` returns a union: the one it was given, by
+//! * `algorithm_shape_grown.scxml` returns a union, written through the
+//!   pointer its caller hands it after the arguments: the one it was given, by
 //!   name, or a union local it builds as the case its tag names, by the
 //!   constructor of the case around a compound literal of the record's payload
 //!   struct.
@@ -95,12 +97,14 @@ fn a_c11_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
     let (file, text) = unit("algorithm_shape_extent.scxml");
     assert_eq!(file, "algorithm_shape_extent.h");
     holds(&text, "#include \"union_shape_minimal.h\"\n");
-    holds(&text, &format!("{SHAPE} shape"));
-    // The tag is read as its member.
-    holds(&text, "shape.tag == SHAPE_KIND_DOT");
-    holds(&text, "shape.as.circle.radius");
-    holds(&text, "shape.as.rect.width");
-    holds(&text, "shape.as.rect.height");
+    // docs/adr/0175, D11: the union is lent, never copied into the frame.
+    holds(&text, &format!("const {SHAPE} *shape"));
+    assert!(!text.contains(&format!("({SHAPE} shape")), "{text}");
+    // The tag is read as its member, through the pointer.
+    holds(&text, "(*shape).tag == SHAPE_KIND_DOT");
+    holds(&text, "(*shape).as.circle.radius");
+    holds(&text, "(*shape).as.rect.width");
+    holds(&text, "(*shape).as.rect.height");
     // Every case returned before the end of the body, which no path reaches.
     holds(
         &text,
@@ -115,9 +119,14 @@ fn a_c11_algorithm_reads_each_case_of_its_union_where_its_tag_is_tested() {
 fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
     let (_, text) = unit("algorithm_shape_grown.scxml");
     holds(&text, "#include \"shape_radius_minimal.h\"\n");
-    holds(&text, &format!("{SHAPE} shape"));
-    holds(&text, "shape.tag != SHAPE_KIND_DOT");
-    holds(&text, "return shape;");
+    // docs/adr/0175, D11: lent the union, and handed the place to write the
+    // one it returns in after it.
+    holds(
+        &text,
+        &format!("const {SHAPE} *shape, uint16_t radius, {SHAPE} *sce_out_)"),
+    );
+    holds(&text, "(*shape).tag != SHAPE_KIND_DOT");
+    holds(&text, "(*sce_out_) = (*shape);\n        return;");
     holds(
         &text,
         &format!(
@@ -125,7 +134,11 @@ fn a_c11_algorithm_returns_a_union_it_was_given_or_built() {
              .radius = "
         ),
     );
-    holds(&text, "return grown;");
+    holds(&text, "(*sce_out_) = grown;\n    return;");
+    holds(
+        &text,
+        &format!("typedef {SHAPE} algorithm_shape_grown_value_t;"),
+    );
     // Its last statement returns, so the body needs nothing after it.
     assert!(!text.contains("SCE_UNREACHED();"), "{text}");
 }

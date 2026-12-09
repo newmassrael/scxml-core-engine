@@ -1137,6 +1137,12 @@ fn resolve_then_rename(
     // function: after every lowering that reads the name the author wrote,
     // and before rename, which would read the call's spelling as a name.
     lower_output_reads(ast, ctx);
+    // docs/adr/0175, D11: a call of a generated algorithm as its C11 signature
+    // takes one, after every lowering that reads its arguments and before
+    // rename, while the callee is the name the author wrote.
+    if matches!(target, ExprTarget::C) {
+        lower_c11_algorithm_calls(ast, ctx, source)?;
+    }
     // A place the context holds as an array and the length beside it is read as
     // the typed view of the two, before rename, which would take the place for a
     // name and leave a fragment of no type.
@@ -1147,6 +1153,219 @@ fn resolve_then_rename(
         rename_identifiers(ast, renames);
     }
     Ok(())
+}
+
+/// The callee a C11 call of a generated algorithm that may fail is wrapped in
+/// ([`lower_c11_algorithm_calls`]): the call of the algorithm's `_take`, which
+/// holds the value the algorithm writes and records its failure in the
+/// statement's `sce_failure_` ([`c_taken_call`]). No C name is spelled so.
+const C11_TAKEN: &str = "sce:take";
+
+/// Each call of a generated algorithm ([`TypeCtx::algorithm_callees`]) spelled
+/// as its C11 signature takes a call (docs/adr/0175, D11):
+///
+/// - a record and an optional record it takes are lent by their address, `&r`,
+///   the place the caller holds them in, never copied into a frame; a union is
+///   handed so already ([`handed_union_argument`]);
+/// - a value of a call that may fail is held by the algorithm's `_take`, which
+///   hands the algorithm the place to write it in and the statement's failure
+///   record ([`C11_TAKEN`]); a list, a byte string or a text written into a
+///   destination the caller holds is read as it was (`into_destination`);
+/// - a record or an optional record it returns is written where the caller
+///   names a place, which only a statement does: a local's declaration, an
+///   assignment or a return of the call whole, which the algorithm's lowering
+///   spells ([`crate::forge::generator`]). One inside an expression is refused.
+fn lower_c11_algorithm_calls(
+    expr: &mut TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    lower_c11_algorithm_call(expr, ctx, source, ctx.c11_written_to.as_deref())
+}
+
+/// [`lower_c11_algorithm_calls`] of `expr` and each call inside it, where
+/// `written_to` is the pointer the statement writes the value of `expr`
+/// through ([`TypeCtx::c11_written_to`]): handed to the root alone, since a
+/// call inside it writes no place the statement names.
+fn lower_c11_algorithm_call(
+    expr: &mut TypedExpr,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+    written_to: Option<&str>,
+) -> Result<(), Refusal> {
+    for child in expr.children_mut() {
+        lower_c11_algorithm_call(child, ctx, source, None)?;
+    }
+    let taken = {
+        let ExprKind::Call {
+            callee,
+            args,
+            fails,
+            into_destination,
+            storage,
+            ..
+        } = &mut expr.kind
+        else {
+            return Ok(());
+        };
+        let ExprKind::Ident(name) = &callee.kind else {
+            return Ok(());
+        };
+        if !ctx.algorithm_callees.contains(name.as_str()) {
+            return Ok(());
+        }
+        let Some(signature) = ctx.lookup_func(name) else {
+            return Ok(());
+        };
+        if c11_written_whole(signature.ret) {
+            // The place the statement names, handed as a destination is: the
+            // call writes the value there and answers whether it could.
+            // A callee that is handed storage of its own (its maps) takes the
+            // place after it, as its signature orders them.
+            if let Some(place) = written_to {
+                let mut held = match storage.take() {
+                    Some(held) => held.followed_by(place.to_string()),
+                    None => crate::forge::types::CallStorage::handed(place.to_string()),
+                };
+                held.destination = Some(place.to_string());
+                *storage = Some(held);
+                *into_destination = true;
+            } else {
+                return Err(ExprError::UnsupportedConstruct {
+                    construct: format!(
+                        "a call of `{name}`, which returns {}, inside an expression (C11 writes \
+                         it where its caller names a place: the whole value of a local, of an \
+                         assignment or of a return)",
+                        signature.ret.describe()
+                    ),
+                    observed: expr
+                        .span
+                        .clone()
+                        .and_then(|span| source.get(span))
+                        .map(str::to_string),
+                }
+                .at(expr.span.clone()));
+            }
+        }
+        for (arg, param) in args.iter_mut().zip(&signature.params) {
+            if c11_written_whole(*param) {
+                lend_c11_argument(arg, name, ctx, source)?;
+            }
+        }
+        let taken = *fails && !*into_destination;
+        if taken {
+            *fails = false;
+        }
+        taken
+    };
+    if taken {
+        let ty = expr.ty;
+        wrap_in_call(expr, C11_TAKEN, ty);
+        // The wrapper is the call that may fail, as the call it holds was.
+        if let ExprKind::Call { fails, .. } = &mut expr.kind {
+            *fails = true;
+        }
+    }
+    Ok(())
+}
+
+/// `arg`, a record or an optional record handed to the generated algorithm
+/// `callee`, spelled as the place the algorithm is lent it by (docs/adr/0175,
+/// D11): the pointer itself where the caller is lent the value too
+/// ([`TypeCtx::c11_lent`]), else the address of the place the caller holds it
+/// in. A value no place holds (a conditional over two places) has no address
+/// C11 could lend, and is refused by name: the author holds it in a local and
+/// hands the local.
+fn lend_c11_argument(
+    arg: &mut TypedExpr,
+    callee: &str,
+    ctx: &TypeCtx<'_>,
+    source: &str,
+) -> Result<(), Refusal> {
+    if let ExprKind::Ident(name) = &arg.kind {
+        if ctx.c11_lent.contains(name.as_str()) {
+            arg.kind = ExprKind::Raw(ExprTarget::C.local_spelling(name));
+            return Ok(());
+        }
+    }
+    if !c11_names_a_place(arg) {
+        return Err(ExprError::UnsupportedConstruct {
+            construct: format!(
+                "{} handed to `{callee}` as a value no place holds (C11 lends a record or an \
+                 optional record by the address of the place its caller holds it in: hold it in \
+                 a local and hand the local)",
+                arg.ty.describe()
+            ),
+            observed: arg
+                .span
+                .clone()
+                .and_then(|span| source.get(span))
+                .map(str::to_string),
+        }
+        .at(arg.span.clone()));
+    }
+    let ty = arg.ty;
+    wrap_in_call(arg, "&", ty);
+    Ok(())
+}
+
+/// Whether `node` is a place C11 takes the address of: a name, a field or an
+/// element read through one, a spelling a lowering wrote for one, or a call,
+/// whose wide value a statement alone takes ([`lower_c11_algorithm_call`]
+/// refused it anywhere else) and whose narrow one a map's read finds where the
+/// map holds it. A conditional, an operation or a literal is a value of no
+/// place.
+fn c11_names_a_place(node: &TypedExpr) -> bool {
+    match &node.kind {
+        ExprKind::Ident(_) | ExprKind::Raw(_) | ExprKind::Call { .. } => true,
+        ExprKind::Member { object, .. } | ExprKind::Index { object, .. } => {
+            c11_names_a_place(object)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a value of `ty` is one C11 holds in a place its caller names
+/// rather than in a frame of the algorithm (docs/adr/0175, D11): a record and
+/// an optional record, which an algorithm takes lent by a const pointer and
+/// writes, where it returns one, where the pointer it is handed names.
+fn c11_written_whole(ty: InferredType) -> bool {
+    matches!(
+        ty,
+        InferredType::Record(_) | InferredType::Optional(OptionalElem::Record)
+    )
+}
+
+/// The C11 call of the `_take` of the generated algorithm `call` calls
+/// ([`C11_TAKEN`]): the statement's failure record, then each argument and
+/// the storage the call is handed, as the call itself would be spelled.
+fn c_taken_call(call: &TypedExpr) -> Result<CExpr, ExprError> {
+    let ExprKind::Call {
+        callee,
+        args,
+        params,
+        storage,
+        ..
+    } = &call.kind
+    else {
+        return Err(ExprError::UnsupportedConstruct {
+            construct: "a taken value of something other than a call".to_string(),
+            observed: None,
+        });
+    };
+    let symbol = emit_c(callee, InferredType::Unknown)?;
+    let mut a = Vec::with_capacity(args.len() + 2);
+    a.push(c_failure_slot());
+    for (i, arg) in args.iter().enumerate() {
+        a.push(emit_c(arg, argument_type(params, i))?);
+    }
+    a.extend(
+        storage
+            .iter()
+            .flat_map(|held| held.handed.iter().cloned())
+            .map(CExpr::Atom),
+    );
+    Ok(CExpr::path_call(format!("{symbol}_take"), a))
 }
 
 /// Each read of a place `ctx` holds as an array and the length beside it
@@ -1533,7 +1752,7 @@ pub(crate) fn transpile_union_argument(
     let written = written.trim();
     let ast = parse_to_ast(written)?;
     let name = judge_union_argument(&ast, callee, param, ctx, written)?;
-    Ok(handed_union(target, name))
+    Ok(handed_union_argument(target, name, ctx))
 }
 
 /// How `target` hands the union a caller holds as `name` to a parameter of
@@ -1558,9 +1777,40 @@ pub(crate) fn handed_union(target: ExprTarget, name: &str) -> String {
     }
 }
 
+/// How `target` hands the union a caller holds as `name` to a parameter of
+/// another algorithm, as [`handed_union`] hands its value, but on C11, whose
+/// algorithm takes a union lent by a const pointer (docs/adr/0175, D11): its
+/// address, or the pointer itself where the caller is lent the union too
+/// ([`TypeCtx::c11_lent`]).
+pub(crate) fn handed_union_argument(target: ExprTarget, name: &str, ctx: &TypeCtx<'_>) -> String {
+    match target {
+        ExprTarget::C if ctx.c11_lent.contains(name) => target.local_spelling(name),
+        ExprTarget::C => format!("&{}", target.local_spelling(name)),
+        ExprTarget::Rust
+        | ExprTarget::Cpp
+        | ExprTarget::Kotlin
+        | ExprTarget::Go
+        | ExprTarget::Python
+        | ExprTarget::Swift
+        | ExprTarget::Js => handed_union(target, name),
+    }
+}
+
+/// The C11 spelling of a read of the union, the record or the optional record
+/// `name` holds: the local itself, or the place the pointer names where a C11
+/// algorithm is lent it ([`TypeCtx::c11_lent`], docs/adr/0175, D11).
+fn c11_held(name: &str, ctx: &TypeCtx<'_>) -> String {
+    let local = ExprTarget::C.local_spelling(name);
+    if ctx.c11_lent.contains(name) {
+        format!("(*{local})")
+    } else {
+        local
+    }
+}
+
 /// Each union an expression hands whole to a parameter that takes one
 /// ([`reject_union_arguments`] admitted it: the name of a union the caller
-/// holds), spelled as `target` hands it ([`handed_union`]).
+/// holds), spelled as `target` hands it ([`handed_union_argument`]).
 fn lower_union_arguments(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, target: ExprTarget) {
     for child in expr.children_mut() {
         lower_union_arguments(child, ctx, target);
@@ -1576,7 +1826,7 @@ fn lower_union_arguments(expr: &mut TypedExpr, ctx: &TypeCtx<'_>, target: ExprTa
             continue;
         }
         let handed = match &arg.kind {
-            ExprKind::Ident(name) => handed_union(target, name),
+            ExprKind::Ident(name) => handed_union_argument(target, name, ctx),
             _ => continue,
         };
         arg.kind = ExprKind::Raw(handed);
@@ -2320,11 +2570,10 @@ fn lower_union_reads(
                     ),
                     // C reads a field several cases share by a test of the tag
                     // over them, the holder a name read once per case.
+                    // A union a C11 algorithm is lent is read through the pointer
+                    // it is lent by (docs/adr/0175, D11).
                     ExprTarget::C => crate::forge::composed_lowering::c11_unit_union_read(
-                        &crate::forge::generator::forge_local_id(
-                            holder,
-                            crate::generator::Language::C11,
-                        ),
+                        &c11_held(holder, ctx),
                         union,
                         &left,
                         property,
@@ -2831,7 +3080,86 @@ pub(crate) fn transpile_argument(
         return lower_at(written, target, ctx, renames, param, Position::Copied)
             .map(|lowered| lowered.text);
     }
+    // docs/adr/0175, D11: a record and an optional record a C11 algorithm
+    // takes are lent by their address, the place the caller holds them in; one
+    // the caller is lent itself is handed on as the pointer it was lent by.
+    if matches!(target, ExprTarget::C) && c11_written_whole(param.ty()) {
+        let name = written.trim();
+        if ctx.c11_lent.contains(name) {
+            return Ok(target.local_spelling(name));
+        }
+        let ast = parse_to_ast(name)?;
+        if !c11_names_a_place(&ast) {
+            return Err(ExprError::UnsupportedConstruct {
+                construct: format!(
+                    "`{name}`, handed to a parameter of {}, a value no place holds (C11 lends \
+                     a record or an optional record by the address of the place its caller \
+                     holds it in: hold it in a local and hand the local)",
+                    param.ty().describe()
+                ),
+                observed: Some(name.to_string()),
+            }
+            .at(ast.span.clone()));
+        }
+        let held = transpile_expecting(written, target, ctx, renames, param)?;
+        return Ok(
+            if held
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+            {
+                format!("&{held}")
+            } else {
+                format!("&({held})")
+            },
+        );
+    }
     transpile_expecting(written, target, ctx, renames, param)
+}
+
+/// The C11 call `written` is, whole, when it is a call of a generated
+/// algorithm that returns a record or an optional record
+/// ([`TypeCtx::algorithm_callees`], docs/adr/0175, D11): the call that writes
+/// the value through `place`, the pointer to where the statement holds it,
+/// handed after the arguments as a destination is, and whether it can fail.
+/// `None` for any other expression, which the statement lowers as it lowers
+/// any value.
+pub(crate) fn transpile_c11_written_call(
+    written: &str,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    slot: InferredType,
+    place: &str,
+) -> Result<Option<Receiving>, Refusal> {
+    let ast = parse_to_ast(written.trim())?;
+    let ExprKind::Call { callee, .. } = &ast.kind else {
+        return Ok(None);
+    };
+    let ExprKind::Ident(name) = &callee.kind else {
+        return Ok(None);
+    };
+    let writes_whole = ctx.algorithm_callees.contains(name.as_str())
+        && ctx
+            .lookup_func(name)
+            .is_some_and(|signature| c11_written_whole(signature.ret));
+    if !writes_whole {
+        return Ok(None);
+    }
+    let mut written_ctx = ctx.clone();
+    written_ctx.c11_written_to = Some(place.to_string());
+    lower_at(
+        written,
+        ExprTarget::C,
+        &written_ctx,
+        renames,
+        Expected::Slot(slot),
+        Position::Operand,
+    )
+    .map(|lowered| {
+        Some(Receiving {
+            text: lowered.text,
+            can_fail: lowered.can_fail,
+        })
+    })
 }
 
 /// The type of `written` where it is lent whole to a reader that keeps none
@@ -17192,6 +17520,9 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
             if let (ExprKind::Raw(name), [value]) = (&callee.kind, args.as_slice()) {
                 if name == "&" {
                     return Ok(emit_c(value, argument_type(params, 0))?.prefixed(CUnOp::Address));
+                }
+                if name == C11_TAKEN {
+                    return c_taken_call(value);
                 }
             }
             if is_len_builtin(callee, args) {

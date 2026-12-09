@@ -27143,7 +27143,8 @@ fn forge_c11_enum_record_layer_runtime() {
          @ROWS@\n\
          \x20   };\n\
          \x20   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {\n\
-         \x20       PolicySettingsPayload_t got = policy_layer(rows[i].base, rows[i].over, rows[i].mask);\n\
+         \x20       PolicySettingsPayload_t got;\n\
+         \x20       policy_layer(&rows[i].base, &rows[i].over, rows[i].mask, &got);\n\
          \x20       if (got.mode != rows[i].want.mode || got.limitDays != rows[i].want.limitDays ||\n\
          \x20           got.burst != rows[i].want.burst || got.locked != rows[i].want.locked) {\n\
          \x20           printf(\"row %zu: layering mismatch\\n\", i);\n\
