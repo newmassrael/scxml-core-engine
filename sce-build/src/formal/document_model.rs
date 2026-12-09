@@ -2455,10 +2455,11 @@ pub(super) fn child_src(info: &crate::model::ScxmlInvokeInfo) -> Option<String> 
 }
 
 /// Why a `sce-static` document's `<send>` is refused whose `targetexpr` may
-/// compute a peer of a deployment, or an instance of an open machine
-/// (docs/adr/0214, D2): no data model's judge takes a peer among
-/// `sce:targets`, and the instances of a machine are a family of sessions
-/// no product composes yet.
+/// compute a peer of a deployment, or an instance of an open machine the
+/// model holds no output for (docs/adr/0214, D2): no data model's judge takes
+/// a peer among `sce:targets`, and an instance is an output only where the
+/// route names one machine and the send is the session's own, not a
+/// processor's of the host (the amendment of 2026-12-09, S17).
 const COMPUTED_PEER: &str =
     "a targetexpr that may name a peer of a deployment or an instance of an open machine";
 
@@ -12718,19 +12719,22 @@ topology:
                             as="VerifyRequest"/>
                 <sce:import kind="event-schema" src="sce:std/host/password_verify_result.scxml"
                             as="VerifyResult"/>
+                <sce:import kind="event-schema" src="credential.scxml" as="Credential"/>
                 <datamodel>
-                    <data id="password" sce:type="string[1024]" expr="'correct horse'"/>
-                    <data id="stored" sce:type="string[128]" expr="''"/>
+                    <data id="credential" sce:type="record:Credential">
+                        <sce:set name="password" expr="'correct horse'"/>
+                        <sce:set name="hash" expr="''"/>
+                    </data>
                     <data id="valid" sce:type="bool" expr="false"/>
                 </datamodel>
                 <state id="hashing">
                     <invoke type="sce-host-password-hash" id="hash" sce:request="HashRequest"
                             sce:result="HashResult">
-                        <param name="password" expr="password"/>
+                        <param name="password" expr="credential.password"/>
                     </invoke>
                     <transition event="done.invoke.hash" cond="_event.data.error === ''"
                                 target="checking">
-                        <assign location="stored" expr="_event.data.hash"/>
+                        <assign location="credential.hash" expr="_event.data.hash"/>
                     </transition>
                     <transition event="done.invoke.hash" target="failed"/>
                     <transition event="error.execution" target="failed"/>
@@ -12738,8 +12742,8 @@ topology:
                 <state id="checking">
                     <invoke type="sce-host-password-verify" id="verify" sce:request="VerifyRequest"
                             sce:result="VerifyResult">
-                        <param name="password" expr="password"/>
-                        <param name="hash" expr="stored"/>
+                        <param name="password" expr="credential.password"/>
+                        <param name="hash" expr="credential.hash"/>
                     </invoke>
                     <transition event="done.invoke.verify" target="done">
                         <assign location="valid" expr="_event.data.valid"/>
@@ -14818,7 +14822,9 @@ topology:
     /// `<send>` out of its session that the model writes no output for is
     /// refused by its name. The parser refuses some of these shapes first,
     /// so they are made here on a parsed document. Turns red if a
-    /// `targetexpr` that may compute a peer, the instances of a machine, a
+    /// `targetexpr` that may compute a peer, the instances of a route that
+    /// names no machine (the route of an open machine's instances is an
+    /// output, the amendment of 2026-12-09, S17), a
     /// session's location that decodes to no text or a value the processor
     /// cannot address, a written location that decodes to no text, one value
     /// of an event whose schema declares fields, a body or an expression
@@ -14854,7 +14860,7 @@ topology:
                 COMPUTED_PEER,
             ),
             (
-                &|send: &mut Action| computed(send, &["mesh://phone/{instance}"]),
+                &|send: &mut Action| computed(send, &["mesh://phone/annex/{instance}"]),
                 COMPUTED_PEER,
             ),
             (
@@ -20209,8 +20215,10 @@ topology:
     /// docs/adr/0156, the amendment of 2026-12-09: an optional record whose
     /// schema holds a list is tested against `null` by whether it is
     /// present, the test every lane's judge admits of it, and nothing of the
-    /// list is read. Turns red if a comparison with such a value on a side
-    /// is refused whatever the other side is.
+    /// list is read. Each test is the first statement of its transition, so
+    /// each reads the data the transition starts from. Turns red if a
+    /// comparison with such a value on a side is refused whatever the other
+    /// side is.
     #[test]
     fn an_optional_record_that_holds_a_list_is_tested_against_null() {
         let document = static_fixture(
@@ -20226,6 +20234,8 @@ topology:
                         <if cond="kept === null">
                             <assign location="cleared" expr="true"/>
                         </if>
+                    </transition>
+                    <transition event="recheck" type="internal">
                         <if cond="kept !== null">
                             <assign location="cleared" expr="false"/>
                         </if>
@@ -20380,7 +20390,10 @@ topology:
     /// `<invoke>` the composition does not hold is refused by name: a
     /// document named by no file beside the invoking one, an id not written,
     /// values handed, events forwarded, a `<finalize>`, and an id two
-    /// `<invoke>`s write. Turns red if any of them is held as a child.
+    /// `<invoke>`s write. The parser refuses a value handed to a child it
+    /// did not read as a document of this data model first, so that value is
+    /// handed here on a parsed document. Turns red if any of them is held as
+    /// a child.
     #[test]
     fn each_part_of_an_invoke_the_composition_does_not_hold_is_refused_by_name() {
         let invoke = r#"<invoke id="kid" type="scxml" src="child.scxml"/>"#;
@@ -20392,11 +20405,6 @@ topology:
             (
                 r#"<invoke type="scxml" src="child.scxml"/>"#.to_string(),
                 CHILD_UNNAMED,
-            ),
-            (
-                r#"<invoke id="kid" type="scxml" src="child.scxml"><param name="p" expr="1"/></invoke>"#
-                    .to_string(),
-                CHILD_HANDED,
             ),
             (
                 r#"<invoke id="kid" type="scxml" src="child.scxml" autoforward="true"/>"#.to_string(),
@@ -20418,6 +20426,24 @@ topology:
                 "{why}: {found:#?}"
             );
         }
+        let mut handed = static_fixture(INVOKER);
+        handed
+            .states
+            .get_mut("busy")
+            .expect("the state busy")
+            .invokes[0]
+            .base_mut()
+            .params
+            .push(crate::model::Param {
+                name: "p".to_string(),
+                expr: "1".to_string(),
+                ..crate::model::Param::default()
+            });
+        let found = refused(&handed, composing());
+        assert!(
+            refuses(&found, Construct::ChildInvoke(CHILD_HANDED)),
+            "{CHILD_HANDED}: {found:#?}"
+        );
     }
 
     /// docs/adr/0214, the amendment of 2026-12-09, S24: a send to a child
