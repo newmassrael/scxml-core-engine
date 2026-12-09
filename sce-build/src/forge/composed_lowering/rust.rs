@@ -772,7 +772,7 @@ impl ComposedSpelling for RustComposed<'_> {
             ),
         }
     }
-    fn write_optional(&self, held: &Held, elem: &str) -> String {
+    fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         match self.carrier {
             RustCarrier::Json => format!(
                 "{RUST_PAYLOAD}::optional_json({}.as_ref(), |h| {elem})",
@@ -785,7 +785,7 @@ impl ComposedSpelling for RustComposed<'_> {
             ),
         }
     }
-    fn write_list(&self, held: &Held, elem: &str) -> String {
+    fn write_list(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         match self.carrier {
             RustCarrier::Json => {
                 format!("{RUST_PAYLOAD}::list_json({}, |h| {elem})", held.borrowed())

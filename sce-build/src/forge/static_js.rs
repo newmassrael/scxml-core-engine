@@ -714,7 +714,7 @@ impl JsTarget {
         ) -> Option<String> {
             match path.split_first() {
                 None => Some(change(at)),
-                Some((MapPathStep::Key { map, key }, rest)) => {
+                Some((MapPathStep::Key { map, key, .. }, rest)) => {
                     let descriptor = map_descriptor(map, types)?;
                     let inner = format!("$sceAt{depth}");
                     let body = step(&inner, rest, depth + 1, types, change)?;
@@ -4669,6 +4669,7 @@ mod tests {
         let path = [MapPathStep::Key {
             map: &outer,
             key: "k",
+            held: "",
         }];
         let written = |op: MapOp<'_>, outcome: Option<&str>| {
             target
@@ -4718,6 +4719,7 @@ mod tests {
             MapPathStep::Key {
                 map: &rows,
                 key: "k",
+                held: "",
             },
             MapPathStep::Field("tags"),
         ];
@@ -4746,10 +4748,12 @@ mod tests {
             MapPathStep::Key {
                 map: &deep,
                 key: "a",
+                held: "",
             },
             MapPathStep::Key {
                 map: &mid,
                 key: "b",
+                held: "",
             },
         ];
         assert_eq!(

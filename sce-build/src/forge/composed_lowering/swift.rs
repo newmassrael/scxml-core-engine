@@ -732,14 +732,14 @@ impl ComposedSpelling for SwiftComposed<'_> {
     }
     // The present value where there is one, and `null` where there is none,
     // as an absent scalar param is.
-    fn write_optional(&self, held: &Held, elem: &str) -> String {
+    fn write_optional(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         format!(
             "optionalJSON({}, write: {{ ({SWIFT_ELEMENT_BINDING}) -> String in {elem} }})",
             held.text
         )
     }
     // Each element written in the list's order.
-    fn write_list(&self, held: &Held, elem: &str) -> String {
+    fn write_list(&self, held: &Held, elem: &str, _elem_ty: Option<&str>) -> String {
         format!(
             "listJSON({}, {{ ({SWIFT_ELEMENT_BINDING}) -> String in {elem} }})",
             held.text

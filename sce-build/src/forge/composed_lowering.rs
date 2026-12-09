@@ -732,12 +732,28 @@ pub trait ComposedSpelling {
     fn write_text(&self, held: &Held) -> String;
     /// The JSON of a byte string.
     fn write_bytes(&self, held: &Held) -> String;
+    /// The type the machine holds a part of the type `ty` in, written in the
+    /// scope `within` names, for a spelling whose writer binds a reference to a
+    /// part by a pointer that names its type ([`Self::write_optional`],
+    /// [`Self::write_list`]; C11, which names no type it does not know):
+    /// `Ok(None)` for one whose binding names no type, and the refusal of a
+    /// type the machine holds no part of.
+    fn written_type(
+        &self,
+        _ty: &ValueType,
+        _within: Option<&str>,
+        _records: &dyn RecordEnv,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// The JSON of a value that may be absent, `elem` the writer of its present
-    /// value, a reference bound to [`Self::write_binding`] at `held`'s depth.
-    fn write_optional(&self, held: &Held, elem: &str) -> String;
+    /// value, a reference bound to [`Self::write_binding`] at `held`'s depth,
+    /// of the type `elem_ty` ([`Self::written_type`]).
+    fn write_optional(&self, held: &Held, elem: &str, elem_ty: Option<&str>) -> String;
     /// The JSON of a list, `elem` the writer of an element, a reference bound to
-    /// [`Self::write_binding`] at `held`'s depth.
-    fn write_list(&self, held: &Held, elem: &str) -> String;
+    /// [`Self::write_binding`] at `held`'s depth, of the type `elem_ty`
+    /// ([`Self::written_type`]).
+    fn write_list(&self, held: &Held, elem: &str, elem_ty: Option<&str>) -> String;
     /// The place of the field `field` of the record `held`.
     fn write_field(&self, held: &Held, field: &str) -> String;
     /// The JSON of a record: each field's id with the JSON of its value.
@@ -1393,13 +1409,16 @@ pub struct UnionReadArm {
 }
 
 /// One arm of a union's writer: the identifier of the case in the union's
-/// type, the variant's declared name its tag is written as, and each field of
-/// its record with the JSON of its value (`None` for an empty case).
+/// type, the variant's declared name its tag is written as, each field of
+/// its record with the JSON of its value, and the type the machine holds the
+/// record in, which a writer that binds the record by a pointer of its type
+/// names (C11) (`None` for an empty case).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnionWriteArm {
     pub case_ident: String,
     pub variant: String,
     pub fields: Option<Vec<(String, String)>>,
+    pub record_ty: Option<String>,
 }
 
 /// One case of a union whose machine's value is made from the value its own
@@ -2213,12 +2232,16 @@ pub fn writer(
         ValueType::Scalar(scalar) => spelling.write_scalar(scalar, held),
         ValueType::Text { .. } => spelling.write_text(held),
         ValueType::Bytes { .. } => spelling.write_bytes(held),
-        ValueType::Optional { elem } => {
-            spelling.write_optional(held, &writer(elem, within, records, spelling, &bound)?)
-        }
-        ValueType::List { elem, .. } => {
-            spelling.write_list(held, &writer(elem, within, records, spelling, &bound)?)
-        }
+        ValueType::Optional { elem } => spelling.write_optional(
+            held,
+            &writer(elem, within, records, spelling, &bound)?,
+            spelling.written_type(elem, within, records)?.as_deref(),
+        ),
+        ValueType::List { elem, .. } => spelling.write_list(
+            held,
+            &writer(elem, within, records, spelling, &bound)?,
+            spelling.written_type(elem, within, records)?.as_deref(),
+        ),
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
         }
@@ -2245,19 +2268,21 @@ pub fn writer(
             let ty = spelling.union_type(&union.union.name);
             let mut arms = Vec::with_capacity(union.union.cases.len());
             for case in &union.union.cases {
-                let fields = match &case.record {
-                    None => None,
-                    Some(record) => Some(field_writers(
-                        records.record(Some(&union.key), record)?,
-                        records,
-                        spelling,
-                        &bound,
-                    )?),
+                let (fields, record_ty) = match &case.record {
+                    None => (None, None),
+                    Some(record) => {
+                        let held_record = records.record(Some(&union.key), record)?;
+                        (
+                            Some(field_writers(held_record, records, spelling, &bound)?),
+                            Some(spelling.record_type(held_record.alias)),
+                        )
+                    }
                 };
                 arms.push(UnionWriteArm {
                     case_ident: spelling.union_case_ident(&case.variant.name),
                     variant: case.variant.name.clone(),
                     fields,
+                    record_ty,
                 });
             }
             spelling.write_union(held, &ty, &union.union.tag, &arms)

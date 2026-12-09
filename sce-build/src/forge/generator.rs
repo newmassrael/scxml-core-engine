@@ -49183,24 +49183,21 @@ struct TypedAbsences {
     places: std::collections::HashMap<String, String>,
     /// The algorithm's return.
     ret: Option<String>,
+    /// C11: the optional type of each parameter and local of an element an
+    /// expression cannot name, by its name, which a whole value written to it
+    /// is spelled in ([`c11_whole_optional`]).
+    c11_types: std::collections::HashMap<String, String>,
 }
 
 impl TypedAbsences {
     /// The absences of `m` on the backend `l` spells.
     fn of(m: &AlgorithmModel, l: &LangCtx, imports: &[ImportContext]) -> Result<Self, ForgeError> {
         let mut absences = Self::default();
-        if l.lang != crate::generator::Language::Go {
-            return Ok(absences);
-        }
         let unnamed = |elem: &AlgorithmValueType| {
             matches!(
                 elem,
                 AlgorithmValueType::Scalar(SceType::Enum(_)) | AlgorithmValueType::Record { .. }
             )
-        };
-        let absent = |elem: &AlgorithmValueType| -> Result<String, ForgeError> {
-            algorithm_optional_parts(l, imports, elem)
-                .map(|(present, _)| go_optional_none(&present))
         };
         let declared = m
             .signature
@@ -49208,6 +49205,22 @@ impl TypedAbsences {
             .iter()
             .filter_map(|p| Some((p.name.as_str(), p.sce_type.optional_elem()?)))
             .chain(optional_locals(&m.body));
+        if l.lang == crate::generator::Language::C11 {
+            for (name, elem) in declared.filter(|(_, elem)| unnamed(elem)) {
+                absences.c11_types.insert(
+                    name.to_string(),
+                    c11_algorithm_optional(l, imports, elem)?.ty,
+                );
+            }
+            return Ok(absences);
+        }
+        if l.lang != crate::generator::Language::Go {
+            return Ok(absences);
+        }
+        let absent = |elem: &AlgorithmValueType| -> Result<String, ForgeError> {
+            algorithm_optional_parts(l, imports, elem)
+                .map(|(present, _)| go_optional_none(&present))
+        };
         for (name, elem) in declared.filter(|(_, elem)| unnamed(elem)) {
             absences.places.insert(name.to_string(), absent(elem)?);
         }
@@ -49221,6 +49234,12 @@ impl TypedAbsences {
             absences.ret = Some(absent(elem)?);
         }
         Ok(absences)
+    }
+
+    /// C11: the optional type of the parameter or local `target` names, where
+    /// its element is one an expression cannot name.
+    fn c11_type(&self, target: &str) -> Option<&str> {
+        self.c11_types.get(target.trim()).map(String::as_str)
     }
 
     /// The absent value of the place `target` names, when `written` is the literal
@@ -50537,9 +50556,40 @@ enum C11Place<'p> {
     /// A place whose optional type is spelled out where it is written — a local's
     /// declaration, the return: `sce_optional_<elem>_t`.
     Named(&'p str),
-    /// A place the statement names, whose type is the type of it: the local or the
-    /// field of a record an `<sce:assign>` writes.
-    Typed(&'p str),
+    /// A place an `<sce:assign>` names, as the document writes it: a parameter,
+    /// a local or the field of a record, whose type the algorithm declares
+    /// ([`c11_assigned_optional`]).
+    Assigned(&'p str),
+}
+
+/// The optional type of the place `target` an `<sce:assign>` of a C11 algorithm
+/// writes whole, a value of an enum or of a record that may be absent: the type
+/// of the parameter or local it names ([`TypedAbsences::c11_type`]), or of the
+/// field of the record it names, as the record's schema declares it. C names no
+/// type of a place in an expression without a GNU extension (`__typeof__`), so
+/// the type the algorithm declares the place in is the one the value is spelled
+/// in, as a local's declaration spells it.
+fn c11_assigned_optional(ctx: &AlgorithmLowerCtx<'_>, target: &str) -> Result<String, ForgeError> {
+    let target = target.trim();
+    if let Some(ty) = ctx.absences.c11_type(target) {
+        return Ok(ty.to_string());
+    }
+    if let Some((root, field)) = target.split_once('.') {
+        if let Some(alias) = ctx.records.get(root.trim()) {
+            let record = resolve_record(ctx.imports, alias, None, "<sce:assign>")?;
+            if let Some(field) = record.field(field.trim()) {
+                if let EntryType::Optional { elem } = &field.ty {
+                    return c11_schema_field_optional(ctx.l, ctx.imports, elem, field)
+                        .map(|held| held.ty);
+                }
+            }
+        }
+    }
+    Err(GenerateError::InvalidConfig(format!(
+        "`{target}`: an optional place an <sce:assign> writes whole names no type the C11 \
+         algorithm declares it in (docs/adr/0055)"
+    ))
+    .into())
 }
 
 /// What an initial value, an assignment or a return writes, whole, into a place that
@@ -50570,11 +50620,13 @@ fn c11_whole_optional(
     {
         return Ok(None);
     }
+    let ty = match place {
+        C11Place::Named(ty) => ty.to_string(),
+        C11Place::Assigned(target) => c11_assigned_optional(ctx, target)?,
+    };
+    let stem = ty.trim_end_matches("_t");
     if rhs.trim() == "null" {
-        return Ok(Some(match place {
-            C11Place::Named(ty) => format!("{}_none()", ty.trim_end_matches("_t")),
-            C11Place::Typed(lhs) => format!("SCE_OPTIONAL_ABSENT_OF(__typeof__({lhs}))"),
-        }));
+        return Ok(Some(format!("{stem}_none()")));
     }
     // A record put in by its name — a record parameter, local or loop item — is the
     // local itself, which C copies by value: the expression layer refuses a bare
@@ -50582,12 +50634,7 @@ fn c11_whole_optional(
     let name = rhs.trim();
     if ctx.records.contains_key(name) {
         let local = ctx.l.local_id(name);
-        return Ok(Some(match place {
-            C11Place::Named(ty) => format!("{}_some({local})", ty.trim_end_matches("_t")),
-            C11Place::Typed(lhs) => {
-                format!("SCE_OPTIONAL_PRESENT_OF(__typeof__({lhs}), {local})")
-            }
-        }));
+        return Ok(Some(format!("{stem}_some({local})")));
     }
     // An optional value, a parameter, a local or a field, is written as it is.
     let held = expr::infer_expr_type(rhs, type_ctx).map_err(|refusal| site.place(refusal))?;
@@ -50602,12 +50649,7 @@ fn c11_whole_optional(
         InferredType::Unknown,
     )
     .map_err(|refusal| site.place(refusal))?;
-    Ok(Some(match place {
-        C11Place::Named(ty) => format!("{}_some({value})", ty.trim_end_matches("_t")),
-        C11Place::Typed(lhs) => {
-            format!("SCE_OPTIONAL_PRESENT_OF(__typeof__({lhs}), {value})")
-        }
-    }))
+    Ok(Some(format!("{stem}_some({value})")))
 }
 
 /// The map `map` a C11 algorithm is lent, with the C type of its key and of its
@@ -52371,7 +52413,7 @@ fn lower_algorithm_stmt(
             let rhs_lowered = match c11_whole_optional(
                 ctx,
                 type_ctx,
-                C11Place::Typed(&lhs),
+                C11Place::Assigned(trimmed_target),
                 lhs_ty,
                 rhs,
                 &rhs_site,
