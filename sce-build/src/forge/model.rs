@@ -6001,12 +6001,12 @@ pub struct AlgorithmSignature {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ensures: Vec<ContractClause>,
     /// `<sce:budget ticks>` inside `<sce:signature>` (docs/adr/0169, D2 item
-    /// 5): the most ticks a call of the algorithm may cost, which its cost
-    /// term at the build's limits is held to
+    /// 5): the most ticks a call of the algorithm may cost, a number or a term
+    /// of named limits, which its cost term at the build's limits is held to
     /// ([`crate::forge::cost_term::check`]). `None` where the document
     /// declares none, and the default budget of a call holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget: Option<u64>,
+    pub budget: Option<crate::forge::budget::DeclaredBudget>,
 }
 
 /// One clause of a contract (docs/adr/0170, D1; docs/adr/0115, D10): a

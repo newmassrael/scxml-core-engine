@@ -196,7 +196,9 @@ pub fn derive(
 
 /// The listing of a macrostep of `model` that costs `cost`.
 fn macrostep(cost: &MacrostepCost, model: &crate::model::SCXMLModel) -> Macrostep {
-    let mut budgets = vec![Budget::Macrostep(model.budget)];
+    let mut budgets = vec![Budget::Macrostep(
+        model.budget.as_ref().map(|budget| budget.ticks),
+    )];
     budgets.extend(model.reaction_budget.map(Budget::Reaction));
     let (microsteps, eventless_depth, internal_events, unbounded) = match &cost.length {
         Ok(length) => (

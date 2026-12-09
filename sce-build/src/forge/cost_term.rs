@@ -234,7 +234,7 @@ pub fn check(m: &AlgorithmModel, imports: &[ImportContext]) -> Result<(), ForgeE
     match over_budget(
         &format!("algorithm '{}'", m.name),
         &cost.term,
-        Budget::Call(m.signature.budget),
+        Budget::Call(m.signature.budget.as_ref().map(|budget| budget.ticks)),
     ) {
         Some(refusal) => Err(refusal.into()),
         None => Ok(()),
@@ -260,7 +260,7 @@ pub fn algorithm_cost(m: &AlgorithmModel, imports: &[(String, ImportCost)]) -> A
             .collect(),
         term,
         returns,
-        budget: m.signature.budget,
+        budget: m.signature.budget.as_ref().map(|budget| budget.ticks),
     }
 }
 

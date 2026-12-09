@@ -590,13 +590,15 @@
       "description": "Algorithm signature — parameters and return type. `return_type = None` denotes void (no `<sce:return type=...>`); a body without a terminal `<sce:return>` raises `algorithm/return-missing` only when `return_type` is Some.",
       "properties": {
         "budget": {
-          "description": "`<sce:budget ticks>` inside `<sce:signature>` (docs/adr/0169, D2 item 5): the most ticks a call of the algorithm may cost, which its cost term at the build's limits is held to ([`crate::forge::cost_term::check`]). `None` where the document declares none, and the default budget of a call holds.",
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DeclaredBudget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`<sce:budget ticks>` inside `<sce:signature>` (docs/adr/0169, D2 item 5): the most ticks a call of the algorithm may cost, a number or a term of named limits, which its cost term at the build's limits is held to ([`crate::forge::cost_term::check`]). `None` where the document declares none, and the default budget of a call holds."
         },
         "ensures": {
           "description": "`<sce:ensure cond>` inside `<sce:signature>`, after the parameters and the return (docs/adr/0170, D1 and its amendment of order step 2, item 8): what the algorithm promises when it returns, over its parameters, `result` (the return) and `old(e)`. A contract the generated code does not execute (docs/adr/0115, D10): typed where the document is read ([`crate::forge::contract::check_algorithm`]) and judged by the checks that read contracts. The one form a seam's contract is written in.",
@@ -2294,6 +2296,28 @@
         }
       ]
     },
+    "DeclaredBudget": {
+      "description": "The budget a document declares: its value at this build, and the term it is written as where it names a limit.",
+      "properties": {
+        "term": {
+          "description": "The term of named limits the budget is written as, as written, read at the build's limits into `ticks`; `None` for a budget written as a number.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ticks": {
+          "description": "The most ticks the budget allows at this build's limits.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ticks"
+      ],
+      "type": "object"
+    },
     "DecodedField": {
       "description": "One `<sce:decoded field=\"...\" value|hex|string=\"...\"/>` row inside a `<sce:test-vector>`. Field name is matched against `CodecModel.fields` at parse time; value carries the typed scalar / bytes / string literal compatible with that field's `sce_type`.",
       "properties": {
@@ -3123,13 +3147,15 @@
               "type": "string"
             },
             "budget": {
-              "description": "`<sce:budget ticks=\"N\"/>`, a child of `<scxml>`: the most ticks one macrostep of the machine may cost (docs/adr/0169, D2 item 5), in place of the default of a macrostep, 2^26. `None` where the document declares none.",
-              "format": "uint64",
-              "minimum": 0.0,
-              "type": [
-                "integer",
-                "null"
-              ]
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/DeclaredBudget"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`<sce:budget ticks=\"N\"/>`, a child of `<scxml>`: the most ticks one macrostep of the machine may cost (docs/adr/0169, D2 item 5), a number or a term of named limits, in place of the default of a macrostep, 2^26. `None` where the document declares none."
             },
             "c11_section_attribute_class": {
               "description": "Section attribute payload for the C11 backend's `SCE_SM_FN` macro emission. Set by [`crate::compile_scxml_lang_typed_with_section`] when `deploy.yaml`'s `platform.c11_section_attribute.class` is present; `None` everywhere else (the parser never touches this field, the SCXML document does not encode the section choice).\n\nWhen `Some(\"<name>\")`, every C11 statechart function definition receives a `SCE_SM_FN` prefix that the emitted macro expands to `__attribute__((section(\"<name>\")))`. When `None`, the macro expands to nothing — function definitions stay textually `SCE_SM_FN <ret> name(...)` so a downstream sce-rust-runtime linker change can later swap the macro definition without re-emitting the per-function source.\n\nNon-C11 backends ignore this field (the section-attribute reject `mcu/section-attribute-on-non-mcu-target` fires at the orchestrator pass before any non-C11 codegen runs).",

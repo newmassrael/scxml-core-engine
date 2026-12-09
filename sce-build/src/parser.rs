@@ -469,7 +469,10 @@ fn root_capacity(
 fn root_budget(
     root: &roxmltree::Node<'_, '_>,
     diag_label: &str,
-) -> Result<Option<u64>, crate::forge::error::Located<crate::forge::error::ForgeError>> {
+) -> Result<
+    Option<crate::forge::budget::DeclaredBudget>,
+    crate::forge::error::Located<crate::forge::error::ForgeError>,
+> {
     let mut declared = crate::forge::parser::sce_children(root, "budget");
     let Some(first) = declared.next() else {
         return Ok(None);
