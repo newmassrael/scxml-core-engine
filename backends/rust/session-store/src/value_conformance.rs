@@ -25,6 +25,9 @@
 //! * [`a_version_below_the_floor_is_answered_as_a_reset`]: a cursor below the floor, of another
 //!   generation or past the session's version is answered by a reset from the first key, read in
 //!   pages a cursor the store still knows continues.
+//! * [`a_session_is_owed_at_one_version_and_a_last_page_is_caught_up`]: the changelogs of a
+//!   session read together are read at one version, and a reset's last page comes with what
+//!   changed since its first.
 //! * [`a_changelog_started_again_has_a_new_generation_and_ends_what_it_held`]: a start in place of
 //!   a changelog and a drop end what it held, and a change of no changelog is refused.
 //! * [`a_row_holds_a_grant_of_each_blob_it_names`] (ADR 0153, D3 and D4): a row's grants are
@@ -41,8 +44,8 @@ use crate::batch::{Batched, Committed};
 use crate::journal_conformance::Fault;
 use crate::outbox::Write;
 use crate::values::{
-    Address, Changelog, Cursor, Edit, Generation, Markers, Owed, Published, Removed, Row, ValueRow,
-    ValueStore, ValueWrite,
+    Address, CaughtUp, Changelog, Cursor, Edit, Generation, Markers, Owed, Owing, Published,
+    Removed, Row, ValueRow, ValueStore, ValueWrite,
 };
 use crate::{Conflict, Lease, SessionStore, Stored, WriteError, LATEST_MOMENT};
 
@@ -1086,6 +1089,151 @@ pub fn a_version_below_the_floor_is_answered_as_a_reset(harness: &impl ValueHarn
         ),
         changes(v3, v3, Vec::new(), Vec::new()),
         "a version at the floor is known"
+    );
+}
+
+/// The changelogs of one session read together are read at one version of it, each as it is owed
+/// alone; one the store does not hold is answered `None` in its place; and the last page of a
+/// reset comes with every row and marker above its first page's version, read with it, which a
+/// page that is not the last, and a cursor held whole, are not given (ADR 0152, D4).
+pub fn a_session_is_owed_at_one_version_and_a_last_page_is_caught_up(harness: &impl ValueHarness) {
+    const OTHER: Published<'static> = Published {
+        value: "board",
+        viewer: "",
+    };
+    const ABSENT: Published<'static> = Published {
+        value: "absent",
+        viewer: "",
+    };
+    let store = harness.handle();
+    let held = lease(&store, "k");
+    let rows = [row(b"k1", b"1"), row(b"k2", b"1"), row(b"k3", b"1")];
+    let board = [row(b"b", b"1")];
+    let v1 = keep(
+        &store,
+        "k",
+        b"1",
+        0,
+        held.fence,
+        &[start(ROOM, &FIRST, &rows), start(OTHER, &SECOND, &board)],
+        1_000,
+    );
+    let k3: [&[u8]; 1] = [b"k3"];
+    let changed = [row(b"k1", b"2")];
+    let v2 = keep(
+        &store,
+        "k",
+        b"2",
+        v1,
+        held.fence,
+        &[change(ROOM, &changed, &k3, KEPT)],
+        2_000,
+    );
+    let together =
+        |asked: &[(Published<'static>, Cursor<'static>)], limit: usize| -> Vec<Option<Owing>> {
+            store.owed_together("k", asked, limit).expect("a read")
+        };
+
+    // A client holding the board whole at v1, and reading a reset of the room begun at v1 whose
+    // next page is its last: both read at v2, the last page caught up from v1.
+    let owing = together(
+        &[
+            (
+                OTHER,
+                Cursor::Whole {
+                    generation: &SECOND,
+                    version: v1,
+                },
+            ),
+            (
+                ROOM,
+                Cursor::Reading {
+                    generation: &FIRST,
+                    first: v1,
+                    after: b"k1",
+                },
+            ),
+            (ABSENT, Cursor::Nothing),
+        ],
+        PAGE,
+    );
+    assert_eq!(
+        owing,
+        vec![
+            Some(Owing {
+                owed: Owed::Changes {
+                    generation: SECOND,
+                    version: v2,
+                    from: v1,
+                    rows: Vec::new(),
+                    removed: Vec::new(),
+                },
+                caught_up: None,
+            }),
+            Some(Owing {
+                owed: Owed::Page {
+                    generation: FIRST,
+                    version: v2,
+                    first: v1,
+                    after: Some(b"k1".to_vec()),
+                    rows: vec![kept(b"k2", v1, b"1")],
+                    last: true,
+                },
+                caught_up: Some(CaughtUp {
+                    rows: vec![kept(b"k1", v2, b"2")],
+                    removed: vec![marker(b"k3", v2)],
+                }),
+            }),
+            None,
+        ]
+    );
+
+    // Each is what the read of it alone answers.
+    assert_eq!(
+        owing[1].as_ref().map(|owing| owing.owed.clone()),
+        owed_of(
+            &store,
+            "k",
+            ROOM,
+            Cursor::Reading {
+                generation: &FIRST,
+                first: v1,
+                after: b"k1",
+            },
+            PAGE,
+        )
+    );
+
+    // A page that is not the last is not caught up; a first page that is the last is caught up
+    // from the version it was read at, which nothing is above.
+    let first = together(&[(ROOM, Cursor::Nothing)], 1);
+    assert!(
+        matches!(
+            first.as_slice(),
+            [Some(Owing {
+                owed: Owed::Page { last: false, .. },
+                caught_up: None,
+            })]
+        ),
+        "{first:?}"
+    );
+    let whole = together(&[(ROOM, Cursor::Nothing)], PAGE);
+    assert_eq!(
+        whole,
+        vec![Some(Owing {
+            owed: Owed::Page {
+                generation: FIRST,
+                version: v2,
+                first: v2,
+                after: None,
+                rows: vec![kept(b"k1", v2, b"2"), kept(b"k2", v1, b"1")],
+                last: true,
+            },
+            caught_up: Some(CaughtUp {
+                rows: Vec::new(),
+                removed: Vec::new(),
+            }),
+        })]
     );
 }
 

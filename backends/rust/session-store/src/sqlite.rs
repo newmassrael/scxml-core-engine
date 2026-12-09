@@ -38,8 +38,8 @@ use crate::subscriptions::rules as subscription_rules;
 use crate::subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 use crate::values::rules::{self as value_rules, Reading};
 use crate::values::{
-    Address, Changelog, Cursor, Edit, Generation, Owed, Published, Removed, Row, ValueRow,
-    ValueStore, ValueWrite, ValuesRefused,
+    Address, CaughtUp, Changelog, Cursor, Edit, Generation, Owed, Owing, Published, Removed, Row,
+    ValueRow, ValueStore, ValueWrite, ValuesRefused,
 };
 use crate::{
     moment, AcquireError, Due, Failure, Lease, LeaseError, SessionStore, Stored, WriteError,
@@ -3391,6 +3391,112 @@ fn keyed_of(
         .collect()
 }
 
+/// The rows and markers of the changelog `log` whose version is above `from`, in the order of
+/// their versions and of their keys within one.
+fn changes_since(
+    connection: &Connection,
+    log: i64,
+    from: u64,
+) -> Result<(Vec<ValueRow>, Vec<Removed>), Failure> {
+    let keyed = keyed_of(
+        &mut connection.prepare_cached(
+            "SELECT key, version, bytes FROM value_rows \
+             WHERE log = ?1 AND version > ?2 ORDER BY version, key",
+        )?,
+        (log, from),
+    )?;
+    let mut rows = Vec::new();
+    let mut removed = Vec::new();
+    for (key, version, bytes) in keyed {
+        match bytes {
+            Some(bytes) => rows.push(ValueRow {
+                blobs: value_blobs_of(connection, log, &key)?,
+                key,
+                version,
+                bytes,
+            }),
+            None => removed.push(Removed { key, version }),
+        }
+    }
+    Ok((rows, removed))
+}
+
+/// What a client that holds `cursor` of the changelog `held` is owed at the session's version
+/// `version` (`ValueStore::owed_together`), read in the transaction `connection` is in.
+fn owing_of(
+    connection: &Connection,
+    held: &LogHead,
+    version: u64,
+    cursor: Cursor<'_>,
+    limit: usize,
+) -> Result<Owing, Failure> {
+    Ok(
+        match value_rules::reading(&held.generation, held.floor, version, cursor) {
+            Reading::Changes { from } => {
+                let (rows, removed) = changes_since(connection, held.log, from)?;
+                Owing {
+                    owed: Owed::Changes {
+                        generation: held.generation,
+                        version,
+                        from,
+                        rows,
+                        removed,
+                    },
+                    caught_up: None,
+                }
+            }
+            Reading::Page { first, after } => {
+                let taken = value_rules::page_rows(limit);
+                let asked = i64::try_from(taken.saturating_add(1)).unwrap_or(i64::MAX);
+                let keyed = match after {
+                    Some(after) => keyed_of(
+                        &mut connection.prepare_cached(
+                            "SELECT key, version, bytes FROM value_rows \
+                             WHERE log = ?1 AND key > ?2 AND bytes IS NOT NULL \
+                             ORDER BY key LIMIT ?3",
+                        )?,
+                        (held.log, after, asked),
+                    )?,
+                    None => keyed_of(
+                        &mut connection.prepare_cached(
+                            "SELECT key, version, bytes FROM value_rows \
+                             WHERE log = ?1 AND bytes IS NOT NULL ORDER BY key LIMIT ?2",
+                        )?,
+                        (held.log, asked),
+                    )?,
+                };
+                let last = keyed.len() <= taken;
+                let mut rows = Vec::with_capacity(taken.min(keyed.len()));
+                for (key, version, bytes) in keyed.into_iter().take(taken) {
+                    rows.push(ValueRow {
+                        blobs: value_blobs_of(connection, held.log, &key)?,
+                        key,
+                        version,
+                        bytes: bytes.unwrap_or_default(),
+                    });
+                }
+                let caught_up = if last {
+                    let (rows, removed) = changes_since(connection, held.log, first)?;
+                    Some(CaughtUp { rows, removed })
+                } else {
+                    None
+                };
+                Owing {
+                    owed: Owed::Page {
+                        generation: held.generation,
+                        version,
+                        first,
+                        after: after.map(<[u8]>::to_vec),
+                        rows,
+                        last,
+                    },
+                    caught_up,
+                }
+            }
+        },
+    )
+}
+
 /// The subscriptions, in the same file as the members, so that one is made or read in the
 /// transaction that judges its incarnation.
 impl SubscriptionStore for SqliteStore {
@@ -3513,91 +3619,31 @@ impl ValueStore for SqliteStore {
         }))
     }
 
-    /// One read transaction, so the head, the session's version and the rows are of one commit.
-    fn owed(
+    /// One read transaction, so every head, the session's version and the rows are of one commit.
+    fn owed_together(
         &self,
         key: &str,
-        of: Published<'_>,
-        cursor: Cursor<'_>,
+        asked: &[(Published<'_>, Cursor<'_>)],
         limit: usize,
-    ) -> Result<Option<Owed>, Failure> {
+    ) -> Result<Vec<Option<Owing>>, Failure> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
-        let Some(held) = value_log_of(&transaction, &self.machine, key, of)? else {
-            return Ok(None);
-        };
         let version = version_of(&transaction, &self.machine, key)?;
-        let owed = match value_rules::reading(&held.generation, held.floor, version, cursor) {
-            Reading::Changes { from } => {
-                let keyed = keyed_of(
-                    &mut transaction.prepare_cached(
-                        "SELECT key, version, bytes FROM value_rows \
-                         WHERE log = ?1 AND version > ?2 ORDER BY version, key",
-                    )?,
-                    (held.log, from),
-                )?;
-                let mut rows = Vec::new();
-                let mut removed = Vec::new();
-                for (key, version, bytes) in keyed {
-                    match bytes {
-                        Some(bytes) => rows.push(ValueRow {
-                            blobs: value_blobs_of(&transaction, held.log, &key)?,
-                            key,
-                            version,
-                            bytes,
-                        }),
-                        None => removed.push(Removed { key, version }),
-                    }
-                }
-                Owed::Changes {
-                    generation: held.generation,
-                    version,
-                    from,
-                    rows,
-                    removed,
-                }
-            }
-            Reading::Page { first, after } => {
-                let taken = value_rules::page_rows(limit);
-                let asked = i64::try_from(taken.saturating_add(1)).unwrap_or(i64::MAX);
-                let keyed = match after {
-                    Some(after) => keyed_of(
-                        &mut transaction.prepare_cached(
-                            "SELECT key, version, bytes FROM value_rows \
-                             WHERE log = ?1 AND key > ?2 AND bytes IS NOT NULL \
-                             ORDER BY key LIMIT ?3",
-                        )?,
-                        (held.log, after, asked),
-                    )?,
-                    None => keyed_of(
-                        &mut transaction.prepare_cached(
-                            "SELECT key, version, bytes FROM value_rows \
-                             WHERE log = ?1 AND bytes IS NOT NULL ORDER BY key LIMIT ?2",
-                        )?,
-                        (held.log, asked),
-                    )?,
-                };
-                let last = keyed.len() <= taken;
-                let mut rows = Vec::with_capacity(taken.min(keyed.len()));
-                for (key, version, bytes) in keyed.into_iter().take(taken) {
-                    rows.push(ValueRow {
-                        blobs: value_blobs_of(&transaction, held.log, &key)?,
-                        key,
-                        version,
-                        bytes: bytes.unwrap_or_default(),
-                    });
-                }
-                Owed::Page {
-                    generation: held.generation,
-                    version,
-                    first,
-                    after: after.map(<[u8]>::to_vec),
-                    rows,
-                    last,
-                }
-            }
-        };
-        Ok(Some(owed))
+        let mut owing = Vec::with_capacity(asked.len());
+        for (of, cursor) in asked {
+            let Some(held) = value_log_of(&transaction, &self.machine, key, *of)? else {
+                owing.push(None);
+                continue;
+            };
+            owing.push(Some(owing_of(
+                &transaction,
+                &held,
+                version,
+                *cursor,
+                limit,
+            )?));
+        }
+        Ok(owing)
     }
 
     fn held(&self, address: &Address) -> Result<u64, Failure> {

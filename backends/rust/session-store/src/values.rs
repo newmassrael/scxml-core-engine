@@ -195,6 +195,26 @@ pub enum Owed {
     },
 }
 
+/// What changed in a changelog since the version a reset's first page was read at, up to the
+/// version its last page was read at: with the reset's pages, the value at that version (ADR 0152,
+/// D4; DBLog's catching up from the first chunk's position). Every row whose version is above the
+/// first page's, and every marker, in the order of their versions and of their keys within one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaughtUp {
+    pub rows: Vec<ValueRow>,
+    pub removed: Vec<Removed>,
+}
+
+/// What one changelog of a session is owed, read with the others of the same read at one version
+/// of the session ([`ValueStore::owed_together`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owing {
+    pub owed: Owed,
+    /// For the last page of a reset, what changed since its first page was read
+    /// ([`CaughtUp`]); `None` for anything else.
+    pub caught_up: Option<CaughtUp>,
+}
+
 /// The changelogs of the values the sessions of a store publish (ADR 0152, D2 and D3), kept beside
 /// the sessions whose writes keep them ([`Write::values`]). Every method is one transaction, and
 /// names a changelog by the session of this handle's machine that `key` names, and `of`.
@@ -216,14 +236,34 @@ pub trait ValueStore: SessionStore {
     /// * otherwise, and to [`Cursor::Nothing`]: the first page of a reset, its first page's
     ///   version the session's.
     ///
-    /// A page holds at most `limit` rows, and at least one when one remains.
+    /// A page holds at most `limit` rows, and at least one when one remains. It is
+    /// [`Self::owed_together`] of the one changelog.
     fn owed(
         &self,
         key: &str,
         of: Published<'_>,
         cursor: Cursor<'_>,
         limit: usize,
-    ) -> Result<Option<Owed>, Failure>;
+    ) -> Result<Option<Owed>, Failure> {
+        Ok(self
+            .owed_together(key, &[(of, cursor)], limit)?
+            .pop()
+            .flatten()
+            .map(|owing| owing.owed))
+    }
+
+    /// What a client that holds each cursor of `asked` of the changelog it names, all of the
+    /// session `key` names, is owed, as [`Self::owed`] reads each, in one transaction and so at
+    /// one version of the session (ADR 0152, D4: a response reads each session at one version),
+    /// in the order asked; `None` for a changelog the store does not hold. The last page of a
+    /// reset comes with what changed since its first page was read ([`Owing::caught_up`]), read
+    /// in the same transaction.
+    fn owed_together(
+        &self,
+        key: &str,
+        asked: &[(Published<'_>, Cursor<'_>)],
+        limit: usize,
+    ) -> Result<Vec<Option<Owing>>, Failure>;
 
     /// How many rows of the changelogs the store holds name the blob at `address`: the grants
     /// the changelogs hold of it, each a root that keeps its bytes (ADR 0153, D4).

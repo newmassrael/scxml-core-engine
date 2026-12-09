@@ -187,8 +187,8 @@ pub use queue::{Enqueue, NoQueue, Queue, QueueEntry, QueueName, QueuePage, Queue
 pub use sqlite::SqliteStore;
 pub use subscriptions::{Named, Subscribing, Subscription, SubscriptionStore};
 pub use values::{
-    Address, Changelog, Cursor, Edit, Generation, Markers, NoValues, Owed, Published, Removed, Row,
-    ValueRow, ValueStore, ValueWrite, ValuesRefused,
+    Address, CaughtUp, Changelog, Cursor, Edit, Generation, Markers, NoValues, Owed, Owing,
+    Published, Removed, Row, ValueRow, ValueStore, ValueWrite, ValuesRefused,
 };
 
 /// A store that keeps the subscriptions of the members of open machines and the changelogs of the
