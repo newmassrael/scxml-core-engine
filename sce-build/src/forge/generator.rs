@@ -59119,8 +59119,9 @@ fn render_algorithm_test_vector_sidecar(
     let mut ctx: std::collections::BTreeMap<String, minijinja::Value> = Default::default();
     ctx.insert("name".into(), snake.clone().into());
     // W1 symbol-name SSOT: the test-vector call-site invokes the algorithm
-    // under the same symbol `render_algorithm` defined.
-    ctx.insert("primary_symbol".into(), primary_symbol.into());
+    // under the same symbol `render_algorithm` defined. Lent, not moved: the
+    // struct of its working lists is named after it below.
+    ctx.insert("primary_symbol".into(), primary_symbol.as_str().into());
     ctx.insert("return_type".into(), return_type_native.into());
     ctx.insert("return_kind".into(), return_kind.into());
     // SCE_FORGE.md §3.4.1: a `may-fail` algorithm hands its value back
