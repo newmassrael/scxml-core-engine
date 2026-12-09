@@ -497,6 +497,16 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         self.take_in(peer, effects);
     }
 
+    /// Envelope `bytes` the session `key` of the machine `peer`, bound over the store, sent this
+    /// machine, read from the queue of the two (docs/adr/0182, D3 and D4; see
+    /// [`Router::receive_stored`]): taken in as one from `peer`'s link, and told as sent by the
+    /// session, whose origin `mesh://<peer>/<key>` a document answers.
+    pub fn receive_stored(&mut self, peer: &str, key: &str, bytes: Vec<u8>) {
+        let now = self.environment.now_ms();
+        let effects = self.router.receive_stored(peer, key, bytes, now);
+        self.take_in(peer, effects);
+    }
+
     /// Envelope `bytes` of a link frame from `peer` that names `member` (SCE_MESH.md sections
     /// 18.2 and 22.2), which asks the node it reaches to forward it to that member alone. An
     /// endpoint forwards nothing: it takes the envelope as `peer`'s when `member` is its own
@@ -910,6 +920,7 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
             state,
             endpoints: alloc::vec![self.seal(sequence)?],
             followed: alloc::collections::BTreeMap::new(),
+            queues: alloc::collections::BTreeMap::new(),
         })
     }
 

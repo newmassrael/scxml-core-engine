@@ -61,10 +61,11 @@ use sce_rust_runtime::{EventMetadata, EventOrigin, EventType};
 use sce_rust_session_store::{Failure, JournalEntry as StoredEntry, JournalStore, StreamName};
 
 use super::reader::{Item, Open, Stream};
-use super::{hold, key_in, Input, Pool, PoolError, Receipt, SessionFactory};
+use super::{hold, Input, Pool, PoolError, Receipt, SessionFactory};
 use crate::checkpoint::Checkpoint;
 use crate::endpoint::{EngineCall, EngineEvent, Environment, Transport};
-use crate::peers::{FollowedEntry, Follows, KeyFrom};
+use crate::key::{bounded, key_in};
+use crate::peers::{key_segment, FollowedEntry, Follows, KeyFrom};
 
 /// The most entries one call of [`Pool::follow`] reads from the journal.
 pub const FOLLOW_PAGE: usize = 256;
@@ -169,20 +170,6 @@ impl Stream for Journals<'_> {
     }
 }
 
-/// `key` as one segment of a URI path (RFC 3986, section 3.3): each byte that is not unreserved,
-/// percent-encoded, so that an origin names its key whatever the key holds.
-fn segment(key: &str) -> String {
-    let mut out = String::with_capacity(key.len());
-    for byte in key.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&alloc::format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
 /// The journal `entry` is of, and the origin a session is told it by (D4): an entry of the one
 /// session of a machine that keeps one, whose key is the empty key, is told by
 /// `journal://<machine>//<position>`, the key an empty segment.
@@ -190,7 +177,11 @@ fn journal_and_origin(entry: &StoredEntry) -> (&str, String) {
     match &entry.stream {
         StreamName::Session { machine, key } => (
             machine.as_str(),
-            alloc::format!("journal://{machine}/{}/{}", segment(key), entry.position),
+            alloc::format!(
+                "journal://{machine}/{}/{}",
+                key_segment(key),
+                entry.position
+            ),
         ),
         StreamName::Observed { name } => (
             name.as_str(),
@@ -276,7 +267,9 @@ where
             }
         };
         let key = match self.sessions.key_from {
-            KeyFrom::Field(field) => key_in(&data, field).and_then(|key| self.bounded_key(key)),
+            KeyFrom::Field(field) => {
+                key_in(&data, field).and_then(|key| bounded(key, self.sessions.max_key_bytes))
+            }
             KeyFrom::Client => Err("the pool is keyed by its clients' names".to_string()),
             // docs/adr/0114, D4: every entry is the one session's, whatever its data holds; the
             // reader's rules hold of it with that one key.

@@ -178,25 +178,129 @@ pub fn origin_instance(target: &str) -> Option<&str> {
         .filter(|name| instance_pair(name).is_some())
 }
 
+/// The most bytes the key of a session of a keyed pool holds (SCE_MESH.md section 14.4): the
+/// largest bound a key field's type may declare, and the bound of a pool keyed by its clients'
+/// names. A spelling of a longer key in an origin names no session ([`origin_session`]).
+pub const MAX_SESSION_KEY_BYTES: usize = 256;
+
+/// Whether `byte` is an unreserved character of RFC 3986 (section 2.3), which a path segment
+/// carries as it stands.
+fn is_unreserved(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
+}
+
+/// The value of an uppercase hexadecimal digit.
+fn upper_hex(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'A'..=b'F' => Some(digit - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// The bytes `segment` spells, written into `into`: their count, or `None` when `segment` is not
+/// the one spelling of them ([`is_key_segment`]) or they do not fit.
+fn decode_key_segment(segment: &str, into: &mut [u8]) -> Option<usize> {
+    let bytes = segment.as_bytes();
+    let (mut at, mut written) = (0, 0);
+    while at < bytes.len() {
+        let byte = if is_unreserved(bytes[at]) {
+            at += 1;
+            bytes[at - 1]
+        } else if bytes[at] == b'%' {
+            let high = upper_hex(*bytes.get(at + 1)?)?;
+            let low = upper_hex(*bytes.get(at + 2)?)?;
+            let byte = (high << 4) | low;
+            // An unreserved character is spelled as it stands, so it has one spelling.
+            if is_unreserved(byte) {
+                return None;
+            }
+            at += 3;
+            byte
+        } else {
+            return None;
+        };
+        *into.get_mut(written)? = byte;
+        written += 1;
+    }
+    Some(written)
+}
+
+/// Whether `segment` is the key of a session of a keyed pool as the session's origin spells it
+/// (docs/adr/0182, D4): one segment of a URI path (RFC 3986, section 3.3) in its one spelling,
+/// each byte of the key that is an unreserved character as it stands and every other byte
+/// percent-encoded as `%` and two uppercase hexadecimal digits, the bytes a text of at most
+/// [`MAX_SESSION_KEY_BYTES`]. The empty key, of a pool that keeps one session, is the empty
+/// segment. No two spellings name one key, so a session is told apart by its origin as it is by
+/// its key.
+pub fn is_key_segment(segment: &str) -> bool {
+    let mut key = [0u8; MAX_SESSION_KEY_BYTES];
+    decode_key_segment(segment, &mut key)
+        .is_some_and(|length| core::str::from_utf8(&key[..length]).is_ok())
+}
+
+/// The session an origin `mesh://<machine>/<key>` names (docs/adr/0182, D4), as the name
+/// `<machine>/<key>` this core routes it by: a machine name that is a path segment as it stands
+/// ([`is_path_segment`]) and a key in its one spelling ([`is_key_segment`]). It is the
+/// `_event.origin` of what a session of a keyed pool sends over a store binding, which a document
+/// answers with `<send targetexpr="_event.origin">`; no document writes one. An instance id is
+/// spelled as it stands, so the origin of an instance of an open machine ([`origin_instance`]) is
+/// one such name too, and the router tells the two by the binding the machine is bound by.
+pub fn origin_session(target: &str) -> Option<&str> {
+    let name = target.strip_prefix(MESH_ORIGIN_SCHEME)?;
+    let (machine, key) = name.split_once('/')?;
+    (is_path_segment(machine) && is_key_segment(key)).then_some(name)
+}
+
+/// `key` as the origin of its session spells it ([`is_key_segment`]): each byte that is not an
+/// unreserved character percent-encoded.
+#[cfg(feature = "std")]
+pub fn key_segment(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for byte in key.bytes() {
+        if is_unreserved(byte) {
+            out.push(char::from(byte));
+        } else {
+            const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+            out.push('%');
+            out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+            out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+        }
+    }
+    out
+}
+
+/// The key `segment` spells, when it is a key's one spelling ([`is_key_segment`]).
+#[cfg(feature = "std")]
+pub fn segment_key(segment: &str) -> Option<String> {
+    let mut key = [0u8; MAX_SESSION_KEY_BYTES];
+    let length = decode_key_segment(segment, &mut key)?;
+    core::str::from_utf8(&key[..length]).ok().map(String::from)
+}
+
 /// The peer a `<send target>` names, when it names one: `#` followed by at
 /// least one character, where `#_` stays reserved for the targets
 /// §scxml-6.2.4 defines (`#_internal`, `#_parent`, `#_<invokeid>`, ...); or the
 /// origin of an instance of an open machine, `mesh://<machine>/<instance>`
 /// ([`origin_instance`]), which this core routes as the instance's name
-/// (docs/adr/0113, D2): the `_event.origin` of the instance's events, which a
-/// document answers with `<send targetexpr="_event.origin">` or keeps.
+/// (docs/adr/0113, D2), or of a session of a keyed pool,
+/// `mesh://<machine>/<key>` ([`origin_session`], docs/adr/0182, D4): the
+/// `_event.origin` of their events, which a document answers with
+/// `<send targetexpr="_event.origin">` or keeps.
 ///
 /// Ports C++ `SendHelper::isMeshTarget` for the `#peer` form. Every copy of the
 /// predicate — the C++ core's, the build's, each runtime's — reads
 /// `tests/mesh/mesh_target_cases.json`, so a target one of them routes over Mesh
 /// is one they all do; the origin of an instance, the table's `instance`
-/// column, is routed by the cores that serve an open machine alone, and every
-/// other one answers it as no peer.
+/// column, is routed by the cores that serve an open machine alone, the origin
+/// of a session, its `session` column, by the cores that serve a keyed pool
+/// alone, and every other one answers both as no peer.
 pub fn mesh_peer(target: &str) -> Option<&str> {
     target
         .strip_prefix('#')
         .filter(|peer| !peer.is_empty() && !peer.starts_with('_'))
         .or_else(|| origin_instance(target))
+        .or_else(|| origin_session(target))
 }
 
 /// Whether a `<send target>` names a Mesh peer (see [`mesh_peer`]).
@@ -599,14 +703,18 @@ mod supported_send_types {
 
 #[cfg(all(test, feature = "std"))]
 mod mesh_target_table {
-    use super::{is_mesh_target, mesh_peer};
+    use super::{
+        is_key_segment, is_mesh_target, key_segment, mesh_peer, origin_session, segment_key,
+        MAX_SESSION_KEY_BYTES,
+    };
     use crate::json::{parse, Value};
 
     /// tests/mesh/mesh_target_cases.json: the table the C++ core's
     /// `SendHelper::isMeshTarget`, the build and the Kotlin core read too. This
-    /// core serves an open machine (docs/adr/0113, D2), so an instance's origin,
-    /// the table's `instance` column, is a peer here, and nothing else is. Red if
-    /// `mesh_peer` does not read the origin form, or reads more than it.
+    /// core serves an open machine (docs/adr/0113, D2) and a keyed pool
+    /// (docs/adr/0182, D4), so an instance's origin and a session's, the table's
+    /// `instance` and `session` columns, are peers here, and nothing else is. Red
+    /// if `mesh_peer` does not read either origin form, or reads more than them.
     #[test]
     fn a_mesh_peer_is_named_as_the_shared_table_names_it() {
         let path = concat!(
@@ -629,24 +737,62 @@ mod mesh_target_table {
             let Some(Value::Text(target)) = field("target") else {
                 panic!("a case's target is a string");
             };
-            let peer = match field("peer") {
-                Some(Value::Text(peer)) => Some(peer.as_str()),
-                Some(Value::Null) => None,
-                other => panic!("{target:?}: peer is a string or null, got {other:?}"),
-            };
-            let instance = match field("instance") {
-                Some(Value::Text(instance)) => Some(instance.as_str()),
+            let text = |name: &str| match field(name) {
+                Some(Value::Text(text)) => Some(text.as_str()),
                 Some(Value::Null) | None => None,
-                other => panic!("{target:?}: instance is a string or null, got {other:?}"),
+                other => panic!("{target:?}: {name} is a string or null, got {other:?}"),
             };
+            let (peer, instance, session) = (text("peer"), text("instance"), text("session"));
             assert!(
-                peer.is_none() || instance.is_none(),
-                "{target:?}: a case names a peer or an instance, not both"
+                peer.is_none() || (instance.is_none() && session.is_none()),
+                "{target:?}: a case names a peer or an origin, not both"
             );
-            let expected = peer.or(instance);
+            assert!(
+                instance.is_none() || instance == session,
+                "{target:?}: an instance's origin is a session's origin too"
+            );
+            let expected = peer.or(instance).or(session);
             assert_eq!(mesh_peer(target), expected, "{target:?}");
             assert_eq!(is_mesh_target(target), expected.is_some(), "{target:?}");
+            let origin = target.strip_prefix("mesh://").unwrap_or(target);
+            assert_eq!(origin_session(target), session, "{target:?}");
+            if session.is_some() {
+                let (_, segment) = origin.split_once('/').expect("a session names its key");
+                let key = segment_key(segment).expect("a session's key is a text");
+                assert_eq!(
+                    key_segment(&key),
+                    segment,
+                    "{target:?}: one spelling of one key"
+                );
+            }
         }
+    }
+
+    /// docs/adr/0182, D4: a key is spelled in an origin as its one segment, and read back from
+    /// it: the empty key of a pool of one is the empty segment, an unreserved character stands as
+    /// it is, every other byte is `%` and two uppercase digits, and a key longer than any pool
+    /// holds names no session. Red if `key_segment` encodes an unreserved character or writes
+    /// lowercase digits, or `segment_key` reads a second spelling.
+    #[test]
+    fn a_session_key_has_one_spelling_in_its_origin() {
+        for (key, segment) in [
+            ("", ""),
+            ("room-1.a_b~", "room-1.a_b~"),
+            ("room 1", "room%201"),
+            ("a/b", "a%2Fb"),
+            ("\u{20ac}", "%E2%82%AC"),
+        ] {
+            assert_eq!(key_segment(key), segment, "{key:?}");
+            assert_eq!(segment_key(segment).as_deref(), Some(key), "{segment:?}");
+            assert!(is_key_segment(segment), "{segment:?}");
+        }
+        for second in ["a%2fb", "%41", "a b", "%", "%E2%82"] {
+            assert_eq!(segment_key(second), None, "{second:?}");
+            assert!(!is_key_segment(second), "{second:?}");
+        }
+        let longest = "k".repeat(MAX_SESSION_KEY_BYTES);
+        assert!(is_key_segment(&longest));
+        assert!(!is_key_segment(&format!("{longest}k")));
     }
 }
 
