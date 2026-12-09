@@ -7450,7 +7450,33 @@ set_tests_properties(c11_headers_are_cxx_consumable PROPERTIES
     REQUIRED_FILES "${_sce_cxx_generated_roots}"
 )
 
-# The gate above compiles each header alone. A C++ program that calls a C
+# The C runtimes' headers once more, each alone, as C++20 under -Wpedantic
+# -Werror: a C++ program that calls a C library generated in the C11 lane
+# includes them (docs/adr/0111, order step 4), so each is held to ISO C++ and
+# not to what a compiler accepts of C in C++. An index designator, a compound
+# literal, a flexible array member or an anonymous struct passes the C++17 scan
+# above as an extension and fails this one. C++20, since a standard seam's
+# initial state is a designated initializer. The roots are the hand-written and
+# committed trees alone (the C runtime, the C forge runtime and the standard
+# seams' headers), so the test needs nothing built. The gate `w3c-c11` runs
+# it with the label `c11`; sce-build's c11_cxx_consumption.rs holds the same
+# headers to the same options under `workspace-tests`.
+add_test(NAME c11_runtime_headers_are_pedantic_cxx20
+    COMMAND ${CMAKE_COMMAND}
+        -DSCE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DSCE_CXX_STANDARD=20
+        -DSCE_CXX_OPTIONS=-Wpedantic|-Werror
+        -DSCE_SCAN_ROOTS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include/sce|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include/sce/c/forge|${CMAKE_SOURCE_DIR}/backends/c/runtime/seams/generated
+        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include
+        -DSCE_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cxx_consumption_pedantic_cxx20
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cxx_consumption_gate.cmake
+)
+set_tests_properties(c11_runtime_headers_are_pedantic_cxx20 PROPERTIES
+    TIMEOUT 300
+    LABELS "unit;c11"
+)
+
+# The gates above compile each header alone. A C++ program that calls a C
 # library generated in the C11 lane includes the lane's headers beside the C++
 # forge runtime's and the C++ the generator writes, all in one translation unit:
 # this test is that unit (docs/adr/0111, order step 4). It links the C++ tier's

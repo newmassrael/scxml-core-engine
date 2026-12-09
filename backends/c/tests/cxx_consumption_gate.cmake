@@ -36,6 +36,8 @@
 #   SCE_SCAN_ROOTS     — '|'-separated dirs to scan for *.h
 #   SCE_INCLUDE_DIRS   — '|'-separated dirs to place on the include path
 #   SCE_WORK_DIR       — scratch dir for the generated translation units
+#   SCE_CXX_OPTIONS    — optional; '|'-separated options every unit is compiled
+#                        with beside the standard (`-Wpedantic|-Werror`)
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -47,6 +49,10 @@ endforeach()
 
 string(REPLACE "|" ";" SCE_SCAN_ROOTS "${SCE_SCAN_ROOTS}")
 string(REPLACE "|" ";" SCE_INCLUDE_DIRS "${SCE_INCLUDE_DIRS}")
+set(cxx_options "")
+if(DEFINED SCE_CXX_OPTIONS)
+    string(REPLACE "|" ";" cxx_options "${SCE_CXX_OPTIONS}")
+endif()
 
 file(MAKE_DIRECTORY "${SCE_WORK_DIR}")
 
@@ -99,6 +105,7 @@ foreach(header IN LISTS all_headers)
     execute_process(
         COMMAND "${SCE_CXX_COMPILER}"
                 "-std=c++${SCE_CXX_STANDARD}"
+                ${cxx_options}
                 -fsyntax-only
                 ${include_flags}
                 "${tu}"
@@ -116,11 +123,11 @@ if(failure_count GREATER 0)
     string(REPLACE ";" "\n---\n" failure_report "${failures}")
     message(FATAL_ERROR
         "cxx-consumption: ${failure_count} of ${header_count} header(s) do not "
-        "compile as C++${SCE_CXX_STANDARD}.\n"
+        "compile as C++${SCE_CXX_STANDARD} ${SCE_CXX_OPTIONS}.\n"
         "Each opens `extern \"C\"` and therefore claims to be consumable from "
         "C++.\n---\n${failure_report}")
 endif()
 
 message(STATUS
     "cxx-consumption: ${header_count} header(s) compile standalone as "
-    "C++${SCE_CXX_STANDARD}")
+    "C++${SCE_CXX_STANDARD} ${SCE_CXX_OPTIONS}")
