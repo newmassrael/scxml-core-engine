@@ -671,7 +671,8 @@ global by a name an id may take while a document runs:
 
 A document's variable named `JSON`, `Math` or `Object` is not read by a lowered `JSON.x`: the frontend takes
 the three namespaces by name, as it did before this step. That is no change, and it is not the language's answer;
-5b (i) is the decision about it.
+5b (i) is the decision about it, and step 5e gives the Lua runtime the same answer ("Amendment, 2026-12-09: the
+objects of the language under the Lua runtime").
 
 ## Considered and rejected
 
@@ -827,6 +828,7 @@ the three namespaces by name, as it did before this step. That is no change, and
 | 5b | The Interpreter: the variables apart from the names ECMAScript and the SCXML processor put in the same scope ("The Interpreter"): (i) the objects of the language and `In` read only as the library was handed them, by a first `<data>`; (ii) ECMAScript the eighth language `validation/reserved-code-identifier` asks; (iii) an id that begins with `_` no variable's | Landed |
 | 5c | The Interpreter: the objects of the language the engine's own script reads while a document runs (`JSON`, `Array`, `Proxy`), taken by QuickJS when a session is created and held under `$SceEngine`; the engine's setups are functions of the objects they read, called with the held ones; `IScriptEngine::heldLanguageObjects` says where an engine holds them, and the dialect's `stringify` and `isArray` read them there ("The Interpreter", "The names the engine reads"); the Lua runtime holds Lua's library, `JSON` and `Object` under `_sce_engine` when a session is created, and the runtime, the emitter and each lane's composed Lua read them there ("The Lua runtime's names") | Landed |
 | 5d | What a loop of an algorithm binds (`<sce:foreach item key>`) is held where the document is read to the code identifier and to the words the eight languages reserve, as a variable of the algorithm is: the row 5b (ii) left open ("Amendment, 2026-12-09: what a loop of an algorithm binds") | Landed |
+| 5e | The Lua runtime installs `Math` as a global beside `JSON` and `Object`, and the frontend writes a reference to `Math`, `JSON`, `Object` or `Array` in the language object's vocabulary only where name resolution proves it is that object (no function binds the name, the document declares none of it, the source writes none of it); any other is a read of the name, so a document's variable of one of those names is its variable under the Lua runtime as under the Interpreter (`resolve::LanguageObjects`; "Amendment, 2026-12-09: the objects of the language under the Lua runtime") | Landed |
 | 6 | A forge Procedure on Rust: its data and helpers held under the variables' prefix, in the struct and among the parameters of `execute` (D10) | Landed |
 | 6b | A forge Procedure on C++, Go, Kotlin and C11 holds its data and helpers under the variables' prefix, as Rust does; Python's shift off a list and Swift's refusal by name are replaced by the same member; a procedure's data and helpers are one kind of D9 ("A forge Procedure") | Landed |
 | 6c | The unit of a stateful import a procedure or a validator holds is a member under the variables' prefix on all seven lanes, read through its holder; a host that named it by the alias (Rust, Python, a Go validator) reads it by a reader of that name (D1 form 3); an alias is a member of a procedure for D9; Swift's refusal by name is removed ("A forge Procedure", "A held import") | Landed |
@@ -1194,3 +1196,55 @@ The tests, each of which reads the generator's names from the generator:
 - Migration (docs/SCE_CODEC_CONSUMER_MIGRATION.md): a host on Rust, Kotlin or C11 that registers a typed invoker
   calls the new name, and a C11 host declares its table by the new type. The committed Kotlin trees that type a
   host-run invoke are generated again. No document changes.
+
+## Amendment, 2026-12-09: the objects of the language under the Lua runtime (step 5e)
+
+- Requested by: step 5c's last paragraph. Read from the frontend (`sce-build/src/ecmascript`), not generated. The
+  emitter decided from the spelling alone: every `Math`, `JSON` and `Object` was the namespace, and `Array` after
+  `instanceof` was the constructor. A document that declares one of those names as a variable (`<data id="Math">`,
+  `<assign location="JSON">`, `<foreach item="Object">`, a script's `var Math`), or a function whose parameter is
+  one, had its references:
+  - written in Lua's library: `Math.PI` read `_sce_engine.math.pi`, not the variable;
+  - asked the namespace's vocabulary: `Math.TAU`, `JSON.serialize(x)` and `Math` alone were refused, and
+    `Object()` as a namespace no call reaches;
+  - and answered as the constructor: `x instanceof Array` was `_isArray(x)` against a document's `Array`.
+
+  Under the Interpreter the same document reads its variable (5b (i)), so one document answered two ways.
+- **The objects are ordinary globals.** ECMA-262 makes `Math`, `JSON` and `Object` writable properties of the
+  global object. The Lua runtime installs all three as globals of those names and holds each under `_sce_engine`
+  too: `json_builtins.lua` `JSON`, `ecma_semantics.lua` `Object` and now `Math`, a table of the eight constants
+  and seventeen functions the frontend lowers, each computed as the frontend lowers it (`Math.pow` is `^`,
+  `Math.round` is `_scxml_round`). A variable of one of those names replaces the global, as it does in ECMAScript.
+- **Name resolution proves, the emitter consumes.** `resolve::expression` and `resolve::script` answer, beside
+  their refusals, which references are provably the language's object (`resolve::LanguageObjects`), and
+  `lua::emit_value`, `emit_condition` and `emit_script` take that answer. A reference is proved when three facts
+  hold:
+  - no function around it binds the name (a parameter, a `var`, a function's own name);
+  - the document declares none of it (`DocumentScope::binds`: the names a document or a caller declares, apart
+    from those SCE installs);
+  - the source being lowered writes none of it, anywhere in it (an assignment, an update, a `for-in` variable),
+    since a later turn of a loop or a later run of the chunk reads what the write left.
+
+  The emitter writes a proved reference in Lua's library and asks the vocabulary's refusals of it alone. Any other
+  reference is an ordinary read of the name, which is the runtime's global until something replaces it, so no flow
+  of the document is followed: the read answers what is there.
+- **`instanceof`.** Only a reference proved to be the language's `Array` is answered (`_isArray`). A document's
+  own `Array` is a value, and `x instanceof Array` against it is refused as the construct it is, as any other
+  right-hand side is. The runtime installs no `Array`.
+- **Where no scope is held.** `<assign location>` is lowered with no scope (`to_lua_location`), so nothing in it is
+  proved and a reference there reads the global. The sweeps of `ecmascript_semantics.rs` read sources with no
+  document and ask with nothing declared (`resolve::language_objects_in_expression`, `language_objects_in_script`),
+  the reading they had before.
+- **What moves.** A document that declares or writes one of the four names, a function that takes one as a
+  parameter, and a source that writes one. None is in the tree: no committed tree and no case of the shared
+  ECMA-262 table changes. A refusal such a document met for its variable (`expression/namespace-not-a-value`,
+  `expression/namespace-not-callable`, `expression/unsupported-builtin` for a member) is no longer raised.
+- Tests: `a_namespace_nothing_replaces_is_written_in_its_own_vocabulary`,
+  `a_namespace_the_document_declares_is_its_variable`,
+  `a_parameter_named_like_a_namespace_hides_it_inside_its_function`,
+  `a_source_that_writes_a_namespace_reads_the_name` and `every_namespace_is_a_global_the_library_installs`
+  (`sce-build/tests/ecmascript_identifier_scope.rs`); `a_namespace_read_by_its_name_answers_as_the_namespace_until_replaced`
+  (`ecmascript_property_calls.rs`) runs the reads that are not proved on the Lua runtime, before and after a
+  document replaces `Math`. `a_language_object_is_proved_before_its_vocabulary.cases` takes away each fact.
+- Migration: none. No name a host writes changes, and a document the frontend refused for a variable of one of
+  these names now generates.
