@@ -1052,17 +1052,30 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # image and which run where the runner is; the dependencies only a gate in an
 # image needs go in with it.
 #
-# An image is addressed by its content and pulled (D2). Its tag is the digest
-# of its build context, the Containerfile's directory, every file of it by path
-# and content (`gate_image_digest` in scripts/gate). The runner takes the
-# image this machine holds under that tag, else pulls
-# `ghcr.io/newmassrael/sce-gate-<family>:<digest>` (three tries), else builds
-# it: only a change that moved the context builds one. A run on main that
-# built one pushes it, so the next run pulls (`SCE_GATE_IMAGE_PUSH`, which
-# only `.github/actions/gate-image` sets, on a push to main); a tag the
-# registry holds is never pushed again. A lane's job that runs such a gate
-# uses that action and declares `packages: write`
-# (`a-lane-of-a-gate-in-an-image-pulls-it`).
+# An image is named by its inputs, built once by one builder off every
+# judgment, and checked before anything runs in it (docs/adr/0215). Its address
+# is the digest of its build context, the Containerfile's directory, in its
+# family's repository: `ghcr.io/newmassrael/sce-gate-<family>:in-<digest>`
+# (`address` in tools/git-hooks/gate_image.py). .github/workflows/gate-images.yml,
+# run on main, is the one path that writes to an address: it builds the image,
+# signs it without a key and attests its provenance. The runner builds none
+# (`the-runner-builds-no-image`): it asks `gate_image.py verified` for the
+# image at the address, by the digest of the bytes the registry sent, whose
+# signature and provenance are the builder's and name these inputs, and pulls
+# and runs that digest. An image that does not verify is 1; an address the
+# registry holds nothing at, or a check or a pull that cannot be made, is 3. A
+# lane's job that runs such a gate uses `.github/actions/gate-image`, which
+# installs the cosign the check runs and logs in, and declares
+# `packages: read` (`a-lane-of-a-gate-in-an-image-pulls-it`); a build
+# machine is given that cosign by bx (`a-gate-image-is-checked-with-the-pinned-cosign`).
+#
+# Until 2026-12-09 the runner built an image the registry did not hold, inside
+# the unit that judged the gate, and pushed it from a run on main. The registry
+# held no host image of its context, so a unit of a gate in it built the image
+# from the package archive first: in the judgment of landing item 828,
+# `embed-manifest-failfast` (a gate of four seconds) spent some 4,000 seconds
+# on one build machine fetching the image's packages before the build failed,
+# and the build failed on a second one as well.
 #
 # A rebuild of one context yields the same packages (D3): the base image named
 # by digest, the package archive read from a dated snapshot, and each
@@ -1116,11 +1129,12 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # shared by environment (D4): `tools/ci-images/host/Containerfile` for the C,
 # C++, Rust, JVM, Go and Python lanes, `tools/ci-images/swift/Containerfile`
 # for Swift, and `tools/interface-standard/Containerfile` for the newest GCC.
-# The image is built from the directory that holds its Containerfile and
-# addressed by the digest of those files, so that directory is one of the
-# gate's triggers and is in the key of every unit that runs the gate
-# (`image_context` in trigger_globs.py): a version moved in the image is a
-# change the gate judges (D3). A gate in an image names no `packages`: what
+# The image is the builder's image of the directory that holds its
+# Containerfile, addressed by the digest of those files, so that directory is
+# one of the gate's triggers and is in the key of every unit that runs the gate
+# (`image_context` in trigger_globs.py), and so is what the runner checks the
+# image with (`GATE_IMAGE_INPUTS`): a version moved in the image is a change
+# the gate judges (D3). A gate in an image names no `packages`: what
 # its script runs is the image's, and the machine its unit goes to needs
 # docker alone. A pin the gate reads from an install script has a second copy
 # in the image that installs the tool, and the two are held to one
@@ -1136,6 +1150,17 @@ CONTAINER_RUNNER_MARKS = ('--rust "$release"', '.local/rust/$release:ro')
 # and the permission a push to main needs of the job's token.
 GATE_IMAGE_ACTION = "./.github/actions/gate-image"
 GATE_IMAGE_PERMISSION = "packages: write"
+
+# What a unit of a gate in an image reads beside the image's build context to
+# check the image (`gate_image` in scripts/gate): the reader of its address and
+# of its signature and provenance, and the line that pins the cosign it checks
+# with.
+GATE_IMAGE_INPUTS = ("tools/git-hooks/gate_image.py", "scripts/install_cosign.sh")
+
+# What `the-runner-builds-no-image` refuses in the runner and in the lanes'
+# image action: a command that builds or pushes an image.
+BUILDS_AN_IMAGE = re.compile(
+    r"\bdocker\s+(?:image\s+|buildx\s+)?(?:build|push)\b|\bpodman\s+(?:build|push)\b")
 
 # What `a-gate-image-is-pinned` reads: a `FROM` that names its base by digest,
 # and the dated snapshot an image that installs packages reads them from.
@@ -1362,14 +1387,15 @@ LANE_ENV_OUTSIDE = ("SHARDS_RESULT", "SCE_PUSH_ROUND_JOBS", "SCE_ROUND_EVENT",
 # in scripts/gate): the switch of the runner itself, which a lane may set.
 LANE_ENV_RUNNER = ("SCE_GATE_NO_FAIL_FAST",)
 LANE_ENV_KEY = re.compile(r"^\s+(?:-\s+)?(?:run:\s+)?([A-Z][A-Z0-9_]*)[:=]")
-# What a job that runs a gate in an image allows for building that image, on
-# top of what the gate itself takes. A push that changes an image's build
-# context finds no image of the new digest in the registry, so the first job
-# to reach it builds the image, about 13 minutes on a hosted runner
-# (drift-verify, run 45864708622, 2026-11-27), and the jobs of that push with
-# a limit of 10 and 15 minutes were cancelled building it. Every job of a lane
-# in an image declares at least this plus a few minutes of its own gate.
-IMAGE_BUILD_MINUTES = 20
+# What a job that runs a gate in an image allows for pulling that image, on
+# top of what the gate itself takes. No job builds one any more
+# (docs/adr/0215); the allowance was the build's, about 13 minutes on a hosted
+# runner (drift-verify, run 45864708622, 2026-11-27), when jobs with a limit
+# of 10 and 15 minutes were cancelled building it. A pull of the host image,
+# of 10 to 16 GB, has not been timed on a hosted runner, so the allowance
+# stays until one is. Every job of a lane in an image declares at least this
+# plus a few minutes of its own gate.
+IMAGE_PULL_MINUTES = 20
 GATE_FLOOR_MINUTES = 5
 JOB_TIMEOUT = re.compile(r"^    timeout-minutes:\s*(\d+)\s*$")
 
@@ -1417,16 +1443,15 @@ def image_lane_failures(repo_root: Path, table=None) -> list[str]:
                 if not any(re.match(r"^\s*(?:-\s+)?uses:\s*" + re.escape(GATE_IMAGE_ACTION)
                                     + r"\s*$", line) for line in code):
                     failures.append(f"gate-image: {where} runs {slug} in its image and "
-                                    f"does not use {GATE_IMAGE_ACTION}, so its run "
-                                    f"neither logs in to pull the image nor pushes one "
-                                    f"it built")
+                                    f"does not use {GATE_IMAGE_ACTION}, so its run has "
+                                    f"no cosign to check the image with and does not "
+                                    f"log in to pull it")
                 limits = [int(m.group(1)) for m in map(JOB_TIMEOUT.match, code) if m]
-                if limits and limits[0] < IMAGE_BUILD_MINUTES + GATE_FLOOR_MINUTES:
+                if limits and limits[0] < IMAGE_PULL_MINUTES + GATE_FLOOR_MINUTES:
                     failures.append(f"gate-image: {where} runs {slug} in its image within "
-                                    f"{limits[0]} minute(s), which leaves no room to build "
-                                    f"the image ({IMAGE_BUILD_MINUTES} minutes) on a push "
-                                    f"that changed it; declare at least "
-                                    f"{IMAGE_BUILD_MINUTES + GATE_FLOOR_MINUTES}")
+                                    f"{limits[0]} minute(s), which leaves no room to pull "
+                                    f"the image ({IMAGE_PULL_MINUTES} minutes); declare at "
+                                    f"least {IMAGE_PULL_MINUTES + GATE_FLOOR_MINUTES}")
                 if not any(line.strip() == GATE_IMAGE_PERMISSION for line in code):
                     failures.append(f"gate-image: {where} runs {slug} in its image and "
                                     f"does not declare {GATE_IMAGE_PERMISSION!r}, which "
@@ -1534,6 +1559,51 @@ def builder_order_failures(text: str) -> list[str]:
     if tagged != [BUILDER_WRITES[-1]]:
         failures.append(f"the address is written by {tagged}, not by "
                         f"{BUILDER_WRITES[-1]!r} alone")
+    return failures
+
+
+def cosign_tool_failures(repo_root: Path, table=None, tables=None) -> list[str]:
+    """What `a-gate-image-is-checked-with-the-pinned-cosign` refuses: a build
+    machine is given the cosign the runner checks a gate image with by bx, as
+    `[platform.linux.tools.cosign]` declares it, so the declaration reads the
+    release from the line `gate_image.py` reads it from, puts the binary where
+    `gate_image.cosign_program` looks, and is needed by every gate in an image
+    and by no other. `table` and `tables` replace the gates and bx.toml's
+    tool tables, so the self-test can show a drifted declaration refused."""
+    table = GATES if table is None else table
+    tables = bx_tool_tables(repo_root) if tables is None else tables
+    install = gate_image.COSIGN_INSTALL
+    declared = {name: spec for name, spec in tables.items()
+                if install in spec.get("install", "")}
+    if len(declared) != 1:
+        return [f"{len(declared)} [platform.linux.tools.*] table(s) install with "
+                f"{install} ({sorted(declared)}), and one does: without it a gate in "
+                f"an image goes to a machine with no cosign to check the image with, "
+                f"and every unit of it ends 3"]
+    name, spec = next(iter(declared.items()))
+    in_images = sorted(slug for slug, entry in table.items()
+                       if isinstance(entry.get("container"), str))
+    shape = {
+        "version_file": spec.get("version_file") == install,
+        "path": spec.get("path") == gate_image.COSIGN_PLACE,
+        "prefix_file": spec.get("prefix_file") == "bin/cosign",
+        "version_args": spec.get("version_args") == ["version"],
+        "install_inputs": spec.get("install_inputs") == [install],
+        "needed_by": sorted(spec.get("needed_by") or []) == in_images,
+    }
+    failures = [f"[platform.linux.tools.{name}] {key} is {spec.get(key)!r}: the release "
+                f"is read from {install}, installed where gate_image.py looks "
+                f"({gate_image.COSIGN_PLACE}), asked its version as `cosign version`, "
+                f"keyed by {install}, and needed by every gate in an image ({in_images})"
+                for key, ok in shape.items() if not ok]
+    version = bx_tool_version(repo_root, spec)
+    program = gate_image.cosign_program(repo_root)
+    expected = (None if version is None else
+                str(Path(gate_image.COSIGN_PLACE.format(version=version)).expanduser()))
+    if program is None or program != expected:
+        failures.append(f"[platform.linux.tools.{name}] resolves to the release "
+                        f"{version!r}, and gate_image.py checks with {program}: the two "
+                        f"read one line of {install}")
     return failures
 
 
@@ -2544,8 +2614,9 @@ def unit_inputs(closure, table=None, triggers=None, reads=None):
     (`gate_inputs`, with `triggers` and `reads` for a gate keyed on its
     triggers), of `RUNNER_INPUTS`, and of each gate's script and entry,
     sorted so that one closure always yields one key. A gate in an image adds
-    the image's build context (`image_context`), which the runner reads to
-    address and build the image the gate runs in.
+    the image's build context (`image_context`), whose digest is the address
+    of the image the gate runs in, and `GATE_IMAGE_INPUTS`, which the runner
+    checks that image with.
     """
     table = GATES if table is None else table
     patterns: set[str] = set(RUNNER_INPUTS)
@@ -2558,6 +2629,7 @@ def unit_inputs(closure, table=None, triggers=None, reads=None):
         patterns.add(gate_table.entry_input(slug))
         if table[slug].get("container"):
             patterns.add(trigger_globs.image_context(table[slug]["container"]))
+            patterns.update(GATE_IMAGE_INPUTS)
     return sorted(patterns)
 
 
@@ -5753,6 +5825,60 @@ def self_test(repo_root: Path) -> int:
         if not apt_fetch_failures(broken):
             failures.append(f"image-apt: a Containerfile with {label} was taken")
 
+    # the-runner-builds-no-image. A judgment checks and pulls the image its
+    # inputs name and builds none: no line of the runner or of the lanes' image
+    # action builds or pushes an image (.github/workflows/gate-images.yml is
+    # the one path that does). The fixture holds the reader to both commands.
+    cases += 1
+    if not BUILDS_AN_IMAGE.search("docker build --tag t .") \
+            or not BUILDS_AN_IMAGE.search("docker buildx build --push .") \
+            or not BUILDS_AN_IMAGE.search("docker push t") \
+            or BUILDS_AN_IMAGE.search('docker pull --quiet "$image"'):
+        failures.append("image-build: the reader of a build or a push does not tell "
+                        "`docker build` and `docker push` from `docker pull`")
+    for runner in ("scripts/gate", ".github/actions/gate-image/action.yml"):
+        path = repo_root / runner
+        if not path.is_file():
+            failures.append(f"image-build: {runner} could not be read")
+            continue
+        for line in script_code(path).splitlines():
+            if BUILDS_AN_IMAGE.search(line):
+                failures.append(
+                    f"image-build: {runner} builds or pushes an image "
+                    f"({line.strip()[:70]!r}); a judgment checks and pulls the image "
+                    f"its inputs name, and {gate_image.BUILDER_WORKFLOW} builds it")
+
+    # a-gate-image-is-checked-with-the-pinned-cosign. The runner checks an
+    # image with the cosign release scripts/install_cosign.sh pins, where that
+    # script puts it; a hosted job runs the script (.github/actions/gate-image)
+    # and a build machine is given it by bx (`cosign_tool_failures`). The
+    # fixture holds the reader to each part a drifted declaration could lose.
+    cases += 1
+    failures.extend(f"image-cosign: {f}" for f in cosign_tool_failures(repo_root))
+    gi_tables = bx_tool_tables(repo_root)
+    gi_cosign_name = next((name for name, spec in gi_tables.items()
+                           if gate_image.COSIGN_INSTALL in spec.get("install", "")), None)
+    if gi_cosign_name is not None:
+        gi_spec = gi_tables[gi_cosign_name]
+        for label, change in (
+                ("needed by one gate in an image fewer",
+                 lambda s: {**s, "needed_by": sorted(s.get("needed_by") or [])[1:]}),
+                ("needed by every gate",
+                 lambda s: {**s, "needed_by": ["scripts/gate"]}),
+                ("installed elsewhere",
+                 lambda s: {**s, "path": "~/.local/bin/cosign"}),
+                ("asked its version as --version",
+                 lambda s: {**s, "version_args": []}),
+                ("installed by no table", None)):
+            drifted = dict(gi_tables)
+            if change is None:
+                del drifted[gi_cosign_name]
+            else:
+                drifted[gi_cosign_name] = change(gi_spec)
+            if not cosign_tool_failures(repo_root, tables=drifted):
+                failures.append(f"image-cosign: a cosign declaration {label} was "
+                                f"taken")
+
     if gi_cosign_program != str(Path.home() / ".local/share/cosign/9.9.9/bin/cosign"):
         failures.append(f"image-verify: the cosign a check runs was {gi_cosign_program}, "
                         f"not the release {gate_image.COSIGN_INSTALL} pins where it "
@@ -7489,6 +7615,47 @@ def self_test(repo_root: Path) -> int:
     for lib in sorted(sourced - set(RUNNER_INPUTS)):
         failures.append(f"runner-inputs: {lib} is sourced by the runner or the gate "
                         f"library and RUNNER_INPUTS does not name it")
+
+    # a-unit-in-an-image-is-keyed-on-what-checks-its-image. The image a
+    # unit's gate runs in is the one at the address its context's digest
+    # names, checked with `GATE_IMAGE_INPUTS`, so a unit whose key is narrowed
+    # holds the context and both of those: an edit of the context is a new
+    # address and a new key, and a kept verdict is never handed to a run that
+    # checks its image another way. Measured in the judgment of landing item
+    # 828: two judgments of `embed-manifest-failfast`, one of them over a
+    # later commit, shared one key while the image each would run in was
+    # whatever its machine's build of the package archive gave.
+    cases += 1
+    boxed = plan_units({"boxed"}, rust="1.0.0", table={"boxed": {
+        "cost_s": 1, "cache": True, "inputs": ["docs/**"], "commits": [],
+        "peak_gb": 1, "parallelism": 1, "container": "images/fam/Containerfile",
+        "needs": [CONTAINER_NEED]}})[0]
+    if not {"images/fam/**", *GATE_IMAGE_INPUTS} <= set(boxed.get("inputs") or []):
+        failures.append(
+            f"image-key: a gate in the image of images/fam was planned as "
+            f"{boxed}; its key does not hold the context and {GATE_IMAGE_INPUTS}")
+    keyed_in_image = 0
+    for slug, spec in sorted(GATES.items()):
+        containerfile = spec.get("container")
+        if not isinstance(containerfile, str):
+            continue
+        closure = {slug} | transitive_deps(slug)
+        try:
+            narrowed = unit_inputs(closure, GATES, triggers_of_inputs,
+                                   reads_of_inputs)
+        except ValueError:
+            continue
+        if narrowed is None:
+            continue
+        keyed_in_image += 1
+        wanted = {trigger_globs.image_context(containerfile), *GATE_IMAGE_INPUTS}
+        if not wanted <= set(narrowed):
+            failures.append(
+                f"image-key: the unit of {slug} is keyed on {narrowed}, which "
+                f"holds not all of {sorted(wanted)}")
+    if keyed_in_image == 0:
+        failures.append("image-key: no gate in an image has a narrowed key, so the "
+                        "case read nothing; embed-manifest-failfast has one")
 
     # a-gate-run-reads-its-own-entries. What a unit's run reads of
     # tools/git-hooks/ is what its verdict rests on ("One file per gate" in

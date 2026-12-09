@@ -1,56 +1,48 @@
 # SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 # SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 #
-# What a job does before `scripts/gate` runs a gate in an image (docs/adr/0145,
-# D2). The runner addresses the image by the digest of its build context and
-# pulls ghcr.io/newmassrael/sce-gate-<family>:<digest>; it builds the image only
-# when the registry holds none of that digest, and pushes what it built when
-# SCE_GATE_IMAGE_PUSH is 1 ("Gates that run in an image" in
-# tools/git-hooks/gate_registry.py). This action gives the runner the two
-# things a hosted job has to be given for that.
+# What a job does before `scripts/gate` runs a gate in an image (docs/adr/0215).
+# The runner checks the image at the address its build context names, by its
+# signature and its provenance, and pulls and runs it by its digest; it builds
+# none ("Gates that run in an image" in tools/git-hooks/gate_registry.py), and
+# .github/workflows/gate-images.yml is the one path that writes an image. This
+# action gives the runner the two things a hosted job has to be given for that.
 #
-# The registry's credentials: it logs in to ghcr.io with the job's own token.
-# A pull needs no more than `packages: read`, and a public package none; a push
-# needs `packages: write`. A job's `permissions:` cannot depend on the event
-# (GitHub reads them as literals), so a job that uses this action declares
-# `packages: write`, and GitHub gives a pull request from a fork a read-only
-# token whatever the job declares. `a-lane-of-a-gate-in-an-image-pulls-it` in
-# the registry's self-test holds both: the job uses this action, and declares
-# the permission.
+# cosign, the release scripts/install_cosign.sh pins, where the check looks for
+# it (`verified` in tools/git-hooks/gate_image.py), as bx provisions it on a
+# build machine (`[platform.linux.tools.cosign]` in bx.toml).
 #
-# Whether to push: only a run on a push to main sets SCE_GATE_IMAGE_PUSH=1. An
-# image built for a pull request, or on another branch, is the image of a
-# change that may never land, and a tag names the first image pushed under it
-# for good; on main the image is the one the next run of every lane pulls. A
-# run on main that cannot log in fails here, since it would build an image no
-# later run could pull; any other run goes on, and pulls the image as a public
-# package or builds it.
+# The registry's credentials: it logs in to ghcr.io with the job's own token,
+# so the pull is the account's rather than an anonymous one, with the limits of
+# an account. A public package needs no more, and one that is not needs
+# `packages: read`, which a job that uses this action declares
+# (`a-lane-of-a-gate-in-an-image-pulls-it` in the registry's self-test holds
+# both: the job uses this action, and declares the permission). A run that
+# cannot log in goes on and pulls the image as a public package. No job's token
+# may write a package: only the builder's may.
 #
 # Nothing else is the image's to keep: the runner mounts this machine's cargo
 # registry download into the image's cargo home, so the one
 # .github/actions/compile-cache restores serves the gate inside as well.
 name: Pull the gate's image
-description: Logs in to the registry the gate images live in, and lets a run on main push an image it built. Runs before scripts/gate.
+description: Installs the cosign the runner checks a gate image with and logs in to the registry the images live in. Runs before scripts/gate.
 
 runs:
   using: composite
   steps:
+    - name: Install cosign
+      shell: bash
+      run: scripts/install_cosign.sh
+
     - name: Log in to the gate images' registry
       shell: bash
       env:
         TOKEN: ${{ github.token }}
         ACTOR: ${{ github.actor }}
-        PUSHES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       run: |
         set -euo pipefail
         if docker login ghcr.io --username "$ACTOR" --password-stdin <<<"$TOKEN"; then
           echo "logged in to ghcr.io as $ACTOR"
-        elif [[ "$PUSHES" == true ]]; then
-          echo "::error title=gate-image::this run on main could not log in to ghcr.io, so an image it builds could not be pushed for the runs after it"
-          exit 1
         else
-          echo "::warning title=gate-image::could not log in to ghcr.io; the image is pulled as a public package or built here"
-        fi
-        if [[ "$PUSHES" == true ]]; then
-          echo "SCE_GATE_IMAGE_PUSH=1" >>"$GITHUB_ENV"
+          echo "::warning title=gate-image::could not log in to ghcr.io; the image is pulled as a public package"
         fi

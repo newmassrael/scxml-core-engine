@@ -358,9 +358,6 @@ fi
 # gate that needs one (`sce_gate_require_rust` in scripts/gates/lib.sh).
 # shellcheck source=lib/rust_toolchains.sh
 source "$REPO_ROOT/scripts/lib/rust_toolchains.sh"
-# The one rule for how many compiles a build of this repository runs at once,
-# here for the build of a gate's image (`gate_image`).
-source "$REPO_ROOT/scripts/lib/sce_build_jobs.sh"
 # The tag that marks a container gate's kept home, Cargo home and target as a
 # cache (`gate_in_container`).
 source "$REPO_ROOT/scripts/lib/cachedir_tag.sh"
@@ -565,7 +562,7 @@ fi
 #
 # A gate whose verdict is one compiler's names the Containerfile of its image
 # (`container` in the registry, "Gates that run in an image"). It is never run
-# on this machine: `gate_in_container` builds the image and runs this runner on
+# on this machine: `gate_in_container` pulls the image and runs this runner on
 # the gate inside it, where its dependencies run too. The registry says which
 # gates of this run go in and which stay (`--placement`), leaving out the
 # dependencies only a gate in an image needs, so they are not built twice and
@@ -585,66 +582,55 @@ if [[ -z "${SCE_GATE_CONTAINER:-}" ]]; then
     done <<<"$PLACEMENT_TEXT"
 fi
 
-# ── The image a gate runs in: addressed by its build context, pulled ──
+# ── The image a gate runs in: the builder's, checked, by its digest ──
 #
-# An image is addressed by its content (ADR 0145, D2). Its tag is the digest of
-# its build context, the directory its Containerfile is in: one line per file,
-# in byte order of the path, holding the SHA-256 of the file's content, whether
-# it is executable and its path, and the SHA-256 of those lines. The context is
-# what `docker build` sends, so a file the Containerfile copies in moves the tag
-# as the Containerfile does, and a file it never reads moves it too: a tag that
-# moves for nothing costs a build, one that stays while the image changes would
-# name two environments. Only the executable bit of a file's mode is read,
-# since a checkout's other bits follow the umask of whoever made it.
+# An image is named by its inputs and built once, off every judgment, by one
+# builder (docs/adr/0215). Its address is the digest of its build context, the
+# directory its Containerfile is in, in its family's repository
+# (`ghcr.io/newmassrael/sce-gate-<family>:in-<digest>`), and
+# .github/workflows/gate-images.yml, run on main, is the one path that writes
+# to an address: it builds the image, signs it without a key and attests its
+# provenance. Before it runs anything in an image this runner asks
+# `tools/git-hooks/gate_image.py verified` for the image at the address, by
+# the digest of the bytes the registry sent, whose signature and provenance
+# are the builder's on main and name these inputs; it then pulls and runs that
+# digest, never the tag, which could be moved after the check. The address,
+# the digest and the commit the image was built from go to the log, the
+# judgment's record of what it ran in.
 #
-# The image's family is the name of that directory (`host`, `swift`), and the
-# registry holds it as `$GATE_IMAGE_REGISTRY/sce-gate-<family>:<digest>`. The
-# runner pulls that before it builds anything, so a machine judges a gate with
-# the bytes every other machine pulled; it builds only when the registry has no
-# image of the digest, which is when the change it judges moved the context. A
-# run on main that built one pushes it (`SCE_GATE_IMAGE_PUSH=1`, which only the
-# lane's `.github/actions/gate-image` sets, on a push to main), so the next run
-# pulls. One digest is one environment: an image is never pushed under a tag
-# the registry already holds.
-GATE_IMAGE_REGISTRY="ghcr.io/newmassrael"
+# An image that does not verify is the tree's own fault, status 1: what its
+# address holds is not the builder's image of its inputs. An address the
+# registry holds nothing at (the builder was not run for these inputs yet),
+# a registry, transparency log or cosign that cannot be asked, and an image
+# that cannot be pulled are 3, could not run: nothing is said of the tree.
+#
+# This runner builds no image. Until 2026-12-09 it built one wherever the
+# registry held none of its context, inside the unit that judged the gate: a
+# landing's judgment then spent some 4,000 seconds on one build machine
+# fetching the image's packages from the snapshot archive before the build
+# failed, and the build failed on a second machine as well, so a gate of a few
+# seconds held the judgment for hours and said nothing about the tree.
+GATE_IMAGE="$REPO_ROOT/tools/git-hooks/gate_image.py"
 
-# gate_image_digest <context>: the digest that names the image built from
-# directory <context>, on stdout; status 1 when the directory holds no file or
-# a file of it cannot be read.
-gate_image_digest() {
-    local context="$1" path sum mode listing=""
-    local -a paths=()
-    mapfile -d '' -t paths < <(cd "$context" && LC_ALL=C find . -type f -print0 | LC_ALL=C sort -z)
-    (( ${#paths[@]} > 0 )) || return 1
-    for path in "${paths[@]}"; do
-        sum="$(sha256sum <"$context/$path")" || return 1
-        mode=-
-        [[ -x "$context/$path" ]] && mode=x
-        listing+="${sum%% *} $mode ${path#./}"$'\n'
-    done
-    sum="$(printf '%s' "$listing" | sha256sum)" || return 1
-    printf '%s\n' "${sum%% *}"
-}
-
-# gate_image_pull <remote>: pull it, three tries with a growing pause between
+# gate_image_pull <image>: pull it, three tries with a growing pause between
 # them. A registry that answers that it holds no such image, or will not show
 # it, is answered at once (status 1): that is the answer, and asking again
 # would not change it. Any other failure (the network, the registry's own
 # errors) is tried again, and status 1 after the third.
 gate_image_pull() {
-    local remote="$1" try out pause=10
+    local image="$1" try out pause=10
     for try in 1 2 3; do
-        if out="$(docker pull --quiet "$remote" 2>&1)"; then
-            printf 'gate: pulled %s\n' "$remote" >&2
+        if out="$(docker pull --quiet "$image" 2>&1)"; then
+            printf 'gate: pulled %s\n' "$image" >&2
             return 0
         fi
         case "$out" in
             *"manifest unknown"* | *"not found"* | *denied* | *unauthorized*)
-                printf 'gate: the registry holds no %s readable here (%s)\n' "$remote" "$out" >&2
+                printf 'gate: the registry holds no %s readable here (%s)\n' "$image" "$out" >&2
                 return 1
                 ;;
         esac
-        printf 'gate: pulling %s failed, try %d of 3: %s\n' "$remote" "$try" "$out" >&2
+        printf 'gate: pulling %s failed, try %d of 3: %s\n' "$image" "$try" "$out" >&2
         if (( try < 3 )); then
             sleep "$pause"
             pause=$(( pause * 3 ))
@@ -653,66 +639,44 @@ gate_image_pull() {
     return 1
 }
 
-# gate_image_push <local> <remote>: push the image this run built, unless the
-# registry holds the tag already (another job of the same push built the same
-# digest and pushed first): a tag names one image, and the first one stays.
-# Three tries. A push that fails leaves the gate's verdict alone (the image is
-# what the next run would pull, not what this one judged with), and says so.
-gate_image_push() {
-    local local_tag="$1" remote="$2" try
-    if docker manifest inspect "$remote" >/dev/null 2>&1; then
-        printf 'gate: the registry holds %s already; it is not pushed again\n' "$remote" >&2
-        return 0
-    fi
-    docker tag "$local_tag" "$remote" >&2 || return 1
-    for try in 1 2 3; do
-        if docker push --quiet "$remote" >&2; then
-            printf 'gate: pushed %s\n' "$remote" >&2
-            return 0
-        fi
-        if (( try < 3 )); then
-            sleep $(( 10 * try ))
-        fi
-    done
-    return 1
-}
-
-# gate_image <containerfile>: the local tag of the image the file's directory
-# builds, on stdout, made present here: taken from this machine when it holds
-# it, else pulled from the registry and tagged locally, else built (and pushed
-# when `SCE_GATE_IMAGE_PUSH=1`). Status 3 when it can be had none of those ways.
+# gate_image <containerfile>: the image the gates of the file's build context
+# run in, by its digest, on stdout, checked and made present here: taken from
+# this machine when it holds that digest, else pulled. Status 1 when the image
+# at the address does not verify, 3 when it could not be checked or pulled.
 gate_image() {
-    local containerfile="$1" context family digest local_tag remote
-    context="$(dirname "$REPO_ROOT/$containerfile")"
-    family="$(basename "$context")"
-    if ! digest="$(gate_image_digest "$context")"; then
-        printf '\nERROR gate: the build context %s of %s could not be read\n' "$context" "$containerfile" >&2
+    local containerfile="$1" answer status=0 image address commit
+    answer="$(cd "$REPO_ROOT" && python3 -I "$GATE_IMAGE" verified "$containerfile")" \
+        || status=$?
+    if (( status == 1 )); then
+        printf '\nERROR gate: the image at the address of %s is not one the builder made of its inputs (above)\n' \
+            "$containerfile" >&2
+        return 1
+    elif (( status != 0 )); then
+        printf '\nERROR gate: the image of %s could not be checked here (above)\n' \
+            "$containerfile" >&2
         return 3
     fi
-    local_tag="sce-gate-$family:$digest"
-    remote="$GATE_IMAGE_REGISTRY/sce-gate-$family:$digest"
-    if docker image inspect "$local_tag" >/dev/null 2>&1; then
-        printf '%s\n' "$local_tag"
+    image="$(sed -n 's/^image=//p' <<<"$answer")"
+    address="$(sed -n 's/^address=//p' <<<"$answer")"
+    commit="$(sed -n 's/^commit=//p' <<<"$answer")"
+    if [[ ! "$image" =~ @sha256:[0-9a-f]{64}$ ]]; then
+        printf '\nERROR gate: the check of the image of %s named no image by its digest\n' \
+            "$containerfile" >&2
+        return 3
+    fi
+    printf 'gate: the image at %s is %s, built from %s and verified\n' \
+        "$address" "$image" "$commit" >&2
+    if docker image inspect "$image" >/dev/null 2>&1; then
+        printf '%s\n' "$image"
         return 0
     fi
-    if gate_image_pull "$remote"; then
-        docker tag "$remote" "$local_tag" >&2 \
-            || { printf '\nERROR gate: could not tag %s as %s\n' "$remote" "$local_tag" >&2; return 3; }
-        printf '%s\n' "$local_tag"
+    if gate_image_pull "$image"; then
+        printf '%s\n' "$image"
         return 0
     fi
-    printf '\ngate: building %s from %s, which the registry does not hold\n' "$local_tag" "$containerfile" >&2
-    # BUILD_JOBS: inside the build `nproc` counts the machine, not the share
-    # this run was given, and an image's compiles at every core were killed at
-    # a run's memory (2026-11-27). The build argument is not part of the
-    # digest: it changes how fast the image builds, not what it holds.
-    docker build --tag "$local_tag" --file "$REPO_ROOT/$containerfile" \
-            --build-arg BUILD_JOBS="$(sce_build_jobs_value)" "$context" >&2 \
-        || { printf '\nERROR gate: the image did not build from %s\n' "$containerfile" >&2; return 3; }
-    if [[ "${SCE_GATE_IMAGE_PUSH:-}" == 1 ]] && ! gate_image_push "$local_tag" "$remote"; then
-        printf '\nWARNING gate: %s was built and not pushed; the next run builds it again\n' "$remote" >&2
-    fi
-    printf '%s\n' "$local_tag"
+    printf '\nERROR gate: %s, the image of %s, could not be pulled here\n' \
+        "$image" "$containerfile" >&2
+    return 3
 }
 
 # What every run in an image is handed from this run's environment, whatever
@@ -800,8 +764,8 @@ RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUN
 # asks for the user's name refuses to start without one (Bazel: "$USER is not
 # set, and unable to look up name of current user", embed-vendor, 2026-12-02).
 #
-# Docker missing, or an image that can be neither pulled nor built, is 3, could
-# not run: the machine cannot measure the gate, and a landing unit asks bx for
+# Docker missing, or an image that cannot be checked or pulled, is 3, could not
+# run: the machine cannot measure the gate, and a landing unit asks bx for
 # docker so it is placed where it can. Docker's own failures (125, 126, 127)
 # are 3 as well; the gate's statuses inside pass through as they are. The PATH
 # inside is the image's own (its Containerfile's `ENV PATH`), which is where
@@ -831,7 +795,9 @@ gate_in_container() {
             "$RUST_WANT" "$release" >&2
         return 3
     fi
-    tag="$(gate_image "$containerfile")" || return 3
+    # 1 when the image at the context's address is not the builder's image of
+    # it, 3 when this machine cannot check or pull it (`gate_image`).
+    tag="$(gate_image "$containerfile")" || return $?
     security="$(docker info --format '{{.SecurityOptions}}' 2>/dev/null || true)"
     if [[ "$security" == *name=rootless* ]]; then
         user=(--user 0:0)
@@ -1167,7 +1133,7 @@ gate_repro_report() {
         args+=(--summary "$GITHUB_STEP_SUMMARY")
     fi
     if [[ -n "${CONTAINER_OF[$slug]:-}" ]]; then
-        args+=(--note "$slug runs in the image ${CONTAINER_OF[$slug]} builds, and so does each command above: scripts/gate $slug builds the image and runs there")
+        args+=(--note "$slug runs in the image ${CONTAINER_OF[$slug]} builds, and so does each command above: scripts/gate $slug pulls the image and runs there")
     fi
     if ! python3 -I "$REPO_ROOT/scripts/lib/repro.py" "${args[@]}"; then
         printf '\n==> reproduce gate[%s]\n  the whole gate: %s\n' "$slug" "${whole[*]}" >&2
