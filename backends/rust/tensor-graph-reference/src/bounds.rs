@@ -43,6 +43,7 @@ use crate::ops::{
     RescalePlan, RoundingMode,
 };
 use crate::reduce::{plan_reduce, Reduction};
+use crate::table::{apply_lookup_s, check_table, segment_of, slope_at};
 use crate::tensor::{
     index_of, offset_of, tensor_size, Clause, DType, Invalid, Operator, Tensor, TensorType,
 };
@@ -942,5 +943,63 @@ pub fn cast(input: &Bounds, out_t: DType, input_unsigned: bool) -> Result<Bounds
         shape: input.shape.clone(),
         extents: input.extents.clone(),
         intervals: input.intervals.iter().copied().map(converted).collect(),
+    })
+}
+
+/// TABLE's bounds: for an `i8_t` input, the least and the most entry of the
+/// table its interval reaches; for an `i16_t` one, the least and the most
+/// value `apply_lookup_s` gives over it, each segment of the table it
+/// reaches linear in the fraction, so its values over a run of the segment
+/// are those at the run's ends, and each segment's slope required to be a
+/// value of `i16_t`.
+pub fn table(input: &Bounds, table: &Tensor) -> Result<Bounds, Invalid> {
+    let in_t = input.dtype;
+    let out_t = if in_t == DType::I16 {
+        DType::I32
+    } else {
+        DType::I8
+    };
+    check_table(
+        input.tensor_type(),
+        table,
+        TensorType {
+            dtype: out_t,
+            shape: &input.shape,
+        },
+    )?;
+    let entries = table.values();
+    let looked_up = |interval: Interval| -> Result<Interval, Invalid> {
+        if in_t == DType::I8 {
+            let reached =
+                &entries[(interval.least + 128) as usize..=(interval.most + 128) as usize];
+            return Ok(Interval {
+                least: reached.iter().copied().min().unwrap_or(0),
+                most: reached.iter().copied().max().unwrap_or(0),
+            });
+        }
+        let (first, _) = segment_of(interval.least);
+        let (last, _) = segment_of(interval.most);
+        let mut found: Option<Interval> = None;
+        for index in first..=last {
+            slope_at(entries, index)?;
+            let start = (index as i64) * 128 - 32768;
+            let ends = [interval.least.max(start), interval.most.min(start + 127)];
+            for value in ends {
+                let result = Interval::exactly(apply_lookup_s(entries, value)?);
+                found = Some(found.map_or(result, |found| found.hull(result)));
+            }
+        }
+        Ok(found.unwrap_or(Interval::exactly(0)))
+    };
+    Ok(Bounds {
+        dtype: out_t,
+        shape: input.shape.clone(),
+        extents: input.extents.clone(),
+        intervals: input
+            .intervals
+            .iter()
+            .copied()
+            .map(looked_up)
+            .collect::<Result<Vec<Interval>, Invalid>>()?,
     })
 }

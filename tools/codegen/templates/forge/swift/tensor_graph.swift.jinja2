@@ -199,6 +199,22 @@ public enum {{ struct_name }} {
 {% else %}
             {{ s.ident }}[sce_o] = {{ to(s.held, "sce_acc") }}
 {% endif %}
+{% elif c.kind == "table" %}
+{# A lookup: an `i8_t` element's entry at its value plus 128; an `i16_t`
+   one's at its 9 high bits, interpolated toward the next by its 7 low
+   bits, `* 128` written for the shift of an entry that may be negative. #}
+            let sce_a = {{ wide(c.input) }}
+{% if c.next is none %}
+            let sce_t = Int(sce_a + 128)
+            {{ s.ident }}[sce_o] = {{ at(c.entry) }}
+{% else %}
+            let sce_t = Int((sce_a + 32768) >> 7)
+            let sce_u = sce_t + 1
+            let sce_base = {{ wide(c.entry) }}
+            let sce_next = {{ wide(c.next) }}
+            let sce_r: Int64 = sce_base * 128 + (sce_next - sce_base) * (sce_a & 127)
+            {{ s.ident }}[sce_o] = {{ to(s.held, "sce_r") }}
+{% endif %}
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
             let sce_value: Int64 = {% if r.mask is not none %}({{ wide(r.input) }} & {{ lit64(r.mask) }}){% else %}{{ wide(r.input) }}{% endif %}{{ minus(r.input_zp) }}

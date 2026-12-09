@@ -33,8 +33,8 @@ use sce_tensor_graph_reference::admission::{self, Admission, Role};
 use sce_tensor_graph_reference::bounds::{self, Bounds, Interval};
 use sce_tensor_graph_reference::{
     check_argmax, check_cast, check_clamp, check_constant, check_elementwise, check_identity,
-    check_matmul, check_reduce, check_rescale, check_reshape, tensor_size, DType, Elementwise,
-    Invalid, Operator, Reduction, Rescale, RoundingMode, Tensor, TensorType,
+    check_matmul, check_reduce, check_rescale, check_reshape, check_table, tensor_size, DType,
+    Elementwise, Invalid, Operator, Reduction, Rescale, RoundingMode, Tensor, TensorType,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -352,7 +352,8 @@ const fn states_require(operator: Operator) -> bool {
         | Operator::Sub
         | Operator::Abs
         | Operator::Negate
-        | Operator::ReduceSum => true,
+        | Operator::ReduceSum
+        | Operator::Table => true,
     }
 }
 
@@ -420,6 +421,9 @@ fn check_graph<'a>(
             }
             Operator::Argmax => check_argmax(input("input"), axis(op), output),
             Operator::Cast => check_cast(input("input"), boolean(op, "input_unsigned"), output),
+            Operator::Table => {
+                check_table(input("input1"), constant(op, &constants, "table"), output)
+            }
             reduction @ (Operator::ReduceAll
             | Operator::ReduceAny
             | Operator::ReduceMax
@@ -493,6 +497,7 @@ fn bounds_of(
             dtype_of(&op.dtype),
             boolean(op, "input_unsigned"),
         ),
+        Operator::Table => bounds::table(input("input1"), constant(op, constants, "table")),
         reduction @ (Operator::ReduceAll
         | Operator::ReduceAny
         | Operator::ReduceMax
@@ -676,6 +681,7 @@ fn evaluate<'a>(
                 dtype_of(&op.dtype),
                 boolean(op, "input_unsigned"),
             )?,
+            Operator::Table => reference::table(value("input1"), value("table"))?,
             reduction @ (Operator::ReduceAll
             | Operator::ReduceAny
             | Operator::ReduceMax

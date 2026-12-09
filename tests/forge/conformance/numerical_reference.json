@@ -53086,6 +53086,20 @@
         { "note": "s above the most of its domain", "inputs": { "x": [0, 0, 0, 0, 0, 0], "s": [0, 0, 0, 0, 0, 1001], "w": [0, 0, 0, 0], "p": [0, 0, 0, 0, 0, 0] }, "fails": "precondition" },
         { "note": "s below the least of its domain", "inputs": { "x": [0, 0, 0, 0, 0, 0], "s": [-1001, 0, 0, 0, 0, 0], "w": [0, 0, 0, 0], "p": [0, 0, 0, 0, 0, 0] }, "fails": "precondition" }
       ]
+    },
+    "tensor_graph_table": {
+      "fixture": "tensor_graph_table",
+      "signature": "tensor_graph_table(x: i8_t[1, 4] in [-100, 100], w: i16_t[1, 4]) -> (looked: i8_t[1, 4], interpolated: i32_t[1, 4])",
+      "description": "TABLE of PRO-INT and of EXT-INT16 (docs/adr/0177, step 7; tests/forge/resources/tensor_graph_table.scxml): each case gives each graph input's elements in row-major order and each graph output's as TOSA 1.1.0's integer profile defines them, or the failure precondition for an input outside the domain, which the function checks at its entry (D7). Each value is the reference evaluator's (sce-tensor-graph-reference), which sce-build/tests/a_tensor_graph_is_held_to_tosa_integer_profile.rs holds every case to.",
+      "cases": [
+        { "note": "every input zero", "inputs": { "x": [0, 0, 0, 0], "w": [0, 0, 0, 0] }, "outputs": { "looked": [11, 11, 11, 11], "interpolated": [71936, 71936, 71936, 71936] } },
+        { "note": "every element at the most of its domain or type", "inputs": { "x": [100, 100, 100, 100], "w": [32767, 32767, 32767, 32767] }, "outputs": { "looked": [127, 127, 127, 127], "interpolated": [15691, 15691, 15691, 15691] } },
+        { "note": "every element at the least of its domain or type", "inputs": { "x": [-100, -100, -100, -100], "w": [-32768, -32768, -32768, -32768] }, "outputs": { "looked": [-105, -105, -105, -105], "interpolated": [-128000, -128000, -128000, -128000] } },
+        { "note": "an entry on each side of zero and a fraction of each size", "inputs": { "x": [-1, 1, 50, -77], "w": [-1, 128, 12345, -20000] }, "outputs": { "looked": [-26, 48, 69, -22], "interpolated": [71883, 78720, -42163, 36448] } },
+        { "note": "the ends of a segment and the last entry", "inputs": { "x": [99, -99, 7, -8], "w": [255, -256, 32640, -32641] }, "outputs": { "looked": [90, -68, 14, -29], "interpolated": [85451, 58368, 8960, -121269] } },
+        { "note": "x above the most of its domain", "inputs": { "x": [0, 0, 0, 101], "w": [0, 0, 0, 0] }, "fails": "precondition" },
+        { "note": "x below the least of its domain", "inputs": { "x": [-101, 0, 0, 0], "w": [0, 0, 0, 0] }, "fails": "precondition" }
+      ]
     }
   }
 }

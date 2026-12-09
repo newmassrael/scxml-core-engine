@@ -54,6 +54,7 @@ fn resource_dir() -> PathBuf {
 const MLP: &str = "tensor_graph_mlp";
 const ELEMENTWISE: &str = "tensor_graph_elementwise";
 const REDUCE_CAST: &str = "tensor_graph_reduce_cast";
+const TABLE: &str = "tensor_graph_table";
 
 /// A tensor graph of the profile `profile`, the `<data>` elements `ports`
 /// and the operators `ops`.
@@ -385,6 +386,7 @@ fn an_operator_outside_the_accepted_set_is_refused_with_the_set() {
                     "REDUCE_MIN",
                     "REDUCE_SUM",
                     "CAST",
+                    "TABLE",
                 ]
             );
         }
@@ -1671,6 +1673,88 @@ fn every_lane_spells_each_reduction_and_cast() {
     }
 }
 
+/// Every lane spells TABLE's lookup: an `i8_t` element's entry at its value
+/// plus 128, and an `i16_t` one's at its 9 high bits interpolated toward the
+/// next by its 7 low bits, the entry multiplied by 128 rather than shifted.
+#[test]
+fn every_lane_spells_a_table_lookup() {
+    let path = resource_dir().join(format!("{TABLE}.scxml"));
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    let unit = |language: Language| -> String {
+        let output = sce_build::compile_forge_file(&path, language, &[], &options)
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers the graph: {e}"));
+        output
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit")
+    };
+    let spelled: [(Language, &[&str]); 7] = [
+        (
+            Language::Rust,
+            &[
+                "let sce_t = (sce_a + 128) as usize;",
+                "let sce_t = ((sce_a + 32768) >> 7) as usize;",
+                "let sce_r: i64 = sce_base * 128 + (sce_next - sce_base) * (sce_a & 127);",
+            ],
+        ),
+        (
+            Language::C11,
+            &[
+                "const size_t sce_t = (size_t)(sce_a + 128);",
+                "const size_t sce_u = sce_t + 1;",
+                "(sce_base * 128 + (sce_next - sce_base) * (sce_a & 127));",
+            ],
+        ),
+        (
+            Language::Cpp,
+            &[
+                "const std::size_t sce_t = static_cast<std::size_t>((sce_a + 32768) >> 7);",
+                "(sce_base * 128 + (sce_next - sce_base) * (sce_a & 127));",
+            ],
+        ),
+        (
+            Language::Go,
+            &[
+                "\t\tsce_t := sce_a + 128\n",
+                "\t\tsce_t := (sce_a + 32768) >> 7\n",
+                "(sce_base*128 + (sce_next-sce_base)*(sce_a&127))",
+            ],
+        ),
+        (
+            Language::Kotlin,
+            &[
+                "val sce_t = (sce_a + 128L).toInt()",
+                "(sce_base * 128L + (sce_next - sce_base) * (sce_a and 127L)).toInt()",
+            ],
+        ),
+        (
+            Language::Python,
+            &[
+                "sce_t = sce_a + 128\n",
+                "sce_base * 128 + (sce_next - sce_base) * (sce_a & 127)\n",
+            ],
+        ),
+        (
+            Language::Swift,
+            &[
+                "let sce_t = Int(sce_a + 128)",
+                "let sce_r: Int64 = sce_base * 128 + (sce_next - sce_base) * (sce_a & 127)",
+            ],
+        ),
+    ];
+    for (language, lines) in spelled {
+        let unit = unit(language);
+        for line in lines {
+            assert!(unit.contains(line), "{language:?} spells {line:?}:\n{unit}");
+        }
+    }
+}
+
 /// The oracle of the numerical harness (`tensor_graphs` of
 /// tests/forge/conformance/numerical_reference.json), which every lane that
 /// lowers a tensor graph is held to bit for bit, is the reference evaluator's
@@ -1686,7 +1770,12 @@ fn every_case_of_the_oracle_is_the_reference_evaluators() {
     // Each graph of the oracle and the least numbers of its cases that
     // compute outputs and that fail, a floor so an oracle that lost its
     // cases does not pass on none.
-    let floors = [(MLP, 20, 3), (ELEMENTWISE, 12, 4), (REDUCE_CAST, 5, 2)];
+    let floors = [
+        (MLP, 20, 3),
+        (ELEMENTWISE, 12, 4),
+        (REDUCE_CAST, 5, 2),
+        (TABLE, 5, 2),
+    ];
     let mut graphs: Vec<&str> = oracle["tensor_graphs"]
         .as_object()
         .expect("the oracle states its graphs")

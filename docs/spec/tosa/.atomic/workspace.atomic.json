@@ -420,6 +420,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-1.13",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/table.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2338,6 +2344,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/table.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {

@@ -172,6 +172,24 @@ pub fn {{ unit.function }}({% for p in unit.params %}{{ p.ident }}: &[{{ p.held 
         sce_r as {{ s.held }}
 {% endif %}
     });
+{% elif c.kind == "table" %}
+{# A lookup: an `i8_t` element's entry at its value plus 128; an `i16_t`
+   one's at its 9 high bits, interpolated toward the next by its 7 low
+   bits, `* 128` written for the shift of an entry that may be negative. #}
+    let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {
+        let sce_a = i64::from({{ at(c.input) }});
+{% if c.next is none %}
+        let sce_t = (sce_a + 128) as usize;
+        {{ at(c.entry) }}
+{% else %}
+        let sce_t = ((sce_a + 32768) >> 7) as usize;
+        let sce_u = sce_t + 1;
+        let sce_base = i64::from({{ at(c.entry) }});
+        let sce_next = i64::from({{ at(c.next) }});
+        let sce_r: i64 = sce_base * 128 + (sce_next - sce_base) * (sce_a & 127);
+        sce_r as {{ s.held }}
+{% endif %}
+    });
 {% elif c.kind == "rescale" %}
 {% set r = c.rescale %}
     let {{ s.ident }}: [{{ s.held }}; {{ s.size }}] = {{ from_fn(c.reads_offset) }} {

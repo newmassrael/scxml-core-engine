@@ -39,8 +39,8 @@ pub enum Admission<T> {
 
 /// The operators the accepted set holds (docs/adr/0177, D4), in the order a
 /// refusal names them: the first set, then the elementwise operators in the
-/// order the specification states them, then the reductions and CAST.
-pub const ADMITTED_OPERATORS: [Operator; 37] = [
+/// order the specification states them, then the reductions, CAST and TABLE.
+pub const ADMITTED_OPERATORS: [Operator; 38] = [
     Operator::Const,
     Operator::Identity,
     Operator::Reshape,
@@ -78,6 +78,7 @@ pub const ADMITTED_OPERATORS: [Operator; 37] = [
     Operator::ReduceMin,
     Operator::ReduceSum,
     Operator::Cast,
+    Operator::Table,
 ];
 
 /// The data types of PRO-INT and its Complete extensions, in the order a
@@ -160,7 +161,7 @@ const EXPERIMENTAL_OPERATORS: [(&str, &str); 25] = [
 
 /// Every other operator the specification defines, which the accepted set
 /// grows to hold one at a time (docs/adr/0177, D4).
-const OTHER_OPERATORS: [&str; 32] = [
+const OTHER_OPERATORS: [&str; 31] = [
     "AVG_POOL2D",
     "CONV2D",
     "CONV3D",
@@ -173,7 +174,6 @@ const OTHER_OPERATORS: [&str; 32] = [
     "SIGMOID",
     "TANH",
     "POW",
-    "TABLE",
     "CEIL",
     "COS",
     "EXP",
@@ -282,9 +282,11 @@ pub const fn extension_of_mode(operator: Operator, mode: DType) -> Option<&'stat
         DType::I4 => Some("EXT-INT4"),
         DType::I48 => Some("EXT-INT16"),
         DType::I16 => match operator {
-            Operator::Add | Operator::Clamp | Operator::Matmul | Operator::Argmax => {
-                Some("EXT-INT16")
-            }
+            Operator::Add
+            | Operator::Clamp
+            | Operator::Matmul
+            | Operator::Argmax
+            | Operator::Table => Some("EXT-INT16"),
             Operator::Const
             | Operator::Identity
             | Operator::Reshape
@@ -437,6 +439,7 @@ const RESCALE_ARGUMENTS: [Argument; 10] = [
     attribute("output_unsigned", AttributeType::Bool),
 ];
 const AXIS_ARGUMENTS: [Argument; 2] = [input("input"), attribute("axis", AttributeType::I32)];
+const TABLE_ARGUMENTS: [Argument; 2] = [input("input1"), constant_input("table")];
 const CAST_ARGUMENTS: [Argument; 2] = [
     input("input"),
     attribute("input_unsigned", AttributeType::Bool),
@@ -487,6 +490,7 @@ impl Operator {
             | Operator::ReduceMin
             | Operator::ReduceSum => &AXIS_ARGUMENTS,
             Operator::Cast => &CAST_ARGUMENTS,
+            Operator::Table => &TABLE_ARGUMENTS,
         }
     }
 }

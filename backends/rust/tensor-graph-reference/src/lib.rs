@@ -33,8 +33,9 @@
 //!   [`clamp`], [`matmul`], [`rescale`] and [`argmax`]; and the elementwise
 //!   operators of the profile, each computed by [`elementwise`] as
 //!   [`Elementwise`] names it, ADD among them; the reductions, each computed
-//!   by [`reduce`] as [`Reduction`] names it; and [`cast`]. Every other
-//!   operator of the profile is added one at a time, toward D4's end state.
+//!   by [`reduce`] as [`Reduction`] names it; [`cast`]; and [`table`].
+//!   Every other operator of the profile is added one at a time, toward D4's
+//!   end state.
 //!
 //! An element is held as an `i64`, the signed (two's complement) reading of
 //! its bits, as the specification reads a signless integer unless an operator
@@ -55,6 +56,7 @@ mod cast;
 mod elementwise;
 mod ops;
 mod reduce;
+mod table;
 mod tensor;
 
 pub use cast::{cast, check_cast};
@@ -65,4 +67,5 @@ pub use ops::{
     reshape, Rescale, RoundingMode,
 };
 pub use reduce::{check_reduce, reduce, Reduction};
+pub use table::{check_table, table};
 pub use tensor::{tensor_size, Clause, DType, Invalid, Operator, Tensor, TensorType, MAX_RANK};

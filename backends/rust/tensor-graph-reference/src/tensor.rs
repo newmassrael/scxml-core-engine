@@ -157,6 +157,7 @@ pub enum Operator {
     ReduceMin,
     ReduceSum,
     Cast,
+    Table,
 }
 
 impl Operator {
@@ -200,6 +201,7 @@ impl Operator {
             Operator::ReduceMin => "REDUCE_MIN",
             Operator::ReduceSum => "REDUCE_SUM",
             Operator::Cast => "CAST",
+            Operator::Table => "TABLE",
         }
     }
 }
