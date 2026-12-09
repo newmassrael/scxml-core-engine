@@ -610,7 +610,11 @@ Steps 5 and 6, the server and the client (2026-12-09).
     change within the hold, and a subscriber that stops polling delaying no other. Of step 5's list, the reader of one
     byte at a time, the server killed between writes and restarted, a client absent past its floor, repeated and
     reordered responses over the wire (held by `values::holding`'s tests alone), and the trace against the model are
-    owed.
+    owed. Closed on 2026-12-09: the suite holds a client that reads each response one byte at a time beside the
+    others, a server killed and started again over its store, which gives no client a reset, and a client absent past
+    its floor, given one reset; the client core takes the answers of its two lanes in either order and tells each
+    version once; and a recorded run of the server's subscriptions is judged against `Subscriptions.tla`
+    (`docs/formal/runs/traces.json`).
 
 ## Sources
 
