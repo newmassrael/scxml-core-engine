@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15): a text template
+  whose longest rendering is 262140 bytes, rendered with `<sce:render>`
+  (docs/adr/0087, section 3.1, item 6) into a string variable of that bound.
+  The buffer the text is written into is the machine's (docs/adr/0175,
+  amendment for C11 and C++), so the step that renders runs on a thread whose
+  stack is half the template's longest text.
+
+  A document of the C11 channel alone, beside its driver
+  `integration/test_a_render_of_a_wide_template_runs_on_a_small_stack.c`: the other lanes hold a text on the heap, and
+  the Rust lane's machine is held to a stack of the same size by
+  `a_row_of_its_whole_bound_is_received_on_a_stack_of_half_the_bound`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static"
+       name="a_render_of_a_wide_template_runs_on_a_small_stack">
+  <sce:import kind="text-template" src="wide_greeting.scxml" as="Greeting"/>
+  <datamodel>
+    <data id="note" sce:type="string[262140]" expr="''" sce:direction="out"/>
+    <data id="who" sce:type="string[262137]" expr="'ann'"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="render" type="internal">
+      <sce:render template="Greeting" location="note">
+        <sce:set name="who" expr="who"/>
+      </sce:render>
+    </transition>
+  </state>
+</scxml>
