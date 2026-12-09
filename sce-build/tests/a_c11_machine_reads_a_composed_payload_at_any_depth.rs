@@ -319,20 +319,28 @@ fn the_reads_lower_at_any_depth() {
 
 /// Pinned by `whole_list_copy` (`sce-build/src/forge/static_lowering.rs`),
 /// `copier` and `C11Composed::copy_list_into` (`composed_lowering.rs`,
-/// `composed_lowering/c11.rs`), and `c11_list_def`: a list a payload holds is
-/// taken whole into a list variable of a larger bound by the constructor of the
-/// variable's type, and into one of the same bound, one type, by assignment.
+/// `composed_lowering/c11.rs`), `CTarget::put` and `c11_list_def`: a list a
+/// payload holds is taken whole into a list variable of a larger bound element
+/// by element where the variable stands, as the constructor of the variable's
+/// type fills one, and never as the constructor's answer, a list of the bound
+/// beside the variable (docs/adr/0175, D11); into one of the same bound, one
+/// type, by assignment.
 #[test]
 fn a_list_is_taken_whole_into_a_variable_of_its_own_type() {
     let wider = fixture_machine("static_composed_payload.scxml");
     holds(
         &wider,
         &[
-            "sm->policy.v_late = sce_static_list_uint8_4_of(((*sm->event_data.as.batch_sent).late).data, \
-             ((*sm->event_data.as.batch_sent).late).len);",
+            "{ { const size_t sce_len_ = ((*sm->event_data.as.batch_sent).late).len; \
+             memset(&(sm->policy.v_late), 0, sizeof(sm->policy.v_late)); ",
+            "(sm->policy.v_late).data[sce_at_] = (((*sm->event_data.as.batch_sent).late).data)[sce_at_]; }",
             "static inline sce_static_list_uint8_4_t sce_static_list_uint8_4_of(const uint8_t *data, \
              size_t len) {",
         ],
+    );
+    assert!(
+        !wider.contains("sm->policy.v_late = sce_static_list_uint8_4_of("),
+        "no list of the bound is built beside the variable:\n{wider}"
     );
     let same = fixture_machine("static_composed_send.scxml");
     holds(

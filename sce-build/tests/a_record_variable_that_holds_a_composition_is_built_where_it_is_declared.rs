@@ -333,6 +333,8 @@ fn static_union(language: sce_build::generator::Language) -> String {
 /// names each member (`record_member`) and writes the record where it lives a
 /// member at a time, its list written empty there (docs/adr/0175, D1), so no
 /// frame holds the record; a destructuring checks the members are every one.
+/// C11 writes it where it stands a member at a time too, its list and its
+/// pinned shape zeroed there (docs/adr/0175, D11).
 #[test]
 fn each_backend_spells_the_start_of_the_built_record() {
     use sce_build::generator::Language;
@@ -355,7 +357,8 @@ fn each_backend_spells_the_start_of_the_built_record() {
         (Language::Cpp, "{}, /*pinned=*/std::optional<"),
         (
             Language::C11,
-            "){ .len = 0u }, .pinned = sce_optional_record_",
+            "memset(&((sm->policy.v_board).shapes), 0, sizeof((sm->policy.v_board).shapes)); \
+             memset(&((sm->policy.v_board).pinned), 0, sizeof((sm->policy.v_board).pinned));",
         ),
     ] {
         holds(&static_union(language), &[start]);

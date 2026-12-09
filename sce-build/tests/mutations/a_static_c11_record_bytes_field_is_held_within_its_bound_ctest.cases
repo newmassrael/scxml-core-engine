@@ -44,6 +44,6 @@ PY
 
 mutation_case "a record's bytes field starts empty and not at its literal" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        format!(\"{}({value})\", c_bytes_storage_of(bound))",
+     "        self.bytes_made(bound, value)",
      "        let _ = value;\n        format!(\"({}){{ {{ 0 }}, 0 }}\", c_bytes_storage_type(bound))")
 PY
