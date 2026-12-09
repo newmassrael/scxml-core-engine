@@ -21,8 +21,7 @@ from jsonschema import Draft202012Validator
 from sce_author.pack import load_pack
 from sce_author.verify import verify
 
-from tests.support import (STATECHART_FIXTURE, Working, codegen_is_built, compiler,
-                           runtime_is_present)
+from tests.support import STATECHART_FIXTURE, Working, codegen_is_built, compiler
 
 
 class Lamp(Working):
@@ -74,7 +73,6 @@ class TheStatechartJoinsBack(Lamp):
 
 @unittest.skipUnless(codegen_is_built(), "the product's code generator is not built in this tree")
 @unittest.skipUnless(compiler(), "no C++ compiler")
-@unittest.skipUnless(runtime_is_present(), "the runtime sources and headers are not in this tree")
 class TheStatechartLibraryAgreesWithVerify(Lamp):
     def said(self) -> dict:
         result = verify(load_pack(self.pack), self.binding)

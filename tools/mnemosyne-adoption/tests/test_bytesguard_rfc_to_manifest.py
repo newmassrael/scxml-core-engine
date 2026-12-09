@@ -95,7 +95,6 @@ class UnitTests(unittest.TestCase):
 
 
 class RealDocTests(unittest.TestCase):
-    @unittest.skipUnless(BG_RFC.exists(), "RFC not tracked")
     def test_real_doc_invariants(self):
         manifest = conv.convert(BG_RFC.read_text(encoding="utf-8"), "bytesguard")
         by_id = _by_id(manifest)

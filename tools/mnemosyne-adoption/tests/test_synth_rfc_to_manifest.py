@@ -158,7 +158,6 @@ class UnitTests(unittest.TestCase):
 
 
 class RealDocTests(unittest.TestCase):
-    @unittest.skipUnless(SYNTH_RFC.exists(), "snapshot not vendored")
     def test_real_doc_invariants(self):
         manifest = conv.convert(SYNTH_RFC.read_text(encoding="utf-8"), "synth")
         by_id = _by_id(manifest)
@@ -181,9 +180,7 @@ class ClosedLoopTest(unittest.TestCase):
     """Real-manifest import into a synth-namespaced workspace: §synth-<id>
     cites resolve whole; a foreign §scxml-<id> cite is skipped by scope."""
 
-    @unittest.skipUnless(
-        MNEMOSYNE_CLI and SYNTH_RFC.exists(), skip_reason()
-    )
+    @unittest.skipUnless(MNEMOSYNE_CLI, skip_reason())
     def test_synth_cites_resolve_and_foreign_skipped(self):
         manifest = conv.convert(SYNTH_RFC.read_text(encoding="utf-8"), "synth")
         with tempfile.TemporaryDirectory() as td:
