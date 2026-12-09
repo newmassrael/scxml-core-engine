@@ -20,11 +20,12 @@
 
   `keep` must be at least 1 and `nodes` a digest (ascending (depth,
   prefix), depth at most 30); anything else fails `precondition`. The
-  result is in the same order. The digest is read once, at most 2048
-  nodes; a node is decided by the siblings after it and, where its parent
-  is a node, by the parent's verdict, and an ancestor that is no node is
-  found by a binary search of its depth's nodes: O(30 · n log n), and
-  O(n) for a digest that holds the parent of each of its nodes.
+  result is in the same order. The digest is read once, into working
+  lists of the bound the result has (`merge_digest`, which a build moves
+  for them all); a node is decided by the siblings after it and, where its
+  parent is a node, by the parent's verdict, and an ancestor that is no
+  node is found by a binary search of its depth's nodes: O(30 · n log n),
+  and O(n) for a digest that holds the parent of each of its nodes.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -44,7 +45,7 @@
     <!-- The digest read once: the prefix of each node, and where the nodes
          of each depth begin, so that the nodes of depth d stand from
          startOf[d] up to startOf[d + 1], in ascending prefix. -->
-    <sce:var name="prefixOf" type="list&lt;uint64&gt;[2048]"/>
+    <sce:var name="prefixOf" type="list&lt;uint64&gt;[merge_digest=2048]"/>
     <sce:var name="startOf" type="list&lt;uint32&gt;[32]"/>
     <sce:var name="prevDepth" type="int32" init="-1"/>
     <sce:var name="prevPrefix" type="uint64" init="0"/>
@@ -63,7 +64,7 @@
     <sce:var name="out" type="list&lt;record:Node&gt;[merge_digest=2048]"/>
     <!-- 1 for each node kept, 0 for each dropped, in the digest's order: a
          node's parent stands before it, so it is decided first. -->
-    <sce:var name="keptOf" type="list&lt;uint32&gt;[2048]"/>
+    <sce:var name="keptOf" type="list&lt;uint32&gt;[merge_digest=2048]"/>
     <sce:var name="i" type="uint32" init="0"/>
     <sce:foreach item="x" in="nodes">
       <!-- Walk from x up to the root: x is kept when, at every step, fewer
@@ -83,7 +84,10 @@
         <sce:if cond="d &lt; depth">
           <sce:assign target="at" expr="lo"/>
           <sce:var name="top" type="uint32" init="hi"/>
-          <sce:while cond="at &lt; top" max-iter="12">
+          <!-- Each pass halves the nodes left, so a depth of any number
+               of nodes a uint32 counts is searched within 32 passes,
+               whatever bound a build gives `merge_digest`. -->
+          <sce:while cond="at &lt; top" max-iter="32">
             <sce:var name="mid" type="uint32" init="at + (top - at) / 2"/>
             <sce:if cond="prefixOf[mid] &lt;= p">
               <sce:assign target="at" expr="mid + 1"/>
