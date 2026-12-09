@@ -54390,7 +54390,7 @@ fn lower_algorithm_stmt(
                 // the cross-document symbol SSOT, `StatelessFunction::qualified_call`).
                 // docs/adr/0175, D11: C11 hands the algorithm the place it writes
                 // its value through, which a call made for its failure alone
-                // holds in a block of its own ([`c11_called_for_nothing`]).
+                // hands as none ([`c11_called_for_nothing`]).
                 CallTarget::Algorithm(imp) if lang == Language::C11 => {
                     out.push_str(&c11_called_for_nothing(pad, imp, &lowered_args));
                     return Ok(());
@@ -54429,11 +54429,11 @@ fn lower_algorithm_stmt(
 
 /// The C11 statement of an `<sce:call>` of the imported algorithm `imp` with
 /// `args`, made for nothing but its failure, which the check after the
-/// statement reads (docs/adr/0175, D11): a value that is a record or an optional
-/// record is written into a place of a block of its own, of the type the
-/// algorithm names it by (`<symbol>_value_t`); a narrow value of one that may
-/// fail is taken by its `_take`, which records the failure in `sce_failure_`;
-/// and the call of one that cannot fail is made as it is.
+/// statement reads (docs/adr/0175, D11): an algorithm that writes a record or
+/// an optional record is handed no place (`NULL`), so no frame holds a value
+/// the caller keeps none of, and it writes none; a narrow value of one that
+/// may fail is taken by its `_take`, which records the failure in
+/// `sce_failure_`; and the call of one that cannot fail is made as it is.
 fn c11_called_for_nothing(pad: &str, imp: &ImportContext, args: &[String]) -> String {
     let symbol = &imp.qualified_call;
     let wide = imp
@@ -54453,13 +54453,7 @@ fn c11_called_for_nothing(pad: &str, imp: &ImportContext, args: &[String]) -> St
         } else {
             ("", "")
         };
-        return format!(
-            "{pad}{{\n\
-             {pad}    {} sce_discarded_;\n\
-             {pad}    {discarded}{symbol}({leading}&sce_discarded_{failure});\n\
-             {pad}}}\n",
-            c11_value_type(symbol)
-        );
+        return format!("{pad}{discarded}{symbol}({leading}NULL{failure});\n");
     }
     if imp.may_fail {
         let handed: String = args.iter().map(|arg| format!(", {arg}")).collect();
@@ -54468,10 +54462,10 @@ fn c11_called_for_nothing(pad: &str, imp: &ImportContext, args: &[String]) -> St
     format!("{pad}{symbol}({});\n", args.join(", "))
 }
 
-/// The name a C11 algorithm `symbol` that returns a record or an optional
-/// record declares the type of that value by (docs/adr/0175, D11): what a
-/// caller names the place it hands the algorithm to write the value in by,
-/// whatever document declares the record.
+/// The name a C11 algorithm `symbol` that returns a record, a union or an
+/// optional record declares the type of that value by (docs/adr/0175, D11):
+/// what a caller names the place it hands the algorithm to write the value in
+/// by, whatever document declares the record or the union.
 fn c11_value_type(symbol: &str) -> String {
     format!("{symbol}_value_t")
 }
@@ -56628,12 +56622,16 @@ impl ReturnChannel<'_> {
                 ty = self.value_type,
                 check = self.check(&format!("{pad}    ")),
             ),
-            // A wide value is a name, or the lift of one, which records no
-            // failure (a value that can is refused where the return lowers
-            // it): it is written where the caller's pointer names, and the
-            // body answers that it was.
+            // What is left is a wide value, a name or the lift of one, which
+            // records no failure (a value that can is refused where the
+            // return lowers it): it is written where the caller's pointer
+            // names, unless the caller keeps none of it and hands no place
+            // ([`c11_called_for_nothing`]), and the body answers that it was.
             Language::C11 if self.c11_out => format!(
-                "{pad}(*{C11_OUT}) = {value};\n{pad}{}\n",
+                "{pad}if ({C11_OUT} != NULL) {{\n\
+                 {pad}    (*{C11_OUT}) = {value};\n\
+                 {pad}}}\n\
+                 {pad}{}\n",
                 if self.may_fail {
                     "return true;"
                 } else {
@@ -59488,9 +59486,8 @@ fn render_algorithm(
             )
         }
         // A record, a union or an optional record written through the caller's
-        // pointer is of the type the algorithm names it by, which a caller that
-        // keeps none of it declares its place in (docs/adr/0175, D11,
-        // [`c11_called_for_nothing`]).
+        // pointer is of the type the algorithm names it by, which a caller
+        // names its place by (docs/adr/0175, D11, [`c11_value_type`]).
         (_, Language::C11, _) if c11_wide_return => format!(
             "/* docs/adr/0175, D11: the value {primary_symbol} writes through its caller's pointer. */\n\
              typedef {value_type} {};\n\n",
