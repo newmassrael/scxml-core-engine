@@ -7628,6 +7628,27 @@ set_tests_properties(c11_unit_duration PROPERTIES
     LABELS "unit;c11"
 )
 
+# ─── Session target unit test ───────────────────────────────────────
+#
+# The runtime's one reading of a `<send>` target that names a session by its
+# id, measured against tests/send_target/session_target_cases.json — the table
+# every lane's classifier reads (docs/adr/0214, the amendment of 2026-12-09).
+# Header-only code, so the test needs nothing a configuration can leave out.
+add_executable(sce_c_session_target_unit_test unit/session_target_test.c)
+target_link_libraries(sce_c_session_target_unit_test PRIVATE sce_c_runtime sce_c_text)
+target_compile_definitions(sce_c_session_target_unit_test PRIVATE
+    SCE_SESSION_TARGET_TABLE="${CMAKE_SOURCE_DIR}/tests/send_target/session_target_cases.json")
+set_target_properties(sce_c_session_target_unit_test PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+add_test(NAME c11_unit_session_target COMMAND sce_c_session_target_unit_test)
+set_tests_properties(c11_unit_session_target PROPERTIES
+    TIMEOUT 10
+    LABELS "unit;c11"
+)
+
 # ─── Delay count unit test ──────────────────────────────────────────
 #
 # docs/adr/0134, decision 1: a delay that joins an integer to the unit it

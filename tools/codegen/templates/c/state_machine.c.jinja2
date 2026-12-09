@@ -1736,7 +1736,10 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
 {% set route = 'internal' %}
 {% elif static_target == '#_parent' %}
 {% set route = 'parent' %}
-{% elif static_target.startswith('#_scxml_') %}
+{% elif static_target.startswith('#_scxml_') or static_target.startswith('sce://scxml/') %}
+{# §scxml-C-1: a written target that names a session by its id, read by
+   `sce_classify_send_target` as the same value computed is, so it shares the
+   `dynamic` delivery (docs/adr/0214, the amendment of 2026-12-09). #}
 {% set route = 'session' %}
 {% elif child_ns.invoke %}
 {% set route = 'child' %}
@@ -2103,20 +2106,6 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
 {% elif action.content or action.contentexpr or action.native_content_value %}
 {{ send_content_json(action, csym_prefix, model.name) }}
 {% endif %}
-{% if route == 'session' and static_target != '#_scxml_' %}
-                /* W3C SCXML C.1: `#_scxml_<sessionid>` names a session, and
-                   the only one this processor reaches by that name is its
-                   own — the bare prefix names it too (test 190). Any other
-                   is not reachable: error.communication, nothing delivered,
-                   the block ended (W3C SCXML 4.9). */
-                if (sce_text_compare(sm->session_id, "{{ static_target[8:] | escape_c }}") != 0) {
-                    {{ P }}_raise_platform_error_with_send_id(
-                        sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
-                        {{ reason("send_target_unreachable", static_target) }},
-                        {{ send_id_c }});
-                    return;
-                }
-{% endif %}
 {# ── The delivery ── #}
 {% if route == 'parent' and has_delay %}
                 /* W3C SCXML 6.2 + 6.4 (test187): delayed to the parent. It
@@ -2167,17 +2156,26 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                    internal queue, and the event carries its payload there as
                    an external send does. */
 {{ send_raise_here(action, P ~ '_raise', meta_send_id, has_payload) }}
-{% elif route == 'dynamic' %}
+{% elif route == 'dynamic' or route == 'session' %}
+{# The value routed: the one a `targetexpr` evaluated to, or the written target
+   that names a session, and the words a refusal of it is said in. #}
+{% set target_c = '_send_target_buf' if route == 'dynamic' else '"' ~ (static_target | escape_c) ~ '"' %}
+{% set unreachable_reason = reason("send_targetexpr_unreachable") if route == 'dynamic' else reason("send_target_unreachable", static_target) %}
                 /* W3C SCXML 6.2.4 + C.1: a targetexpr is a target — the value is
                    routed as the same value written in `target` is, at once or
                    after the delay, by the table `sce_classify_send_target`
-                   holds (C++ `SendHelper::classifyTarget`). A session or an
-                   invocation that is not running now is reported now. */
+                   holds (C++ `SendHelper::classifyTarget`). A written target
+                   that names a session by its id (`#_scxml_<id>`, the bare
+                   prefix naming this session, test 190, or a published
+                   location) is routed by it too, so it reaches this session,
+                   the parent or a running child as the value computed does. A
+                   session or an invocation that is not running now is
+                   reported now. */
                 {
                     const char *_send_target_id = NULL;
                     char _send_target_session[SCE_MAX_SESSION_ID_LEN];
                     sce_send_target_kind_t _send_target_kind = sce_classify_send_target(
-                        _send_target_buf, sm->session_id, _send_target_session, sizeof(_send_target_session),
+                        {{ target_c }}, sm->session_id, _send_target_session, sizeof(_send_target_session),
                         &_send_target_id);
 {% if model.may_address_parent %}
                     /* §scxml-C-1: the location the session that invoked this
@@ -2216,7 +2214,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                             if (sm->parent_sm == NULL) {
                                 {{ P }}_raise_platform_error_with_send_id(
                                     sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
-                                    {{ reason("send_targetexpr_parent_absent") }},
+                                    {{ reason("send_targetexpr_parent_absent") if route == 'dynamic' else unreachable_reason }},
                                     {{ send_id_c }});
                                 return;
                             }
@@ -2234,14 +2232,18 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
 {% if model.invokes | scxml_family | list %}
                     case SCE_SEND_TARGET_INVOCATION:
                     case SCE_SEND_TARGET_SESSION: {
-                        /* W3C SCXML 6.4 + C.1: `#_<invokeid>` names the invocation;
-                           a session — its `#_scxml_<id>` or its published
-                           location — names the invocation whose child it is. */
+                        /* W3C SCXML 6.4 + C.1: `#_<invokeid>` names the invocation,
+                           reached while it runs; a session — its `#_scxml_<id>` or
+                           its published location — names the invocation whose
+                           child it is. The two are kept apart: an invoke id is
+                           no session id, so `#_scxml_<invokeid>` reaches no one. */
                         const char *_send_invoke = NULL;
                         if (_send_target_id != NULL) {
-                            _send_invoke = invocation_is_running(sm, _send_target_id)
-                                               ? _send_target_id
-                                               : invocation_of_session(sm, _send_target_id);
+                            if (_send_target_kind == SCE_SEND_TARGET_INVOCATION) {
+                                _send_invoke = invocation_is_running(sm, _send_target_id) ? _send_target_id : NULL;
+                            } else {
+                                _send_invoke = invocation_of_session(sm, _send_target_id);
+                            }
                         }
                         if (_send_invoke != NULL) {
 {% if has_delay %}
@@ -2266,7 +2268,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                         }
                         {{ P }}_raise_platform_error_with_send_id(
                             sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
-                            {{ reason("send_targetexpr_unreachable") }},
+                            {{ unreachable_reason }},
                             {{ send_id_c }});
                         return;
                     }
@@ -2282,7 +2284,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                         (void)_send_target_id;
                         {{ P }}_raise_platform_error_with_send_id(
                             sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,
-                            {{ reason("send_targetexpr_unreachable") }},
+                            {{ unreachable_reason }},
                             {{ send_id_c }});
                         return;
                     default:
@@ -2290,7 +2292,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                            machine has no router for. */
                         {{ P }}_raise_platform_error_with_send_id(
                             sm, {{ PU }}_EVENT_ERROR_EXECUTION, ERROR_REASON_SEND_TARGET_INVALID,
-                            {{ reason("send_targetexpr_not_target") }},
+                            {{ reason("send_targetexpr_not_target") if route == 'dynamic' else reason("send_target_unaddressable", static_target) }},
                             {{ send_id_c }});
                         return;
                     }

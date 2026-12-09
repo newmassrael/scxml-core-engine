@@ -58,10 +58,17 @@ static inline bool sce_send_target_names_nothing(const char *target) {
  *
  * A URI of another scheme — an http(s) URL included, which only a BasicHTTP
  * send reaches — is SCE_SEND_TARGET_UNSUPPORTED, as it is for every generated
- * machine. A published location is `sce://scxml/<session id>`, the id
+ * machine. A session has two spellings of its address: `#_scxml_<id>`, the id
+ * as written, and a published location, `sce://scxml/<session id>`, the id
  * percent-encoded (`sce_scxml_location`), so the id it names is decoded into
- * `id_buf` by the inverse the encoder sits beside; a location naming an id
- * longer than `id_buf` holds names no session of this build, and reaches no one.
+ * `id_buf` by the inverse the encoder sits beside. The sender's own id, and the
+ * empty id of `#_scxml_`, is SELF; a location whose id is empty or is not
+ * UTF-8, or names an id longer than `id_buf` holds, names no session of this
+ * build and is UNREACHABLE; any other id is SESSION, which the machine reaches
+ * only when it is the sender's parent or a running child. The one reading of a
+ * target on this runtime, written or computed:
+ * `tests/send_target/session_target_cases.json` holds the session cases every
+ * lane's reader is held to (docs/adr/0214, the amendment of 2026-12-09).
  *
  * @param target The target value, NUL-terminated
  * @param own_session_id The sending session, which a session target may name
@@ -88,8 +95,11 @@ static inline sce_send_target_kind_t sce_classify_send_target(const char *target
     }
     if (sce_text_compare_n(target, session_prefix, sizeof(session_prefix) - 1u) == 0) {
         id = target + sizeof(session_prefix) - 1u;
-    } else if (sce_text_compare_n(target, SCE_SCXML_LOCATION_PREFIX, sizeof(SCE_SCXML_LOCATION_PREFIX) - 1u) == 0 &&
-               target[sizeof(SCE_SCXML_LOCATION_PREFIX) - 1u] != '\0') {
+        if (id[0] == '\0') {
+            return SCE_SEND_TARGET_SELF;
+        }
+    } else if (sce_text_compare_n(target, SCE_SCXML_LOCATION_PREFIX, sizeof(SCE_SCXML_LOCATION_PREFIX) - 1u) == 0) {
+        /* The bare prefix, and an id that is not UTF-8, name no session. */
         if (!sce_session_id_from_scxml_location(id_buf, id_cap, target)) {
             return SCE_SEND_TARGET_UNREACHABLE;
         }
@@ -98,7 +108,7 @@ static inline sce_send_target_kind_t sce_classify_send_target(const char *target
         id = NULL;
     }
     if (id != NULL) {
-        if (id[0] == '\0' || (own_session_id != NULL && sce_text_compare(id, own_session_id) == 0)) {
+        if (own_session_id != NULL && sce_text_compare(id, own_session_id) == 0) {
             return SCE_SEND_TARGET_SELF;
         }
         *id_out = id;

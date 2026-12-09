@@ -80,51 +80,6 @@ SCE_C_UNUSED static inline const char *sce_start_refusal_text(sce_start_refusal_
     return "the start was refused for a reason this runtime does not know";
 }
 
-/* The code point of the UTF-8 sequence at `text[*at]`, advancing past it; U+FFFD
- * for a byte that starts no well-formed sequence, one byte consumed, as the other
- * backends read a malformed text. */
-SCE_C_UNUSED static inline uint32_t sce_utf8_next_code_point(const unsigned char *text, size_t n, size_t *at) {
-    const uint32_t lead = text[*at];
-    size_t length;
-    uint32_t point;
-    if (lead < 0x80u) {
-        ++*at;
-        return lead;
-    }
-    if (lead >= 0xC2u && lead <= 0xDFu) {
-        length = 2u;
-        point = lead & 0x1Fu;
-    } else if (lead >= 0xE0u && lead <= 0xEFu) {
-        length = 3u;
-        point = lead & 0x0Fu;
-    } else if (lead >= 0xF0u && lead <= 0xF4u) {
-        length = 4u;
-        point = lead & 0x07u;
-    } else {
-        ++*at;
-        return 0xFFFDu;
-    }
-    if (*at + length > n) {
-        ++*at;
-        return 0xFFFDu;
-    }
-    for (size_t i = 1u; i < length; ++i) {
-        const uint32_t continuation = text[*at + i];
-        if ((continuation & 0xC0u) != 0x80u) {
-            ++*at;
-            return 0xFFFDu;
-        }
-        point = (point << 6) | (continuation & 0x3Fu);
-    }
-    if ((length == 3u && point < 0x800u) || (length == 4u && point < 0x10000u) || point > 0x10FFFFu ||
-        (point >= 0xD800u && point <= 0xDFFFu)) {
-        ++*at;
-        return 0xFFFDu;
-    }
-    *at += length;
-    return point;
-}
-
 /* XML 1.0 `NameStartChar` (fifth edition). */
 SCE_C_UNUSED static inline bool sce_xml_name_start_char(uint32_t c) {
     return c == 0x3Au || (c >= 0x41u && c <= 0x5Au) || c == 0x5Fu || (c >= 0x61u && c <= 0x7Au) ||

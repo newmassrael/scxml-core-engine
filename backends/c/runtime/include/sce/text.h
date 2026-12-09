@@ -286,6 +286,67 @@ static inline void sce_text_put_hex(sce_text_writer_t *w, uint64_t value, unsign
     }
 }
 
+/* The code point of the UTF-8 sequence at `text[*at]`, advancing past it; U+FFFD
+ * for a byte that starts no well-formed sequence, one byte consumed, as the other
+ * backends read a malformed text. */
+static inline uint32_t sce_utf8_next_code_point(const unsigned char *text, size_t n, size_t *at) {
+    const uint32_t lead = text[*at];
+    size_t length;
+    uint32_t point;
+    if (lead < 0x80u) {
+        ++*at;
+        return lead;
+    }
+    if (lead >= 0xC2u && lead <= 0xDFu) {
+        length = 2u;
+        point = lead & 0x1Fu;
+    } else if (lead >= 0xE0u && lead <= 0xEFu) {
+        length = 3u;
+        point = lead & 0x0Fu;
+    } else if (lead >= 0xF0u && lead <= 0xF4u) {
+        length = 4u;
+        point = lead & 0x07u;
+    } else {
+        ++*at;
+        return 0xFFFDu;
+    }
+    if (*at + length > n) {
+        ++*at;
+        return 0xFFFDu;
+    }
+    for (size_t i = 1u; i < length; ++i) {
+        const uint32_t continuation = text[*at + i];
+        if ((continuation & 0xC0u) != 0x80u) {
+            ++*at;
+            return 0xFFFDu;
+        }
+        point = (point << 6) | (continuation & 0x3Fu);
+    }
+    if ((length == 3u && point < 0x800u) || (length == 4u && point < 0x10000u) || point > 0x10FFFFu ||
+        (point >= 0xD800u && point <= 0xDFFFu)) {
+        ++*at;
+        return 0xFFFDu;
+    }
+    *at += length;
+    return point;
+}
+
+/* Whether the `n` bytes at `text` are well-formed UTF-8 (RFC 3629): every
+ * sequence complete, none overlong, no surrogate and nothing past U+10FFFF. A
+ * text that holds U+FFFD itself is well-formed; only a byte that starts no
+ * well-formed sequence is not, which `sce_utf8_next_code_point` reads as U+FFFD
+ * after one byte. */
+static inline bool sce_text_is_utf8(const char *text, size_t n) {
+    size_t at = 0u;
+    while (at < n) {
+        const size_t before = at;
+        if (sce_utf8_next_code_point((const unsigned char *)text, n, &at) == 0xFFFDu && at - before == 1u) {
+            return false;
+        }
+    }
+    return true;
+}
+
 #ifdef __cplusplus
 }
 #endif

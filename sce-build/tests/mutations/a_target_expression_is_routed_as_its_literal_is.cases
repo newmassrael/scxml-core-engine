@@ -51,8 +51,8 @@ PY
 
 mutation_case "the C++ AOT reads a foreign session as unreachable" <<'PY'
 edit("sce/include/common/SendHelper.h",
-     "            return {Kind::Session, located};",
-     "            return {Kind::Unreachable, \"\"};")
+     "{Kind::Session, located};",
+     "{Kind::Unreachable, \"\"};")
 PY
 
 # ── C11: an orphan's delayed `#_parent` waits instead of failing ───
@@ -66,14 +66,14 @@ PY
 # names — the orphan's send waits instead of failing.
 mutation_case "C11 schedules a #_parent send from a session nothing invoked" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "                            if (sm->parent_sm == NULL) {\n                                {{ P }}_raise_platform_error_with_send_id(\n                                    sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,\n                                    {{ reason(\"send_targetexpr_parent_absent\") }},",
-     "                            if (false) {\n                                {{ P }}_raise_platform_error_with_send_id(\n                                    sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,\n                                    {{ reason(\"send_targetexpr_parent_absent\") }},")
+     "                            if (sm->parent_sm == NULL) {\n                                {{ P }}_raise_platform_error_with_send_id(\n                                    sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,\n                                    {{ reason(\"send_targetexpr_parent_absent\") if route == 'dynamic' else unreachable_reason }},",
+     "                            if (false) {\n                                {{ P }}_raise_platform_error_with_send_id(\n                                    sm, {{ PU }}_EVENT_ERROR_COMMUNICATION, ERROR_REASON_TARGET_UNREACHABLE,\n                                    {{ reason(\"send_targetexpr_parent_absent\") if route == 'dynamic' else unreachable_reason }},")
 PY
 
 # ── C11: an invocation target is reported unreachable ──────────────
 
 mutation_case "C11 finds no running invocation for #_<invokeid>" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "                            _send_invoke = invocation_is_running(sm, _send_target_id)\n                                               ? _send_target_id\n                                               : invocation_of_session(sm, _send_target_id);",
-     "                            _send_invoke = invocation_of_session(sm, _send_target_id);")
+     "                                _send_invoke = invocation_is_running(sm, _send_target_id) ? _send_target_id : NULL;",
+     "                                _send_invoke = invocation_of_session(sm, _send_target_id);")
 PY

@@ -691,11 +691,15 @@ SCE_C_UNUSED static inline bool sce_scxml_location(char *dst, size_t cap, const 
    `sce_scxml_location`, kept beside it so the two spellings of one address
    cannot drift apart (C++ `IOProcessorHelper::sessionIdFromScxmlLocation`).
 
-   False when `uri` is not an SCXML location, names no session (nothing after
-   the prefix), or names an id longer than `cap` holds; `dst` is left empty then.
-   A `%` without two hex digits behind it is kept as it is rather than dropped:
-   the input is an address, and deleting part of one turns "no such session"
-   into "a different session". */
+   False when `uri` is not an SCXML location, names no session, or names an id
+   longer than `cap` holds; `dst` is left empty then. A location names no
+   session when nothing follows the prefix, or when its octets are not an id:
+   each escape is the one octet RFC 3986 reads it as, and a session id is a
+   text, so the octets must be UTF-8 (`sce_text_is_utf8`), as every lane reads
+   them; an escape of the NUL octet, which no C string holds and no session id
+   carries, names none either. A `%` without two hex digits behind it is kept
+   as it is rather than dropped: the input is an address, and deleting part of
+   one turns "no such session" into "a different session". */
 SCE_C_UNUSED static inline bool sce_session_id_from_scxml_location(char *dst, size_t cap, const char *uri) {
     const size_t prefix_len = sizeof(SCE_SCXML_LOCATION_PREFIX) - 1u;
     const unsigned char *s;
@@ -713,11 +717,15 @@ SCE_C_UNUSED static inline bool sce_session_id_from_scxml_location(char *dst, si
             c = (unsigned char)((sce_scxml_location_hex_(s[1]) << 4) | sce_scxml_location_hex_(s[2]));
             s += 2;
         }
-        if (at + 1u >= cap) {
+        if (c == 0u || at + 1u >= cap) {
             dst[0] = '\0';
             return false;
         }
         dst[at++] = (char)c;
+    }
+    if (!sce_text_is_utf8(dst, at)) {
+        dst[0] = '\0';
+        return false;
     }
     dst[at] = '\0';
     return true;
