@@ -48,6 +48,21 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 sce_main_build_dir
 BUILD_DIR="$SCE_MAIN_BUILD_DIR"
 
+# The options this suite's cases are registered under, read back from the
+# tree's cache. Both default OFF and the configure `sce_main_build_dir` writes
+# turns them on (scripts/gates/lib.sh); a tree it did not configure, a
+# developer's or one kept from before an option joined that configure, may
+# have them off and then registers none of the cases they guard, which no
+# count below would notice for the dispatcher's one program
+# (OPTION_GUARDED_TESTS in tools/git-hooks/gate_registry.py). The tree is not
+# reconfigured here, as lib.sh does not reconfigure a build type either: the
+# command that fixes it is printed.
+for option in SCE_ENABLE_MESH SCE_DISPATCHER_GLIB; do
+    value="$(sed -n "s/^$option:[A-Z]*=//p" "$BUILD_DIR/CMakeCache.txt")"
+    [[ "$value" == ON ]] \
+        || sce_gate_fail "$BUILD_DIR is configured with $option='$value', not ON, so the cases it guards are not registered. Reconfigure with: cmake -B $BUILD_DIR -D$option=ON"
+done
+
 # A killed run leaves its log temporary behind forever; the gate that creates
 # them is the one that clears them.
 sce_prune_ctest_temporaries "$BUILD_DIR"
