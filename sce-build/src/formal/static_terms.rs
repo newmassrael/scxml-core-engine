@@ -759,6 +759,18 @@ impl Computation {
         }
     }
 
+    /// Each integer it writes as a literal: what a self-composition draws
+    /// the identities its viewer may be from (docs/adr/0151, step 4 of its
+    /// order).
+    pub fn integer_literals(&self, found: &mut BTreeSet<i128>) {
+        if let Computation::Integer(n) = self {
+            found.insert(*n);
+        }
+        for part in self.parts() {
+            part.integer_literals(found);
+        }
+    }
+
     /// Each text it writes as a literal, which no id the machine generates
     /// may begin as (docs/adr/0156, D17).
     pub fn text_literals(&self, found: &mut BTreeSet<String>) {
@@ -1011,6 +1023,10 @@ pub type Locals = BTreeMap<String, Local>;
 /// reads.
 pub static NO_LOCALS: Locals = BTreeMap::new();
 
+/// The views with a viewer of an expression read where the document holds
+/// none ([`Reading::viewed`]).
+pub static NO_VIEWS: BTreeSet<String> = BTreeSet::new();
+
 /// The calls of an expression that hand an algorithm a record, a list, a
 /// union or a map the document keeps, or a value of an enum, as the
 /// expression every lane's judge types writes them
@@ -1062,6 +1078,10 @@ pub struct Reading<'r> {
     /// Each `<data>` declared with no form the model holds, refused where it
     /// is declared.
     pub unheld: &'r BTreeSet<String>,
+    /// Each `<data>` that holds a view with a viewer, whose value is one per
+    /// viewer and no field of the data (docs/adr/0151, D9; [`NO_VIEWS`] where
+    /// the document holds none).
+    pub viewed: &'r BTreeSet<String>,
     /// Each input's id (docs/adr/0172, D1).
     pub inputs: &'r [String],
     /// The event's data, where the expression stands on a transition whose
@@ -1284,6 +1304,11 @@ fn named(name: &str, reading: &Reading<'_>) -> Result<Computation, Untranslated>
         Ok(Computation::Data(name.to_string()))
     } else if reading.inputs.iter().any(|id| id == name) {
         Err(Untranslated::Input(name.to_string()))
+    } else if reading.viewed.contains(name) {
+        Err(why(format!(
+            "`{name}` holds the value of a view with a viewer, one value per viewer, which is no \
+             field of the data an expression of the machine reads (docs/adr/0151, D9)"
+        )))
     } else if reading.unheld.contains(name) {
         Err(why(format!(
             "`{name}` holds a value the model refuses where it is declared"
@@ -1762,6 +1787,7 @@ pub fn compare_read(
     let reading = Reading {
         variables: &variables,
         unheld: &unheld,
+        viewed: &NO_VIEWS,
         inputs: &[],
         payload: None,
         origin: None,
@@ -2519,6 +2545,7 @@ mod tests {
         let reading = Reading {
             variables: &variables,
             unheld: &unheld,
+            viewed: &NO_VIEWS,
             inputs: &[],
             payload: Some(Payload {
                 fields: &fields,
@@ -2618,6 +2645,7 @@ mod tests {
         let reading = Reading {
             variables: &variables,
             unheld: &unheld,
+            viewed: &NO_VIEWS,
             inputs: &[],
             payload: None,
             origin: Some("DocOriginOf(event)"),
@@ -2657,6 +2685,7 @@ mod tests {
         Reading {
             variables,
             unheld,
+            viewed: &NO_VIEWS,
             inputs: &[],
             payload: None,
             origin: None,
@@ -3099,5 +3128,47 @@ mod tests {
         )
         .arguments();
         assert!(printed.contains("{<<97, 97>>}"), "{printed}");
+    }
+
+    /// docs/adr/0151, D9: a `<data>` that holds a view with a viewer holds
+    /// one value per viewer, which no expression of the machine reads, and
+    /// is refused by that name where one does; a `<data>` the model refuses
+    /// for another reason keeps its own refusal. Turns red if a read of a
+    /// viewed variable is answered as an unheld one, or the order of the two
+    /// checks moves.
+    #[test]
+    fn a_view_with_a_viewer_is_read_by_no_expression() {
+        let (variables, states, enums) = (BTreeMap::new(), BTreeSet::new(), BTreeMap::new());
+        let algorithms = Callees::new();
+        let unheld = BTreeSet::from(["desk".to_string(), "board".to_string()]);
+        let viewed = BTreeSet::from(["desk".to_string()]);
+        let types = TypeScope::default();
+        let reading = Reading {
+            variables: &variables,
+            unheld: &unheld,
+            viewed: &viewed,
+            inputs: &[],
+            payload: None,
+            origin: None,
+            states: &states,
+            enums: &enums,
+            types: &types,
+            algorithms: &algorithms,
+            locals: &NO_LOCALS,
+            state: NO_STATE_CALLS,
+        };
+        assert_eq!(
+            named("desk", &reading),
+            Err(why(
+                "`desk` holds the value of a view with a viewer, one value per viewer, which is \
+                 no field of the data an expression of the machine reads (docs/adr/0151, D9)"
+            ))
+        );
+        assert_eq!(
+            named("board", &reading),
+            Err(why(
+                "`board` holds a value the model refuses where it is declared"
+            ))
+        );
     }
 }

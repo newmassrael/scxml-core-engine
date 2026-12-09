@@ -197,6 +197,7 @@ pub mod tlc;
 pub mod toolchain;
 pub mod traces;
 pub mod verdicts;
+pub mod view_model;
 pub mod witness;
 
 pub use error::{FormalError, MemoryLimit};
@@ -386,12 +387,12 @@ fn written_against_problems(sources: &std::path::Path) -> Vec<String> {
 /// read the other, and a module written over the semantics must have been
 /// written over the judge's.
 pub(crate) fn semantics_problems(sources: &std::path::Path) -> Vec<String> {
-    let mut problems: Vec<String> = document_model::SEMANTICS_MODULES
-        .iter()
+    let mut problems: Vec<String> = carried_modules()
+        .into_iter()
         .filter_map(|(module, text)| {
             let name = format!("{module}.tla");
             match std::fs::read_to_string(sources.join(&name)) {
-                Ok(found) if found == *text => None,
+                Ok(found) if found == text => None,
                 Ok(_) => Some(format!(
                     "{name} is not the semantics this judge carries; remove it, the judge \
                      supplies it"
@@ -403,6 +404,19 @@ pub(crate) fn semantics_problems(sources: &std::path::Path) -> Vec<String> {
         .collect();
     problems.extend(written_against_problems(sources));
     problems
+}
+
+/// The modules the judge carries and stages into every run, by name and
+/// text: the semantics ([`document_model::SEMANTICS_MODULES`]), then the
+/// meaning of a view's plan ([`view_model::MODULE`], docs/adr/0151, step 4 of
+/// its order), which a module that reads it extends by name and which is no
+/// part of the semantics' digest.
+fn carried_modules() -> Vec<(&'static str, &'static str)> {
+    document_model::SEMANTICS_MODULES
+        .iter()
+        .copied()
+        .chain([view_model::MODULE])
+        .collect()
 }
 
 /// Copy every module of `sources` (each `.tla` there) into `into`, where a
@@ -441,7 +455,7 @@ pub(crate) fn stage_modules(
             }
         }
     }
-    for (module, text) in document_model::SEMANTICS_MODULES {
+    for (module, text) in carried_modules() {
         std::fs::write(into.join(format!("{module}.tla")), text).map_err(copy_failed)?;
     }
     for (name, text) in extra {
@@ -629,8 +643,9 @@ mod tests {
     }
 
     /// Turns red if a run whose sources hold no module of the semantics is
-    /// staged without the judge's own copy of each, or loses the modules of
-    /// its sources or the files written for it.
+    /// staged without the judge's own copy of each, or without the meaning of
+    /// a view's plan (docs/adr/0151, step 4 of its order), or loses the
+    /// modules of its sources or the files written for it.
     #[test]
     fn a_run_is_staged_with_the_semantics_the_judge_carries() {
         let sources = WorkDir::new("test-stage-sources").expect("a working directory");
@@ -644,6 +659,10 @@ mod tests {
                 .expect("the semantics is staged");
             assert_eq!(staged, text, "{module}");
         }
+        let (view, text) = view_model::MODULE;
+        let staged = std::fs::read_to_string(into.path().join(format!("{view}.tla")))
+            .expect("the meaning of a view's plan is staged");
+        assert_eq!(staged, text);
         assert!(into.path().join("M.tla").is_file());
         assert!(into.path().join("M.cfg").is_file());
     }

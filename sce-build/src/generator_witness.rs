@@ -101,6 +101,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "docs/formal/OrderingBuffer_live_durable.cfg",
     "docs/formal/ReceiptService.tla",
     "docs/formal/Values.tla",
+    "docs/formal/View.tla",
     "sce/include/scripting/ecma_semantics.lua",
     "sce/include/scripting/json_builtins.lua",
     "sce/include/static/StaticExecutionEngine.h",

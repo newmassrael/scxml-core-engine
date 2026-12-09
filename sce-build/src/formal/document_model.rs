@@ -479,9 +479,13 @@ pub enum Construct {
     Real,
     /// A decimal (docs/adr/0162), which its own step translates.
     Decimal,
-    /// A variable that holds the value of a view (docs/adr/0151), which its
-    /// own step translates.
+    /// A variable that holds the value of a view with no viewer
+    /// (docs/adr/0151, D9), a field every expression reads.
     View(String),
+    /// A variable that holds the value of a view with a viewer whose plan has
+    /// no translation (docs/adr/0151, step 4 of its order): the view's id and
+    /// why.
+    ViewPlan { id: String, why: String },
     /// A host-run `<invoke>` whose completion data the exploration does not
     /// name (docs/adr/0156, D17): its completion arrives with no value the
     /// model could give it.
@@ -633,8 +637,14 @@ impl fmt::Display for Construct {
             ),
             Construct::View(id) => write!(
                 f,
-                "`{id}` holds the value of a view, which no translation writes before \
-                 docs/adr/0151's own step"
+                "`{id}` holds the value of a view with no viewer, a field every expression \
+                 reads, which the model would compute again after every statement that writes \
+                 a table it binds (docs/adr/0151, D9)"
+            ),
+            Construct::ViewPlan { id, why } => write!(
+                f,
+                "`{id}` holds the value of a view whose plan has no translation into the \
+                 model: {why} (docs/adr/0151, D7)"
             ),
             Construct::HostAnswer(id) => write!(
                 f,
@@ -2665,6 +2675,20 @@ pub struct ModelTables {
     /// The name of every operation of the host the document calls, which a
     /// child may not (S21).
     pub calls: BTreeSet<String>,
+    /// Each view with a viewer a `sce-static` document holds, by the id of
+    /// its variable, with the operators of its plan (docs/adr/0151, D7),
+    /// which the self-composed module writes ([`super::self_composed`]).
+    pub views: Vec<(String, super::view_model::Translated)>,
+    /// Each `<data>` of a `sce-static` document the model holds that it
+    /// declares `sce:direction="out"`, in document order: what it publishes
+    /// beside the tables its views declare public (docs/adr/0151, D10).
+    pub published: Vec<String>,
+    /// Each integer an expression of a `sce-static` document writes as a
+    /// literal: an identity enters the machine through the data of its events
+    /// or through a literal, so a self-composition draws the viewers it keeps
+    /// from these and from the exploration's values (docs/adr/0151, step 4 of
+    /// its order).
+    pub literals: BTreeSet<i128>,
 }
 
 /// An `<invoke>` of a child session a model composes (docs/adr/0214, the
@@ -2936,6 +2960,9 @@ struct StaticData {
     /// Each `<data>` declared with no form the model holds, refused where it
     /// is declared.
     unheld: BTreeSet<String>,
+    /// Each `<data>` that holds a view with a viewer (docs/adr/0151, D9): no
+    /// field of the data, among `unheld` too.
+    viewed: BTreeSet<String>,
     /// The id of every state.
     states: BTreeSet<String>,
     /// Each event whose schema declares fields, by its name: the kind of each
@@ -3010,6 +3037,7 @@ impl StaticData {
             held: BTreeMap::new(),
             order: Vec::new(),
             unheld: BTreeSet::new(),
+            viewed: BTreeSet::new(),
             states: model.states.keys().cloned().collect(),
             payloads,
             algorithms: Callees::new(),
@@ -6198,6 +6226,9 @@ impl<'m> Writer<'m> {
         // supplies and an input are the environment's (`DocSample`).
         let mut held_data: Vec<(&'m Variable, Held)> = Vec::new();
         let mut bindings: Vec<(&'m Variable, Held)> = Vec::new();
+        // Each view with a viewer the document holds, whose plan is written
+        // once the kinds of the tables it binds are known.
+        let mut viewed: Vec<&'m crate::model::HeldView> = Vec::new();
         for variable in self.bound() {
             let place = format!("the <data> `{}`", variable.id);
             if !is_tla_identifier(&variable.id) {
@@ -6220,10 +6251,25 @@ impl<'m> Writer<'m> {
                 }
             } else if variable.from_open {
                 Some(Construct::Data(OPENED))
-            } else if model.views.iter().any(|view| view.id == variable.id) {
-                // docs/adr/0151, D9: the value of a view is the query of the
-                // tables it binds, which the translation of a view writes.
-                Some(Construct::View(variable.id.clone()))
+            } else if let Some(view) = model.views.iter().find(|view| view.id == variable.id) {
+                if view
+                    .resolved
+                    .as_ref()
+                    .is_some_and(|resolved| resolved.viewer)
+                {
+                    // docs/adr/0151, D9: a value per viewer, which is no field
+                    // of the data; a self-composition reads its plan.
+                    viewed.push(view);
+                    if let Some(statics) = self.statics.as_mut() {
+                        statics.viewed.insert(variable.id.clone());
+                        statics.unheld.insert(variable.id.clone());
+                    }
+                    None
+                } else {
+                    // docs/adr/0151, D9: one value, the query of the tables it
+                    // binds, which every expression reads.
+                    Some(Construct::View(variable.id.clone()))
+                }
             } else if variable
                 .value_type
                 .as_ref()
@@ -6305,6 +6351,39 @@ impl<'m> Writer<'m> {
                 statics.order.push(field.clone());
             }
         }
+        // docs/adr/0151, D7: the plan of each view with a viewer over the
+        // kinds of the tables it binds, and what the machine publishes.
+        let kinds: BTreeMap<String, Held> = held_data
+            .iter()
+            .map(|(variable, held)| (variable.id.clone(), held.clone()))
+            .collect();
+        for view in viewed {
+            let Some(resolved) = &view.resolved else {
+                continue;
+            };
+            let translated = resolved
+                .reference
+                .as_ref()
+                .map_err(String::clone)
+                .and_then(|plan| {
+                    super::view_model::translate(&view.id, plan, &resolved.tables, &kinds)
+                });
+            match translated {
+                Ok(translated) => self.values.views.push((view.id.clone(), translated)),
+                Err(why) => self.refuse(
+                    format!("the <data> `{}`", view.id),
+                    Construct::ViewPlan {
+                        id: view.id.clone(),
+                        why,
+                    },
+                ),
+            }
+        }
+        self.values.published = held_data
+            .iter()
+            .filter(|(variable, _)| variable.is_published())
+            .map(|(variable, _)| variable.id.clone())
+            .collect();
         for (variable, held) in &held_data {
             // What a property reads of the data (`Facts`): every kind the
             // model holds, in the form it holds it (docs/adr/0156, D17).
@@ -7883,6 +7962,7 @@ impl<'m> Writer<'m> {
                     let reading = static_terms::Reading {
                         variables: &statics.held,
                         unheld: &statics.unheld,
+                        viewed: &statics.viewed,
                         inputs: &self.inputs,
                         payload: event_data.as_ref().map(|data| Payload {
                             fields: data.fields,
@@ -7912,6 +7992,7 @@ impl<'m> Writer<'m> {
         Some(match outcome {
             Ok(computed) => {
                 computed.value.literals_past_tlc(&mut self.values.past_tlc);
+                computed.value.integer_literals(&mut self.values.literals);
                 computed.value.text_literals(&mut self.texts);
                 self.joins |= computed.value.joins();
                 Ok(computed)
@@ -11790,8 +11871,17 @@ mod tests {
             ),
             (
                 Construct::View("v".to_string()),
-                "`v` holds the value of a view, which no translation writes before \
-                 docs/adr/0151's own step",
+                "`v` holds the value of a view with no viewer, a field every expression \
+                 reads, which the model would compute again after every statement that writes \
+                 a table it binds (docs/adr/0151, D9)",
+            ),
+            (
+                Construct::ViewPlan {
+                    id: "v".to_string(),
+                    why: "a shift".to_string(),
+                },
+                "`v` holds the value of a view whose plan has no translation into the model: \
+                 a shift (docs/adr/0151, D7)",
             ),
             (
                 Construct::HostAnswer("r".to_string()),

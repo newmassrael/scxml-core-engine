@@ -1,0 +1,293 @@
+-------------------------------- MODULE View --------------------------------
+(***************************************************************************)
+(* The meaning of a view's plan (docs/adr/0151, D7 and step 4 of its order *)
+(* of work): the operators of the reference evaluator, sce-view-reference, *)
+(* over one domain of values. A machine's model that holds a view with a   *)
+(* viewer extends this module, and writes the plan of each view it holds   *)
+(* as operators of its own over these, one viewer's rows at a time.        *)
+(*                                                                         *)
+(* A value is <<kind, payload>>, the kinds numbered as value.rs numbers    *)
+(* them: absent 0 (payload 0), a truth 1, an integer 2, a text 5 (its code *)
+(* points), bytes 6, a list 7 (its values), a record 8 (its fields, each   *)
+(* <<name, value>>, in the order its schema declares them). A floating     *)
+(* value has no kind here: a model refuses one where it is declared. Two   *)
+(* values are one value when TLA+ says they are equal, which is D2's       *)
+(* equality over these kinds, and VwCmp is D2's comparison.                *)
+(*                                                                         *)
+(* A row is a function from the names in scope (the aliases of a scan and  *)
+(* a join, the columns of a select or a group, and "_viewer") to values.   *)
+(*                                                                         *)
+(* The parts, each a constant that is TRUE in the rule a plan is held to   *)
+(* (backends/rust/view-reference/src/lifted.rs), and each taken out by a   *)
+(* run of a model of docs/formal/documents/view_desk.scxml:                *)
+(*   FilterFirst    a table is read through its filter before a join      *)
+(*                  meets its rows, else the filter of the first join's   *)
+(*                  right side keeps the joined rows after the join        *)
+(*   JoinOnViewers  a join meets one viewer's rows with that viewer's,     *)
+(*                  else with the rows of every viewer kept                *)
+(* Viewers is the set of the viewers kept, each an identity.               *)
+(***************************************************************************)
+EXTENDS Integers, Sequences, FiniteSets
+
+CONSTANTS
+    FilterFirst,
+    JoinOnViewers,
+    Viewers
+
+VwAbsent == <<0, 0>>
+VwBool(b) == <<1, b>>
+VwInt(n) == <<2, n>>
+VwText(points) == <<5, points>>
+VwBytes(bytes) == <<6, bytes>>
+VwList(values) == <<7, values>>
+VwRecord(fields) == <<8, fields>>
+
+\* Whether the value is there.
+VwPresent(x) == x[1] # 0
+
+\* Whether the value is the truth TRUE.
+VwHolds(x) == x = VwBool(TRUE)
+
+VwSign(a, b) == IF a < b THEN -1 ELSE IF a > b THEN 1 ELSE 0
+
+RECURSIVE VwCmp(_, _), VwValuesCmp(_, _), VwFieldsCmp(_, _), VwNumbersCmp(_, _)
+
+\* Two sequences of numbers, a prefix first.
+VwNumbersCmp(s, t) ==
+    IF s = <<>> THEN (IF t = <<>> THEN 0 ELSE -1)
+    ELSE IF t = <<>> THEN 1
+    ELSE IF Head(s) # Head(t) THEN VwSign(Head(s), Head(t))
+    ELSE VwNumbersCmp(Tail(s), Tail(t))
+
+\* Two sequences of values, a prefix first.
+VwValuesCmp(s, t) ==
+    IF s = <<>> THEN (IF t = <<>> THEN 0 ELSE -1)
+    ELSE IF t = <<>> THEN 1
+    ELSE LET c == VwCmp(Head(s), Head(t))
+         IN IF c # 0 THEN c ELSE VwValuesCmp(Tail(s), Tail(t))
+
+\* Two records' fields, by their values in the order they are declared.
+VwFieldsCmp(s, t) ==
+    IF s = <<>> THEN (IF t = <<>> THEN 0 ELSE -1)
+    ELSE IF t = <<>> THEN 1
+    ELSE LET c == VwCmp(Head(s)[2], Head(t)[2])
+         IN IF c # 0 THEN c ELSE VwFieldsCmp(Tail(s), Tail(t))
+
+\* D2's comparison, -1, 0 or 1: the kinds first (an absent value before every
+\* value there), then false before true, an integer by its number, a text by
+\* its code points and bytes as unsigned bytes, a list by its values and a
+\* record by its fields' values.
+VwCmp(a, b) ==
+    IF a[1] # b[1] THEN VwSign(a[1], b[1])
+    ELSE CASE a[1] = 0 -> 0
+           [] a[1] = 1 -> (IF a[2] = b[2] THEN 0 ELSE IF a[2] THEN 1 ELSE -1)
+           [] a[1] = 2 -> VwSign(a[2], b[2])
+           [] a[1] \in {5, 6} -> VwNumbersCmp(a[2], b[2])
+           [] a[1] = 7 -> VwValuesCmp(a[2], b[2])
+           [] a[1] = 8 -> VwFieldsCmp(a[2], b[2])
+
+\* The field name of a record, absent where it holds none or the value is no
+\* record.
+VwField(x, name) ==
+    IF x[1] = 8 /\ \E i \in DOMAIN x[2] : x[2][i][1] = name
+    THEN x[2][CHOOSE i \in DOMAIN x[2] : x[2][i][1] = name][2]
+    ELSE VwAbsent
+
+RECURSIVE VwFields(_, _)
+VwFields(x, names) ==
+    IF names = <<>> THEN x ELSE VwFields(VwField(x, Head(names)), Tail(names))
+
+\* The value the dotted name path reads of the row env: the name first, then
+\* each field.
+VwName(env, path) ==
+    VwFields(IF Head(path) \in DOMAIN env THEN env[Head(path)] ELSE VwAbsent, Tail(path))
+
+\* The column name of the row env, absent where it holds none.
+VwAt(env, name) == IF name \in DOMAIN env THEN env[name] ELSE VwAbsent
+
+\* The operations of an expression (sce-view-reference's expr.rs): a sum of
+\* two texts is the two joined, and a quotient is truncated toward zero.
+VwNeg(x) == VwInt(-x[2])
+VwNot(x) == VwBool(~VwHolds(x))
+VwAdd(a, b) == IF a[1] = 5 THEN VwText(a[2] \o b[2]) ELSE VwInt(a[2] + b[2])
+VwSub(a, b) == VwInt(a[2] - b[2])
+VwMul(a, b) == VwInt(a[2] * b[2])
+VwMagnitude(n) == IF n >= 0 THEN n ELSE -n
+VwQuotient(n, m) ==
+    LET q == VwMagnitude(n) \div VwMagnitude(m)
+    IN IF (n >= 0) = (m >= 0) THEN q ELSE -q
+VwDiv(a, b) == VwInt(VwQuotient(a[2], b[2]))
+VwRem(a, b) == VwInt(a[2] - b[2] * VwQuotient(a[2], b[2]))
+VwEq(a, b) == VwBool(VwCmp(a, b) = 0)
+VwNe(a, b) == VwBool(VwCmp(a, b) # 0)
+VwLt(a, b) == VwBool(VwCmp(a, b) = -1)
+VwGt(a, b) == VwBool(VwCmp(a, b) = 1)
+VwLe(a, b) == VwBool(VwCmp(a, b) # 1)
+VwGe(a, b) == VwBool(VwCmp(a, b) # -1)
+VwAnd(a, b) == VwBool(VwHolds(a) /\ VwHolds(b))
+VwOr(a, b) == VwBool(VwHolds(a) \/ VwHolds(b))
+VwCoalesce(a, b) == IF VwPresent(a) THEN a ELSE b
+VwIf(c, a, b) == IF VwHolds(c) THEN a ELSE b
+VwMax(a, b) == IF a[2] >= b[2] THEN a ELSE b
+VwMin(a, b) == IF a[2] <= b[2] THEN a ELSE b
+
+RECURSIVE VwFlat(_)
+\* The sequences of a sequence, one after another.
+VwFlat(ss) == IF ss = <<>> THEN <<>> ELSE Head(ss) \o VwFlat(Tail(ss))
+
+\* The elements of a set of integers in ascending order.
+VwAscending(set) ==
+    [k \in 1..Cardinality(set) |-> CHOOSE i \in set : Cardinality({j \in set : j < i}) = k - 1]
+
+\* The viewers kept, in the order of their identities: the order a join
+\* across viewers meets their rows in.
+VwViewerOrder == VwAscending(Viewers)
+
+\* s without its element at i, the others in their order.
+VwRemoveAt(s, i) == [j \in 1..(Len(s) - 1) |-> IF j < i THEN s[j] ELSE s[j + 1]]
+
+\* The elements of s.
+VwRange(s) == {s[i] : i \in DOMAIN s}
+
+\* A row of a join: the left row's names, and the right row's beside them.
+VwMerged(l, r) == [n \in DOMAIN l \cup DOMAIN r |-> IF n \in DOMAIN l THEN l[n] ELSE r[n]]
+
+\* row with the column name holding value.
+VwPut(row, name, value) == [n \in DOMAIN row \cup {name} |-> IF n = name THEN value ELSE row[n]]
+
+\* A row a filter keeps for the viewer v: it carries its viewer.
+VwWithViewer(row, v) == VwPut(row, "_viewer", VwInt(v))
+
+\* What a projection of row carries over: its viewer.
+VwCarried(row) ==
+    IF "_viewer" \in DOMAIN row
+    THEN [n \in {"_viewer"} |-> row["_viewer"]]
+    ELSE [n \in {} |-> VwAbsent]
+
+\* row with each alias of aliases absent: a left row no right row met.
+VwAbsentAliases(row, aliases) ==
+    [n \in DOMAIN row \cup aliases |-> IF n \in aliases THEN VwAbsent ELSE row[n]]
+
+\* The rows of rows Cond holds of, in their order.
+VwWhere(rows, Cond(_)) == VwFlat([i \in DOMAIN rows |-> IF Cond(rows[i]) THEN <<rows[i]>> ELSE <<>>])
+
+\* Each left row met with each right row On holds of, in the order of the
+\* left rows and then the right ones; on a left join (outer), a left row
+\* none meets with the aliases of the right side absent.
+VwJoin(lefts, rights, outer, absent, On(_)) ==
+    VwFlat([i \in DOMAIN lefts |->
+        LET met == VwFlat([j \in DOMAIN rights |->
+                       LET row == VwMerged(lefts[i], rights[j])
+                       IN IF On(row) THEN <<row>> ELSE <<>>])
+        IN IF met = <<>> /\ outer THEN <<VwAbsentAliases(lefts[i], absent)>> ELSE met])
+
+\* One row per row, the columns Fields gives.
+VwSelect(rows, Fields(_)) == [i \in DOMAIN rows |-> Fields(rows[i])]
+
+\* Two values of one key of an order, each of whose flags is <<descending,
+\* absent first>>: an absent value where the key puts it, two present ones
+\* by D2's comparison, reversed where descending.
+VwKeyCmp(a, b, flags) ==
+    IF ~VwPresent(a) /\ ~VwPresent(b) THEN 0
+    ELSE IF ~VwPresent(a) THEN (IF flags[2] THEN -1 ELSE 1)
+    ELSE IF ~VwPresent(b) THEN (IF flags[2] THEN 1 ELSE -1)
+    ELSE IF flags[1] THEN -VwCmp(a, b) ELSE VwCmp(a, b)
+
+RECURSIVE VwKeysCmp(_, _, _)
+VwKeysCmp(ks, ls, flags) ==
+    IF ks = <<>> THEN 0
+    ELSE LET c == VwKeyCmp(Head(ks), Head(ls), Head(flags))
+         IN IF c # 0 THEN c ELSE VwKeysCmp(Tail(ks), Tail(ls), Tail(flags))
+
+\* rows in the order of the keys Keys gives each, the flags of each key in
+\* flags; rows of equal keys in the order they came in (a stable sort).
+VwOrdered(rows, Keys(_), flags) ==
+    LET keys == [i \in DOMAIN rows |-> Keys(rows[i])]
+        Before(i, j) ==
+            LET c == VwKeysCmp(keys[i], keys[j], flags)
+            IN c < 0 \/ (c = 0 /\ i < j)
+        place == [i \in DOMAIN rows |-> Cardinality({j \in DOMAIN rows : Before(j, i)}) + 1]
+    IN [p \in DOMAIN rows |-> rows[CHOOSE i \in DOMAIN rows : place[i] = p]]
+
+\* The first n rows of rows.
+VwFirst(rows, n) == IF Len(rows) <= n THEN rows ELSE SubSeq(rows, 1, n)
+
+\* The value of a view or of a nest: the first bound rows of rows, each the
+\* record Result makes of it, and the count of them all.
+VwCut(rows, bound, Result(_)) ==
+    LET kept == VwFirst(rows, bound)
+    IN VwRecord(<< <<"rows", VwList([i \in DOMAIN kept |-> Result(kept[i])])>>,
+                   <<"total", VwInt(Len(rows))>> >>)
+
+\* One row per value of the keys By gives, in D2's order of the keys, each
+\* the row Out makes of the group's rows, in the order they came in.
+VwGrouped(rows, By(_), Out(_)) ==
+    LET keys == [i \in DOMAIN rows |-> By(rows[i])]
+        distinct == {keys[i] : i \in DOMAIN rows}
+        order == [k \in 1..Cardinality(distinct) |->
+                     CHOOSE key \in distinct :
+                         Cardinality({other \in distinct : VwValuesCmp(other, key) < 0}) = k - 1]
+        group(key) == VwFlat([i \in DOMAIN rows |-> IF keys[i] = key THEN <<rows[i]>> ELSE <<>>])
+    IN [g \in DOMAIN order |-> Out(group(order[g]))]
+
+\* The values Of gives of rows that are there, in the order of the rows.
+VwPresentOf(rows, Of(_)) ==
+    VwFlat([i \in DOMAIN rows |-> IF VwPresent(Of(rows[i])) THEN <<Of(rows[i])>> ELSE <<>>])
+
+RECURSIVE VwIntegerSum(_)
+VwIntegerSum(values) == IF values = <<>> THEN 0 ELSE Head(values)[2] + VwIntegerSum(Tail(values))
+
+\* The aggregates of a group's rows.
+VwCount(rows) == VwInt(Len(rows))
+VwSum(rows, Of(_)) == VwInt(VwIntegerSum(VwPresentOf(rows, Of)))
+VwLeast(rows, Of(_)) ==
+    LET values == VwRange(VwPresentOf(rows, Of))
+    IN IF values = {} THEN VwAbsent ELSE CHOOSE x \in values : \A y \in values : VwCmp(x, y) # 1
+VwGreatest(rows, Of(_)) ==
+    LET values == VwRange(VwPresentOf(rows, Of))
+    IN IF values = {} THEN VwAbsent ELSE CHOOSE x \in values : \A y \in values : VwCmp(x, y) # -1
+VwNest(rows, Keys(_), flags, bound, Record(_)) == VwCut(VwOrdered(rows, Keys, flags), bound, Record)
+
+(***************************************************************************)
+(* A document of relations (D5). A tuple is a record of the six fields of  *)
+(* relation.rs, each that names a type or a relation a text: [ot, oid, rel, *)
+(* st, sid, sr], object_type, object_id, relation, subject_type,          *)
+(* subject_id and subject_relation. What a relation derives is a set of    *)
+(* <<object, principal>>, a principal <<type, identity>>; the relations    *)
+(* derived so far are a function r from <<object type, relation>>.         *)
+(***************************************************************************)
+
+VwEmptyText == VwText(<<>>)
+
+\* What r holds of the relation rel of objects of the type ot, none where
+\* the document declares no such relation.
+VwHeld(r, ot, rel) == IF <<ot, rel>> \in DOMAIN r THEN r[<<ot, rel>>] ELSE {}
+
+\* The subjects of the relation rel of objects of the type ot that its tuples
+\* name, a set of principals expanded through one of subjects, each
+\* <<type, relation>>.
+VwDirect(tuples, r, ot, rel, subjects) ==
+    UNION {(IF t.sr = VwEmptyText THEN {<<t.oid, <<t.st, t.sid>> >>}
+            ELSE IF <<t.st, t.sr>> \in subjects
+                 THEN {<<t.oid, q[2]>> : q \in {q \in VwHeld(r, t.st, t.sr) : q[1] = t.sid}}
+                 ELSE {})
+           : t \in {t \in VwRange(tuples) : t.ot = ot /\ t.rel = rel}}
+
+\* The subjects of the relation other of the same object.
+VwComputed(r, ot, other) == VwHeld(r, ot, other)
+
+\* The subjects of the relation then of each object the tuples of rel on
+\* this object name.
+VwThrough(tuples, r, ot, rel, then) ==
+    UNION {{<<t.oid, q[2]>> : q \in {q \in VwHeld(r, t.st, then) : q[1] = t.sid}}
+           : t \in {t \in VwRange(tuples) : t.ot = ot /\ t.rel = rel /\ t.sr = VwEmptyText}}
+
+\* Whether the principal of the type vt and the identity v stands in the
+\* relation rel to the object of the type ot whose identity is object.
+VwStands(r, vt, v, ot, object, rel) == <<object, <<vt, VwInt(v)>> >> \in VwHeld(r, ot, rel)
+
+\* The objects of the type ot the principal of the type vt and the identity v
+\* stands in the relation rel to.
+VwStoodIn(r, vt, v, ot, rel) == {p[1] : p \in {p \in VwHeld(r, ot, rel) : p[2] = <<vt, VwInt(v)>>}}
+
+=============================================================================

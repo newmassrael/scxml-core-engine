@@ -268,9 +268,10 @@ fn every_lane_but_rust_refuses_a_view_held_by_name() {
     );
 }
 
-/// docs/adr/0151, D9: the formal model writes no translation of a view's value
-/// before the ADR's own step, so it refuses the variable as that construct. Red if
-/// the model writes `board` as a record nothing computes.
+/// docs/adr/0151, D9: a view with no viewer is a field every expression reads,
+/// which the model does not compute, so it refuses the variable as that construct
+/// (step 4 of the ADR's order, item 28). Red if the model writes `board` as a
+/// record nothing computes.
 #[test]
 fn the_formal_model_refuses_a_view_held() {
     let path = fixtures().join("held_board.scxml");
@@ -283,7 +284,7 @@ fn the_formal_model_refuses_a_view_held() {
         .expect_err("a view held has no translation")
         .to_string();
     assert!(
-        refused.contains("`board` holds the value of a view"),
+        refused.contains("`board` holds the value of a view with no viewer"),
         "the model names the view held:\n{refused}"
     );
 }

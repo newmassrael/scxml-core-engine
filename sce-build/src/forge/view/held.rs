@@ -75,6 +75,10 @@ pub struct ResolvedView {
     /// Each table of the view and of the views it reads, in the order the
     /// documents declare them, with the variable bound to it.
     pub tables: Vec<BoundTable>,
+    /// The view's plan in the reference evaluator's form
+    /// ([`super::reference::plan`]), or why it has none: what the machine's
+    /// model translates the view from (docs/adr/0151, step 4 of its order).
+    pub reference: Result<sce_view_reference::plan::Plan, String>,
 }
 
 /// A table of a view a machine holds and the variable bound to it.
@@ -298,6 +302,7 @@ fn resolve_one(
             key: query.result.key.clone(),
             parameters: !query.parameters.is_empty(),
             tables,
+            reference: super::reference::plan(&typed.plan),
         },
         record,
     ))

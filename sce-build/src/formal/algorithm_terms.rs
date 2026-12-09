@@ -312,6 +312,7 @@ impl Translator<'_> {
             reading: Reading {
                 variables: &vars,
                 unheld: &unheld,
+                viewed: &static_terms::NO_VIEWS,
                 inputs: &[],
                 payload: None,
                 origin: None,
@@ -1735,6 +1736,7 @@ mod tests {
             reading: Reading {
                 variables: &variables,
                 unheld: &unheld,
+                viewed: &static_terms::NO_VIEWS,
                 inputs: &[],
                 payload: None,
                 origin: None,
