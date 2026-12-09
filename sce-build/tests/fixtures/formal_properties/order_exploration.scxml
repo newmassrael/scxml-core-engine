@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0214, D7 and D15: the product of the two machines of
+<!-- docs/adr/0214, D7 and D16: the product of the two machines of
      order_deploy.yaml. A wire holds two events at most, so it may hold a
      first and the second sent with it at once. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"

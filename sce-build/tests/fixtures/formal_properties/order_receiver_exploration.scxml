@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0214, D7 and D15: the receiver of order_deploy.yaml, searched with
+<!-- docs/adr/0214, D7 and D16: the receiver of order_deploy.yaml, searched with
      at most two events arriving, a first or a second at any moment. Judged
      alone each is an event from outside like any other; in a product with
      the sender it comes off the sender's wire. -->

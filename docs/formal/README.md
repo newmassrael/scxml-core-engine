@@ -145,7 +145,7 @@ observer calls no host: an `<sce:action>` of one is refused.
   macrostep it observes began. Three history variables hold them (`sentSoFar`, `cameSoFar`, `cameBefore`), and a
   count of what was sent is held one past the most events that come, which no comparison with what came can tell
   apart from the count itself. An assumption may compare two counts of what came, the order the machine is given
-  events in, and a guarantee two counts of what was sent, the order it sends in (docs/adr/0214, D15): such a
+  events in, and a guarantee two counts of what was sent, the order it sends in (docs/adr/0214, D16): such a
   guarantee reads nothing else and is read at each send out of the session, after the counts as the step that told
   it began (`sentBefore`) and the sends of that step up to it, where no count it compares is held; a run of
   `SentCountsUnheld` says whether the search reached the hold, which a verdict that holds then names (*the most
@@ -513,7 +513,7 @@ that comes is one the assumption lets come. The counts range from 0 to their num
 is found, and a comparison of two counts reads their order alone; an event two members send the receiver is
 refused. An event is read by its name, so the implication holds whatever data it carries
 and over any wire that forges nothing: the bindings' promises of order and receipt are not read. An assumption of the
-order events come in (D15) is discharged by the sender's guarantee of the order it sends in, over the way its sends
+order events come in (D16) is discharged by the sender's guarantee of the order it sends in, over the way its sends
 go where that way keeps the order sent and loses nothing, a wire whose binding declares `ordering: required` and
 `receipt: durable` or a journal the receiver follows where its pool takes every entry: `Counted<n>x<k>` states
 the assumption at the sender's counts where it sent the event that comes, what came of each event the sender sends
