@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "Map and set
+  variables"): a map of texts of 262140 bytes by a number, and a step that puts
+  a text of that bound at a key and reads it back. The text is filled where the
+  machine's scratch holds a value of the map's type and put where the map holds
+  it (docs/adr/0175, D11), so the step runs on a thread whose stack is half the
+  text.
+
+  A document of the C11 channel alone, beside its driver
+  `integration/test_a_wide_map_value_is_put_where_the_map_holds_it.c`: it measures where a C11 machine
+  holds the value a put writes, which no other lane builds beside its place.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static"
+       name="a_wide_map_value_is_put_where_the_map_holds_it">
+  <datamodel>
+    <data id="names" sce:type="map&lt;uint32, string[262140]&gt;[2]"/>
+    <data id="title" sce:type="string[262140]" expr="'wide'"/>
+    <data id="copy" sce:type="string[262140]" expr="''" sce:direction="out"/>
+    <data id="count" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="put" type="internal">
+      <sce:put target="names" key="1" expr="title"/>
+      <assign location="count" expr="len(names)"/>
+      <assign location="copy" expr="names[1]"/>
+    </transition>
+  </state>
+</scxml>
