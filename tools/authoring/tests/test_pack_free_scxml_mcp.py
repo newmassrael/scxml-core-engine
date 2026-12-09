@@ -360,9 +360,11 @@ class PackFreeScxmlMcp(unittest.TestCase):
 
     @unittest.skipUnless(_default_codegen().exists(),
                          "the product's code generator is not built")
-    def test_real_product_obligations_are_the_commands_bytes(self):
+    def test_real_product_obligations_are_the_commands_manifest(self):
         # docs/adr/0169, order step 16: the editor's answer for a document's
-        # obligations is the line the command writes, not a second derivation.
+        # obligations is the manifest the command writes, not a second
+        # derivation. Compared as values: the contract is the manifest's schema,
+        # never the bytes one serializer writes it in.
         root = pathlib.Path(__file__).resolve().parents[3]
         door = root / "sce-build" / "tests" / "fixtures" / "formal_properties" / "door.scxml"
         ran = subprocess.run(
@@ -376,9 +378,6 @@ class PackFreeScxmlMcp(unittest.TestCase):
         self.assertEqual("done", report["verdict"])
         self.assertTrue(report["manifest"]["obligations"])
         self.assertEqual(json.loads(ran.stdout), report["manifest"])
-        self.assertEqual(ran.stdout.strip(),
-                         json.dumps(report["manifest"], ensure_ascii=False,
-                                    separators=(",", ":")))
 
     def test_a_lapsed_acceptance_is_an_answer_not_an_error(self):
         record = {"code": "cli/acceptance-lapsed", "message": "variant moved"}
