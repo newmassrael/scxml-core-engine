@@ -6407,6 +6407,9 @@ fn render_c11(
         .joined
         .max(native.joined)
         .max(seam_call_sites.joined);
+    // docs/adr/0175, D11: what each call of a seam is handed and answers,
+    // held in the machine's scratch.
+    let seam_calls = crate::forge::seam_call::c11_seam_calls_member(model, &seam_call_sites);
     let static_scratch_members: Vec<String> = static_lowering
         .scratch
         .as_ref()
@@ -6414,6 +6417,7 @@ fn render_c11(
         .unwrap_or_default()
         .into_iter()
         .chain(crate::forge::static_lowering::c11_joined_member(joined))
+        .chain(seam_calls.clone())
         .collect();
 
     let header_tmpl = env
@@ -6452,13 +6456,17 @@ fn render_c11(
     // transitions beside its tables, from the plan of its effects; any other
     // is printed over its tables alone.
     // A value the deployment supplies is a variable the machine holds as much as
-    // one of its own (docs/adr/0109, D12), and the buffer for joins is storage
-    // of its scratch (docs/adr/0175, D11), which the lean machine keeps none of.
+    // one of its own (docs/adr/0109, D12), and the buffer for joins and what a
+    // call of a seam is handed are storage of its scratch (docs/adr/0175, D11),
+    // which the lean machine keeps none of.
     let compiled = c11_compiled_machine(
         model,
         &model_lowered,
         payload.active,
-        !static_lowering.fields.is_empty() || static_lowering.deployment.is_some() || joined > 0,
+        !static_lowering.fields.is_empty()
+            || static_lowering.deployment.is_some()
+            || joined > 0
+            || seam_calls.is_some(),
     );
     model_lowered.into_artifact_coordinates();
     let model_val = minijinja::Value::from_serialize(&model_lowered);

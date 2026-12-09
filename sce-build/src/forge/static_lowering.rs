@@ -24566,22 +24566,10 @@ pub(crate) fn c11_put(wholes: Option<&CWholes>, dest: &str, value: &str) -> Stri
         ),
         // As `<T>_of` fills the buffer: the text up to the bound, the rest
         // zero.
-        Some(CWhole::Text { capacity, text, .. }) => format!(
-            "{{ const char *const sce_text_ = {text}; size_t sce_at_ = 0u; \
-             for (; sce_at_ < {capacity}u && sce_text_[sce_at_] != '\\0'; ++sce_at_) {{ \
-             ({dest}).{C_BUFFER_TEXT}[sce_at_] = sce_text_[sce_at_]; }} \
-             memset(&({dest}).{C_BUFFER_TEXT}[sce_at_], 0, sizeof(({dest}).{C_BUFFER_TEXT}) - sce_at_); }}"
-        ),
+        Some(CWhole::Text { capacity, text, .. }) => c11_fill_text(dest, capacity, &text),
         // As `<T>_of` fills the buffer: the bytes up to the bound, the rest
         // zero, and their count.
-        Some(CWhole::Bytes { capacity, view, .. }) => format!(
-            "{{ const sce_forge_bytes_view_t sce_bytes_ = {view}; \
-             const size_t sce_held_ = sce_bytes_.len < {capacity}u ? sce_bytes_.len : {capacity}u; \
-             for (size_t sce_at_ = 0u; sce_at_ < sce_held_; ++sce_at_) {{ \
-             ({dest}).data[sce_at_] = sce_bytes_.data[sce_at_]; }} \
-             memset(&({dest}).data[sce_held_], 0, sizeof(({dest}).data) - sce_held_); \
-             ({dest}).len = sce_held_; }}"
-        ),
+        Some(CWhole::Bytes { capacity, view, .. }) => c11_fill_bytes(dest, capacity, &view),
         Some(CWhole::Present { value: present, .. }) => format!(
             "{zeroed} {} ({dest}).present = true;",
             put(&format!("({dest}).value"), &present)
@@ -24628,6 +24616,34 @@ pub(crate) fn c11_put(wholes: Option<&CWholes>, dest: &str, value: &str) -> Stri
         }
         Some(CWhole::Made { function, from, .. }) => format!("{function}(&({dest}), &{from});"),
     }
+}
+
+/// The statements that fill the buffer of a text of at most `capacity` bytes
+/// at `dest` where it stands from the characters `text` points at, as
+/// `<T>_of` fills one ([`c_string_storage_def`]): the characters up to the
+/// bound, the rest of the buffer zero (docs/adr/0175, D11). A block of its own.
+pub(crate) fn c11_fill_text(dest: &str, capacity: u32, text: &str) -> String {
+    format!(
+        "{{ const char *const sce_text_ = {text}; size_t sce_at_ = 0u; \
+         for (; sce_at_ < {capacity}u && sce_text_[sce_at_] != '\\0'; ++sce_at_) {{ \
+         ({dest}).{C_BUFFER_TEXT}[sce_at_] = sce_text_[sce_at_]; }} \
+         memset(&({dest}).{C_BUFFER_TEXT}[sce_at_], 0, sizeof(({dest}).{C_BUFFER_TEXT}) - sce_at_); }}"
+    )
+}
+
+/// The statements that fill the buffer of a byte string of at most
+/// `capacity` bytes at `dest` where it stands from the view `view`, as
+/// `<T>_of` fills one: the bytes up to the bound, the rest zero, and their
+/// count (docs/adr/0175, D11). A block of its own.
+pub(crate) fn c11_fill_bytes(dest: &str, capacity: u32, view: &str) -> String {
+    format!(
+        "{{ const sce_forge_bytes_view_t sce_bytes_ = {view}; \
+         const size_t sce_held_ = sce_bytes_.len < {capacity}u ? sce_bytes_.len : {capacity}u; \
+         for (size_t sce_at_ = 0u; sce_at_ < sce_held_; ++sce_at_) {{ \
+         ({dest}).data[sce_at_] = sce_bytes_.data[sce_at_]; }} \
+         memset(&({dest}).data[sce_held_], 0, sizeof(({dest}).data) - sce_held_); \
+         ({dest}).len = sce_held_; }}"
+    )
 }
 
 impl CWhole {

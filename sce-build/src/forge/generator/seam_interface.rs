@@ -806,10 +806,11 @@ pub(crate) struct SeamCList {
     pub ty: String,
     /// The most elements it holds.
     pub bound: u32,
-    /// For a list of texts, the function that fills the buffer of one
-    /// element from its characters ([`seam_c_sequence`]); `None` for a list
-    /// of numbers, each copied as it is.
-    pub of: Option<String>,
+    /// For a list of texts, the most bytes of each element's buffer, which
+    /// a C11 machine fills where the list stands from its characters, as
+    /// [`seam_c_sequence`]'s function would (docs/adr/0175, D11); `None` for
+    /// a list of numbers, each copied as it is.
+    pub text: Option<u32>,
 }
 
 /// The struct the header of the seam `m` holds a list of a count of `ty` in
@@ -820,7 +821,10 @@ pub(crate) fn seam_c_list(m: &SeamModel, ty: &ValueType) -> Option<SeamCList> {
         TypeOf::List { elem, max } if !fixed(max) => Some(SeamCList {
             ty: CNames::of(m).list(elem, max.max),
             bound: max.max,
-            of: seam_c_sequence(m, elem).map(|(_, of)| of),
+            text: match &**elem {
+                TypeOf::Text { max } => Some(max.max),
+                _ => None,
+            },
         }),
         _ => None,
     }

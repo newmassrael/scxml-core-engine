@@ -789,14 +789,20 @@ fn the_c11_machine_calls_the_operation_through_its_hosts_caller() {
     for needle in [
         "#include \"stock.h\"\n#ifndef SCE_SEAM_CHECKED_CALLS\n#error ",
         "    stock_caller_t *(*stock)(void *user_data);\n",
+        // The argument and the answer are held in the machine's scratch, never
+        // in a local of the start (docs/adr/0175, D11).
+        "        struct { uint16_t a0; uint16_t result; } start_reserve;\n",
+        "    } seam_calls;\n",
         "SCE_SM_FN static void caller_start_seam_call_reserve(caller_t *sm) {\n    \
-         const uint16_t sce_arg_0 = ",
+         sm->scratch.seam_calls.start_reserve.a0 = ",
         "    sce_seam_fault_t sce_fault = { SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u };\n    \
-         uint16_t sce_result;\n",
+         memset(&(sm->scratch.seam_calls.start_reserve.result), 0, \
+         sizeof(sm->scratch.seam_calls.start_reserve.result));\n",
         "const bool sce_kept = stock_call_reserve(sm->actions.stock(sm->actions.user_data), \
-         sce_arg_0, &sce_result, &sce_fault);",
+         sm->scratch.seam_calls.start_reserve.a0, \
+         &(sm->scratch.seam_calls.start_reserve.result), &sce_fault);",
         "caller_invoke_reserve_result_t sce_record;",
-        "sce_record.result = sce_result;",
+        "sce_record.result = sm->scratch.seam_calls.start_reserve.result;",
         "if (caller_invoke_reserve_result_wire(&sce_record, sm->scratch.answer, \
          sizeof(sm->scratch.answer))) {",
         "deliver_seam_call_outcome(sm, \"done.invoke.reserve\", \"reserve\",",
@@ -815,6 +821,8 @@ fn the_c11_machine_calls_the_operation_through_its_hosts_caller() {
         );
     }
     for absent in [
+        "sce_arg_0",
+        "sce_result",
         "sce/request_field.h",
         "caller_reserve_request_t",
         "caller_complete_reserve",
@@ -850,10 +858,12 @@ fn a_c11_action_calls_an_operation_of_no_result_through_the_hosts_caller() {
         generated_c11_beside(BESIDE_STOCK, &actor(RELEASE)).expect("the C11 machine is written");
     for needle in [
         "    stock_caller_t *(*stock)(void *user_data);\n",
-        "{ const uint16_t sce_arg_0 = ",
+        "{ sm->scratch.seam_calls.act_stock_call_release.a0 = ",
         "sce_seam_fault_t sce_fault = { SCE_SEAM_FAULT_NONE, NULL, NULL, NULL, 0u, 0u }; \
-         if (!stock_call_release(sm->actions.stock(sm->actions.user_data), sce_arg_0, \
+         if (!stock_call_release(sm->actions.stock(sm->actions.user_data), \
+         sm->scratch.seam_calls.act_stock_call_release.a0, \
          &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
+        "        struct { uint16_t a0; } act_stock_call_release;\n",
         "SCE_SM_FN static SCE_C_UNUSED void raise_seam_breach(caller_t *sm, \
          const sce_seam_fault_t *fault) {",
         "if (SCE_SCRATCH_RESERVE(message, 86u) &&",
@@ -1212,14 +1222,17 @@ fn the_c11_machine_passes_an_enumeration_as_the_value_it_is() {
         .expect("the C11 machine is written");
     for needle in [
         "    relay_caller_t *(*relay)(void *user_data);\n",
-        "    const Priority_t sce_arg_0 = ",
-        "    TxResult_t sce_result;\n",
+        "    sm->scratch.seam_calls.start_send.a0 = ",
+        "        struct { Priority_t a0; TxResult_t result; } start_send;\n",
         "const bool sce_kept = relay_call_send(sm->actions.relay(sm->actions.user_data), \
-         sce_arg_0, &sce_result, &sce_fault);",
+         sm->scratch.seam_calls.start_send.a0, &(sm->scratch.seam_calls.start_send.result), \
+         &sce_fault);",
         "    tx_result_enum_t result;\n",
-        "sce_record.result = sce_result;",
-        "{ const Priority_t sce_arg_0 = ",
-        "if (!relay_call_mark(sm->actions.relay(sm->actions.user_data), sce_arg_0, \
+        "sce_record.result = sm->scratch.seam_calls.start_send.result;",
+        "{ sm->scratch.seam_calls.act_relay_call_mark.a0 = ",
+        "        struct { Priority_t a0; } act_relay_call_mark;\n",
+        "if (!relay_call_mark(sm->actions.relay(sm->actions.user_data), \
+         sm->scratch.seam_calls.act_relay_call_mark.a0, \
          &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
     ] {
         assert!(
@@ -1498,20 +1511,39 @@ fn the_c11_machine_lends_a_byte_string_and_a_text_to_the_seam() {
     )
     .expect("the C11 machine is written");
     for needle in [
-        "    const sce_static_string_8_t sce_arg_0 = sce_static_string_8_of(",
-        "    const sce_static_bytes_4_t sce_arg_1 = sce_static_bytes_4_of(",
-        "    sce_static_string_16_t sce_result;\n",
+        // Each is filled where the machine holds the call's arguments, never
+        // made in a frame and copied (docs/adr/0175, D11).
+        "        struct { sce_static_string_8_t a0; sce_static_bytes_4_t a1; \
+         sce_static_string_16_t result; } start_call;\n",
+        "        struct { sce_static_string_8_t a0; sce_static_bytes_4_t a1; } \
+         act_stamp_call_note;\n",
+        "(sm->scratch.seam_calls.start_call.a0).data[sce_at_] = sce_text_[sce_at_];",
+        "(sm->scratch.seam_calls.start_call.a1).len = sce_held_;",
         "const bool sce_kept = stamp_call_tag(sm->actions.stamp(sm->actions.user_data), \
-         &sce_arg_0, &sce_arg_1, &sce_result, &sce_fault);",
-        "sce_result.data[sizeof(sce_result.data) - 1u] = '\\0'; \
-         sce_record.result = sce_result.data;",
-        "{ const sce_static_string_8_t sce_arg_0 = sce_static_string_8_of(",
-        "if (!stamp_call_note(sm->actions.stamp(sm->actions.user_data), &sce_arg_0, &sce_arg_1, \
+         &sm->scratch.seam_calls.start_call.a0, &sm->scratch.seam_calls.start_call.a1, \
+         &(sm->scratch.seam_calls.start_call.result), &sce_fault);",
+        "sm->scratch.seam_calls.start_call.result.data[\
+         sizeof(sm->scratch.seam_calls.start_call.result.data) - 1u] = '\\0'; \
+         sce_record.result = sm->scratch.seam_calls.start_call.result.data;",
+        "(sm->scratch.seam_calls.act_stamp_call_note.a0).data[sce_at_] = sce_text_[sce_at_];",
+        "if (!stamp_call_note(sm->actions.stamp(sm->actions.user_data), \
+         &sm->scratch.seam_calls.act_stamp_call_note.a0, \
+         &sm->scratch.seam_calls.act_stamp_call_note.a1, \
          &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
     ] {
         assert!(
             tag.contains(needle),
             "the machine writes `{needle}`:\n{tag}"
+        );
+    }
+    for absent in [
+        "sce_static_string_8_of(",
+        "sce_static_bytes_4_of(",
+        "sce_arg_",
+    ] {
+        assert!(
+            !tag.contains(absent),
+            "no argument is made in a frame and copied: `{absent}`\n{tag}"
         );
     }
     let pack = generated_c11_beside(
@@ -1520,13 +1552,17 @@ fn the_c11_machine_lends_a_byte_string_and_a_text_to_the_seam() {
     )
     .expect("the C11 machine is written");
     for needle in [
-        "    sce_static_bytes_4_t sce_result;\n",
+        "        struct { sce_static_string_8_t a0; sce_static_bytes_4_t result; } start_call;\n",
         "const bool sce_kept = stamp_call_pack(sm->actions.stamp(sm->actions.user_data), \
-         &sce_arg_0, &sce_result, &sce_fault);",
-        "sce_record.result_len = sce_result.len; memcpy(sce_record.result, sce_result.data, \
-         sce_result.len < sizeof(sce_record.result) ? sce_result.len : \
-         sizeof(sce_record.result));",
-        "if (!stamp_call_note(sm->actions.stamp(sm->actions.user_data), &sce_arg_0, &sce_arg_1, \
+         &sm->scratch.seam_calls.start_call.a0, \
+         &(sm->scratch.seam_calls.start_call.result), &sce_fault);",
+        "sce_record.result_len = sm->scratch.seam_calls.start_call.result.len; \
+         memcpy(sce_record.result, sm->scratch.seam_calls.start_call.result.data, \
+         sm->scratch.seam_calls.start_call.result.len < sizeof(sce_record.result) ? \
+         sm->scratch.seam_calls.start_call.result.len : sizeof(sce_record.result));",
+        "if (!stamp_call_note(sm->actions.stamp(sm->actions.user_data), \
+         &sm->scratch.seam_calls.act_stamp_call_note.a0, \
+         &sm->scratch.seam_calls.act_stamp_call_note.a1, \
          &sce_fault)) { raise_seam_breach(sm, &sce_fault); return; } }",
     ] {
         assert!(

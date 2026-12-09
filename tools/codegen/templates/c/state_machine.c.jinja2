@@ -4782,9 +4782,11 @@ SCE_SM_FN static void deliver_seam_call_outcome({{ csym_prefix }}{{ model.name }
 /* docs/adr/0170: start `<invoke type="sce:seam" id="{{ invoke_id }}">`, the call of
    `{{ site.written }}`. The machine makes the call itself, through the seam's
    checked caller its host answers, each argument handed in the type the seam's
-   header takes it in, and the call returns before the start does: what the
-   operation answered is queued as `done.invoke.{{ invoke_id }}`, and a call that
-   broke the operation's contract as error.seam.contract or error.seam.timeout.
+   header takes it in, held with what the operation answers where the machine
+   holds the call's storage (docs/adr/0175, D11), and the call returns before
+   the start does: what the operation answered is queued as
+   `done.invoke.{{ invoke_id }}`, and a call that broke the operation's contract
+   as error.seam.contract or error.seam.timeout.
    Nothing the body was lent is held past the call. */
 SCE_SM_FN static void {{ site.function }}({{ csym_prefix }}{{ model.name }}_t *sm) {
 {% if site.can_fail %}
@@ -4803,9 +4805,8 @@ SCE_SM_FN static void {{ site.function }}({{ csym_prefix }}{{ model.name }}_t *s
     }
 {% endif %}
     sce_seam_fault_t sce_fault = {{ site.no_fault }};
-    {{ site.result_type }} sce_result;
-    memset(&sce_result, 0, sizeof(sce_result));
-    const bool sce_kept = {{ site.call }}({{ site.caller }}{{ site.args }}, &sce_result, &sce_fault);
+    memset(&({{ site.result }}), 0, sizeof({{ site.result }}));
+    const bool sce_kept = {{ site.call }}({{ site.caller }}{{ site.args }}, &({{ site.result }}), &sce_fault);
     {
         /* sce-scratch-activity: host_answer */
         /* docs/adr/0086, section 8.5 (d): the outcome is written into the
