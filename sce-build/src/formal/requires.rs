@@ -424,11 +424,10 @@ mod tests {
     /// Every connector a row names.
     fn connectors() -> Vec<&'static Connector> {
         ROWS.iter()
-            .filter_map(|row| match row.derived {
-                Derived::Binding(declared) => Some(declared),
-                Derived::Waits(_) => None,
+            .flat_map(|row| match row.derived {
+                Derived::Binding(declared) => declared,
+                Derived::Waits(_) => &[],
             })
-            .flatten()
             .map(|declared| declared.connector)
             .collect()
     }

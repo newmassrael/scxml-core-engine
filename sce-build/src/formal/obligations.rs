@@ -542,7 +542,7 @@ fn is_deployment(path: &Path) -> bool {
 /// `path`, given as `shown`, name (docs/adr/0169, D3): of each binding, in
 /// the order of its device, its machine and its target, each configuration
 /// TLC checks each connector its declarations name at, where the binding
-/// takes it. A deployment its parser refuses has none.
+/// takes it; or the parser's refusal of the deployment.
 fn deployment_obligations(
     path: &Path,
     shown: &str,
