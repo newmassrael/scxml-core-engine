@@ -947,7 +947,7 @@ impl Runner<'_> {
         if !self.written.reads_order_of_sends() {
             return Ok(holding);
         }
-        // docs/adr/0214, D15: a guarantee of the order of sends is read where
+        // docs/adr/0214, D16: a guarantee of the order of sends is read where
         // no count it compares is held, and a search that reached the hold
         // judged nothing past it.
         let answer = self.run(Spec::Safe, Check::Invariant(SENT_COUNTS_UNHELD))?;
@@ -1166,7 +1166,7 @@ impl Runner<'_> {
 
 /// The bound a search that reached the hold of a count a guarantee of the
 /// order of sends compares is named by, the most events that come being
-/// `most` (docs/adr/0214, D15).
+/// `most` (docs/adr/0214, D16).
 fn order_hold(most: u32) -> String {
     format!("the most sends of an event an order of sends counts ({most})")
 }
@@ -1969,7 +1969,7 @@ mod tests {
         assert_eq!(within_named(violated.clone(), &named), violated);
     }
 
-    /// docs/adr/0214, D15: a search in which a count a guarantee of the order
+    /// docs/adr/0214, D16: a search in which a count a guarantee of the order
     /// of sends compares reached its hold names that hold, by the most
     /// events that come, beside the bounds it reached already. Turns red if
     /// the hold is named by other words or another number, or named in place

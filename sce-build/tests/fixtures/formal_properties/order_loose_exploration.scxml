@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0214, D7 and D15: the product of the two machines of
+<!-- docs/adr/0214, D7 and D16: the product of the two machines of
      order_loose_deploy.yaml, a wire holding two events at most, which it may
      give in another order than sent or lose. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"

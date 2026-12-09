@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0214, D9 and D15: what the line of order_deploy.yaml promises:
+<!-- docs/adr/0214, D9 and D16: what the line of order_deploy.yaml promises:
      the receiver never breaks (ORDER-1). By composition the receiver keeps it
      under its assumption of the order it is given, which the sender's
      guarantee of the order it sends in discharges, read where it sent the

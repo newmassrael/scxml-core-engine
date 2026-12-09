@@ -1,4 +1,4 @@
-# docs/adr/0214, D6 and D15: order_deploy.yaml with a binding that promises
+# docs/adr/0214, D6 and D16: order_deploy.yaml with a binding that promises
 # neither the order sent nor a durable receipt: the wire may give the
 # receiver a second before the first sent with it, or lose the first.
 version: "1.0"

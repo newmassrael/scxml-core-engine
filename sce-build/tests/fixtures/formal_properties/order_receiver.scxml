@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- docs/adr/0214, D15: a receiver that counts the firsts it holds open
+<!-- docs/adr/0214, D16: a receiver that counts the firsts it holds open
      (`open`, which it publishes) and closes one with each second. A second
      that comes while none is open breaks it: what it assumes in
      order_receiver_properties.scxml is that a second comes only after more
