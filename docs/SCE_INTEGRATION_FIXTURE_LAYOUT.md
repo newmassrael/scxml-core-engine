@@ -789,6 +789,29 @@ refused every delayed dynamic target. Expected: `internalNow`,
 `commErrors` 4 (the stranger and the session nothing invoked, each at once and
 delayed), `execErrors` 2, the six `after*` 0, ending in `done`.
 
+`a_session_is_reached_by_its_id_written_or_computed` covers W3C C.1 on a target that names a
+session by its id, `#_scxml_<id>` or a published `sce://scxml/<id>`: it
+reaches the sender, its parent or a running child, read by one function in
+every lane whether it is written in `target` or computed by `targetexpr`
+(docs/adr/0214, the amendment of 2026-12-09), and any other session is
+error.communication, which ends its block. The parent invokes `kidA` and
+`kidB` and keeps each child's origin. It reaches itself by the written bare
+`#_scxml_`, by its id computed and by its location computed; `kidA` reaches
+the parent by its id and its location, both computed from what the parent
+handed it; the parent reaches `kidA` by its origin; `kidA` cannot reach
+`kidB`, its sibling. A written `#_scxml_nosuch`, `sce://scxml/nosuch`,
+`sce://scxml/%C3%A9t%C3%A9` (a text, and no session's id), `sce://scxml/%FF`
+(no text) and the bare `sce://scxml/`, and a computed `'#_scxml_kidA'` (an
+invoke id names no session), each raise error.communication. Before
+2026-12-09 every generated lane compared a written `#_scxml_<id>` with its
+own id and refused any other, so neither the parent nor a child was reached by
+it; the C++ machine with no script engine refused even its own id; C read
+`#_scxml_<invokeid>` as the invocation; a written location had no branch of
+its own; and the Interpreter reached any session the process ran. Expected:
+`selfBare`, `selfNamed`, `selfLocated`, `parentNamed`, `parentLocated`,
+`childLocated` and `siblingRefused` 1, `siblingReached` 0, `commErrors` 6,
+the six `after*` 0, ending in `done`.
+
 `a_delayed_http_send_is_posted_when_due` covers W3C §6.2.4 and C.2: a delay is
 a property of the send, not of the processor it names, so a delayed
 `<send type="BasicHTTPEventProcessor">` is POSTed when the delay has elapsed —

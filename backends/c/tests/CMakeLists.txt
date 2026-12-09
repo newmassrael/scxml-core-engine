@@ -2456,6 +2456,31 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # W3C SCXML C.1: a session is reached by its id, written or computed, when
+    # it is the sender, its parent or a running child, and by nothing else.
+    sce_generate_static_integration_c_test(a_session_is_reached_by_its_id_written_or_computed "${SCE_C_INTEGRATION_GENERATED_DIR}")
+
+    add_executable(sce_c_integration_a_session_is_reached_by_its_id_written_or_computed
+        integration/test_a_session_is_reached_by_its_id_written_or_computed.c
+        ${INTEGRATION_C_TEST_a_session_is_reached_by_its_id_written_or_computed_SOURCES}
+    )
+    sce_c_link_runtime(sce_c_integration_a_session_is_reached_by_its_id_written_or_computed)
+    target_include_directories(sce_c_integration_a_session_is_reached_by_its_id_written_or_computed PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+    )
+    set_target_properties(sce_c_integration_a_session_is_reached_by_its_id_written_or_computed PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_session_is_reached_by_its_id_written_or_computed
+        COMMAND sce_c_integration_a_session_is_reached_by_its_id_written_or_computed
+    )
+    set_tests_properties(c11_integration_a_session_is_reached_by_its_id_written_or_computed PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # W3C SCXML 6.2.4 + C.2: a delay is a property of the send, not of the
     # processor it names — a delayed BasicHTTP send is POSTed when due, and
     # <cancel> reaches it while it waits. The runner is its own listener on

@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  W3C SCXML C.1: a target that names a session by its id, `#_scxml_<id>` or
+  the location a session publishes, `sce://scxml/<id>`, reaches the sender
+  itself, the session that invoked it, or a running child it invoked; any other
+  session is one the processor cannot dispatch to, error.communication, and
+  the error ends the block (4.9). It is read by one function in every lane,
+  written in `target` or computed by `targetexpr` alike (docs/adr/0214, the
+  amendment of 2026-12-09); tests/send_target/session_target_cases.json holds
+  how the text is read, and this document what the engines then reach.
+
+  This session invokes `kidA` and `kidB`, handing each its own id and
+  location. Each greets it through `#_parent`, and this session keeps each
+  child's `_event.origin`.
+
+    selfBare        1 - the written `#_scxml_` names this session (test 190);
+    selfNamed       1 - `'#_scxml_' + _sessionid` computed names it too;
+    selfLocated     1 - and so does its published location, computed;
+    parentNamed     1 - `kidA` reached this session by `'#_scxml_' + id`;
+    parentLocated   1 - and by its location;
+    childLocated    1 - `kidA`'s origin reached `kidA`, which answered;
+    siblingRefused  1 - `kidB`'s location, sent to by `kidA`, is a session
+                        `kidA` cannot reach: error.communication in `kidA`;
+    siblingReached  0 - so `kidB` never heard from `kidA`;
+    commErrors      6 - the written `#_scxml_nosuch`, `sce://scxml/nosuch`,
+                        `sce://scxml/%C3%A9t%C3%A9` (a text, and no session's
+                        id), `sce://scxml/%FF` (no text), the bare
+                        `sce://scxml/`, and the computed `'#_scxml_kidA'`
+                        (an invoke id names no session);
+    the six after* 0 - each of those ended its block;
+    ending in `done`.
+
+  This fixture is the canonical source for every channel; see
+  docs/SCE_INTEGRATION_FIXTURE_LAYOUT.md for the per-backend test locations.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0" datamodel="ecmascript" initial="run"
+       name="a_session_is_reached_by_its_id_written_or_computed">
+  <datamodel>
+    <data id="selfBare" expr="0"/>
+    <data id="selfNamed" expr="0"/>
+    <data id="selfLocated" expr="0"/>
+    <data id="parentNamed" expr="0"/>
+    <data id="parentLocated" expr="0"/>
+    <data id="childLocated" expr="0"/>
+    <data id="siblingRefused" expr="0"/>
+    <data id="siblingReached" expr="0"/>
+    <data id="commErrors" expr="0"/>
+    <data id="afterMissing" expr="0"/>
+    <data id="afterMissingLocated" expr="0"/>
+    <data id="afterNonAscii" expr="0"/>
+    <data id="afterNotText" expr="0"/>
+    <data id="afterBarePrefix" expr="0"/>
+    <data id="afterInvokeName" expr="0"/>
+    <data id="greetings" expr="0"/>
+    <data id="addrA" expr="''"/>
+    <data id="addrB" expr="''"/>
+  </datamodel>
+
+  <state id="run">
+    <onentry>
+      <send target="#_scxml_" event="selfBare"/>
+      <send targetexpr="'#_scxml_' + _sessionid" event="selfNamed"/>
+      <send targetexpr="_ioprocessors['scxml'].location" event="selfLocated"/>
+    </onentry>
+    <onentry>
+      <send target="#_scxml_nosuch" event="lost"/>
+      <assign location="afterMissing" expr="1"/>
+    </onentry>
+    <onentry>
+      <send target="sce://scxml/nosuch" event="lost"/>
+      <assign location="afterMissingLocated" expr="1"/>
+    </onentry>
+    <onentry>
+      <send target="sce://scxml/%C3%A9t%C3%A9" event="lost"/>
+      <assign location="afterNonAscii" expr="1"/>
+    </onentry>
+    <onentry>
+      <send target="sce://scxml/%FF" event="lost"/>
+      <assign location="afterNotText" expr="1"/>
+    </onentry>
+    <onentry>
+      <send target="sce://scxml/" event="lost"/>
+      <assign location="afterBarePrefix" expr="1"/>
+    </onentry>
+    <onentry>
+      <send targetexpr="'#_scxml_kidA'" event="lost"/>
+      <assign location="afterInvokeName" expr="1"/>
+    </onentry>
+
+    <invoke type="scxml" id="kidA">
+      <param name="parentName" expr="_sessionid"/>
+      <param name="parentAddr" expr="_ioprocessors['scxml'].location"/>
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+               datamodel="ecmascript" initial="wait">
+          <datamodel>
+            <data id="parentName" expr="''"/>
+            <data id="parentAddr" expr="''"/>
+          </datamodel>
+          <state id="wait">
+            <onentry>
+              <send target="#_parent" event="helloA"/>
+              <send targetexpr="'#_scxml_' + parentName" event="upNamed"/>
+              <send targetexpr="parentAddr" event="upLocated"/>
+            </onentry>
+            <transition event="down">
+              <send target="#_parent" event="downAck"/>
+            </transition>
+            <transition event="tryB">
+              <send targetexpr="_event.data.addr" event="lost"/>
+            </transition>
+            <transition event="error.communication">
+              <send target="#_parent" event="siblingRefused"/>
+            </transition>
+          </state>
+        </scxml>
+      </content>
+    </invoke>
+
+    <invoke type="scxml" id="kidB">
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+               datamodel="ecmascript" initial="wait">
+          <state id="wait">
+            <onentry>
+              <send target="#_parent" event="helloB"/>
+            </onentry>
+            <transition event="lost">
+              <send target="#_parent" event="siblingReached"/>
+            </transition>
+          </state>
+        </scxml>
+      </content>
+    </invoke>
+
+    <transition event="error.communication">
+      <assign location="commErrors" expr="commErrors + 1"/>
+    </transition>
+    <transition event="selfBare">
+      <assign location="selfBare" expr="selfBare + 1"/>
+    </transition>
+    <transition event="selfNamed">
+      <assign location="selfNamed" expr="selfNamed + 1"/>
+    </transition>
+    <transition event="selfLocated">
+      <assign location="selfLocated" expr="selfLocated + 1"/>
+    </transition>
+    <transition event="upNamed">
+      <assign location="parentNamed" expr="parentNamed + 1"/>
+    </transition>
+    <transition event="upLocated">
+      <assign location="parentLocated" expr="parentLocated + 1"/>
+    </transition>
+    <transition event="downAck">
+      <assign location="childLocated" expr="childLocated + 1"/>
+    </transition>
+    <transition event="siblingRefused">
+      <assign location="siblingRefused" expr="siblingRefused + 1"/>
+    </transition>
+    <transition event="siblingReached">
+      <assign location="siblingReached" expr="siblingReached + 1"/>
+    </transition>
+    <transition event="helloA">
+      <assign location="addrA" expr="_event.origin"/>
+      <assign location="greetings" expr="greetings + 1"/>
+      <if cond="greetings === 2">
+        <raise event="greeted"/>
+      </if>
+    </transition>
+    <transition event="helloB">
+      <assign location="addrB" expr="_event.origin"/>
+      <assign location="greetings" expr="greetings + 1"/>
+      <if cond="greetings === 2">
+        <raise event="greeted"/>
+      </if>
+    </transition>
+    <transition event="greeted">
+      <send targetexpr="addrA" event="down"/>
+      <send target="#_kidA" event="tryB">
+        <param name="addr" expr="addrB"/>
+      </send>
+      <send event="settle" delay="300ms"/>
+    </transition>
+    <transition event="settle" target="done"/>
+  </state>
+
+  <final id="done"/>
+</scxml>

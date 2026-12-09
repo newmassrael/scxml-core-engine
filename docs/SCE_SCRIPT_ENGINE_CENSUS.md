@@ -98,15 +98,15 @@ reword.
 ```census
 documents-floor 700
 documents-judged-floor 450
-engine-documents 284
+engine-documents 285
 native-prefix-documents 2
-datamodel-variable-init 527
+datamodel-variable-init 545
 transition-guard 270
-assign-action 454
-child-invoke-needs-script-engine 66
+assign-action 473
+child-invoke-needs-script-engine 68
 log-expr 36
-send-param-expr 49
-send-dynamic-attr 102
+send-param-expr 50
+send-dynamic-attr 106
 send-content-expr 1
 foreach-action 20
 static-invoke-namelist 12
@@ -114,7 +114,7 @@ donedata-param 10
 donedata-content 5
 inline-script-action 3
 send-namelist 10
-if-condition 26
+if-condition 28
 elseif-condition 4
 global-script 3
 mesh-rpc-srcexpr 3
@@ -129,6 +129,17 @@ means editing this table in the same commit that causes it. A row whose
 population reaches zero is removed in the commit that empties it, because
 a ceiling nothing can breach is indistinguishable from one whose key was
 never spelled correctly.
+
+⚠ **2026-12-09, deliberately:**
+`integration_resources/a_session_is_reached_by_its_id_written_or_computed/` (one engine document with two inline
+children: eighteen data items, nineteen assigns, two `<if>`s, four `targetexpr`
+sends and one `<send>` `<param>` that reads the datamodel) raises
+`engine-documents` by one (284 to 285), `datamodel-variable-init` by eighteen
+(527 to 545), `assign-action` by nineteen (454 to 473), `send-dynamic-attr` by
+four (102 to 106), `if-condition` by two (26 to 28), `send-param-expr` by one
+(49 to 50) and `child-invoke-needs-script-engine` by at most two (66 to 68),
+counted from the document by hand; the next run of the census reads the
+measured numbers.
 
 ⚠ **2026-12-02, deliberately, four days late:** two documents landed on
 2026-11-28 and 2026-11-29 without this table, and each needs an engine because

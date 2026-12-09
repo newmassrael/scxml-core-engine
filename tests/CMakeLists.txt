@@ -2762,6 +2762,8 @@ add_executable(integration_tests
     integration/ADelayedHttpSendIsPostedWhenDueAotTest.cpp
     integration/ATargetExpressionIsRoutedAsItsLiteralIsTest.cpp
     integration/ATargetExpressionIsRoutedAsItsLiteralIsAotTest.cpp
+    integration/ASessionIsReachedByItsIdWrittenOrComputedTest.cpp
+    integration/ASessionIsReachedByItsIdWrittenOrComputedAotTest.cpp
     integration/EventDataArrivesAsSentTest.cpp
     integration/EventDataArrivesAsSentAotTest.cpp
     integration/XmlDataIsADomTreeTest.cpp
@@ -3446,6 +3448,10 @@ sce_generate_static_integration_test(a_delayed_http_send_is_posted_when_due ${ST
 # W3C SCXML 6.2.4 + C.1: a targetexpr is routed as the same value written in
 # target is, at once or after a delay.
 sce_generate_static_integration_test(a_target_expression_is_routed_as_its_literal_is ${STATIC_INTEGRATION_OUTPUT_DIR})
+
+# W3C SCXML C.1: a session is reached by its id, written or computed, when it is
+# the sender, its parent or a running child, and by nothing else.
+sce_generate_static_integration_test(a_session_is_reached_by_its_id_written_or_computed ${STATIC_INTEGRATION_OUTPUT_DIR})
 
 # W3C SCXML 6.4: an invoked child's replies reach the parent's external queue
 # when sent, ahead of the host's later events, with no clock advanced.
