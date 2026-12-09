@@ -15599,43 +15599,15 @@ pub(crate) fn parse_algorithm_signature(
                     AlgorithmSlot::Parameter,
                 )?;
                 // A parameter is a view of its argument (SCE_FORGE.md §4.12):
-                // its type is passed with no outermost bound. A bound written
+                // its type is passed with no outermost bound. The bound written
                 // there is the most the argument may hold, which each call is
                 // held to and the body reads `len` of the parameter as at most
-                // (docs/adr/0192, D3); one written nowhere takes an argument of
-                // any bound. Every bound inside the type is stated, as in every
-                // type.
+                // (docs/adr/0192, D3; docs/adr/0169, D2.4). Every bound inside
+                // the type is stated, as in every type.
                 let sce_type = match bound {
                     Some(_) => sce_type.without_outer_bound(),
                     None => sce_type,
                 };
-                // A call holds a text or a byte string to the bound its
-                // parameter states; a list, a map, a set or an optional value
-                // is handed by the place that holds it, whose bound no call
-                // reads, so a bound stated there would be read by nothing.
-                if bound.is_some()
-                    && !matches!(
-                        sce_type,
-                        AlgorithmValueType::Text { .. } | AlgorithmValueType::Bytes { .. }
-                    )
-                {
-                    return Err(located(
-                        &child,
-                        doc_name,
-                        ValidationError::AttributeRuleViolated {
-                            element,
-                            attr: "type".into(),
-                            value: type_as_written(&child, "type", type_str),
-                            rule: format!(
-                                "no outermost bound on a parameter of {} — a parameter states \
-                                 the bound of a string or a bytes it takes, which each call is \
-                                 held to (docs/adr/0192, D3), and a list, a map, a set or an \
-                                 optional value is handed by the place that holds it",
-                                sce_type.as_attr()
-                            ),
-                        },
-                    ));
-                }
                 // A `map<K, V>` or `set<K>` parameter declared `inout` is the
                 // one a body writes, in place (docs/adr/0108, D6 item 2); on any
                 // other type the declaration would be read by nothing.
@@ -23274,7 +23246,8 @@ fn under_the_deployments_limit(node: &roxmltree::Node, attr: &str, written: u32)
 }
 
 /// `<sce:while max-iter>`, read unqualified as `cond` is: the most passes the
-/// loop takes (docs/adr/0169, D2), a non-negative number held to 32 bits, or
+/// loop takes (docs/adr/0169, D2), a non-negative number held to 32 bits, a
+/// named limit (`merge_values=512`, the number this build gives the name), or
 /// in a generic an expression of its bound parameters, `$N` or
 /// `($N + 4) / 5` (docs/adr/0192, D1), which each instance writes as its
 /// number (D4). Every parameter such a bound names is held to the document's
@@ -23287,7 +23260,39 @@ fn read_iteration_bound(
     let Some(raw) = node.attribute("max-iter") else {
         return Ok(None);
     };
+    let refused = || {
+        located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:while>".to_string(),
+                attr: "max-iter".to_string(),
+                value: raw.into(),
+                rule: "a non-negative integer that fits in 32 bits, a named limit as a type's \
+                       bracket names one (`merge_values=512`), or an expression of the \
+                       document's bound parameters as a type's bracket writes one (`$N`, \
+                       `($N + 4) / 5`)"
+                    .into(),
+            },
+        )
+    };
     if !raw.contains('$') {
+        // A named limit is the number this build gives the name
+        // (docs/adr/0050): a loop that walks a list a limit bounds is bounded
+        // by the same name, and moves with it.
+        if let Some(named) = Bound::named_in_attribute(raw) {
+            let limit = named.ok().and_then(|bound| {
+                let written = bound.max;
+                bound.limit.map(|name| (name, written))
+            });
+            let Some((name, written)) = limit else {
+                return Err(refused());
+            };
+            return Ok(Some(Bound::named(
+                &name,
+                crate::limits::resolve(&name, written),
+            )));
+        }
         return Ok(read_unsigned_attr(
             node,
             doc_name,
@@ -23301,19 +23306,7 @@ fn read_iteration_bound(
         Ok(bound) if bound.expr.is_some() && bound.limit.is_none() && bound.min == 0 => {
             Ok(Some(bound))
         }
-        _ => Err(located(
-            node,
-            doc_name,
-            ValidationError::AttributeRuleViolated {
-                element: "<sce:while>".to_string(),
-                attr: "max-iter".to_string(),
-                value: raw.into(),
-                rule: "a non-negative integer that fits in 32 bits, or an expression of the \
-                       document's bound parameters as a type's bracket writes one (`$N`, \
-                       `($N + 4) / 5`)"
-                    .into(),
-            },
-        )),
+        _ => Err(refused()),
     }
 }
 

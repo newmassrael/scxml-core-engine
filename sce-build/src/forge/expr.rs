@@ -1628,14 +1628,15 @@ fn reject_list_arguments(expr: &TypedExpr, ctx: &TypeCtx<'_>, source: &str) -> R
 /// the list `param`, or its refusal. A list stands there by the place that holds
 /// it, which the parameter reads and does not write: a list parameter or a list
 /// local of the caller, or the list field of a record parameter it holds
-/// (`order.lines`), each held with its element ([`TypeCtx::held_lists`]). The
-/// parameter is a view of its argument and holds the argument's bound
-/// (SCE_FORGE.md §4.12), so a list of any bound stands there, held to the
-/// parameter by its element alone, by the relation "fits" (docs/adr/0086,
-/// section 5.1): the parameter's element, a record of the same schema
-/// document, an enum of the same values and a union of the same document.
-/// Anything else (a call that answers a list, an element, a number) is refused
-/// naming the type the parameter takes.
+/// (`order.lines`), each held with its element and its bound
+/// ([`TypeCtx::held_lists`]). The parameter is a view of its argument
+/// (SCE_FORGE.md §4.12), and the list stands there by its element, by the
+/// relation "fits" (docs/adr/0086, section 5.1): the parameter's element, a
+/// record of the same schema document, an enum of the same values and a union
+/// of the same document; and by its bound, at most the one the parameter states
+/// (docs/adr/0169, D2.4, [`judge_held_bound`]). Anything else (a call that
+/// answers a list, an element, a number) is refused naming the type the
+/// parameter takes.
 fn judge_list_argument(
     arg: &TypedExpr,
     callee: &str,
@@ -1653,17 +1654,27 @@ fn judge_list_argument(
     let held = place_path(arg)
         .filter(|_| matches!(arg.ty, InferredType::List(_) | InferredType::ListBuffer(_)))
         .and_then(|path| {
-            let elem = ctx.held_lists.get(path.as_str())?.clone();
-            Some((path, elem))
+            let held = ctx.held_lists.get(path.as_str())?.clone();
+            Some((path, held))
         });
     let construct = match held {
-        Some((path, elem)) => {
+        Some((path, held)) => {
             let names = crate::forge::static_datamodel::ScopedNames {
                 from: ctx.list_scope,
                 to: Some(&param.scope),
             };
-            match crate::forge::value_type::fits(&elem, &param.elem, &names) {
-                Ok(()) => return Ok(path),
+            match crate::forge::value_type::fits(&held.elem, &param.elem, &names) {
+                // The list stands there by its element, and holds at most what
+                // the parameter states it takes (docs/adr/0169, D2.4).
+                Ok(()) => {
+                    return match &param.taken {
+                        Some(taken) => {
+                            judge_held_bound(arg, callee, held.max, taken, "elements", source)
+                                .map(|()| path)
+                        }
+                        None => Ok(path),
+                    };
+                }
                 // The misfit is of an element: its place is one below the list.
                 Err(mut misfit) => {
                     misfit.path = format!("/*{}", misfit.path);
@@ -1685,9 +1696,9 @@ fn judge_list_argument(
     .at(arg.span.clone()))
 }
 
-/// Refuse every argument handed to a parameter that states the bound of the
-/// text or byte string it takes which may be longer than that bound
-/// ([`judge_bounded_argument`]), at any depth of `expr` (docs/adr/0192, D3).
+/// Refuse every argument handed to a parameter that states the bound of what
+/// it takes which may hold more than that bound ([`judge_bounded_argument`]),
+/// at any depth of `expr` (docs/adr/0192, D3; docs/adr/0169, D2.4).
 fn reject_arguments_past_bounds(
     expr: &TypedExpr,
     ctx: &TypeCtx<'_>,
@@ -1717,8 +1728,9 @@ fn reject_arguments_past_bounds(
 /// where its own bound ([`crate::forge::text_bound`]) fits the parameter's,
 /// and is refused where it may be longer or where nothing states its bound, the
 /// refusal naming the limit that gives the argument's bound its number where a
-/// name carries it ([`crate::forge::text_bound::place_limit`]). A value of any
-/// other type is the type check's to judge. Wherever a body is
+/// name carries it ([`crate::forge::text_bound::place_limit`]). A list, a map,
+/// a set and an optional value stand there by the bound their place states
+/// ([`judge_held_bound`], docs/adr/0169, D2.4). Wherever a body is
 /// typed its bounds are numbers, since a generic's body is judged in each of
 /// its instances (docs/adr/0166, D5).
 fn judge_bounded_argument(
@@ -1736,7 +1748,33 @@ fn judge_bounded_argument(
             "bytes",
             crate::forge::text_bound::byte_string_bound(arg, ctx),
         ),
-        _ => return Ok(()),
+        // An absent value holds nothing, and stands for a parameter of any
+        // bound.
+        InferredType::Null => return Ok(()),
+        // A list, a map, a set or an optional value stands where its place
+        // holds at most what the parameter states it takes (docs/adr/0169,
+        // D2.4); a call's optional value by what its callee returns.
+        InferredType::List(_) | InferredType::ListBuffer(_) => {
+            return judge_held_bound(arg, callee, held_bound(arg, ctx), bound, "elements", source);
+        }
+        InferredType::Optional(_) => {
+            let held = held_bound(arg, ctx).or_else(|| {
+                crate::forge::text_bound::present_bound(arg, ctx)
+                    .bounded()
+                    .and_then(|bytes| u32::try_from(bytes).ok())
+                    .map(Bound::of)
+            });
+            return judge_held_bound(arg, callee, held, bound, "bytes", source);
+        }
+        // A map or a set has no operand type of its own: it is held where its
+        // place states its bound, and any other value is the type check's to
+        // judge.
+        _ => {
+            return match held_bound(arg, ctx) {
+                Some(held) => judge_held_bound(arg, callee, Some(held), bound, "entries", source),
+                None => Ok(()),
+            };
+        }
     };
     let fits = held
         .bounded()
@@ -1769,6 +1807,70 @@ fn judge_bounded_argument(
             ),
             (Some(bytes), None) => format!("`{observed}`, a {spelled}[{bytes}],"),
             (None, _) => format!("`{observed}`, a {spelled} of no bound the build knows,"),
+        },
+        observed: Some(observed),
+    }
+    .at(arg.span.clone()))
+}
+
+/// The bound the place `arg` reads states of what it holds, its outermost one,
+/// seen through every `optional<…>`: the bound a parameter of the algorithm
+/// whose body `ctx` types states (docs/adr/0169, D2.4), the bound of a list
+/// the body holds ([`TypeCtx::held_lists`]), or the bound the type of a place
+/// of `ctx` states. `None` for a value that reads no such place.
+fn held_bound(arg: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<crate::forge::value_type::Bound> {
+    let path = place_path(arg)?;
+    if let Some(most) = ctx.stated_lengths.get(path.as_str()) {
+        return u32::try_from(*most)
+            .ok()
+            .map(crate::forge::value_type::Bound::of);
+    }
+    if let Some(held) = ctx.held_lists.get(path.as_str()) {
+        return held.max.clone();
+    }
+    let place = ctx.value_of(&path)?;
+    place.ty.outermost_bound().map(|(bound, _)| bound.clone())
+}
+
+/// The argument `arg` of a call of `callee`, whose place holds at most
+/// `held`, held to `taken`, the bound its parameter states of the list, the
+/// map, the set or the optional value it takes (docs/adr/0169, D2.4), as a
+/// value is held to a place: it stands there where `held` fits `taken`, and
+/// is refused where it may hold more or where no place states its bound.
+/// `unit` names what the two bounds count.
+fn judge_held_bound(
+    arg: &TypedExpr,
+    callee: &str,
+    held: Option<crate::forge::value_type::Bound>,
+    taken: &crate::forge::value_type::Bound,
+    unit: &str,
+    source: &str,
+) -> Result<(), Refusal> {
+    use crate::forge::value_type::{bound_order, BoundOrder};
+    let fits = held
+        .as_ref()
+        .is_some_and(|held| bound_order(held, taken, &|_| 1) == BoundOrder::Fits);
+    if fits {
+        return Ok(());
+    }
+    let observed = arg
+        .span
+        .clone()
+        .and_then(|span| source.get(span))
+        .unwrap_or(source)
+        .trim()
+        .to_string();
+    Err(ExprError::TypeMismatch {
+        expected: format!(
+            "a value of at most {} {unit}, the most the parameter of `{callee}` takes,",
+            taken.upper()
+        ),
+        got: match held {
+            Some(held) => format!(
+                "`{observed}`, whose place holds at most {} {unit},",
+                held.upper()
+            ),
+            None => format!("`{observed}`, whose bound no place states,"),
         },
         observed: Some(observed),
     }

@@ -2184,8 +2184,8 @@ fn parse_stmt(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<AlgorithmStmt, Pars
             line: line.number,
             why: "a while bound needs `max <n> <cond>` or `max [<bound>] <cond>`".to_string(),
         };
-        // A bound of bound parameters is written in its brackets
-        // (docs/adr/0192, D1), a number as it is.
+        // A bound of bound parameters (docs/adr/0192, D1) or a named limit
+        // (docs/adr/0050) is written in its brackets, a number as it is.
         let (max_iter, cond) = if let Some(after) = rest.strip_prefix("max [") {
             let (written, c) = after.split_once("] ").ok_or_else(needs)?;
             (Some(Bound::read(written).map_err(|_| needs())?), c)

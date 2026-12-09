@@ -1513,12 +1513,13 @@ fn render_stmt(stmt: &AlgorithmStmt, out: &mut Out<'_>) {
             let mut parts = vec![Part::Word(Word::While)];
             if let Some(bound) = max_iter {
                 parts.push(Part::Word(Word::Max));
-                // A number as it is; a bound of bound parameters in its
-                // brackets (docs/adr/0192, D1), so the reader takes the
-                // spaces of its expression as one bound.
-                parts.push(Part::Text(match bound.expr {
-                    Some(_) => bound.to_string(),
-                    None => bound.max.to_string(),
+                // A number as it is; a bound of bound parameters
+                // (docs/adr/0192, D1) or a named limit (docs/adr/0050) in its
+                // brackets, so the reader takes the spaces of an expression
+                // as one bound and keeps the name.
+                parts.push(Part::Text(match (&bound.expr, &bound.limit) {
+                    (None, None) => bound.max.to_string(),
+                    _ => bound.to_string(),
                 }));
             }
             parts.push(Part::Text(text(cond).into_owned()));
