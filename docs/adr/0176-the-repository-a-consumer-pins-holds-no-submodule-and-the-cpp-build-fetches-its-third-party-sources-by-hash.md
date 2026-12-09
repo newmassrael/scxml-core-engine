@@ -1,9 +1,11 @@
 # ADR 0176 — The repository a consumer pins holds no submodule, and the C++ build fetches its third-party sources by hash
 
-- Status: Proposed (2026-12-01) under the owner's standing rule (the most long-term correct, textbook structure, cost
-  ignored; decided, not asked). Raised by a downstream consumer on 2026-12-01. Revised the same day after a review of
-  every reader of `third_party/` (section "Review"): the record is data every build system reads, sources live in a
-  content-addressed store that a gate's container mounts, and committed upstream code is held to its release.
+- Status: Accepted (2026-12-01). Proposed that day under the owner's standing rule (the most long-term correct,
+  textbook structure, cost ignored; decided, not asked), and accepted when the owner decided it and ordered the work
+  started. Order steps 2 to 4 are built and landed with a6e0760b854 (2026-12-02). Raised by a downstream consumer on
+  2026-12-01. Revised the same day after a review of every reader of `third_party/` (section "Review"): the record is
+  data every build system reads, sources live in a content-addressed store that a gate's container mounts, and
+  committed upstream code is held to its release.
 - Date: 2026-12-01
 - Related: ADR 0145 (a gate's inputs come from an image addressed by its content, never fetched at job time),
   ADR 0097 (generated code is a build output, not committed), ADR 0023 (a repository that takes SCE as a submodule).
@@ -147,7 +149,7 @@ release's tree. The QNX trailers are removed. `nlohmann_json`, which only the C+
 
 ## Order of work
 
-1. This record, Proposed.
+1. This record, Proposed, then Accepted (2026-12-01).
 2. `third_party/dependencies.json` and `cmake/SCEThirdParty.cmake` (D2 to D4), with a test of the script mode and
    of an offline miss; the C++ builds, the Kotlin JNI builds, the Bazel rule, the embed packager and manifest, the
    licence bundle and gates, and the `sce-build` tests read through it (D7).
