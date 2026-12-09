@@ -355,6 +355,15 @@ cannot write:
   argument that reads another variable, are written as before. A work area handed with each call was considered
   and refused: a call of one algorithm by another hands none.
 
+A host that calls an algorithm is held to the same rule by the header (2026-12-09): no argument overlaps the place
+`sce_out_` points to. The body writes that place part by part, its bytes zeroed first, while it still reads its
+arguments, so a host that hands one struct both as an argument and as `sce_out_` (`relabel(&p, 3u, &p)`) reads a
+zeroed text where every other lane reads the one it handed. The parameter is declared `T *restrict sce_out_`,
+which is that rule in C's own terms (what is written through the pointer is reached through no other while the call
+runs), and a header that declares one states the rule in a comment above the function; GCC warns where it sees
+one pointer handed twice (`-Wrestrict`). The const pointers an algorithm is lent stay unqualified: two arguments
+may name one value, which neither writes, and that call is sound.
+
 What is left holds a value of a bound in a frame where the value is the algorithm's own, none of its caller's, each
 to be removed by its own record: a key a reader saves in a local before it walks, the `const K sce_key_` and
 `const V sce_value_` an algorithm's map write holds, a record item a list's `<sce:foreach>` copies, the
@@ -424,7 +433,11 @@ record, an optional record and a union of a text of 262141 bytes where their cal
 `a_c11_assignment_is_refused_a_call_whose_lent_argument_reads_the_place_assigned`, and in `expr.rs`
 `a_lent_argument_that_reads_the_place_assigned_is_named`,
 `a_text_handed_by_its_view_that_reads_the_place_assigned_is_named` and
-`a_union_lent_by_its_address_that_reads_the_place_assigned_is_named` (the two refusals).
+`a_union_lent_by_its_address_that_reads_the_place_assigned_is_named` (the two refusals); the
+`restrict` place and the rule its header states:
+`a_c11_algorithm_is_lent_a_record_and_writes_the_one_it_returns_through_its_callers_place`,
+`a_c11_caller_hands_on_the_pointer_it_was_lent`, `a_c11_algorithm_returns_a_union_it_was_given_or_built` and the
+golden `tests/forge/expected/algorithm_checked_arith.c.h`.
 
 ## Alternatives considered
 

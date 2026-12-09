@@ -39,7 +39,10 @@
 {{ def }}
 
 {% endfor %}
-{{ consts_prelude }}static inline {{ return_type }} {{ primary_symbol }}({{ params_str }}) {
+{{ consts_prelude }}{% if c11_out_declared %}/* docs/adr/0175, D11: no argument overlaps the place `sce_out_` points to.
+ * The function writes that place part by part while it still reads its
+ * arguments, so `sce_out_` is restrict. */
+{% endif %}static inline {{ return_type }} {{ primary_symbol }}({{ params_str }}) {
 {% if may_fail %}
     /* SCE_FORGE.md §3.4.1: each checked operation records a failure here,
      * and the statement around it returns it before the next statement runs. */
