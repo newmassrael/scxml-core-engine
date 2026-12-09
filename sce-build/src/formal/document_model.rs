@@ -1896,10 +1896,33 @@ const ONE_VALUE_KIND: &str = "one value that may be absent, or of a kind that is
 /// is an XML document (docs/adr/0214, D2), whose DOM no model holds.
 const XML_CONTENT: &str = "a <content> that is an XML document";
 
+/// What a target that names a session by its id begins with (docs/adr/0214,
+/// S9).
+const SESSION_TARGET_PREFIX: &str = "#_scxml_";
+
+/// What a target that names a session by its location begins with, the id
+/// percent-encoded after it (the location a session publishes, docs/adr/0090).
+const SESSION_LOCATION_PREFIX: &str = "sce://scxml/";
+
 /// Why a `sce-static` document's `<send>` is refused whose target names a
-/// session by its id or its location (docs/adr/0214, D2): whether it is the
-/// session itself is not known where the document is read.
-const SESSION_TARGET: &str = "a target that names a session by its id";
+/// session by its location where the location decodes to no text
+/// (docs/adr/0214, S11): an escape that is not `%` and two hex digits, or
+/// bytes that are no UTF-8 text.
+const LOCATION_UNDECODED: &str = "a session's location that decodes to no text";
+
+/// The field of the datamodel the model holds the session's id under
+/// (docs/adr/0214, S10), where a target of the document names a session by a
+/// non-empty id: no `<data>` of a document is held under it, since a
+/// variable's id does not begin with `_` and a document that declares one
+/// is refused where it is read (docs/adr/0213).
+pub(super) const SESSION_DATA: &str = "_x_sessionid";
+
+/// Whether `field` of a document's datamodel is one of the model's own, no
+/// variable a run says (docs/adr/0214, S12): the session's id, the turn's
+/// instant and what the lifts into a variable read.
+pub(super) fn is_model_own(field: &str) -> bool {
+    field == SESSION_DATA || field == INSTANT_DATA || field.starts_with(LIFT_DATA_PREFIX)
+}
 
 /// Why a `sce-static` document's `<send>` is refused whose `targetexpr` may
 /// compute a peer of a deployment, or an instance of an open machine
@@ -2086,6 +2109,12 @@ pub struct ModelTables {
     /// model (docs/adr/0172, D6), and the clock a send with a delay comes
     /// due against (D3).
     pub last_moment: Option<i128>,
+    /// The id of the session no target of the document names, where the
+    /// model chooses the session's id among the ids its targets name and
+    /// this one (docs/adr/0214, S10): the id a lane's session runs under when
+    /// its host gives none, so a scenario of a behaviour in which the session
+    /// has another is no run a lane replays.
+    pub unnamed_session: Option<String>,
 }
 
 /// What the build knows of the texts the lifts into one variable read
@@ -2160,6 +2189,11 @@ pub enum Chosen {
     /// (docs/adr/0163, D15), held under a field of the model's own
     /// (`LIFT_DATA_PREFIX`) that no step of a lane says.
     Lifted,
+    /// Once, as the session starts: the session's id, which its host gives
+    /// or the runtime draws (docs/adr/0214, S10), held under
+    /// [`SESSION_DATA`], a field of the model's own that no step of a lane
+    /// says.
+    Session,
 }
 
 /// What names the capacity a deployment gives the event queue of a machine
@@ -2894,6 +2928,22 @@ impl<'a> Destination<'a> {
         }
     }
 
+    /// Where the `target` `action` writes takes the send: where
+    /// [`Self::of`] says, but for a target that names a session by its id
+    /// (docs/adr/0214, S11), which is the session itself or none, and one
+    /// that names it by a location that decodes to no text, refused.
+    fn written(action: &'a Action) -> Route<'a> {
+        let destination = Destination::of(action);
+        if let Destination::Out(target) = destination {
+            match session_named(target) {
+                Some(Some(_)) => return Route::Session(target),
+                Some(None) => return Route::Refused(LOCATION_UNDECODED),
+                None => {}
+            }
+        }
+        Route::To(destination)
+    }
+
     /// Where `target`, a value the `sce:targets` of `action` declare its
     /// `targetexpr` may compute, takes the send (docs/adr/0214, D2): where
     /// the same value written as its `target` would, since every lane routes
@@ -2916,8 +2966,12 @@ impl<'a> Destination<'a> {
         if crate::host_processor_analyzer::is_unsupported_scxml_target(target) {
             return Route::Refused(UNADDRESSED_TARGET);
         }
-        if names_a_session(target) {
-            return Route::Refused(SESSION_TARGET);
+        // docs/adr/0214, S11: the session the value names by its id, the
+        // session itself or none; a location read by its percent-decoding.
+        match session_named(target) {
+            Some(Some(_)) => return Route::Session(target),
+            Some(None) => return Route::Refused(LOCATION_UNDECODED),
+            None => {}
         }
         match target {
             INTERNAL_TARGET => Route::To(Destination::Internal),
@@ -2927,10 +2981,93 @@ impl<'a> Destination<'a> {
     }
 }
 
-/// Whether `target` names a session by its id or by its location, which may
-/// be the session itself or another.
-fn names_a_session(target: &str) -> bool {
-    target.starts_with("#_scxml_") || target.starts_with("sce://scxml/")
+/// The id `target` names a session by (docs/adr/0214, S11): what follows
+/// `#_scxml_`, empty for the session itself, or what follows `sce://scxml/`
+/// read by its percent-decoding to UTF-8, `Some(None)` where it decodes to
+/// no text. None for a target that names no session by its id, a location of
+/// nothing after its prefix among them, which addresses no session.
+fn session_named(target: &str) -> Option<Option<String>> {
+    if let Some(id) = target.strip_prefix(SESSION_TARGET_PREFIX) {
+        return Some(Some(id.to_string()));
+    }
+    let encoded = target
+        .strip_prefix(SESSION_LOCATION_PREFIX)
+        .filter(|encoded| !encoded.is_empty())?;
+    Some(percent_decoded(encoded))
+}
+
+/// `encoded` with each escape `%XY` the byte of the hex digits `XY`, read
+/// as UTF-8 text; none where an escape is not `%` and two hex digits, or the
+/// bytes are no UTF-8 text.
+fn percent_decoded(encoded: &str) -> Option<String> {
+    let bytes = encoded.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            let high = hex_digit(*bytes.get(at + 1)?)?;
+            let low = hex_digit(*bytes.get(at + 2)?)?;
+            decoded.push((high << 4) | low);
+            at += 3;
+        } else {
+            decoded.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+/// The value of the hex digit `byte`, of either case.
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Each non-empty id a target of a `<send>` of `model` names a session by
+/// (docs/adr/0214, S10): its `target`, or each value its `sce:targets`
+/// declare its `targetexpr` may compute, a location decoded.
+fn session_ids(model: &SCXMLModel) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    for (_, action) in model.sends() {
+        let routes: Vec<Route<'_>> = if action.targetexpr.trim().is_empty() {
+            vec![Destination::written(action)]
+        } else {
+            action
+                .targets
+                .iter()
+                .map(|target| Destination::computed(action, target))
+                .collect()
+        };
+        ids.extend(
+            routes
+                .into_iter()
+                .filter_map(|route| match route {
+                    Route::Session(target) => session_named(target).flatten(),
+                    _ => None,
+                })
+                .filter(|id| !id.is_empty()),
+        );
+    }
+    ids
+}
+
+/// The id of a session no target of a document names, among the non-empty
+/// ids `named` its targets do (docs/adr/0214, S10): the shape of the id the
+/// runtime draws for a session, a version 4 UUID, its last group counted up
+/// from 0 until it is none of them.
+fn unnamed_session_id(named: &BTreeSet<String>) -> String {
+    let mut count: u64 = 0;
+    loop {
+        let id = format!("00000000-0000-4000-8000-{count:012x}");
+        if !named.contains(&id) {
+            return id;
+        }
+        count += 1;
+    }
 }
 
 /// Where one value a `<send>` declares its `targetexpr` may compute takes
@@ -2939,6 +3076,10 @@ fn names_a_session(target: &str) -> bool {
 enum Route<'a> {
     /// Where the value written as a `target` would.
     To(Destination<'a>),
+    /// The session the value names by its id (docs/adr/0214, S11): the
+    /// session itself where the id is empty or the one the model chose for
+    /// it, and nowhere otherwise.
+    Session(&'a str),
     /// Nowhere: the value names nothing, and the send raises
     /// error.communication as it does for a value it does not declare.
     Nowhere,
@@ -5071,6 +5212,9 @@ impl<'m> Writer<'m> {
         // docs/adr/0163, D15: what the lifts into each variable read through
         // a turn, held after the data and the instant.
         let lifted = self.lifted(&held_data);
+        // docs/adr/0214, S10: the session's id, chosen as it starts, held
+        // last, where a target names a session by a non-empty id.
+        let session = self.session_choice();
         if let Some(statics) = self.statics.as_mut() {
             for (variable, held) in &held_data {
                 statics.held.insert(variable.id.clone(), held.clone());
@@ -5083,6 +5227,10 @@ impl<'m> Writer<'m> {
             for (field, held) in &lifted {
                 statics.held.insert(field.clone(), held.clone());
                 statics.order.push(field.clone());
+            }
+            if let Some(held) = &session {
+                statics.held.insert(SESSION_DATA.to_string(), held.clone());
+                statics.order.push(SESSION_DATA.to_string());
             }
         }
         for (variable, held) in &held_data {
@@ -5112,6 +5260,11 @@ impl<'m> Writer<'m> {
                         .map(|held| (INSTANT_DATA.to_string(), held.clone())),
                 )
                 .chain(lifted.iter().cloned())
+                .chain(
+                    session
+                        .iter()
+                        .map(|held| (SESSION_DATA.to_string(), held.clone())),
+                )
                 .collect(),
         );
         let bound = self.composed(
@@ -5139,6 +5292,11 @@ impl<'m> Writer<'m> {
                 lifted
                     .iter()
                     .map(|(field, held)| format!("{field} |-> {}", held.start())),
+            )
+            .chain(
+                session
+                    .iter()
+                    .map(|held| format!("{SESSION_DATA} |-> {}", held.start())),
             )
             .collect();
         if fields.is_empty() {
@@ -5290,6 +5448,38 @@ impl<'m> Writer<'m> {
             .chosen
             .push((INSTANT_DATA.to_string(), Chosen::Instant));
         Some(held)
+    }
+
+    /// The session's id as the model holds it where a target of the document
+    /// names a session by a non-empty id (docs/adr/0214, S10): a text chosen
+    /// once as the session starts, among those ids and one none of them names
+    /// ([`unnamed_session_id`]), each as its code points. Its choice is
+    /// recorded ([`Self::choices`]). None where no target names such an id,
+    /// or the model is an observer's, which sends nothing.
+    fn session_choice(&mut self) -> Option<Held> {
+        if self.role == Role::Observer {
+            return None;
+        }
+        let named = session_ids(self.model);
+        if named.is_empty() {
+            return None;
+        }
+        let unnamed = unnamed_session_id(&named);
+        let ids: Vec<&String> = named.iter().chain(std::iter::once(&unnamed)).collect();
+        let longest = ids.iter().map(|id| id.chars().count()).max().unwrap_or(0);
+        let values: Vec<String> = ids.iter().map(|id| static_terms::code_points(id)).collect();
+        self.choices.push((
+            SESSION_DATA.to_string(),
+            Chosen::Session,
+            format!("{{{}}}", values.join(", ")),
+        ));
+        self.values
+            .chosen
+            .push((SESSION_DATA.to_string(), Chosen::Session));
+        self.values.unnamed_session = Some(unnamed);
+        Some(Held::Text {
+            bound: u32::try_from(longest).unwrap_or(u32::MAX),
+        })
     }
 
     /// What the lifts into each variable read (docs/adr/0163, D15), as the
@@ -5979,7 +6169,9 @@ impl<'m> Writer<'m> {
             let name = self.fresh_name("Sampled");
             excepts.push(format!("!.{id} = {name}"));
             let set = match when {
-                Chosen::Deployed => format!("(IF start THEN {values} ELSE {{d.{id}}})"),
+                Chosen::Deployed | Chosen::Session => {
+                    format!("(IF start THEN {values} ELSE {{d.{id}}})")
+                }
                 Chosen::Sampled | Chosen::Lifted => values.clone(),
                 // docs/adr/0172, D6: never below the moment of the last turn,
                 // the start's being 0, below every moment.
@@ -6063,7 +6255,7 @@ impl<'m> Writer<'m> {
                 .filter(|variable| match chosen {
                     Chosen::Deployed => variable.from_deployment,
                     Chosen::Sampled => variable.is_input(),
-                    Chosen::Instant | Chosen::Lifted => false,
+                    Chosen::Instant | Chosen::Lifted | Chosen::Session => false,
                 })
                 .map(|variable| variable.id.clone())
                 .collect()
@@ -7824,7 +8016,13 @@ impl<'m> Writer<'m> {
         let action = making.action;
         let text = action.targetexpr.trim();
         if text.is_empty() {
-            return self.send_to(place, making, name, Destination::of(action));
+            // A target with no translation was refused before the send was
+            // read ([`untranslated_send_parts`]).
+            return match Destination::written(action) {
+                Route::To(destination) => self.send_to(place, making, name, destination),
+                Route::Session(target) => self.send_to_session(place, making, name, target),
+                Route::Nowhere | Route::Refused(_) => None,
+            };
         }
         let d = making.d;
         let got = self.computed(place, text, making.trigger, Some(InferredType::Str))?;
@@ -7849,10 +8047,12 @@ impl<'m> Writer<'m> {
             }
             // A value with no translation was refused before the send was
             // read ([`untranslated_send_parts`]).
-            let Route::To(destination) = Destination::computed(action, target) else {
-                continue;
+            let sent = match Destination::computed(action, target) {
+                Route::To(destination) => self.send_to(place, making, name, destination),
+                Route::Session(named) => self.send_to_session(place, making, name, named),
+                Route::Nowhere | Route::Refused(_) => continue,
             };
-            match self.send_to(place, making, name, destination) {
+            match sent {
                 Some(sent) => routed.push((target.as_str(), sent)),
                 None => whole = false,
             }
@@ -7873,6 +8073,34 @@ impl<'m> Writer<'m> {
         } else {
             format!("(LET {to} == {} IN {chosen})", value.text)
         })
+    }
+
+    /// The send of the event `name` that `making` reads to the session
+    /// `target` names by its id (docs/adr/0214, S11): the session's own
+    /// external queue, as a send of no target, where the id is empty or the
+    /// one the model chose for the session as it started (S10), held under
+    /// [`SESSION_DATA`] as its code points; otherwise nowhere, which raises
+    /// error.communication, judged before the event's data is read.
+    fn send_to_session(
+        &mut self,
+        place: &str,
+        making: &Making<'_>,
+        name: &str,
+        target: &str,
+    ) -> Option<String> {
+        // A location that decodes to no text was refused before the send
+        // was read ([`untranslated_send_parts`]).
+        let id = session_named(target).flatten()?;
+        let own = self.send_to(place, making, name, Destination::Own)?;
+        if id.is_empty() {
+            return Some(own);
+        }
+        let d = making.d;
+        let unreached = self.unreached();
+        Some(format!(
+            "(IF {d}.{SESSION_DATA} = {} THEN {own} ELSE Failed({d}, {unreached}))",
+            static_terms::code_points(&id)
+        ))
     }
 
     /// What a send no target takes raises: the event error.communication on
@@ -8336,7 +8564,9 @@ impl<'m> Writer<'m> {
     fn text_places(&self, d: &str) -> String {
         let mut found = Vec::new();
         if let Some(statics) = self.statics.as_ref() {
-            for id in &statics.order {
+            // The session's id (docs/adr/0214, S10) is no place an id the
+            // session generates is held in.
+            for id in statics.order.iter().filter(|id| *id != SESSION_DATA) {
                 if let Some(held) = statics.held.get(id) {
                     texts_held(held, &format!("{d}.{id}"), None, 0, &mut found);
                 }
@@ -8952,13 +9182,10 @@ fn cancel_timer(id: &str) -> String {
 /// whatever the document's data model.
 fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
     let destination = Destination::of(action);
-    // Where the SCXML Event I/O Processor takes the send out of the session
-    // its target is a peer's name, and one that names a session is refused;
-    // a processor of the host's reads its target itself.
-    let peer = match destination {
-        Destination::Out(target) if typed => Some(target),
-        _ => None,
-    };
+    // A written target that names a session by a location that decodes to
+    // no text is refused (docs/adr/0214, S11); a processor of the host's
+    // reads its target itself.
+    let undecoded = typed && Destination::written(action) == Route::Refused(LOCATION_UNDECODED);
     let served = typed && matches!(destination, Destination::Served { .. });
     let journal = typed && destination == Destination::Journal;
     // Each value a computed target may take is a target of its own.
@@ -8995,7 +9222,7 @@ fn untranslated_send_parts(action: &Action, typed: bool) -> Vec<Construct> {
             !typed && (!action.targetexpr.is_empty() || !action.target.is_empty()),
             "a target",
         ),
-        (peer.is_some_and(names_a_session), SESSION_TARGET),
+        (undecoded, LOCATION_UNDECODED),
         (
             !(action.send_type.is_empty()
                 || action.send_type == crate::host_processor_analyzer::SCXML_EVENT_PROCESSOR_TYPE
@@ -12517,11 +12744,12 @@ topology:
     /// refused by its name. The parser refuses some of these shapes first,
     /// so they are made here on a parsed document. Turns red if a
     /// `targetexpr` that may compute a peer, the instances of a machine, a
-    /// session by its id or a value the processor cannot address, a target
-    /// that names a session by its id, one value of an event whose schema
-    /// declares fields, a body or an expression alike, one value of an event
-    /// an `eventexpr` computes, or a `<content>` that is an XML document is
-    /// written as an output, or refused under another part's name.
+    /// session's location that decodes to no text or a value the processor
+    /// cannot address, a written location that decodes to no text, one value
+    /// of an event whose schema declares fields, a body or an expression
+    /// alike, one value of an event an `eventexpr` computes, or a
+    /// `<content>` that is an XML document is written as an output, or
+    /// refused under another part's name.
     #[test]
     fn a_part_of_a_send_out_of_the_session_with_no_output_is_refused_by_name() {
         fn computed(send: &mut Action, targets: &[&str]) {
@@ -12555,20 +12783,20 @@ topology:
                 COMPUTED_PEER,
             ),
             (
-                &|send: &mut Action| computed(send, &["#_scxml_other", "sce://scxml/other"]),
-                SESSION_TARGET,
+                &|send: &mut Action| computed(send, &["#_scxml_other", "sce://scxml/%zz"]),
+                LOCATION_UNDECODED,
             ),
             (
                 &|send: &mut Action| computed(send, &["bogus"]),
                 UNADDRESSED_TARGET,
             ),
             (
-                &|send: &mut Action| send.target = "#_scxml_other".to_string(),
-                SESSION_TARGET,
+                &|send: &mut Action| send.target = "sce://scxml/%ff".to_string(),
+                LOCATION_UNDECODED,
             ),
             (
-                &|send: &mut Action| send.target = "sce://scxml/other".to_string(),
-                SESSION_TARGET,
+                &|send: &mut Action| send.target = "sce://scxml/a%4".to_string(),
+                LOCATION_UNDECODED,
             ),
             (
                 &|send: &mut Action| send.content = "seat".to_string(),
@@ -12602,6 +12830,162 @@ topology:
             let found = refusal(alter);
             assert_eq!(found, [named(part)], "{part}");
         }
+    }
+
+    /// docs/adr/0214, S10 and S11: a target that names a session by its id
+    /// is the session itself or nothing. The model chooses the session's id
+    /// once as it starts, among the non-empty ids its targets name and one
+    /// none of them names, held under a field of its own as code points; a
+    /// send to the empty id is the session's own queue, and one to a named
+    /// id is that queue where the id chosen is it and fails otherwise,
+    /// telling no output. Turns red if a session target is refused again or
+    /// told as an output, if the empty id is judged by the id chosen, if the
+    /// id is chosen again after the start or among other values, or if the
+    /// id no target names is one a target does.
+    #[test]
+    fn a_send_to_a_session_by_its_id_is_the_session_itself_or_fails() {
+        let mut model = fixture_text("formal_properties", DESK);
+        for (state, target) in [("idle", "#_scxml_desk"), ("reserving", "#_scxml_")] {
+            model.states.get_mut(state).expect("the state").transitions[0].actions[0].target =
+                target.to_string();
+        }
+        let written = write(&model, "doc.scxml", Options::default()).expect("a model");
+        let unnamed = "00000000-0000-4000-8000-000000000000";
+        assert_eq!(written.tables.unnamed_session.as_deref(), Some(unnamed));
+        assert_eq!(
+            written.tables.chosen,
+            [(SESSION_DATA.to_string(), Chosen::Session)]
+        );
+        assert!(
+            written.tables.sends.is_empty(),
+            "{:?}",
+            written.tables.sends
+        );
+        let desk = static_terms::code_points("desk");
+        let text = format!("{}{}", written.text, written.flat);
+        for expected in [
+            format!(
+                "(IF data.{SESSION_DATA} = {desk} THEN Sent(data, Variant(\"Ev_ledger_2ereserve\", \
+                 [seat |-> "
+            ),
+            "ELSE Failed(data, ".to_string(),
+            "Sent(data, Variant(\"Ev_desk_2eanswer\", ".to_string(),
+            format!(
+                "(IF start THEN {{{desk}, {}}} ELSE {{d.{SESSION_DATA}}})",
+                static_terms::code_points(unnamed)
+            ),
+            format!("{SESSION_DATA} |-> <<>>"),
+            format!("{SESSION_DATA}: {}", static_terms::TEXT_TYPE),
+        ] {
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        assert_eq!(
+            text.matches(&format!("data.{SESSION_DATA} = ")).count(),
+            1,
+            "the empty id is the session itself whatever its id:\n{text}"
+        );
+        assert!(!text.contains("\"#_scxml_"), "{text}");
+    }
+
+    /// docs/adr/0214, S10 and S11: each value a `targetexpr` may compute
+    /// that names a session by its id is the session itself or nothing, as
+    /// the same value written is, a location read by its percent-decoding
+    /// to UTF-8; the ids the model chooses among are those the values name.
+    /// Turns red if a computed session target is refused again, a location
+    /// is compared undecoded, or an id the values name is left out of the
+    /// choice.
+    #[test]
+    fn a_computed_target_that_names_a_session_is_the_session_itself_or_fails() {
+        let mut model = fixture_text("formal_properties", DESK);
+        {
+            let send = &mut model
+                .states
+                .get_mut("idle")
+                .expect("the state idle")
+                .transitions[0]
+                .actions[0];
+            send.target.clear();
+            send.targetexpr = "'#_scxml_desk'".to_string();
+            send.targets = vec![
+                "#_scxml_desk".to_string(),
+                "sce://scxml/desk%2D1".to_string(),
+            ];
+        }
+        assert_eq!(
+            session_ids(&model),
+            BTreeSet::from(["desk".to_string(), "desk-1".to_string()])
+        );
+        let written = write(&model, "doc.scxml", Options::default()).expect("a model");
+        let text = format!("{}{}", written.text, written.flat);
+        for id in ["desk", "desk-1"] {
+            let expected = format!("data.{SESSION_DATA} = {}", static_terms::code_points(id));
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+        for target in ["#_scxml_desk", "sce://scxml/desk%2D1"] {
+            let expected = format!("= {} THEN ", static_terms::code_points(target));
+            assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0214, S10 and S11: the id a target names a session by, a
+    /// location's by its percent-decoding to UTF-8, and the id none of them
+    /// names. Turns red if `#_scxml_` names no session, a location is read
+    /// undecoded or past an escape that is not one, bytes that are no UTF-8
+    /// text are read as a text, a location of nothing names a session, or
+    /// the unnamed id is one a target names.
+    #[test]
+    fn a_session_target_names_an_id_and_one_id_is_named_by_none() {
+        assert_eq!(session_named("#_scxml_"), Some(Some(String::new())));
+        assert_eq!(
+            session_named("#_scxml_a%41"),
+            Some(Some("a%41".to_string()))
+        );
+        assert_eq!(
+            session_named("sce://scxml/a%3Ab"),
+            Some(Some("a:b".to_string()))
+        );
+        assert_eq!(
+            session_named("sce://scxml/%C3%A9t%c3%a9"),
+            Some(Some("\u{e9}t\u{e9}".to_string()))
+        );
+        for undecoded in [
+            "sce://scxml/%ff",
+            "sce://scxml/a%4",
+            "sce://scxml/%+1",
+            "sce://scxml/%",
+        ] {
+            assert_eq!(session_named(undecoded), Some(None), "{undecoded}");
+        }
+        for unnamed in ["sce://scxml/", "#_internal", "#_parent", "#ledger", ""] {
+            assert_eq!(session_named(unnamed), None, "{unnamed}");
+        }
+        let first = "00000000-0000-4000-8000-000000000000";
+        assert_eq!(unnamed_session_id(&BTreeSet::new()), first);
+        let named = BTreeSet::from([
+            first.to_string(),
+            "00000000-0000-4000-8000-000000000001".to_string(),
+        ]);
+        assert_eq!(
+            unnamed_session_id(&named),
+            "00000000-0000-4000-8000-000000000002"
+        );
+    }
+
+    /// docs/adr/0214, S10: no `<data>` takes the id of the field the
+    /// session's id is held under, a document that declares one being
+    /// refused where it is read (docs/adr/0213). Turns red if one is let
+    /// through, or the field is named as a variable may be.
+    #[test]
+    fn a_data_of_the_session_id_field_is_refused() {
+        let taken = static_text("static_lift.scxml").replacen(
+            r#"<data id="said""#,
+            &format!(
+                r#"<data id="{SESSION_DATA}" sce:type="bool" expr="false"/>
+    <data id="said""#
+            ),
+            1,
+        );
+        assert_refused_as_no_variable(&taken, SESSION_DATA);
     }
 
     /// docs/adr/0214, D2: a `<content>` that is no record a place holds is
