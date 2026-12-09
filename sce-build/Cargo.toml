@@ -167,6 +167,16 @@ tokio = { version = "1", default-features = false, features = ["rt", "net", "tim
 tokio-stream = { version = "0.1", default-features = false, optional = true }
 http = { version = "1", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# A judge of `formal` that a signal ends leaves no directory of a run and no
+# process of a tool behind (`formal::ending`): `signal-hook` takes the signal
+# on a thread of its own, where removing them may run, and then ends the
+# process as the signal would have; `rustix` gives each tool its own process
+# group, ends it, and locks a run's directory, so another judge never removes
+# one whose run is still going.
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+rustix = { version = "1", features = ["process", "fs"] }
+
 [build-dependencies]
 # The build script `include!`s `src/generator_witness.rs` to embed the
 # content witness that binds this binary to the sources it was compiled

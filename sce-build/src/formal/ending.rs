@@ -1,0 +1,668 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! What a judge leaves behind when a signal ends it: no directory of a run
+//! and no process of a tool.
+//!
+//! A run's directory is removed when its value is dropped, which a signal
+//! never lets happen: the process ends where it stands, a run of TLC leaves
+//! its states behind (gigabytes of them), and the tool it started runs on.
+//! So every directory a judge makes ([`create_dir`]) and every tool it starts
+//! ([`spawn`], each in a process group of its own) is held here, and the first
+//! SIGTERM, SIGINT or SIGHUP is taken on a thread of its own, where it is safe
+//! to do more than a handler may: it ends every tool's group (SIGTERM, then
+//! SIGKILL to what is left after [`GRACE`]), removes every directory, and
+//! ends the process as the signal would have, so its parent reads the signal
+//! (a shell's `128 + n`). Once it begins, no directory is made and no tool
+//! started, and a thread that reaches this registry waits for the end.
+//!
+//! What no signal reaches, a SIGKILL of the judge itself, is answered twice:
+//! on Linux a tool is given SIGKILL as its parent dies, and the directories
+//! of a judge whose process is gone are removed by the next judge
+//! ([`sweep`]): each live directory is locked by the process that made it,
+//! so a directory another host's process made, whose number this host does
+//! not know, is never taken for one left behind.
+
+use std::collections::BTreeMap;
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+/// How long a tool's group is given to end after SIGTERM before what is left
+/// of it is sent SIGKILL.
+const GRACE: Duration = Duration::from_secs(3);
+
+/// What a signal must end or remove before the process ends.
+struct Held {
+    /// A signal was taken and the process is ending.
+    ending: bool,
+    /// The key the next directory or group is held under.
+    next: u64,
+    dirs: BTreeMap<u64, PathBuf>,
+    /// The process that leads each tool's group, whose number is the group's.
+    groups: BTreeMap<u64, u32>,
+}
+
+impl Held {
+    fn key(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+}
+
+static HELD: Mutex<Held> = Mutex::new(Held {
+    ending: false,
+    next: 0,
+    dirs: BTreeMap::new(),
+    groups: BTreeMap::new(),
+});
+
+/// Told each time a group is let go, which the end waits on.
+static LET_GO: Condvar = Condvar::new();
+
+fn held() -> MutexGuard<'static, Held> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What is held, where the process is not ending; a thread that asks while
+/// it is waits for the end there.
+fn going() -> MutexGuard<'static, Held> {
+    let holding = held();
+    if holding.ending {
+        drop(holding);
+        the_end();
+    }
+    holding
+}
+
+/// Wait for the end a signal began, which ends the process.
+fn the_end() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// A directory a signal removes with the process, removed when dropped.
+pub(crate) struct Dir {
+    key: u64,
+    path: PathBuf,
+    /// The lock held on the directory while it is in use ([`sweep`]).
+    #[cfg(unix)]
+    _lock: std::fs::File,
+}
+
+impl Dir {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Create the directory `path`, which must not exist (`std::fs::create_dir`,
+/// whose error it returns where it does), locked by this process and held so
+/// a signal removes it.
+pub(crate) fn create_dir(path: &Path) -> io::Result<Dir> {
+    watch()?;
+    let mut holding = going();
+    std::fs::create_dir(path)?;
+    #[cfg(unix)]
+    let lock = match locked(path) {
+        Ok(lock) => lock,
+        Err(e) => {
+            let _ = std::fs::remove_dir(path);
+            return Err(e);
+        }
+    };
+    let key = holding.key();
+    holding.dirs.insert(key, path.to_path_buf());
+    Ok(Dir {
+        key,
+        path: path.to_path_buf(),
+        #[cfg(unix)]
+        _lock: lock,
+    })
+}
+
+impl Drop for Dir {
+    /// Removed while held, so a signal that comes as it is removed finds it
+    /// still held and removes what is left.
+    fn drop(&mut self) {
+        let mut holding = going();
+        let _ = std::fs::remove_dir_all(&self.path);
+        holding.dirs.remove(&self.key);
+    }
+}
+
+/// A tool's process, which leads a process group of its own; a signal ends
+/// the group with the process.
+pub(crate) struct Spawned {
+    key: u64,
+    child: Child,
+}
+
+impl Spawned {
+    pub(crate) fn child(&mut self) -> &mut Child {
+        &mut self.child
+    }
+}
+
+/// Start `command` in a process group of its own, held so a signal ends the
+/// group.
+pub(crate) fn spawn(command: &mut Command) -> io::Result<Spawned> {
+    watch()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(target_os = "linux")]
+    dies_with_this_process(command);
+    let mut holding = going();
+    let child = command.spawn()?;
+    let key = holding.key();
+    holding.groups.insert(key, child.id());
+    Ok(Spawned { key, child })
+}
+
+impl Drop for Spawned {
+    /// A tool still running when its run is left (its output could not be
+    /// read) is ended with its group, so no run leaves a tool behind.
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            end_tool(&mut self.child);
+            let _ = self.child.wait();
+        }
+        let mut holding = held();
+        holding.groups.remove(&self.key);
+        LET_GO.notify_all();
+        if holding.ending {
+            drop(holding);
+            the_end();
+        }
+    }
+}
+
+/// Run `command` as `Command::output` does, its standard input empty and both
+/// its outputs read whole, its process held ([`spawn`]); `line` is given each
+/// line of either output as it is printed.
+pub(crate) fn output(command: &mut Command, line: &(dyn Fn(&str) + Sync)) -> io::Result<Output> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut spawned = spawn(command)?;
+    let printed = spawned.child().stdout.take();
+    let reported = spawned.child().stderr.take();
+    let (stdout, stderr) = std::thread::scope(|scope| {
+        let errors = scope.spawn(move || read_lines(reported, line));
+        let stdout = read_lines(printed, line);
+        let stderr = errors
+            .join()
+            .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
+        (stdout, stderr)
+    });
+    let (stdout, stderr) = (stdout?, stderr?);
+    let status = spawned.child().wait()?;
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+/// Everything `from` gives until it ends, each line given to `line` as it is
+/// read.
+fn read_lines(from: Option<impl Read>, line: &(dyn Fn(&str) + Sync)) -> io::Result<Vec<u8>> {
+    let mut whole = Vec::new();
+    let Some(from) = from else {
+        return Ok(whole);
+    };
+    let mut reader = BufReader::new(from);
+    let mut read = Vec::new();
+    loop {
+        read.clear();
+        if reader.read_until(b'\n', &mut read)? == 0 {
+            return Ok(whole);
+        }
+        line(String::from_utf8_lossy(&read).trim_end_matches(['\r', '\n']));
+        whole.extend_from_slice(&read);
+    }
+}
+
+/// End the group `child` leads at once, where its run is left early.
+fn end_tool(child: &mut Child) {
+    #[cfg(unix)]
+    signal_group(child.id(), rustix::process::Signal::KILL);
+    #[cfg(not(unix))]
+    let _ = child.kill();
+}
+
+/// Take the first SIGTERM, SIGINT or SIGHUP on a thread of its own, once in
+/// the process, from the first directory or tool held.
+#[cfg(unix)]
+fn watch() -> io::Result<()> {
+    use std::sync::OnceLock;
+    static WATCHING: OnceLock<Result<(), String>> = OnceLock::new();
+    WATCHING
+        .get_or_init(|| {
+            use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+            let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP])
+                .map_err(|e| format!("cannot take the signals that end a judge: {e}"))?;
+            match std::thread::Builder::new()
+                .name("sce-formal-signals".to_string())
+                .spawn(move || {
+                    if let Some(signal) = signals.forever().next() {
+                        end_on(signal);
+                    }
+                }) {
+                Ok(_watching) => Ok(()),
+                Err(e) => Err(format!(
+                    "cannot start the thread that takes the signals that end a judge: {e}"
+                )),
+            }
+        })
+        .clone()
+        .map_err(io::Error::other)
+}
+
+/// No signal is taken where a process has no groups to end.
+#[cfg(not(unix))]
+fn watch() -> io::Result<()> {
+    Ok(())
+}
+
+/// End every tool's group, remove every directory, and end the process as
+/// `signal` would have. What is held stays held to the end, so no thread
+/// makes or removes anything while it is removed.
+#[cfg(unix)]
+fn end_on(signal: i32) -> ! {
+    use rustix::process::Signal;
+    let mut holding = held();
+    holding.ending = true;
+    for &leader in holding.groups.values() {
+        signal_group(leader, Signal::TERM);
+    }
+    holding = let_go(holding);
+    for &leader in holding.groups.values() {
+        signal_group(leader, Signal::KILL);
+    }
+    holding = let_go(holding);
+    for dir in holding.dirs.values() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let _ = signal_hook::low_level::emulate_default_handler(signal);
+    // Only a signal whose default leaves the process running comes back
+    // here, and none of the signals taken is one; this is the status a shell
+    // gives a process the signal ended.
+    std::process::exit(128 + signal)
+}
+
+/// `holding` once every group is let go by the run that started it, or
+/// [`GRACE`] has passed.
+#[cfg(unix)]
+fn let_go(mut holding: MutexGuard<'static, Held>) -> MutexGuard<'static, Held> {
+    let until = std::time::Instant::now() + GRACE;
+    while !holding.groups.is_empty() {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        holding = LET_GO
+            .wait_timeout(holding, left)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+    }
+    holding
+}
+
+/// Send `signal` to the group `leader` leads.
+#[cfg(unix)]
+fn signal_group(leader: u32, signal: rustix::process::Signal) {
+    if let Some(group) = i32::try_from(leader)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process_group(group, signal);
+    }
+}
+
+/// Give the process `command` starts SIGKILL as this one ends, however it
+/// ends, SIGKILL among the ways.
+#[cfg(target_os = "linux")]
+fn dies_with_this_process(command: &mut Command) {
+    use rustix::process::{getpid, getppid, set_parent_process_death_signal, Signal};
+    use std::os::unix::process::CommandExt;
+    let parent = getpid();
+    // SAFETY: the closure runs in the child between fork and exec, where only
+    // what is async-signal-safe may be done. It makes two system calls,
+    // prctl(PR_SET_PDEATHSIG) and getppid, and allocates nothing: an
+    // `io::Error` made of a kind holds no allocation.
+    unsafe {
+        command.pre_exec(move || {
+            set_parent_process_death_signal(Some(Signal::KILL))?;
+            // This process ended before the signal was asked for, which
+            // would then never come.
+            if getppid() != Some(parent) {
+                return Err(io::Error::from(io::ErrorKind::Interrupted));
+            }
+            Ok(())
+        });
+    }
+}
+
+/// The directory `path`, open and locked by this process for as long as the
+/// value is held; an error where another process holds its lock.
+#[cfg(unix)]
+fn locked(path: &Path) -> io::Result<std::fs::File> {
+    let dir = std::fs::File::open(path)?;
+    rustix::fs::flock(&dir, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
+    Ok(dir)
+}
+
+/// What opens the name of each directory a judge makes
+/// (`super::WorkDir::new_in`): the purpose, the process, the moment and a
+/// count follow it, each after a `-`.
+pub(crate) const DIR_PREFIX: &str = "sce-formal-";
+
+/// The process that made the directory named `name`, where it is named as a
+/// judge names one ([`DIR_PREFIX`]).
+fn maker(name: &str) -> Option<u32> {
+    let mut fields = name.strip_prefix(DIR_PREFIX)?.rsplitn(4, '-');
+    let digits = |field: &str| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit());
+    let (count, moment, process) = (fields.next()?, fields.next()?, fields.next()?);
+    let purpose = fields.next()?;
+    if purpose.is_empty() || !digits(count) || !digits(moment) || !digits(process) {
+        return None;
+    }
+    process.parse().ok()
+}
+
+/// Remove each directory in `parent` a judge made and left behind: named as
+/// a judge names one, made by a process that is gone, and locked by none.
+/// A directory a process of another host made, where the number names a
+/// process this host does not hold, is locked by that process while it is
+/// in use, and is left.
+#[cfg(unix)]
+pub(crate) fn sweep(parent: &Path) {
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    let own = std::process::id();
+    for entry in entries.flatten() {
+        let Some(process) = entry.file_name().to_str().and_then(maker) else {
+            continue;
+        };
+        if process == own || alive(process) {
+            continue;
+        }
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let path = entry.path();
+        // Held while it is removed, so no other judge removes it at once.
+        if let Ok(_lock) = locked(&path) {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// No directory is removed where no process can be asked after.
+#[cfg(not(unix))]
+pub(crate) fn sweep(_parent: &Path) {}
+
+/// Whether a process numbered `process` runs on this host: one of another
+/// user, which may not be signalled, runs.
+#[cfg(unix)]
+fn alive(process: u32) -> bool {
+    let Some(pid) = i32::try_from(process)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    else {
+        return false;
+    };
+    !matches!(
+        rustix::process::test_kill_process(pid),
+        Err(rustix::io::Errno::SRCH)
+    )
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::formal::{tlc, WorkDir};
+
+    /// The variable that makes [`as_a_child_judge_runs_the_tool_it_is_given`]
+    /// a judge: the path of the tool it runs as TLC.
+    const CHILD_TOOL: &str = "SCE_FORMAL_ENDING_TEST_TOOL";
+
+    /// The name the test binary knows that test by.
+    const CHILD_TEST: &str = "formal::ending::tests::as_a_child_judge_runs_the_tool_it_is_given";
+
+    /// What the tool prints as TLC prints how far its search has gone.
+    const PROGRESS: &str = "Progress(2) at 2026-12-09 10:00:01: 120 states generated (120 s/min), \
+                            80 distinct states found, 40 states left on queue.";
+
+    /// A judge in a process of its own, which a test of the process starts
+    /// with `CHILD_TOOL` set; run without it, it does nothing. It runs the
+    /// tool as TLC and prints what the run answered.
+    #[test]
+    fn as_a_child_judge_runs_the_tool_it_is_given() {
+        let Some(tool) = std::env::var_os(CHILD_TOOL) else {
+            return;
+        };
+        let sources = WorkDir::new("test-ending-sources").expect("a working directory");
+        let answer = tlc::run(&tlc::Run {
+            tools: tlc::Tools {
+                java: Path::new(&tool),
+                jar: Path::new("tla2tools.jar"),
+                library: None,
+            },
+            sources: sources.path(),
+            module: "M",
+            config_name: "M.cfg",
+            config_text: "INIT Init\n",
+            extra: &[],
+            resources: tlc::Resources {
+                workers: std::num::NonZeroUsize::MIN,
+                memory: tlc::Memory::of_total(4096),
+            },
+            write_graph: false,
+        })
+        .expect("an answer");
+        println!(
+            "answered {} with {:?} distinct states",
+            answer.status,
+            answer.distinct_states()
+        );
+    }
+
+    /// Write, into `dir`, a tool that prints as TLC starts and as it says how
+    /// far its search has gone, writes its process's number into `started`
+    /// in the directory it is run in, and then runs `then`.
+    fn fake_tlc(dir: &Path, then: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("java");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\necho 'Starting... (2026-12-09 10:00:00)'\necho '{PROGRESS}'\n\
+                 echo $$ > started\n{then}\n"
+            ),
+        )
+        .expect("the tool is written");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("the tool is made executable");
+        path
+    }
+
+    /// A directory the tool is written into, beside the test binary: a
+    /// temporary directory may be mounted where nothing is run from it.
+    fn tool_dir() -> WorkDir {
+        let binary = std::env::current_exe().expect("the test binary");
+        WorkDir::new_in(
+            binary.parent().expect("the test binary's directory"),
+            "test-ending-tool",
+        )
+        .expect("a working directory")
+    }
+
+    /// The child judge, started with `tool` as its TLC. What a judge left
+    /// behind is removed first, so no directory a process of the child's
+    /// number once left is taken for the child's.
+    fn child_judge(tool: &Path) -> Child {
+        sweep(&std::env::temp_dir());
+        Command::new(std::env::current_exe().expect("the test binary"))
+            .args(["--exact", CHILD_TEST, "--nocapture", "--test-threads=1"])
+            .env(CHILD_TOOL, tool)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the test binary runs")
+    }
+
+    /// The directory the run of TLC of the process `process` is made in,
+    /// once one is.
+    fn run_dir_of(process: u32) -> Option<PathBuf> {
+        let opening = format!("{DIR_PREFIX}tlc-{process}-");
+        std::fs::read_dir(std::env::temp_dir())
+            .ok()?
+            .flatten()
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(&opening))
+            .map(|entry| entry.path())
+    }
+
+    /// Whether the process numbered `process` has ended: it is gone, or only
+    /// its exit status is left.
+    #[cfg(target_os = "linux")]
+    fn ended(process: i32) -> bool {
+        match std::fs::read_to_string(format!("/proc/{process}/stat")) {
+            Err(_) => true,
+            Ok(stat) => stat
+                .rsplit_once(") ")
+                .is_some_and(|(_, after)| after.starts_with('Z')),
+        }
+    }
+
+    /// Turns red if a judge a signal ends leaves the directory of its run of
+    /// TLC behind (the defect: it was removed only when the run ended), ends
+    /// with no signal or another, or leaves the tool running.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_judge_a_signal_ends_leaves_no_directory_and_no_tool_behind() {
+        use std::os::unix::process::ExitStatusExt;
+        let tools = tool_dir();
+        let tool = fake_tlc(tools.path(), "exec sleep 600");
+        let mut child = child_judge(&tool);
+        let process = child.id();
+        let until = std::time::Instant::now() + Duration::from_secs(120);
+        let started = loop {
+            if let Some(started) =
+                run_dir_of(process)
+                    .map(|dir| dir.join("started"))
+                    .filter(|started| {
+                        std::fs::read_to_string(started).is_ok_and(|text| text.ends_with('\n'))
+                    })
+            {
+                break started;
+            }
+            if let Ok(Some(status)) = child.try_wait() {
+                let ran = child.wait_with_output().expect("its output is read");
+                panic!(
+                    "the judge ended before its tool started ({status}): {}{}",
+                    String::from_utf8_lossy(&ran.stdout),
+                    String::from_utf8_lossy(&ran.stderr)
+                );
+            }
+            if std::time::Instant::now() >= until {
+                let _ = child.kill();
+                panic!("the tool never started");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let run_dir = started.parent().expect("a directory").to_path_buf();
+        let tool_process: i32 = std::fs::read_to_string(&started)
+            .expect("the tool's number")
+            .trim()
+            .parse()
+            .expect("a number");
+        let judge = rustix::process::Pid::from_raw(i32::try_from(process).expect("a number"))
+            .expect("a process");
+        rustix::process::kill_process(judge, rustix::process::Signal::TERM)
+            .expect("the judge is sent SIGTERM");
+        let ran = child.wait_with_output().expect("the judge ends");
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(
+            ran.status.signal(),
+            Some(signal_hook::consts::SIGTERM),
+            "{}{stderr}",
+            String::from_utf8_lossy(&ran.stdout)
+        );
+        assert!(
+            !run_dir.exists(),
+            "the run's directory is left: {}",
+            run_dir.display()
+        );
+        assert_eq!(run_dir_of(process), None, "a directory of the run is left");
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !ended(tool_process) {
+            assert!(
+                std::time::Instant::now() < until,
+                "the tool runs on after its judge ended"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Turns red if a directory a judge left whose process is gone is kept,
+    /// or one is removed that a live process made, that a process holds
+    /// locked whatever its number says, or that a judge did not name.
+    #[test]
+    fn a_directory_left_by_a_judge_that_is_gone_is_removed_and_no_other() {
+        let parent = WorkDir::new("test-sweep").expect("a working directory");
+        // No process is ever numbered so: a number is at most 2^22 on Linux.
+        let gone = i32::MAX;
+        let own = std::process::id();
+        let made = |name: String| {
+            let path = parent.path().join(name);
+            std::fs::create_dir_all(path.join("states")).expect("made");
+            std::fs::write(path.join("states").join("1.fp"), "states").expect("written");
+            path
+        };
+        let left = made(format!("{DIR_PREFIX}tlc-{gone}-5-0"));
+        let left_with_dashes = made(format!("{DIR_PREFIX}test-at-once-{gone}-5-1"));
+        let live = made(format!("{DIR_PREFIX}tlc-{own}-5-2"));
+        let locked_by_one = made(format!("{DIR_PREFIX}tlc-{gone}-5-3"));
+        let other = made(format!("sce-other-tlc-{gone}-5-4"));
+        let unnamed = made(format!("{DIR_PREFIX}tlc-{gone}-moment-5"));
+        let lock = locked(&locked_by_one).expect("locked");
+        sweep(parent.path());
+        assert!(!left.exists(), "{}", left.display());
+        assert!(!left_with_dashes.exists(), "{}", left_with_dashes.display());
+        for kept in [&live, &locked_by_one, &other, &unnamed] {
+            assert!(kept.is_dir(), "{}", kept.display());
+        }
+        drop(lock);
+    }
+
+    /// Turns red if the process is read of another field of a judge's name,
+    /// or of a name a judge does not give.
+    #[test]
+    fn the_process_that_made_a_directory_is_read_of_its_name() {
+        assert_eq!(
+            maker("sce-formal-tlc-4242-1765000000000000000-7"),
+            Some(4242)
+        );
+        assert_eq!(maker("sce-formal-test-at-once-17-99-0"), Some(17));
+        for name in [
+            "sce-formal-tlc-4242-99",
+            "sce-formal--4242-99-0",
+            "sce-formal-tlc-x-99-0",
+            "sce-formal-schedules-test-4242",
+            "tlc-4242-99-0",
+        ] {
+            assert_eq!(maker(name), None, "{name}");
+        }
+    }
+}
