@@ -213,7 +213,7 @@ use sce_rust_runtime::Principal;
 use sce_rust_session_store::{
     AcquireError, Actor, Append, Change, Conflict, Enqueue, Expiry, Fact, FactData, Failure, Held,
     Journal, JournalStore, LeaseError, MembershipStore, Published, PublishingStore, QueueStore,
-    Read, SessionStore, Under, ValueStore, Write, WriteError, LATEST_MOMENT,
+    Read, SessionStore, Under, Write, WriteError, LATEST_MOMENT,
 };
 
 use crate::checkpoint::{self, Checkpoint, EndpointSection, LoadError, Unreleased};
@@ -3905,7 +3905,9 @@ mod tests {
     use sce_rust_metrics::recording::Recording;
     use sce_rust_runtime::saved_state::{SavedAct, SavedHostSend, SavedInvokes, SavedSend};
     use sce_rust_runtime::{HostInvokeRequest, HostSendRequest};
-    use sce_rust_session_store::{Change, Due, Lease, MemoryStore, Stored, Write, Written};
+    use sce_rust_session_store::{
+        Change, Due, Lease, MemoryStore, Stored, ValueStore, Write, Written,
+    };
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Condvar;
     use std::time::{Duration, Instant};
