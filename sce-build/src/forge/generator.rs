@@ -54937,7 +54937,7 @@ pub const RUST_PROCEDURE_FUNCTIONS: &[&str] = &[
     "none_event",
     "process_transition",
     "run_to_completion",
-    "set_pending_event_data",
+    "sce_set_pending_event_data",
     "set_service_handler",
 ];
 

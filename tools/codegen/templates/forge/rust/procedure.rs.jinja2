@@ -206,7 +206,10 @@ impl ProcedurePolicy for {{ struct_name }} {
         }
     }
 
-    fn set_pending_event_data(&mut self, data: String) {
+{# The runtime's function in the generator's space, as the C++ template's
+   (docs/adr/0213 D13, step 6d): a setter a host calls is `set_` and the
+   author's name. #}
+    fn sce_set_pending_event_data(&mut self, data: String) {
         self.pending_event_data = data;
     }
 
