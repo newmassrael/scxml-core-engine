@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6: the asker of talk_deploy.yaml. Told to ask from
+     outside, it asks the group: `talk.asked` to `#talk`. An answer the group
+     brings it is noted (`answers`, which it publishes). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="sce-static" name="talk_asker" initial="idle">
+  <datamodel>
+    <data id="answers" sce:type="uint8" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="ask.go">
+      <send target="#talk" event="talk.asked"/>
+    </transition>
+    <transition event="talk.answered">
+      <assign location="answers" expr="1"/>
+    </transition>
+  </state>
+</scxml>

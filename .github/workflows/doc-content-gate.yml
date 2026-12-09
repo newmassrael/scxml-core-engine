@@ -57,6 +57,7 @@ on:
       # in for the judges that stage it (docs/adr/0115, D15).
       - 'docs/formal/AppendixD.tla'
       - 'docs/formal/AppendixDTimed.tla'
+      - 'docs/formal/CausalGroup.tla'
       - 'docs/formal/Checked.tla'
       - 'docs/formal/Clock.tla'
       - 'docs/formal/DocumentTables.tla'
@@ -105,6 +106,7 @@ on:
       # in for the judges that stage it (docs/adr/0115, D15).
       - 'docs/formal/AppendixD.tla'
       - 'docs/formal/AppendixDTimed.tla'
+      - 'docs/formal/CausalGroup.tla'
       - 'docs/formal/Checked.tla'
       - 'docs/formal/Clock.tla'
       - 'docs/formal/DocumentTables.tla'

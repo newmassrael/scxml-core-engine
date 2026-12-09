@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0214, D6 and D7: the product of the three machines of
+     talk_deploy.yaml, the answerer built with `eager`. The causal group
+     holds two changes at most. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="talk_eager_exploration">
+  <sce:deployment src="talk_deploy.yaml"/>
+  <sce:member machine="asker" exploration="talk_asker_exploration.scxml"/>
+  <sce:member machine="answerer" exploration="talk_answerer_eager_exploration.scxml"/>
+  <sce:member machine="reader" exploration="talk_reader_exploration.scxml"/>
+  <sce:group most="2"/>
+</scxml>

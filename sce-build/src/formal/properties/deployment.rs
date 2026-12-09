@@ -39,18 +39,29 @@
 //!   product's module ([`LINK_PARTS`]), which every run gives TRUE; whether
 //!   a refusal of the link can close its instance is the link's own
 //!   ([`Link::refusal_closes`]), given to its instance alone.
+//! - **Causal groups.** What a member sends by a binding of `delivery:
+//!   causal` is a change in the binding's group, whatever its route names,
+//!   and comes to each other member of the group's view the product holds
+//!   (docs/adr/0214, D6; docs/adr/0085, section 3). The group is an
+//!   instance of `docs/formal/CausalGroup.tla`, what a member of one may
+//!   rely on: the step that sends is its `Make`, and a member taking a
+//!   change its `Deliver`, once, after each change its maker had
+//!   delivered. A machine of the view that is no member stays the
+//!   environment's, and what it makes the reader's exploration gives.
 //! - **The cutoff.** The most events that arrive at each member, from its
-//!   environment, off its wires, off the journals it follows and off the
-//!   links it imports alike, is its own exploration's; the most a wire holds and the most entries a
-//!   journal holds are the product exploration's. A verdict that holds
-//!   where a count was reached names it.
+//!   environment, off its wires, off the journals it follows, off the links
+//!   it imports and off the causal groups it reads alike, is its own
+//!   exploration's; the most a wire holds, the most entries a journal holds
+//!   and the most changes a causal group holds are the product
+//!   exploration's. A verdict that holds where a count was reached names it.
 //! - **Progress.** Where a guarantee is of progress the module states what
 //!   one is judged with, which the judgement names: each member is owed
 //!   what it is owed alone, its interpreter not starved and its delayed
 //!   sends coming due; a wire whose binding declares `receipt: durable`
 //!   delivers what it holds, and one whose binding does not is owed
 //!   nothing, so it may hold or drop an event for ever; a member that
-//!   follows a journal goes on taking its entries. The environment is owed
+//!   follows a journal goes on taking its entries, and a member of a
+//!   causal group goes on taking its changes. The environment is owed
 //!   nothing. A behaviour that ends at a count judges nothing of progress.
 //!
 //! A guarantee is written in any form one of a machine is, a condition
@@ -115,13 +126,22 @@ pub struct Promise {
     pub durable: bool,
 }
 
-/// A binding of a member for a machine it may send to, as the product reads
-/// it: a wire and what it promises, or a causal group, whose model the
-/// product does not instantiate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The causal group a binding of `delivery: causal` names (docs/adr/0085,
+/// section 3.3): its name, and the machines of its view by their names in
+/// the deployment, in the order the view writes them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CausalView {
+    pub(super) name: String,
+    pub(super) machines: Vec<String>,
+}
+
+/// A binding of a member for a route it may send to, as the product reads
+/// it: a wire and what it promises, or the causal group each change sent by
+/// it is made in.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Channel {
     Wire(Promise),
-    Causal,
+    Causal(CausalView),
 }
 
 /// A machine the product holds as a family of sessions (docs/adr/0214, the
@@ -167,7 +187,8 @@ pub struct Member {
     /// than one session, of which the product holds one (docs/adr/0214, D6):
     /// the words a verdict names the bound by.
     pub one_of: Option<&'static str>,
-    /// The member's binding for each machine it binds, by the machine's name.
+    /// The member's binding for each route it binds, by the route's name with
+    /// no `#`: the machine a wire goes to, or any route of a causal group.
     pub(super) channels: BTreeMap<String, Channel>,
     /// The documents the member is judged alone with by its own properties,
     /// where the deployment's properties name them its contract
@@ -177,6 +198,11 @@ pub struct Member {
     /// Every machine of the deployment that binds this one, by its name in
     /// order of name, a member or not: the machines that may send it events.
     pub(super) bound_by: Vec<String>,
+    /// Every other machine of the deployment with a causal binding whose
+    /// group's view names this one, by its name in order of name, a member
+    /// or not: the machines that may make a change it reads
+    /// (docs/adr/0214, D6).
+    pub(super) heard_from: Vec<String>,
     /// Each machine of the deployment whose journal this one follows
     /// (`follows:`, docs/adr/0114, D4), by its name in the order written, a
     /// member or not: each fact that machine says comes to this one. An
@@ -308,13 +334,21 @@ pub(super) fn read(
             .bindings
             .iter()
             .map(|(target, binding)| {
-                let channel = if matches!(binding.delivery, Some(DeliveryMode::Causal)) {
-                    Channel::Causal
-                } else {
-                    Channel::Wire(Promise {
+                // The deploy refuses a causal binding that names no group,
+                // and a group on a binding that is not causal.
+                let channel = match (binding.delivery, binding.group.as_ref()) {
+                    (Some(DeliveryMode::Causal), Some(group)) => Channel::Causal(CausalView {
+                        name: group.name.clone(),
+                        machines: group
+                            .view
+                            .iter()
+                            .map(|entry| view_machine(entry).to_string())
+                            .collect(),
+                    }),
+                    _ => Channel::Wire(Promise {
                         ordered: matches!(binding.ordering, OrderingRequirement::Required),
                         durable: matches!(binding.receipt, ReceiptMode::Durable),
-                    })
+                    }),
                 };
                 (target.name().to_string(), channel)
             })
@@ -388,6 +422,24 @@ pub(super) fn read(
                     .bindings
                     .keys()
                     .any(|target| target.name() == written.machine)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        let heard_from: BTreeSet<String> = config
+            .topology
+            .values()
+            .flat_map(|device| device.machines.iter())
+            .filter(|(name, other)| {
+                **name != written.machine
+                    && other.bindings.values().any(|binding| {
+                        matches!(binding.delivery, Some(DeliveryMode::Causal))
+                            && binding.group.as_ref().is_some_and(|group| {
+                                group
+                                    .view
+                                    .iter()
+                                    .any(|entry| view_machine(entry) == written.machine)
+                            })
+                    })
             })
             .map(|(name, _)| name.clone())
             .collect();
@@ -498,6 +550,7 @@ pub(super) fn read(
             channels,
             contract,
             bound_by: bound_by.into_iter().collect(),
+            heard_from: heard_from.into_iter().collect(),
             follows,
             observed,
             keyed_by,
@@ -531,6 +584,13 @@ pub(super) fn read(
         deployment: deployed,
         members,
     })
+}
+
+/// The machine an entry of a causal group's view names (`<device>/<machine>`,
+/// docs/adr/0085, section 3.3): a machine's name is one machine of a
+/// deployment, whichever device runs it.
+fn view_machine(entry: &str) -> &str {
+    entry.split_once('/').map_or(entry, |(_, machine)| machine)
 }
 
 /// A wire of the product: the session it runs from, by its place among the
@@ -693,6 +753,43 @@ pub fn in_documents(placed: &[Placed]) -> String {
     text
 }
 
+/// A causal group of the product (docs/adr/0214, D6; docs/adr/0085, section
+/// 3): each change a member makes in it comes to each other member of its
+/// view, once, after each change its maker had delivered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// The group's name, which every binding that names it declares.
+    pub name: String,
+    /// The machines of its view the product holds, by their places.
+    pub members: Vec<usize>,
+    /// Each member that makes changes in it, by its place, with the routes
+    /// (`#route`) its causal bindings of the group send them to.
+    pub authors: BTreeMap<usize, BTreeSet<String>>,
+}
+
+impl Group {
+    /// Whether the member at `reader` reads a change another member of the
+    /// product makes in the group: it is of the view, and another makes one.
+    pub fn reads(&self, reader: usize) -> bool {
+        self.members.contains(&reader) && self.authors.keys().any(|author| *author != reader)
+    }
+
+    /// The members that read a change another member makes, by their places.
+    fn readers(&self) -> impl Iterator<Item = usize> + '_ {
+        self.members
+            .iter()
+            .copied()
+            .filter(|member| self.reads(*member))
+    }
+}
+
+/// What a member of a causal group may rely on (docs/adr/0085, section 3),
+/// by its module's name and its text, compiled in as the semantics are: a
+/// product instantiates it once for each causal group a member reads, and a
+/// judge that runs the product stages it beside the product's module.
+pub const CAUSAL_GROUP: (&str, &str) =
+    ("CausalGroup", checkout_file!("docs/formal/CausalGroup.tla"));
+
 /// Whether `sent` is a fact said into the session's journal (`<send
 /// type="sce:journal">`): the one output with no target that goes by the
 /// journal (docs/adr/0214, D5).
@@ -755,6 +852,10 @@ pub struct Product {
     /// is the instance `K<n>` over the variables `k<n>_...` (docs/adr/0214,
     /// the amendment of 2026-12-09).
     pub links: Vec<Link>,
+    /// Each causal group a member reads a change of another in, in order of
+    /// name: the group numbered `n` from 1 is the instance `G<n>` over the
+    /// variables `g<n>_...`.
+    pub groups: Vec<Group>,
     /// Each guarantee, as it is judged over the product.
     pub guarantees: Vec<Guarantee>,
     /// The counts the search may reach, each judged by a run of its own.
@@ -773,9 +874,9 @@ pub struct Product {
     pub children: bool,
     /// What a progress guarantee of the product is judged with, each as a
     /// verdict names it (docs/adr/0214, D6): what every member is owed as
-    /// it is alone, and of each wire and each journal what its promise
-    /// gives it, or that it is owed nothing. Empty where no guarantee is of
-    /// progress, and the module then states no fairness.
+    /// it is alone, and of each wire, each journal and each causal group
+    /// what its promise gives it, or that it is owed nothing. Empty where no
+    /// guarantee is of progress, and the module then states no fairness.
     pub fair: Vec<String>,
 }
 
@@ -802,6 +903,10 @@ const WITHIN_JOURNALS: &str = "WithinJournals";
 /// the product holds as a family whose sessions all serve a key of their own
 /// (docs/adr/0214, the amendment of 2026-12-09, S3).
 const WITHIN_SESSIONS: &str = "WithinSessions";
+
+/// The name of the invariant that holds while no step was withheld because a
+/// causal group would hold more changes than the most the exploration names.
+const WITHIN_GROUPS: &str = "WithinGroups";
 
 impl Product {
     /// The configuration of a run of the product checking `check`: an
@@ -854,8 +959,10 @@ impl Product {
 
     /// The modules the product instantiates beside its members' own, each by
     /// its name and its text, which a judge stages with the product: what a
-    /// reader of a journal may rely on, where a member follows one, and what
-    /// the host of a link promises, where a member imports one.
+    /// reader of a journal may rely on, where a member follows one, what the
+    /// host of a link promises, where a member imports one, and what a member
+    /// of a causal group may rely on, where a member reads a change another
+    /// makes in one.
     pub fn promised(&self) -> Vec<(&'static str, &'static str)> {
         let mut promised = Vec::new();
         if !self.journals.is_empty() {
@@ -863,6 +970,9 @@ impl Product {
         }
         if !self.links.is_empty() {
             promised.push(LINK_CHANNEL);
+        }
+        if !self.groups.is_empty() {
+            promised.push(CAUSAL_GROUP);
         }
         promised
     }
@@ -1245,7 +1355,8 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     let mut refusals = unjudged(properties);
 
     // What each member sends, and so the wires: a send to `#R` by the SCXML
-    // Event I/O Processor, where `R` is a member.
+    // Event I/O Processor, where `R` is a member; and the causal groups: a
+    // send by a binding of `delivery: causal`, whatever `R` names.
     let mut sends = Vec::with_capacity(members.len());
     for member in members {
         sends.push(sends_of(member)?);
@@ -1273,13 +1384,36 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     let mut wires: BTreeSet<Wire> = BTreeSet::new();
     let mut seen: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut wired: Vec<BTreeSet<String>> = vec![BTreeSet::new(); members.len()];
+    let mut viewed: BTreeMap<String, Group> = BTreeMap::new();
     for (from, member) in members.iter().enumerate() {
         for sent in sends[from].out.iter().filter(|sent| sent.via.is_empty()) {
-            let Some(to) = sent
-                .to
-                .strip_prefix('#')
-                .and_then(|name| members.iter().position(|other| other.name == name))
-            else {
+            let Some(route) = sent.to.strip_prefix('#') else {
+                continue;
+            };
+            let channel = member.channels.get(route);
+            // docs/adr/0214, D6: a change in the group of the binding, which
+            // comes to the members of its view, not to the machine the route
+            // may name.
+            if let Some(Channel::Causal(view)) = channel {
+                viewed
+                    .entry(view.name.clone())
+                    .or_insert_with(|| Group {
+                        name: view.name.clone(),
+                        members: members
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, other)| view.machines.contains(&other.name))
+                            .map(|(at, _)| at)
+                            .collect(),
+                        authors: BTreeMap::new(),
+                    })
+                    .authors
+                    .entry(from)
+                    .or_default()
+                    .insert(sent.to.clone());
+                continue;
+            }
+            let Some(to) = members.iter().position(|other| other.name == route) else {
                 continue;
             };
             wired[to].insert(sent.event.clone());
@@ -1305,33 +1439,26 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                 ));
                 continue;
             }
-            match member.channels.get(&members[to].name) {
-                // S5: each session of a family is a sender of its own.
-                Some(Channel::Wire(promise)) => {
-                    for &session in &sessions_of[from] {
-                        wires.insert(Wire {
-                            from: session,
-                            to,
-                            ordered: promise.ordered,
-                            durable: promise.durable,
-                            instances: false,
-                        });
-                    }
+            // S5: each session of a family is a sender of its own.
+            if let Some(Channel::Wire(promise)) = channel {
+                for &session in &sessions_of[from] {
+                    wires.insert(Wire {
+                        from: session,
+                        to,
+                        ordered: promise.ordered,
+                        durable: promise.durable,
+                        instances: false,
+                    });
                 }
-                Some(Channel::Causal) => refusals.push(format!(
-                    "the member `{}` sends `{}` by a binding that declares `delivery: \
-                     causal`, which has no translation until the product instantiates the causal \
-                     group's model (docs/adr/0214, D6)",
-                    member.name, sent.to
-                )),
-                None => problems.push(format!(
+            } else {
+                problems.push(format!(
                     "the member `{}` sends to `{}`, and the deployment {} binds no `{}` \
                      for it: what the wire promises is its binding's",
                     member.name,
                     sent.to,
                     documents.deployment.display(),
                     sent.to
-                )),
+                ));
             }
         }
     }
@@ -1378,7 +1505,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
                         });
                     }
                 }
-                Some(Channel::Causal) => refusals.push(format!(
+                Some(Channel::Causal(_)) => refusals.push(format!(
                     "the member `{}` sends to an instance of `{}` by a binding that declares \
                      `delivery: causal`, which has no translation until the product \
                      instantiates the causal group's model (docs/adr/0214, D6)",
@@ -1409,6 +1536,57 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             })
         )
     }) || sends.iter().any(|sent| sent.reads_origin);
+    // A group no member reads a change of another in is no group of the
+    // product: what its members make in it goes out of the product, as a send
+    // to no member does. Each change of one that is comes to each reader but
+    // its maker, off the group and never from the reader's exploration.
+    let groups: Vec<Group> = viewed
+        .into_values()
+        .filter(|group| group.readers().next().is_some())
+        .collect();
+    // The amendment of 2026-12-09: a family's sessions would each be a
+    // member of the group of its own, which the group's model, of members by
+    // their machines, does not hold.
+    for group in &groups {
+        if let Some(&family) = group
+            .members
+            .iter()
+            .find(|&&member| members[member].family.is_some())
+        {
+            refusals.push(format!(
+                "the causal group `{}` names `{}` in its view, which the product holds as a \
+                 family of sessions: a change of a group a family is in has no translation \
+                 until each session is a member of the group of its own (docs/adr/0214, D6 \
+                 and the amendment of 2026-12-09)",
+                group.name, members[family].name
+            ));
+        }
+    }
+    for group in &groups {
+        for reader in group.readers() {
+            for (author, routes) in group
+                .authors
+                .iter()
+                .filter(|(author, _)| **author != reader)
+            {
+                for sent in sends[*author]
+                    .out
+                    .iter()
+                    .filter(|sent| sent.via.is_empty() && routes.contains(&sent.to))
+                {
+                    wired[reader].insert(sent.event.clone());
+                }
+            }
+        }
+    }
+    let group_most = documents.exploration.model.group;
+    if !groups.is_empty() && group_most.is_none() {
+        problems.push(
+            "names no most of the changes a causal group holds (<sce:group most>), and a member \
+             of the product reads a change another makes in a causal group"
+                .to_string(),
+        );
+    }
     let wire_most = documents.exploration.model.wire;
     if !wires.is_empty() && wire_most.is_none() {
         problems.push(
@@ -1760,6 +1938,32 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             }
         }
     }
+    // A change is the value it was sent with, which each reader reads by its
+    // own schema of the event as well.
+    for group in &groups {
+        for reader in group.readers() {
+            for (author, routes) in group
+                .authors
+                .iter()
+                .filter(|(author, _)| **author != reader)
+            {
+                for sent in sends[*author]
+                    .iter()
+                    .filter(|sent| sent.via.is_empty() && routes.contains(&sent.to))
+                {
+                    if held_apart(&written, *author, reader, &sent.event) {
+                        problems.push(format!(
+                            "the member `{}` makes the change `{}` in the causal group `{}` \
+                             `{}` reads, whose data the two hold by different schemas: each \
+                             imports the event's schema, and the product gives the reader the \
+                             value the change was sent with",
+                            members[*author].name, sent.event, group.name, members[reader].name
+                        ));
+                    }
+                }
+            }
+        }
+    }
     let module = format!("{}Product", properties.name);
     if !is_tla_identifier(&module) || TAKEN_MODULE_NAMES.contains(&module.as_str()) {
         problems.push(format!(
@@ -1773,6 +1977,9 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     }
     if !links.is_empty() {
         taken.insert(LINK_CHANNEL.0.to_string());
+    }
+    if !groups.is_empty() {
+        taken.insert(CAUSAL_GROUP.0.to_string());
     }
     for member in &written {
         let model = &member.written.machine;
@@ -1862,6 +2069,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
     let bounded = !wires.is_empty()
         || !journals.is_empty()
         || pooled
+        || !groups.is_empty()
         || instances
             .iter()
             .any(|instance| instance.most > 0 || instance.cuts || instance.children);
@@ -2039,6 +2247,12 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
             bound: format!("the most sessions a pool holds ({})", held.join(", ")),
         });
     }
+    if let (false, Some(most)) = (groups.is_empty(), group_most) {
+        counted.push(Counted {
+            invariant: WITHIN_GROUPS.to_string(),
+            bound: format!("the most changes a causal group holds ({most})"),
+        });
+    }
     for (member, read) in written.iter().zip(members) {
         if let Some(one_of) = read.one_of {
             named.push(format!("one {one_of} `{}`", member.name));
@@ -2071,7 +2285,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         .iter()
         .any(|guarantee| guarantee.judged == Judged::Temporal);
     let fair = if progress {
-        owed(&session_names, &names, &wires, &journals, &links)
+        owed(&session_names, &names, &wires, &journals, &links, &groups)
     } else {
         Vec::new()
     };
@@ -2095,6 +2309,8 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         journal_most: journal_most.unwrap_or(0),
         links: &links,
         channels: &channels,
+        groups: &groups,
+        group_most: group_most.unwrap_or(0),
         progress,
         bounded,
         statements: &statements,
@@ -2107,6 +2323,7 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
         wires,
         journals,
         links,
+        groups,
         guarantees,
         counted,
         named,
@@ -2122,15 +2339,19 @@ pub fn write(documents: &Documents) -> Result<Product, FormalError> {
 /// owed what its sender's binding promises: one that declares `receipt:
 /// durable` delivers what it holds, and one that does not is owed nothing,
 /// so it may hold or drop an event for ever. A member that follows a journal
-/// goes on taking its entries, which is what a follower of one is. The host
-/// of a link a member imports is owed nothing, as the environment is: it need
-/// never open, hand on or close (docs/adr/0214, the amendment of 2026-12-09).
+/// goes on taking its entries, which is what a follower of one is, and a
+/// member of a causal group goes on taking the changes of the others, which
+/// the group's retention and repair promise (docs/adr/0085, section 3). The
+/// host of a link a member imports is owed nothing, as the environment is: it
+/// need never open, hand on or close (docs/adr/0214, the amendment of
+/// 2026-12-09).
 fn owed(
     sessions: &[String],
     names: &[&str],
     wires: &[Wire],
     journals: &[Journal],
     links: &[Link],
+    groups: &[Group],
 ) -> Vec<String> {
     let mut fair = vec![
         "no member's interpreter is starved".to_string(),
@@ -2155,6 +2376,14 @@ fn owed(
             "the host of the link `{}` `{}` imports is owed nothing",
             link.alias, names[link.member]
         ));
+    }
+    for group in groups {
+        for reader in group.readers() {
+            fair.push(format!(
+                "each change of the causal group `{}` comes to `{}` (`delivery: causal`)",
+                group.name, names[reader]
+            ));
+        }
     }
     fair
 }
@@ -2410,6 +2639,8 @@ struct Parts<'a> {
     /// by the same places.
     links: &'a [Link],
     channels: &'a [LinkInstance],
+    groups: &'a [Group],
+    group_most: u32,
     /// Whether a guarantee is of progress: the module then states what one
     /// is judged with.
     progress: bool,
@@ -2768,6 +2999,7 @@ fn module_text(parts: &Parts<'_>) -> String {
     let followed = !parts.journals.is_empty();
     let linked = !parts.links.is_empty();
     let channel = LINK_CHANNEL.0;
+    let grouped = !parts.groups.is_empty();
     let mut text = format!("---- MODULE {} ----\n", parts.module);
     for comment in [
         format!(
@@ -2797,6 +3029,13 @@ fn module_text(parts: &Parts<'_>) -> String {
              \\* {channel} promises: an instance's open first, its rows while it is\n\
              \\* open, its close last (docs/adr/0214, the amendment of 2026-12-09).\n"
         ));
+    }
+    if grouped {
+        text.push_str(
+            "\\* A change one makes in a causal group comes to each other member of its\n\
+             \\* view as CausalGroup promises a member: once, after each change its maker\n\
+             \\* had delivered (D6).\n",
+        );
     }
     text.push_str("EXTENDS Effects\n\n");
     if linked {
@@ -2922,6 +3161,48 @@ fn module_text(parts: &Parts<'_>) -> String {
             parts.names[journal.followed_by]
         ));
     }
+    if grouped {
+        text.push_str(&format!(
+            "\\* Whether a step of a member was to make in a causal group more changes than\n\
+             \\* a group holds, where the search ends.\n\
+             VARIABLE crowded\n\n\
+             \\* The most changes a causal group holds, a bound of the search.\n\
+             GroupMost == {}\n\n\
+             \\* The sends among the calls a step told that go to one of the routes p_tos\n\
+             \\* by the SCXML Event I/O Processor, in the order told.\n\
+             SentAmong(p_called, p_tos) ==\n    \
+             LET p_goes(p_c) ==\n            \
+             /\\ VariantTag(p_c) = {send}\n            \
+             /\\ VariantGetUnsafe({send}, p_c).to \\in p_tos\n            \
+             /\\ VariantGetUnsafe({send}, p_c).via = \"\"\n    \
+             IN  SelectSeq(p_called, p_goes)\n\n",
+            parts.group_most
+        ));
+    }
+    let causal = CAUSAL_GROUP.0;
+    for (at, group) in parts.groups.iter().enumerate() {
+        let number = at + 1;
+        let places: Vec<String> = group
+            .members
+            .iter()
+            .map(|member| parts.first(*member).to_string())
+            .collect();
+        text.push_str(&format!(
+            "\\* The causal group `{}`: what a member of one may rely on ({causal}), its\n\
+             \\* members the machines of its view the product holds, by their places.\n\
+             \\* g{number}_carried holds the send each change was made by, in the order\n\
+             \\* made.\n\
+             VARIABLES g{number}_log, g{number}_delivered, g{number}_carried\n\n\
+             gvars{number} == <<g{number}_log, g{number}_delivered, g{number}_carried>>\n\n\
+             G{number} == INSTANCE {causal} WITH\n    \
+             Members <- {{{}}},\n    \
+             MaxChange <- GroupMost,\n    \
+             log <- g{number}_log,\n    \
+             delivered <- g{number}_delivered\n\n",
+            group.name,
+            places.join(", ")
+        ));
+    }
     for instance in parts.instances {
         let number = instance.number;
         let substitutions: Vec<String> = instance
@@ -3020,6 +3301,23 @@ fn module_text(parts: &Parts<'_>) -> String {
             .map(|number| format!("kvars{number}"))
             .collect()
     };
+    // The variables of each causal group an action leaves as they are: every
+    // group's but those numbered in `but`, from 1.
+    let groups_but = |but: &[usize]| -> Vec<String> {
+        (1..=parts.groups.len())
+            .filter(|number| !but.contains(number))
+            .map(|number| format!("gvars{number}"))
+            .collect()
+    };
+    // What an action that makes no change leaves as it is of the causal
+    // groups: each, and whether one was to hold more than its most.
+    let groups_kept = || -> Vec<String> {
+        let mut kept = groups_but(&[]);
+        if grouped {
+            kept.push("crowded".to_string());
+        }
+        kept
+    };
     let unchanged = |kept: Vec<String>| -> String {
         if kept.is_empty() {
             String::new()
@@ -3034,6 +3332,9 @@ fn module_text(parts: &Parts<'_>) -> String {
     }
     if parts.pooled() {
         running.push_str("/\\ ~spent\n    ");
+    }
+    if grouped {
+        running.push_str("/\\ ~crowded\n    ");
     }
     let mut actions = Vec::new();
     for instance in parts.instances {
@@ -3114,12 +3415,79 @@ fn module_text(parts: &Parts<'_>) -> String {
                 )
             }
         };
+        // The causal groups the member makes changes in, by their numbers,
+        // each with the routes its sends of the group's changes go to.
+        let made: Vec<(usize, String)> = parts
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(at, group)| {
+                group
+                    .authors
+                    .iter()
+                    .find(|(author, _)| parts.first(**author) == number)
+                    .map(|(_, routes)| {
+                        let routes: Vec<String> = routes
+                            .iter()
+                            .map(|route| tla_string(route.as_str()))
+                            .collect();
+                        (at + 1, routes.join(", "))
+                    })
+            })
+            .collect();
+        let (make, makes) = if made.is_empty() {
+            (String::new(), String::new())
+        } else {
+            let lets: Vec<String> = made
+                .iter()
+                .map(|(at, routes)| {
+                    format!("p_made{at} == SentAmong(m{number}_told'.called, {{{routes}}})")
+                })
+                .collect();
+            let over: Vec<String> = made
+                .iter()
+                .map(|(at, _)| format!("Len(g{at}_log) + Len(p_made{at}) > GroupMost"))
+                .collect();
+            let own: Vec<String> = made.iter().map(|(at, _)| format!("gvars{at}")).collect();
+            let grown: Vec<String> = made
+                .iter()
+                .map(|(at, _)| {
+                    format!(
+                        "(IF p_made{at} = <<>> THEN UNCHANGED gvars{at} ELSE (g{at}_carried' = \
+                         g{at}_carried \\o p_made{at} /\\ G{at}!Make({number}, Len(p_made{at}))))"
+                    )
+                })
+                .collect();
+            (
+                format!(
+                    "    /\\ LET {}\n       \
+                     IN  IF {}\n           \
+                     THEN (crowded' = TRUE /\\ UNCHANGED <<{}>>)\n           \
+                     ELSE (crowded' = crowded /\\ {})\n",
+                    lets.join("\n           "),
+                    over.join(" \\/ "),
+                    own.join(", "),
+                    grown.join(" /\\ ")
+                ),
+                format!(
+                    "\\* Each change the step makes in a causal group, a send by a binding of\n\
+                     \\* `delivery: causal`, is a change of the group ({causal}!Make); where the\n\
+                     \\* group would then hold more than GroupMost, the search ends there.\n"
+                ),
+            )
+        };
         let mut left = if kept.is_empty() {
             journals_kept()
         } else {
             journals_but(&kept)
         };
         left.extend(links_but(&[]));
+        let numbers: Vec<usize> = made.iter().map(|(at, _)| *at).collect();
+        left.extend(if made.is_empty() {
+            groups_kept()
+        } else {
+            groups_but(&numbers)
+        });
         left.extend(others(&[number]));
         left.extend(parts.families_kept(None, true));
         // A dormant session of a family takes no step (S2).
@@ -3130,12 +3498,12 @@ fn module_text(parts: &Parts<'_>) -> String {
             "\\* A step of `{}`: one of its interpreter's, or a delayed send of its own\n\
              \\* coming due. What the step sends a member goes onto the wire to it; where\n\
              \\* a wire would then hold more than WireMost, the search ends there.\n\
-             {said}\
+             {said}{makes}\
              Step{number} ==\n    \
              {running}\
              {open}\
              /\\ (M{number}!PStep \\/ M{number}!PDueAny)\n\
-             {put}{say}{}\n",
+             {put}{say}{make}{}\n",
             instance.name,
             unchanged(left)
         ));
@@ -3144,6 +3512,7 @@ fn module_text(parts: &Parts<'_>) -> String {
             let mut kept = vec!["wires".to_string(), "cut".to_string()];
             kept.extend(journals_kept());
             kept.extend(links_but(&[]));
+            kept.extend(groups_kept());
             kept.extend(others(&[number]));
             kept.extend(parts.families_kept(None, true));
             text.push_str(&format!(
@@ -3260,6 +3629,7 @@ fn module_text(parts: &Parts<'_>) -> String {
         let mut kept = vec!["cut".to_string()];
         kept.extend(journals_kept());
         kept.extend(links_but(&[]));
+        kept.extend(groups_kept());
         let carried = format!("Carried(wires[{name}][p_i])");
         let (arrives, said) = if wire.instances {
             instance_delivery(parts, wire, &name, &mut kept, &others)
@@ -3299,6 +3669,7 @@ fn module_text(parts: &Parts<'_>) -> String {
             let mut kept = vec!["cut".to_string()];
             kept.extend(journals_kept());
             kept.extend(links_but(&[]));
+            kept.extend(groups_kept());
             kept.extend(others(&[]));
             kept.extend(parts.families_kept(None, true));
             text.push_str(&format!(
@@ -3324,6 +3695,7 @@ fn module_text(parts: &Parts<'_>) -> String {
         let mut kept = vec!["wires".to_string(), "cut".to_string(), "full".to_string()];
         kept.extend(journals_but(&[number]));
         kept.extend(links_but(&[]));
+        kept.extend(groups_kept());
         kept.extend(others(&parts.numbers(journal.followed_by)));
         let carried = format!("Carried(Head(j{number}_carried))");
         let arrives = if parts.families[journal.followed_by].is_some() {
@@ -3365,6 +3737,7 @@ fn module_text(parts: &Parts<'_>) -> String {
         let mut kept = vec!["wires".to_string(), "cut".to_string()];
         kept.extend(journals_kept());
         kept.extend(links_but(&[number]));
+        kept.extend(groups_kept());
         kept.extend(others(&[at]));
         kept.extend(parts.families_kept(None, true));
         let kept = unchanged(kept);
@@ -3457,6 +3830,62 @@ fn module_text(parts: &Parts<'_>) -> String {
         ));
         actions.push(format!("End{number}"));
     }
+    // docs/adr/0214, D6: a change another member made in a causal group comes
+    // to each reader as the event its send carried, with its maker's address
+    // for its origin where the events carry one (the amendment of 2026-12-09,
+    // S14). No member of a group is a family, so each is one session.
+    for (at, group) in parts.groups.iter().enumerate() {
+        let number = at + 1;
+        let carried = format!("Carried(g{number}_carried[p_i])");
+        for reader in group.readers() {
+            let by = parts.first(reader);
+            let given = match parts.carriage {
+                Carriage::Bare => carried.clone(),
+                Carriage::Originated => {
+                    let arms: Vec<String> = group
+                        .authors
+                        .keys()
+                        .filter(|author| **author != reader)
+                        .map(|&author| {
+                            let session = parts.first(author) - 1;
+                            format!(
+                                "g{number}_log[p_i].author = {} -> {}",
+                                session + 1,
+                                parts.delivered(&carried, session)
+                            )
+                        })
+                        .collect();
+                    format!("CASE {}", arms.join(" [] "))
+                }
+            };
+            let mut kept = vec![
+                "wires".to_string(),
+                "cut".to_string(),
+                format!("g{number}_carried"),
+            ];
+            kept.extend(journals_kept());
+            kept.extend(links_but(&[]));
+            kept.extend(groups_but(&[number]));
+            kept.push("crowded".to_string());
+            kept.extend(others(&[by]));
+            kept.extend(parts.families_kept(None, true));
+            text.push_str(&format!(
+                "\\* A change another member made in the causal group `{}` comes to `{}`:\n\
+                 \\* once, after each change its maker had delivered ({causal}!Deliver). It is\n\
+                 \\* the reader's Arrive of the event the change was sent with.\n\
+                 Group{number}to{by} ==\n    \
+                 {running}\
+                 /\\ \\E p_i \\in DOMAIN g{number}_log :\n           \
+                 /\\ G{number}!Deliver({by}, p_i)\n           \
+                 /\\ M{by}!PArrive({given})\n\
+                 {}\n",
+                group.name,
+                parts.names[reader],
+                unchanged(kept)
+            ));
+            actions.push(format!("Group{number}to{by}"));
+        }
+    }
     let conjoined = |of: &dyn Fn(&Instance) -> Option<String>| -> String {
         parts
             .instances
@@ -3493,11 +3922,20 @@ fn module_text(parts: &Parts<'_>) -> String {
     if parts.pooled() {
         starts.push_str("    /\\ spent = FALSE\n");
     }
+    for number in 1..=parts.groups.len() {
+        starts.push_str(&format!(
+            "    /\\ G{number}!Init\n    /\\ g{number}_carried = <<>>\n"
+        ));
+    }
+    if grouped {
+        starts.push_str("    /\\ crowded = FALSE\n");
+    }
     let mut all: Vec<String> = others(&[]);
     all.extend(["wires".to_string(), "cut".to_string()]);
     all.extend(journals_kept());
     all.extend(links_but(&[]));
     all.extend(parts.families_kept(None, true));
+    all.extend(groups_kept());
     text.push_str(&format!(
         "ProductInit ==\n{starts}\n\
          ProductNext ==\n{}\n\n\
@@ -3546,6 +3984,12 @@ fn module_text(parts: &Parts<'_>) -> String {
             "\\* No event came to a pool whose sessions in the product all serve a key of\n\
              \\* their own.\n\
              {WITHIN_SESSIONS} == ~spent\n\n"
+        ));
+    }
+    if grouped {
+        text.push_str(&format!(
+            "\\* No step was to make in a causal group more changes than it holds.\n\
+             {WITHIN_GROUPS} == ~crowded\n\n"
         ));
     }
     if parts.instances.iter().any(|instance| instance.cuts) {
@@ -3714,6 +4158,21 @@ fn progress_text(parts: &Parts<'_>) -> String {
             parts.first(journal.kept_by)
         ));
     }
+    for (at, group) in parts.groups.iter().enumerate() {
+        let number = at + 1;
+        for reader in group.readers() {
+            text.push_str(&format!(
+                "\\* `{}` goes on taking the changes of the causal group `{}`, as a member of\n\
+                 \\* one is given each by its group's retention and repair (CausalLayer.tla's\n\
+                 \\* Delivered, under its fairness).\n",
+                parts.names[reader], group.name
+            ));
+            fair.push(format!(
+                "WF_productVars(Group{number}to{})",
+                parts.first(reader)
+            ));
+        }
+    }
     text.push_str(&format!(
         "{LIVE_SPEC} ==\n    /\\ {SPEC}\n{}\n\n",
         fair.iter()
@@ -3757,6 +4216,22 @@ fn progress_text(parts: &Parts<'_>) -> String {
                 .filter(|(_, journal)| parts.first(journal.followed_by) == number)
                 .map(|(at, _)| format!("j{}_carried # <<>>", at + 1)),
         );
+        held.extend(
+            parts
+                .groups
+                .iter()
+                .enumerate()
+                .filter(|(_, group)| {
+                    group
+                        .members
+                        .iter()
+                        .any(|member| parts.first(*member) == number && group.reads(*member))
+                })
+                .map(|(at, _)| {
+                    let group = at + 1;
+                    format!("(DOMAIN g{group}_log \\ g{group}_delivered[{number}]) # {{}}")
+                }),
+        );
         if held.is_empty() {
             continue;
         }
@@ -3789,6 +4264,9 @@ fn progress_text(parts: &Parts<'_>) -> String {
     }
     if !parts.journals.is_empty() {
         ends.push("<>[]full".to_string());
+    }
+    if !parts.groups.is_empty() {
+        ends.push("<>[]crowded".to_string());
     }
     text.push_str(&format!(
         "\\* The behaviour ends at a bound of the search: a member's own, as where it is\n\
@@ -5008,10 +5486,11 @@ mod tests {
     /// what the search is cut at is the exploration's, so a member that
     /// sends another with no binding for it, a product that names no most of
     /// what a wire holds, and a member that names no most of what arrives at
-    /// it are problems of the declaration; a binding of a causal group is
-    /// refused by name. Turns red if a wire with no binding is given a
-    /// meaning, a count the exploration does not name is assumed, or a causal
-    /// binding is read as a wire.
+    /// it are problems of the declaration, as is a product with a causal
+    /// group a member reads that names no most of the changes a group holds.
+    /// Turns red if a wire with no binding is given a meaning, a count the
+    /// exploration does not name is assumed, or a causal binding is read as
+    /// a wire.
     #[test]
     fn a_wire_with_no_binding_or_no_count_is_a_problem_of_the_declaration() {
         let mut unbound = holders("holders_exploration.scxml");
@@ -5049,15 +5528,18 @@ mod tests {
         );
 
         let mut causal = holders("holders_exploration.scxml");
-        causal.members[1]
-            .channels
-            .insert("ledger".to_string(), Channel::Causal);
+        causal.members[1].channels.insert(
+            "ledger".to_string(),
+            Channel::Causal(CausalView {
+                name: "books".to_string(),
+                machines: vec!["second".to_string(), "ledger".to_string()],
+            }),
+        );
         assert_eq!(
-            untranslated(&causal),
+            undeclared(&causal),
             [
-                "the member `second` sends `#ledger` by a binding that declares `delivery: \
-              causal`, which has no translation until the product instantiates the causal \
-              group's model (docs/adr/0214, D6)"
+                "names no most of the changes a causal group holds (<sce:group most>), and a \
+                 member of the product reads a change another makes in a causal group"
             ]
         );
     }
@@ -5105,9 +5587,10 @@ mod tests {
                 instances: false
             }]
         );
-        let modules = product.promised();
-        assert_eq!(modules.len(), 1, "the module of a journal, and no other");
-        let (service, promised) = modules[0];
+        let staged = product.promised();
+        let [(service, promised)] = staged[..] else {
+            panic!("the module of a journal alone");
+        };
         assert_eq!(service, "JournalService");
         for stated in ["MODULE JournalService", "\nExtend ==", "\nTake =="] {
             assert!(promised.contains(stated), "missing {stated:?}");
@@ -5293,6 +5776,225 @@ mod tests {
         assert!(!held_apart(&other, 0, 1, "shelf.removed"));
         // An event whose data the receiver holds none of is read by no schema.
         assert!(!held_apart(&other, 1, 0, "stock.recount"));
+    }
+
+    /// The fixture's deployment of an asker, an answerer and a reader in one
+    /// causal group, with its properties, read with the exploration
+    /// `exploration`.
+    fn talk(exploration: &str) -> Documents {
+        deployed("talk_properties.scxml", exploration)
+    }
+
+    /// docs/adr/0214, D6: what a member sends by a binding of `delivery:
+    /// causal` is a change in the binding's group, whatever its route names,
+    /// and comes to each other member of the group's view off an instance of
+    /// CausalGroup: the step that sends it the group's Make, and a member
+    /// taking it the group's Deliver, so once and after each change its maker
+    /// had delivered. The change is no event the reader's exploration gives,
+    /// and the most changes a group holds is a count a verdict names. Turns
+    /// red if the group is no instance of the module a member relies on, a
+    /// step that sends a change leaves the group as it was or makes it in
+    /// another member's name, a member takes a change otherwise than by the
+    /// group's Deliver, a change is still given by the reader's environment
+    /// or comes to its maker, a group past its most no longer ends the
+    /// search, the count or the module is no longer named, or a group no
+    /// other member reads is instantiated.
+    #[test]
+    fn a_change_comes_to_each_member_of_the_group_after_its_past() {
+        let documents = talk("talk_exploration.scxml");
+        let view = Channel::Causal(CausalView {
+            name: "talk".to_string(),
+            machines: vec![
+                "asker".to_string(),
+                "answerer".to_string(),
+                "reader".to_string(),
+            ],
+        });
+        assert_eq!(documents.members[0].channels.get("talk"), Some(&view));
+        assert_eq!(documents.members[1].channels.get("talk"), Some(&view));
+        assert!(documents.members[2].channels.is_empty());
+        assert_eq!(documents.members[0].heard_from, ["answerer"]);
+        assert_eq!(documents.members[1].heard_from, ["asker"]);
+        assert_eq!(documents.members[2].heard_from, ["answerer", "asker"]);
+        let product = write(&documents).expect("a product");
+        let routes = || BTreeSet::from(["#talk".to_string()]);
+        assert_eq!(
+            product.groups,
+            [Group {
+                name: "talk".to_string(),
+                members: vec![0, 1, 2],
+                authors: BTreeMap::from([(0, routes()), (1, routes())]),
+            }]
+        );
+        assert!(product.wires.is_empty());
+        assert!(product.journals.is_empty());
+        let staged = product.promised();
+        let [(module, promised)] = staged[..] else {
+            panic!("the module of a causal group alone");
+        };
+        assert_eq!(module, "CausalGroup");
+        for stated in [
+            "MODULE CausalGroup",
+            "\nMake(p_a, p_count) ==",
+            "\nDeliver(p_m, p_i) ==",
+        ] {
+            assert!(promised.contains(stated), "missing {stated:?}");
+        }
+        let text = &product.text;
+        for expected in [
+            "VARIABLE crowded\n",
+            "GroupMost == 2\n",
+            "SentAmong(p_called, p_tos) ==\n    LET p_goes(p_c) ==\n            /\\ VariantTag(p_c) \
+             = \"Send\"\n            /\\ VariantGetUnsafe(\"Send\", p_c).to \\in p_tos\n            \
+             /\\ VariantGetUnsafe(\"Send\", p_c).via = \"\"\n    IN  SelectSeq(p_called, \
+             p_goes)\n",
+            "VARIABLES g1_log, g1_delivered, g1_carried\n",
+            "gvars1 == <<g1_log, g1_delivered, g1_carried>>\n",
+            "G1 == INSTANCE CausalGroup WITH\n    Members <- {1, 2, 3},\n    MaxChange <- \
+             GroupMost,\n    log <- g1_log,\n    delivered <- g1_delivered\n",
+            "Step1 ==\n    /\\ ~cut\n    /\\ ~crowded\n    /\\ (M1!PStep \\/ M1!PDueAny)\n    \
+             /\\ UNCHANGED <<wires, cut>>\n    /\\ LET p_made1 == SentAmong(m1_told'.called, \
+             {\"#talk\"})\n       IN  IF Len(g1_log) + Len(p_made1) > GroupMost\n           \
+             THEN (crowded' = TRUE /\\ UNCHANGED <<gvars1>>)\n           ELSE (crowded' = \
+             crowded /\\ (IF p_made1 = <<>> THEN UNCHANGED gvars1 ELSE (g1_carried' = \
+             g1_carried \\o p_made1 /\\ G1!Make(1, Len(p_made1)))))\n    /\\ UNCHANGED \
+             <<mvars2, mvars3>>\n",
+            "G1!Make(2, Len(p_made1))",
+            "Step3 ==\n    /\\ ~cut\n    /\\ ~crowded\n    /\\ (M3!PStep \\/ M3!PDueAny)\n    \
+             /\\ UNCHANGED <<wires, cut>>\n    /\\ UNCHANGED <<gvars1, crowded, mvars1, \
+             mvars2>>\n",
+            "Arrive1 ==\n    /\\ ~cut\n    /\\ ~crowded\n    /\\ \\E p_e \\in Env1 : \
+             M1!PArrive(p_e)\n    /\\ UNCHANGED <<wires, cut, gvars1, crowded, mvars2, \
+             mvars3>>\n",
+            "Group1to3 ==\n    /\\ ~cut\n    /\\ ~crowded\n    /\\ \\E p_i \\in DOMAIN g1_log \
+             :\n           /\\ G1!Deliver(3, p_i)\n           /\\ \
+             M3!PArrive(Carried(g1_carried[p_i]))\n    /\\ UNCHANGED <<wires, cut, \
+             g1_carried, crowded, mvars1, mvars2>>\n",
+            "ProductInit ==\n    /\\ M1!PInit\n    /\\ M2!PInit\n    /\\ M3!PInit\n    /\\ \
+             wires = [p_w \\in WireNames |-> <<>>]\n    /\\ cut = FALSE\n    /\\ G1!Init\n    \
+             /\\ g1_carried = <<>>\n    /\\ crowded = FALSE\n",
+            "ProductNext ==\n    \\/ Step1\n    \\/ Arrive1\n    \\/ Step2\n    \\/ Step3\n    \
+             \\/ Group1to1\n    \\/ Group1to2\n    \\/ Group1to3\n\n",
+            "productVars == <<mvars1, mvars2, mvars3, wires, cut, gvars1, crowded>>\n",
+            "WithinGroups == ~crowded\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        // Each change comes off the group, so neither the answerer's
+        // environment nor the reader's gives one; the word to ask is the
+        // asker's environment's still.
+        for absent in [
+            "Arrive2 ==",
+            "Arrive3 ==",
+            "VARIABLE full",
+            "JournalService",
+        ] {
+            assert!(!text.contains(absent), "{absent:?} in\n{text}");
+        }
+        assert_eq!(product.members[0].outside, ["ask.go"]);
+        assert!(product.members[1].outside.is_empty());
+        assert!(product.members[2].outside.is_empty());
+        let counted: Vec<(&str, &str)> = product
+            .counted
+            .iter()
+            .map(|counted| (counted.invariant.as_str(), counted.bound.as_str()))
+            .collect();
+        assert_eq!(
+            counted,
+            [
+                ("WithinMost1", "the most events to `asker` (2)"),
+                ("WithinMost2", "the most events to `answerer` (1)"),
+                ("WithinMost3", "the most events to `reader` (2)"),
+                ("WithinGroups", "the most changes a causal group holds (2)"),
+            ]
+        );
+
+        // A prompt from outside is the eager answerer's environment's, beside
+        // the changes it reads.
+        let eager = write(&talk("talk_eager_exploration.scxml")).expect("a product");
+        assert_eq!(eager.members[1].outside, ["talk.prompt"]);
+        assert!(eager.text.contains("Arrive2 =="), "{}", eager.text);
+
+        // The control: a group whose view names no other member of the
+        // product is none of its groups, and what its maker sends by it goes
+        // out of the product; each reader's environment gives it then.
+        let mut apart = talk("talk_exploration.scxml");
+        for (at, name) in [(0, "asker"), (1, "answerer")] {
+            apart.members[at].channels.insert(
+                "talk".to_string(),
+                Channel::Causal(CausalView {
+                    name: format!("{name}_alone"),
+                    machines: vec![name.to_string()],
+                }),
+            );
+        }
+        let ungrouped = write(&apart).expect("a product");
+        assert!(ungrouped.groups.is_empty());
+        assert!(ungrouped.promised().is_empty());
+        assert_eq!(
+            ungrouped.members[2].outside,
+            ["talk.asked", "talk.answered"]
+        );
+        for absent in ["CausalGroup", "crowded", "SentAmong(", "Group1to"] {
+            assert!(
+                !ungrouped.text.contains(absent),
+                "{absent:?} in\n{}",
+                ungrouped.text
+            );
+        }
+        assert!(
+            ungrouped
+                .counted
+                .iter()
+                .all(|counted| counted.invariant != "WithinGroups"),
+            "{:?}",
+            ungrouped.counted
+        );
+    }
+
+    /// docs/adr/0214, D6: a progress guarantee of a product with a causal
+    /// group is judged with each member that reads a change of another
+    /// taking it, which the group's retention and repair promise; a reader
+    /// whose count withholds a change it has not delivered, and the group at
+    /// its most, are bounds a behaviour may end at. Turns red if a reader is
+    /// owed no delivery, its maker is owed one of its own change, a reader's
+    /// count that withholds an undelivered change or a group at its most is
+    /// left out of the formula, or what is owed is no longer named.
+    #[test]
+    fn a_member_of_a_causal_group_is_owed_the_changes_of_the_others() {
+        let leads = write(&rewritten(
+            talk("talk_exploration.scxml"),
+            "talk_properties",
+            "talk_deploy.yaml",
+            r#"<sce:guarantee><sce:leads-to req="TALK-2"
+                from="reader.In('waiting')" to="reader.In('heard')"/></sce:guarantee>"#,
+        ))
+        .expect("a product");
+        assert_eq!(
+            leads.fair,
+            [
+                "no member's interpreter is starved",
+                "each delayed send of a member comes due",
+                "each change of the causal group `talk` comes to `asker` (`delivery: causal`)",
+                "each change of the causal group `talk` comes to `answerer` (`delivery: causal`)",
+                "each change of the causal group `talk` comes to `reader` (`delivery: causal`)",
+            ]
+        );
+        for expected in [
+            "    /\\ WF_productVars(Group1to1)\n    /\\ WF_productVars(Group1to2)\n    /\\ \
+             WF_productVars(Group1to3)\n\n",
+            "Withheld3 ==\n    /\\ ~M3!WithinMost\n    /\\ m3_phase = \"loop\"\n    /\\ ((DOMAIN \
+             g1_log \\ g1_delivered[3]) # {})\n\n",
+            "ProductBoundReached ==\n    \\/ M1!BoundReached\n    \\/ <>[]Withheld1\n    \\/ \
+             M2!BoundReached\n    \\/ <>[]Withheld2\n    \\/ M3!BoundReached\n    \\/ \
+             <>[]Withheld3\n    \\/ <>[]crowded\n\n",
+        ] {
+            assert!(
+                leads.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                leads.text
+            );
+        }
     }
 
     /// docs/adr/0214, D7: an exploration of a deployment names machines the

@@ -53,6 +53,14 @@
 //!   either. An entry of an observed stream comes from outside the
 //!   deployment, and an assumption that excludes one is still of what is
 //!   outside it.
+//! - **Each causal group.** What a member sends by a binding of `delivery:
+//!   causal` is a change in the binding's group (docs/adr/0214, D6), no
+//!   event to the machine its route names. A change in a group whose view
+//!   names another member comes to it once and after its maker's past,
+//!   which no machine judged alone is given: it is refused by name, and the
+//!   product judges it. A machine of the deployment that is no member and
+//!   makes changes in a group whose view names the receiver is read by
+//!   nothing, as one that binds it is.
 //!
 //! - **Each count.** An assumption that ties what comes to what its machine
 //!   sent reads counts of what crossed the interface (`cameCount`,
@@ -568,7 +576,13 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
     // which is what comes to the other off a wire. Judged alone, a machine is
     // given what its peers send it by its own exploration, so that names
     // each such event.
+    // A send by a binding of `delivery: causal` is a change in its group,
+    // whatever its route names (docs/adr/0214, D6), and no event to the
+    // machine the route may name.
     let sent_to = |from: usize, to: usize| -> Vec<&Sent> {
+        if let Some(Channel::Causal(_)) = members[from].channels.get(names[to]) {
+            return Vec::new();
+        }
         let target = format!("#{}", names[to]);
         composed[from]
             .written
@@ -597,28 +611,62 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
     };
     let mut problems = Vec::new();
     let mut refusals = Vec::new();
+    // docs/adr/0214, D6 and D9: a change a member makes in a causal group
+    // comes to each other member of the group's view, once and after each
+    // change its maker had delivered, which no machine judged alone is given
+    // in that order. Composition reads no causal group's promise, so a
+    // group of two members is the product's to judge.
+    for (from, sender) in members.iter().enumerate() {
+        let mut routes: BTreeSet<&str> = BTreeSet::new();
+        for sent in composed[from]
+            .written
+            .machine
+            .tables
+            .sends
+            .iter()
+            .filter(|sent| sent.via.is_empty())
+        {
+            let Some(route) = sent.to.strip_prefix('#') else {
+                continue;
+            };
+            let Some(Channel::Causal(view)) = sender.channels.get(route) else {
+                continue;
+            };
+            let readers: Vec<String> = names
+                .iter()
+                .filter(|name| {
+                    **name != names[from] && view.machines.iter().any(|machine| machine == **name)
+                })
+                .map(|name| format!("`{name}`"))
+                .collect();
+            if readers.is_empty() || !routes.insert(route) {
+                continue;
+            }
+            refusals.push(format!(
+                "the member `{}` sends `{}` by a binding that declares `delivery: causal`, \
+                 a change in the causal group `{}` whose view names the member {}: \
+                 composition reads no causal group's promise, so this has no translation \
+                 by composition, and the product judges it (docs/adr/0214, D6 and D9)",
+                names[from],
+                sent.to,
+                view.name,
+                readers.join(" and ")
+            ));
+        }
+    }
     for (from, sender) in members.iter().enumerate() {
         for (to, receiver) in composed.iter().enumerate() {
             let sends = sent_to(from, to);
             let facts = said_to(from, to);
-            if !sends.is_empty() {
-                match sender.channels.get(&receiver.name) {
-                    Some(Channel::Wire(_)) => {}
-                    Some(Channel::Causal) => refusals.push(format!(
-                        "the member `{}` sends `#{}` by a binding that declares `delivery: \
-                         causal`, which has no translation until the causal group's model is \
-                         read (docs/adr/0214, D6)",
-                        names[from], names[to]
-                    )),
-                    None => problems.push(format!(
-                        "the member `{}` sends to `#{}`, and the deployment {} binds no \
-                         `#{}` for it: what the wire promises is its binding's",
-                        names[from],
-                        names[to],
-                        documents.deployment.display(),
-                        names[to]
-                    )),
-                }
+            if !sends.is_empty() && !sender.channels.contains_key(&receiver.name) {
+                problems.push(format!(
+                    "the member `{}` sends to `#{}`, and the deployment {} binds no `#{}` \
+                     for it: what the wire promises is its binding's",
+                    names[from],
+                    names[to],
+                    documents.deployment.display(),
+                    names[to]
+                ));
             }
             let statechart = &receiver.documents.machine.model;
             let explored = &receiver.documents.exploration;
@@ -890,8 +938,27 @@ pub fn write(documents: &Documents) -> Result<Composition, FormalError> {
                 });
             }
         }
+        for maker in &members[of].heard_from {
+            if position(maker).is_none() && !members[of].bound_by.contains(maker) {
+                senders.push(Sender {
+                    name: maker.clone(),
+                    member: None,
+                    by: By::Nothing {
+                        why: format!(
+                            "the machine `{maker}` of the deployment makes changes in a causal \
+                             group whose view names `{}` and is no member the exploration \
+                             names, so what it makes is read by nothing",
+                            names[of]
+                        ),
+                    },
+                });
+            }
+        }
         for keeper in &members[of].follows {
-            if position(keeper).is_none() && !members[of].bound_by.contains(keeper) {
+            if position(keeper).is_none()
+                && !members[of].bound_by.contains(keeper)
+                && !members[of].heard_from.contains(keeper)
+            {
                 senders.push(Sender {
                     name: keeper.clone(),
                     member: None,
@@ -1944,6 +2011,7 @@ impl Together<'_> {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use super::super::deployment::CausalView;
     use super::*;
     use crate::forge::model::{ForgeDocument, PropertiesModel};
     use crate::formal::document_model::Reading;
@@ -2533,8 +2601,10 @@ mod tests {
     /// send it by its own exploration, over the wire its sender's binding
     /// declares. Turns red if an event a member sends is passed over where
     /// its receiver's exploration gives none of it or its receiver takes it
-    /// by no transition, a send with no binding is given a wire, or a
-    /// binding of a causal group is read as one.
+    /// by no transition, a send with no binding is given a wire, a change in
+    /// a causal group whose view names another member is judged by
+    /// composition, or a send by a causal binding is read as an event to the
+    /// machine its route names (docs/adr/0214, D6).
     #[test]
     fn an_event_a_member_sends_is_one_its_receiver_is_judged_alone_with() {
         let mut ungiven = yard("guard_composed_exploration.scxml");
@@ -2581,17 +2651,40 @@ mod tests {
             "{problems:?}"
         );
 
+        let view = |machines: &[&str]| {
+            Channel::Causal(CausalView {
+                name: "yard".to_string(),
+                machines: machines.iter().map(|machine| machine.to_string()).collect(),
+            })
+        };
         let mut causal = yard("guard_composed_exploration.scxml");
         causal.members[2]
             .channels
-            .insert("gate".to_string(), Channel::Causal);
+            .insert("gate".to_string(), view(&["bell", "gate"]));
         assert_eq!(
             untranslated(&causal),
             [
                 "the member `bell` sends `#gate` by a binding that declares `delivery: causal`, \
-              which has no translation until the causal group's model is read (docs/adr/0214, \
-              D6)"
+                 a change in the causal group `yard` whose view names the member `gate`: \
+                 composition reads no causal group's promise, so this has no translation by \
+                 composition, and the product judges it (docs/adr/0214, D6 and D9)"
             ]
+        );
+        // A group whose view names no other member is no group of the
+        // deployment's members: what the bell makes in it leaves them, and
+        // comes to the gate off no wire.
+        let mut alone = yard("guard_composed_exploration.scxml");
+        alone.members[2]
+            .channels
+            .insert("gate".to_string(), view(&["bell"]));
+        let written = write(&alone).expect("a composition");
+        assert!(
+            written
+                .assumptions
+                .iter()
+                .all(|assumed| assumed.senders.iter().all(|sender| sender.name != "bell")),
+            "{:?}",
+            written.assumptions
         );
     }
 
