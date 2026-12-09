@@ -741,8 +741,10 @@ Step 4 (2026-12-09), the model:
     every join meet the rows of every viewer, as its second case does. `Viewers`, the viewers kept, is a constant of
     it too: a join across viewers reads them.
 26. **A plan is translated for one viewer.** Each operator of the plan of a view a machine holds in `id` is an
-    operator of the machine's module over the data `d` and a viewer `v` (`View_<id>_<n>(d, v)`), the rows of
-    `v`'s partition, and `View_<id>(d, v)` is its value. Each table is read from the variable bound to it, in the
+    operator of the machine's self-composed module (item 29) over the data `d` and a viewer `v`
+    (`View_<id>_<n>(d, v)`), the rows of `v`'s partition, and `View_<id>(d, v)` is its value. The machine's own
+    module holds none of them: no run of it reads a view, and every run of it would otherwise have to give
+    `View.tla`'s constants. Each table is read from the variable bound to it, in the
     form of D11's input: an enum by its declared number, an optional value absent or its value, a record by its
     fields, a row of a map a record of `key` and `row`, of a set one of `key`; a view the plan reads (D3) is
     translated under its alias. The relations a filter reads are the perfect model of their rules, each stratum the
@@ -777,14 +779,18 @@ Step 4 (2026-12-09), the model:
 31. **The properties judge judges each statement on that model.** A statement whose `view` names no view with a
     viewer the machine holds is refused. Its run is TLC's over a module that extends the self-composed one with the
     properties' environment, the events from outside and their count, and `Viewers`: every integer the exploration
-    names in an event's data and one it names nowhere, since an identity enters the machine only through the data
-    its events carry and identities no event names are alike to every relation. The verdict holds within the
+    names in an event's data, every integer literal of the machine, and the least from 0 named in neither, since an
+    identity enters the machine only through the data its events carry or a literal it writes, and identities it
+    never meets are alike to every relation. The verdict holds within the
     exploration's bounds; T1 is what says D7's statement of every size. A violation is reported with TLC's account
     of the pair of runs and no scenario: no lane replays two runs as one.
-32. **The examples are in `docs/formal/documents/`.** `view_desk.scxml` holds `view_desk_tasks.scxml`, a left join
-    of public tasks and filtered projects as `task_projects` is; `docs/formal/models.json` enters its model and its
-    self-composed model with a run that holds and a run without each part, which TLC must find. `view_leak.scxml`
-    is the same desk that sends the count of its projects, whose `MachineNoninterference` TLC must find broken.
+32. **The examples are in `sce-build/tests/fixtures/formal_properties/`**, beside the properties documents the
+    judge's tests read. `view_desk.scxml` holds `view_desk_tasks.scxml`, a left join of public tasks and filtered
+    projects as `task_projects` is; `docs/formal/models.json` enters its self-composed model, which extends its
+    model, with a run that holds, a run without each part, which TLC must find broken, and a run below the queues'
+    cutoff. `view_leak.scxml` is the same desk that publishes the count of its projects in a variable it declares
+    out, whose `MachineNoninterference` TLC must find broken. `view_desk_properties.scxml` states both statements
+    of the desk for the properties judge.
 
 ## Not in scope
 

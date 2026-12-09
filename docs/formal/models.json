@@ -1706,6 +1706,86 @@
       ]
     },
     {
+      "module": "ViewDeskSelfComposed",
+      "decision": "docs/adr/0151",
+      "parts": {
+        "FilterFirst": "TRUE",
+        "JoinOnViewers": "TRUE"
+      },
+      "no_progress": "it states that two runs a viewer cannot tell apart read alike, an invariant of the self-composition: nothing is owed to happen",
+      "runs": [
+        {
+          "config": "ViewDeskSelfComposed.cfg",
+          "expect": "holds",
+          "outside": [
+            "setup"
+          ]
+        },
+        {
+          "config": "ViewDeskSelfComposed_without_filter_first.cfg",
+          "expect": "violates",
+          "invariant": "ViewNoninterference_desk",
+          "without": "FilterFirst",
+          "outside": [
+            "setup"
+          ]
+        },
+        {
+          "config": "ViewDeskSelfComposed_without_join_on_viewers.cfg",
+          "expect": "violates",
+          "invariant": "ViewNoninterference_desk",
+          "without": "JoinOnViewers",
+          "outside": [
+            "setup"
+          ]
+        },
+        {
+          "config": "ViewDeskSelfComposed_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "SelfComposedNoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "outside": [
+            "setup"
+          ]
+        }
+      ]
+    },
+    {
+      "module": "ViewLeakSelfComposed",
+      "decision": "docs/adr/0151",
+      "no_progress": "it states that two runs a viewer cannot tell apart publish alike, an invariant of the self-composition: nothing is owed to happen",
+      "runs": [
+        {
+          "config": "ViewLeakSelfComposed.cfg",
+          "expect": "holds",
+          "outside": [
+            "setup",
+            "count"
+          ]
+        },
+        {
+          "config": "ViewLeakSelfComposed_publishes.cfg",
+          "expect": "violates",
+          "invariant": "MachineNoninterference",
+          "against": "a machine that publishes how many rows a filtered table holds, which a viewer who may not read a row then reads the count of",
+          "outside": [
+            "setup",
+            "count"
+          ]
+        },
+        {
+          "config": "ViewLeakSelfComposed_below_queue_cutoff.cfg",
+          "expect": "violates",
+          "invariant": "SelfComposedNoOverflow",
+          "against": "a capacity of events of 0, one below the cutoff of 1 its queues are held at",
+          "outside": [
+            "setup",
+            "count"
+          ]
+        }
+      ]
+    },
+    {
       "module": "ExitMoment",
       "decision": "docs/adr/0156",
       "parts": {
