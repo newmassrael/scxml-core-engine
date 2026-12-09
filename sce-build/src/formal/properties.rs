@@ -5949,6 +5949,24 @@ mod tests {
         .expect("a module")
     }
 
+    /// docs/adr/0156, D17: an enum value and a list of union values are sent
+    /// as the fields of an event whose schema imports the enum's and the
+    /// union's documents under other aliases than the machine's, and the
+    /// machine reads the mark back. An enum and a union are each one kind by
+    /// its document, as every lane's judge holds it, so the machine has its
+    /// model; the gate judges the fixture under TLC too. Turns red if
+    /// `Held`'s equality or `same_one_value` reads an enum's or a union's
+    /// alias again, so the send is refused for a field of another kind.
+    #[test]
+    fn an_enum_and_a_union_sent_under_other_aliases_of_their_documents_have_their_model() {
+        let module = written_of(
+            "aliased_kinds_properties.scxml",
+            "aliased_kinds_exploration.scxml",
+        );
+        let model = format!("{}{}", module.machine.text, module.machine.flat);
+        assert!(model.contains("\"late\""), "{model}");
+    }
+
     /// docs/adr/0156, D17: a timer whose delay is a text computed at run
     /// time, a count the deployment supplies joined to its unit
     /// (`cfg.ms + 'ms'`), has its model: the deployment chosen from the two
