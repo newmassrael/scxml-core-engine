@@ -9524,11 +9524,11 @@ pub struct RefinementClause {
 /// An exploration may be of a deployment of machines in place of one machine
 /// (docs/adr/0214, D7): one `<sce:deployment src>` where the `<sce:machine
 /// src>` would stand, one `<sce:member machine exploration>` for each
-/// machine of the product, at most one `<sce:wire most>` and at most one
-/// `<sce:journal most>` (D5), or in their place one `<sce:composed/>`,
-/// which searches no product (D9). It names no
-/// event and no value itself: each member's exploration names what the
-/// environment gives that member. Exactly one of the machine and the
+/// machine of the product, at most one `<sce:wire most>`, at most one
+/// `<sce:journal most>` (D5) and at most one `<sce:group most>` (D6), or in
+/// their place one `<sce:composed/>`, which searches no product (D9). It
+/// names no event and no value itself: each member's exploration names what
+/// the environment gives that member. Exactly one of the machine and the
 /// deployment is written ([`ExplorationModel::subject`]).
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -9556,6 +9556,11 @@ pub struct ExplorationModel {
     /// exploration writes no `<sce:journal>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub journal: Option<u32>,
+    /// The `most` of `<sce:group>`: the most changes a causal group of the
+    /// product holds (docs/adr/0214, D6 and D7); none where the exploration
+    /// writes no `<sce:group>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
     /// `<sce:composed/>` in an exploration of a deployment (docs/adr/0214,
     /// D9): no product is searched, each member is judged alone within its
     /// own exploration, and the contracts and the discharges its properties

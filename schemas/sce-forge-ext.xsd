@@ -1084,10 +1084,12 @@
        deployment's YAML; an exploration of one then names each machine of
        the product (`member`: its name in the deployment and the exploration
        it is judged alone with), the most events a wire holds at once
-       (`wire`) and, where a member follows the journal of another (D5), the
-       most entries a journal holds (`journal`). Which of `machine` and
-       `deployment` a document writes, and what follows from it, are the
-       parser's rules as above.
+       (`wire`), where a member follows the journal of another (D5), the
+       most entries a journal holds (`journal`), and, where a member sends
+       by a binding of `delivery: causal` (D6), the most changes a causal
+       group holds (`group`). Which of `machine` and `deployment` a
+       document writes, and what follows from it, are the parser's rules as
+       above.
 
        docs/adr/0214, D9: the properties of a deployment may hold the
        argument by which they follow from each machine's own: `contract`
@@ -1095,8 +1097,9 @@
        alone by, and `discharge` names an assumption of one machine
        (`assume`, `of`) and the guarantee of another that discharges it
        (`by`, `from`). An exploration of a deployment that writes
-       `composed` in place of `wire` and `journal` searches no product: each
-       machine is judged alone, and the contracts compose the verdicts. -->
+       `composed` in place of `wire`, `journal` and `group` searches no
+       product: each machine is judged alone, and the contracts compose the
+       verdicts. -->
   <xs:element name="deployment">
     <xs:complexType>
       <xs:attribute name="src" type="xs:string"/>
@@ -1121,6 +1124,12 @@
   </xs:element>
 
   <xs:element name="journal">
+    <xs:complexType>
+      <xs:attribute name="most" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="group">
     <xs:complexType>
       <xs:attribute name="most" type="xs:string"/>
     </xs:complexType>
