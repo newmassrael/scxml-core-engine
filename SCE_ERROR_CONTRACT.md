@@ -1410,6 +1410,7 @@ references against a real document and drift silently.
 | `mesh/deploy-invalid-retry-policy` | `mesh-deploy` | no | SCE Mesh §16.7 |
 | `mesh/deploy-invalid-server-response-deadline` | `mesh-deploy` | no | SCE Mesh §9.5 |
 | `mesh/deploy-invalid-sessions` | `mesh-deploy` | no | SCE Mesh §14.4 |
+| `mesh/deploy-invalid-store-binding` | `mesh-deploy` | no | ADR 0182 D1 |
 | `mesh/deploy-parse` | `mesh-deploy` | no | SCE Mesh §14 |
 | `mesh/deploy-partition-barrier-timeout-invalid` | `mesh-deploy` | no | SCE Mesh §14 |
 | `mesh/deploy-partition-duplicate-name` | `mesh-deploy` | no | SCE Mesh §14 |
@@ -1485,6 +1486,7 @@ references against a real document and drift silently.
 | `mesh/topology-receiver-not-declared` | `mesh-topology` | no | SCE Mesh §9 |
 | `mesh/topology-receiver-source-parse` | `mesh-topology` | no |  |
 | `mesh/topology-receiver-source-read` | `mesh-topology` | no |  |
+| `mesh/topology-request-over-store-binding` | `mesh-topology` | no | ADR 0182 D5 |
 | `mesh/topology-subscription-source-unbound` | `mesh-topology` | `replace_one_of` | SCE Mesh §13 |
 | `mesh/topology-uncovered-events` | `mesh-topology` | no | SCE Mesh §9 |
 | `mesh/topology-unresolved-targets` | `mesh-topology` | no | SCE Mesh §9 |

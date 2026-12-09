@@ -534,6 +534,9 @@ pub struct TransportDescriptor {
     ///   the new connection
     /// - zenoh_inbox has no acknowledgement and re-sends under a retry
     ///   policy, so a duplicate can arrive after a put was thought lost
+    /// - store needs no window: the receiving session keeps the last position
+    ///   it took in of each queue with what the envelope did (docs/adr/0182,
+    ///   D3)
     pub supplies_dedup: bool,
     /// Does this transport inherently deliver per-(source, target)
     /// envelopes in send order?
@@ -555,6 +558,8 @@ pub struct TransportDescriptor {
     ///   reconnect can land behind an envelope queued after it
     /// - zenoh_inbox carries no order across routers, and a retry sent
     ///   after a refused put can land behind an envelope queued after it
+    /// - store keeps the order of each (sending session, receiving key) pair
+    ///   by the queue's positions (docs/adr/0182, D8)
     pub supplies_ordering: bool,
     /// Can a receiver, given a sender-stamped per-(source, target)
     /// `sequence_no`, reconstruct send order?
@@ -1532,6 +1537,64 @@ pub fn lookup(transport: &str) -> Option<&'static TransportDescriptor> {
         server_deadline_notice: ServerDeadlineNotice::Unsupported,
     };
 
+    // docs/adr/0182, D1: the machines of one deployment whose sessions one session store keeps
+    // send to each other through it. An envelope is not transmitted: the write that keeps the
+    // checkpoint that sent it appends it to the binding's queue, a row of the store at a
+    // position the store gives (D2), and the receiving pool's reader takes it in once, in the
+    // session its receiving key names (D3). Both ends are keyed pools of one device
+    // (`deploy::validate_store_bindings`), so only the Rust host core, whose `pool` module keeps
+    // one, can carry it, and it does not yet: `implemented` turns with the pool's queue, which
+    // ADR 0182's order of work builds after this entry.
+    static STORE: TransportDescriptor = TransportDescriptor {
+        served_by: TransportService::HOST_CORE,
+        // A `<send>` of any event, a keyed pool's requests (`service.request.*`, which
+        // `key_from: data.<field>` reads its key from) among them, and the send that answers
+        // one. A request that waits for its reply (`<invoke type="sce:mesh-rpc">`) is not
+        // carried, and is refused by a code of its own where the document is checked against
+        // the deployment (`mesh/topology-request-over-store-binding`, D5), not by this row: the
+        // pattern of a send is read from its event name, and a send named as a request is a
+        // command whose result is a later send.
+        capabilities: &[FireForget, RequestReply],
+        implemented: false,
+        // A binding names its peer (`#peer`) and nothing else it must: the store is the one the
+        // program opened for the device, and the queue is named by the two machines.
+        required_binding_fields: &[],
+        // D6: the most envelopes the queue holds not yet taken in, at least 1, and
+        // `topology::STORE_DEFAULT_WINDOW` when absent.
+        optional_binding_fields: &["window"],
+        // D3: the receiving session keeps, with what an envelope did, the last position it
+        // took in of each queue, and drops one at or below it: exactly, with no window of the
+        // core's.
+        supplies_dedup: true,
+        // D8: a session's envelopes take positions in the order of its writes, and the reader
+        // hands a key its envelopes in position order, so each (sending session, receiving
+        // key) pair, the pair a pooled sender and its receiver are (D4), is taken in in the
+        // order it was sent.
+        supplies_ordering: true,
+        // Each queue is one sequence of positions, for one pair of machines in one direction.
+        ordering_representable: true,
+        // A binding carries no address a `{name}` placeholder could substitute into.
+        pool_shape: PoolShape::None,
+        pool_member_carrier: PoolMemberCarrier::None,
+        // No pub/sub capability; machine-lifetime path does not apply.
+        supports_machine_lifetime_subscribe: false,
+        // A store is not a link that comes and goes: there is no readiness edge for a §10.10
+        // buffer to gate on, and a full queue is refused at admit instead (D6).
+        buffers_outbound: false,
+        // A pool serves keys, not declared instances.
+        supports_multi_instance_server: false,
+        // Between machines; the partitions of one machine are not joined through a store.
+        supports_inter_partition_ipc: false,
+        // A result is a later send to the origin it answers (D4, D5): no request is
+        // correlated, so no wider responder set has a request to retire.
+        supports_cross_target_reply: false,
+        // Both ends are keyed pools, and an open machine is none (`instances: open` beside
+        // `sessions:` is refused).
+        serves_open_instances: false,
+        // No server arm holds a request handle.
+        server_deadline_notice: ServerDeadlineNotice::Unsupported,
+    };
+
     match transport {
         "local" => Some(&LOCAL),
         "shm" => Some(&SHM),
@@ -1543,6 +1606,7 @@ pub fn lookup(transport: &str) -> Option<&'static TransportDescriptor> {
         "wss" => Some(&WSS),
         "zenoh_inbox" => Some(&ZENOH_INBOX),
         "https" => Some(&HTTPS),
+        "store" => Some(&STORE),
         _ => None,
     }
 }
@@ -1600,6 +1664,7 @@ pub fn known_names() -> &'static [&'static str] {
         "wss",
         "zenoh_inbox",
         "https",
+        "store",
     ]
 }
 
@@ -1613,7 +1678,8 @@ pub fn known_names() -> &'static [&'static str] {
 /// over a client the host supplies, `ZenohClient`, and the Kotlin core has none), so a
 /// Kotlin peer table naming it is refused instead of emitted for a core with no `PeerLink`
 /// for it. The `https` binding is in the Rust core; the Kotlin and Swift cores gain it in
-/// later steps of ADR 0107.
+/// later steps of ADR 0107. The store binding (ADR 0182) is in no core yet: the Rust one, the
+/// only one that keeps a keyed pool, gains it with the pool's queue.
 ///
 /// Empty for a transport no host core carries (every transport only the C++
 /// router serves, and an unknown name).
@@ -1811,6 +1877,32 @@ mod tests {
         assert_eq!(d.pool_shape, PoolShape::None);
     }
 
+    /// docs/adr/0182, D1, D3, D5, D6 and D8: the store binding is a host-core entry the C++
+    /// router has no arm for, which reads no key but its window, whose repeats the receiving
+    /// session drops and whose order it keeps by the store's positions, and which no core
+    /// carries yet. Red if a field flips without the decision behind it.
+    #[test]
+    fn store_is_a_host_core_binding_no_core_carries_yet() {
+        let d = lookup("store").expect("known");
+        assert_eq!(d.served_by, TransportService::HOST_CORE);
+        assert!(d.served_by.cpp_shape().is_none());
+        assert!(!d.implemented);
+        assert!(!implemented_names().contains(&"store"));
+        assert!(host_core_languages("store").is_empty());
+        // A send of any event, a command named as a request among them; the request held for
+        // its reply is refused by its own code, not by this row.
+        assert_eq!(d.capabilities, lookup("wss").expect("known").capabilities);
+        assert_eq!(d.known_binding_fields().collect::<Vec<_>>(), ["window"]);
+        assert!(d.supplies_dedup);
+        assert!(d.supplies_ordering);
+        assert!(d.ordering_representable);
+        assert!(!d.buffers_outbound);
+        assert!(!d.serves_open_instances);
+        assert!(!d.supports_cross_target_reply);
+        assert_eq!(d.pool_shape, PoolShape::None);
+        assert_eq!(d.server_deadline_notice, ServerDeadlineNotice::Unsupported);
+    }
+
     /// docs/adr/0113, D7: an open machine's bindings are on the transports
     /// whose link names its sender and that keep a mailbox per sender, `https`
     /// today, and the refusal's clause names the same ones. Red if a row flips
@@ -1994,6 +2086,7 @@ mod tests {
         //   https  → `topology::build_transport_state` (TransportState::Https),
         //            which the C++ client arm and the host core's peer table
         //            read
+        //   store  → `topology::build_transport_state` (TransportState::Store)
         //
         // `zenoh_inbox` is absent on purpose: the peer is named by `#peer`
         // alone and the router endpoints are the host's client configuration,
@@ -2036,6 +2129,7 @@ mod tests {
                         "retain_ms"
                     ]
                 ),
+                ("store", vec!["window"]),
             ]
         );
     }
@@ -2058,9 +2152,11 @@ mod tests {
 
     #[test]
     fn unimplemented_transports_have_capabilities_but_no_template() {
-        // `can` is the last unimplemented entry: dds joined the implemented
-        // set when its template arm landed. Kept as a single case rather than
-        // a loop so the shrinking set is visible at the call site.
+        // `can` is the last unimplemented entry of the C++ router: dds joined
+        // the implemented set when its template arm landed. Kept as a single
+        // case rather than a loop so the shrinking set is visible at the call
+        // site. The host cores' one, `store`, is held by
+        // `store_is_a_host_core_binding_no_core_carries_yet`.
         let d = lookup("can").expect("known");
         assert!(!d.implemented, "transport 'can' has no template yet");
         assert!(
@@ -2491,7 +2587,8 @@ mod tests {
 
         // Author-facing order: the three that need no middleware, then the
         // three that route through one, then the unimplemented bus, then
-        // the two only the host cores serve, then the one both cores serve.
+        // the three only the host cores serve (the store binding not yet
+        // carried), then the one both cores serve.
         const ORDER: &[&str] = &[
             "local",
             "shm",
@@ -2502,6 +2599,7 @@ mod tests {
             "can",
             "wss",
             "zenoh_inbox",
+            "store",
             "https",
         ];
         assert_eq!(

@@ -4136,10 +4136,13 @@ pub struct BindingConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<AuthPolicyConfig>,
 
-    /// The binding's receipt guarantee (SCE_MESH.md section 10.11; docs/adr/0109, D10):
-    /// `transport`, the default, or `durable`. Checked by [`validate_receipt`].
+    /// The binding's receipt guarantee (SCE_MESH.md section 10.11; docs/adr/0109, D10), as the
+    /// deployment writes it: `transport` or `durable`, and `None` where it writes no `receipt:`,
+    /// which [`Self::receipt`] reads as `transport`. Kept apart from the default so that a key a
+    /// binding does not read is refused where it is written (`transport: store`, docs/adr/0182,
+    /// D1). Checked by [`validate_receipt`].
     #[serde(default)]
-    pub receipt: ReceiptMode,
+    pub receipt: Option<ReceiptMode>,
 
     /// Per-target transport-native settings passed through to templates
     /// (zenoh_keyexpr `key:`, someip `protocol:`, shm `shm_arena_bytes:`, etc.).
@@ -4193,6 +4196,11 @@ const SERVER_TYPED_FIELDS: &[&str] = &[
 ];
 
 impl BindingConfig {
+    /// The binding's receipt guarantee: the one it writes, or `transport`, the default.
+    pub fn receipt(&self) -> ReceiptMode {
+        self.receipt.unwrap_or_default()
+    }
+
     /// True iff any of the flat per-binding method/event_group/getter/setter
     /// fields is set (i.e. the single-event sugar path is in use).
     pub fn has_flat_event_fields(&self) -> bool {
@@ -4292,6 +4300,7 @@ pub fn parse_deploy_str(content: &str) -> Result<DeployConfig, DeployError> {
     validate_outbound_buffer(&cfg)?;
     validate_sessions(&cfg)?;
     validate_instances(&cfg)?;
+    validate_store_bindings(&cfg)?;
     validate_journal(&cfg)?;
     validate_machine_config_sources(&cfg)?;
     validate_receipt(&cfg)?;
@@ -7680,6 +7689,150 @@ fn validate_outbound_buffer(cfg: &DeployConfig) -> Result<(), DeployError> {
     Ok(())
 }
 
+/// Walk every binding on `transport: store` (docs/adr/0182, D1) and refuse, as
+/// [`DeployError::InvalidStoreBinding`], one that cannot join its two machines through the
+/// session store they share:
+///
+/// * a key the binding does not read: `receipt:` (its receipt is the store's, durable by
+///   construction), `retry:` and `auth:` (nothing is transmitted, so nothing is sent again or
+///   refused by the peer), and `deadline_ms:` (it bounds a request that waits for its reply,
+///   which a store binding does not carry, D5);
+/// * an end that is no keyed pool (`sessions:`): an envelope is appended by the write that
+///   keeps a session's checkpoint and taken in by the session its receiving key names, and a
+///   machine that is one session declares `sessions: { key_from: none }`;
+/// * a target that names no machine of the deployment, or one of another device: the
+///   deployment names no store, and the program opens one per device it runs
+///   (docs/SCE_SERVER_DEPLOY.md section 1);
+/// * another end that does not bind this machine back over the store: each end's peer table
+///   names the queue it appends to and the queue it reads, and a machine reads only the
+///   queues of the peers its table holds.
+///
+/// What a pool refuses on any binding of its own (`ordering: required`, `delivery: causal`)
+/// is [`validate_sessions`]'s, and a binding of an open machine on a transport that does not
+/// serve one is [`validate_instances`]'s, as it is on every such transport; both run before
+/// this. Walks machines in name order, and a machine's bindings in target order, so the refusal
+/// reported first is the same on every run.
+fn validate_store_bindings(cfg: &DeployConfig) -> Result<(), DeployError> {
+    // Machine names are unique across the deployment (`validate_machine_name_uniqueness`, which
+    // runs first), so each names one device.
+    let machines: BTreeMap<&str, (&str, &MachineConfig)> = cfg
+        .topology
+        .iter()
+        .flat_map(|(device_name, device)| {
+            device
+                .machines
+                .iter()
+                .map(move |(name, machine)| (name.as_str(), (device_name.as_str(), machine)))
+        })
+        .collect();
+    for (&name, &(device, machine)) in &machines {
+        let mut targets: Vec<(&TargetId, &BindingConfig)> = machine
+            .bindings
+            .iter()
+            .filter(|(_, binding)| binding.transport == "store")
+            .collect();
+        targets.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        for (target, binding) in targets {
+            let refuse = |key: Option<&'static str>, reason: String| {
+                Err(DeployError::InvalidStoreBinding {
+                    machine: name.to_string(),
+                    target: target.as_str().to_string(),
+                    key,
+                    reason,
+                })
+            };
+            for (key, written, why) in [
+                (
+                    "receipt",
+                    binding.receipt.is_some(),
+                    "its receipt is the store's, durable by construction: an envelope is \
+                     appended by the write that keeps the checkpoint that sent it, and taken in \
+                     once by the session it names",
+                ),
+                (
+                    "retry",
+                    binding.retry.is_some(),
+                    "nothing is transmitted, so nothing fails to be sent and is sent again",
+                ),
+                (
+                    "auth",
+                    binding.auth.is_some(),
+                    "nothing is transmitted, so no peer refuses an envelope: the sender is the \
+                     session whose write the store judged under its lease",
+                ),
+                (
+                    "deadline_ms",
+                    binding.deadline_ms.is_some(),
+                    "it bounds a request that waits for its reply, which a store binding does \
+                     not carry: a command's result is a later send",
+                ),
+            ] {
+                if written {
+                    return refuse(
+                        Some(key),
+                        format!("`{key}:` is not read on a store binding, since {why}"),
+                    );
+                }
+            }
+            let not_a_pool = |machine: &str| {
+                format!(
+                    "machine '{machine}' is no keyed pool (`sessions:`), and a store binding joins \
+                     two: an envelope is appended by the write that keeps a session's checkpoint \
+                     and taken in by the session its receiving key names, so a machine that is \
+                     one session declares `sessions: {{ key_from: none }}`"
+                )
+            };
+            if machine.sessions.is_none() {
+                return refuse(None, not_a_pool(name));
+            }
+            let peer = target.name();
+            let Some(&(peer_device, peer_machine)) = machines.get(peer) else {
+                return refuse(
+                    None,
+                    format!(
+                        "it names '{peer}', no machine of the deployment, and a store binding \
+                         joins two machines whose sessions one store keeps"
+                    ),
+                );
+            };
+            if peer_device != device {
+                return refuse(
+                    None,
+                    format!(
+                        "machine '{peer}' runs on device '{peer_device}' and this one on device \
+                         '{device}', and a store binding joins the machines of one device, whose \
+                         program opens one store; join machines of two devices by `https` or \
+                         `wss`"
+                    ),
+                );
+            }
+            if peer_machine.sessions.is_none() {
+                return refuse(None, not_a_pool(peer));
+            }
+            let back = peer_machine
+                .bindings
+                .iter()
+                .find(|(back, _)| back.name() == name)
+                .map(|(_, back)| back.transport.as_str());
+            if back != Some("store") {
+                let said = match back {
+                    None => format!("declares no binding to '#{name}'"),
+                    Some(other) => format!("binds '#{name}' over transport '{other}'"),
+                };
+                return refuse(
+                    None,
+                    format!(
+                        "machine '{peer}' {said}, and both ends of a store binding declare it: \
+                         each end's peer table names the queue it appends to and the queue it \
+                         reads"
+                    ),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Walk every machine that declares `sessions:` (SCE_MESH.md section 14.4,
 /// "Keyed session pool") and refuse a section that cannot be served, as
 /// [`DeployError::InvalidSessions`]: one whose own values are not a key source
@@ -7695,7 +7848,8 @@ fn validate_outbound_buffer(cfg: &DeployConfig) -> Result<(), DeployError> {
 /// * A binding with `delivery: causal`: its causal layer is one replica of a
 ///   group, and a pool would be as many replicas as it holds sessions.
 /// * A binding with `receipt: durable`, its own or another machine's to it,
-///   other than an `https` binding the pool accepts
+///   other than an `https` binding the pool accepts or a store binding, which
+///   reads no `receipt:` and is refused by [`validate_store_bindings`] for it
 ///   ([`pooled_durable_refusal`]): every session sends under the machine's
 ///   one name from a router of its own, and durable receipt keeps one stream
 ///   per peer name, so the sessions would number one stream twice.
@@ -7797,8 +7951,12 @@ fn pooled_durable_refusal(machines: &BTreeMap<&str, &MachineConfig>, pool: &str)
         let mut durable: Vec<(&TargetId, &BindingConfig)> = machine
             .bindings
             .iter()
+            // docs/adr/0182, D1: a store binding reads no `receipt:`, and a `receipt:` written
+            // on one is `validate_store_bindings`'s refusal, which names the key it does not read.
             .filter(|(target, binding)| {
-                binding.receipt == ReceiptMode::Durable && (name == pool || target.name() == pool)
+                binding.transport != "store"
+                    && binding.receipt() == ReceiptMode::Durable
+                    && (name == pool || target.name() == pool)
             })
             .collect();
         durable.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
@@ -8249,7 +8407,7 @@ fn validate_receipt(cfg: &DeployConfig) -> Result<(), DeployError> {
         targets.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
         let durable: Vec<&TargetId> = targets
             .iter()
-            .filter(|(_, binding)| binding.receipt == ReceiptMode::Durable)
+            .filter(|(_, binding)| binding.receipt() == ReceiptMode::Durable)
             .map(|(target, _)| *target)
             .collect();
         if let Some(block) = &machine.receipt {
@@ -10146,6 +10304,179 @@ topology:
         ));
     }
 
+    /// A deployment of two keyed pools of one device, each binding the other over the store
+    /// (docs/adr/0182, D1). `rooms` and `guest` are the lines of the two machines' bindings,
+    /// `edge` the machines of a second device.
+    fn stored(rooms: &str, guest: &str, guest_sessions: bool, edge: &str) -> String {
+        let sessions = if guest_sessions {
+            "\n        sessions: { key_from: data.room, idle_ms: 60000 }"
+        } else {
+            ""
+        };
+        format!(
+            r##"
+version: "1.0"
+topology:
+  cloud:
+    machines:
+      rooms:
+        source: rooms.scxml
+        sessions: {{ key_from: data.room, idle_ms: 60000 }}
+        bindings:
+{rooms}
+      guest:
+        source: guest.scxml{sessions}
+        bindings:
+{guest}
+{edge}"##
+        )
+    }
+
+    const ROOMS_TO_GUEST: &str = "          \"#guest\": { transport: store, window: 8 }";
+    const GUEST_TO_ROOMS: &str = "          \"#rooms\": { transport: store }";
+
+    /// docs/adr/0182, D1: two keyed pools of one device that bind each other over the store
+    /// parse, the window kept among the binding's keys and no receipt written. Red if
+    /// `validate_store_bindings` refuses the deployment it exists to keep.
+    #[test]
+    fn two_keyed_pools_of_one_device_bind_each_other_over_the_store() {
+        let cfg = parse_deploy_str(&stored(ROOMS_TO_GUEST, GUEST_TO_ROOMS, true, ""))
+            .expect("a store binding both ends declare");
+        let rooms = &cfg.topology["cloud"].machines["rooms"];
+        let binding = rooms.bindings.values().next().expect("the binding");
+        assert_eq!(binding.transport, "store");
+        assert_eq!(
+            binding.extra.get("window").and_then(|v| v.as_u64()),
+            Some(8)
+        );
+        assert_eq!(binding.receipt, None);
+        assert_eq!(binding.receipt(), ReceiptMode::Transport);
+    }
+
+    /// docs/adr/0182, D1: a store binding is refused, by the key it stands on when it stands on
+    /// one, where it writes a key it does not read, where an end is no keyed pool, where its
+    /// target is no machine or one of another device, and where the other end does not bind it
+    /// back over the store. Red if any check of `validate_store_bindings` is removed: the
+    /// deployment it refuses parses, or is refused by a later check with another error.
+    #[test]
+    fn a_store_binding_that_cannot_join_its_two_machines_is_refused() {
+        let edge = "  edge:\n    machines:\n      guest:\n        source: guest.scxml\n        \
+                    sessions: { key_from: data.room, idle_ms: 60000 }\n        bindings:\n          \
+                    \"#rooms\": { transport: store }\n";
+        let unbound = "          \"#elsewhere\": { transport: wss }";
+        let cases: [(String, &str, &str, Option<&str>, &str); 8] = [
+            (
+                stored(
+                    "          \"#guest\": { transport: store, receipt: durable }",
+                    GUEST_TO_ROOMS,
+                    true,
+                    "",
+                ),
+                "rooms",
+                "#guest",
+                Some("receipt"),
+                "`receipt:` is not read on a store binding",
+            ),
+            (
+                stored(
+                    "          \"#guest\": { transport: store, deadline_ms: 100 }",
+                    GUEST_TO_ROOMS,
+                    true,
+                    "",
+                ),
+                "rooms",
+                "#guest",
+                Some("deadline_ms"),
+                "`deadline_ms:` is not read on a store binding",
+            ),
+            (
+                stored(ROOMS_TO_GUEST, GUEST_TO_ROOMS, false, ""),
+                "guest",
+                "#rooms",
+                None,
+                "machine 'guest' is no keyed pool",
+            ),
+            (
+                stored(
+                    &format!("{ROOMS_TO_GUEST}\n          \"#nobody\": {{ transport: store }}"),
+                    GUEST_TO_ROOMS,
+                    true,
+                    "",
+                ),
+                "rooms",
+                "#nobody",
+                None,
+                "it names 'nobody', no machine of the deployment",
+            ),
+            (
+                stored(ROOMS_TO_GUEST, unbound, true, ""),
+                "rooms",
+                "#guest",
+                None,
+                "machine 'guest' declares no binding to '#rooms'",
+            ),
+            (
+                stored(
+                    ROOMS_TO_GUEST,
+                    "          \"#rooms\": { transport: wss }",
+                    true,
+                    "",
+                ),
+                "rooms",
+                "#guest",
+                None,
+                "machine 'guest' binds '#rooms' over transport 'wss'",
+            ),
+            (
+                stored(
+                    "          \"#elsewhere\": { transport: wss }",
+                    "          \"#rooms\": { transport: store, retry: { max_retries: 2 } }",
+                    true,
+                    "",
+                ),
+                "guest",
+                "#rooms",
+                Some("retry"),
+                "`retry:` is not read on a store binding",
+            ),
+            (
+                format!(
+                    "{}{edge}",
+                    stored(
+                        "          \"#client\": { transport: wss }",
+                        unbound,
+                        true,
+                        ""
+                    )
+                    .replace("      guest:\n", "      host:\n")
+                    .replace("guest.scxml", "host.scxml")
+                ),
+                "guest",
+                "#rooms",
+                None,
+                "machine 'rooms' runs on device 'cloud' and this one on device 'edge'",
+            ),
+        ];
+        for (yaml, want_machine, want_target, want_key, said) in cases {
+            match parse_deploy_str(&yaml) {
+                Err(DeployError::InvalidStoreBinding {
+                    machine,
+                    target,
+                    key,
+                    reason,
+                }) => {
+                    assert_eq!(
+                        (machine.as_str(), target.as_str(), key),
+                        (want_machine, want_target, want_key),
+                        "{said}"
+                    );
+                    assert!(reason.contains(said), "{said}: {reason}");
+                }
+                other => panic!("{said}: expected InvalidStoreBinding, got {other:?}"),
+            }
+        }
+    }
+
     /// docs/adr/0116, D5: `sessions.position_from` names the field of a request's data that
     /// carries a position of the journals the pool follows; absent, it names none. It is refused
     /// when it is no `data.<field>`, when it names the key's field, and on a machine that follows
@@ -10267,14 +10598,19 @@ topology:
             })
         );
         let durable = rooms.bindings.values().next().expect("the binding");
-        assert_eq!(durable.receipt, ReceiptMode::Durable);
+        assert_eq!(durable.receipt(), ReceiptMode::Durable);
 
         let plain = parse_deploy_str(&joined("", "", "", "")).expect("a pair with no receipt");
         let phone = &plain.topology["handset"].machines["phone"];
         assert_eq!(phone.persistence, None);
         assert_eq!(phone.receipt, None);
         assert_eq!(
-            phone.bindings.values().next().expect("the binding").receipt,
+            phone
+                .bindings
+                .values()
+                .next()
+                .expect("the binding")
+                .receipt(),
             ReceiptMode::Transport
         );
         assert!(
