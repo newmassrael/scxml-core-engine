@@ -9,14 +9,18 @@
 # run of that gate reads it: the modules beside the manifest and the semantics
 # the judge carries, staged together, each read alone with the pinned Java
 # runtime and the pinned TLC, and the pinned Apalache's standard modules beside
-# them where a module extends one. No run is made.
+# them where a module extends one. Then the modules the properties judge writes
+# of each pair of documents of sce-build/tests/fixtures/formal_properties that
+# formal-models runs it on, read the same way. No run is made.
 #
-# The judge is `sce-codegen formal models --units parse` (docs/adr/0146). A
-# module SANY refuses is one every run that reads it answers 150 for, so
-# formal-models fails whole on it; that gate is audited after landing
+# The judges are `sce-codegen formal models --units parse` (docs/adr/0146) and
+# `sce-codegen formal properties --parse` (docs/adr/0115, D15). A module SANY
+# refuses is one every run that reads it answers 150 for, so formal-models
+# fails whole on it; that gate is audited after landing
 # (`ci_only`), and twice a Values.tla TLC could not parse reached main and was
-# found only there, on 2026-12-04 and 2026-12-08. Reading every module takes
-# seconds, so a push judges this one.
+# found only there, on 2026-12-04 and 2026-12-08. Reading the modules makes no
+# run, which is seconds for each manifest and each pair of documents where the
+# runs are minutes, so a push judges this one.
 #
 # Runs in the host image, as formal-models does. The pinned Java runtime, TLC
 # and Apalache are fetched by `sce-codegen formal install` below and admitted by
@@ -57,3 +61,92 @@ parse docs/formal/models.json
 parse sce-build/tests/fixtures/formal_consumer/formal/models.json
 parse sce-build/tests/fixtures/formal_theorems/formal/models.json
 parse sce-build/tests/fixtures/formal_houdini/formal/models.json
+
+# Each pair of documents formal-models runs the properties judge on
+# (docs/adr/0115, D15), read as that judge reads it and no run made: the
+# modules it writes of the properties and the exploration, staged as each of
+# its runs stages them, each root a run names read by SANY alone and judged
+# from SANY's report, since SANY ends 0 after a semantic error as well
+# (`sce-codegen formal properties --parse`). `$1` the properties, `$2` the
+# exploration, `$3` the status the reading must end with, and each further
+# argument a flag for it. A document the judge refuses before any run is
+# refused here alike, so the one formal-models holds to its refusal ends 1.
+PROPERTIES=sce-build/tests/fixtures/formal_properties
+declare -A READ_PAIRS=()
+parse_properties() {
+    local properties="$PROPERTIES/$1" exploration="$PROPERTIES/$2" expected="$3"
+    local status=0
+    READ_PAIRS["$1 $2"]=1
+    shift 3
+    target/debug/sce-codegen formal properties --parse --workers "$WORKERS" \
+        --properties "$properties" --exploration "$exploration" "$@" || status=$?
+    case "$status" in
+        "$expected") ;;
+        15) sce_gate_cannot_run "not the pinned Java runtime, TLC or Apalache: sce-codegen formal install" ;;
+        *) sce_gate_fail "$properties with $exploration ended $status, and must end $expected: SANY refuses a module the judge writes of them, or the judge a document" ;;
+    esac
+}
+
+parse_properties turnstile_properties.scxml turnstile_exploration.scxml 0
+parse_properties turnstile_broken_properties.scxml turnstile_exploration.scxml 0
+parse_properties turnstile_unreachable_properties.scxml turnstile_quiet_exploration.scxml 0
+parse_properties turnstile_vacuous_properties.scxml turnstile_exploration.scxml 0
+parse_properties turnstile_assumes_itself_properties.scxml turnstile_exploration.scxml 1
+parse_properties turnstile_refines_properties.scxml turnstile_exploration.scxml 0
+parse_properties turnstile_unpaid_refines_properties.scxml turnstile_unpaid_exploration.scxml 0
+parse_properties turnstile_still_refines_properties.scxml turnstile_exploration.scxml 0
+parse_properties bounded_wait_properties.scxml bounded_wait_exploration.scxml 0
+parse_properties bounded_wait_properties.scxml bounded_wait_open_exploration.scxml 0
+parse_properties settled_wait_counted_properties.scxml settled_wait_counted_exploration.scxml 0
+parse_properties settled_wait_properties.scxml settled_wait_exploration.scxml 0
+parse_properties echo_properties.scxml echo_exploration.scxml 0
+parse_properties volley_properties.scxml volley_exploration.scxml 0
+parse_properties volley_properties.scxml volley_exploration.scxml 0 --deploy "$PROPERTIES/volley_tight_deploy.yaml"
+parse_properties volley_properties.scxml volley_exploration.scxml 0 --deploy "$PROPERTIES/volley_deploy.yaml"
+parse_properties door_properties.scxml door_exploration.scxml 0
+parse_properties door_properties.scxml door_alarm_exploration.scxml 0
+parse_properties static_counter_properties.scxml static_counter_exploration.scxml 0
+parse_properties static_shapes_properties.scxml static_shapes_exploration.scxml 0
+parse_properties lift_level_properties.scxml lift_level_exploration.scxml 0
+parse_properties lift_release_properties.scxml lift_release_exploration.scxml 0
+parse_properties pulse_properties.scxml pulse_exploration.scxml 0
+parse_properties timer_errors_properties.scxml timer_errors_exploration.scxml 0
+parse_properties internal_timer_properties.scxml internal_timer_exploration.scxml 0
+parse_properties internal_timer_external_properties.scxml internal_timer_external_exploration.scxml 0
+parse_properties deployed_delay_properties.scxml deployed_delay_exploration.scxml 0
+parse_properties logged_joins_properties.scxml logged_joins_exploration.scxml 0
+parse_properties cantp_properties.scxml cantp_exploration.scxml 0
+parse_properties cantp_properties.scxml cantp_relay_exploration.scxml 0
+parse_properties sends_properties.scxml sends_exploration.scxml 0
+parse_properties sends_properties.scxml sends_silent_exploration.scxml 0
+parse_properties sends_alone_properties.scxml sends_alone_exploration.scxml 0
+parse_properties console_properties.scxml console_exploration.scxml 0
+parse_properties console_properties.scxml console_silent_exploration.scxml 0
+parse_properties watch_properties.scxml watch_exploration.scxml 0
+parse_properties watch_properties.scxml watch_unarmed_exploration.scxml 0
+parse_properties watch_properties.scxml watch_stale_exploration.scxml 0
+parse_properties holders_properties.scxml holders_exploration.scxml 0
+parse_properties holders_properties.scxml holders_double_exploration.scxml 0
+parse_properties guard_properties.scxml guard_exploration.scxml 0
+parse_properties guard_properties.scxml guard_hasty_exploration.scxml 0
+parse_properties guard_properties.scxml guard_composed_exploration.scxml 0
+parse_properties guard_properties.scxml guard_composed_hasty_exploration.scxml 0
+parse_properties guard_properties.scxml guard_composed_pair_exploration.scxml 0
+parse_properties guard_durable_revocation_properties.scxml guard_durable_revocation_exploration.scxml 0
+parse_properties guard_revocation_properties.scxml guard_revocation_exploration.scxml 0
+parse_properties shelf_order_properties.scxml shelf_exploration.scxml 0
+parse_properties shelf_order_properties.scxml shelf_phantom_exploration.scxml 0
+parse_properties shelf_properties.scxml shelf_exploration.scxml 0
+parse_properties shelf_properties.scxml shelf_rash_exploration.scxml 0
+parse_properties shelf_properties.scxml shelf_composed_exploration.scxml 0
+parse_properties shelf_properties.scxml shelf_composed_rash_exploration.scxml 0
+parse_properties turnstile_coverage_properties.scxml turnstile_exploration.scxml 0
+
+# Every pair formal-models runs the properties judge on is read above: a pair
+# added there alone would be judged only after landing, as the modules were
+# before this gate.
+while read -r judged; do
+    [[ -n "${READ_PAIRS[$judged]:-}" ]] \
+        || sce_gate_fail "formal-models judges $judged, which this gate does not read: add it to scripts/gates/formal-parse.sh"
+done < <(sed -nE 's/^[[:space:]]*judge_properties ([^[:space:]]+) ([^[:space:]]+) .*/\1 \2/p' \
+    scripts/gates/formal-models.sh)
