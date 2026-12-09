@@ -248,6 +248,10 @@
         # `sce-codegen contract-module` writes.
         "docs/formal/LinkTx.tla",
         "docs/formal/LinkTx.cfg",
+        # The grandfather list of the obligations (docs/adr/0169, D9), which
+        # `a_grandfather_list_validates_against_the_wire_schema` compiles in
+        # and holds to its schema and its reader.
+        "docs/formal/grandfathered.json",
         # The generated diff's renderer and the locator it resolves the
         # generator through, which
         # `a_change_shows_what_it_does_to_the_generated_code` copies into

@@ -2548,6 +2548,13 @@ name = "a_hand_written_manifest_discharges_what_is_derived"
 path = "tests/a_hand_written_manifest_discharges_what_is_derived.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen formal obligations` and `formal grandfather` over a
+# statechart and the lists it writes, so it carries the `cli` gate.
+[[test]]
+name = "the_grandfather_list_only_shrinks"
+path = "tests/the_grandfather_list_only_shrinks.rs"
+required-features = ["cli"]
+
 # Spawns `sce-codegen materialize` and `formal allowlist` in a downstream
 # checkout it builds and commits, so it carries the `cli` gate.
 [[test]]

@@ -294,6 +294,29 @@ pub enum FormalError {
         manifests: String,
         mismatches: Vec<String>,
     },
+
+    /// A grandfather list holds an entry its base's does not, outside the
+    /// commit that introduces the derivation of its kind
+    /// (`formal/grandfather-grew`; docs/adr/0169, D9): the list only
+    /// shrinks. `entries` names each entry, in the order of the list.
+    #[error(
+        "{list}: {} entr(y/ies) the base's list does not have: {}",
+        entries.len(),
+        entries.join("; ")
+    )]
+    GrandfatherGrew { list: String, entries: Vec<String> },
+
+    /// A grandfather list holds an entry whose obligation passes now, is
+    /// derived no more, or is of another kind than it names
+    /// (`formal/grandfather-stale`; docs/adr/0169, D9): the change that
+    /// makes it pass takes it off. `entries` names each, in the order of the
+    /// list.
+    #[error(
+        "{list}: {} stale entr(y/ies): {}",
+        entries.len(),
+        entries.join("; ")
+    )]
+    GrandfatherStale { list: String, entries: Vec<String> },
 }
 
 /// The memory a judge gave a tool, as the tool was given it.
@@ -369,7 +392,9 @@ impl ToDiagnostics for FormalError {
             | FormalError::ImportClash { .. }
             | FormalError::ImportCycle { .. }
             | FormalError::ImportChanged { .. }
-            | FormalError::DischargeMismatch { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::DischargeMismatch { .. }
+            | FormalError::GrandfatherGrew { .. }
+            | FormalError::GrandfatherStale { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. }
             | FormalError::OutOfMemory { .. }
             | FormalError::Undecided { .. } => Self::EXIT_TOOL_UNAVAILABLE,
@@ -500,6 +525,16 @@ impl SingleDiagnostic for FormalError {
                 DiagnosticCode::FormalDischargeMismatch,
                 mismatches.clone(),
                 Some(manifests.clone()),
+            ),
+            FormalError::GrandfatherGrew { list, entries } => (
+                DiagnosticCode::FormalGrandfatherGrew,
+                entries.clone(),
+                Some(list.clone()),
+            ),
+            FormalError::GrandfatherStale { list, entries } => (
+                DiagnosticCode::FormalGrandfatherStale,
+                entries.clone(),
+                Some(list.clone()),
             ),
         };
         DiagnosticPayload {

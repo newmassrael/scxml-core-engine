@@ -3786,6 +3786,16 @@ pub enum DiagnosticCode {
     /// dischargers take, or that does not conclude (docs/adr/0169, D5).
     #[serde(rename = "formal/discharge-mismatch")]
     FormalDischargeMismatch,
+    /// A grandfather list (`docs/formal/grandfathered.json`) that holds an
+    /// entry its base's does not, outside the commit that introduces the
+    /// derivation of its kind: the list only shrinks (docs/adr/0169, D9).
+    #[serde(rename = "formal/grandfather-grew")]
+    FormalGrandfatherGrew,
+    /// A grandfather list that holds an entry whose obligation passes now,
+    /// is derived no more, or is of another kind than it names: the change
+    /// that makes it pass takes it off (docs/adr/0169, D9).
+    #[serde(rename = "formal/grandfather-stale")]
+    FormalGrandfatherStale,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -5583,6 +5593,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalImportCycle,
         FormalImportChanged,
         FormalDischargeMismatch,
+        FormalGrandfatherGrew,
+        FormalGrandfatherStale,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -6069,6 +6081,8 @@ impl DiagnosticCode {
             | FormalImportCycle
             | FormalImportChanged => Some("ADR 0220 D4"),
             FormalDischargeMismatch => Some("ADR 0169 D5"),
+            FormalGrandfatherGrew => Some("ADR 0169 D9"),
+            FormalGrandfatherStale => Some("ADR 0169 D9"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -7686,6 +7700,8 @@ impl DiagnosticCode {
             | FormalImportCycle
             | FormalImportChanged
             | FormalDischargeMismatch
+            | FormalGrandfatherGrew
+            | FormalGrandfatherStale
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -8542,6 +8558,8 @@ impl DiagnosticCode {
             FormalImportCycle => "formal/import-cycle",
             FormalImportChanged => "formal/import-changed",
             FormalDischargeMismatch => "formal/discharge-mismatch",
+            FormalGrandfatherGrew => "formal/grandfather-grew",
+            FormalGrandfatherStale => "formal/grandfather-stale",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -26383,6 +26401,22 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:549dd44c89c96329","code":"formal/discharge-mismatch","stage":"formal","spec":"ADR 0169 D5","message":"docs/formal/models.json: 1 disagreement(s) between the hand-written manifests and the obligations derived: docs/formal/models.json: CausalLayer.cfg of CausalLayer discharges property:deploy.yaml:/gone:CausalLayer:CausalLayer, which the generator does not derive","actual":"docs/formal/models.json"}"#,
             ),
+            (
+                "formal/grandfather-grew",
+                FormalError::GrandfatherGrew {
+                    list: "docs/formal/grandfathered.json".into(),
+                    entries: vec!["inductive:lamp.scxml:/scxml:Safe:On: grandfathered here and not at the base, and the derivation of inductive is not introduced here: the list only shrinks".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:1e12efcbf0cbea49","code":"formal/grandfather-grew","stage":"formal","spec":"ADR 0169 D9","message":"docs/formal/grandfathered.json: 1 entr(y/ies) the base's list does not have: inductive:lamp.scxml:/scxml:Safe:On: grandfathered here and not at the base, and the derivation of inductive is not introduced here: the list only shrinks","actual":"docs/formal/grandfathered.json"}"#,
+            ),
+            (
+                "formal/grandfather-stale",
+                FormalError::GrandfatherStale {
+                    list: "docs/formal/grandfathered.json".into(),
+                    entries: vec!["inductive:lamp.scxml:/scxml:Safe:On: grandfathered, and it passes now: take it off the list".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:e89d3decaaa1add9","code":"formal/grandfather-stale","stage":"formal","spec":"ADR 0169 D9","message":"docs/formal/grandfathered.json: 1 stale entr(y/ies): inductive:lamp.scxml:/scxml:Safe:On: grandfathered, and it passes now: take it off the list","actual":"docs/formal/grandfathered.json"}"#,
+            ),
         ]
     }
 
@@ -28031,6 +28065,11 @@ mod tests {
             // the entry that discharges it, or take the name off: no candidate
             // list.
             | FormalDischargeMismatch
+            // The repair is the list's: fix the obligation, or introduce its
+            // kind in a commit of its own: no candidate list.
+            | FormalGrandfatherGrew
+            // The repair is the list's: take the entry off: no candidate list.
+            | FormalGrandfatherStale
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -29128,6 +29167,8 @@ mod tests {
                 | FormalImportUnresolved | FormalImportUndeclared | FormalImportClash
                 | FormalImportCycle | FormalImportChanged
                 | FormalDischargeMismatch
+                | FormalGrandfatherGrew
+                | FormalGrandfatherStale
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -29426,9 +29467,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            746,
+            748,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 746 distinct variants to match the DiagnosticCode \
+             expected 748 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -30459,6 +30500,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // A formal judge of manifests, obligations and records, no
             // statechart this harness drives.
             | FormalDischargeMismatch
+            | FormalGrandfatherGrew
+            | FormalGrandfatherStale
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.

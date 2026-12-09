@@ -108,6 +108,10 @@
 //!   and its key: `sce-codegen formal obligations` (ADR 0169, D5).
 //! - [`discharges`]: the hand-written manifests held to the obligations
 //!   derived, both ways: `sce-codegen formal discharges` (ADR 0169, D5).
+//! - [`derived`]: an obligation manifest read back, the base's a candidate's
+//!   derivation is held to (ADR 0169, D7).
+//! - [`grandfather`]: the obligations that failed where their kind's
+//!   derivation was introduced, a list that only shrinks (ADR 0169, D9).
 //! - [`costs`]: what a call of each algorithm and a macrostep of each
 //!   statechart of a set of documents costs at most, its term and its value
 //!   at the build's limits beside its budgets: `sce-codegen formal costs`
@@ -126,6 +130,7 @@ pub mod behaviour;
 pub mod cbmc;
 pub mod costs;
 pub mod coverage;
+pub mod derived;
 pub mod discharge;
 pub mod discharges;
 mod document_flat;
@@ -135,6 +140,7 @@ pub mod document_model;
 pub(crate) mod ending;
 pub mod error;
 pub mod event_run;
+pub mod grandfather;
 pub mod houdini;
 pub mod imports;
 pub mod inductive;

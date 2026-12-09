@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-grandfathered.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE grandfather list of obligations (wire schema v1)",
+  "description": "The obligations that failed where the derivation of their kind was introduced (docs/adr/0169, D9), by name, with the verdict each had: a baseline that only shrinks. Written by the generator, in the order of the names, each once, and committed (this repository's at docs/formal/grandfathered.json). A judgment refuses an entry its base's list does not have, but of a kind whose derivation the candidate introduces (`formal/grandfather-grew`), and an entry whose obligation passes now, is derived no more or is of another kind (`formal/grandfather-stale`); a grandfathered obligation is discharged and reported, and does not block. Authoritative reader is sce-build/src/formal/grandfather.rs, which refuses a key it does not know, another version, an entry out of order or named twice and a kind its name is not of as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "v",
+    "grandfathered"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "The version of this format."
+    },
+    "grandfathered": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/entry"
+      },
+      "description": "The entries, in the order of their names, each name once."
+    }
+  },
+  "definitions": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "name",
+        "kind",
+        "verdict"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z-]*:.",
+          "description": "The obligation, by the name the obligation manifest gives it (schemas/sce-obligations.v1.schema.json)."
+        },
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z][a-z-]*$",
+          "description": "Its kind, the first part of its name."
+        },
+        "verdict": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "What its discharge answered where it was grandfathered."
+        }
+      }
+    }
+  }
+}

@@ -539,6 +539,8 @@
         "formal/import-cycle",
         "formal/import-changed",
         "formal/discharge-mismatch",
+        "formal/grandfather-grew",
+        "formal/grandfather-stale",
         "type-param/kind-not-parametric",
         "type-param/unknown-parameter",
         "type-param/parameter-unused",

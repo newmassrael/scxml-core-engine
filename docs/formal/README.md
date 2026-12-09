@@ -968,6 +968,15 @@ write, and an entry that names what the generator does not derive, an obligation
 (a statechart's inductive obligations), or that is a run to be refused is refused too, each as
 `formal/discharge-mismatch` (exit 1). Whether the proof or the run holds is its own judge's; no tool is run.
 
+The obligations that failed where the derivation of their kind was introduced are kept in `grandfathered.json`
+(`schemas/sce-formal-grandfathered.v1.schema.json`, docs/adr/0169, D9), each by its name and kind with the verdict it
+had, in the order of the names. The list only shrinks: `sce-codegen formal grandfather <document>... --list
+grandfathered.json` refuses an entry whose obligation the generator derives no more, or of another kind than it names,
+as `formal/grandfather-stale`, and with `--base <the base's list> --base-obligations <the manifest the base's
+generator writes>` an entry the base's list does not have as `formal/grandfather-grew`, but of a kind the base derives
+no obligation of: the commit that introduces a kind's derivation may grandfather what fails of it, and no other. An
+entry whose obligation passes now is stale too; that is read from its discharge, by the judge.
+
 What a call of each algorithm and a macrostep of each statechart costs at most is listed by `sce-codegen formal costs
 <document>...` (docs/adr/0169, D2 item 5), at the build's limits and the variant `--features` selects, read as
 `generate` reads it (`-I/--include-dir`, `--host-processor`, `--host-invoker`, `--deploy`). Each cost is a term

@@ -87,6 +87,7 @@ const JSON_SURFACES: &[&str] = &[
     "tools/authoring/schema/ledger.v1.schema.json",
     "tools/authoring/schema/ledger-report.v1.schema.json",
     "tools/authoring/schema/carry-report.v1.schema.json",
+    "schemas/sce-formal-grandfathered.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -507,6 +508,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "test_every_report_the_tools_write_validates_against_its_schema",
         "tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py",
     ),
+    (
+        "schemas/sce-formal-grandfathered.v1.schema.json",
+        "a_grandfather_list_validates_against_the_wire_schema",
+        "sce-build/src/formal/grandfather.rs",
+    ),
 ];
 
 /// Negative-case coverage: `(surface, test fn, file declaring it)`.
@@ -746,6 +752,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "tools/authoring/schema/carry-report.v1.schema.json",
         "test_the_carry_report_schema_rejects_what_the_carry_does_not_write",
         "tools/authoring/tests/test_the_reports_of_a_ledger_say_what_their_schemas_say.py",
+    ),
+    (
+        "schemas/sce-formal-grandfathered.v1.schema.json",
+        "the_grandfather_schema_rejects_what_the_reader_refuses",
+        "sce-build/src/formal/grandfather.rs",
     ),
 ];
 
@@ -1059,6 +1070,16 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          runs `carry-ledger` pins the tools it runs, and the report names both \
          extractions and the draft ledger by their revisions.",
         "carry report deliberately does",
+    ),
+    (
+        "schemas/sce-formal-grandfathered.v1.schema.json",
+        "a committed artifact the generator writes where a kind's derivation \
+         is introduced and that only shrinks after: a generator stamp would \
+         move the list whenever a generator source moved though no entry did. \
+         Its entries name obligations, which name their documents, and the \
+         judge holds each to the derivation of the revision the repository \
+         pins.",
+        "grandfather list deliberately does",
     ),
 ];
 

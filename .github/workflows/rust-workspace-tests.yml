@@ -285,6 +285,10 @@ on:
       # holds to what `sce-codegen contract-module` writes.
       - 'docs/formal/LinkTx.tla'
       - 'docs/formal/LinkTx.cfg'
+      # The grandfather list of the obligations (docs/adr/0169, D9), which
+      # `a_grandfather_list_validates_against_the_wire_schema` compiles in
+      # and holds to its schema and its reader.
+      - 'docs/formal/grandfathered.json'
       # The laws of the formal reader of a delay, whose cases
       # `the_duration_laws_read_every_case_of_the_shared_table` holds to the
       # shared duration table.
@@ -538,6 +542,10 @@ on:
       # holds to what `sce-codegen contract-module` writes.
       - 'docs/formal/LinkTx.tla'
       - 'docs/formal/LinkTx.cfg'
+      # The grandfather list of the obligations (docs/adr/0169, D9), which
+      # `a_grandfather_list_validates_against_the_wire_schema` compiles in
+      # and holds to its schema and its reader.
+      - 'docs/formal/grandfathered.json'
       # The laws of the formal reader of a delay, whose cases
       # `the_duration_laws_read_every_case_of_the_shared_table` holds to the
       # shared duration table.

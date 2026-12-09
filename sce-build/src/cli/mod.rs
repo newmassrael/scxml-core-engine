@@ -18662,6 +18662,33 @@ enum FormalCommand {
         #[command(flatten)]
         reading: ReadingArgs,
     },
+    /// Hold a grandfather list (`schemas/sce-formal-grandfathered.v1.schema.json`;
+    /// docs/adr/0169, D9) to the obligations the generator derives of the
+    /// documents: an entry whose obligation is derived no more, or is of
+    /// another kind than it names, is refused as `formal/grandfather-stale`;
+    /// with `--base` and `--base-obligations`, an entry the base's list does
+    /// not have is refused as `formal/grandfather-grew`, but of a kind the
+    /// base derives no obligation of. Whether an entry's obligation passes now
+    /// is read from its discharge by `formal judge`.
+    Grandfather {
+        /// The documents, each by its path.
+        #[arg(required = true)]
+        documents: Vec<PathBuf>,
+        /// The list (this repository's is `docs/formal/grandfathered.json`).
+        #[arg(long)]
+        list: PathBuf,
+        /// The base's list.
+        #[arg(long, requires = "base_obligations")]
+        base: Option<PathBuf>,
+        /// The obligation manifest the base's generator writes of the
+        /// documents (`sce-codegen formal obligations` at the base).
+        #[arg(long, requires = "base")]
+        base_obligations: Option<PathBuf>,
+        #[command(flatten)]
+        limits: ObligationLimitsArgs,
+        #[command(flatten)]
+        reading: ReadingArgs,
+    },
     /// Print the tools the judges run, as `sce-build/src/formal/toolchain.json`
     /// pins them (`schemas/sce-formal-toolchain.v1.schema.json`).
     Toolchain,
@@ -19409,6 +19436,47 @@ fn cmd_formal(judge: FormalCommand) {
             };
             let obligations = discharges::Derived::of(&manifest);
             if let Err(err) = judged(|report| discharges::check(&obligations, &manifests, report)) {
+                leave(err);
+            }
+        }
+        FormalCommand::Grandfather {
+            documents,
+            list,
+            base,
+            base_obligations,
+            limits,
+            reading,
+        } => {
+            use crate::formal::{derived as written, discharges, grandfather};
+            let manifest = derived(&documents, &limits, &reading);
+            let obligations = discharges::Derived::of(&manifest);
+            let candidate = grandfather::read(&list).unwrap_or_else(|err| leave(err));
+            let base_list = base
+                .as_deref()
+                .map(grandfather::read)
+                .transpose()
+                .unwrap_or_else(|err| leave(err));
+            let base_manifest = base_obligations
+                .as_deref()
+                .map(written::read)
+                .transpose()
+                .unwrap_or_else(|err| leave(err));
+            let base_kinds = base_manifest.as_ref().map(written::Read::kinds);
+            let against = base_list
+                .as_ref()
+                .zip(base_kinds.as_ref())
+                .map(|(list, kinds)| grandfather::Base { list, kinds });
+            let shown = list.display().to_string();
+            if let Err(err) = judged(|report| {
+                grandfather::judge(
+                    &shown,
+                    &candidate,
+                    against,
+                    &obligations,
+                    &|_: &str| false,
+                    report,
+                )
+            }) {
                 leave(err);
             }
         }
