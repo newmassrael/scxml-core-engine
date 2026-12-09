@@ -186,9 +186,10 @@ impl<'g, T: GraphTable> Numbering<'g, T> {
 }
 
 /// How many runs of one place per vertex a working storage holds: the slots
-/// of the vertices, the roots, and the six arrays a search works in, beside
-/// the offsets of the rows, which hold one more.
-const VERTEX_ROWS: usize = 8;
+/// of the vertices, the roots, the offsets of the rows and the six arrays a
+/// search works in. The offsets hold one place more, which
+/// [`GraphLimits::vertex_words`] adds once.
+const VERTEX_ROWS: usize = 9;
 /// How many runs of one place per entry of `edges`: the slots of the
 /// entries, and the numbers of each entry's tail and head.
 const ENTRY_ROWS: usize = 3;

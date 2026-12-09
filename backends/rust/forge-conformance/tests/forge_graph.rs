@@ -689,7 +689,7 @@ fn a_graph_call_does_work_within_its_bound() {
 fn a_run_shorter_than_its_limits_is_refused_where_it_is_lent() {
     let limits = GraphLimits::new(4, 3, true);
     assert_eq!(limits.arcs, 6);
-    assert_eq!(limits.vertex_words(), 8 * 4 + 1);
+    assert_eq!(limits.vertex_words(), 9 * 4 + 1);
     let (mut vertex, mut entry, mut arc) = (
         vec![0u32; limits.vertex_words()],
         vec![0u32; limits.entry_words()],
