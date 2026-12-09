@@ -79,6 +79,7 @@ type reference struct {
 	EventSchemas    map[string]eventSchemaSpec      `json:"event_schemas"`
 	StringLookups   map[string]stringLookupSpec    `json:"string_lookups"`
 	Unions          map[string]unionSpec           `json:"unions"`
+	TensorGraphs    map[string]tensorGraphSpec     `json:"tensor_graphs"`
 }
 
 // pureSpec / pureCase cover non-procedure pure-function kinds (interpolation,
@@ -201,6 +202,19 @@ type enumVariantSpec struct {
 // record of the case the tag names.
 type unionSpec struct {
 	Cases []json.RawMessage `json:"cases"`
+}
+
+// tensorGraphSpec — the cases of a tensor graph (docs/adr/0177, D9): each
+// graph input's elements in row-major order by its name, and either each graph
+// output's or the failure the function reports for an input outside its domain.
+type tensorGraphSpec struct {
+	Cases []tensorGraphCase `json:"cases"`
+}
+
+type tensorGraphCase struct {
+	Inputs  map[string][]int64 `json:"inputs"`
+	Outputs map[string][]int64 `json:"outputs"`
+	Fails   *string            `json:"fails,omitempty"`
 }
 
 // eventSchemaSpec — a payload SHAPE. The kind emits a struct and no
@@ -481,6 +495,19 @@ func (r *reference) unionCases(t *testing.T, section, fixture string) []json.Raw
 	spec, ok := r.Unions[fixture]
 	if !ok {
 		t.Fatalf("fixture %q: missing entry in unions", fixture)
+	}
+	return spec.Cases
+}
+
+// tensorGraphCases — see filterSteps for the drift-detection contract.
+func (r *reference) tensorGraphCases(t *testing.T, section, fixture string) []tensorGraphCase {
+	t.Helper()
+	if section != "tensor_graphs" {
+		t.Fatalf("fixture %q: tensor-graph kind requires ref_section=tensor_graphs, got %q", fixture, section)
+	}
+	spec, ok := r.TensorGraphs[fixture]
+	if !ok {
+		t.Fatalf("fixture %q: missing entry in tensor_graphs", fixture)
 	}
 	return spec.Cases
 }

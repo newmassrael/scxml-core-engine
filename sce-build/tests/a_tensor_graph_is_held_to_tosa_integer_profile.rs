@@ -885,7 +885,7 @@ fn the_rust_lane_lowers_a_tensor_graph_and_every_other_backend_refuses_it_by_nam
     };
     assert_eq!(
         codegen_matrix::TENSOR_GRAPH_BACKENDS,
-        [Language::Rust, Language::C11, Language::Cpp]
+        [Language::Rust, Language::C11, Language::Cpp, Language::Go]
     );
     for language in Language::ALL.iter().copied() {
         let generated = sce_build::compile_forge_file(
@@ -1129,6 +1129,58 @@ fn the_cpp_lane_prints_a_graph_as_one_header_of_arrays() {
     );
     assert!(
         unit.contains("sce_scaled < 0 ? ~(~sce_scaled >> "),
+        "{unit}"
+    );
+}
+
+/// The Go lane prints the same lowering as one file of its package: a struct
+/// of the outputs' arrays with exported fields, a package variable of each
+/// CONST that no caller can reach, and an exported function of arrays passed
+/// by value that returns the forge runtime's precondition failure as its
+/// error.
+#[test]
+fn the_go_lane_prints_a_graph_as_one_function_of_arrays() {
+    let options = ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
+    let generate = |path: &Path| -> String {
+        let output = sce_build::compile_forge_file(path, Language::Go, &[], &options)
+            .unwrap_or_else(|e| panic!("the Go lane lowers {}: {e}", path.display()));
+        output
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .next()
+            .expect("one unit")
+    };
+    let unit = generate(&fixture_dir().join("clamp_graph.scxml"));
+    assert!(unit.contains("package clamp_graph"), "{unit}");
+    assert!(unit.contains("type ClampGraphOutputs struct {"), "{unit}");
+    assert!(unit.contains("\tY [4]int8"), "{unit}");
+    assert!(
+        unit.contains("func ClampGraph(x [4]int8) ClampGraphOutputs {"),
+        "{unit}"
+    );
+    assert!(!unit.contains("scealgorithm"), "{unit}");
+
+    let unit = generate(&resource_dir().join(format!("{MLP}.scxml")));
+    assert!(
+        unit.contains("scealgorithm \"github.com/newmassrael/sce-forge-runtime/algorithm\""),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "func TensorGraphMlp(x [4]int8, offset [3]int32) (TensorGraphMlpOutputs, error) {"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("var sce_SCE_LEAST_OFFSET = [3]int32{-1000, -2000, 0}"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("return TensorGraphMlpOutputs{}, scealgorithm.Precondition"),
         "{unit}"
     );
 }
