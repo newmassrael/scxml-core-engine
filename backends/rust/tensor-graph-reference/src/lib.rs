@@ -9,6 +9,12 @@
 //!
 //! - [`Tensor`] holds a value of one of the integer types and its static
 //!   shape; [`DType`] names the types the admitted operators read and write.
+//! - [`admission`] reads a name of the specification, a data type, an
+//!   operator, a profile, an extension or a rounding mode, as a tensor graph
+//!   admits it, and states each operator's arguments.
+//! - Each operator's check (`check_matmul`, ...) reads its arguments' types,
+//!   its attributes and its compile time constants, never an element of a
+//!   variable input: what a graph is refused for when it is read.
 //! - Each operator is a function of its inputs and attributes. It returns the
 //!   output, or the condition of the specification that does not hold
 //!   ([`Invalid`]): an argument the operator's table does not admit
@@ -35,11 +41,14 @@
 
 extern crate alloc;
 
+pub mod admission;
 mod arith;
 mod ops;
 mod tensor;
 
 pub use ops::{
-    add, argmax, clamp, constant, identity, matmul, rescale, reshape, Rescale, RoundingMode,
+    add, argmax, check_add, check_argmax, check_clamp, check_constant, check_identity,
+    check_matmul, check_rescale, check_reshape, clamp, constant, identity, matmul, rescale,
+    reshape, Rescale, RoundingMode,
 };
-pub use tensor::{tensor_size, Clause, DType, Invalid, Operator, Tensor, MAX_RANK};
+pub use tensor::{tensor_size, Clause, DType, Invalid, Operator, Tensor, TensorType, MAX_RANK};
