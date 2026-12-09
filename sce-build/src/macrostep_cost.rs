@@ -71,6 +71,7 @@ pub struct TransitionCost {
     pub event: String,
     /// Its place among the state's transitions.
     pub index: usize,
+    /// What testing it and taking it cost: its condition, and its content.
     pub term: Term,
 }
 
