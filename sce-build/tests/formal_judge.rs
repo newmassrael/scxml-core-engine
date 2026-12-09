@@ -951,6 +951,7 @@ fn a_recorded_judgement_is_read_only_of_what_it_judged() {
             witness: None,
         })
         .collect(),
+        invariants: Vec::new(),
         coverage: None,
     };
     let dir =
