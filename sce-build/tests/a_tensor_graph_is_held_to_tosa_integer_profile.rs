@@ -856,13 +856,13 @@ fn a_constant_is_written_or_named_never_both() {
     }
 }
 
-// ── The Rust lane lowers it, every other backend refuses it by name (D9) ──
+// ── Its lanes lower it, every other backend refuses it by name (D9) ──
 
-/// The unit the Rust lane writes for the graph at `path`.
-fn rust_unit(path: &Path) -> String {
+/// The unit the lane of `language` writes for the graph at `path`.
+fn unit_in(path: &Path, language: Language) -> String {
     let output =
-        sce_build::compile_forge_file(path, Language::Rust, &[], &ForgeCompileOptions::default())
-            .unwrap_or_else(|e| panic!("the Rust lane lowers {}: {e}", path.display()));
+        sce_build::compile_forge_file(path, language, &[], &ForgeCompileOptions::default())
+            .unwrap_or_else(|e| panic!("the {language:?} lane lowers {}: {e}", path.display()));
     assert_eq!(output.files.len(), 1, "{:?}", output.files);
     output
         .files
@@ -872,13 +872,21 @@ fn rust_unit(path: &Path) -> String {
         .expect("one unit")
 }
 
+/// The unit the Rust lane writes for the graph at `path`.
+fn rust_unit(path: &Path) -> String {
+    unit_in(path, Language::Rust)
+}
+
 #[test]
 fn the_rust_lane_lowers_a_tensor_graph_and_every_other_backend_refuses_it_by_name() {
     let options = ForgeCompileOptions {
         go_module_prefix: Some("example.com/generated".to_string()),
         ..Default::default()
     };
-    assert_eq!(codegen_matrix::TENSOR_GRAPH_BACKENDS, [Language::Rust]);
+    assert_eq!(
+        codegen_matrix::TENSOR_GRAPH_BACKENDS,
+        [Language::Rust, Language::C11]
+    );
     for language in Language::ALL.iter().copied() {
         let generated = sce_build::compile_forge_file(
             &fixture_dir().join("clamp_graph.scxml"),
@@ -1013,6 +1021,62 @@ fn a_domain_narrower_than_its_type_is_checked_at_the_entry() {
             ("scores".to_string(), "scores".to_string(), "i8"),
             ("level".to_string(), "level".to_string(), "i8"),
         ]
+    );
+}
+
+/// The C lane prints the same lowering as one header: a struct of the
+/// outputs' arrays, a table of each CONST, and a `static inline` function
+/// that fills one array per value and reports an input outside its domain as
+/// the forge runtime's precondition failure, in a result beside its outputs.
+#[test]
+fn the_c_lane_prints_a_graph_as_one_header_of_arrays() {
+    let unit = unit_in(&fixture_dir().join("clamp_graph.scxml"), Language::C11);
+    assert!(unit.contains("} clamp_graph_outputs_t;"), "{unit}");
+    assert!(unit.contains("    int8_t y[4];"), "{unit}");
+    assert!(
+        unit.contains("static inline clamp_graph_outputs_t clamp_graph(const int8_t x[4]) {"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("(sce_value < -10 ? -10 : (sce_value > 10 ? 10 : sce_value))"),
+        "{unit}"
+    );
+    assert!(!unit.contains("sce/forge/algorithm.h"), "{unit}");
+
+    let unit = unit_in(&resource_dir().join(format!("{MLP}.scxml")), Language::C11);
+    assert!(
+        unit.contains("#include \"sce/forge/algorithm.h\""),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "static inline tensor_graph_mlp_result_t tensor_graph_mlp(const int8_t x[4], \
+             const int32_t offset[3]) {"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains("if (x[sce_e] < -100 || x[sce_e] > 100) {"),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "static const int32_t TENSOR_GRAPH_MLP_SCE_LEAST_OFFSET[3] = { -1000, -2000, 0 };"
+        ),
+        "{unit}"
+    );
+    assert!(
+        unit.contains(
+            "return (tensor_graph_mlp_result_t){ .ok = false, .why = \
+             SCE_FORGE_ALGORITHM_PRECONDITION };"
+        ),
+        "{unit}"
+    );
+    // TOSA's arithmetic shift is a floor, which C leaves to the
+    // implementation for a negative value.
+    assert!(
+        unit.contains("sce_scaled < 0 ? ~(~sce_scaled >> "),
+        "{unit}"
     );
 }
 
