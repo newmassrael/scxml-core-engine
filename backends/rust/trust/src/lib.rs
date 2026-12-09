@@ -6,8 +6,9 @@
 //! A copy of a shared list may be run by someone other than the people who use it. What stops
 //! that host from putting a write in a member's name, or from letting a reader write, cannot
 //! be in the machine: a machine of the statically typed data model reads the payload of an
-//! event and no other member of `_event`, so it can tell neither who sent an event nor
-//! whether a signature it carries is true. It is kept here, in the host of every copy, which is
+//! event and the address its transport gave it (`_event.origin`), and no other member of
+//! `_event`, so it can tell neither who sent an event nor whether a signature it carries is
+//! true. It is kept here, in the host of every copy, which is
 //! the one party each copy's user can trust: their own device.
 //!
 //! * [`identity`] - a person's key: it signs, and what it signed is checked by the public key.
