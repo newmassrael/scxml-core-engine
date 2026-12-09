@@ -1,0 +1,11 @@
+{
+  "record": "sce-stack-bounds",
+  "v": 1,
+  "about": "The bound of the stack one event takes, of each machine in each lane (docs/adr/0111, amendment of 2026-12-09, the stack one event takes, measured). A measured row says the measure, the day it was taken and its margin, and its bound is the measure with the margin, rounded up to a KiB. An unmeasured row holds a bound of 128 KiB until its machine is measured. A machine with no row fails its test, which prints the row to add.",
+  "bounds": [
+    {"lane": "c11", "machine": "link_events_carrier", "bound_bytes": 131072, "status": "unmeasured", "measured_bytes": null, "measured_on": null, "margin_percent": null},
+    {"lane": "c11", "machine": "stream_peer_server", "bound_bytes": 131072, "status": "unmeasured", "measured_bytes": null, "measured_on": null, "margin_percent": null},
+    {"lane": "rust", "machine": "link_events_carrier", "bound_bytes": 131072, "status": "unmeasured", "measured_bytes": null, "measured_on": null, "margin_percent": null},
+    {"lane": "rust", "machine": "stream_peer_server", "bound_bytes": 131072, "status": "unmeasured", "measured_bytes": null, "measured_on": null, "margin_percent": null}
+  ]
+}

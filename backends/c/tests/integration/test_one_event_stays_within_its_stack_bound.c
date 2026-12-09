@@ -19,9 +19,11 @@
 // that. Each row's two calls are measured, every measure is printed, and the
 // deepest is held to the bound.
 //
-// Each bound is a constant here, which the variable
-// SCE_STACK_BOUND_C11_<MACHINE> of the environment replaces, in bytes, for a
-// run that measures a build other than the one the constant was read from.
+// Each bound is the row of the lane `c11` and the machine in the table checked
+// in at tests/forge/conformance/stack_bounds.json, whose path is the first
+// argument, and which the Rust lane reads its own rows of; nothing of the
+// environment moves it. A machine the table has no row of fails, printing the
+// row its measure makes.
 //
 // Fixtures: tests/forge/conformance/link_events/link_events_carrier.scxml and
 // stream_peer_server.scxml, generated at build time by
@@ -38,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "../require_started.h"
 #include "link_events_carried_over.h"
@@ -127,22 +130,141 @@ static size_t high_water(measured_fn call, void *ctx) {
     return written > baseline ? written - baseline : 0u;
 }
 
-/* The bound of a machine: the variable `variable` of the environment where it
-   is set, in bytes, and `constant` where it is not. */
-static size_t bound_of(const char *variable, size_t constant) {
-    const char *bytes = getenv(variable);
-    char *end = NULL;
-    unsigned long long read;
-    if (bytes == NULL) {
-        return constant;
+/* The table of bounds, read whole from the path the first argument names
+   (`tests/forge/conformance/stack_bounds.json`); NULL where it was not read. */
+static char *table_text;
+
+/* The lane this test measures, as the table names it. */
+#define LANE "c11"
+
+/* The margin a row this test prints is measured with, in percent of the
+   measure. */
+#define MARGIN_PERCENT 25u
+
+static char *read_table(const char *path) {
+    FILE *in = fopen(path, "rb");
+    char *text = NULL;
+    long len = -1;
+    if (in == NULL) {
+        return NULL;
     }
-    read = strtoull(bytes, &end, 10);
-    if (end == bytes || *end != '\0') {
-        fprintf(stderr, "FAIL %s is \"%s\", which is no count of bytes\n", variable, bytes);
-        ++failures;
-        return constant;
+    if (fseek(in, 0, SEEK_END) == 0) {
+        len = ftell(in);
     }
-    return (size_t)read;
+    if (len >= 0 && fseek(in, 0, SEEK_SET) == 0) {
+        text = malloc((size_t)len + 1u);
+        if (text != NULL && fread(text, 1u, (size_t)len, in) == (size_t)len) {
+            text[len] = '\0';
+        } else {
+            free(text);
+            text = NULL;
+        }
+    }
+    (void)fclose(in);
+    return text;
+}
+
+static const char *skip_space(const char *at, const char *end) {
+    while (at < end && (*at == ' ' || *at == '\t' || *at == '\n' || *at == '\r')) {
+        ++at;
+    }
+    return at;
+}
+
+/* Where the value of the member `key` of the object from `from` to `end`
+   starts; NULL where it has none. Of the table's shape alone, which the Rust
+   lane's check of the table holds it to: no text of it holds a quote, a brace
+   or a bracket, and no row holds an object or a list. */
+static const char *member(const char *from, const char *end, const char *key) {
+    const size_t len = strlen(key);
+    for (const char *at = from; at + len + 2u <= end; ++at) {
+        if (at[0] == '"' && strncmp(at + 1, key, len) == 0 && at[len + 1u] == '"') {
+            const char *value = skip_space(at + len + 2u, end);
+            if (value < end && *value == ':') {
+                return skip_space(value + 1, end);
+            }
+        }
+    }
+    return NULL;
+}
+
+/* Whether the value at `value` is the text `want`. */
+static bool is_text(const char *value, const char *end, const char *want) {
+    const size_t len = strlen(want);
+    return value != NULL && value + len + 2u <= end && value[0] == '"' && strncmp(value + 1, want, len) == 0 &&
+           value[len + 1u] == '"';
+}
+
+typedef enum { ROW_FOUND, ROW_ABSENT, TABLE_UNREAD } row_t;
+
+/* The bound of `machine` in this lane, and whether its row is unmeasured. */
+static row_t row_of(const char *machine, size_t *bound, bool *unmeasured) {
+    const char *end;
+    const char *at;
+    if (table_text == NULL) {
+        return TABLE_UNREAD;
+    }
+    end = table_text + strlen(table_text);
+    at = member(table_text, end, "bounds");
+    if (at == NULL || *at != '[') {
+        return TABLE_UNREAD;
+    }
+    for (;;) {
+        const char *row = at;
+        const char *close;
+        while (row < end && *row != '{' && *row != ']') {
+            ++row;
+        }
+        if (row >= end) {
+            return TABLE_UNREAD;
+        }
+        if (*row == ']') {
+            return ROW_ABSENT;
+        }
+        close = memchr(row, '}', (size_t)(end - row));
+        if (close == NULL) {
+            return TABLE_UNREAD;
+        }
+        if (is_text(member(row, close, "lane"), close, LANE) &&
+            is_text(member(row, close, "machine"), close, machine)) {
+            const char *value = member(row, close, "bound_bytes");
+            char *stop = NULL;
+            unsigned long long stated;
+            if (value == NULL) {
+                return TABLE_UNREAD;
+            }
+            stated = strtoull(value, &stop, 10);
+            if (stop == value || stated == 0u) {
+                return TABLE_UNREAD;
+            }
+            *bound = (size_t)stated;
+            *unmeasured = is_text(member(row, close, "status"), close, "unmeasured");
+            return ROW_FOUND;
+        }
+        at = close + 1;
+    }
+}
+
+/* The bound of a row measured at `measured` bytes: the measure with its
+   margin, rounded up to a KiB, as the Rust lane's check of the table has it. */
+static size_t bound_with_margin(size_t measured) {
+    const size_t with = (measured * (100u + MARGIN_PERCENT) + 99u) / 100u;
+    return (with + 1023u) / 1024u * 1024u;
+}
+
+/* Print to `out` the row of `machine` in this lane that a measure of `bytes`
+   taken today makes, as the table writes it. */
+static void measured_row(FILE *out, const char *machine, size_t bytes) {
+    char today[16] = "YYYY-MM-DD";
+    const time_t now = time(NULL);
+    struct tm civil;
+    if (now != (time_t)-1 && gmtime_r(&now, &civil) != NULL) {
+        (void)strftime(today, sizeof(today), "%Y-%m-%d", &civil);
+    }
+    fprintf(out,
+            "{\"lane\": \"%s\", \"machine\": \"%s\", \"bound_bytes\": %zu, \"status\": \"measured\", "
+            "\"measured_bytes\": %zu, \"measured_on\": \"%s\", \"margin_percent\": %u}\n",
+            LANE, machine, bound_with_margin(bytes), bytes, today, MARGIN_PERCENT);
 }
 
 /* The deepest measure of a machine so far, and which call it was. */
@@ -165,13 +287,39 @@ static void measured(deepest_t *deepest, const char *what, size_t bytes) {
     }
 }
 
-static void held_to_its_bound(const deepest_t *deepest, const char *variable, size_t constant) {
-    const size_t bound = bound_of(variable, constant);
+/* Hold the deepest measure of a machine to the bound the table gives it: a
+   machine the table has no row of fails with the row its measure makes. */
+static void held_to_its_bound(const deepest_t *deepest) {
+    size_t bound = 0u;
+    bool unmeasured = false;
+    switch (row_of(deepest->machine, &bound, &unmeasured)) {
+    case TABLE_UNREAD:
+        fprintf(stderr, "FAIL the table of bounds was not read, or holds no bound of %s %s\n", LANE, deepest->machine);
+        ++failures;
+        return;
+    case ROW_ABSENT:
+        fprintf(stderr,
+                "FAIL the table of bounds has no row of %s %s, whose deepest event, %s, takes %zu bytes; add its "
+                "row:\n",
+                LANE, deepest->machine, deepest->what, deepest->deepest);
+        measured_row(stderr, deepest->machine, deepest->deepest);
+        ++failures;
+        return;
+    case ROW_FOUND:
+        break;
+    }
     printf("%s: the deepest event, %s, takes %zu bytes, of a bound of %zu\n", deepest->machine, deepest->what,
            deepest->deepest, bound);
+    if (unmeasured) {
+        printf("%s: its row is unmeasured; the row this measure makes:\n", deepest->machine);
+        measured_row(stdout, deepest->machine, deepest->deepest);
+    }
     if (deepest->deepest > bound) {
-        fprintf(stderr, "FAIL %s: %s takes %zu bytes of stack, past its bound of %zu bytes (%s)\n", deepest->machine,
-                deepest->what, deepest->deepest, bound, variable);
+        fprintf(stderr,
+                "FAIL %s: %s takes %zu bytes of stack, past the bound of %zu bytes the table gives it; the row "
+                "this measure makes:\n",
+                deepest->machine, deepest->what, deepest->deepest, bound);
+        measured_row(stderr, deepest->machine, deepest->deepest);
         ++failures;
     }
 }
@@ -284,7 +432,6 @@ typedef struct {
 
 /* ---- link_events_carrier ---- */
 
-#define CARRIER_BOUND ((size_t)128u * 1024u)
 #define SLOTS 4u
 #define SLOT_LEN 4128u
 #define CARRIED_DATA 1000u
@@ -451,15 +598,12 @@ static void every_event_of_the_carrier_stays_within_its_stack_bound(void) {
     CHECK(host.datas == 2u && host.data[0] == CARRIED_DATA && host.data[1] == CARRIED_DATA, "the user data, each way");
     CHECK(link_events_carrier_discarded_external_events(&carrier) == 0u, "a transition took each event");
     CHECK(link_events_rx_pool_over_free_count(&pool) == SLOTS, "every slot is back with the pool");
-    held_to_its_bound(&deepest, "SCE_STACK_BOUND_C11_LINK_EVENTS_CARRIER", CARRIER_BOUND);
+    held_to_its_bound(&deepest);
     link_events_carrier_destroy(&carrier);
 }
 
 /* ---- stream_peer_server ---- */
 
-/* The stack a machine over a row of the same bound runs on in the Rust lane,
-   half the bound of the row. */
-#define SERVER_BOUND ((size_t)128u * 1024u)
 #define BODY 262140u
 #define PEER_FRAME (HEADER_LEN + 4u + BODY)
 
@@ -606,16 +750,19 @@ static void every_event_of_the_stream_peer_server_stays_within_its_stack_bound(v
     CHECK(peer.processed == 4u && peer.taken == 4u && peer.refused == 0u, "every row handed on, each way");
     CHECK(host.segments == 2u && host.segment[0] == 3u && host.segment[1] == 3u, "the segment behind its id, each way");
     CHECK(host.bodies == 2u && host.body[0] == BODY && host.body[1] == BODY, "the body at its whole bound, each way");
-    held_to_its_bound(&deepest, "SCE_STACK_BOUND_C11_STREAM_PEER_SERVER", SERVER_BOUND);
+    held_to_its_bound(&deepest);
     stream_peer_server_destroy(&server);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    table_text = argc > 1 ? read_table(argv[1]) : NULL;
+    CHECK(table_text != NULL, "the table of bounds is read from the path the first argument names");
     baseline = stack_written(nothing, NULL);
     CHECK(baseline != SIZE_MAX && baseline < STACK_ROOM, "a thread runs on the painted room");
     printf("a thread that calls nothing writes %zu bytes of the room\n", baseline);
     every_event_of_the_carrier_stays_within_its_stack_bound();
     every_event_of_the_stream_peer_server_stays_within_its_stack_bound();
+    free(table_text);
     if (failures != 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

@@ -5158,8 +5158,11 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         C_STANDARD_REQUIRED ON
         C_EXTENSIONS OFF
     )
+    # The bounds are the rows of the lane `c11` in the table checked in beside
+    # the documents, read when the test runs.
     add_test(NAME c11_integration_one_event_stays_within_its_stack_bound
         COMMAND sce_c_integration_one_event_stays_within_its_stack_bound
+                "${CMAKE_SOURCE_DIR}/tests/forge/conformance/stack_bounds.json"
     )
     set_tests_properties(c11_integration_one_event_stays_within_its_stack_bound PROPERTIES
         TIMEOUT 60

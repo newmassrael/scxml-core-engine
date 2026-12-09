@@ -2905,13 +2905,20 @@ that decides:
   machine calls its host's duties and a pump's `inject` through pointers, which a call graph of the generated code
   does not follow, and Rust has no stable form of the same (`-Z emit-stack-sizes` is nightly). The sum stays what a
   target's own build may add beside the test, on a build of its toolchain; it is not the number the test holds.
-- **The bound, and who fixes it.** Each machine's bound is a constant of its lane's test, 128 KiB for both machines
-  in both lanes to begin with: the stack a machine over a row of 262140 bytes is run on elsewhere in the Rust lane,
-  half that row. The variable `SCE_STACK_BOUND_<LANE>_<MACHINE>` of the environment (`RUST` or `C11`, and the
-  machine's name in capitals) replaces it, in bytes, for a run that measures another build. Every measure is
-  printed, so the first run on the reference build gives each machine's number, and the constants are then fixed to
-  it with room for the toolchain's drift, in the commit that records the numbers here. The bound is a ceiling the
-  machine is held under; a change that takes a machine past it is read before the bound moves.
+- **The bound is a row of one table, checked in.** `tests/forge/conformance/stack_bounds.json` holds one row of
+  each machine in each lane: the lane (`rust`, `c11`), the machine, the bound in bytes and a status. A measured row
+  says too the measure in bytes, the day it was taken and its margin in percent, and its bound is the measure with
+  the margin, rounded up to a KiB; an unmeasured row says none of the three and holds a bound of 128 KiB, the stack
+  a machine over a row of 262140 bytes is run on elsewhere in the Rust lane, until its machine is measured. Both
+  lanes read their rows of it when the test runs (the C11 test is handed its path), and nothing of the environment
+  moves a bound: a verdict whose criterion a run's environment could change would be no verdict. A machine the
+  table has no row of fails its test, which prints the row its measure makes, as it does for a machine past its
+  bound and, beside passing, for an unmeasured row. The first rows are measured on the reference build and written
+  into the table in a commit of their own. A Rust test holds the table to its shape: each lane and machine once and
+  in order, a measured row's bound its measure with its margin, and no text holding a quote, a brace or a bracket,
+  which the C11 lane's reading of the table, written for its shape alone, does not read past. The bound is a
+  ceiling the machine is held under; a change that takes a machine past it is read before its row is measured
+  again.
 - **The machines.** `link_events_carrier`, whose posted events view their frame in the slot of a receive pool, and
   `stream_peer_server` with `stream_peer_link`, its header and its two codecs, which receive into no pool, so that
   a posted event carries its record. The `stream_peer_*` documents are those of the deployment's shape the
@@ -2923,6 +2930,6 @@ that decides:
   at its bound, the step that takes it holds a copy of 262140 bytes and `stream_peer_server` is past its bound in
   Rust. The record that holds what it copied on the heap makes the Rust test pass; until it lands the Rust
   `stream_peer_server` test is red, which is what it is there to say.
-- **What remains**: the machine whose rows a copying pump hands on (`link_events_copier`), measured the same way
-  once it lands; the constants fixed to the first numbers; a bare-metal target's own measure of its build, by the
+- **What remains**: the machine whose rows a copying pump hands on (`link_events_copier`), measured the same way once
+  it lands; the table's rows measured on the reference build; a bare-metal target's own measure of its build, by the
   same painting on a task's stack.
