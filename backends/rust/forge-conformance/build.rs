@@ -736,11 +736,12 @@ fn main() {
         &options,
     );
 
-    // Step 11: the maintained circuit of a view (docs/adr/0151, step 5 of its
-    // order of work). The views with no viewer of `sce-build/tests/fixtures/view/`
-    // and every record they read and write, each a sibling module a circuit
-    // names through `super::`; `forge_view.rs` holds each circuit's value to
-    // the reference evaluator after every change. They go to `OUT_DIR/view`,
+    // Step 11: the maintained circuit of a view (docs/adr/0151, steps 5 and 8
+    // of its order of work). Views of `sce-build/tests/fixtures/view/`, the board
+    // of D1 lifted over its viewers and the document of relations it reads among
+    // them, and every record they read and write, each a sibling module a
+    // circuit names through `super::`; `forge_view.rs` holds each circuit's
+    // value to the reference evaluator after every change. They go to `OUT_DIR/view`,
     // apart from the catalog's fixtures, some of which carry the same names.
     let view_fixtures = Path::new(&manifest_dir)
         .join("../../../sce-build/tests/fixtures/view")
@@ -1075,6 +1076,9 @@ const VIEW_DOCUMENTS: &[&str] = &[
     "open_board",
     "floating_hours",
     "top_tasks",
+    "tuple",
+    "access",
+    "board",
 ];
 
 /// Frames a codec's document gives as its wire oracle in a comment, for a codec
