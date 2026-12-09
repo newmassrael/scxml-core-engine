@@ -7309,6 +7309,12 @@ the C++ forge runtime keeps `sce/forge/`. Every generated C11 file is written ag
 - **A target may link both forge runtimes.** CMake no longer refuses a target that links `SCE::sce_forge_runtime`
   (through any C++ tier) and `SCE::forge_runtime_c`, and the interface property `SCE_FORGE_RUNTIME` is gone: a C++
   program that calls a C library generated in the C11 lane includes the library's headers beside the C++ ones in
-  one unit. The Bazel rules still hand the C runtimes to a library as implementation dependencies alone.
+  one unit. In Bazel the C runtimes are cc targets: `@sce//:sce_c_runtime`, `@sce//:sce_forge_runtime_c` and
+  `@sce//:sce_seam_runtime_c` go among the `deps` of any `cc_library`, `cc_binary` or `cc_test`, where a cc rule
+  refused them before.
+- **`sce_c11_library` of `@sce//:sce_codegen.bzl` is removed.** A library of C written by hand against the runtimes
+  is a `cc_library` that names them: `sce_c11_library(name = "bodies", srcs = [...])` is
+  `cc_library(name = "bodies", srcs = [...], implementation_deps = ["@sce//:sce_forge_runtime_c",
+  "@sce//:sce_seam_runtime_c"])`, the runtimes its default named. `sce_generated_library` is called as it was.
 - **`sce/types.h`, `sce/number_text.h` and `sce/payload_reading.h` open `extern "C"`**, as the runtime's other
   headers do. They hold types and `static inline` functions alone, so nothing a program links changes.

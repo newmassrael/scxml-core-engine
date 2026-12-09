@@ -2689,7 +2689,28 @@ The ctest `c11_headers_beside_the_cpp_forge_runtime` compiles one C++ unit with 
 lanes' `error_reason.h` and a standard seam's C11 header, at C++20 because a seam's initial state is a designated
 initializer.
 
-What is left: the Bazel half. `SceCRuntimeInfo` and the refusal of a library that brings both runtimes stay until the
-consumer smoke (`scripts/smoke_bazel_consumer.sh`) is run with them retired; their reason is gone, and retiring them is
-the next step of this order. A consumer's C written by hand against the runtime includes the new names
-(docs/SCE_CODEC_CONSUMER_MIGRATION.md, "The C forge runtime's headers are `sce/c/forge/*.h`").
+The Bazel half is taken the same way. The structure of the amendment "one forge runtime to a target, in Bazel" had one
+reason, the ten shared names, and is retired with it:
+
+- **A C runtime is a cc target.** `@sce//:sce_c_runtime`, `@sce//:sce_forge_runtime_c` and `@sce//:sce_seam_runtime_c`
+  are aliases of the root package to the `cc_library` that holds each runtime's headers, which the root and the
+  runtime above it alone see, so a consumer names a runtime by its CMake target's name, among the `deps` of any cc
+  target. The provider `SceCRuntimeInfo`, the rule `sce_c_runtime_headers` and the private rule that turned one into
+  a `CcInfo` and refused a library that brought the C++ forge runtime are removed from `scripts/sce_codegen.bzl`.
+- **Generated C11 keeps its runtimes to itself.** `sce_generated_library` compiles a C11 plan as a `cc_library` that
+  takes the C forge runtime and the C seam runtime among its `implementation_deps`, as `sce_add_forge` links them
+  `PRIVATE`: a choice of what a dependent is given, no longer a guard. Bazel 7 still reads the attribute under
+  `--experimental_cc_implementation_deps`.
+- **`sce_c11_library` is removed.** It was the one way to compile C against a runtime while the runtimes were no cc
+  targets. C written by hand against a runtime (a seam's body) is a `cc_library` that names the runtimes it includes,
+  as a CMake target links them.
+- **The consumer smoke builds the mixed unit.** The package `tests/bazel_consumer/seam` builds and runs
+  `//seam:both_forge_runtimes_probe`, the C++ unit of the ctest `c11_headers_beside_the_cpp_forge_runtime` from its one
+  source (`backends/c/tests/unit`), with the options CMake compiles it with, against `@sce//:sce_core` and
+  `@sce//:sce_seam_runtime_c`. The two targets the smoke held to their refusals are gone with the refusals.
+  `sce-build`'s `a_c_runtime_is_a_cc_target_of_the_bazel_channel` holds the aliases and the absence of the retired
+  names.
+
+A consumer's C written by hand against the runtime includes the new names, and a Bazel consumer of
+`sce_c11_library` writes a `cc_library` (docs/SCE_CODEC_CONSUMER_MIGRATION.md, "The C forge runtime's headers are
+`sce/c/forge/*.h`").
