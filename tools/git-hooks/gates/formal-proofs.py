@@ -41,6 +41,7 @@
     # Verus answers one way for one input: the file, the manifest and the pinned tool.
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 2,
     "parallelism": PARALLELISM_SCRIPT,

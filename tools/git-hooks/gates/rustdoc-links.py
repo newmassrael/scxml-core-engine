@@ -27,6 +27,7 @@
     "summary": "cargo doc, rustdoc warnings denied, every library and feature profile",
     "cache": True,
     "inputs": None,
+    "whole_tree": "reads-at-run-time",
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,

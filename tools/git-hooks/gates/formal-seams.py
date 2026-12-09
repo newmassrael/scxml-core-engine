@@ -72,6 +72,7 @@
     # its headers, the seam, the manifest and the pinned tools.
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     # Measured 2026-12-02: 7.5 GB at the peak of the same run.
     "peak_gb": 8,

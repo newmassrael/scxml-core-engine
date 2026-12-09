@@ -31,6 +31,7 @@
     "summary": "every tracked C and C++ file is formatted as .clang-format says",
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_COMPILE,

@@ -130,6 +130,7 @@
     "container_env": ["SCE_W3C_C11_SHARD"],
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,

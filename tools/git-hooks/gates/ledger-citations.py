@@ -30,6 +30,7 @@
     # `--staged` mode; the full gate a unit runs reads the tracked tree.
     "cache": True,
     "inputs": None,
+    "whole_tree": "walks-the-tree",
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,

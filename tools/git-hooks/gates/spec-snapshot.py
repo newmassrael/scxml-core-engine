@@ -42,6 +42,7 @@
     #     case passes unrun, and only bx's trace of the probe refuses it.
     # `check learn` read 1734 paths and 101 listings of it (2026-11-24).
     "inputs": None,
+    "whole_tree": "walks-the-tree",
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,

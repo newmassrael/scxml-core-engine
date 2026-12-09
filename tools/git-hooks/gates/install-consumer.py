@@ -69,6 +69,7 @@
     "needs": ["docker"],
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,

@@ -61,6 +61,7 @@
     # `resources/**`, `integration_resources/**`, the LICENSE files,
     # `web/visualizer/test-list.js`), which `main-tree` does not name.
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,

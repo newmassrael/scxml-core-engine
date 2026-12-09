@@ -679,6 +679,84 @@ PACE_NORMALISED: dict[str, str] = {
 # touch nothing a gate reads still moves the tree, so it is a new key for every
 # unit. A narrowed key survives every rebase that leaves its files alone.
 #
+# `whole_tree` says why a gate whose verdict is kept and reads no commit is
+# still keyed on the whole tree (`inputs: None`). Such a unit runs again on
+# every tree that differs anywhere from one it passed, and the landing queue
+# counts it among the units every item reaches (bx RFC 0083, principle 4), so
+# the key is narrowed wherever what the gate reads can be said. Where it
+# cannot yet, the entry names the reason, one of `WHOLE_TREE_REASONS`, each
+# written once below. `a-whole-tree-key-says-why` in the self-test refuses a
+# gate keyed on the whole tree that names none, one that names a reason its
+# entry already gives (it reads a commit, or keeps no verdict, and so is keyed
+# on the tree whatever it reads), one that names a reason beside inputs it
+# declares, and one that declares inputs while a gate its unit runs is keyed
+# on the tree, which makes the unit's key the tree whatever its own entry says.
+# A gate leaves the list as the narrowed gates above did: by inputs a trace of
+# its run (`bx --checks prepush --learn <slug>`) or a derivation shows it
+# reads inside.
+WHOLE_TREE_REASONS: dict[str, str] = {
+    # The run that reads the tree is the image's, started by the container
+    # engine and not by the unit, so bx's trace of the unit does not see it. A
+    # copy of narrowed inputs that lacked a file the run opens would show the
+    # run the same tree less that file, and nothing would say so.
+    "in-an-image": "it runs in an image, whose reads bx's trace does not see",
+    # It reads every file of the tree, or the ones a file or a search names at
+    # run time anywhere in it: a recursive search from the root, `git
+    # ls-files` over a corpus, the targets a casefile names, the paths a ledger
+    # enrols walked through git. In a copy of narrowed inputs git answers for
+    # the inputs alone, which no trace shows.
+    "walks-the-tree": "it reads the tree as a whole, or what a walk of it names",
+    # What it reads is decided by what it runs, not by its script: a test
+    # suite's fixtures and documents, the build scripts of every workspace
+    # member, a build tool's project of many modules. No derivation here names
+    # it, so the key waits for a trace of the run.
+    "reads-at-run-time": "what it runs decides what it reads, and nothing derives it",
+}
+
+
+def whole_tree_failures(table) -> list[str]:
+    """What `a-whole-tree-key-says-why` refuses of `table` (see
+    `WHOLE_TREE_REASONS`): a gate keyed on the whole tree whose verdict is
+    kept and reads no commit and that names no reason in `whole_tree`, or
+    one that is not; a reason beside an entry that is keyed on the tree for a
+    reason it already states, or beside inputs it declares; and inputs
+    declared by a gate whose unit runs one keyed on the tree."""
+    failures = []
+    for slug, spec in sorted(table.items()):
+        if "inputs" not in spec:
+            continue
+        why = spec.get("whole_tree")
+        stated = ([f"reads {spec['commits']}"] if spec.get("commits") else []) \
+            + ([] if spec.get("cache") is True else ["keeps no verdict"])
+        if spec["inputs"] is not None:
+            if why is not None:
+                failures.append(
+                    f"whole-tree: {slug} declares its inputs and still names "
+                    f"whole_tree={why!r}; one of the two is wrong")
+            whole = sorted(d for d in gate_table.transitive_deps(slug, table)
+                           if table[d].get("inputs", None) is None)
+            if whole:
+                failures.append(
+                    f"whole-tree: {slug} declares its inputs and its unit runs "
+                    f"{whole}, keyed on the whole tree, so the unit's key is the "
+                    f"tree; narrow {whole[0]} first, or say {slug}'s reason")
+            continue
+        if stated:
+            if why is not None:
+                failures.append(
+                    f"whole-tree: {slug} is keyed on the whole tree because it "
+                    f"{' and '.join(stated)}, and names whole_tree={why!r} as "
+                    f"well; one of the two is wrong")
+            continue
+        if why not in WHOLE_TREE_REASONS:
+            failures.append(
+                f"whole-tree: {slug} keeps its verdict, reads no commit and is "
+                f"keyed on the whole tree (`inputs: None`) with "
+                f"whole_tree={why!r}: a unit keyed so runs again on every tree, "
+                f"so declare its inputs or name the reason, one of "
+                f"{sorted(WHOLE_TREE_REASONS)}")
+    return failures
+
 # `commits` is what a verdict reads of git beyond the tree: the commits whose
 # ids, ancestry or objects it asks about. The key holds the tree's content and
 # no commit, so a verdict that reads one is a function of the key only when the
@@ -6785,6 +6863,39 @@ def self_test(repo_root: Path) -> int:
                 failures.append(
                     f"verdict: {slug} declares the input {pattern!r}, which is "
                     f"not a pattern under the repository root")
+    # a-whole-tree-key-says-why (`WHOLE_TREE_REASONS`), over the table and
+    # over a fixture that holds each refusal and each acceptance, so the case
+    # keeps measuring once every live gate is narrowed.
+    cases += 1
+    failures.extend(whole_tree_failures(GATES))
+    some_reason = sorted(WHOLE_TREE_REASONS)[0]
+    kept_whole = {"cache": True, "commits": [], "inputs": None}
+    whole_fixture = {
+        "silent": dict(kept_whole),
+        "said": dict(kept_whole, whole_tree=some_reason),
+        "unknown-reason": dict(kept_whole, whole_tree="it is large"),
+        "reads-head": dict(kept_whole, commits=["HEAD"]),
+        "unkept": dict(kept_whole, cache=False),
+        "said-twice": dict(kept_whole, cache=False, whole_tree=some_reason),
+        "narrowed": {"cache": True, "commits": [], "inputs": ["a/**"]},
+        "narrowed-and-said": {"cache": True, "commits": [], "inputs": ["a/**"],
+                              "whole_tree": some_reason},
+        "narrowed-over-whole": {"cache": True, "commits": [], "inputs": ["a/**"],
+                                "deps": ["said"]},
+    }
+    refused = {f.split()[1] for f in whole_tree_failures(whole_fixture)}
+    if refused != {"silent", "unknown-reason", "said-twice", "narrowed-and-said",
+                   "narrowed-over-whole"}:
+        failures.append(
+            f"whole-tree: the fixture refuses {sorted(refused)}; it holds a "
+            f"silent whole-tree key, an unknown reason, a reason beside one the "
+            f"entry states, a reason beside inputs and inputs over a "
+            f"whole-tree dependency, and nothing else to refuse")
+    for name, said in WHOLE_TREE_REASONS.items():
+        if not re.fullmatch(r"[a-z]+(-[a-z]+)*", name) or len(said) < 40:
+            failures.append(f"whole-tree: the reason {name!r} is not a name "
+                            f"with a sentence that says it")
+
     # The cases below plan units, and a plan reads these fields of every gate:
     # one that is missing is said here, not by a traceback of the planner.
     if any(f.startswith("verdict: ") for f in failures):

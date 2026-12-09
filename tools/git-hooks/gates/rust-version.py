@@ -20,6 +20,7 @@
     # Each toolchain it installs is the version a tracked manifest declares.
     "cache": True,
     "inputs": None,
+    "whole_tree": "reads-at-run-time",
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,

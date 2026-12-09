@@ -75,6 +75,7 @@
     "container_env": ["SCE_W3C_CPP_SHARD", "SPDLOG_LEVEL", "SCE_W3C_REPORT_DIR"],
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,

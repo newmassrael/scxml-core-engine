@@ -84,6 +84,7 @@
     "kept_only_from_a_landing": "it skips and exits 0 on a machine without "
                             "emsdk (`[platform.linux.tools.emsdk]`)",
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 5.3,
     "parallelism": PARALLELISM_COMPILE,

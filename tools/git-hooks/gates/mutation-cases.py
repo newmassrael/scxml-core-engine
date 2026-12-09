@@ -25,6 +25,7 @@
     "summary": "every mutation casefile still applies",
     "cache": True,
     "inputs": None,
+    "whole_tree": "walks-the-tree",
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,

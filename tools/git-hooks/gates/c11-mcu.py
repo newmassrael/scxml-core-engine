@@ -48,6 +48,7 @@
     # release does not move the verdict (docs/adr/0110, D4).
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,

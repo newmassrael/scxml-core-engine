@@ -49,6 +49,7 @@
     # the depth the manifest records and the pinned tool.
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     # Not measured: the figure formal-models declares for the same judge,
     # whose Apalache runs these were until they left it.

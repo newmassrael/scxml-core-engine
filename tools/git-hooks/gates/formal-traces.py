@@ -65,6 +65,7 @@
     # printed of it.
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     # The memory scripts/gates/formal-traces.sh gives the judge, 14000
     # megabytes, about 13 GiB, of which Apalache's heap is 8400. Measured

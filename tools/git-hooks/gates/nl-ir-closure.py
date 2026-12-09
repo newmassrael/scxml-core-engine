@@ -58,6 +58,7 @@
     "summary": "the NL→IR closure ledger vs the tree it describes",
     "cache": True,
     "inputs": None,
+    "whole_tree": "walks-the-tree",
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,

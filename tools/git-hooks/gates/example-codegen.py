@@ -37,6 +37,7 @@
     "summary": "example SCXML codegen smoke + authored-document lint",
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 1,
     "parallelism": PARALLELISM_SCRIPT,

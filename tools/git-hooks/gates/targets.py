@@ -25,6 +25,7 @@
     "summary": "the logical interface is platform-free, and the library judges as verify does",
     "cache": True,
     "inputs": None,
+    "whole_tree": "in-an-image",
     "commits": [],
     "peak_gb": 5,
     "parallelism": PARALLELISM_COMPILE,
