@@ -863,6 +863,7 @@ mod tests {
             identity: format!("{name}.scxml"),
             name: name.to_string(),
             kind,
+            seam: false,
             role,
             reached_from: Vec::new(),
             reads: Vec::new(),

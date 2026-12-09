@@ -101,6 +101,10 @@ pub struct Unit {
     /// ([`crate::model::statechart_machine_name`]).
     pub name: String,
     pub kind: UnitKind,
+    /// Whether the document is a seam (docs/adr/0170): a unit only the lanes
+    /// that generate a seam's interface write a file of
+    /// ([`Self::read_as_an_import_alone`]).
+    pub seam: bool,
     pub role: Role,
     /// The references that brought it into the run, the document named on
     /// the command line first; empty for a document the caller named.
@@ -138,6 +142,22 @@ impl Unit {
     /// the library's rather than a directory's.
     pub fn is_standard(&self) -> bool {
         stdlib::names_standard(Path::new(&self.document))
+    }
+
+    /// Whether a run of `lang` reads the unit only as the import it is and
+    /// writes no file of it: a seam another document of the run reaches, on a
+    /// lane whose machine calls a seam through the interface another lane
+    /// generates (docs/adr/0170, the amendment for a C++ machine that calls a
+    /// seam, item 9: a C++ machine calls the entries of the seam's C11 header,
+    /// and its generation reads the seam as the import it is). The machine's
+    /// own generation reads and checks the seam; a seam the caller named is
+    /// generated, or refused by name, as any document is.
+    pub fn read_as_an_import_alone(&self, lang: Language) -> bool {
+        self.seam
+            && self.role != Role::Named
+            && !crate::forge::codegen_matrix::SEAM_BACKENDS.contains(&lang)
+            && crate::forge::seam_call::SEAM_CALL_LANES
+                .contains(&crate::forge::standard_host::HostLane::Generated(lang))
     }
 
     /// Where the unit is generated, below the root every unit of the run
@@ -290,11 +310,12 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
         let label = DocumentLabel::for_input_path(&next.document);
         // An instance reads as the document its arguments make, named for its
         // unit; its own imports are read from its generic's directory.
-        let (kind, name, references) = if let Some(instance) = &next.instance {
+        let (kind, name, references, seam) = if let Some(instance) = &next.instance {
             (
                 UnitKind::Forge,
                 instance.record.unit.clone(),
                 forge_references(&instance.parsed, &instance.text),
+                matches!(instance.parsed.document, ForgeDocument::Seam(_)),
             )
         } else {
             match crate::classify_document(text) {
@@ -321,6 +342,7 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                         UnitKind::Forge,
                         parsed.document.name().to_string(),
                         forge_references(&parsed, text),
+                        matches!(parsed.document, ForgeDocument::Seam(_)),
                     )
                 }
                 // Named as the statechart parser names the machine: the stem
@@ -333,6 +355,7 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
                         UnitKind::Statechart,
                         crate::model::statechart_machine_name(label.identifier),
                         references,
+                        false,
                     )
                 }
             }
@@ -537,6 +560,7 @@ fn units_reached(named: &[String], options: WalkOptions<'_>) -> Result<Vec<Unit>
             identity,
             name,
             kind,
+            seam,
             role,
             reached_from: next.reached_from,
             reads: loaded.deps,
@@ -1575,6 +1599,7 @@ mod tests {
             identity: "x".to_string(),
             name: "OuterPick".to_string(),
             kind: UnitKind::Forge,
+            seam: false,
             role: Role::Imported,
             reached_from: Vec::new(),
             reads: Vec::new(),
@@ -1605,6 +1630,69 @@ mod tests {
             Path::new("com/sce/generated/door")
         );
         assert_eq!(machine.directory(Language::Python, None), Path::new(""));
+    }
+
+    /// docs/adr/0170, the amendment for a C++ machine that calls a seam, item
+    /// 9: a seam a statechart imports is a unit of the run, marked a seam, and
+    /// a run of a lane whose machine calls it through another lane's interface
+    /// reads it as the import it is and writes no file of it. A run of a lane
+    /// that generates a seam's interface, or of one that calls no seam, takes
+    /// it as any unit; a seam the caller named is never read so.
+    ///
+    /// Red if the walk stops marking a seam, if `read_as_an_import_alone`
+    /// answers for a lane of `SEAM_BACKENDS` or one outside `SEAM_CALL_LANES`,
+    /// or for a seam the caller named.
+    #[test]
+    fn a_seam_a_cpp_machine_calls_is_read_as_its_import_alone() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let seam = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{SCXML_HEAD} version=\"1.0\" \
+             sce:kind=\"seam\" name=\"stock\">\n  <sce:operation name=\"count\" \
+             result=\"uint8\"/>\n</scxml>\n"
+        );
+        let stock = write(dir.path(), "stock.scxml", &seam);
+        let caller = write(
+            dir.path(),
+            "caller.scxml",
+            &statechart(
+                "caller",
+                "  <sce:import kind=\"seam\" src=\"stock.scxml\" as=\"stock\"/>\n",
+            ),
+        );
+
+        let units = walked(std::slice::from_ref(&caller));
+        let reached: Vec<(&str, bool, &Role)> = units
+            .iter()
+            .map(|unit| (unit.name.as_str(), unit.seam, &unit.role))
+            .collect();
+        assert_eq!(
+            reached,
+            [
+                ("caller", false, &Role::Named),
+                ("stock", true, &Role::Imported)
+            ]
+        );
+        let imported = &units[1];
+        assert!(imported.read_as_an_import_alone(Language::Cpp));
+        for lang in [
+            Language::Rust,
+            Language::C11,
+            Language::Kotlin,
+            Language::Swift,
+        ] {
+            assert!(
+                !imported.read_as_an_import_alone(lang),
+                "{lang:?} takes the seam as any unit"
+            );
+        }
+        assert!(!units[0].read_as_an_import_alone(Language::Cpp));
+
+        let named = walked(std::slice::from_ref(&stock));
+        assert!(named[0].seam);
+        assert!(
+            !named[0].read_as_an_import_alone(Language::Cpp),
+            "a seam the caller named is generated, or refused by name"
+        );
     }
 
     /// A test configuration imports its components, which are statecharts
