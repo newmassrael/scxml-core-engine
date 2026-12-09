@@ -386,6 +386,30 @@ reads a field of a composed record variable in a guard, and the non-optional rec
    - **A list of unions is an argument of the conformance manifest only.** No fixture answers one: no fragment compares
      two values of a union, which no backend compares alike (docs/adr/0086, section 6.1).
 
+### A record copied from an element (2026-12-09)
+
+An algorithm reads every field of an element of a list of records at an index, `xs[i].f` (SCE_FORGE.md section
+4.12): a number, a `bool`, a value of an enum, a value that may be absent (tested and read with a default, its
+`.value` refused, an element at an index being no narrowing subject, section 5.2) and a text, each as the same field
+of a record the body names. The element whole is bound before it is read, by the rule of section 5.2 for a union:
+
+1. **It stands only as the `init` of a record local of the list's own record**, `<sce:var name="e"
+   type="record:Pair" init="pairs[i]"/>`, the statement that receives a record from a call (`RecordFromCall`), in a
+   `may-fail` body only, for the reason given for a union: the read is the lane's checked read of an index. The judge
+   (`expr::judge_record_element_copy`) holds the list's element to the local's schema by its identity, and refuses
+   any other element, a body that declares no failure, and any other index read, by name.
+2. **Each lane copies the element as it copies a record it holds, which every lane's rule allows.** Rust reads it by
+   reference and clones it out (`at_ref(..)?.clone()`), a record holding a text being no `Copy` value; C11 copies
+   the struct its checked read yields, the filler beside a recorded failure `(__typeof__(read)){0}`, as a union's;
+   Python takes `sce_algorithm.copied` of the payload object, since a record local's fields are written in place and
+   a write would otherwise reach the caller's list (a union local is never written, so its copy needs none); C++,
+   Go and Swift copy the value they read, Kotlin's data class and the Interpreter's object are written by replacing
+   them, so neither lane needs a copy.
+3. **Nowhere else.** The element as an operand, an argument of a call, a value appended or a value returned is
+   refused (`expression/unsupported-construct`), as a record is everywhere but by its name: a lane lends a record by
+   reference only where it is a place, and C11's checked read is a conditional, a value with no address, so a lend of
+   the element read at an index has no form there. Binding it first gives every one of those uses a name.
+
 ## Consequences
 
 - Swift needs no value nobody wrote, for any type. The two refusals go, and so does the reason any later type

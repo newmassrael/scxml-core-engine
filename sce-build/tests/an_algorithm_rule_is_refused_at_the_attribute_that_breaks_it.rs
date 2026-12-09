@@ -269,7 +269,8 @@ const BUFFER_NOT_RETURNED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 /// An element of a list of records read whole by index: a record is read
 /// through a name — a foreach item — or by a field at an index, `xs[i].f`,
-/// never as `xs[i]` (SCE_FORGE.md §4.12).
+/// and `xs[i]` stands whole only as the `init` of a record local of its
+/// record, never as an operand (SCE_FORGE.md §4.12).
 ///
 /// ⚠ This slot held a `list<T>` PARAMETER, refused in v1 until
 /// `f5868fe0a5` admitted one as a read-only view; the case kept expecting a

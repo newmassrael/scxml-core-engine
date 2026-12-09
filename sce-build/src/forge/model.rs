@@ -6311,7 +6311,10 @@ pub enum AlgorithmStmt {
     /// local received whole from a call of an imported algorithm that
     /// returns a record of the same schema (SCE_FORGE.md §4.12). The one
     /// place a record-returning call stands; its fields are updated
-    /// afterwards like a built record's.
+    /// afterwards like a built record's. Or, `init="xs[i]"`, copied whole
+    /// from the element of a list of its record at an index, in a body that
+    /// declares `may-fail` (`crate::forge::expr::judge_record_element_copy`):
+    /// the one place such an element stands whole.
     ///
     /// A variant of its own, not an `init` on [`Self::RecordVar`]: every
     /// reader of a record local's fields would otherwise walk an empty field

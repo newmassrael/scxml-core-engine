@@ -439,6 +439,12 @@ enum Position {
     /// operand is, the one place a record's text stands as the whole expression
     /// ([`reject_record_text_misuse`] admits it there).
     LentRecordText,
+    /// The element of a list of records read whole at an index, `xs[i]`, as
+    /// the whole expression a record local of the list's record is copied from
+    /// (SCE_FORGE.md §4.12, [`transpile_record_element_copy`]): the one place
+    /// the element stands whole ([`reject_unnamed_record_elements`] admits it
+    /// there), read by the checked read of its index as any element is.
+    ElementCopied,
 }
 
 fn transpile_at(
@@ -1065,7 +1071,7 @@ fn resolve_then_rename(
     source: &str,
     position: Position,
 ) -> Result<(), Refusal> {
-    resolve_names(ast, ctx, source, position == Position::LentRecordText)?;
+    resolve_names(ast, ctx, source, position)?;
     // Judged on the tree as the author wrote it: a rename makes a read a
     // fragment of no type.
     reject_unlowered_optional(ast, target)?;
@@ -1544,26 +1550,29 @@ fn lower_byte_views(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
 /// The `eq` builtin leaves it as the comparison it means ([`lower_bytes_eq`]),
 /// once its arguments are judged: no emitter has an `eq` to call.
 ///
-/// `text_lent` says the whole expression stands where a record's text is lent
-/// whole ([`Position::LentRecordText`]), so a read of one is admitted as it.
+/// `position` is where the whole expression stands: where a record's text is
+/// lent whole ([`Position::LentRecordText`]) a read of one is admitted as it,
+/// and where a record local is copied from an element
+/// ([`Position::ElementCopied`]) the element of a list of records read whole
+/// at an index is.
 fn resolve_names(
     ast: &mut TypedExpr,
     ctx: &TypeCtx<'_>,
     source: &str,
-    text_lent: bool,
+    position: Position,
 ) -> Result<(), Refusal> {
     lower_build_limits(ast, ctx)?;
     lower_previous(ast, ctx);
     infer_types(ast, ctx);
     reject_unknown_callees(ast, ctx)?;
     reject_unknown_names(ast, ctx)?;
-    reject_unnamed_record_elements(ast, ctx, source)?;
+    reject_unnamed_record_elements(ast, ctx, source, position == Position::ElementCopied)?;
     reject_union_elements_as_parts(ast, ctx, source, true)?;
     reject_misdirected_indexing(ast, ctx, source)?;
     reject_misread_keys(ast, ctx, source)?;
     reject_unreadable_element_fields(ast, ctx, source)?;
     reject_records_as_operands(ast, ctx, source, RecordPlace::Whole)?;
-    reject_record_text_misuse(ast, ctx, source, text_lent)?;
+    reject_record_text_misuse(ast, ctx, source, position == Position::LentRecordText)?;
     reject_buffers_as_values(ast, ctx, source)?;
     reject_optional_misuse(ast, &ctx.proven, source)?;
     reject_unproven_union_reads(ast, ctx, &ctx.proven, source)?;
@@ -1831,6 +1840,114 @@ pub(crate) fn listed_union(ty: InferredType) -> Option<&'static str> {
         InferredType::List(elem) | InferredType::ListBuffer(elem) => elem.union_alias(),
         _ => None,
     }
+}
+
+/// Whether `ty` is a list of records, a parameter or a local of an algorithm
+/// or a statechart's list, whose element is read through a name, by a field at
+/// an index, or copied whole into a record local (SCE_FORGE.md §4.12).
+pub(crate) fn listed_record(ty: InferredType) -> bool {
+    matches!(
+        ty,
+        InferredType::List(elem) | InferredType::ListBuffer(elem) if elem.is_record()
+    )
+}
+
+/// Whether `written`, as the whole expression, reads an element of a list at
+/// an index, `xs[i]`: the one shape a record local is copied from
+/// ([`judge_record_element_copy`]), told apart from a call before the
+/// expression is typed. `false` for a text that does not parse.
+pub(crate) fn reads_an_element_whole(written: &str) -> bool {
+    parse_to_ast(written.trim()).is_ok_and(|ast| matches!(ast.kind, ExprKind::Index { .. }))
+}
+
+/// Judge the `init` written `written` of a record local of `record:<alias>`
+/// copied whole from an element (SCE_FORGE.md §4.12): an element of a list of
+/// that record read at an index, `xs[i]`, where `xs` is a list parameter or
+/// local of records whose schema `same_record` answers is the local's, by the
+/// alias the list's element is imported under. The element is read by the
+/// backend's checked read of its index, which fails `out-of-range` outside
+/// the list, so only a body that declares `may-fail` copies one, as a union
+/// local is copied (docs/adr/0099, section 5.2). Anything else read at an
+/// index is refused naming what a record local takes.
+pub(crate) fn judge_record_element_copy(
+    written: &str,
+    alias: &str,
+    ctx: &TypeCtx<'_>,
+    same_record: &dyn Fn(&str) -> bool,
+) -> Result<(), Refusal> {
+    let written = written.trim();
+    let ast = parse_to_ast(written)?;
+    let listed = match &ast.kind {
+        ExprKind::Index { object, .. } => match &object.kind {
+            ExprKind::Ident(list) => ctx.indexed_element_alias(list),
+            _ => None,
+        },
+        _ => None,
+    };
+    let construct = match listed {
+        Some(_) if !ctx.receives_failures => format!(
+            "`{written}`, an element copied into a record local of record:{alias} in an \
+             algorithm that does not declare `may-fail` (the element is read by the checked \
+             read of its index, which fails `out-of-range` where the index is outside the \
+             list)"
+        ),
+        Some(held) if same_record(held) => return Ok(()),
+        Some(held) => format!(
+            "`{written}`, an element of a list of record:{held}, copied into a record local \
+             of record:{alias} (a record local is copied from an element of a list of its own \
+             record)"
+        ),
+        None => format!(
+            "`{written}` as the value of a record local of record:{alias} (a record local is \
+             built from its <sce:set>s, received from a call, or copied whole from an element \
+             of a list of its record, `xs[i]`)"
+        ),
+    };
+    Err(ExprError::UnsupportedConstruct {
+        construct,
+        observed: Some(written.to_string()),
+    }
+    .at(ast.span.clone()))
+}
+
+/// The element of a list of records read whole at an index, written
+/// `written`, as `target` reads it where a record local is copied from it
+/// ([`Position::ElementCopied`]), the caller having judged the copy
+/// ([`judge_record_element_copy`]): by the backend's checked read of the
+/// index, which fails `out-of-range` outside the list, and Rust's element
+/// cloned out of the reference its read lends, a record holding a text being
+/// no `Copy` value. The copy a backend makes of a record it holds as a
+/// shared object (Python) is the caller's.
+pub(crate) fn transpile_record_element_copy(
+    written: &str,
+    target: ExprTarget,
+    ctx: &TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+) -> Result<String, Refusal> {
+    transpile_at(
+        written,
+        target,
+        ctx,
+        renames,
+        Expected::Hint(InferredType::Unknown),
+        Position::ElementCopied,
+    )
+}
+
+/// `written` typed against `ctx` as [`resolve`] types it, where it is the
+/// whole expression a record local is copied from: the element of a list of
+/// records read whole at an index stands there ([`Position::ElementCopied`]),
+/// and every other expression is typed and refused as [`resolve`] does. For a
+/// reader that judges the copy apart from its lowering: the integer analysis,
+/// which judges its index, and the formal model.
+pub(crate) fn resolve_element_copy(written: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusal> {
+    let written = written.trim();
+    if written.is_empty() {
+        return Err(ExprError::Empty { what: "expression" }.at(None));
+    }
+    let mut ast = parse_to_ast(written)?;
+    resolve_names(&mut ast, ctx, written, Position::ElementCopied)?;
+    Ok(ast)
 }
 
 /// Judge the `init` written `written` of a union local of `union:<alias>`
@@ -2956,11 +3073,23 @@ fn reject_misdirected_indexing(
 /// through a name — a parameter, a local, a `<sce:foreach>` item — whose
 /// fields the record rule types (SCE_FORGE.md §4.12); `xs[i]` has no name,
 /// so `xs[i].wallTime` would reach every backend as an operand of no type.
+///
+/// `whole` says `expr` is the whole expression a record local is copied from
+/// ([`Position::ElementCopied`]), where the element read at an index stands
+/// whole: its list and its index are walked as any expression's are.
 fn reject_unnamed_record_elements(
     expr: &TypedExpr,
     ctx: &TypeCtx<'_>,
     source: &str,
+    whole: bool,
 ) -> Result<(), Refusal> {
+    if let ExprKind::Index { object, index } = &expr.kind {
+        if whole && listed_record(object.ty) {
+            return [object.as_ref(), index.as_ref()]
+                .into_iter()
+                .try_for_each(|child| reject_unnamed_record_elements(child, ctx, source, false));
+        }
+    }
     // `xs[i].f` is the one way an element of a list of records is read by its
     // index: the field is typed through `<xs>[].<f>`, and the element itself is
     // never a value. Its index and its list are walked as any expression is. It is
@@ -2977,21 +3106,22 @@ fn reject_unnamed_record_elements(
             if place_path(list).is_some_and(|path| ctx.reads_elements_of(&path)) {
                 return [list.as_ref(), index.as_ref()]
                     .into_iter()
-                    .try_for_each(|child| reject_unnamed_record_elements(child, ctx, source));
+                    .try_for_each(|child| {
+                        reject_unnamed_record_elements(child, ctx, source, false)
+                    });
             }
         }
     }
     // A list of records an algorithm holds is read the same way (SCE_FORGE.md
     // §4.12, v2): walked by a `<sce:foreach>`, or read at an index by a field,
-    // never as the element whole.
+    // never as the element whole but where a record local is copied from it.
     if let ExprKind::Index { object, .. } = &expr.kind {
-        if matches!(
-            object.ty,
-            InferredType::List(elem) | InferredType::ListBuffer(elem) if elem.is_record()
-        ) {
+        if listed_record(object.ty) {
             return Err(ExprError::UnsupportedConstruct {
-                construct: "an element of a list of records read by index (a record element \
-                            is read through a <sce:foreach> item)"
+                construct: "an element of a list of records read whole by index (a record \
+                            element is read through a <sce:foreach> item or by a field at an \
+                            index, `xs[i].<field>`, and copied whole only into a record local \
+                            of its record, <sce:var type=\"record:…\" init=\"xs[i]\"/>)"
                     .to_string(),
                 observed: expr
                     .span
@@ -3004,7 +3134,7 @@ fn reject_unnamed_record_elements(
     }
     expr.children()
         .into_iter()
-        .try_for_each(|child| reject_unnamed_record_elements(child, ctx, source))
+        .try_for_each(|child| reject_unnamed_record_elements(child, ctx, source, false))
 }
 
 /// Refuse the element of a list of unions an algorithm holds read at an index
@@ -4873,7 +5003,7 @@ pub(crate) fn resolve(expr: &str, ctx: &TypeCtx<'_>) -> Result<TypedExpr, Refusa
         return Err(ExprError::Empty { what: "expression" }.at(None));
     }
     let mut ast = parse_to_ast(expr)?;
-    resolve_names(&mut ast, ctx, expr, false)?;
+    resolve_names(&mut ast, ctx, expr, Position::Operand)?;
     Ok(ast)
 }
 
@@ -4925,7 +5055,7 @@ pub(crate) fn judged_tree(
     expected: Expected,
     source: &str,
 ) -> Result<TypedExpr, Refusal> {
-    resolve_names(&mut ast, ctx, source, false)?;
+    resolve_names(&mut ast, ctx, source, Position::Operand)?;
     judge_value(&mut ast, expected, source)?;
     Ok(ast)
 }
@@ -14882,9 +15012,12 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             let index = emit_rust(index, InferredType::Unknown)?;
             // A union, typed by no operand type, is no `Copy` value either: the
             // element a union local copies is read by reference and cloned out
-            // of the list, which keeps its own (docs/adr/0099, section 5.2).
+            // of the list, which keeps its own (docs/adr/0099, section 5.2). So
+            // is the record a record local copies whole (SCE_FORGE.md §4.12),
+            // which holds a text where its schema declares one.
             let element = rust_element_by_reference(expr.ty)
-                .or_else(|| listed_union(left.ty).map(|_| RustElement::Owned));
+                .or_else(|| listed_union(left.ty).map(|_| RustElement::Owned))
+                .or_else(|| listed_record(left.ty).then_some(RustElement::Owned));
             match element {
                 None => rust_contract(*discharge, "at", vec![list, index]),
                 Some(RustElement::Operand) => {
@@ -17893,7 +18026,9 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
             right: Some(index),
             ..
         } => {
-            let failed = if listed_union(left.ty).is_some() {
+            // A union or a record read whole, which a local copies: the filler
+            // beside a recorded failure is the struct's own zero.
+            let failed = if listed_union(left.ty).is_some() || listed_record(left.ty) {
                 CFailedRead::Whole
             } else {
                 c_failed_part(expr.ty)
