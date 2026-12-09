@@ -1,0 +1,846 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The texts each normal form of a text, and each test of one, a document
+//! applies is applied to, and what it answers of each (docs/adr/0156, D17,
+//! amended 2026-12-09).
+//!
+//! The model computes no normal form of its own. The build computes each by
+//! the function a Rust machine calls ([`NormalForm::of`]) over every text the
+//! form can be applied to, and the module holds the answers as a table, a
+//! function from those texts and the empty text to what the form answers of
+//! each, which an application of the form reads: the build's computation of
+//! the form is the model's, as the automaton of a regular expression is the
+//! build's (`RegexpTest`).
+//!
+//! The texts are found by reading, with no regard to order, where each
+//! operand's value can come from: a literal; a join, each text of every part
+//! after each text of the part before it; either side of a choice; a text
+//! held to a bound, those within it; a normal form of a text, its answer of
+//! each; a place of the document, every value each write of it computes (its
+//! `expr` or `<sce:set>` where it is declared and every `<assign>` to it or to
+//! a record around it) and each value the exploration names for a place the
+//! deployment supplies; a field of an event's data, each value the
+//! exploration names for an event from outside, each value a send of the
+//! document gives it, and the empty text the data of another event is read as;
+//! a parameter of an algorithm, the texts of the argument each call hands it;
+//! and a local of one, every value each statement of its body writes it.
+//! Anything else is refused by name: a place the host, a lift, the journal,
+//! whoever opens the machine or a statement other than an `<assign>` writes;
+//! the data of an event a member of the product sends, a call of a seam
+//! answers or the platform gives; a variable a walk binds; a value read from
+//! itself; the text of an integer that is no literal; and more texts than
+//! [`TEXTS_HELD`].
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value as Json;
+
+use crate::forge::normal_form::{Formed, NormalForm};
+
+use super::static_terms::{self, Computation};
+
+/// The most texts the table of one form holds, and the most a set of texts
+/// read on the way to one holds: past it the form is refused by this name,
+/// rather than a module written whose tables no checker reads in time.
+pub const TEXTS_HELD: usize = 4096;
+
+/// A set of texts, each once, in order.
+pub type Texts = BTreeSet<String>;
+
+/// A write of a place of the document: the place, the `<data>` and the field
+/// of each record below it; the value written; and the event the write runs
+/// on, where it stands on a transition of one.
+#[derive(Debug, Clone)]
+pub struct Written {
+    pub path: Vec<String>,
+    pub value: Computation,
+    pub trigger: Option<String>,
+}
+
+/// A field of the data of an event a send of the document gives: the event,
+/// the field, the value, and the event the send runs on.
+#[derive(Debug, Clone)]
+pub struct Sent {
+    pub event: String,
+    pub field: String,
+    pub value: Computation,
+    pub trigger: Option<String>,
+}
+
+/// An expression of the document that applies a form or calls an algorithm
+/// ([`Computation::reaches_forms`]): what it computes, the event it is read
+/// on, and its text, which a refusal names.
+#[derive(Debug, Clone)]
+pub struct Site {
+    pub value: Computation,
+    pub trigger: Option<String>,
+    pub text: String,
+}
+
+/// What an algorithm's body applies and writes, read where a call hands it
+/// its arguments: its name, its parameters in order, each write of a local
+/// (the local, and the field of a record local where it writes one), each
+/// local a walk binds, whose values are not traced, and each computation of
+/// the body that applies a form or calls an algorithm.
+#[derive(Debug, Clone, Default)]
+pub struct Summary {
+    pub name: String,
+    pub params: Vec<String>,
+    pub writes: Vec<(Vec<String>, Computation)>,
+    pub untraced: BTreeSet<String>,
+    pub uses: Vec<Computation>,
+}
+
+/// The summary of each algorithm, by the operator its body is written as.
+pub type Summaries = BTreeMap<String, Summary>;
+
+/// What the build gathers of a document while it translates it, and of what
+/// the environment gives it: each expression that applies a form or calls an
+/// algorithm, each write of a place, each field a send gives; each place no
+/// `<assign>` alone writes, by its path, with what else writes it; each value
+/// the exploration names, of a place the deployment supplies by the place and
+/// of the data of an event from outside by the event; why the data of each
+/// event another party gives is not traced; and the algorithms' summaries.
+#[derive(Debug, Default)]
+pub struct Gathered {
+    pub sites: Vec<Site>,
+    pub writes: Vec<Written>,
+    pub sent: Vec<Sent>,
+    pub untraced: BTreeMap<Vec<String>, String>,
+    pub given: BTreeMap<String, Vec<Json>>,
+    pub outside: BTreeMap<String, Vec<Json>>,
+    pub foreign: BTreeMap<String, &'static str>,
+    pub summaries: Summaries,
+}
+
+/// Where a computation is read: in the document, on the event of its
+/// transition where it stands on one; or in the body of an algorithm a call
+/// enters, with the arguments the call hands it, read where the call is.
+#[derive(Debug, Clone, Copy)]
+pub enum Scope<'s> {
+    Document {
+        trigger: Option<&'s str>,
+    },
+    Algorithm {
+        summary: &'s Summary,
+        args: &'s [Computation],
+        caller: &'s Scope<'s>,
+    },
+}
+
+/// Reads the texts each form is applied to ([`Self::applied`]), each place
+/// of the document read once.
+pub struct Reader<'g> {
+    gathered: &'g Gathered,
+    known: BTreeMap<Vec<String>, Texts>,
+    /// What is being read, outermost first: a value read again while it is
+    /// is written from itself.
+    reading: Vec<String>,
+    tables: BTreeMap<NormalForm, Texts>,
+}
+
+impl<'g> Reader<'g> {
+    pub fn new(gathered: &'g Gathered) -> Self {
+        Self {
+            gathered,
+            known: BTreeMap::new(),
+            reading: Vec::new(),
+            tables: BTreeMap::new(),
+        }
+    }
+
+    /// The texts each form is applied to, by the form.
+    pub fn tables(self) -> BTreeMap<NormalForm, Texts> {
+        self.tables
+    }
+
+    /// Takes each text each form `value` applies, read in `scope`, is applied
+    /// to, and each one a form a call of an algorithm in it applies is; or
+    /// why one is not known.
+    pub fn applied(&mut self, value: &Computation, scope: &Scope<'_>) -> Result<(), String> {
+        match value {
+            Computation::NormalForm { form, of } => {
+                let texts = self
+                    .texts(of, scope)
+                    .map_err(|why| format!("`{}` of {why}", form.name()))?;
+                let table = self.tables.entry(*form).or_default();
+                table.extend(texts);
+                held(table).map_err(|why| format!("`{}` of {why}", form.name()))?;
+            }
+            Computation::Call { operator, args, .. } => {
+                let gathered = self.gathered;
+                if let Some(summary) = gathered.summaries.get(operator) {
+                    let inner = Scope::Algorithm {
+                        summary,
+                        args,
+                        caller: scope,
+                    };
+                    for used in &summary.uses {
+                        self.applied(used, &inner)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        for part in value.parts() {
+            self.applied(part, scope)?;
+        }
+        Ok(())
+    }
+
+    /// Every text `value` can be, read in `scope`.
+    fn texts(&mut self, value: &Computation, scope: &Scope<'_>) -> Result<Texts, String> {
+        match value {
+            Computation::Text(text) => Ok(Texts::from([text.clone()])),
+            Computation::Absent => Ok(Texts::new()),
+            Computation::Present(inner) | Computation::Value(inner) => self.texts(inner, scope),
+            Computation::Join(parts) => {
+                let mut joined = Texts::from([String::new()]);
+                for part in parts {
+                    let after = self.texts(part, scope)?;
+                    if joined.len().saturating_mul(after.len()) > TEXTS_HELD {
+                        return Err(past_held());
+                    }
+                    joined = joined
+                        .iter()
+                        .flat_map(|before| after.iter().map(move |tail| format!("{before}{tail}")))
+                        .collect();
+                }
+                Ok(joined)
+            }
+            Computation::IntegerText(inner) => match &**inner {
+                Computation::Integer(n) => Ok(Texts::from([n.to_string()])),
+                _ => Err(
+                    "the text of an integer that is no literal, whose texts the build holds no \
+                     finite set of"
+                        .to_string(),
+                ),
+            },
+            Computation::Choose(_, yes, no) => {
+                let mut texts = self.texts(yes, scope)?;
+                texts.extend(self.texts(no, scope)?);
+                held(&texts)?;
+                Ok(texts)
+            }
+            // A text past the bound fails where it is stored, and is never
+            // applied to.
+            Computation::StoreText(bound, inner) => Ok(self
+                .texts(inner, scope)?
+                .into_iter()
+                .filter(|text| u32::try_from(text.len()).is_ok_and(|n| n <= *bound))
+                .collect()),
+            Computation::NormalForm { form, of } => self
+                .texts(of, scope)?
+                .iter()
+                .map(|text| match form.of(text) {
+                    Formed::Text(formed) => Ok(formed),
+                    Formed::Truth(_) => Err(format!("`{}`, which answers no text", form.name())),
+                })
+                .collect(),
+            _ => self.read(value, scope),
+        }
+    }
+
+    /// Every text `value`, a read of a place, of the data of an event or of a
+    /// parameter or a local of an algorithm, or a field of a record so read or
+    /// built, can be, read in `scope`.
+    fn read(&mut self, value: &Computation, scope: &Scope<'_>) -> Result<Texts, String> {
+        let mut fields: Vec<String> = Vec::new();
+        let mut at = value;
+        loop {
+            match at {
+                Computation::Field(inner, field) => {
+                    fields.push(field.clone());
+                    at = inner;
+                }
+                Computation::CaseField { union, field, .. } => {
+                    fields.push(field.clone());
+                    at = union;
+                }
+                Computation::Value(inner) | Computation::Present(inner) => at = inner,
+                _ => break,
+            }
+        }
+        fields.reverse();
+        match at {
+            Computation::Data(id) => match *scope {
+                Scope::Document { .. } => self.place(path(id, fields)),
+                Scope::Algorithm {
+                    summary,
+                    args,
+                    caller,
+                } => match summary.params.iter().position(|param| param == id) {
+                    Some(index) => match args.get(index) {
+                        Some(arg) => self.texts(&projected(arg, &fields), caller),
+                        None => Err(format!(
+                            "the parameter `{id}` of the algorithm `{}`, which a call hands \
+                             no argument",
+                            summary.name
+                        )),
+                    },
+                    None => self.local(summary, scope, path(id, fields)),
+                },
+            },
+            Computation::Payload { field, .. } => {
+                let mut path = vec![field.clone()];
+                path.extend(fields);
+                self.event(scope, path)
+            }
+            Computation::PayloadRecord(_) => self.event(scope, fields),
+            Computation::Record(entries)
+            | Computation::Case {
+                fields: Some(entries),
+                ..
+            } => match fields.split_first() {
+                Some((first, rest)) => match entries.iter().find(|(name, _)| name == first) {
+                    Some((_, entry)) => self.texts(&projected(entry, rest), scope),
+                    None => Err(format!("the field `{first}` of a record that holds none")),
+                },
+                None => Err(untraced(at)),
+            },
+            _ => Err(untraced(at)),
+        }
+    }
+
+    /// Every text the place `path` of the document can hold: each value each
+    /// write of it, or of a record around it, computes, and each value the
+    /// exploration names for it.
+    fn place(&mut self, path: Vec<String>) -> Result<Texts, String> {
+        if let Some(known) = self.known.get(&path) {
+            return Ok(known.clone());
+        }
+        let name = format!("`{}`", path.join("."));
+        let gathered = self.gathered;
+        if let Some((_, why)) = gathered
+            .untraced
+            .iter()
+            .find(|(untraced, _)| path.starts_with(untraced))
+        {
+            return Err(format!("{name}, {why}"));
+        }
+        let key = format!("the place {name}");
+        let texts = self.entered(key, &name, |reader| {
+            let mut texts = Texts::new();
+            for write in gathered
+                .writes
+                .iter()
+                .filter(|write| path.starts_with(&write.path))
+            {
+                let scope = Scope::Document {
+                    trigger: write.trigger.as_deref(),
+                };
+                let value = projected(&write.value, &path[write.path.len()..]);
+                texts.extend(reader.texts(&value, &scope)?);
+                held(&texts)?;
+            }
+            for value in path
+                .split_first()
+                .and_then(|(root, _)| gathered.given.get(root))
+                .into_iter()
+                .flatten()
+            {
+                named_texts(value, &path[1..], &mut texts)?;
+            }
+            Ok(texts)
+        })?;
+        self.known.insert(path, texts.clone());
+        Ok(texts)
+    }
+
+    /// Every text the field `path` of the data of the event `scope` is read
+    /// on can be: the empty text the data of another event a transition on it
+    /// reads it as, each value the exploration names for it where it comes
+    /// from outside, and each value a send of the document gives it.
+    fn event(&mut self, scope: &Scope<'_>, path: Vec<String>) -> Result<Texts, String> {
+        let Scope::Document { trigger } = *scope else {
+            return Err("the data of an event, which no algorithm reads".to_string());
+        };
+        let Some(event) = trigger else {
+            return Ok(Texts::new());
+        };
+        let name = format!("the data `{}` of the event `{event}`", path.join("."));
+        if matches!(event.split('.').next(), Some("done" | "error")) {
+            return Err(format!("{name}, which the platform gives"));
+        }
+        let gathered = self.gathered;
+        if let Some(why) = gathered.foreign.get(event) {
+            return Err(format!("{name}, {why}"));
+        }
+        let key = format!("the event {name}");
+        self.entered(key, &name, |reader| {
+            let mut texts = Texts::from([String::new()]);
+            for value in gathered.outside.get(event).into_iter().flatten() {
+                named_texts(value, &path, &mut texts)?;
+            }
+            for sent in gathered
+                .sent
+                .iter()
+                .filter(|sent| sent.event == event && path.first() == Some(&sent.field))
+            {
+                let scope = Scope::Document {
+                    trigger: sent.trigger.as_deref(),
+                };
+                let value = projected(&sent.value, &path[1..]);
+                texts.extend(reader.texts(&value, &scope)?);
+                held(&texts)?;
+            }
+            Ok(texts)
+        })
+    }
+
+    /// Every text the local `path` of the body `summary` summarises, read in
+    /// `scope`, can hold: each value each statement that writes it, or the
+    /// record local around it, computes, read in the same call.
+    fn local(
+        &mut self,
+        summary: &Summary,
+        scope: &Scope<'_>,
+        path: Vec<String>,
+    ) -> Result<Texts, String> {
+        let name = format!("`{}` of the algorithm `{}`", path.join("."), summary.name);
+        if path
+            .first()
+            .is_some_and(|local| summary.untraced.contains(local))
+        {
+            return Err(format!(
+                "{name}, a variable a walk binds, whose texts the build does not trace"
+            ));
+        }
+        let key = format!("the local {name}");
+        self.entered(key, &name, |reader| {
+            let mut texts = Texts::new();
+            for (written, value) in summary
+                .writes
+                .iter()
+                .filter(|(written, _)| path.starts_with(written))
+            {
+                let value = projected(value, &path[written.len()..]);
+                texts.extend(reader.texts(&value, scope)?);
+                held(&texts)?;
+            }
+            Ok(texts)
+        })
+    }
+
+    /// What `read` reads, with `key` among what is being read: a value read
+    /// again while it is, named `name`, is written from itself, and its texts
+    /// are not known.
+    fn entered(
+        &mut self,
+        key: String,
+        name: &str,
+        read: impl FnOnce(&mut Self) -> Result<Texts, String>,
+    ) -> Result<Texts, String> {
+        if self.reading.contains(&key) {
+            return Err(format!(
+                "{name}, written from a value read from itself, whose texts the build holds no \
+                 finite set of"
+            ));
+        }
+        self.reading.push(key);
+        let read = read(self);
+        self.reading.pop();
+        read
+    }
+}
+
+/// The place `id` and the fields below it.
+fn path(id: &str, fields: Vec<String>) -> Vec<String> {
+    let mut path = vec![id.to_string()];
+    path.extend(fields);
+    path
+}
+
+/// The field `fields` reach in `value`, read as a field of a record is.
+fn projected(value: &Computation, fields: &[String]) -> Computation {
+    fields.iter().fold(value.clone(), |inner, field| {
+        Computation::Field(Box::new(inner), field.clone())
+    })
+}
+
+/// Why the texts of `value` are not traced, by what it is.
+fn untraced(value: &Computation) -> String {
+    let what = match value {
+        Computation::Call { .. } => "a value an algorithm answers",
+        Computation::Local { .. } => "a variable a `<foreach>` binds",
+        Computation::ElementAt(..) => "an element of a list",
+        Computation::ValueAt(..) => "the value of a map at a key",
+        _ => "a value computed otherwise than of texts",
+    };
+    format!("{what}, whose texts the build does not trace")
+}
+
+/// Why a set of texts is refused past [`TEXTS_HELD`].
+fn past_held() -> String {
+    format!("more than {TEXTS_HELD} texts, past what the build tables")
+}
+
+/// Nothing where `texts` holds no more than [`TEXTS_HELD`].
+fn held(texts: &Texts) -> Result<(), String> {
+    if texts.len() > TEXTS_HELD {
+        Err(past_held())
+    } else {
+        Ok(())
+    }
+}
+
+/// Takes into `texts` the text at the field `path` reaches in `value`, a value
+/// the exploration names in the saved form: none where the field is absent.
+fn named_texts(value: &Json, path: &[String], texts: &mut Texts) -> Result<(), String> {
+    let mut at = value;
+    for field in path {
+        match at.get(field) {
+            Some(inner) => at = inner,
+            None => return Ok(()),
+        }
+    }
+    match at {
+        Json::String(text) => {
+            texts.insert(text.clone());
+            held(texts)
+        }
+        Json::Null => Ok(()),
+        _ => Err(format!(
+            "`{}`, which the exploration names a value that is no text of",
+            path.join(".")
+        )),
+    }
+}
+
+/// The definition of the table of each form of `tables`, in a module whose
+/// definitions are named `prefix` and carry their types where `typed`: the
+/// function from each text it is applied to, and the empty text, to what the
+/// form answers of it, as the build computes it ([`NormalForm::of`]). And
+/// every text a table answers, which the module holds.
+pub fn written(tables: &BTreeMap<NormalForm, Texts>, prefix: &str, typed: bool) -> (String, Texts) {
+    let mut text = String::new();
+    let mut answers = Texts::new();
+    let arg = format!("{prefix}TextFormArg");
+    for (form, applied) in tables {
+        let mut domain = applied.clone();
+        domain.insert(String::new());
+        let mut points = Vec::with_capacity(domain.len());
+        let mut arms = Vec::with_capacity(domain.len());
+        for of in &domain {
+            let answer = match form.of(of) {
+                Formed::Text(formed) => {
+                    let printed = static_terms::code_points(&formed);
+                    answers.insert(formed);
+                    printed
+                }
+                Formed::Truth(truth) => String::from(if truth { "TRUE" } else { "FALSE" }),
+            };
+            let point = static_terms::code_points(of);
+            arms.push(format!("{arg} = {point} -> {answer}"));
+            points.push(point);
+        }
+        let answer_type = if form.answers_text() {
+            static_terms::TEXT_TYPE
+        } else {
+            "Bool"
+        };
+        text.push_str(&format!(
+            "\\* What `{}` answers of each text the document applies it to, computed\n\
+             \\* by the build by the Rust lane's own function (docs/adr/0156, D17).\n",
+            form.name()
+        ));
+        if typed {
+            text.push_str(&format!(
+                "\\* @type: {} -> {answer_type};\n",
+                static_terms::TEXT_TYPE
+            ));
+        }
+        text.push_str(&format!(
+            "{} ==\n    [{arg} \\in {{{}}} |->\n        CASE {}]\n\n",
+            static_terms::form_table(prefix, *form),
+            points.join(", "),
+            arms.join("\n          [] ")
+        ));
+    }
+    (text, answers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::document_model::Held;
+    use super::*;
+
+    fn text(text: &str) -> Computation {
+        Computation::Text(text.to_string())
+    }
+
+    fn data(id: &str) -> Computation {
+        Computation::Data(id.to_string())
+    }
+
+    fn formed(form: NormalForm, of: Computation) -> Computation {
+        Computation::NormalForm {
+            form,
+            of: Box::new(of),
+        }
+    }
+
+    fn texts(all: &[&str]) -> Texts {
+        all.iter().map(|text| text.to_string()).collect()
+    }
+
+    fn written_at(path: &[&str], value: Computation, trigger: Option<&str>) -> Written {
+        Written {
+            path: path.iter().map(|step| step.to_string()).collect(),
+            value,
+            trigger: trigger.map(str::to_string),
+        }
+    }
+
+    const DOCUMENT: Scope<'static> = Scope::Document { trigger: None };
+
+    /// A place holds each text each write of it computes: a literal, either
+    /// side of a choice, a field of a record written whole, and a join held
+    /// to a bound, those within it; the table holds them all with the empty
+    /// text, each answered as the build computes it. Turns red if a write is
+    /// left out, a text past its bound is kept, or a table is written
+    /// otherwise.
+    #[test]
+    fn a_place_holds_every_text_each_write_of_it_computes() {
+        let gathered = Gathered {
+            writes: vec![
+                written_at(&["t"], text("a"), None),
+                written_at(
+                    &["t"],
+                    Computation::Choose(
+                        Box::new(Computation::Boolean(true)),
+                        Box::new(text("\u{FB01}")),
+                        Box::new(text("b")),
+                    ),
+                    Some("go"),
+                ),
+                written_at(
+                    &["r"],
+                    Computation::Record(vec![("f".to_string(), text("c"))]),
+                    None,
+                ),
+                written_at(
+                    &["r", "f"],
+                    Computation::StoreText(
+                        2,
+                        Box::new(Computation::Join(vec![data("t"), text("x")])),
+                    ),
+                    None,
+                ),
+            ],
+            ..Gathered::default()
+        };
+        let mut reader = Reader::new(&gathered);
+        reader
+            .applied(&formed(NormalForm::Nfkc, data("t")), &DOCUMENT)
+            .expect("the texts of `t`");
+        let field = Computation::Field(Box::new(data("r")), "f".to_string());
+        reader
+            .applied(&formed(NormalForm::Nfkc, field), &DOCUMENT)
+            .expect("the texts of `r.f`");
+        let tables = reader.tables();
+        assert_eq!(
+            tables.get(&NormalForm::Nfkc),
+            Some(&texts(&["a", "b", "\u{FB01}", "c", "ax", "bx"]))
+        );
+        let (module, answers) = written(&tables, "Doc", true);
+        for expected in [
+            "\\* @type: Seq(Int) -> Seq(Int);\nDocTextForm_nfkc ==\n    [DocTextFormArg \\in \
+             {<<>>, <<97>>, <<97, 120>>, <<98>>, <<98, 120>>, <<99>>, <<64257>>} |->\n        \
+             CASE DocTextFormArg = <<>> -> <<>>\n          [] DocTextFormArg = <<97>> -> <<97>>",
+            "[] DocTextFormArg = <<64257>> -> <<102, 105>>]",
+        ] {
+            assert!(
+                module.contains(expected),
+                "missing {expected:?} in\n{module}"
+            );
+        }
+        assert_eq!(answers, texts(&["", "a", "ax", "b", "bx", "c", "fi"]));
+    }
+
+    /// The data of an event is each value the exploration names for it, each
+    /// value a send of the document gives it, and the empty text the data of
+    /// another event is read as; a field of the record read whole is read
+    /// alike. Turns red if a source is left out, or an absent value is read
+    /// as a text.
+    #[test]
+    fn the_data_of_an_event_is_each_value_named_or_sent() {
+        let gathered = Gathered {
+            outside: BTreeMap::from([(
+                "text.given".to_string(),
+                vec![
+                    serde_json::json!({"text": "\u{FB01}"}),
+                    serde_json::json!({"text": null}),
+                ],
+            )]),
+            sent: vec![Sent {
+                event: "text.given".to_string(),
+                field: "text".to_string(),
+                value: text("s"),
+                trigger: None,
+            }],
+            ..Gathered::default()
+        };
+        let on = Scope::Document {
+            trigger: Some("text.given"),
+        };
+        let mut reader = Reader::new(&gathered);
+        let payload = Computation::Payload {
+            record: "r".to_string(),
+            field: "text".to_string(),
+        };
+        reader
+            .applied(&formed(NormalForm::IsStabilized, payload), &on)
+            .expect("the data of `text.given`");
+        let whole = Computation::Field(
+            Box::new(Computation::PayloadRecord("r".to_string())),
+            "text".to_string(),
+        );
+        reader
+            .applied(&formed(NormalForm::IsNfc, whole), &on)
+            .expect("the data of `text.given`");
+        let tables = reader.tables();
+        let expected = texts(&["", "\u{FB01}", "s"]);
+        assert_eq!(tables.get(&NormalForm::IsStabilized), Some(&expected));
+        assert_eq!(tables.get(&NormalForm::IsNfc), Some(&expected));
+        let (module, answers) = written(&tables, "Doc", false);
+        assert!(!module.contains("@type"), "{module}");
+        assert!(
+            module.contains("DocTextFormArg = <<64257>> -> TRUE"),
+            "{module}"
+        );
+        assert!(answers.is_empty(), "{answers:?}");
+    }
+
+    /// A parameter of an algorithm is read as each argument each call hands
+    /// it, where the call is read, and a local as each value the body writes
+    /// it in the same call; a variable a walk binds is refused. Turns red if
+    /// a call's argument is read in the algorithm's scope, a local's write is
+    /// left out, or a walk's variable is let through.
+    #[test]
+    fn a_parameter_is_each_argument_and_a_local_each_write() {
+        let summary = Summary {
+            name: "stable".to_string(),
+            params: vec!["p".to_string()],
+            writes: vec![(
+                vec!["l".to_string()],
+                Computation::Join(vec![data("p"), text("!")]),
+            )],
+            untraced: BTreeSet::from(["item".to_string()]),
+            uses: vec![
+                Computation::Not(Box::new(formed(NormalForm::IsStabilized, data("p")))),
+                formed(NormalForm::Nfkc, data("l")),
+            ],
+        };
+        let walked = Summary {
+            name: "walked".to_string(),
+            uses: vec![formed(NormalForm::Nfkc, data("item"))],
+            untraced: BTreeSet::from(["item".to_string()]),
+            ..Summary::default()
+        };
+        let gathered = Gathered {
+            writes: vec![written_at(&["next"], text("q"), None)],
+            summaries: Summaries::from([
+                ("DocAlgorithm_stable".to_string(), summary),
+                ("DocAlgorithm_walked".to_string(), walked),
+            ]),
+            ..Gathered::default()
+        };
+        let call = |operator: &str, arg: Computation| Computation::Call {
+            operator: operator.to_string(),
+            args: vec![arg],
+            returns: Held::Boolean,
+        };
+        let mut reader = Reader::new(&gathered);
+        reader
+            .applied(&call("DocAlgorithm_stable", data("next")), &DOCUMENT)
+            .expect("the texts of `next`");
+        reader
+            .applied(&call("DocAlgorithm_stable", text("r")), &DOCUMENT)
+            .expect("a literal");
+        assert_eq!(
+            reader.applied(&call("DocAlgorithm_walked", text("r")), &DOCUMENT),
+            Err(
+                "`nfkc` of `item` of the algorithm `walked`, a variable a walk binds, whose \
+                 texts the build does not trace"
+                    .to_string()
+            )
+        );
+        let tables = reader.tables();
+        assert_eq!(
+            tables.get(&NormalForm::IsStabilized),
+            Some(&texts(&["q", "r"]))
+        );
+        assert_eq!(tables.get(&NormalForm::Nfkc), Some(&texts(&["q!", "r!"])));
+    }
+
+    /// Texts the build holds no finite set of are refused by why: a value
+    /// read from itself, a place another party writes, the text of an
+    /// integer that is no literal, the data of an event a member of the
+    /// product sends or the platform gives, and more texts than
+    /// [`TEXTS_HELD`]. Turns red if one is let through, or named otherwise.
+    #[test]
+    fn texts_the_build_cannot_list_are_refused_by_why() {
+        let many: Vec<Json> = (0..65).map(|n| Json::String(n.to_string())).collect();
+        let gathered = Gathered {
+            writes: vec![written_at(
+                &["t"],
+                Computation::Join(vec![data("t"), text("a")]),
+                None,
+            )],
+            untraced: BTreeMap::from([(
+                vec!["h".to_string()],
+                "an input the host gives".to_string(),
+            )]),
+            given: BTreeMap::from([("many".to_string(), many)]),
+            foreign: BTreeMap::from([(
+                "peer.text".to_string(),
+                "which a member of the product sends",
+            )]),
+            ..Gathered::default()
+        };
+        let why = |value: Computation, trigger: Option<&str>| {
+            Reader::new(&gathered)
+                .applied(
+                    &formed(NormalForm::Nfkc, value),
+                    &Scope::Document { trigger },
+                )
+                .expect_err("texts the build cannot list")
+        };
+        let payload = || Computation::Payload {
+            record: "r".to_string(),
+            field: "text".to_string(),
+        };
+        assert_eq!(
+            why(data("t"), None),
+            "`nfkc` of `t`, written from a value read from itself, whose texts the build \
+             holds no finite set of"
+        );
+        assert_eq!(
+            why(
+                Computation::Field(Box::new(data("h")), "f".to_string()),
+                None
+            ),
+            "`nfkc` of `h.f`, an input the host gives"
+        );
+        assert_eq!(
+            why(Computation::IntegerText(Box::new(data("n"))), None),
+            "`nfkc` of the text of an integer that is no literal, whose texts the build holds \
+             no finite set of"
+        );
+        assert_eq!(
+            why(payload(), Some("peer.text")),
+            "`nfkc` of the data `text` of the event `peer.text`, which a member of the product \
+             sends"
+        );
+        assert_eq!(
+            why(payload(), Some("done.state.a")),
+            "`nfkc` of the data `text` of the event `done.state.a`, which the platform gives"
+        );
+        assert_eq!(
+            why(Computation::Join(vec![data("many"), data("many")]), None),
+            format!("`nfkc` of more than {TEXTS_HELD} texts, past what the build tables")
+        );
+    }
+}

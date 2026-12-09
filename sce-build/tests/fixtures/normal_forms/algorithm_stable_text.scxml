@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  Whether a text is stabilised and in NFKC: two tests of the text a parameter
+  takes. The model of a document that calls it reads each from the table the
+  build computes over the texts each call hands it (docs/adr/0156, D17,
+  amended 2026-12-09). Read by the tests of the
+  document's model in sce-build/src/formal/document_model.rs; no lane
+  generates it.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="stable_text"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="text" type="string[64]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:if cond="!is_stabilized(text)">
+      <sce:return expr="false"/>
+    </sce:if>
+    <sce:return expr="is_nfkc(text)"/>
+  </sce:body>
+</scxml>

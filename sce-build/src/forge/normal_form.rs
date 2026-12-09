@@ -17,7 +17,7 @@
 use crate::forge::expr::rust_tree::{RustExpr, RustStmt};
 
 /// A normal form of a text, or a test of one, a document calls by name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum NormalForm {
     /// `nfc(t)`: the NFC of `t`, a text.
     Nfc,
@@ -70,6 +70,25 @@ impl NormalForm {
         u64::try_from(growth).ok()
     }
 
+    /// Whether it answers a text, as a normal form does, and not a `bool`, as a test does.
+    pub(crate) fn answers_text(self) -> bool {
+        self.growth().is_some()
+    }
+
+    /// What it answers of `text`, computed by the function of `sce-rust-regexp` a Rust machine
+    /// calls ([`rust_call`]) over the same pinned Unicode data: the one computation of it the build
+    /// knows, which the model of a document reads as a table of the texts it is applied to
+    /// (docs/adr/0156, D17, amended 2026-12-09).
+    pub(crate) fn of(self, text: &str) -> Formed {
+        match self {
+            NormalForm::Nfc => written(text, sce_rust_regexp::nfc::<String>),
+            NormalForm::Nfkc => written(text, sce_rust_regexp::nfkc::<String>),
+            NormalForm::IsNfc => Formed::Truth(sce_rust_regexp::is_nfc(text)),
+            NormalForm::IsNfkc => Formed::Truth(sce_rust_regexp::is_nfkc(text)),
+            NormalForm::IsStabilized => Formed::Truth(sce_rust_regexp::is_stabilized(text)),
+        }
+    }
+
     /// What it is, as a refusal names it.
     pub(crate) fn what(self) -> &'static str {
         match self {
@@ -89,6 +108,22 @@ impl NormalForm {
             NormalForm::IsStabilized => "docs/adr/0188, D2",
         }
     }
+}
+
+/// The text `write` writes of `text` into a `String`, which takes every write.
+fn written(text: &str, write: impl FnOnce(&str, &mut String) -> std::fmt::Result) -> Formed {
+    let mut into = String::new();
+    write(text, &mut into).expect("a String takes every write");
+    Formed::Text(into)
+}
+
+/// What a normal form or a test answers of one text ([`NormalForm::of`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Formed {
+    /// The text a normal form answers.
+    Text(String),
+    /// What a test answers.
+    Truth(bool),
 }
 
 /// The function of `sce-portable-bytes`, named through the forge runtime's
@@ -150,6 +185,37 @@ mod tests {
             NormalForm::IsStabilized,
         ] {
             assert_eq!(test.growth(), None);
+        }
+    }
+
+    // docs/adr/0156, D17, amended 2026-12-09: the build computes each form as the Rust lane's
+    // runtime does, by the pinned data: U+FB01 (a ligature) is "fi" under NFKC and itself under NFC,
+    // "e" and U+0301 compose under both, and U+0378, unassigned at the pin, leaves a text
+    // unstabilised.
+    #[test]
+    fn the_build_computes_each_form_as_the_runtime_does() {
+        let text = |form: NormalForm, of: &str| match form.of(of) {
+            Formed::Text(text) => text,
+            Formed::Truth(truth) => panic!("{form:?} answered {truth}"),
+        };
+        let truth = |form: NormalForm, of: &str| match form.of(of) {
+            Formed::Truth(truth) => truth,
+            Formed::Text(text) => panic!("{form:?} answered {text:?}"),
+        };
+        assert_eq!(text(NormalForm::Nfkc, "\u{FB01}x"), "fix");
+        assert_eq!(text(NormalForm::Nfc, "\u{FB01}x"), "\u{FB01}x");
+        assert_eq!(text(NormalForm::Nfkc, "e\u{301}"), "\u{E9}");
+        assert_eq!(text(NormalForm::Nfc, "e\u{301}"), "\u{E9}");
+        assert!(!truth(NormalForm::IsNfkc, "\u{FB01}"));
+        assert!(truth(NormalForm::IsNfc, "\u{FB01}"));
+        assert!(truth(NormalForm::IsStabilized, "abc"));
+        assert!(!truth(NormalForm::IsStabilized, "a\u{378}"));
+        for form in NormalForm::ALL {
+            assert_eq!(
+                matches!(form.of("a"), Formed::Text(_)),
+                form.answers_text(),
+                "{form:?}"
+            );
         }
     }
 

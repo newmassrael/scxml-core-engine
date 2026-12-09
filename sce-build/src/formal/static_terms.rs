@@ -39,6 +39,7 @@ use sce_rust_regexp::{Expanded, Step, Test};
 
 use crate::forge::expr::{BinOp, CheckedOp, ConcatOperand, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::model::{EnumModel, SceType};
+use crate::forge::normal_form::{Formed, NormalForm};
 use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp, TotalOp};
 use crate::forge::type_ctx::{StateArg, StateCallName, StaticSlot};
 use crate::forge::types::InferredType;
@@ -514,6 +515,15 @@ pub enum Computation {
         search: bool,
         text: Box<Computation>,
     },
+    /// A normal form of a text, or a test of one, of a text that is no
+    /// literal (docs/adr/0188, D1 and D2): what the table of the form answers
+    /// of the text, the table the build computes by the Rust lane's own
+    /// function over every text the form is applied to
+    /// ([`super::text_forms`]; docs/adr/0156, D17, amended 2026-12-09).
+    NormalForm {
+        form: NormalForm,
+        of: Box<Computation>,
+    },
     /// A byte string literal, as the bytes it denotes.
     Bytes(Vec<u8>),
     /// `len(v)`: the bytes of a byte string, the elements of a list, the
@@ -577,7 +587,7 @@ pub enum Computation {
 
 impl Computation {
     /// The computations it is made of, in the order they are computed.
-    fn parts(&self) -> Vec<&Computation> {
+    pub(super) fn parts(&self) -> Vec<&Computation> {
         match self {
             Computation::Integer(_)
             | Computation::Boolean(_)
@@ -602,6 +612,7 @@ impl Computation {
             | Computation::StoreBytes(_, inner)
             | Computation::IntegerText(inner)
             | Computation::TextTest { text: inner, .. }
+            | Computation::NormalForm { of: inner, .. }
             | Computation::Length { of: inner, .. } => vec![inner],
             Computation::ByteAt(of, at)
             | Computation::ElementAt(of, at)
@@ -623,6 +634,16 @@ impl Computation {
             Computation::Evaluated(parts) => parts.iter().collect(),
             Computation::Join(parts) => parts.iter().collect(),
         }
+    }
+
+    /// Whether it applies a normal form of a text, or calls an algorithm,
+    /// which may apply one: what the tables of the forms are computed from
+    /// ([`super::text_forms`]).
+    pub fn reaches_forms(&self) -> bool {
+        matches!(
+            self,
+            Computation::NormalForm { .. } | Computation::Call { .. }
+        ) || self.parts().into_iter().any(Computation::reaches_forms)
     }
 
     /// Whether it reads the event's data.
@@ -717,6 +738,8 @@ impl Computation {
             | Computation::TextOrder(..)
             | Computation::TextTest { .. }
             | Computation::IsPresent(_) => "Bool".to_string(),
+            Computation::NormalForm { form, .. } if !form.answers_text() => "Bool".to_string(),
+            Computation::NormalForm { .. } => TEXT_TYPE.to_string(),
             Computation::Variant { .. } => "Str".to_string(),
             Computation::Text(_)
             | Computation::Origin(_)
@@ -802,6 +825,13 @@ pub const BYTES_TYPE: &str = "Seq(Int)";
 pub fn byte_sequence(bytes: &[u8]) -> String {
     let each: Vec<String> = bytes.iter().map(u8::to_string).collect();
     format!("<<{}>>", each.join(", "))
+}
+
+/// The name of the table of `form` in a module whose definitions are named
+/// `prefix`: the function from each text the form is applied to to what it
+/// answers of it ([`super::text_forms`]).
+pub fn form_table(prefix: &str, form: NormalForm) -> String {
+    format!("{prefix}TextForm_{}", form.name())
 }
 
 /// A text written as the sequence of its code points (Values.tla's form of
@@ -1665,6 +1695,11 @@ fn call(
     if let Some(test) = crate::forge::regexp_literal::test_named(name) {
         return text_test(test, args, reading);
     }
+    // `nfc`, `nfkc` and their tests (docs/adr/0188, D1 and D2), the
+    // vocabulary's whatever the document imports.
+    if let Some(form) = NormalForm::named(name) {
+        return normal_form(form, args, reading);
+    }
     // An imported algorithm: the operator its body is written as, of its
     // arguments, or the reason its body has none.
     match reading.algorithms.get(name) {
@@ -1742,6 +1777,36 @@ fn text_test(
         automaton: Automaton::of(&compiled.expanded()),
         search: test == Test::Search,
         text: boxed(text, reading)?,
+    })
+}
+
+/// `form` of the text `args` hands it (docs/adr/0188, D1 and D2): of a literal,
+/// the text or the truth the build computes by the function a Rust machine
+/// calls, as a join of literals is the literal it spells; of any other text,
+/// what the table of the form answers of it, which the build computes over
+/// every text the form is applied to (docs/adr/0156, D17, amended
+/// 2026-12-09).
+fn normal_form(
+    form: NormalForm,
+    args: &[TypedExpr],
+    reading: &Reading<'_>,
+) -> Result<Computation, Untranslated> {
+    let name = form.name();
+    let [text] = args else {
+        return Err(why(format!("`{name}()` of other than one text")));
+    };
+    if !matches!(text.ty, InferredType::Str | InferredType::TextBuffer) {
+        return Err(why(format!("`{name}()` of a value that is no text")));
+    }
+    Ok(match computation(text, reading)? {
+        Computation::Text(literal) => match form.of(&literal) {
+            Formed::Text(formed) => Computation::Text(formed),
+            Formed::Truth(truth) => Computation::Boolean(truth),
+        },
+        of => Computation::NormalForm {
+            form,
+            of: Box::new(of),
+        },
     })
 }
 
@@ -2380,6 +2445,10 @@ impl<'n> Printer<'n> {
                         relation.tla()
                     ))
                 })
+            }
+            Computation::NormalForm { form, of } => {
+                let table = form_table(self.prefix, *form);
+                self.wrapped(of, at, |value| format!("{table}[{value}]"))
             }
             Computation::TextTest {
                 automaton,

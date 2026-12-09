@@ -191,6 +191,7 @@ pub mod snowcat;
 mod static_terms;
 pub mod storm;
 pub mod symbolic;
+mod text_forms;
 pub mod theorems;
 pub mod tla_lex;
 pub mod tla_print;

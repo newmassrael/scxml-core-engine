@@ -56,6 +56,7 @@ use super::document_model::{fitted_value, is_tla_identifier, record_type, Held, 
 use super::static_terms::{
     self, At, Computation, Local, Locals, Printed, Printer, Reading, Unheld, Untranslated,
 };
+use super::text_forms::{Summaries, Summary};
 
 /// What a call of an imported algorithm is written as: the operator its body
 /// becomes, and the kind of the value it returns.
@@ -83,6 +84,10 @@ pub struct Translated {
     pub texts: BTreeSet<String>,
     /// Whether a body joins a text that is no literal ([`Computation::joins`]).
     pub joins: bool,
+    /// What each body applies and writes, by the operator it is written as,
+    /// which the tables of the normal forms are read from
+    /// ([`super::text_forms`]).
+    pub summaries: Summaries,
 }
 
 /// Why a parameter that states no bound has no form: every lane refuses it
@@ -248,6 +253,9 @@ impl Translator<'_> {
         let mut locals: BTreeSet<String> = BTreeSet::new();
         let mut records: BTreeSet<String> = BTreeSet::new();
         let mut lists: BTreeMap<String, AlgorithmValueType> = BTreeMap::new();
+        // The locals a walk binds, whose texts the tables of the forms do not
+        // trace.
+        let mut walked: BTreeSet<String> = BTreeSet::new();
         for binding in m.body_bindings() {
             let (name, held) = match binding {
                 AlgorithmBinding::Local { name, sce_type } => {
@@ -259,16 +267,22 @@ impl Translator<'_> {
                     }
                     (name, held)
                 }
-                AlgorithmBinding::ForeachItem { name, source } => match vars.get(source.trim()) {
-                    Some(Held::Bytes { .. }) => (name, Held::Integer(BYTE)),
-                    Some(Held::List { elem, .. }) => (name, (**elem).clone()),
-                    Some(Held::Map { value, .. }) => (name, (**value).clone()),
-                    _ => return Err(unwalked(name, source)),
-                },
-                AlgorithmBinding::ForeachKey { name, source } => match vars.get(source.trim()) {
-                    Some(Held::Map { key, .. }) => (name, (**key).clone()),
-                    _ => return Err(unkeyed(name, source)),
-                },
+                AlgorithmBinding::ForeachItem { name, source } => {
+                    walked.insert(name.to_string());
+                    match vars.get(source.trim()) {
+                        Some(Held::Bytes { .. }) => (name, Held::Integer(BYTE)),
+                        Some(Held::List { elem, .. }) => (name, (**elem).clone()),
+                        Some(Held::Map { value, .. }) => (name, (**value).clone()),
+                        _ => return Err(unwalked(name, source)),
+                    }
+                }
+                AlgorithmBinding::ForeachKey { name, source } => {
+                    walked.insert(name.to_string());
+                    match vars.get(source.trim()) {
+                        Some(Held::Map { key, .. }) => (name, (**key).clone()),
+                        _ => return Err(unkeyed(name, source)),
+                    }
+                }
                 AlgorithmBinding::RecordLocal { name, alias } => {
                     let record = TypeOf::Record {
                         alias: alias.to_string(),
@@ -335,9 +349,16 @@ impl Translator<'_> {
             past_tlc: Vec::new(),
             texts: BTreeSet::new(),
             joins: false,
+            summary: Summary {
+                name: m.name.clone(),
+                params: params.iter().map(|(name, _)| name.clone()).collect(),
+                untraced: walked,
+                ..Summary::default()
+            },
         };
         let answer = body.block(&m.body, &start_name, &Facts::none())?;
-        let (past_tlc, texts, joins) = (body.past_tlc, body.texts, body.joins);
+        let (past_tlc, texts, joins, summary) =
+            (body.past_tlc, body.texts, body.joins, body.summary);
 
         let operator = format!("{}Algorithm_{symbol}", self.prefix);
         let head = if args.is_empty() {
@@ -364,6 +385,7 @@ impl Translator<'_> {
         self.written.past_tlc.extend(past_tlc);
         self.written.texts.extend(texts);
         self.written.joins |= joins;
+        self.written.summaries.insert(operator.clone(), summary);
         Ok(Callee { operator, returns })
     }
 
@@ -787,6 +809,8 @@ struct Body<'b, 'c> {
     past_tlc: Vec<i128>,
     texts: BTreeSet<String>,
     joins: bool,
+    /// What the body applies and writes ([`super::text_forms`]).
+    summary: Summary,
 }
 
 /// The names of a fold's definitions: its operator, its accumulator and its
@@ -1001,6 +1025,9 @@ impl<'b> Body<'b, '_> {
     ) -> Result<String, String> {
         let held = self.held(name)?;
         let value = self.value(&held, text, proven)?;
+        self.summary
+            .writes
+            .push((vec![name.to_string()], value.clone()));
         let printed = self.print(&value, state);
         Ok(self
             .sequence(vec![printed], |values| {
@@ -1099,7 +1126,11 @@ impl<'b> Body<'b, '_> {
             };
             built.push((field.clone(), value));
         }
-        let printed = self.print(&Computation::Record(built), state);
+        let record = Computation::Record(built);
+        self.summary
+            .writes
+            .push((vec![name.to_string()], record.clone()));
+        let printed = self.print(&record, state);
         Ok(self
             .sequence(vec![printed], |values| {
                 Printed::value(format!("[{state} EXCEPT !.vars.{name} = {}]", values[0]))
@@ -1134,6 +1165,9 @@ impl<'b> Body<'b, '_> {
             Some(dest) => self.text_written(dest, &kind, text, proven)?,
             None => self.value(&kind, text, proven)?,
         };
+        self.summary
+            .writes
+            .push((vec![record.to_string(), field.to_string()], value.clone()));
         let printed = self.print(&value, state);
         Ok(self
             .sequence(vec![printed], |values| {
@@ -1624,6 +1658,9 @@ impl<'b> Body<'b, '_> {
         value.literals_past_tlc(&mut self.past_tlc);
         value.text_literals(&mut self.texts);
         self.joins |= value.joins();
+        if value.reaches_forms() {
+            self.summary.uses.push(value.clone());
+        }
         Ok(value)
     }
 
@@ -1752,6 +1789,7 @@ mod tests {
             past_tlc: Vec::new(),
             texts: BTreeSet::new(),
             joins: false,
+            summary: Summary::default(),
         };
         f(&mut body)
     }

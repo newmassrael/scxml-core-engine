@@ -73,6 +73,7 @@ use super::static_terms::{
     self, At, Computation, Local, Locals, Operation, Payload, Printed, Printer, Unheld,
     Untranslated, INSTANT_DATA,
 };
+use super::text_forms::{self, Gathered, Sent, Site, Written};
 use super::FormalError;
 
 mod seam_calls;
@@ -1000,6 +1001,7 @@ pub(super) fn write_with_facts(
     for name in options.wired {
         writer.named_event("the events a member of the product sends", name);
         writer.environment.insert(name.to_string());
+        writer.forms.foreign.insert(name.to_string(), WIRED_DATA);
     }
     for named in options.given.origins {
         let at = named
@@ -3971,6 +3973,14 @@ impl DelayRead {
 /// that keeps it apart from the texts a document writes ([`id_prefix`]).
 const ID_PREFIX: &str = "_sce_";
 
+/// Where a normal form whose texts are not known is refused
+/// ([`Writer::text_forms`]).
+const TEXT_FORMS_PLACE: &str = "the texts a normal form is applied to";
+
+/// Why the texts of the data of an event a member of the product sends are
+/// not known: the member computes them ([`text_forms`]).
+const WIRED_DATA: &str = "which a member of the product sends";
+
 /// What every id the machine generates for a send of a document whose
 /// literal texts are `texts` begins with: [`ID_PREFIX`], with one `_` more
 /// for as long as a text of `texts` begins with it, so no generated id is a
@@ -4413,6 +4423,9 @@ struct Writer<'m> {
     /// amendment of 2026-12-09, S24).
     sends_child: bool,
     sends_own_now: bool,
+    /// What the tables of the normal forms the document applies are read
+    /// from, gathered as the document is translated ([`Self::text_forms`]).
+    forms: Gathered,
 }
 
 impl<'m> Writer<'m> {
@@ -4463,6 +4476,7 @@ impl<'m> Writer<'m> {
             exiting: false,
             sends_child: false,
             sends_own_now: false,
+            forms: Gathered::default(),
         }
     }
 
@@ -5382,8 +5396,11 @@ impl<'m> Writer<'m> {
             .collect();
         let typed = self.role == Role::Machine;
 
-        // The algorithms the conditions and blocks call come first.
-        let mut text = self.algorithm_text.clone();
+        // The algorithms the conditions and blocks call come first, after the
+        // tables of the normal forms they read, which are read once every
+        // expression is translated.
+        let mut text = self.text_forms(typed);
+        text.push_str(&self.algorithm_text);
         let mut derived = String::new();
         let define = |text: &mut String, name: &str, ty: &str, value: &str| {
             if typed {
@@ -7592,7 +7609,7 @@ impl<'m> Writer<'m> {
             };
             value
         };
-        Some(self.stored(&variable.id, &[], &value, d))
+        Some(self.stored(&variable.id, &[], &value, None, d))
     }
 
     /// The record or the union the `<sce:set>` children of `variable`, of kind
@@ -7997,6 +8014,13 @@ impl<'m> Writer<'m> {
                 computed.value.integer_literals(&mut self.values.literals);
                 computed.value.text_literals(&mut self.texts);
                 self.joins |= computed.value.joins();
+                if computed.value.reaches_forms() {
+                    self.forms.sites.push(Site {
+                        value: computed.value.clone(),
+                        trigger: trigger.map(str::to_string),
+                        text: text.trim().to_string(),
+                    });
+                }
                 Ok(computed)
             }
             Err(untranslated) => Err(match untranslated {
@@ -8054,6 +8078,122 @@ impl<'m> Writer<'m> {
         self.values.past_tlc.extend(translated.past_tlc);
         self.texts.extend(translated.texts);
         self.joins |= translated.joins;
+        self.forms.summaries = translated.summaries;
+    }
+
+    /// The table of each normal form of a text, and of each test of one, the
+    /// document and the algorithms it calls apply, as the build computes it
+    /// over every text the form is applied to ([`text_forms`]; docs/adr/0156,
+    /// D17, amended 2026-12-09), each definition carrying its type where
+    /// `typed`. A form whose texts are not known is refused by why, where it
+    /// is written. Every text a table answers is a text the machine may hold,
+    /// which no id it generates may begin as ([`id_prefix`]).
+    fn text_forms(&mut self, typed: bool) -> String {
+        if self.forms.sites.is_empty() {
+            return String::new();
+        }
+        self.forms.untraced = self.untraced_places();
+        let read = |written: &String| serde_json::from_str::<serde_json::Value>(written).ok();
+        let given = self.given;
+        for named in given.payloads {
+            self.forms
+                .outside
+                .entry(named.name.clone())
+                .or_default()
+                .extend(named.values.iter().filter_map(read));
+        }
+        for named in given.deployed {
+            self.forms
+                .given
+                .entry(named.name.clone())
+                .or_default()
+                .extend(named.values.iter().filter_map(read));
+        }
+        let mut refused: BTreeSet<(String, String)> = BTreeSet::new();
+        let tables = {
+            let mut reader = text_forms::Reader::new(&self.forms);
+            for site in &self.forms.sites {
+                let scope = text_forms::Scope::Document {
+                    trigger: site.trigger.as_deref(),
+                };
+                if let Err(why) = reader.applied(&site.value, &scope) {
+                    refused.insert((site.text.clone(), why));
+                }
+            }
+            reader.tables()
+        };
+        for (text, why) in refused {
+            self.refuse(TEXT_FORMS_PLACE, expression_refusal(&text, why));
+        }
+        let (written, answers) = text_forms::written(&tables, &self.prefix, typed);
+        self.texts.extend(answers);
+        written
+    }
+
+    /// Each place of the document the tables of the normal forms do not
+    /// trace, by its path, with what writes it otherwise than an `<assign>`
+    /// does: an input the host gives, a value the journal holds or whoever
+    /// opens the machine gives, a place a `<sce:lift>` writes, a place any
+    /// other statement writes ([`crate::forge::static_datamodel::places_written`]),
+    /// and an id an `<invoke>` writes. The texts such a place holds are not
+    /// all the document's to know, as [`Self::held_names`] holds.
+    fn untraced_places(&self) -> BTreeMap<Vec<String>, String> {
+        let model = self.model;
+        let path = |place: &str| -> Vec<String> {
+            let named = place.split('[').next().unwrap_or(place);
+            named
+                .split('.')
+                .map(|step| step.trim().to_string())
+                .collect()
+        };
+        let mut untraced: BTreeMap<Vec<String>, String> = BTreeMap::new();
+        for variable in &model.variables {
+            let why = if variable.is_input() {
+                "an input the host gives"
+            } else if variable.from_journal {
+                "a value the journal holds"
+            } else if variable.from_open {
+                "a value whoever opens the machine gives"
+            } else {
+                continue;
+            };
+            untraced.insert(vec![variable.id.clone()], why.to_string());
+        }
+        for place in &self.lift_places {
+            untraced
+                .entry(path(place.as_str()))
+                .or_insert_with(|| "a place a <sce:lift> writes".to_string());
+        }
+        let mut writers: Vec<&Action> = Vec::new();
+        for block in model.content_blocks() {
+            for action in block.actions() {
+                action.walk(&mut |nested| writers.push(nested));
+            }
+        }
+        for action in writers {
+            if action.action_type == "assign" {
+                continue;
+            }
+            for (element, attribute, place) in
+                crate::forge::static_datamodel::places_written(action)
+            {
+                let place = place.trim();
+                if !place.is_empty() {
+                    untraced.entry(path(place)).or_insert_with(|| {
+                        format!("a place the `{attribute}` of a {element} writes")
+                    });
+                }
+            }
+        }
+        for invoke in model.states.values().flat_map(|state| &state.invokes) {
+            let place = invoke.base().idlocation.trim();
+            if !place.is_empty() {
+                untraced
+                    .entry(path(place))
+                    .or_insert_with(|| "an id an <invoke> writes".to_string());
+            }
+        }
+        untraced
     }
 
     /// A name no other definition of the module takes.
@@ -8110,8 +8250,27 @@ impl<'m> Writer<'m> {
 
     /// The effect of storing `value` over the datamodel `d` at the place
     /// `steps` reach below the `<data>` `id` ([`rebuilt`]): the `<data>`
-    /// itself where they are none.
-    fn stored(&mut self, id: &str, steps: &[Step], value: &Computation, d: &str) -> String {
+    /// itself where they are none. The write is one the tables of the normal
+    /// forms read, on the event `trigger` where it stands on a transition of
+    /// one ([`Self::text_forms`]).
+    fn stored(
+        &mut self,
+        id: &str,
+        steps: &[Step],
+        value: &Computation,
+        trigger: Option<&str>,
+        d: &str,
+    ) -> String {
+        let mut path = vec![id.to_string()];
+        path.extend(steps.iter().filter_map(|step| match step {
+            Step::Field(field) | Step::Case(_, field) => Some(field.clone()),
+            Step::Present => None,
+        }));
+        self.forms.writes.push(Written {
+            path,
+            value: value.clone(),
+            trigger: trigger.map(str::to_string),
+        });
         let printed = self.print(value, d);
         self.with_value(printed, d, |v| {
             format!(
@@ -8997,7 +9156,7 @@ impl<'m> Writer<'m> {
             );
             return None;
         };
-        Some(self.stored(root, &steps, &value, d))
+        Some(self.stored(root, &steps, &value, trigger, d))
     }
 
     /// A `<raise>`: the event on the internal queue, carrying no data. An
@@ -9599,7 +9758,15 @@ impl<'m> Writer<'m> {
                         continue;
                     };
                     match fitted(held, &got) {
-                        Some(value) => values.push((field.clone(), value)),
+                        Some(value) => {
+                            self.forms.sent.push(Sent {
+                                event: name.to_string(),
+                                field: field.clone(),
+                                value: value.clone(),
+                                trigger: trigger.map(str::to_string),
+                            });
+                            values.push((field.clone(), value));
+                        }
                         None => {
                             self.refuse(
                                 place,
@@ -19853,6 +20020,219 @@ topology:
         ] {
             assert!(text.contains(&expected), "missing {expected:?} in\n{text}");
         }
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09: a normal form of a text and a
+    /// test of one are read from a table the build computes by the Rust
+    /// lane's own function over every text the form is applied to: each text
+    /// the exploration names for an event from outside and the empty text the
+    /// data of another event reads as, each text a place holds, and a join of
+    /// them. Turns red if a form is refused, a table misses a text its form is
+    /// applied to or answers otherwise than the build computes
+    /// (`NormalForm::of`), or an application reads no table.
+    #[test]
+    fn a_normal_form_is_read_from_the_table_the_build_computes() {
+        let document = fixture_text(
+            "normal_forms",
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="idle">
+                <sce:import kind="event-schema" src="schema_nfkc_text.scxml" as="Given"/>
+                <datamodel>
+                    <data id="compatible" sce:type="string[704]" expr="''"/>
+                    <data id="kept" sce:type="string[800]" expr="''"/>
+                </datamodel>
+                <state id="idle">
+                    <transition event="text.given" cond="is_stabilized(_event.data.text)" type="internal">
+                        <assign location="compatible" expr="nfkc(_event.data.text)"/>
+                        <assign location="kept" expr="nfc(compatible + '!')"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+        );
+        let outside = ["text.given".to_string()];
+        let payloads = [ExploredValues {
+            name: "text.given".to_string(),
+            values: vec![
+                r#"{"text": "\uFB01"}"#.to_string(),
+                r#"{"text": "a\u0378"}"#.to_string(),
+            ],
+            line: None,
+        }];
+        let model = write(
+            &document,
+            &fixture_path("normal_forms"),
+            Options {
+                events: &outside,
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &payloads,
+                    deployed: &[],
+                    sampled: &[],
+                    ..Given::default()
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        let text = format!("{}{}", model.text, model.flat);
+        for expected in [
+            "\\* @type: Seq(Int) -> Bool;\nDocTextForm_is_stabilized ==\n    \
+             [DocTextFormArg \\in {<<>>, <<97, 888>>, <<64257>>} |->",
+            "DocTextFormArg = <<97, 888>> -> FALSE",
+            "DocTextFormArg = <<64257>> -> TRUE",
+            "\\* @type: Seq(Int) -> Seq(Int);\nDocTextForm_nfkc ==\n    \
+             [DocTextFormArg \\in {<<>>, <<97, 888>>, <<64257>>} |->",
+            "DocTextFormArg = <<64257>> -> <<102, 105>>",
+            "DocTextForm_nfc ==\n    \
+             [DocTextFormArg \\in {<<>>, <<33>>, <<97, 888, 33>>, <<102, 105, 33>>} |->",
+            "DocTextFormArg = <<102, 105, 33>> -> <<102, 105, 33>>",
+            "DocTextForm_is_stabilized[",
+            "DocTextForm_nfkc[",
+            "DocTextForm_nfc[(",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09: a test an algorithm applies to
+    /// its parameter is read from the table of every text each call of it
+    /// hands it, here each text the place it is handed holds, written where
+    /// it is declared and from the data of an event from outside; the tables
+    /// come before the algorithm that reads them. Turns red if the call is
+    /// refused, the algorithm's applications are not read where it is called
+    /// (`text_forms::Reader::applied`), a text the place holds is missing, or
+    /// a table is written after the operator that reads it.
+    #[test]
+    fn a_test_an_algorithm_applies_is_read_over_each_argument_of_its_calls() {
+        let document = fixture_text(
+            "normal_forms",
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="idle">
+                <sce:import kind="event-schema" src="schema_nfkc_text.scxml" as="Given"/>
+                <sce:import kind="algorithm" src="algorithm_stable_text.scxml" as="StableText"/>
+                <datamodel>
+                    <data id="next" sce:type="string[64]" expr="'x'"/>
+                    <data id="stable" sce:type="bool" expr="false"/>
+                </datamodel>
+                <state id="idle">
+                    <transition event="text.given" cond="StableText(next)" type="internal">
+                        <assign location="stable" expr="true"/>
+                    </transition>
+                    <transition event="text.given" type="internal">
+                        <assign location="next" expr="_event.data.text"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+        );
+        let outside = ["text.given".to_string()];
+        let payloads = [ExploredValues {
+            name: "text.given".to_string(),
+            values: vec![r#"{"text": "\uFB01"}"#.to_string()],
+            line: None,
+        }];
+        let model = write(
+            &document,
+            &fixture_path("normal_forms"),
+            Options {
+                events: &outside,
+                given: Given {
+                    manifest: "exploration.scxml",
+                    payloads: &payloads,
+                    deployed: &[],
+                    sampled: &[],
+                    ..Given::default()
+                },
+                ..Options::default()
+            },
+        )
+        .expect("a model");
+        let flat = &model.flat;
+        for expected in [
+            "DocTextForm_is_stabilized ==\n    \
+             [DocTextFormArg \\in {<<>>, <<120>>, <<64257>>} |->",
+            "DocTextForm_is_nfkc ==\n    [DocTextFormArg \\in {<<>>, <<120>>, <<64257>>} |->",
+            "DocTextFormArg = <<64257>> -> FALSE",
+            "DocTextForm_is_stabilized[",
+            "DocTextForm_is_nfkc[",
+            "DocAlgorithm_stable_text(data.next)",
+        ] {
+            assert!(flat.contains(expected), "missing {expected:?} in\n{flat}");
+        }
+        let table = flat.find("DocTextForm_is_nfkc ==").expect("the table");
+        let operator = flat
+            .find("DocAlgorithm_stable_text(DocArg")
+            .expect("the operator");
+        assert!(table < operator, "{flat}");
+    }
+
+    /// docs/adr/0156, D17, amended 2026-12-09: a normal form of texts the
+    /// build holds no finite set of is refused by why, where it is written: a
+    /// text written from itself, the text of an integer that is no literal,
+    /// and the data of an event a member of the product sends. Turns red if
+    /// one is let through with a table of some texts of the build's choosing,
+    /// or refused by other words.
+    #[test]
+    fn a_normal_form_of_texts_the_build_cannot_list_is_refused_by_why() {
+        let found = refusals(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                    <data id="t" sce:type="string[16]" expr="''"/>
+                    <data id="n" sce:type="int32" expr="0"/>
+                    <data id="u" sce:type="string[64]" expr="''"/>
+                </datamodel>
+                <state id="a">
+                    <transition event="grow" type="internal">
+                        <assign location="t" expr="nfkc(t + 'a')"/>
+                    </transition>
+                    <transition event="count" type="internal">
+                        <assign location="u" expr="nfkc('n' + n)"/>
+                    </transition>
+                </state>
+            </scxml>"#,
+            Options::default(),
+        );
+        for expected in [
+            "the texts a normal form is applied to: `nfkc(t + 'a')`: `nfkc` of `t`, written \
+             from a value read from itself, whose texts the build holds no finite set of",
+            "the texts a normal form is applied to: `nfkc('n' + n)`: `nfkc` of the text of an \
+             integer that is no literal, whose texts the build holds no finite set of",
+        ] {
+            assert!(
+                found.iter().any(|refusal| refusal == expected),
+                "missing {expected:?} in {found:#?}"
+            );
+        }
+        let wired = ["text.given".to_string()];
+        let found = refused(
+            &fixture_text(
+                "normal_forms",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                        version="1.0" datamodel="sce-static" initial="idle">
+                    <sce:import kind="event-schema" src="schema_nfkc_text.scxml" as="Given"/>
+                    <datamodel>
+                        <data id="compatible" sce:type="string[704]" expr="''"/>
+                    </datamodel>
+                    <state id="idle">
+                        <transition event="text.given" type="internal">
+                            <assign location="compatible" expr="nfkc(_event.data.text)"/>
+                        </transition>
+                    </state>
+                </scxml>"#,
+            ),
+            Options {
+                wired: &wired,
+                ..Options::default()
+            },
+        );
+        let expected =
+            "the texts a normal form is applied to: `nfkc(_event.data.text)`: `nfkc` of \
+                        the data `text` of the event `text.given`, which a member of the product \
+                        sends";
+        assert!(
+            found.iter().any(|refusal| refusal == expected),
+            "missing {expected:?} in {found:#?}"
+        );
     }
 
     /// docs/adr/0156, D17: the texts a generated id is to differ from, every

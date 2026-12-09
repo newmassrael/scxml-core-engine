@@ -57,6 +57,10 @@ pub const SEAMS_KEEP_CONTRACTS: &str = "SeamsKeepContracts";
 /// item 5).
 pub(super) const NO_SERVICES: &str = "Str -> Int";
 
+/// Why the texts of the data of an event a call of a seam answers on are not
+/// known: the seam computes them.
+const ANSWERED_DATA: &str = "which a call of a seam answers";
+
 /// The tag of each outcome of a call: its result answered, a breach of a
 /// postcondition it checks, and a result later than it is due.
 const DONE: &str = "done";
@@ -1245,6 +1249,9 @@ impl<'m> Writer<'m> {
     fn declared_event(&mut self, place: &str, name: &str) -> Option<String> {
         if self.model.events.contains(name) {
             self.named_event(place, name);
+            // The data of an answer is the seam's: the tables of the normal
+            // forms know no text of it.
+            self.forms.foreign.insert(name.to_string(), ANSWERED_DATA);
             Some(self.carriage.event(name))
         } else {
             None
