@@ -611,8 +611,13 @@ through the document's directory and held to that digest
 TOSA's checks of its argument table and its `ERROR_IF` and `LEVEL_CHECK` conditions over
 its arguments' types and its compile-time constants, by the reference evaluator
 `sce-tensor-graph-reference` (`tensor-graph/shape-mismatch`, naming the condition as the
-specification writes it). No backend lowers a tensor graph yet: generating one is refused by
-name on every backend (`generate/unsupported-feature`).
+specification writes it). A graph is a total function on its domain, every value of each
+input's data type: the bounds of every value it computes are derived operator by operator by
+the reference evaluator's interval analysis, and an operator with a `REQUIRE` they do not show
+to hold, an accumulator that may leave its type or a value a scale may not take, is refused
+(`tensor-graph/unpredictable-reachable`), with an input whose every element is an extreme of
+its type that fails it where one is found. No backend lowers a tensor graph yet: generating
+one is refused by name on every backend (`generate/unsupported-feature`).
 
 `properties` and `exploration` are the documents of a formal judgement of one machine
 (docs/adr/0115, D15), declarations that emit nothing on any backend and are read by
@@ -14139,7 +14144,7 @@ and its decode refuses a frame whose gate selects the other.
   (`xml/schema-validation`), and by the parser where the grammar does not run
   (`validation/attribute-rule-violated`).
 
-## Appendix — `DiagnosticCode` index (719 codes)
+## Appendix — `DiagnosticCode` index (720 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -14538,6 +14543,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `tensor-graph/shape-mismatch` | Validation |
 | `tensor-graph/constant-digest-mismatch` | Validation |
 | `tensor-graph/argument-not-constant` | Validation |
+| `tensor-graph/unpredictable-reachable` | Validation |
 | `timer/period-below-tick-rate` | Validation |
 | `timer/slot-overflow` | Mesh Deploy |
 | `extern/symbol-not-in-whitelist` | Validation |

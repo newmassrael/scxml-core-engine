@@ -380,6 +380,7 @@
         "tensor-graph/shape-mismatch",
         "tensor-graph/constant-digest-mismatch",
         "tensor-graph/argument-not-constant",
+        "tensor-graph/unpredictable-reachable",
         "codegen/no-std-script-not-supported",
         "codegen/no-std-http-not-supported",
         "codegen/no-std-fs-load-not-supported",

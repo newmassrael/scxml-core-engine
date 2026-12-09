@@ -7,6 +7,8 @@
   run of the TOSA reference model ("Order of work", step 3).
 - Built 2026-12-09: step 4, the grammar, the parser, the forge AST's document, the codes and the kind catalog's
   entry, amended as step 4 records ("Order of work", step 4).
+- Built 2026-12-09: step 5 over the default domain of D7, every value of each input's data type, without
+  `<sce:requires>` and without the obligations' rows in ADR 0169's manifest ("Order of work", step 5).
 - Date: 2026-12-02
 - Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
   it decides, and to compress it mathematically, starting with the admission of the kind.
@@ -320,10 +322,36 @@ Each of these is a later record, built on D2's semantics and named in "Order of 
        backend's does yet.
    - Not built here: the zero point of a quantized port (TOSA carries a zero point as a compile-time constant input of
      the operator that reads it, so a port's quantization belongs with the record of step 8);
-     `tensor-graph/unpredictable-reachable` (step 5, which derives the obligations it reports); inline eligibility
+     `tensor-graph/unpredictable-reachable` (step 5, which derives the obligations it reports, built since); inline eligibility
      (D8), which waits for `previous(x)` (D6) to say which graphs keep memory, so a tensor graph is a document of its
      own until then; and a tuple output.
 5. The obligations of D2 derived per operator instance and discharged over D7's domain (ADR 0169).
+   - Built 2026-12-09: every `ERROR_IF` of the first operator set reads only types, attributes and compile-time
+     constants, so step 4's check discharges it; what is left are the `REQUIRE`s an operation function states over
+     the elements (a sum, a difference and a partial sum of an accumulator in its type, a scale's multiplier, shift
+     and value, an index of ARGMAX in `i32_t`). Each is discharged by interval abstract interpretation (Cousot and
+     Cousot, 1977) in the reference evaluator, `sce_tensor_graph_reference::bounds`: the bounds of every value the
+     graph computes, operator by operator, held per element along the dimensions where a CONST makes them vary
+     and once along every other. Where a helper is monotone and its `REQUIRE` convex, the helper itself is
+     evaluated at an interval's ends, so the bounds and the evaluator share one arithmetic. The analysis is sound
+     and not complete: an operator whose `REQUIRE` it does not show to hold is refused
+     (`tensor-graph/unpredictable-reachable`, placed at its `<sce:op>`), with a witness where one of the inputs
+     whose every element is an extreme of its type (the least, the most, 0 or -1) fails it on the reference
+     evaluator. `sce-build/src/forge/tensor_graph.rs` runs it after each operator's check; its tests,
+     `backends/rust/tensor-graph-reference/tests/the_bounds_of_a_value_hold_every_element_it_takes.rs` (worked
+     intervals, and every element each operator computes on inputs drawn from the domain within its bounds) and
+     the three of `sce-build/tests/a_tensor_graph_is_held_to_tosa_integer_profile.rs` on the domain.
+   - Not built here:
+     - D7's `<sce:requires>`, the narrowing of an input's domain to intervals or linear constraints. Until it
+       lands the domain is every value of each input's type, so a graph whose totality needs a narrower domain (an
+       `i32_t` input added to a bias) is refused; a linear constraint asks for more than intervals (the polyhedra
+       of D2's fourth point), an interval does not.
+     - The obligations' rows in `sce-codegen formal obligations` (ADR 0169, D5): the manifest lists the totality
+       of a statechart as underived until its order step 4 counts it, and a tensor graph's join it then; the
+       build discharges them now, as the interval analysis discharges a statechart's.
+     - The Verus proof of the analysis's soundness, which belongs with D9.3's proof of the evaluator.
+   - The export fixture of step 4, `tests/forge/resources/tensor_graph_ast_export_min.scxml`, added an `i32_t`
+     input to a bias, which may leave `i32_t`; its input is now `i8_t`, widened by a RESCALE before the bias.
 6. The Rust lowering, its fixtures in the numerical harness, and the amendments of `SCE_FORGE.md` §3.2, §8 and §10.
 7. The remaining PRO-INT operators, one at a time, toward D4's end state, which is the release (D4).
 8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
