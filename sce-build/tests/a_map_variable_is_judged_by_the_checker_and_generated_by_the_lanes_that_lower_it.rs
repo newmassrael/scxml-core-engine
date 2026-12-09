@@ -2354,12 +2354,18 @@ fn c11_writes_a_nested_value_in_place() {
         (
             "static_map_record_list",
             &[
-                "__typeof__(&(sm->policy.v_rows).slots[0].value) sce_entry = ",
+                // The entry by the value type of the map's own name, not
+                // `__typeof__`, a GNU extension under `-std=c11`.
+                "_value_t *sce_entry = ",
                 "if (sce_entry != NULL) { *sce_entry = sm->policy.v_row; }",
                 "if ((*sce_held_0_).tags.len >= 2u) { ",
                 "(*sce_held_0_).tags.len = 0;",
             ][..],
-            &["SCE_MAP_NESTED_DECLARE(", "sce_value = sm->policy.v_row"][..],
+            &[
+                "SCE_MAP_NESTED_DECLARE(",
+                "sce_value = sm->policy.v_row",
+                "__typeof__((sm->policy.v_rows)",
+            ][..],
         ),
     ] {
         let (ok, printed, code) = generate_c11_fixture(machine);

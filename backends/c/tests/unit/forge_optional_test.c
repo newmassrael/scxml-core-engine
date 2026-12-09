@@ -122,11 +122,11 @@ static void a_record_may_be_absent_and_is_written_a_field_at_a_time(void) {
     expect(first.count == 2, "a record put into an optional is a copy: the number");
     expect_text("a record put into an optional is a copy: the text", first.title.data, "alpha");
 
-    // A place names the type where no constructor can.
+    // A statement names the type of the place it writes, and the macro builds the value of it.
     sce_optional_record_item_t place;
-    place = SCE_OPTIONAL_PRESENT_OF(__typeof__(place), first);
+    place = SCE_OPTIONAL_PRESENT_OF(sce_optional_record_item_t, first);
     expect(place.present && place.value.id == 1u && place.value.count == 2, "PRESENT_OF holds the record");
-    place = SCE_OPTIONAL_ABSENT_OF(__typeof__(place));
+    place = SCE_OPTIONAL_ABSENT_OF(sce_optional_record_item_t);
     expect(!place.present, "ABSENT_OF is absent");
     expect(place.value.id == 0u && place.value.count == 0, "ABSENT_OF holds a zero record");
 }
