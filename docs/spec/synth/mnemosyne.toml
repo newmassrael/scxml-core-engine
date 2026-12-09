@@ -249,6 +249,9 @@ scan_exclusions = [
     # The reference evaluator of a view (`sce-view-reference`, ADR 0151 D11). Measured
     # 2026-12-02 over its 9 Rust sources: no citation of any ledger.
     "backends/rust/view-reference/",
+    # The reference evaluator of a tensor graph (`sce-tensor-graph-reference`, ADR 0177 D9).
+    # Its citations are the TOSA ledger's (docs/spec/tosa): no §synth- citation.
+    "backends/rust/tensor-graph-reference/",
     # The Verus specifications proved files include by path under `cfg(verus_only)` (ADR
     # 0115 D11), nothing that runs. Measured 2026-12-02 over its 5 Rust sources: no
     # citation of any ledger.

@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The reference evaluator of a tensor graph (docs/adr/0177, D9): the
+//! operators of TOSA 1.1.0's integer profile, PRO-INT, and of its Complete
+//! extensions EXT-INT16, EXT-INT4 and EXT-DOUBLEROUND, computed as the
+//! operation functions of the specification define them, at the level "No
+//! level" (D2).
+//!
+//! - [`Tensor`] holds a value of one of the integer types and its static
+//!   shape; [`DType`] names the types the admitted operators read and write.
+//! - Each operator is a function of its inputs and attributes. It returns the
+//!   output, or the condition of the specification that does not hold
+//!   ([`Invalid`]): an argument the operator's table does not admit
+//!   ([`Clause::Signature`]), an `ERROR_IF` that holds ([`Clause::ErrorIf`]) or a
+//!   `LEVEL_CHECK` that fails ([`Clause::LevelCheck`]), each of which makes the
+//!   graph invalid, or a `REQUIRE` that fails ([`Clause::Require`]), which
+//!   makes the result unpredictable. A document whose graph can reach either is
+//!   refused (D2, `tensor-graph/unpredictable-reachable`); this evaluator names
+//!   the condition for one input.
+//! - The operators are the first set of D4, what a quantized multilayer
+//!   perceptron needs: [`constant`], [`identity`], [`reshape`], [`add`],
+//!   [`clamp`], [`matmul`], [`rescale`] and [`argmax`]. Every other operator
+//!   of the profile is added one at a time, toward D4's end state.
+//!
+//! An element is held as an `i64`, the signed (two's complement) reading of
+//! its bits, as the specification reads a signless integer unless an operator
+//! says otherwise; an operator that reads a value unsigned (RESCALE's
+//! `input_unsigned` and `output_unsigned`) zero-extends those bits, so an
+//! unsigned 8-bit 255 is held as -1.
+//!
+//! `no_std`, with `alloc` for the elements, and no dependency.
+
+#![no_std]
+
+extern crate alloc;
+
+mod arith;
+mod ops;
+mod tensor;
+
+pub use ops::{
+    add, argmax, clamp, constant, identity, matmul, rescale, reshape, Rescale, RoundingMode,
+};
+pub use tensor::{tensor_size, Clause, DType, Invalid, Operator, Tensor, MAX_RANK};

@@ -32,6 +32,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-1",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/tensor.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -786,6 +792,13 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.10",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "reshape",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -987,6 +1000,13 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.13",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "rescale",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -1014,6 +1034,13 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.14",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "constant",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -1034,6 +1061,13 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.14",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "identity",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -1626,6 +1660,13 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.3",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "argmax",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -1892,6 +1933,13 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.3",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "matmul",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -1919,6 +1967,13 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.4",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "clamp",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -2009,6 +2064,13 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-2.5",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/ops.rs",
+          "symbol": "add",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -3217,6 +3279,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-4.6",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/tensor.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -3258,6 +3326,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-4.7",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/arith.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -3278,6 +3352,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-4.7",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/arith.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
@@ -3339,6 +3419,12 @@
       "parent_doc": "tosa",
       "parent_section": "tosa-4.7",
       "decision_status": "active",
+      "bindings": [
+        {
+          "file": "backends/rust/tensor-graph-reference/src/arith.rs",
+          "kind": "implements"
+        }
+      ],
       "normative_excerpt": {
         "excerpt": {
           "anchor": {
