@@ -9118,11 +9118,18 @@ place of open bound `@n` is accepted where its own bound is `@n` or at most the 
 held to the open value where it is written, as one is held to a bound of the build; a
 text's or a byte string's initial value is at most that least. A child session is
 started by its parent, which has no storage to lend it, so an `<invoke>` of a child that
-declares an open value is refused at the invoke (`scxml/static-datamodel-rule`). No lane
-opens such a machine yet: every backend refuses the document by name
-(`generate/unsupported-feature`, the lanes listed in `OPEN_VALUE_BACKENDS`), as does the
-Interpreter's lowering (`sce-codegen lower`), and the formal model and the page refuse
-it by name. `sce-build/tests/an_open_value_bounds_a_statechart_variable.rs` holds the rules.
+declares an open value is refused at the invoke (`scxml/static-datamodel-rule`). Rust
+opens such a machine where every open bound it holds is that of a top-level map whose
+values lie in stripes, `map<K, bytes[@m]>[@n]` or `map<K, string[@m]>[@n]`, declared
+without `sce:direction` (docs/adr/0206, "Record of step 3"): its one constructor, `open`,
+takes the values and the runs the map is held over, and a put of a value past the open
+width or into a full map raises error.execution. Rust refuses every other open bound by
+name, naming that shape (`generate/unsupported-feature`); every other backend refuses the
+document by name (the lanes listed in `OPEN_VALUE_BACKENDS`), as does the Interpreter's
+lowering (`sce-codegen lower`), and the formal model and the page refuse it by name.
+`sce-build/tests/an_open_value_bounds_a_statechart_variable.rs` holds the rules, and
+`static_datamodel/scenarios/static_open_frames.json` and `static_open_frames_wide.json`
+replay one machine at two opens.
 
 **An input the host provides: `sce:direction="in"`** (docs/adr/0172, D1 and D2).
 

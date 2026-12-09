@@ -315,3 +315,51 @@ as a deployment value's are.
 4. C11: the same, with `sce/stripes.h` and the `c11-mcu` gate's lent machine.
 5. The Interpreter, C++, Kotlin, Go, Python and Swift, each joining `OPEN_VALUE_BACKENDS`.
 6. The consumer's rows S11 15, S11 35 and S12 13 written as documents at its pin.
+
+## Record of step 3
+
+Step 3 landed on Rust for one shape of an open bound, and refuses every other by name. What landed:
+
+- **The table.** `OPEN_VALUE_BACKENDS` is `[Rust]`: every other backend, and the Interpreter's lowering, still
+  refuses a document that declares an open value by name (D7).
+- **The runtime.** `sce_portable_bytes::Stripes` and `StripedMap` (a `BoundedMap` of each key to its value's
+  length over `LentIndexed` slots, its values in the stripes of a lent run); `open::{in_range, length, cut,
+  striped_map}` and, with `std`, `open::for_life`; `OpenRefused`; the reads `portable::stripes::{value, text}`;
+  and the saved state's `striped_map_to_saved`, `striped_map_read_into` and `striped_map_judge`.
+- **The machine.** `<Machine>Open` (with `read`, the reader of a JSON object of the values, where the machine has
+  `std`), `<Machine>Needs`, and, where the machine holds a map in stripes, `<Machine>Lent<'sce_open>` and
+  `<Machine>Needs::for_life` (`std`). The policy's one constructor is `open` and `open_in_place`
+  (`open_simulated` and `open_simulated_in_place` for a machine that states a duty), each taking the proven
+  `SessionId`, the parameters every constructor takes, the values and the runs; a machine with an open value has no
+  `new`, `new_const`, `for_child` or `Default`.
+- **The scenarios.** A scenario states the values under a top-level `open`, an object of the values by id, and the
+  vocabulary gains `no-open`, `open-not-read`, `unknown-open-value`, `missing-open-value` and
+  `open-value-range` (`sce-build/src/scenario_replay.rs`). The Rust replay opens a row marked `% <Open>` with the
+  scenario's `open` over runs made for the replay's life. `static_datamodel/static_open_frames.scxml`, a map of
+  frames and a map of labels by sensor, is replayed at two opens, a restore among the steps.
+
+Decided while landing it:
+
+1. **One shape: a map of byte strings or texts in stripes.** A top-level variable `map<K, bytes[@m]>[@n]` or
+   `map<K, string[@m]>[@n]`, its key no open bound, is the one shape of an open bound Rust holds, S11 15's. A list,
+   a text or a byte string of an open bound, a map whose values are of a bound of the build, and an open bound
+   inside a record are each refused by name, naming D4 and this record (`STRIPED_LANDING`); S11 35's ring of cells
+   is a list of open count and lands with the list's run.
+2. **What the map is not.** It is published to no host (a snapshot that lends it is not written), declared without
+   `sce:direction`; it is taken whole into or out of no other map; it is walked only where it stands, each value lent
+   where its stripe holds it, so a body that writes it or takes the machine whole is refused; and a document that
+   holds one and calls an algorithm that takes or returns a map is refused, since no lent map of open count is
+   handed to an algorithm yet (D5 item 5). Each is refused by name.
+3. **The lifetime is the runs'.** The policy carries `'sce_open` only where it holds a map in stripes; a machine
+   whose open values bound nothing it holds takes the values and no run.
+4. **A put answers the width through the statement.** A put of a value past the open width is the runtime's
+   `CapacityExceeded`, returned through the statement's closure, so `error.execution` is raised, the block ends and
+   the map is as it was (D5 item 1); a put into a full map answers as one into any map does (item 2).
+5. **The map's bound in its type** is its count's build maximum, held to `u32::MAX - 2`, what the runtime's map
+   numbers; the open's `Short` refusal names a run lent shorter than the open count needs.
+6. **A restore past the open** is `StateRefusal` with `is_past_open()`, a refusal of the one type a restore already
+   answers, rather than a variant of its own.
+7. **A test component** that declares an open value is refused on every target where the statechart is lowered:
+   the profile's runtime starts it with no value and lends it no run (D1).
+8. **The conformance fixtures** of S11 15's and S11 35's shapes are not written in this step: the fixture above is
+   S11 15's shape at two opens, replayed by the lanes that open it, and S11 35's waits for its list.
