@@ -372,8 +372,12 @@ member imports whose host opens its instances (`<sce:opened>`) is an instance of
 post (docs/adr/0214, the amendment of 2026-12-09): the host's open, each frame handed on as its row's event or as a
 refusal, and the close are each a step of the link's model and the member's `Arrive` of the event it posts, with a
 value the member's exploration names, and a frame of an instance that is closed arrives nowhere; the engine's
-promises of a link's frames (`DiscardStale`, `RefusalKeepsOpen`) are constants of the product's module, which every
-run gives TRUE. A violation of a guarantee of a deployment is placed in the documents before TLC's account of it:
+promises of a link's frames (`DiscardStale`, and `LostStops`: a stream that lost where its frames start hands on
+nothing more) are constants of the product's module, which every run gives TRUE. Whether a refusal can close its
+instance (`RefusalKeepsOpen`) is the link's own and no promise: `FALSE` for a link that frames a stream by its
+framer's header where a header can be refused, as its generated link writes the refusal's `closes` and stops
+reading, and `TRUE` for every other link, each read as the link's own generation reads it
+(`LinkKind::refusal_closes`). A violation of a guarantee of a deployment is placed in the documents before TLC's account of it:
 each step of a member at the lines of the transitions it took, each step of a link at the line of its import. A
 verdict that holds names each of those counts the search reached (the most events to a member, by its name, `the
 most events a wire holds (1)` and `the most entries a journal holds (2)`), each set of values a
