@@ -227,25 +227,55 @@ pub struct Member {
 }
 
 impl Member {
+    /// Each route by which a send of this member comes to the machine the
+    /// deployment names `receiver`, by the route's name with no `#`, with
+    /// this member's binding for it where it binds one (docs/adr/0214, D6
+    /// and D17). First the receiver's own name, unless the binding for it is
+    /// causal: a send by a binding of `delivery: causal` is a change in its
+    /// group whatever its route names, and no event to the machine the route
+    /// may name. Then, for another machine than this one, each route of a
+    /// causal binding whose group's view names the receiver, by which the
+    /// change comes to each member of the view other than its maker.
+    pub(super) fn routes_to(&self, receiver: &str) -> Vec<(String, Option<&Channel>)> {
+        let own = self.channels.get(receiver);
+        let mut routes = Vec::new();
+        if !matches!(own, Some(Channel::Causal(_))) {
+            routes.push((receiver.to_string(), own));
+        }
+        if receiver != self.name {
+            for (route, channel) in &self.channels {
+                if let Channel::Causal(view) = channel {
+                    if view.machines.iter().any(|machine| machine == receiver) {
+                        routes.push((route.clone(), Some(channel)));
+                    }
+                }
+            }
+        }
+        routes
+    }
+
     /// What carries the events this member sends `receiver`, as the key of
     /// an obligation of a composition reads it (docs/adr/0214, D15): the
-    /// member's binding for the receiver, a wire and what it promises or the
-    /// causal group it names, and the journal of this member the receiver
-    /// follows; `none` where neither is.
+    /// member's binding for each route its sends come to the receiver by
+    /// (`routes_to`), a wire and what it promises or the causal group a
+    /// route of it is a change in, with that route (D17), and the journal of
+    /// this member the receiver follows; `none` where neither is.
     pub fn carried_to(&self, receiver: &Member) -> String {
         let mut said = Vec::new();
-        match self.channels.get(&receiver.name) {
-            Some(Channel::Wire(promise)) => said.push(format!(
-                "wire, ordering: {}, receipt: {}",
-                if promise.ordered { "required" } else { "none" },
-                if promise.durable { "durable" } else { "none" }
-            )),
-            Some(Channel::Causal(view)) => said.push(format!(
-                "causal group {} of {}",
-                view.name,
-                view.machines.join(", ")
-            )),
-            None => {}
+        for (route, channel) in self.routes_to(&receiver.name) {
+            match channel {
+                Some(Channel::Wire(promise)) => said.push(format!(
+                    "wire, ordering: {}, receipt: {}",
+                    if promise.ordered { "required" } else { "none" },
+                    if promise.durable { "durable" } else { "none" }
+                )),
+                Some(Channel::Causal(view)) => said.push(format!(
+                    "causal group {} of {} by #{route}",
+                    view.name,
+                    view.machines.join(", ")
+                )),
+                None => {}
+            }
         }
         if receiver.follows.contains(&self.name) {
             said.push("the journal the receiver follows".to_string());

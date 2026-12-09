@@ -1232,8 +1232,9 @@ said by TLC's account alone, which names actions and variables and no line of a 
   - The key, by ADR 0169's amendment of 2026-12-07 (item 3): the statement, why it is false where it is, the text
     of the module of the discharges, the configuration of the run, the semantics the module extends, what carries
     the events between the machines it is of, and the pinned Apalache, TLC and Java. What carries the events is the
-    sender's binding for the receiver as the product reads it (a wire with its `ordering` and `receipt`, or a
-    causal group) and the journal of the sender the receiver follows; of a guarantee of several machines, the same
+    sender's binding for each route its sends come to the receiver by, as the product reads it (a wire with its
+    `ordering` and `receipt`, or the causal group of a route whose view names the receiver, D17, with the route)
+    and the journal of the sender the receiver follows; of a guarantee of several machines, the same
     of each ordered pair of them. It is keyed even where the discharge reads none of it: a key that moves without
     need costs a run, and one that stays where it should move would keep a verdict that no longer holds. The inputs
     list the source hashes of the two documents, of the document each machine is read by (its contract, or its own
